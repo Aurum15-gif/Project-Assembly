@@ -79,7 +79,7 @@ pub unsafe extern "sysv64" fn ext4_user_validate_directory(cookie: u64, row: u64
 #[no_mangle]
 #[unsafe(naked)]
 pub unsafe extern "sysv64" fn ext4_user_directory_record(row: u64, cookie: u64) -> u64 {
-    // getdents64 keeps the next cookie, bytes emitted and size in R9-R11.
+    // Preserve the original directory-record ABI for external callers.
     // Three saved registers also align the stack for the SysV body.
     core::arch::naked_asm!(
         "push r9", "push r10", "push r11",
@@ -89,7 +89,25 @@ pub unsafe extern "sysv64" fn ext4_user_directory_record(row: u64, cookie: u64) 
     )
 }
 
-unsafe extern "sysv64" fn record(row: u64, cookie: u64) -> u64 {
+/// Get the link count and byte size before starting a getdents64 walk.
+/// An unlinked but still open directory is EOF, even with a stale cookie.
+///
+/// # Safety
+/// The caller owns the serialized namespace and descriptor table.
+pub(crate) unsafe fn directory_metadata(row: u64) -> Option<(u32, u64)> {
+    // SAFETY: only read the fields after proving membership in the live table.
+    unsafe {
+        if !published_row(row) || r32(row + node::KIND) != super::ext4_rows::KIND_DIRECTORY {
+            return None;
+        }
+        Some((r32(row + node::NLINK), u64::from(r32(row + node::SIZE))))
+    }
+}
+
+/// # Safety
+/// Same as ext4_user_directory_record. Rust callers use the body directly
+/// because the compiler already tracks the SysV caller-saved registers.
+pub(crate) unsafe extern "sysv64" fn record(row: u64, cookie: u64) -> u64 {
     let state = walk();
     // SAFETY: the walk is single-owner. Only a successful validation installs
     // a nonzero row, which remains pinned until the caller ends this walk.

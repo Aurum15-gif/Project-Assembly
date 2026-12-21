@@ -98,8 +98,6 @@ EXTERN ext4_user_read_range
 EXTERN ext4_root_path_lookup
 EXTERN ext4_root_mode
 EXTERN ext4_path_buffer
-EXTERN ext4_user_validate_directory
-EXTERN ext4_user_directory_record
 EXTERN ext4_user_canonical_entry
 EXTERN ext4_user_symlink_target
 EXTERN ext4_read_block
@@ -174,7 +172,6 @@ EXTERN ext4_validate_directory
 EXTERN ext4_snapshot_touch_ctime
 EXTERN ext4_snapshot_touch_data_times
 EXTERN ext4_snapshot_touch_new_times
-EXTERN ext4_snapshot_touch_atime
 EXTERN ext4_directory_stream_lookup
 EXTERN ext4_namespace_build_metadata
 EXTERN ext4_namespace_build_sparse_metadata
@@ -9443,8 +9440,6 @@ kernel_user_exit_handler:
     je .sys_snapshot_sync
     cmp rax, LINUX_SYS_SYNCFS
     je .sys_syncfs
-    cmp rax, LINUX_SYS_GETDENTS64
-    je .sys_getdents64
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOSYS
     xor eax, eax
     jmp .user_exit_return
@@ -10668,227 +10663,6 @@ kernel_user_exit_handler:
     mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
     call kernel_user_poll
     mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-
-.sys_getdents64:
-    ; Enumerate clean or unbacked original directories from disk, and
-    ; materialized dirty-namespace directories from RAM, into Linux dirent64
-    ; records. fd and count are Linux unsigned-int syscall arguments.
-    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    call kernel_user_fd_state
-    test eax, eax
-    jz .sys_ret_ebadf
-    and eax, LINUX_FD_TYPE_MASK
-    ; The ext4 directory marker overlaps low slot-index bits on files,
-    ; pipes and eventfds. Classify those descriptor types before the marker.
-    test eax, LINUX_FD_EXT4_READ
-    jnz .sys_ret_enotdir
-    test eax, LINUX_FD_EVENTFD
-    jnz .sys_ret_enotdir
-    test eax, LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
-    jnz .sys_ret_enotdir
-    test eax, LINUX_FD_EXT4_DIR
-    jz .sys_ret_enotdir
-    and eax, LINUX_FD_EXT4_DIR_INDEX_MASK
-    imul eax, eax, LINUX_EXT4_FD_SIZE
-    lea r13, [rel kernel_user_ext4_files]
-    add r13, rax
-    cmp dword [r13 + LINUX_EXT4_FD_IN_USE], 1
-    jne .sys_ret_ebadf
-    mov r12, [r13 + LINUX_EXT4_FD_DIR_POS]
-    mov r14, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov r15d, [rbx + IRQ_FRAME_RDX_OFFSET]  ; unsigned-int count
-    mov rdi, r12
-    mov rsi, [r13 + LINUX_EXT4_FD_DIR_NODE]
-    cmp dword [rsi + EXT4_NODE.nlink], 0
-    je .sys_ret_zero
-    call ext4_user_validate_directory
-    xor r10d, r10d                            ; output byte count
-    test eax, eax
-    jnz .sys_getdents64_eio
-    mov r11, [r13 + LINUX_EXT4_FD_DIR_NODE]
-    mov r11d, [r11 + EXT4_NODE.size]
-
-.sys_getdents64_emit:
-    cmp r12, r11
-    jae .sys_getdents64_done
-    mov rdi, [r13 + LINUX_EXT4_FD_DIR_NODE]
-    mov rsi, r12
-    call ext4_user_directory_record
-    test rax, rax
-    jz .sys_getdents64_eio
-    mov r8, rax
-    mov eax, [r8]                            ; inode number
-    movzx ecx, word [r8 + 4]                 ; source ext4 rec_len
-    test eax, eax
-    jz .sys_getdents64_skip_deleted
-    cmp byte [rel ext4_dirent_has_filetype], 0
-    je .sys_getdents64_emit_legacy_len
-    movzx edx, byte [r8 + 6]
-    jmp .sys_getdents64_emit_len_ready
-.sys_getdents64_emit_legacy_len:
-    movzx edx, word [r8 + 6]
-.sys_getdents64_emit_len_ready:
-    ; Convert ext4's file_type to Linux DT_* (legacy dirents use DT_UNKNOWN).
-    xor ebp, ebp
-    cmp byte [rel ext4_dirent_has_filetype], 0
-    je .sys_getdents64_type_ready
-    movzx eax, byte [r8 + 7]
-    cmp eax, 1
-    jne .sys_getdents64_type_dir
-    mov ebp, LINUX_DT_REG
-    jmp .sys_getdents64_type_ready
-.sys_getdents64_type_dir:
-    cmp eax, 2
-    jne .sys_getdents64_type_chr
-    mov ebp, LINUX_DT_DIR
-    jmp .sys_getdents64_type_ready
-.sys_getdents64_type_chr:
-    cmp eax, 3
-    jne .sys_getdents64_type_blk
-    mov ebp, LINUX_DT_CHR
-    jmp .sys_getdents64_type_ready
-.sys_getdents64_type_blk:
-    cmp eax, 4
-    jne .sys_getdents64_type_fifo
-    mov ebp, LINUX_DT_BLK
-    jmp .sys_getdents64_type_ready
-.sys_getdents64_type_fifo:
-    cmp eax, 5
-    jne .sys_getdents64_type_sock
-    mov ebp, LINUX_DT_FIFO
-    jmp .sys_getdents64_type_ready
-.sys_getdents64_type_sock:
-    cmp eax, 6
-    jne .sys_getdents64_type_lnk
-    mov ebp, LINUX_DT_SOCK
-    jmp .sys_getdents64_type_ready
-.sys_getdents64_type_lnk:
-    cmp eax, 7
-    jne .sys_getdents64_type_ready
-    mov ebp, LINUX_DT_LNK
-.sys_getdents64_type_ready:
-    ; sizeof(linux_dirent64) = align8(20 + name_len), including NUL.
-    lea eax, [rdx + 27]
-    and eax, -8
-    cmp r15, rax
-    jb .sys_getdents64_no_room
-    mov rdi, r14
-    mov esi, eax
-    call kernel_user_range_writable
-    test eax, eax
-    jz .sys_getdents64_fault
-    mov rdi, [r13 + LINUX_EXT4_FD_DIR_NODE]
-    mov rsi, r12
-    call ext4_user_directory_record
-    test rax, rax
-    jz .sys_getdents64_eio
-    mov r8, rax
-    ; d_off is the next visible dirent position, after any deleted records.
-    mov r9, r12
-    movzx eax, word [r8 + 4]
-    add r9, rax
-.sys_getdents64_cookie_scan:
-    cmp r9, r11
-    jae .sys_getdents64_cookie_ready
-    mov rdi, [r13 + LINUX_EXT4_FD_DIR_NODE]
-    mov rsi, r9
-    call ext4_user_directory_record
-    test rax, rax
-    jz .sys_getdents64_eio
-    mov r8, rax
-    cmp dword [r8], 0
-    jne .sys_getdents64_cookie_ready
-    movzx eax, word [r8 + 4]
-    add r9, rax
-    jmp .sys_getdents64_cookie_scan
-.sys_getdents64_cookie_ready:
-    mov rdi, [r13 + LINUX_EXT4_FD_DIR_NODE]
-    mov rsi, r12
-    call ext4_user_directory_record
-    test rax, rax
-    jz .sys_getdents64_eio
-    mov r8, rax
-    ; Only publish after the next-visible cookie and current record are ready.
-    mov eax, [r8]
-    mov [r14], rax
-    mov [r14 + 8], r9
-    movzx edx, byte [r8 + 6]
-    cmp byte [rel ext4_dirent_has_filetype], 0
-    jne .sys_getdents64_store_header
-    movzx edx, word [r8 + 6]
-.sys_getdents64_store_header:
-    lea eax, [rdx + 27]
-    and eax, -8
-    mov [r14 + 16], ax                      ; d_reclen
-    mov byte [r14 + 18], bpl               ; d_type
-    lea rsi, [r8 + 8]
-    lea rdi, [r14 + 19]
-    mov ecx, edx
-    cld
-    rep movsb
-    mov byte [rdi], 0
-    inc rdi
-    mov eax, edx
-    add eax, 27
-    and eax, -8
-    sub eax, edx
-    sub eax, 20
-    mov ecx, eax
-    xor eax, eax
-    rep stosb                               ; zero alignment padding
-    ; Keep the shared cursor equal to the next-visible-entry d_off cookie,
-    ; including when deleted ext4 records were skipped by cookie_scan.
-    mov r12, r9
-    mov eax, edx
-    add eax, 27
-    and eax, -8
-    mov ecx, eax
-    add r14, rcx
-    sub r15, rcx
-    add r10, rcx
-    jmp .sys_getdents64_emit
-
-.sys_getdents64_skip_deleted:
-    movzx eax, word [r8 + 4]
-    add r12, rax
-    jmp .sys_getdents64_emit
-.sys_getdents64_no_room:
-    test r10, r10
-    jnz .sys_getdents64_done
-    ; ext4 advances ctx->pos across deleted inode-zero records before trying
-    ; to emit the first live entry. Preserve that position on a first-record
-    ; EINVAL so a retry resumes at the pending visible entry.
-    mov [r13 + LINUX_EXT4_FD_DIR_POS], r12
-    jmp .sys_getdents64_einval
-.sys_getdents64_fault:
-    test r10, r10
-    jnz .sys_getdents64_done
-    ; A first-record EFAULT has the same iterator-position semantics: skipped
-    ; deleted records remain consumed, but the live record stays pending.
-    mov [r13 + LINUX_EXT4_FD_DIR_POS], r12
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EFAULT
-    xor eax, eax
-    jmp .user_exit_return
-.sys_getdents64_eio:
-    test r10, r10
-    jnz .sys_getdents64_done
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EIO
-    xor eax, eax
-    jmp .user_exit_return
-.sys_getdents64_einval:
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EINVAL
-    xor eax, eax
-    jmp .user_exit_return
-.sys_getdents64_done:
-    mov [r13 + LINUX_EXT4_FD_DIR_POS], r12
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], r10
-    test r10, r10
-    jz .sys_getdents64_return
-    mov rdi, [r13 + LINUX_EXT4_FD_DIR_NODE]
-    call ext4_snapshot_touch_atime
-.sys_getdents64_return:
     xor eax, eax
     jmp .user_exit_return
 

@@ -1,6 +1,10 @@
 //! Linux getdents64(2) over validated ext4 directory streams.
 
-use super::{fd_table, plan_query::kernel_user_range_writable, IrqFrame};
+#[cfg(not(test))]
+use super::{
+    ext4_directory, ext4_stream, ext4_times, fd_table, plan_query::kernel_user_range_writable,
+    IrqFrame,
+};
 
 const ERRNO_EBADF: i64 = -9;
 const ERRNO_EFAULT: i64 = -14;
@@ -11,8 +15,6 @@ const ERRNO_ENOTDIR: i64 = -20;
 const FD_TYPE_MASK: u32 = 0x7f;
 const DIR_NODE_OFFSET: usize = 0;
 const DIR_POSITION_OFFSET: usize = 24;
-const NODE_NLINK_OFFSET: u64 = 16;
-const NODE_SIZE_OFFSET: u64 = 20;
 
 const DT_UNKNOWN: u8 = 0;
 const DT_FIFO: u8 = 1;
@@ -23,6 +25,7 @@ const DT_REG: u8 = 8;
 const DT_LNK: u8 = 10;
 const DT_SOCK: u8 = 12;
 
+#[cfg(all(not(test), not(target_os = "none")))]
 const COMPLETED: u32 = 1;
 
 /// Linux dirent64 size: 19-byte header, name bytes, NUL, then 8-byte padding.
@@ -47,30 +50,6 @@ const fn linux_dtype(file_type: u8, has_filetype: bool) -> u8 {
         7 => DT_LNK,
         _ => DT_UNKNOWN,
     }
-}
-
-#[inline]
-unsafe fn read_u32(address: u64) -> u32 {
-    // SAFETY: callers pass a field address within a pinned kernel-owned row.
-    unsafe { core::ptr::read_unaligned(address as *const u32) }
-}
-
-#[inline]
-unsafe fn read_u64(address: u64) -> u64 {
-    // SAFETY: callers pass a field address within a pinned kernel-owned row.
-    unsafe { core::ptr::read_unaligned(address as *const u64) }
-}
-
-#[inline]
-unsafe fn read_u8(address: u64) -> u8 {
-    // SAFETY: callers pass a byte address within a validated ext4 dirent.
-    unsafe { core::ptr::read(address as *const u8) }
-}
-
-#[inline]
-unsafe fn read_u16(address: u64) -> u16 {
-    // SAFETY: callers pass a field address within a validated ext4 dirent.
-    unsafe { core::ptr::read_unaligned(address as *const u16) }
 }
 
 /// Return the pinned directory descriptor row after Linux type validation.
@@ -103,288 +82,165 @@ fn directory_descriptor_row(fd: u64) -> Result<*mut u8, i64> {
     Ok(row)
 }
 
-#[cfg(not(test))]
-#[inline]
-unsafe fn directory_node(row: *mut u8) -> u64 {
-    // SAFETY: row is a complete, bounded ext4 descriptor row.
-    unsafe { core::ptr::read_unaligned(row.add(DIR_NODE_OFFSET).cast::<u64>()) }
+/// The ext4 validator restricts the high name-length byte of every live
+/// legacy record to zero. The low byte therefore works for both formats.
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Header {
+    inode: u32,
+    span: u16,
+    name_len: u8,
+    file_type: u8,
 }
 
-#[cfg(not(test))]
-#[inline]
-unsafe fn directory_position(row: *mut u8) -> u64 {
-    // SAFETY: row is a complete, bounded ext4 descriptor row.
-    unsafe { core::ptr::read_unaligned(row.add(DIR_POSITION_OFFSET).cast::<u64>()) }
-}
+const _: () = assert!(core::mem::size_of::<Header>() == 8);
 
-#[cfg(not(test))]
-#[inline]
-unsafe fn store_directory_position(row: *mut u8, position: u64) {
-    // SAFETY: row is a complete, bounded ext4 descriptor row.
-    unsafe {
-        core::ptr::write_unaligned(
-            row.add(DIR_POSITION_OFFSET).cast::<u64>(),
-            position,
-        );
-    }
-}
-
-/// Fetch the current live ext4 directory record for a previously validated walk.
-#[cfg(not(test))]
-unsafe fn directory_record(node: u64, position: u64) -> Option<u64> {
-    // SAFETY: the caller has validated this pinned row and passes a record boundary.
-    let record = unsafe { crate::fs::ext4_stream::ext4_user_directory_record(node, position) };
-    if record == 0 { None } else { Some(record) }
-}
-
-/// Read the next visible entry's offset, consuming any intervening deleted rows.
-#[cfg(not(test))]
-unsafe fn next_visible_cookie(node: u64, position: u64, size: u64) -> Option<u64> {
-    let mut next = position;
-    let current = unsafe { directory_record(node, position) }?;
-    // SAFETY: directory_record returns a complete ext4 record after validation.
-    let record_length = u64::from(unsafe { read_u16(current + 4) });
-    if record_length < 8 {
-        return None;
-    }
-    next = next.checked_add(record_length)?;
-    while next < size {
-        // SAFETY: the validated directory walk guarantees this is a record boundary.
-        let record = unsafe { directory_record(node, next) }?;
-        // SAFETY: each validated record has a four-byte inode field.
-        let inode = unsafe { read_u32(record) };
-        if inode != 0 {
-            break;
-        }
-        // SAFETY: the validated record has a two-byte rec_len field.
-        let length = u64::from(unsafe { read_u16(record + 4) });
-        if length < 8 {
+impl Header {
+    fn next(self, position: u64, size: u64) -> Option<u64> {
+        if self.span < 8 + u16::from(self.name_len) || self.span & 3 != 0 {
             return None;
         }
-        next = next.checked_add(length)?;
-    }
-    Some(next)
-}
-
-/// Serialize one validated ext4 entry into a Linux dirent64 buffer.
-#[cfg(not(test))]
-unsafe fn write_dirent64(
-    output: u64,
-    record: u64,
-    inode: u32,
-    next_cookie: u64,
-    name_length: u16,
-    record_length: u16,
-    dtype: u8,
-) {
-    let destination = output as *mut u8;
-    let source = record as *const u8;
-    let name_bytes = usize::from(name_length);
-    let padded_bytes = usize::from(record_length) - (20 + name_bytes);
-    // SAFETY: the caller validated the full writable dirent64 range. The
-    // source is a current, validated ext4 record kept live until this copy.
-    unsafe {
-        core::ptr::write_unaligned(destination.cast::<u64>(), u64::from(inode));
-        core::ptr::write_unaligned(destination.add(8).cast::<u64>(), next_cookie);
-        core::ptr::write_unaligned(destination.add(16).cast::<u16>(), record_length);
-        core::ptr::write(destination.add(18), dtype);
-        core::ptr::copy_nonoverlapping(source.add(8), destination.add(19), name_bytes);
-        core::ptr::write(destination.add(19 + name_bytes), 0);
-        core::ptr::write_bytes(destination.add(20 + name_bytes), 0, padded_bytes);
+        let next = position.checked_add(u64::from(self.span))?;
+        (next <= size).then_some(next)
     }
 }
 
 #[cfg(not(test))]
-#[inline]
-unsafe fn finish_read(
-    descriptor_row: *mut u8,
+struct Directory {
     node: u64,
-    position: u64,
-    bytes_written: u64,
-) -> i64 {
-    // SAFETY: descriptor_row is the bounded, still-pinned open description.
-    unsafe { store_directory_position(descriptor_row, position) };
-    if bytes_written != 0 {
-        // SAFETY: node is the live, pinned directory row used by the validated walk.
-        crate::fs::ext4_times::ext4_snapshot_touch_atime(node as *mut u8);
-    }
-    bytes_written as i64
+    size: u64,
+    has_filetype: bool,
 }
 
-/// Implement getdents64(2), preserving shared directory cookies and partial reads.
 #[cfg(not(test))]
-pub fn kernel_user_getdents64(frame: &mut IrqFrame) -> i64 {
-    let fd = u64::from(frame.rdi as u32);
-    let descriptor_row = match directory_descriptor_row(fd) {
+impl Directory {
+    /// The returned address expires at the next access to the stream.
+    fn entry(&self, position: u64) -> Result<(Header, *const u8), i64> {
+        // SAFETY: the validated walk pins this node. Positions come from
+        // either the initial validated cookie or a checked record length.
+        let record = unsafe { ext4_stream::record(self.node, position) } as *const u8;
+        if record.is_null() {
+            return Err(ERRNO_EIO);
+        }
+        // SAFETY: the stream guarantees a readable eight-byte record header.
+        let header = unsafe { record.cast::<Header>().read_unaligned() };
+        Ok((header, record))
+    }
+
+    fn next_visible(&self, mut position: u64) -> Result<u64, i64> {
+        while position < self.size {
+            let (header, _) = self.entry(position)?;
+            if header.inode != 0 {
+                break;
+            }
+            position = header.next(position, self.size).ok_or(ERRNO_EIO)?;
+        }
+        Ok(position)
+    }
+
+    /// Return the next shared cookie and number of complete bytes emitted.
+    /// A deleted record consumes its source span without touching user memory.
+    fn emit(&self, position: u64, output: u64, remaining: u64) -> Result<(u64, u64), i64> {
+        let (header, _) = self.entry(position)?;
+        let next = header.next(position, self.size).ok_or(ERRNO_EIO)?;
+        if header.inode == 0 {
+            return Ok((next, 0));
+        }
+        let name_len = u16::from(header.name_len);
+        let length = linux_dirent64_length(name_len).ok_or(ERRNO_EIO)?;
+        let bytes = u64::from(length);
+        if remaining < bytes {
+            return Err(ERRNO_EINVAL);
+        }
+        if kernel_user_range_writable(output, bytes) == 0 {
+            return Err(ERRNO_EFAULT);
+        }
+
+        // Looking past deleted entries may refill the single disk bounce
+        // page. Reacquire the current record and verify its header before
+        // publishing any part of the already-sized output record.
+        let cookie = self.next_visible(next)?;
+        let (current, record) = self.entry(position)?;
+        if current != header {
+            return Err(ERRNO_EIO);
+        }
+        let dtype = linux_dtype(header.file_type, self.has_filetype);
+        let dest = output as *mut u8;
+        let name_bytes = usize::from(name_len);
+        // SAFETY: the full, possibly unaligned output record is writable
+        // under the process root. The validated name fits in the current
+        // record, disjoint from user memory, until the next stream access.
+        unsafe {
+            dest.cast::<u64>().write_unaligned(u64::from(header.inode));
+            dest.add(8).cast::<u64>().write_unaligned(cookie);
+            dest.add(16).cast::<u16>().write_unaligned(length);
+            dest.add(18).write(dtype);
+            core::ptr::copy_nonoverlapping(record.add(8), dest.add(19), name_bytes);
+            let end = 19 + name_bytes;
+            core::ptr::write_bytes(dest.add(end), 0, usize::from(length) - end);
+        }
+        Ok((cookie, bytes))
+    }
+}
+
+#[cfg(not(test))]
+pub fn kernel_user_getdents64(frame: &IrqFrame) -> i64 {
+    let row = match directory_descriptor_row(u64::from(frame.rdi as u32)) {
         Ok(row) => row,
         Err(error) => return error,
     };
-
-    // SAFETY: descriptor_row was bounded by the fixed ext4 descriptor table.
-    let node = unsafe { directory_node(descriptor_row) };
-    if node == 0 {
+    // SAFETY: the descriptor table bounds the row. Its shared cookie and
+    // pinned node remain stable throughout this serialized syscall.
+    let (node, mut position) = unsafe {
+        (
+            row.add(DIR_NODE_OFFSET).cast::<u64>().read_unaligned(),
+            row.add(DIR_POSITION_OFFSET).cast::<u64>().read_unaligned(),
+        )
+    };
+    // SAFETY: the namespace is stable and the helper checks row membership.
+    let Some((links, size)) = (unsafe { ext4_stream::directory_metadata(node) }) else {
         return ERRNO_EIO;
-    }
-    // Preserve the original handler's unlinked-directory EOF behavior.
-    // SAFETY: node is the pinned EXT4_NODE referenced by the open description.
-    if unsafe { read_u32(node + NODE_NLINK_OFFSET) } == 0 {
+    };
+    if links == 0 {
         return 0;
     }
-
-    // SAFETY: the position word belongs to the bounded descriptor row.
-    let mut position = unsafe { directory_position(descriptor_row) };
-    // The ext4 stream validator retires any previous walk, verifies every
-    // directory record chain, and confirms that position is a valid cookie.
-    // SAFETY: node is pinned by the live descriptor and remains stable here.
-    if unsafe {
-        crate::fs::ext4_stream::ext4_user_validate_directory(position, node)
-    } != 0 {
+    // SAFETY: the process root is active and the caller owns the BSP walk.
+    if unsafe { ext4_stream::ext4_user_validate_directory(position, node) } != 0 {
         return ERRNO_EIO;
     }
-    // SAFETY: validation established the complete directory row.
-    let size = u64::from(unsafe { read_u32(node + NODE_SIZE_OFFSET) });
-    let has_filetype = crate::fs::ext4_directory::ext4_directory_has_filetype();
-    let mut output = frame.rsi;
-    let mut remaining = u64::from(frame.rdx as u32);
-    let mut bytes_written = 0u64;
-
+    let directory = Directory {
+        node,
+        size,
+        has_filetype: ext4_directory::ext4_directory_has_filetype(),
+    };
+    let count = u64::from(frame.rdx as u32);
+    let mut written = 0;
+    let mut result = 0;
     while position < size {
-        // SAFETY: position is a record boundary in the installed validated walk.
-        let first_record = match unsafe { directory_record(node, position) } {
-            Some(record) => record,
-            None => return finish_or_error(descriptor_row, node, position, bytes_written, ERRNO_EIO),
-        };
-        // SAFETY: directory_record returns a complete record from the validated chain.
-        let inode = unsafe { read_u32(first_record) };
-        // SAFETY: the record contains its two-byte ext4 rec_len field.
-        let source_record_length = u64::from(unsafe { read_u16(first_record + 4) });
-        if source_record_length < 8 {
-            return finish_or_error(descriptor_row, node, position, bytes_written, ERRNO_EIO);
-        }
-        if inode == 0 {
-            let Some(next) = position.checked_add(source_record_length) else {
-                return finish_or_error(descriptor_row, node, position, bytes_written, ERRNO_EIO);
-            };
-            position = next;
-            continue;
-        }
-
-        // FILETYPE ext4 records use one byte for name_len; old-format records
-        // use a 16-bit name_len and always report DT_UNKNOWN to Linux.
-        let name_length = if has_filetype {
-            // SAFETY: the validated record has its 8-byte ext4 header.
-            u16::from(unsafe { read_u8(first_record + 6) })
-        } else {
-            // SAFETY: the validated record has its 8-byte ext4 header.
-            unsafe { read_u16(first_record + 6) }
-        };
-        let Some(record_length) = linux_dirent64_length(name_length) else {
-            return finish_or_error(descriptor_row, node, position, bytes_written, ERRNO_EIO);
-        };
-        let record_bytes = u64::from(record_length);
-        if remaining < record_bytes {
-            if bytes_written != 0 {
-                return finish_read(descriptor_row, node, position, bytes_written);
+        // Each successful emit validated the previous output span, including
+        // its end, and advanced written by no more than the remaining count.
+        match directory.emit(position, frame.rsi + written, count - written) {
+            Ok((next, bytes)) => {
+                position = next;
+                written += bytes;
             }
-            // Match ext4's iterator behavior: deleted records before the first
-            // visible entry are consumed even when the output buffer is too small.
-            // SAFETY: descriptor_row remains the pinned directory description.
-            unsafe { store_directory_position(descriptor_row, position) };
-            return ERRNO_EINVAL;
-        }
-        if kernel_user_range_writable(output, record_bytes) == 0 {
-            if bytes_written != 0 {
-                return finish_read(descriptor_row, node, position, bytes_written);
+            Err(ERRNO_EIO) if written == 0 => return ERRNO_EIO,
+            Err(error) => {
+                // EFAULT and EINVAL consume leading deleted entries but
+                // leave the first live entry pending. A prefix wins over
+                // any subsequent failure, including I/O errors.
+                result = error;
+                break;
             }
-            // The first visible record remains pending, but deleted records
-            // before it have already advanced the iterator.
-            // SAFETY: descriptor_row remains the pinned directory description.
-            unsafe { store_directory_position(descriptor_row, position) };
-            return ERRNO_EFAULT;
         }
-        let Some(next_output) = output.checked_add(record_bytes) else {
-            if bytes_written != 0 {
-                return finish_read(descriptor_row, node, position, bytes_written);
-            }
-            // SAFETY: descriptor_row remains the pinned directory description.
-            unsafe { store_directory_position(descriptor_row, position) };
-            return ERRNO_EFAULT;
-        };
-
-        // d_off is the next visible directory entry after any deleted records.
-        // The current record pointer is reacquired after this scan because disk
-        // walks use a shared bounce page that may be replaced by each access.
-        // SAFETY: the current and following positions come from the validated walk.
-        let Some(next_cookie) = (unsafe { next_visible_cookie(node, position, size) }) else {
-            return finish_or_error(descriptor_row, node, position, bytes_written, ERRNO_EIO);
-        };
-        // SAFETY: reacquire the current record after all next-cookie lookups.
-        let record = match unsafe { directory_record(node, position) } {
-            Some(record) => record,
-            None => return finish_or_error(descriptor_row, node, position, bytes_written, ERRNO_EIO),
-        };
-        // SAFETY: the current validated record includes a complete inode and name header.
-        let inode = unsafe { read_u32(record) };
-        let name_length = if has_filetype {
-            // SAFETY: the validated record has an 8-byte header.
-            u16::from(unsafe { read_u8(record + 6) })
-        } else {
-            // SAFETY: the validated record has an 8-byte header.
-            unsafe { read_u16(record + 6) }
-        };
-        // SAFETY: the validated record has its ext4 file_type byte.
-        let file_type = if has_filetype {
-            unsafe { read_u8(record + 7) }
-        } else {
-            0
-        };
-        // The second parse must agree with the already preflighted length.
-        let Some(actual_length) = linux_dirent64_length(name_length) else {
-            return finish_or_error(descriptor_row, node, position, bytes_written, ERRNO_EIO);
-        };
-        if actual_length != record_length {
-            return finish_or_error(descriptor_row, node, position, bytes_written, ERRNO_EIO);
-        }
-        let dtype = linux_dtype(file_type, has_filetype);
-        // SAFETY: output was checked writable for the complete record above;
-        // record is live until the next ext4 stream access.
-        unsafe {
-            write_dirent64(
-                output,
-                record,
-                inode,
-                next_cookie,
-                name_length,
-                record_length,
-                dtype,
-            );
-        }
-
-        position = next_cookie;
-        output = next_output;
-        remaining -= record_bytes;
-        bytes_written = match bytes_written.checked_add(record_bytes) {
-            Some(value) => value,
-            None => return ERRNO_EIO,
-        };
     }
-
-    finish_read(descriptor_row, node, position, bytes_written)
-}
-
-#[cfg(not(test))]
-fn finish_or_error(
-    descriptor_row: *mut u8,
-    node: u64,
-    position: u64,
-    bytes_written: u64,
-    error: i64,
-) -> i64 {
-    if bytes_written != 0 {
-        finish_read(descriptor_row, node, position, bytes_written)
-    } else {
-        error
+    // SAFETY: the same bounded description is still pinned at commit time.
+    unsafe { row.add(DIR_POSITION_OFFSET).cast::<u64>().write_unaligned(position) };
+    if written != 0 {
+        ext4_times::ext4_snapshot_touch_atime(node as *mut u8);
+        return written as i64;
     }
+    result
 }
 
 /// Native adapter that exercises the production Rust syscall dispatcher.
@@ -415,6 +271,17 @@ mod tests {
         assert_eq!(linux_dirent64_length(4), Some(24));
         assert_eq!(linux_dirent64_length(5), Some(32));
         assert_eq!(linux_dirent64_length(255), Some(280));
+    }
+
+    #[test]
+    fn source_steps_are_bounded_and_always_advance() {
+        let header = Header { inode: 5, span: 12, name_len: 4, file_type: 1 };
+        assert_eq!(header.next(12, 24), Some(24));
+        assert_eq!(header.next(12, 23), None);
+        assert_eq!(header.next(u64::MAX - 3, u64::MAX), None);
+        for span in [0, 8, 13] {
+            assert_eq!(Header { span, ..header }.next(0, 1024), None);
+        }
     }
 
     #[test]

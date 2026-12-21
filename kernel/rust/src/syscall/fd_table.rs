@@ -171,11 +171,11 @@ fn ext4_files_pointer() -> *mut u8 {
     unsafe { core::ptr::addr_of_mut!(kernel_user_ext4_files.0).cast::<u8>() }
 }
 
-/// Return the fixed row for one of the four pinned ext4 directory descriptions.
+/// Return a bounded row in the shared file and directory description table.
 ///
 /// The index is derived from the validated descriptor type bits. Returning a
 /// raw pointer keeps ownership of the descriptor row with the shared table.
-pub fn ext4_descriptor_row(index: usize) -> Option<*mut u8> {
+pub(crate) fn ext4_descriptor_row(index: usize) -> Option<*mut u8> {
     if index >= EXT4_FD_COUNT {
         return None;
     }
