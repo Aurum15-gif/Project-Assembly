@@ -11472,5 +11472,31 @@ class RustSchedGetaffinityTests(unittest.TestCase):
         self.assertEqual(self.getaffinity(1, 9, 0), -22)
 
 
+class RustUserIdReadTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
+        cls.read_ids = cls.library.kernel_user_ids_read
+        cls.read_ids.argtypes = [
+            ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64,
+            ctypes.c_uint64, ctypes.POINTER(ctypes.c_uint32),
+        ]
+        cls.read_ids.restype = ctypes.c_int64
+
+    def setUp(self):
+        self.ids = (ctypes.c_uint32 * 6)(1000, 1001, 1002, 2000, 2001, 2002)
+        self.ids_ptr = ctypes.cast(self.ids, ctypes.POINTER(ctypes.c_uint32))
+
+    def test_getuid_euid_gid_and_egid_read_the_expected_table_word(self):
+        expected = [(102, 1000), (107, 1001), (104, 2000), (108, 2001)]
+        for operation, value in expected:
+            with self.subTest(operation=operation):
+                self.assertEqual(
+                    self.read_ids(operation, 0, 0, 0, self.ids_ptr), value
+                )
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
