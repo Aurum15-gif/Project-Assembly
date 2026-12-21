@@ -109,6 +109,7 @@ EXTERN kernel_user_membarrier_syscall
 EXTERN kernel_user_umask_update
 EXTERN kernel_user_ioprio_syscall
 EXTERN kernel_user_sched_rr_interval_validate
+EXTERN kernel_user_rt_sigpending_zero
 EXTERN kernel_user_task_identity_read
 EXTERN kernel_user_time_read
 EXTERN kernel_user_getrandom_fill
@@ -17458,8 +17459,7 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 .sys_rt_sigpending:
-    ; M263: rt_sigpending(set, sigsetsize). Self-sent signals take effect
-    ; at once, so no signal is ever pending: the set is all zeros.
+    ; M263: the one-task model has no pending signals; Rust clears the set.
     mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
     cmp rsi, LINUX_SIGSET_BYTES
     ja .sys_dup_einval
@@ -17470,13 +17470,11 @@ kernel_user_exit_handler:
     test eax, eax
     jz .sys_misc_efault
     mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rcx, [rbx + IRQ_FRAME_RSI_OFFSET]
-.sys_rt_sigpending_zero:
-    mov byte [rdi], 0
-    inc rdi
-    dec rcx
-    jnz .sys_rt_sigpending_zero
-    jmp .sys_ret_zero
+    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    call kernel_user_rt_sigpending_zero
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
+    xor eax, eax
+    jmp .user_exit_return
 
 .sys_dup3:
     ; dup3 oldfd, newfd and flags are Linux 32-bit syscall arguments.
