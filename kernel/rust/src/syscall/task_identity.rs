@@ -25,10 +25,13 @@ const _: [(); 20] = [(); core::mem::size_of::<TaskIdentity>()];
 /// Read one identity word, optionally requiring the supplied PID to match.
 ///
 /// field_offset is one of the byte offsets in TaskIdentity. A zero
-/// requested_pid means the current task, as in Linux getpgid/getsid. The
-/// record pointer is kernel-owned and must point to a live, aligned record.
+/// requested_pid means the current task, as in Linux getpgid/getsid.
+///
+/// # Safety
+/// record must be null or point to a live, aligned TaskIdentity record that
+/// remains readable for the duration of this call. A null pointer returns ESRCH.
 #[no_mangle]
-pub extern "sysv64" fn kernel_user_task_identity_read(
+pub unsafe extern "sysv64" fn kernel_user_task_identity_read(
     requested_pid: u32,
     field_offset: u32,
     validate_pid: u32,
@@ -67,6 +70,16 @@ pub extern "sysv64" fn kernel_user_task_identity_read(
 mod tests {
     use super::*;
 
+    fn read_identity(
+        requested_pid: u32,
+        field_offset: u32,
+        validate_pid: u32,
+        record: *const TaskIdentity,
+    ) -> i64 {
+        // SAFETY: tests pass a live local record or null; null is handled before dereference.
+        unsafe { kernel_user_task_identity_read(requested_pid, field_offset, validate_pid, record) }
+    }
+
     fn sample() -> TaskIdentity {
         TaskIdentity {
             pid: 41,
@@ -89,7 +102,7 @@ mod tests {
             (SID_OFFSET, 41),
         ];
         for (offset, expected) in fields {
-            assert_eq!(kernel_user_task_identity_read(999, offset, 0, record), expected);
+            assert_eq!(read_identity(999, offset, 0, record), expected);
         }
     }
 
@@ -98,15 +111,15 @@ mod tests {
         let identity = sample();
         let record = &identity as *const TaskIdentity;
         assert_eq!(
-            kernel_user_task_identity_read(0, PGID_OFFSET, 1, record),
+            read_identity(0, PGID_OFFSET, 1, record),
             41
         );
         assert_eq!(
-            kernel_user_task_identity_read(41, SID_OFFSET, 1, record),
+            read_identity(41, SID_OFFSET, 1, record),
             41
         );
         assert_eq!(
-            kernel_user_task_identity_read(99, PGID_OFFSET, 1, record),
+            read_identity(99, PGID_OFFSET, 1, record),
             ERRNO_ESRCH
         );
     }
@@ -116,11 +129,11 @@ mod tests {
         let identity = sample();
         let record = &identity as *const TaskIdentity;
         assert_eq!(
-            kernel_user_task_identity_read(0, 20, 0, record),
+            read_identity(0, 20, 0, record),
             ERRNO_EINVAL
         );
         assert_eq!(
-            kernel_user_task_identity_read(0, PID_OFFSET, 0, core::ptr::null()),
+            read_identity(0, PID_OFFSET, 0, core::ptr::null()),
             ERRNO_ESRCH
         );
     }
