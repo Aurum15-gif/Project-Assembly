@@ -3076,5 +3076,85 @@ class SyscallBoundaryReclaimTests(unittest.TestCase):
         self.assertEqual(self.protected[2], 0)
 
 
+class SnapshotReadlinkSyscallTests(SnapshotPathFixture):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.readlink = cls.lib.kernel_user_readlink_compat
+        cls.readlink.argtypes = [c.c_uint64, c.c_int32, c.c_uint64, c.c_uint64]
+        cls.readlink.restype = c.c_int64
+
+    def install_symlink(self, target=b"original/target"):
+        self.target = c.create_string_buffer(target)
+        ROW.pack_into(
+            self.ns,
+            HEADER.size + ROW.size,
+            11, 0o120777, 0, 0, 1, len(target), 0,
+            c.addressof(self.target), self.root, 25, 7, 1,
+        )
+        self.entries((11, b"link", 7))
+
+    def request(self, path=b"link", capacity=24):
+        (path_address,) = self.paths(path + b"\0")
+        self.output = (c.c_uint8 * capacity)(*([0xA5] * capacity))
+        self.map_segments(
+            (path_address, len(self.user_paths[0]), 4),
+            (c.addressof(self.output), capacity, 2),
+        )
+        return path_address, c.addressof(self.output)
+
+    def open_root_directory(self, fd=3):
+        self.fds[fd] = 0x04  # FD_EXT4_DIR | slot 0
+        record = c.addressof(self.files)
+        c.c_uint64.from_address(record).value = self.root
+        c.c_uint32.from_address(record + 8).value = 1
+        c.c_uint32.from_address(record + 12).value = 1
+
+    def test_readlink_copies_the_full_target_without_a_terminator(self):
+        target = b"original/target"
+        self.install_symlink(target)
+        path, output = self.request(capacity=24)
+
+        self.assertEqual(self.readlink(path, -100, output, 24), len(target))
+        self.assertEqual(c.string_at(output, len(target)), target)
+        self.assertEqual(c.string_at(output + len(target), 24 - len(target)),
+                         b"\xA5" * (24 - len(target)))
+
+    def test_readlink_returns_only_the_requested_prefix(self):
+        target = b"0123456789"
+        self.install_symlink(target)
+        path, output = self.request(capacity=4)
+
+        self.assertEqual(self.readlink(path, -100, output, 4), 4)
+        self.assertEqual(c.string_at(output, 4), b"0123")
+
+    def test_readlinkat_accepts_a_directory_descriptor(self):
+        target = b"relative-target"
+        self.install_symlink(target)
+        self.open_root_directory()
+        path, output = self.request(capacity=24)
+
+        self.assertEqual(self.readlink(path, 3, output, 24), len(target))
+        self.assertEqual(c.string_at(output, len(target)), target)
+
+    def test_readlink_rejects_invalid_count_and_non_symlink_nodes(self):
+        self.install_symlink()
+        path, output = self.request(capacity=24)
+        self.assertEqual(self.readlink(path, -100, output, 0), -22)
+        self.assertEqual(self.readlink(path, -100, output, 0xFFFFFFFF), -22)
+
+        c.c_uint32.from_address(self.row + 56).value = 1
+        self.entries((11, b"link", 1))
+        self.assertEqual(self.readlink(path, -100, output, 24), -22)
+
+    def test_readlink_validates_the_output_range_and_path(self):
+        self.install_symlink()
+        path, _output = self.request(capacity=24)
+        self.assertEqual(self.readlink(path, -100, 0, 24), -14)
+
+        missing, output = self.request(path=b"missing", capacity=24)
+        self.assertEqual(self.readlink(missing, -100, output, 24), -2)
+
+
 if __name__ == "__main__":
     unittest.main()
