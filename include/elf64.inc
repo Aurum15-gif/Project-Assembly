@@ -476,8 +476,6 @@ endstruc
 %define LINUX_SYS_EXIT_GROUP   231
 %define LINUX_SYS_BRK          12
 %define LINUX_SYS_UNAME        63
-%define LINUX_UTSNAME_FIELD    65
-%define LINUX_UTSNAME_SIZE     (6 * LINUX_UTSNAME_FIELD)
 %define LINUX_SYS_ARCH_PRCTL   158
 %define LINUX_EPERM            1
 %define LINUX_EACCES          13
@@ -641,7 +639,6 @@ endstruc
 %define LINUX_SYSLOG_BUFFER    4096
 %define LINUX_SYS_SETHOSTNAME   170
 %define LINUX_SYS_SETDOMAINNAME 171
-%define LINUX_UTS_NAME_MAX      64
 %define LINUX_CAP_SETUID       7
 %define LINUX_ENOTDIR          20
 %define LINUX_ELOOP            40

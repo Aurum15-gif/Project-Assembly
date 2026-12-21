@@ -150,8 +150,8 @@ EXTERN kernel_user_prctl_name_get
 EXTERN kernel_user_prctl_name_set
 EXTERN kernel_user_groups_copy
 EXTERN kernel_user_groups_replace
-EXTERN kernel_user_utsname_write
-EXTERN kernel_user_utsname_set
+EXTERN kernel_user_uname
+EXTERN kernel_user_set_utsname
 EXTERN kernel_user_clock_gettime
 EXTERN kernel_user_rt_sigaction
 EXTERN kernel_user_rt_sigprocmask
@@ -10681,9 +10681,9 @@ kernel_user_exit_handler:
     cmp rax, LINUX_SYS_SYSLOG
     je .sys_syslog
     cmp rax, LINUX_SYS_SETHOSTNAME
-    je .sys_sethostname
+    je .sys_set_utsname
     cmp rax, LINUX_SYS_SETDOMAINNAME
-    je .sys_setdomainname
+    je .sys_set_utsname
     cmp rax, LINUX_SYS_ARCH_PRCTL
     je .sys_arch_prctl
     cmp rax, LINUX_SYS_CLOCK_ADJTIME
@@ -11257,46 +11257,15 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 
 .sys_uname:
-    ; Copy the fixed six-field utsname record after validating the user buffer.
     mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov esi, LINUX_UTSNAME_SIZE
-    call kernel_user_range_writable
-    test eax, eax
-    jnz .sys_uname_ok
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EFAULT
-    xor eax, eax
-    jmp .user_exit_return
-.sys_uname_ok:
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    call kernel_user_utsname_write
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-
-.sys_sethostname:
-    ; Replace the nodename field.
-    mov r12d, 1
-    jmp .sys_setutsfield
-.sys_setdomainname:
-    ; Replace the domainname field.
-    mov r12d, 5
-.sys_setutsfield:
-    ; Needs CAP_SYS_ADMIN; names longer than 64 are -EINVAL; unreadable is -EFAULT.
+    call kernel_user_uname
+    jmp .sys_utsname_result
+.sys_set_utsname:
     call kernel_user_caps_load
-    bt rax, LINUX_CAP_SYS_ADMIN
-    jnc .sys_getrlimit_eperm
-    mov r13, [rbx + IRQ_FRAME_RSI_OFFSET]
-    cmp r13, LINUX_UTS_NAME_MAX
-    ja .sys_dup_einval
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rsi, r13
-    call kernel_user_range_readable
-    test eax, eax
-    jz .sys_misc_efault
-    mov rdi, r12
-    mov rsi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rdx, r13
-    call kernel_user_utsname_set
+    mov rsi, rax
+    mov rdi, rbx
+    call kernel_user_set_utsname
+.sys_utsname_result:
     mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return

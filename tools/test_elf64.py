@@ -11999,6 +11999,12 @@ class RustUtsnameSyscallTests(unittest.TestCase):
         cls.library = rust_harness.load()
         if cls.library is None:
             raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
+        cls.uname = cls.library.kernel_user_uname
+        cls.uname.argtypes = [ctypes.c_uint64]
+        cls.uname.restype = ctypes.c_int64
+        cls.set_name = cls.library.kernel_user_set_utsname
+        cls.set_name.argtypes = [ctypes.POINTER(_SyscallFrame), ctypes.c_uint64]
+        cls.set_name.restype = ctypes.c_int64
         cls.write_utsname = cls.library.kernel_user_utsname_write
         cls.write_utsname.argtypes = [ctypes.c_void_p]
         cls.write_utsname.restype = ctypes.c_int64
@@ -12013,6 +12019,37 @@ class RustUtsnameSyscallTests(unittest.TestCase):
                 self.set_utsname(field, ctypes.cast(source, ctypes.c_void_p), len(value)),
                 0,
             )
+
+    def test_syscall_permissions_size_and_range_failures_leave_record_unchanged(self):
+        storage = ctypes.create_string_buffer(b"\xa5" * 392, 392)
+        address = ctypes.addressof(storage) + 1
+        plan = _install_user_plan(self, (address, 389, 2))
+        frame = _SyscallFrame(rax=LINUX_SYS_SETHOSTNAME, rdi=address, rsi=65)
+        self.assertEqual(self.set_name(frame, 0), -1)
+        self.assertEqual(self.set_name(frame, 1 << 21), -22)
+        frame.rsi = 2
+        self.assertEqual(self.set_name(frame, 1 << 21), -14)
+        self.assertEqual(self.uname(address), -14)
+        self.assertEqual(bytes(storage), b"\xa5" * 392)
+        plan.segments[0].memory_size = 390
+        self.assertEqual(self.uname(address), 0)
+        self.assertEqual(bytes(storage)[66:131], b"project-assembly" + bytes(49))
+        self.assertEqual((storage[0], storage[391]), (b"\xa5", b"\xa5"))
+
+    def test_syscalls_copy_exactly_64_bytes_and_clear_empty_domain(self):
+        name = ctypes.create_string_buffer(b"n" * 64, 64)
+        record = ctypes.create_string_buffer(390)
+        source, output = ctypes.addressof(name), ctypes.addressof(record)
+        _install_user_plan(self, (source, 64, 4), (output, 390, 2))
+        frame = _SyscallFrame(rax=LINUX_SYS_SETHOSTNAME, rdi=source, rsi=64)
+        self.assertEqual(self.set_name(frame, 1 << 21), 0)
+        frame.rax, frame.rsi, frame.rdi = LINUX_SYS_SETDOMAINNAME, 0, 0
+        self.assertEqual(self.set_name(frame, 1 << 21), -14)
+        frame.rdi = source
+        self.assertEqual(self.set_name(frame, 1 << 21), 0)
+        self.assertEqual(self.uname(output), 0)
+        self.assertEqual(bytes(record)[65:130], b"n" * 64 + b"\0")
+        self.assertEqual(bytes(record)[325:], bytes(65))
 
     def test_uname_returns_all_six_padded_default_fields(self):
         storage = (ctypes.c_ubyte * 391)(*([0xA5] * 391))
