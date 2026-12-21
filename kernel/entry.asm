@@ -10801,12 +10801,6 @@ kernel_user_exit_handler:
     je .sys_preadv
     cmp rax, LINUX_SYS_READV
     je .sys_readv
-    cmp rax, LINUX_SYS_DUP
-    je .sys_dup
-    cmp rax, LINUX_SYS_DUP2
-    je .sys_dup2
-    cmp rax, LINUX_SYS_DUP3
-    je .sys_dup3
     cmp rax, LINUX_SYS_PIPE
     je .sys_pipe
     cmp rax, LINUX_SYS_PIPE2
@@ -12123,13 +12117,13 @@ kernel_user_exit_handler:
     xor edi, edi
     call kernel_user_fd_lowest_free
     test rax, rax
-    js .sys_dup_emfile
+    js .sys_ret_emfile
     mov r14, rax
     lea rcx, [rel kernel_user_ext4_files]
     xor eax, eax
 .sys_open_dir_slot_scan:
     cmp eax, LINUX_EXT4_DIR_FD_COUNT
-    jae .sys_dup_emfile
+    jae .sys_ret_emfile
     cmp dword [rcx + LINUX_EXT4_FD_IN_USE], 0
     je .sys_open_dir_slot_found
     add rcx, LINUX_EXT4_FD_SIZE
@@ -12161,7 +12155,7 @@ kernel_user_exit_handler:
     xor edi, edi
     call kernel_user_fd_lowest_free
     test rax, rax
-    js .sys_dup_emfile
+    js .sys_ret_emfile
     mov r14, rax
     ; Rows 0-3 are reserved for directory descriptors. File descriptions
     ; use rows 4-7 so opening files first cannot starve the root directory.
@@ -12169,7 +12163,7 @@ kernel_user_exit_handler:
     mov eax, LINUX_EXT4_FILE_FD_BASE
 .sys_open_slot_scan:
     cmp eax, (LINUX_EXT4_FILE_FD_BASE + LINUX_EXT4_FILE_FD_COUNT)
-    jae .sys_dup_emfile
+    jae .sys_ret_emfile
     cmp dword [rcx + LINUX_EXT4_FD_IN_USE], 0
     je .sys_open_slot_found
     add rcx, LINUX_EXT4_FD_SIZE
@@ -13048,7 +13042,7 @@ kernel_user_exit_handler:
     mov rdi, [rbx + IRQ_FRAME_RDX_OFFSET]
     cmp rdi, LINUX_NOFILE_LIMIT
     jae .sys_dup_einval
-    jmp .sys_dup_lowest
+    jmp .sys_fd_allocate_lowest
 .sys_fcntl_getfl:
     ; M286: the console is O_RDWR; a pipe read end O_RDONLY and a write end
     ; O_WRONLY, with O_NONBLOCK when the pipe was made non-blocking.
@@ -15349,67 +15343,11 @@ kernel_user_exit_handler:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ESRCH
     xor eax, eax
     jmp .user_exit_return
-.sys_dup3:
-    ; dup3 oldfd, newfd and flags are Linux 32-bit syscall arguments.
-    ; M262: dup3 rejects flags other than O_CLOEXEC and oldfd == newfd.
-    mov eax, [rbx + IRQ_FRAME_RDX_OFFSET]
-    test eax, ~LINUX_O_CLOEXEC
-    jnz .sys_dup_einval
-    mov eax, [rbx + IRQ_FRAME_RDI_OFFSET]
-    cmp eax, [rbx + IRQ_FRAME_RSI_OFFSET]
-    je .sys_dup_einval
-    xor r14d, r14d
-    mov ecx, LINUX_FD_CLOEXEC_STATE
-    test dword [rbx + IRQ_FRAME_RDX_OFFSET], LINUX_O_CLOEXEC
-    cmovnz r14d, ecx
-    jmp .sys_dup2_common
-.sys_dup2:
-    ; M285: descriptors are real numbers over the one console (0-1023, as
-    ; RLIMIT_NOFILE reports). dup2 replaces newfd, keeps it when equal.
-    ; M286: the new descriptor shares the old one's console or pipe end;
-    ; R14D holds its close-on-exec bit, R15D the shared type.
-    xor r14d, r14d
-.sys_dup2_common:
-    ; Keep the descriptor number zero-extended across the reference updates.
-    mov r12d, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rdi, r12
-    call kernel_user_fd_state
-    test eax, eax
-    jz .sys_ret_ebadf
-    and eax, LINUX_FD_TYPE_MASK
-    mov r15d, eax
-    mov edi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    cmp rdi, LINUX_NOFILE_LIMIT
-    jae .sys_ret_ebadf
-    cmp edi, r12d
-    je .sys_dup_return_rdi
-    call kernel_user_fd_release         ; close newfd first if it was open
-    mov esi, r15d
-    or esi, r14d
-    call kernel_user_fd_acquire
-    mov edi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    call kernel_user_fd_store
-    mov edi, [rbx + IRQ_FRAME_RSI_OFFSET]
-.sys_dup_return_rdi:
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rdi
-    xor eax, eax
-    jmp .user_exit_return
-.sys_dup:
-    ; dup's fd argument is Linux unsigned int.
-    ; dup takes the lowest free descriptor (close-on-exec clear).
-    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    call kernel_user_fd_state
-    test eax, eax
-    jz .sys_ret_ebadf
-    and eax, LINUX_FD_TYPE_MASK
-    mov r15d, eax
-    xor r14d, r14d
-    xor edi, edi
-.sys_dup_lowest:
+.sys_fd_allocate_lowest:
     ; RDI = first candidate, R15D = shared type, R14D = close-on-exec bit.
     call kernel_user_fd_lowest_free
     test rax, rax
-    js .sys_dup_emfile
+    js .sys_ret_emfile
     mov r13, rax
     mov esi, r15d
     or esi, r14d
@@ -15419,7 +15357,7 @@ kernel_user_exit_handler:
     mov [rbx + IRQ_FRAME_RAX_OFFSET], r13
     xor eax, eax
     jmp .user_exit_return
-.sys_dup_emfile:
+.sys_ret_emfile:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EMFILE
     xor eax, eax
     jmp .user_exit_return
@@ -15489,7 +15427,7 @@ kernel_user_exit_handler:
     xor edi, edi
     call kernel_user_fd_lowest_free
     test rax, rax
-    js .sys_dup_emfile
+    js .sys_ret_emfile
     mov r13, rax
     lea rcx, [rel kernel_user_eventfds]
     xor eax, eax
@@ -15602,12 +15540,12 @@ kernel_user_exit_handler:
     xor edi, edi
     call kernel_user_fd_lowest_free
     test rax, rax
-    js .sys_dup_emfile
+    js .sys_ret_emfile
     mov r13, rax
     lea rdi, [rax + 1]
     call kernel_user_fd_lowest_free
     test rax, rax
-    js .sys_dup_emfile
+    js .sys_ret_emfile
     mov r15, rax
     lea rcx, [rel kernel_user_pipes]
     xor eax, eax

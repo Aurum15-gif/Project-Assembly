@@ -8,6 +8,7 @@ pub mod mapping;
 pub mod mempolicy;
 pub mod numa_pages;
 pub mod fd_table;
+pub mod fd_dup;
 pub mod fd_cloexec;
 pub mod sync;
 pub mod fadvise;

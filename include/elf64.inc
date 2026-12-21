@@ -509,9 +509,6 @@ endstruc
 %define LINUX_SYS_IOCTL        16
 %define LINUX_SYS_WRITEV       20
 %define LINUX_IOV_MAX          1024
-%define LINUX_SYS_DUP          32
-%define LINUX_SYS_DUP2         33
-%define LINUX_SYS_DUP3         292
 %define LINUX_SYS_GETPRIORITY  140
 %define LINUX_SYS_SETPRIORITY  141
 %define LINUX_PRIO_USER        2
