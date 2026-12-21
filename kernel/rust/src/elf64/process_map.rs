@@ -18,6 +18,8 @@ use crate::paging_flags::{PAGING_MAP_FLAG_NX, PAGING_MAP_FLAG_USER, PAGING_MAP_F
 mod kernel;
 #[cfg(target_os = "none")]
 mod exit_return;
+#[cfg(any(target_os = "none", test))]
+mod exit_dispatch;
 #[cfg(test)]
 mod tests;
 
@@ -40,7 +42,8 @@ pub const KERNEL_MAP: u32 = 14;
 use super::initial_stack::PAGE_OWNER_USER_IMAGE as USER_IMAGE;
 const VALID: u32 = 1;
 const KEEP_ROOT: u32 = 2;
-const RETAINED_FLAGS: u32 = 0x3f;
+pub const PROCESS_STATE_RETAINED_FLAGS: u32 = 0x3f;
+const RETAINED_FLAGS: u32 = PROCESS_STATE_RETAINED_FLAGS;
 const USER_RW_NX: u32 = PAGING_MAP_FLAG_USER | PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX;
 
 #[repr(C)]

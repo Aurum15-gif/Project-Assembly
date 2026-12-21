@@ -114,7 +114,7 @@ EXTERN kernel_user_priority_syscall
 EXTERN kernel_user_umask_xor
 EXTERN kernel_user_ioprio_syscall
 EXTERN kernel_user_close_range
-EXTERN kernel_user_dispatch
+EXTERN kernel_user_exit_preflight
 EXTERN kernel_user_arch_prctl
 EXTERN kernel_user_setgroups
 EXTERN kernel_user_set_utsname
@@ -151,7 +151,6 @@ EXTERN ext4_snapshot_free_blocks
 EXTERN ext4_snapshot_allocate_growth
 EXTERN ext4_snapshot_plan_directory
 EXTERN ext4_snapshot_resize
-EXTERN ext4_reclaim_at_syscall_boundary
 EXTERN ext4_snapshot_reusable_row
 EXTERN ext4_symlink_metadata_target_valid
 EXTERN ext4_user_find_row
@@ -10259,38 +10258,10 @@ kernel_user_exit_handler:
     sub rsp, 8
     mov rbx, rdi
 
-    cmp qword [rbx + IRQ_FRAME_VECTOR_OFFSET], BSP_USER_SYSCALL_VECTOR
-    jne .user_exit_invalid
-    cmp qword [rbx + IRQ_FRAME_CS_OFFSET], BSP_USER_CS_SELECTOR
-    jne .user_exit_invalid
-    cmp qword [rbx + IRQ_FRAME_SS_OFFSET], BSP_USER_DS_SELECTOR
-    jne .user_exit_invalid
-    cmp qword [rel kernel_user_exit_count], 0
-    jne .user_exit_invalid
-    cmp dword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.flags], ELF64_PROCESS_STATE_RETAINED_FLAGS
-    jne .user_exit_invalid
-
-    mov rax, cr3
-    and rax, -4096
-    cmp rax, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_physical]
-    jne .user_exit_invalid
-    mov r12, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info]
-    test r12, r12
-    jz .user_exit_invalid
-    cmp dword [r12 + PAGING_SPACE_INFO.flags], (PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_EVER_ACTIVATED)
-    jne .user_exit_invalid
-
-    ; Require the retained kernel-root destination before accepting either ABI call.
-    cmp qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set], 0
-    je .user_exit_invalid
-    cmp qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.kernel_root_physical], 0
-    je .user_exit_invalid
-
-    call ext4_reclaim_at_syscall_boundary
-
-    ; Dispatch results: zero falls through, one returns to user, two exits.
     mov rdi, rbx
-    call kernel_user_dispatch
+    call kernel_user_exit_preflight
+    cmp eax, 3
+    je .user_exit_invalid
     cmp eax, 2
     je .sys_exit
     test eax, eax
