@@ -12635,5 +12635,44 @@ class RustGetrusageTests(unittest.TestCase):
             with self.subTest(who=who):
                 self.assertEqual(self.getrusage(who, 0), -22)
 
+class RustFlockSyscallTests(unittest.TestCase):
+    FD = 40
+
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
+        cls.flock = cls.library.kernel_user_flock
+        cls.flock.argtypes = [ctypes.c_uint64, ctypes.c_uint64]
+        cls.flock.restype = ctypes.c_int64
+        cls.store = cls.library.kernel_user_fd_store
+        cls.store.argtypes = [ctypes.c_uint64, ctypes.c_uint32]
+        cls.store.restype = None
+
+    def setUp(self):
+        self.store(self.FD, 0)
+
+    def test_open_descriptor_accepts_supported_operations_and_nonblocking(self):
+        self.store(self.FD, 1)
+        for operation in (1, 2, 8, 1 | 4, 2 | 4, 8 | 4):
+            with self.subTest(operation=operation):
+                self.assertEqual(self.flock(self.FD, operation), 0)
+
+    def test_closed_descriptor_returns_ebadf_before_operation_validation(self):
+        self.assertEqual(self.flock(self.FD, 0), -9)
+        self.assertEqual(self.flock(self.FD, 1), -9)
+
+    def test_unknown_or_combined_operations_return_einval(self):
+        self.store(self.FD, 1)
+        for operation in (0, 4, 3, 9, 16, 0xFFFFFFFF):
+            with self.subTest(operation=operation):
+                self.assertEqual(self.flock(self.FD, operation), -22)
+
+    def test_fd_and_operation_keep_32_bit_syscall_truncation(self):
+        self.store(self.FD, 1)
+        self.assertEqual(self.flock((1 << 32) | self.FD, (1 << 32) | 2), 0)
+        self.assertEqual(self.flock((1 << 32) | self.FD, (1 << 32) | 4), -22)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

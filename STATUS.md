@@ -195,6 +195,9 @@ The setuid/setgid, setreuid/setregid, setresuid/setresgid and
 setfsuid/setfsgid updates, filesystem-ID synchronization and UID capability
 transitions are Rust.
 
+The flock descriptor validation and shared/exclusive/unlock operation handling,
+including nonblocking variants, are Rust; the one-task model grants supported locks immediately.
+
 The `getgroups` copy-out and `setgroups` validated, atomic group-list replacement are Rust; capability and user-range checks remain in syscall entry.
 
 The `time` and `times` syscalls' TSC-to-epoch and USER_HZ conversions are Rust,
@@ -301,7 +304,7 @@ step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 19,425 |
+| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 19,416 |
 | 15 | `boot/uefi/bootloader.asm` → Rust `x86_64-unknown-uefi` program | 698 |
 | 16 | `boot/ap_trampoline.asm` → `global_asm!` in a Rust file | 442 |
 

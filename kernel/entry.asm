@@ -93,6 +93,7 @@ EXTERN ext4_validate_fd_directory
 EXTERN kernel_init_parse_script
 EXTERN kernel_random_qword
 EXTERN kernel_user_fd_state
+EXTERN kernel_user_flock
 EXTERN kernel_user_fcntl_getfd
 EXTERN kernel_user_fcntl_setfd
 EXTERN kernel_user_process_reset
@@ -13574,23 +13575,13 @@ kernel_user_exit_handler:
     jmp .sys_open_error
 
 .sys_flock:
-    ; M289: flock(fd, op). One process holds every lock, so LOCK_SH (1),
-    ; LOCK_EX (2) and LOCK_UN (8), optionally with LOCK_NB (4), succeed.
-    ; fd is an unsigned-int syscall argument.
-    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    call kernel_user_fd_state
-    test eax, eax
-    jz .sys_ret_ebadf
-    mov eax, [rbx + IRQ_FRAME_RSI_OFFSET]
-    and eax, ~4
-    cmp eax, 1
-    je .sys_ret_zero
-    cmp eax, 2
-    je .sys_ret_zero
-    cmp eax, 8
-    je .sys_ret_zero
-    jmp .sys_dup_einval
-
+    ; Rust validates the open descriptor and LOCK_* operation bits.
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    call kernel_user_flock
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
+    xor eax, eax
+    jmp .user_exit_return
 .sys_personality:
     ; Rust stores or queries the current task's 32-bit personality.
     mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
