@@ -121,7 +121,7 @@ pub(super) unsafe fn snapshot_state() -> (u32, u32) {
 pub extern "sysv64" fn ext4_user_snapshot_flags() -> u32 {
     // SAFETY: snapshot_state reads only the two resident kernel-owned flags.
     let (dirty, failed) = unsafe { snapshot_state() };
-    u32::from(dirty != 0) | (u32::from(failed != 0) << 1)
+    (if dirty != 0 { 1 } else { 0 }) | ((if failed != 0 { 1 } else { 0 }) << 1)
 }
 
 /// Read a pinned file for read or pread64. A failed read after progress
