@@ -22,6 +22,117 @@ const PIPE_WRITERS_OFFSET: usize = fd_table::PIPE_WRITERS_OFFSET;
 const SIGPIPE: u64 = 13;
 const SIGNAL_EXIT_BASE: u64 = 128;
 
+const ERRNO_EINVAL: i64 = -22;
+const ERRNO_EMFILE: i64 = -24;
+const ERRNO_ENFILE: i64 = -23;
+const FD_CLOEXEC_STATE: u32 = 0x80;
+const O_NONBLOCK: u32 = 0x800;
+const O_CLOEXEC: u32 = 0x80000;
+
+/// Validate pipe2 flags and translate them into descriptor and ring-buffer bits.
+fn pipe_creation_flags(flags: u32) -> Result<(u32, u8), i64> {
+    if flags & !(O_CLOEXEC | O_NONBLOCK) != 0 {
+        return Err(ERRNO_EINVAL);
+    }
+    let descriptor_flags = if flags & O_CLOEXEC != 0 { FD_CLOEXEC_STATE } else { 0 };
+    let pipe_flags = if flags & O_NONBLOCK != 0 {
+        fd_table::PIPE_NONBLOCK_READ | fd_table::PIPE_NONBLOCK_WRITE
+    } else {
+        0
+    };
+    Ok((descriptor_flags, pipe_flags))
+}
+
+fn first_unused_pipe_slot(mut is_in_use: impl FnMut(usize) -> bool) -> Option<usize> {
+    let mut index = 0;
+    while index < fd_table::PIPE_COUNT {
+        if !is_in_use(index) {
+            return Some(index);
+        }
+        index += 1;
+    }
+    None
+}
+
+/// Initialize the state fields of a newly allocated fixed pipe row.
+///
+/// # Safety
+/// row points to a writable, aligned row of at least PIPE_SIZE bytes.
+unsafe fn initialize_pipe_row(row: *mut u8, flags: u8) {
+    // SAFETY: the caller guarantees a complete row in the fixed pipe table.
+    unsafe {
+        core::ptr::write_volatile(row.add(fd_table::PIPE_IN_USE_OFFSET), 1);
+        core::ptr::write_volatile(row.add(PIPE_HEAD_OFFSET).cast::<u32>(), 0);
+        core::ptr::write_volatile(row.add(PIPE_COUNT_OFFSET).cast::<u32>(), 0);
+        core::ptr::write_volatile(row.add(PIPE_READERS_OFFSET), 0);
+        core::ptr::write_volatile(row.add(PIPE_WRITERS_OFFSET), 0);
+        core::ptr::write_volatile(row.add(fd_table::PIPE_FLAGS_OFFSET), flags);
+    }
+}
+
+/// Allocate a pipe resource and its two lowest-free descriptor numbers.
+#[cfg(not(test))]
+fn create_pipe(fds_address: u64, flags: u32) -> i64 {
+    let (descriptor_flags, pipe_flags) = match pipe_creation_flags(flags) {
+        Ok(encoded) => encoded,
+        Err(error) => return error,
+    };
+    let Some(writeback_address) = fds_address.checked_add(4) else {
+        return ERRNO_EFAULT;
+    };
+    if kernel_user_range_writable(fds_address, 8) == 0 {
+        return ERRNO_EFAULT;
+    }
+
+    let read_fd = fd_table::kernel_user_fd_lowest_free_impl(0);
+    if read_fd == u64::MAX || read_fd >= fd_table::NOFILE_LIMIT as u64 {
+        return ERRNO_EMFILE;
+    }
+    let Some(second_fd_start) = read_fd.checked_add(1) else {
+        return ERRNO_EMFILE;
+    };
+    let write_fd = fd_table::kernel_user_fd_lowest_free_impl(second_fd_start);
+    if write_fd == u64::MAX || write_fd >= fd_table::NOFILE_LIMIT as u64 {
+        return ERRNO_EMFILE;
+    }
+
+    let base = pipes_pointer();
+    let slot = first_unused_pipe_slot(|index| {
+        let Some(offset) = pipe_row_offset(index) else {
+            return true;
+        };
+        // SAFETY: the bounded index and checked row offset select a fixed pipe row.
+        let row = unsafe { base.add(offset) };
+        // SAFETY: PIPE_IN_USE_OFFSET is a byte field inside the selected row.
+        unsafe { read_u8(row, fd_table::PIPE_IN_USE_OFFSET) != 0 }
+    });
+    let Some(index) = slot else {
+        return ERRNO_ENFILE;
+    };
+    let Some(row) = pipe_row_pointer(index) else {
+        return ERRNO_ENFILE;
+    };
+    // SAFETY: pipe_row_pointer accepts only indices in the fixed pipe table.
+    unsafe { initialize_pipe_row(row, pipe_flags) };
+
+    let shared_state = index as u32 | descriptor_flags;
+    let read_state = shared_state | fd_table::FD_PIPE_READ;
+    let write_state = shared_state | fd_table::FD_PIPE_WRITE;
+    fd_table::kernel_user_fd_acquire_impl(read_fd, read_state);
+    fd_table::kernel_user_fd_store_impl(read_fd, read_state);
+    fd_table::kernel_user_fd_acquire_impl(write_fd, write_state);
+    fd_table::kernel_user_fd_store_impl(write_fd, write_state);
+
+    // SAFETY: the full output range was validated before allocation; Linux fd_t
+    // is two native-endian u32 values and the user pointer need not be aligned.
+    unsafe {
+        core::ptr::write_unaligned(fds_address as *mut u32, read_fd as u32);
+        core::ptr::write_unaligned(writeback_address as *mut u32, write_fd as u32);
+    }
+    0
+}
+
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum PipeDisposition {
     Return(i64),
@@ -329,6 +440,15 @@ fn write_pipe(fd: u64, buffer: u64, count: u64) -> PipeDisposition {
     PipeDisposition::Return(i64::from(length))
 }
 
+/// SysV adapter for the assembly pipe/pipe2 syscall handler.
+///
+/// RDI points to the two-int output array and RSI contains pipe2 flags.
+#[cfg(not(test))]
+#[no_mangle]
+pub extern "sysv64" fn kernel_user_pipe_create_compat(fds_address: u64, flags: u32) -> i64 {
+    create_pipe(fds_address, flags)
+}
+
 /// SysV adapter for the assembly read syscall handler.
 #[cfg(not(test))]
 #[no_mangle]
@@ -366,6 +486,67 @@ pub unsafe extern "sysv64" fn kernel_user_pipe_write_compat(frame: *mut IrqFrame
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pipe_creation_flags_encode_cloexec_and_nonblocking_independently() {
+        assert_eq!(pipe_creation_flags(0), Ok((0, 0)));
+        assert_eq!(pipe_creation_flags(O_CLOEXEC), Ok((FD_CLOEXEC_STATE, 0)));
+        assert_eq!(
+            pipe_creation_flags(O_NONBLOCK),
+            Ok((0, fd_table::PIPE_NONBLOCK_READ | fd_table::PIPE_NONBLOCK_WRITE))
+        );
+        assert_eq!(
+            pipe_creation_flags(O_CLOEXEC | O_NONBLOCK),
+            Ok((
+                FD_CLOEXEC_STATE,
+                fd_table::PIPE_NONBLOCK_READ | fd_table::PIPE_NONBLOCK_WRITE
+            ))
+        );
+        assert_eq!(pipe_creation_flags(1), Err(ERRNO_EINVAL));
+        assert_eq!(pipe_creation_flags(0x10), Err(ERRNO_EINVAL));
+    }
+
+    #[test]
+    fn pipe_creation_slot_selection_and_row_initialization_are_bounded() {
+        assert_eq!(first_unused_pipe_slot(|_| false), Some(0));
+        assert_eq!(first_unused_pipe_slot(|index| index < 6), Some(6));
+        assert_eq!(first_unused_pipe_slot(|_| true), None);
+
+        #[repr(align(16))]
+        struct AlignedPipe([u8; fd_table::PIPE_SIZE]);
+        let mut row = AlignedPipe([0xA5u8; fd_table::PIPE_SIZE]);
+        // SAFETY: row is one full, 16-byte-aligned pipe-sized byte array.
+        unsafe {
+            initialize_pipe_row(
+                row.0.as_mut_ptr(),
+                fd_table::PIPE_NONBLOCK_READ | fd_table::PIPE_NONBLOCK_WRITE,
+            )
+        };
+        assert_eq!(row.0[fd_table::PIPE_IN_USE_OFFSET], 1);
+        assert_eq!(
+            u32::from_ne_bytes(
+                row.0[PIPE_HEAD_OFFSET..PIPE_HEAD_OFFSET + 4]
+                    .try_into()
+                    .unwrap()
+            ),
+            0
+        );
+        assert_eq!(
+            u32::from_ne_bytes(
+                row.0[PIPE_COUNT_OFFSET..PIPE_COUNT_OFFSET + 4]
+                    .try_into()
+                    .unwrap()
+            ),
+            0
+        );
+        assert_eq!(row.0[PIPE_READERS_OFFSET], 0);
+        assert_eq!(row.0[PIPE_WRITERS_OFFSET], 0);
+        assert_eq!(
+            row.0[fd_table::PIPE_FLAGS_OFFSET],
+            fd_table::PIPE_NONBLOCK_READ | fd_table::PIPE_NONBLOCK_WRITE
+        );
+        assert_eq!(row.0[0], 0xA5, "pipe payload storage is not needlessly cleared");
+    }
 
     #[test]
     fn read_descriptor_and_empty_pipe_results_match_linux_single_task_behavior() {
