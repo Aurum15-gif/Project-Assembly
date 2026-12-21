@@ -97,13 +97,8 @@ struct Captured {
     mtrr_ranges: [u64; 3 * MAX_VARIABLE_MTRRS as usize],
 }
 
-/// The start-up checks require this alignment of the sequence.
-#[allow(dead_code)]
-#[repr(C, align(16))]
-struct Aligned(Sequence);
-
 // SAFETY: these records hold only integers.
-static mut SEQUENCE: Aligned = unsafe { zeroed() };
+static mut SEQUENCE: Sequence = unsafe { zeroed() };
 // SAFETY: as above.
 static mut VALIDATE: ValidateContext = unsafe { zeroed() };
 // SAFETY: as above.
