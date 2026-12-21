@@ -11276,6 +11276,21 @@ class RustTaskIdentityTests(unittest.TestCase):
         self.assertEqual(self.read_identity(0, 0, 0, None), -3)
 
 
+def _install_user_plan(test, *ranges):
+    """Expose only the given (address, length, ELF flags) ranges to kernel checks."""
+    plan = _UserBreakPlan.in_dll(test.library, "kernel_elf64_test_plan")
+    saved = bytes(plan)
+    test.addCleanup(ctypes.memmove, ctypes.addressof(plan), saved, len(saved))
+    ctypes.memset(ctypes.addressof(plan), 0, len(saved))
+    plan.flags = 1
+    plan.segment_count = len(ranges)
+    for index, (address, length, flags) in enumerate(ranges):
+        plan.segments[index].virtual_address = address
+        plan.segments[index].memory_size = length
+        plan.segments[index].flags = flags
+    return plan
+
+
 class RustSchedRrIntervalTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -11285,6 +11300,9 @@ class RustSchedRrIntervalTests(unittest.TestCase):
         cls.validate_pid = cls.library.kernel_user_sched_rr_interval_validate
         cls.validate_pid.argtypes = [ctypes.c_int64]
         cls.validate_pid.restype = ctypes.c_int64
+        cls.interval = cls.library.kernel_user_sched_rr_interval
+        cls.interval.argtypes = [ctypes.c_int64, ctypes.c_uint64]
+        cls.interval.restype = ctypes.c_int64
 
     def test_current_and_only_existing_task_are_valid(self):
         self.assertEqual(self.validate_pid(0), 0)
@@ -11299,6 +11317,35 @@ class RustSchedRrIntervalTests(unittest.TestCase):
         for pid in (2, 3, 1 << 31, (1 << 63) - 1):
             with self.subTest(pid=pid):
                 self.assertEqual(self.validate_pid(pid), -3)
+
+    def test_current_task_pids_write_the_complete_zero_timespec(self):
+        for pid in (0, 1):
+            with self.subTest(pid=pid):
+                storage = (ctypes.c_ubyte * 18)(*([0xA5] * 18))
+                pointer = ctypes.addressof(storage) + 1
+                _install_user_plan(self, (pointer, 16, 2))
+                self.assertEqual(self.interval(pid, pointer), 0)
+                self.assertEqual(storage[0], 0xA5)
+                self.assertEqual(bytes(storage)[1:17], bytes(16))
+                self.assertEqual(storage[17], 0xA5)
+
+    def test_invalid_pids_are_rejected_before_output_pointer_validation(self):
+        self.assertEqual(self.interval(-1, 0), -22)
+        self.assertEqual(self.interval(-(1 << 63), 0), -22)
+        self.assertEqual(self.interval(2, 0), -3)
+
+    def test_valid_pid_with_null_output_returns_efault(self):
+        _install_user_plan(self)
+        self.assertEqual(self.interval(0, 0), -14)
+
+    def test_short_or_read_only_output_remains_intact(self):
+        storage = (ctypes.c_ubyte * 16)(*([0xA5] * 16))
+        pointer = ctypes.addressof(storage)
+        for size, flags in ((15, 2), (16, 4)):
+            with self.subTest(size=size, flags=flags):
+                _install_user_plan(self, (pointer, size, flags))
+                self.assertEqual(self.interval(1, pointer), -14)
+                self.assertEqual(bytes(storage), bytes([0xA5]) * 16)
 
 
 class RustIoprioTests(unittest.TestCase):

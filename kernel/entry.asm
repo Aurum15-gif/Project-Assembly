@@ -126,7 +126,7 @@ EXTERN kernel_user_sched_priority_range
 EXTERN kernel_user_membarrier_syscall
 EXTERN kernel_user_umask_update
 EXTERN kernel_user_ioprio_syscall
-EXTERN kernel_user_sched_rr_interval_validate
+EXTERN kernel_user_sched_rr_interval
 EXTERN kernel_user_rt_sigpending_zero
 EXTERN kernel_user_task_identity_read
 EXTERN kernel_user_set_robust_list
@@ -13403,25 +13403,14 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 .sys_rr_interval:
-    ; PID validation is shared with the Rust syscall implementation.
+    ; Rust validates PID and writes the zero scheduler interval.
     mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    call kernel_user_sched_rr_interval_validate
-    test rax, rax
-    js .sys_rr_interval_error
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov esi, 16
-    call kernel_user_range_writable
-    test eax, eax
-    jz .sys_misc_efault
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    xor eax, eax
-    mov [rdi], rax
-    mov [rdi + 8], rax
-    jmp .sys_ret_zero
-.sys_rr_interval_error:
+    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    call kernel_user_sched_rr_interval
     mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
+
 .sys_fchdir:
     ; M400: the pinned directory node survives closing its descriptor.
     ; fd is an unsigned-int syscall argument.

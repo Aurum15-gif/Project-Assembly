@@ -257,8 +257,8 @@ clamping are Rust.
 The membarrier command and flag validation, supported-command query and
 private-expedited registration state are Rust.
 
-The sched_rr_get_interval PID validation is Rust; the zero-length scheduler
-quantum remains a current-task result.
+The sched_rr_get_interval PID validation and zeroed 16-byte timespec copy-out
+are Rust; the scheduler quantum remains zero in the current task model.
 
 The rt_sigpending output-set clearing is Rust; the one-task model has no
 pending signals.
