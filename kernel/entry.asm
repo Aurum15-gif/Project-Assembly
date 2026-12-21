@@ -113,6 +113,7 @@ EXTERN kernel_user_ioprio_syscall
 EXTERN kernel_user_sched_rr_interval_validate
 EXTERN kernel_user_rt_sigpending_zero
 EXTERN kernel_user_task_identity_read
+EXTERN kernel_user_set_tid_address
 EXTERN kernel_user_time_read
 EXTERN kernel_user_getrandom_fill
 EXTERN kernel_user_getcpu
@@ -12821,10 +12822,12 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 
 .sys_set_tid_address:
-    ; M236: remember clear_child_tid (used once threads exist); return the TID.
-    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov [rel kernel_user_clear_child_tid], rax
-    jmp .sys_ret_one
+    ; Rust stores the clear_child_tid pointer and returns the current TID.
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_set_tid_address
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
+    xor eax, eax
+    jmp .user_exit_return
 .sys_chdir:
     ; M400: follow the same checked snapshot walk as open/stat.
     mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
@@ -19044,7 +19047,6 @@ kernel_user_saved_fs_base:
     resq 1
 kernel_user_fs_saved: resb 1
 alignb 8
-kernel_user_clear_child_tid: resq 1
 kernel_user_current_break: resq 1
 kernel_user_mmap_next: resq 1
 kernel_user_sigmask: resq 1
