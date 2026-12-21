@@ -126,6 +126,7 @@ EXTERN ext4_node_permission
 EXTERN ext4_load_inode
 EXTERN ext4_namespace_read_inode
 EXTERN ext4_namespace_copy_block
+EXTERN ext4_stream_directory_block
 EXTERN ext4_mutation_permission
 EXTERN time_calibrate_tsc
 EXTERN time_read_rtc
