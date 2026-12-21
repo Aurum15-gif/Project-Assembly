@@ -1,5 +1,9 @@
 # Project Assembly status
 
+Rust performs pipe reads and writes against the fixed ring buffers, including
+EOF/EAGAIN, wrapped copies, PIPE_BUF atomicity, large-write short results,
+SIGPIPE process exit and EPIPE when the signal is handled or ignored.
+
 This file is the single list of what exists in Project Assembly, what is
 being built now, and what still has to be made. Work items have names, not
 numbers. When something is added, finished or found missing, update this file
