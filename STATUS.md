@@ -245,8 +245,9 @@ Rust dispatches setuid/setgid, setreuid/setregid, setresuid/setresgid and
 setfsuid/setfsgid through the existing credential transactions, which keep
 real/effective/saved/filesystem IDs synchronized and enforce UID capabilities.
 
-The `reboot` capability and magic checks, command results and Ctrl-Alt-Del
-policy updates are Rust. Hardware restart and shutdown remain unsupported.
+Rust dispatches `reboot`, reading the effective capability snapshot and
+updating the shared Ctrl-Alt-Del policy byte; hardware restart and shutdown
+remain unsupported.
 
 Rust dispatches flock to the descriptor validation and shared/exclusive/unlock
 operation handler, including nonblocking variants; the one-task model grants
