@@ -72,6 +72,8 @@ pub mod ioprio;
 pub mod priority;
 #[path = "../../src/syscall/getcpu.rs"]
 pub mod getcpu;
+#[path = "../../src/syscall/rlimit.rs"]
+pub mod rlimit;
 #[path = "../../src/syscall/sched_getaffinity.rs"]
 pub mod sched_getaffinity;
 #[path = "../../src/syscall/sched_policy_update.rs"]

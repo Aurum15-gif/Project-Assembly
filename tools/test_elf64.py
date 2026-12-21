@@ -12520,5 +12520,49 @@ class RustPersonalitySyscallTests(unittest.TestCase):
         self.assertEqual(self.personality(0xFFFFFFFF), 0x1234)
 
 
+class RustRlimitTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
+        cls.getrlimit = cls.library.kernel_user_getrlimit_host
+        cls.getrlimit.argtypes = [ctypes.c_uint64] * 4
+        cls.getrlimit.restype = ctypes.c_int64
+        cls.prlimit64 = cls.library.kernel_user_prlimit64_host
+        cls.prlimit64.argtypes = [ctypes.c_uint64] * 5
+        cls.prlimit64.restype = ctypes.c_int64
+
+    def test_getrlimit_returns_fixed_stack_nofile_and_infinite_limits(self):
+        stack = (ctypes.c_uint64 * 2)()
+        self.assertEqual(self.getrlimit(97, 3, ctypes.addressof(stack), 0x8000), 0)
+        self.assertEqual(tuple(stack), (0x8000, 0x8000))
+
+        nofile = (ctypes.c_uint64 * 2)()
+        self.assertEqual(self.getrlimit(97, 7, ctypes.addressof(nofile), 0x8000), 0)
+        self.assertEqual(tuple(nofile), (1024, 1024))
+
+        unlimited = (ctypes.c_uint64 * 2)()
+        self.assertEqual(self.getrlimit(97, 0, ctypes.addressof(unlimited), 0x8000), 0)
+        self.assertEqual(tuple(unlimited), ((1 << 64) - 1, (1 << 64) - 1))
+
+    def test_getrlimit_checks_resource_before_setrlimit_permission(self):
+        self.assertEqual(self.getrlimit(160, 16, 0, 0x8000), -22)
+        self.assertEqual(self.getrlimit(160, 3, 0, 0x8000), -1)
+        self.assertEqual(self.getrlimit(97, 16, 0, 0x8000), -22)
+        self.assertEqual(self.getrlimit(97, 3, 0, 0x8000), -14)
+
+    def test_prlimit64_validates_pid_resource_and_rejects_updates(self):
+        output = (ctypes.c_uint64 * 2)()
+        self.assertEqual(self.prlimit64(2, 3, 0, ctypes.addressof(output), 0x9000), -3)
+        self.assertEqual(self.prlimit64(1, 16, 0, ctypes.addressof(output), 0x9000), -22)
+        self.assertEqual(self.prlimit64(1, 3, 0x1000, 0, 0x9000), -1)
+        self.assertEqual(self.prlimit64(0, 3, 0, 0, 0x9000), 0)
+        self.assertEqual(self.prlimit64(0, 3, 0, ctypes.addressof(output), 0x9000), 0)
+        self.assertEqual(tuple(output), (0x9000, 0x9000))
+        self.assertEqual(self.prlimit64(0, 3, 0, 0, 0x9000), 0)
+
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

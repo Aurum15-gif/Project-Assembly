@@ -124,6 +124,8 @@ EXTERN kernel_user_set_tid_address
 EXTERN kernel_user_time_read
 EXTERN kernel_user_getrandom_fill
 EXTERN kernel_user_getcpu
+EXTERN kernel_user_getrlimit
+EXTERN kernel_user_prlimit64
 EXTERN kernel_user_personality
 EXTERN kernel_user_rseq
 EXTERN kernel_user_adjtimex_read
@@ -16678,16 +16680,18 @@ kernel_user_exit_handler:
     jmp .sys_wait_echild
 
 .sys_getrlimit:
-    ; M268: getrlimit/setrlimit(resource, rlim) share prlimit64's fixed
-    ; limits (M243); limits cannot be changed yet (-EPERM).
-    mov r13, [rbx + IRQ_FRAME_RDI_OFFSET]
-    cmp r13, LINUX_RLIM_NLIMITS
-    jae .sys_dup_einval
-    cmp rax, LINUX_SYS_SETRLIMIT
-    je .sys_getrlimit_eperm
-    mov r14, [rbx + IRQ_FRAME_RSI_OFFSET]
-    jmp .sys_prlimit64_old
+    ; Rust validates the resource and returns the fixed current limit.
+    mov rdi, [rbx + IRQ_FRAME_RAX_OFFSET]
+    mov rsi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov rdx, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov rcx, [rel kernel_user_stack_bytes]
+    call kernel_user_getrlimit
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
+    xor eax, eax
+    jmp .user_exit_return
+
 .sys_getrlimit_eperm:
+    ; Shared EPERM return path for syscall argument validators.
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EPERM
     xor eax, eax
     jmp .user_exit_return
@@ -17471,56 +17475,16 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 
 .sys_prlimit64:
-    ; M243: prlimit64(pid, resource, new, old) reports fixed limits for the
-    ; one process: RLIMIT_STACK is the mapped stack, RLIMIT_NOFILE is 1024,
-    ; the rest are RLIM_INFINITY. Limits cannot be changed yet (-EPERM).
-    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
-    test rax, rax
-    jz .sys_prlimit64_pid_ok
-    cmp rax, LINUX_INIT_PID
-    je .sys_prlimit64_pid_ok
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ESRCH
+    ; Rust validates PID/resource, rejects updates and writes old limits.
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov rdx, [rbx + IRQ_FRAME_RDX_OFFSET]
+    mov rcx, [rbx + IRQ_FRAME_R10_OFFSET]
+    mov r8, [rel kernel_user_stack_bytes]
+    call kernel_user_prlimit64
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
-.sys_prlimit64_pid_ok:
-    mov r13, [rbx + IRQ_FRAME_RSI_OFFSET]
-    cmp r13, LINUX_RLIM_NLIMITS
-    jb .sys_prlimit64_resource_ok
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EINVAL
-    xor eax, eax
-    jmp .user_exit_return
-.sys_prlimit64_resource_ok:
-    cmp qword [rbx + IRQ_FRAME_RDX_OFFSET], 0
-    je .sys_prlimit64_no_new
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EPERM
-    xor eax, eax
-    jmp .user_exit_return
-.sys_prlimit64_no_new:
-    mov r14, [rbx + IRQ_FRAME_R10_OFFSET]
-    test r14, r14
-    jz .sys_ret_zero
-.sys_prlimit64_old:
-    mov rdi, r14
-    mov esi, 16
-    call kernel_user_range_writable
-    test eax, eax
-    jnz .sys_prlimit64_store
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EFAULT
-    xor eax, eax
-    jmp .user_exit_return
-.sys_prlimit64_store:
-    mov rax, -1
-    cmp r13, LINUX_RLIMIT_STACK
-    jne .sys_prlimit64_not_stack
-    mov rax, [rel kernel_user_stack_bytes]
-.sys_prlimit64_not_stack:
-    cmp r13, LINUX_RLIMIT_NOFILE
-    jne .sys_prlimit64_write
-    mov eax, LINUX_NOFILE_LIMIT
-.sys_prlimit64_write:
-    mov [r14], rax
-    mov [r14 + 8], rax
-    jmp .sys_ret_zero
 
 .sys_set_robust_list:
     ; Rust validates the ABI head size and stores the robust-list pointer.
