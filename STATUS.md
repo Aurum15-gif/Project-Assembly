@@ -1,5 +1,9 @@
 # Project Assembly status
 
+The writev syscall dispatch, full iovec and source-buffer preflight, serial-console
+writes, pipe scatter writes, PIPE_BUF atomicity, partial-write results and
+SIGPIPE/EPIPE handling are Rust.
+
 This file is the single list of what exists in Project Assembly, what is
 being built now, and what still has to be made. Work items have names, not
 numbers. When something is added, finished or found missing, update this file
