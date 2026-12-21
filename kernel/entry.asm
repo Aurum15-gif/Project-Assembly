@@ -100,6 +100,7 @@ EXTERN kernel_user_fd_lowest_free
 EXTERN kernel_user_fd_acquire
 EXTERN kernel_user_fd_release
 EXTERN kernel_user_caps_load
+EXTERN kernel_user_sched_getaffinity
 EXTERN kernel_user_sched_policy_update
 EXTERN kernel_user_priority_syscall
 EXTERN kernel_user_membarrier_syscall
@@ -14595,38 +14596,14 @@ kernel_user_exit_handler:
     jmp .sys_ret_zero
 
 .sys_sched_getaffinity:
-    ; M251: sched_getaffinity(pid, len, mask): the user process runs on one
-    ; CPU, so the mask is CPU 0 only; returns the 8 bytes written.
-    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
-    test rax, rax
-    jz .sys_affinity_pid_ok
-    cmp rax, LINUX_INIT_PID
-    je .sys_affinity_pid_ok
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ESRCH
+    ; Rust validates the PID/length, checks the output range and writes the CPU mask.
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov rdx, [rbx + IRQ_FRAME_RDX_OFFSET]
+    call kernel_user_sched_getaffinity
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
-.sys_affinity_pid_ok:
-    mov rax, [rbx + IRQ_FRAME_RSI_OFFSET]
-    cmp rax, LINUX_CPUMASK_BYTES
-    jb .sys_affinity_einval
-    test rax, 7
-    jz .sys_affinity_len_ok
-.sys_affinity_einval:
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EINVAL
-    xor eax, eax
-    jmp .user_exit_return
-.sys_affinity_len_ok:
-    mov rdi, [rbx + IRQ_FRAME_RDX_OFFSET]
-    mov esi, LINUX_CPUMASK_BYTES
-    call kernel_user_range_writable
-    test eax, eax
-    jz .sys_misc_efault
-    mov rdi, [rbx + IRQ_FRAME_RDX_OFFSET]
-    mov qword [rdi], 1
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_CPUMASK_BYTES
-    xor eax, eax
-    jmp .user_exit_return
-
 .sys_misc_efault:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EFAULT
     xor eax, eax
