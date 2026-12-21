@@ -1,5 +1,9 @@
 # Project Assembly status
 
+Rust performs pipe reads and writes against the fixed ring buffers, including
+EOF/EAGAIN, wrapped copies, PIPE_BUF atomicity, large-write short results,
+SIGPIPE process exit and EPIPE when the signal is handled or ignored.
+
 The writev syscall dispatch, full iovec and source-buffer preflight, serial-console
 writes, pipe scatter writes, PIPE_BUF atomicity, partial-write results and
 SIGPIPE/EPIPE handling are Rust.
@@ -303,6 +307,9 @@ The RDRAND-gated kernel_random_qword helper and its bounded TSC-mix fallback are
 NVMe command submission, bounded completion polling, queue-1 reads and
 writes including Force Unit Access, ext4 block-to-LBA conversion and cache
 invalidation are Rust.
+
+The ext4 allocation metadata write verifier performs FUA writes and checks the
+complete 4-KiB readback before callers publish the new metadata block.
 
 The zero-default Linux descriptor table, including state decoding, stores,
 lowest-free descriptor selection, the close syscall and reference-counted
