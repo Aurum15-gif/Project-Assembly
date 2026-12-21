@@ -1956,6 +1956,84 @@ class SnapshotPathFixture(SnapshotMutationFixture):
         return tuple(c.addressof(buf) for buf in self.user_paths)
 
 
+class SnapshotChmodSyscallTests(SnapshotPathFixture):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.chmod = cls.lib.kernel_user_chmod
+        cls.fchmod = cls.lib.kernel_user_fchmod
+        cls.fchmodat = cls.lib.kernel_user_fchmodat
+        cls.fchmodat2 = cls.lib.kernel_user_fchmodat2
+        cls.chmod.argtypes = [c.c_uint64, c.c_uint64]
+        cls.fchmod.argtypes = [c.c_uint64, c.c_uint64]
+        cls.fchmodat.argtypes = [c.c_uint64, c.c_uint64, c.c_uint64]
+        cls.fchmodat2.argtypes = [c.c_uint64, c.c_uint64, c.c_uint64, c.c_uint64]
+        for entry in (cls.chmod, cls.fchmod, cls.fchmodat, cls.fchmodat2):
+            entry.restype = c.c_int64
+
+    def open_file_fd(self, fd=3, slot=4):
+        self.fds[fd] = 0x08 | slot
+        offset = slot * 32
+        c.c_uint32.from_buffer(self.files, offset + 12).value = 1
+        c.c_uint32.from_buffer(self.files, offset + 16).value = 1
+        c.c_uint64.from_buffer(self.files, offset + 24).value = self.row
+
+    def test_chmod_path_uses_rust_snapshot_metadata_update(self):
+        (path,) = self.paths(b"child\\0")
+        mode = c.c_uint32.from_address(self.row + 4)
+        self.assertEqual(mode.value, 0o100644)
+        self.assertEqual(self.chmod(path, 0o600), 0)
+        self.assertEqual(mode.value, 0o100600)
+        self.assertEqual(self.state.value, 1)
+        self.assert_root_pairs(1)
+
+    def test_fchmod_uses_the_pinned_regular_file_description(self):
+        self.open_file_fd()
+        mode = c.c_uint32.from_address(self.row + 4)
+        self.assertEqual(self.fchmod(3, 0o640), 0)
+        self.assertEqual(mode.value, 0o100640)
+        self.assert_root_pairs(0)
+
+    def test_fchmodat_follows_relative_path_from_at_fdcwd(self):
+        (path,) = self.paths(b"child\\0")
+        self.assertEqual(self.fchmodat((1 << 64) - 100, path, 0o604), 0)
+        self.assertEqual(c.c_uint32.from_address(self.row + 4).value, 0o100604)
+        self.assert_root_pairs(1)
+
+    def test_fchmodat2_empty_path_accepts_file_fd_and_at_fdcwd(self):
+        self.open_file_fd()
+        (empty,) = self.paths(b"\\0")
+        self.assertEqual(self.fchmodat2(3, empty, 0o600, 0x1000), 0)
+        self.assertEqual(c.c_uint32.from_address(self.row + 4).value, 0o100600)
+
+        self.cwd.value = self.root
+        self.assertEqual(self.fchmodat2((1 << 64) - 100, empty, 0o700, 0x1000), 0)
+        self.assertEqual(c.c_uint32.from_address(self.root + 4).value, 0o040700)
+        self.assert_root_pairs(0)
+
+    def test_fchmodat2_rejects_unknown_flags_before_reading_path(self):
+        self.assertEqual(self.fchmodat2((1 << 64) - 100, 0, 0o600, 4), -22)
+        self.assert_root_pairs(0)
+
+    def test_fchmodat2_no_follow_preserves_symlink_unsupported_error(self):
+        self.entries((11, b"child", 7))
+        c.c_uint32.from_address(self.row + 4).value = 0o120777
+        c.c_uint32.from_address(self.row + 56).value = 7
+        (path,) = self.paths(b"child\\0")
+        self.assertEqual(self.fchmodat2((1 << 64) - 100, path, 0o600, 0x100), -95)
+        self.assertEqual(c.c_uint32.from_address(self.row + 4).value, 0o120777)
+        self.assert_root_pairs(1)
+
+    def test_chmod_requires_owner_or_cap_fowner(self):
+        self.fsids[0] = 1234
+        (path,) = self.paths(b"child\\0")
+        self.assertEqual(self.chmod(path, 0o600), -1)
+        self.caps.value = 1 << 3
+        self.assertEqual(self.chmod(path, 0o600), 0)
+        self.assertEqual(c.c_uint32.from_address(self.row + 4).value, 0o100600)
+        self.assert_root_pairs(2)
+
+
 class SnapshotRemovalTests(SnapshotMutationFixture):
     @classmethod
     def setUpClass(cls):
