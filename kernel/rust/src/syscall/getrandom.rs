@@ -8,6 +8,57 @@ const ERRNO_EFAULT: i64 = -14;
 const ERRNO_EINVAL: i64 = -22;
 const ERRNO_ENOSYS: i64 = -38;
 
+const GRND_VALID_FLAGS: u64 = 7;
+
+extern "sysv64" {
+    fn kernel_user_range_writable(address: u64, length: u64) -> u32;
+}
+
+fn getrandom_with_hooks<S, V, F>(
+    output: u64,
+    count: u64,
+    flags: u64,
+    mut is_supported: S,
+    mut is_writable: V,
+    mut fill: F,
+) -> i64
+where
+    S: FnMut() -> bool,
+    V: FnMut(u64, u64) -> bool,
+    F: FnMut(u64, u64) -> i64,
+{
+    if flags & !GRND_VALID_FLAGS != 0 {
+        return ERRNO_EINVAL;
+    }
+    if count == 0 {
+        return 0;
+    }
+    if !is_supported() {
+        return ERRNO_ENOSYS;
+    }
+    let length = core::cmp::min(count, MAX_RANDOM_BYTES);
+    if !is_writable(output, length) {
+        return ERRNO_EFAULT;
+    }
+    fill(output, length)
+}
+
+/// Linux getrandom(2): validate flags and the capped destination before filling.
+#[no_mangle]
+pub extern "sysv64" fn kernel_user_getrandom(output: u64, count: u64, flags: u64) -> i64 {
+    getrandom_with_hooks(
+        output, count, flags, rdrand_available,
+        |address, length| {
+            // SAFETY: the kernel range checker validates the complete output range.
+            unsafe { kernel_user_range_writable(address, length) != 0 }
+        },
+        |address, length| {
+            // SAFETY: the range is checked immediately before this call.
+            unsafe { kernel_user_getrandom_fill(address as *mut u8, length) }
+        },
+    )
+}
+
 const fn rdrand_supported(leaf1_ecx: u32) -> bool {
     leaf1_ecx & RDRAND_MASK != 0
 }
@@ -117,6 +168,71 @@ pub unsafe extern "sysv64" fn kernel_user_getrandom_fill(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn syscall_rejects_unknown_flags_before_zero_count_fast_path() {
+        let mut support_calls = 0;
+        let mut range_calls = 0;
+        let mut fill_calls = 0;
+        assert_eq!(
+            getrandom_with_hooks(0, 0, 8,
+                || { support_calls += 1; true },
+                |_, _| { range_calls += 1; true },
+                |_, _| { fill_calls += 1; 8 }),
+            ERRNO_EINVAL
+        );
+        assert_eq!((support_calls, range_calls, fill_calls), (0, 0, 0));
+    }
+
+    #[test]
+    fn syscall_zero_count_skips_feature_and_user_range_checks() {
+        let mut support_calls = 0;
+        let mut range_calls = 0;
+        assert_eq!(
+            getrandom_with_hooks(0, 0, 7,
+                || { support_calls += 1; false },
+                |_, _| { range_calls += 1; false },
+                |_, _| panic!("zero count must not fill")),
+            0
+        );
+        assert_eq!((support_calls, range_calls), (0, 0));
+    }
+
+    #[test]
+    fn syscall_reports_enosys_before_checking_the_user_range() {
+        let mut range_calls = 0;
+        assert_eq!(
+            getrandom_with_hooks(0x1000, 16, 0,
+                || false,
+                |_, _| { range_calls += 1; true },
+                |_, _| panic!("unsupported hardware must not fill")),
+            ERRNO_ENOSYS
+        );
+        assert_eq!(range_calls, 0);
+    }
+
+    #[test]
+    fn syscall_caps_count_and_validates_the_full_destination_before_fill() {
+        let mut seen_range = None;
+        let mut seen_fill = None;
+        assert_eq!(
+            getrandom_with_hooks(0x1234, u64::MAX, 7,
+                || true,
+                |address, length| { seen_range = Some((address, length)); true },
+                |address, length| { seen_fill = Some((address, length)); length as i64 }),
+            MAX_RANDOM_BYTES as i64
+        );
+        assert_eq!(seen_range, Some((0x1234, MAX_RANDOM_BYTES)));
+        assert_eq!(seen_fill, Some((0x1234, MAX_RANDOM_BYTES)));
+        let mut fill_calls = 0;
+        assert_eq!(
+            getrandom_with_hooks(0x5678, 64, 1,
+                || true, |_, _| false,
+                |_, _| { fill_calls += 1; 64 }),
+            ERRNO_EFAULT
+        );
+        assert_eq!(fill_calls, 0);
+    }
 
     #[test]
     fn fills_full_words_and_a_little_endian_tail() {
