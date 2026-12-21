@@ -308,6 +308,9 @@ NVMe command submission, bounded completion polling, queue-1 reads and
 writes including Force Unit Access, ext4 block-to-LBA conversion and cache
 invalidation are Rust.
 
+The ext4 allocation metadata write verifier performs FUA writes and checks the
+complete 4-KiB readback before callers publish the new metadata block.
+
 The zero-default Linux descriptor table, including state decoding, stores,
 lowest-free descriptor selection, the close syscall and reference-counted
 pipe, eventfd and ext4 resource acquisition and release, are Rust.
