@@ -52,10 +52,10 @@ where
             reached_root = true;
             break;
         }
+        depth = depth.checked_sub(1).ok_or(EIO)?;
         if depth == 0 {
             return Err(EIO);
         }
-        depth -= 1;
         if info.nlink == 0 {
             return Err(ENOENT);
         }
@@ -169,11 +169,33 @@ fn kernel_canonical_name(row: u64, output: &mut [u8; NAME_MAX]) -> Option<usize>
     Some(length)
 }
 
+#[cfg(target_os = "none")]
+fn cwd_pointer() -> *const u64 {
+    let address: u64;
+    // SAFETY: RIP-relative LEA forms the BSS symbol address without a GOT
+    // relocation in the kernel image.
+    unsafe {
+        core::arch::asm!(
+            "lea {}, [rip + {}]",
+            out(reg) address,
+            sym kernel_user_cwd_node,
+            options(nomem, nostack, preserves_flags)
+        );
+    }
+    address as *const u64
+}
+
+#[cfg(not(target_os = "none"))]
+fn cwd_pointer() -> *const u64 {
+    // SAFETY: the host harness supplies the matching kernel-state fixture.
+    unsafe { core::ptr::addr_of_mut!(kernel_user_cwd_node) as *const u64 }
+}
+
 /// Linux getcwd(2), returning the path length including its terminating NUL.
 #[no_mangle]
 pub extern "sysv64" fn kernel_user_getcwd(output: u64, size: u64) -> i64 {
     // SAFETY: the current-directory word is kernel-owned; zero denotes root.
-    let cwd = unsafe { core::ptr::read_volatile(core::ptr::addr_of!(kernel_user_cwd_node)) };
+    let cwd = unsafe { core::ptr::read_volatile(cwd_pointer()) };
     getcwd_with_hooks(
         output,
         size,
