@@ -13,6 +13,7 @@ pub const DUP2: u64 = 33;
 pub const GETITIMER: u64 = 36;
 pub const GETPID: u64 = 39;
 pub const EXIT: u64 = 60;
+pub const UNAME: u64 = 63;
 pub const GETPRIORITY: u64 = 140;
 pub const SETPRIORITY: u64 = 141;
 pub const SCHED_SETPARAM: u64 = 142;
