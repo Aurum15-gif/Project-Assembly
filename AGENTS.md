@@ -289,13 +289,6 @@ and branches in this repository. So:
     a one-line reason and delete its branch.
 - A remote branch with no open PR is either opened as that item's one PR
   (when it is the next item to finish) or deleted if obsolete. Never leave it.
-- **Never block on CI.** Do not run sleep/poll loops, foreground waits, or
-  any command whose purpose is waiting for a check, merge or workflow run,
-  and do not stop to say you are waiting. Check status once, then keep
-  working locally: review the diff, and draft the next Rust module and its
-  tests on a local branch. Do not push that local branch or open its PR
-  until the current PR has merged; then update it onto the new `main` and
-  publish it. Publishing it is its first and only push as a new branch.
 - Before ending a turn, leave at most one open PR, and leave it up to date
   with `main`, with its exact-head checks passing or running, and auto-merge
   on. Never end a turn with a PR that is conflicted, behind or failing
