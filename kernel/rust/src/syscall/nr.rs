@@ -7,6 +7,7 @@ pub const MMAP: u64 = 9;
 pub const MUNMAP: u64 = 11;
 pub const RT_SIGACTION: u64 = 13;
 pub const RT_SIGPROCMASK: u64 = 14;
+pub const READV: u64 = 19;
 pub const SCHED_YIELD: u64 = 24;
 pub const MSYNC: u64 = 26;
 pub const MINCORE: u64 = 27;

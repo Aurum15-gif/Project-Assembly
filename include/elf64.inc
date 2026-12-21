@@ -784,7 +784,6 @@ endstruc
 %define LINUX_SYS_FCNTL        72
 %define LINUX_SYS_PREAD64      17
 %define LINUX_SYS_PWRITE64     18
-%define LINUX_SYS_READV        19
 %define LINUX_IOV_MAX          1024
 %define LINUX_TIMER_ABSTIME    1
 %define LINUX_NSEC_PER_USEC    1000
