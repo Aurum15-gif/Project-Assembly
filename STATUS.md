@@ -175,7 +175,7 @@ and empty-directory removal are Rust. The user pathname adapter handles
 segment-checked copies, cwd and dirfd selection, basename splitting, search
 permissions and disk or mixed-view lookup in Rust.
 
-The user capability snapshot loader (effective, permitted and inheritable sets) is Rust.
+The user capability snapshot loader (effective, permitted and inheritable sets) is Rust. Rust also handles privilege and pathname validation for chroot, pivot_root, umount2, swapon, swapoff and acct, plus vhangup and syslog action, capability and buffer checks.
 
 The Rust syscall dispatcher reads the validated interrupt frame and routes
 task identity, CPU affinity, priority bounds, round-robin interval, yield,

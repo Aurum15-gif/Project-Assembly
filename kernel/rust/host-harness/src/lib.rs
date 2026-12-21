@@ -110,6 +110,8 @@ pub mod sched_rr_interval;
 pub mod rt_sigpending;
 #[path = "../../src/syscall/signal_state.rs"]
 pub mod signal_state;
+#[path = "../../src/syscall/system_admin.rs"]
+pub mod system_admin;
 #[path = "../../src/syscall/ioprio.rs"]
 pub mod ioprio;
 #[path = "../../src/syscall/priority.rs"]
