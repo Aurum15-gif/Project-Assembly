@@ -16,6 +16,11 @@ const EXIT: u32 = 2;
 pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
     let (a, b, c) = (frame.rdi, frame.rsi, frame.rdx);
     let result = match frame.rax {
+        nr::FCNTL => match b as u32 {
+            fd_dup::F_DUPFD => fd_dup::fcntl_dupfd(a, c, false),
+            fd_dup::F_DUPFD_CLOEXEC => fd_dup::fcntl_dupfd(a, c, true),
+            _ => return FALLBACK,
+        },
         nr::DUP => fd_dup::dup(a),
         nr::DUP2 => fd_dup::dup2(a, b),
         nr::DUP3 => fd_dup::dup3(a, b, c),

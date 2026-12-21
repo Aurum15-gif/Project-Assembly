@@ -48,4 +48,5 @@ pub const PKEY_MPROTECT: u64 = 329;
 pub const PKEY_ALLOC: u64 = 330;
 pub const PKEY_FREE: u64 = 331;
 pub const DUP3: u64 = 292;
+pub const FCNTL: u64 = 72;
 pub const RSEQ: u64 = 334;

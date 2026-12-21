@@ -623,8 +623,6 @@ endstruc
 %define LINUX_TIOCSPGRP        0x5410
 %define LINUX_TIOCSWINSZ       0x5414
 %define LINUX_FIONREAD         0x541B
-%define LINUX_F_DUPFD          0
-%define LINUX_F_DUPFD_CLOEXEC  1030
 %define LINUX_FD_CLOEXEC       1
 %define LINUX_FD_CONSOLE       1
 %define LINUX_FD_CLOEXEC_STATE 0x80

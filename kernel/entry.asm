@@ -12950,10 +12950,6 @@ kernel_user_exit_handler:
     je .sys_fcntl_getfl
     cmp rax, LINUX_F_SETFL
     je .sys_fcntl_setfl
-    cmp rax, LINUX_F_DUPFD
-    je .sys_fcntl_dupfd
-    cmp rax, LINUX_F_DUPFD_CLOEXEC
-    je .sys_fcntl_dupfd
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EINVAL
     xor eax, eax
     jmp .user_exit_return
@@ -13034,15 +13030,6 @@ kernel_user_exit_handler:
     not edx
     and [rcx + LINUX_PIPE_FLAGS_OFFSET], dl
     jmp .sys_ret_zero
-.sys_fcntl_dupfd:
-    xor r14d, r14d
-    mov ecx, LINUX_FD_CLOEXEC_STATE
-    cmp rax, LINUX_F_DUPFD_CLOEXEC
-    cmove r14d, ecx
-    mov rdi, [rbx + IRQ_FRAME_RDX_OFFSET]
-    cmp rdi, LINUX_NOFILE_LIMIT
-    jae .sys_dup_einval
-    jmp .sys_fd_allocate_lowest
 .sys_fcntl_getfl:
     ; M286: the console is O_RDWR; a pipe read end O_RDONLY and a write end
     ; O_WRONLY, with O_NONBLOCK when the pipe was made non-blocking.
@@ -15341,20 +15328,6 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 .sys_priority_esrch:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ESRCH
-    xor eax, eax
-    jmp .user_exit_return
-.sys_fd_allocate_lowest:
-    ; RDI = first candidate, R15D = shared type, R14D = close-on-exec bit.
-    call kernel_user_fd_lowest_free
-    test rax, rax
-    js .sys_ret_emfile
-    mov r13, rax
-    mov esi, r15d
-    or esi, r14d
-    call kernel_user_fd_acquire
-    mov rdi, r13
-    call kernel_user_fd_store
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], r13
     xor eax, eax
     jmp .user_exit_return
 .sys_ret_emfile:

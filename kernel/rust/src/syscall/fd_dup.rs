@@ -5,6 +5,8 @@ use super::fd_table;
 const FD_TYPE_MASK: u32 = 0x7f;
 const FD_CLOEXEC_STATE: u32 = 0x80;
 const O_CLOEXEC: u32 = 0x80000;
+pub const F_DUPFD: u32 = 0;
+pub const F_DUPFD_CLOEXEC: u32 = 1030;
 const NOFILE_LIMIT: u64 = fd_table::NOFILE_LIMIT as u64;
 
 const EBADF: i64 = -9;
@@ -49,23 +51,39 @@ fn linux_fd(value: u64) -> u64 {
     u64::from(value as u32)
 }
 
-fn duplicate_lowest<O: DescriptorOps>(ops: &mut O, old_fd: u64) -> i64 {
+fn duplicate_minimum<O: DescriptorOps>(
+    ops: &mut O,
+    old_fd: u64,
+    minimum: u64,
+    close_on_exec: bool,
+) -> i64 {
     let old_fd = linux_fd(old_fd);
     let old_state = ops.state(old_fd);
     if old_state == 0 {
         return EBADF;
     }
+    if minimum >= NOFILE_LIMIT {
+        return EINVAL;
+    }
 
-    let new_fd = ops.lowest_free(0);
+    let new_fd = ops.lowest_free(minimum);
     if new_fd == u64::MAX || new_fd >= NOFILE_LIMIT {
         return EMFILE;
     }
 
-    let new_state = old_state & FD_TYPE_MASK;
-    ops.acquire(new_fd, new_state);
+    let mut new_state = old_state & FD_TYPE_MASK;
+    if close_on_exec {
+        new_state |= FD_CLOEXEC_STATE;
+    }
+    ops.acquire(new_fd, new_state & FD_TYPE_MASK);
     ops.store(new_fd, new_state);
     new_fd as i64
 }
+
+fn duplicate_lowest<O: DescriptorOps>(ops: &mut O, old_fd: u64) -> i64 {
+    duplicate_minimum(ops, old_fd, 0, false)
+}
+
 
 fn duplicate_to<O: DescriptorOps>(
     ops: &mut O,
@@ -123,6 +141,11 @@ fn duplicate_three<O: DescriptorOps>(
         flags & O_CLOEXEC != 0,
         true,
     )
+}
+
+/// F_DUPFD/F_DUPFD_CLOEXEC: allocate the lowest free fd at or above minimum.
+pub fn fcntl_dupfd(old_fd: u64, minimum: u64, close_on_exec: bool) -> i64 {
+    duplicate_minimum(&mut KernelDescriptorOps, old_fd, minimum, close_on_exec)
 }
 
 /// Linux dup(oldfd): duplicate onto the lowest free descriptor.
@@ -222,6 +245,11 @@ mod tests {
         assert_eq!(table.state(8), u32::from(fd_table::FD_CONSOLE) | FD_CLOEXEC_STATE);
         assert_eq!(duplicate_three(&mut table, 6, 9, 0), 9);
         assert_eq!(table.state(9), u32::from(fd_table::FD_CONSOLE));
+
+        table.states[10] = fd_table::FD_EXT4_READ | 2;
+        assert_eq!(duplicate_minimum(&mut table, 10, 12, true), 12);
+        assert_eq!(table.state(12), fd_table::FD_EXT4_READ | 2 | FD_CLOEXEC_STATE);
+        assert_eq!(duplicate_minimum(&mut table, 10, NOFILE_LIMIT, false), EINVAL);
 
         assert_eq!(duplicate_three(&mut table, 6, 6, 0), EINVAL);
         assert_eq!(duplicate_three(&mut table, 6, 10, 1), EINVAL);
