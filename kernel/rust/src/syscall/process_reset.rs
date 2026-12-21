@@ -113,7 +113,7 @@ fn exit_status_pointer() -> *mut u64 {
 
 #[cfg(target_os = "none")]
 #[inline]
-fn exit_count_pointer() -> *mut u64 {
+pub(crate) fn exit_count_pointer() -> *mut u64 {
     kernel_symbol_pointer!(kernel_user_exit_count) as *mut u64
 }
 #[cfg(all(not(target_os = "none"), not(test)))]
