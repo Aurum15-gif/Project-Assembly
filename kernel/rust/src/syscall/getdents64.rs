@@ -62,6 +62,12 @@ unsafe fn read_u64(address: u64) -> u64 {
 }
 
 #[inline]
+unsafe fn read_u8(address: u64) -> u8 {
+    // SAFETY: callers pass a byte address within a validated ext4 dirent.
+    unsafe { core::ptr::read(address as *const u8) }
+}
+
+#[inline]
 unsafe fn read_u16(address: u64) -> u16 {
     // SAFETY: callers pass a field address within a validated ext4 dirent.
     unsafe { core::ptr::read_unaligned(address as *const u16) }
@@ -127,7 +133,7 @@ unsafe fn store_directory_position(row: *mut u8, position: u64) {
 #[cfg(not(test))]
 unsafe fn directory_record(node: u64, position: u64) -> Option<u64> {
     // SAFETY: the caller has validated this pinned row and passes a record boundary.
-    let record = unsafe { super::super::super::fs::ext4_stream::ext4_user_directory_record(node, position) };
+    let record = unsafe { crate::fs::ext4_stream::ext4_user_directory_record(node, position) };
     if record == 0 { None } else { Some(record) }
 }
 
@@ -200,7 +206,7 @@ unsafe fn finish_read(
     unsafe { store_directory_position(descriptor_row, position) };
     if bytes_written != 0 {
         // SAFETY: node is the live, pinned directory row used by the validated walk.
-        super::super::super::fs::ext4_times::ext4_snapshot_touch_atime(node as *mut u8);
+        crate::fs::ext4_times::ext4_snapshot_touch_atime(node as *mut u8);
     }
     bytes_written as i64
 }
@@ -231,13 +237,13 @@ pub fn kernel_user_getdents64(frame: &mut IrqFrame) -> i64 {
     // directory record chain, and confirms that position is a valid cookie.
     // SAFETY: node is pinned by the live descriptor and remains stable here.
     if unsafe {
-        super::super::super::fs::ext4_stream::ext4_user_validate_directory(position, node)
+        crate::fs::ext4_stream::ext4_user_validate_directory(position, node)
     } != 0 {
         return ERRNO_EIO;
     }
     // SAFETY: validation established the complete directory row.
     let size = u64::from(unsafe { read_u32(node + NODE_SIZE_OFFSET) });
-    let has_filetype = super::super::super::fs::ext4_directory::ext4_directory_has_filetype();
+    let has_filetype = crate::fs::ext4_directory::ext4_directory_has_filetype();
     let mut output = frame.rsi;
     let mut remaining = u64::from(frame.rdx as u32);
     let mut bytes_written = 0u64;
@@ -267,7 +273,7 @@ pub fn kernel_user_getdents64(frame: &mut IrqFrame) -> i64 {
         // use a 16-bit name_len and always report DT_UNKNOWN to Linux.
         let name_length = if has_filetype {
             // SAFETY: the validated record has its 8-byte ext4 header.
-            unsafe { core::ptr::read(first_record.wrapping_add(6) as *const u8) as u16 }
+            u16::from(unsafe { read_u8(first_record + 6) })
         } else {
             // SAFETY: the validated record has its 8-byte ext4 header.
             unsafe { read_u16(first_record + 6) }
@@ -321,14 +327,14 @@ pub fn kernel_user_getdents64(frame: &mut IrqFrame) -> i64 {
         let inode = unsafe { read_u32(record) };
         let name_length = if has_filetype {
             // SAFETY: the validated record has an 8-byte header.
-            unsafe { core::ptr::read(record.wrapping_add(6) as *const u8) as u16 }
+            u16::from(unsafe { read_u8(record + 6) })
         } else {
             // SAFETY: the validated record has an 8-byte header.
             unsafe { read_u16(record + 6) }
         };
         // SAFETY: the validated record has its ext4 file_type byte.
         let file_type = if has_filetype {
-            unsafe { core::ptr::read(record.wrapping_add(7) as *const u8) }
+            unsafe { read_u8(record + 7) }
         } else {
             0
         };
