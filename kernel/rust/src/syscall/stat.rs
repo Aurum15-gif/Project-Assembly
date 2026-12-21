@@ -269,21 +269,30 @@ fn row_for_descriptor(state: u32, directory: bool) -> Result<u64, i64> {
     Ok(row)
 }
 
-fn empty_path_target(dirfd: i32) -> Result<StatTarget, i64> {
-    if dirfd == AT_FDCWD { return Ok(StatTarget::CurrentDirectory); }
-    let state = fd_table::kernel_user_fd_state_impl(u64::from(dirfd as u32));
-    if state == 0 { return Err(EBADF); }
+fn descriptor_target_from_state(state: u32) -> Result<StatTarget, i64> {
+    if state == 0 {
+        return Err(EBADF);
+    }
     let kind = state & FD_TYPE_MASK;
     if kind & u32::from(fd_table::FD_EXT4_READ) != 0 {
         return Ok(StatTarget::Ext4File(state));
     }
-    if kind & u32::from(fd_table::FD_EVENTFD | fd_table::FD_PIPE_READ | fd_table::FD_PIPE_WRITE) != 0 {
+    if kind
+        & u32::from(fd_table::FD_EVENTFD | fd_table::FD_PIPE_READ | fd_table::FD_PIPE_WRITE)
+        != 0
+    {
         return Ok(StatTarget::Special(kind));
     }
     if kind & u32::from(fd_table::FD_EXT4_DIR) != 0 {
         return Ok(StatTarget::Ext4Directory(state));
     }
     Ok(StatTarget::Special(kind))
+}
+
+fn empty_path_target(dirfd: i32) -> Result<StatTarget, i64> {
+    if dirfd == AT_FDCWD { return Ok(StatTarget::CurrentDirectory); }
+    let state = fd_table::kernel_user_fd_state_impl(u64::from(dirfd as u32));
+    descriptor_target_from_state(state)
 }
 
 fn validate_newfstatat_flags(flags: u32) -> Result<(), i64> {
@@ -373,15 +382,9 @@ fn write_stat_target(output: u64, target: StatTarget) -> i64 {
 pub extern "sysv64" fn kernel_user_fstat(fd: u64, output: u64) -> i64 {
     let state = fd_table::kernel_user_fd_state_impl(u64::from(fd as u32));
     if state == 0 { return EBADF; }
-    let kind = state & FD_TYPE_MASK;
-    let target = if kind & u32::from(fd_table::FD_EXT4_READ) != 0 {
-        StatTarget::Ext4File(state)
-    } else if kind & u32::from(fd_table::FD_EVENTFD | fd_table::FD_PIPE_READ | fd_table::FD_PIPE_WRITE) != 0 {
-        StatTarget::Special(kind)
-    } else if kind & u32::from(fd_table::FD_EXT4_DIR) != 0 {
-        StatTarget::Ext4Directory(state)
-    } else {
-        StatTarget::Special(kind)
+    let target = match descriptor_target_from_state(state) {
+        Ok(value) => value,
+        Err(error) => return error,
     };
     write_stat_target(output, target)
 }
@@ -402,6 +405,35 @@ pub extern "sysv64" fn kernel_user_newfstatat(dirfd: u64, path: u64, output: u64
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn descriptor_state_classification_matches_fstat_object_types() {
+        assert_eq!(descriptor_target_from_state(0), Err(EBADF));
+        assert_eq!(
+            descriptor_target_from_state(u32::from(fd_table::FD_CONSOLE)),
+            Ok(StatTarget::Special(u32::from(fd_table::FD_CONSOLE)))
+        );
+        assert_eq!(
+            descriptor_target_from_state(u32::from(fd_table::FD_EXT4_READ) | 3),
+            Ok(StatTarget::Ext4File(u32::from(fd_table::FD_EXT4_READ) | 3))
+        );
+        assert_eq!(
+            descriptor_target_from_state(u32::from(fd_table::FD_EXT4_DIR) | 2),
+            Ok(StatTarget::Ext4Directory(u32::from(fd_table::FD_EXT4_DIR) | 2))
+        );
+        assert_eq!(
+            descriptor_target_from_state(fd_table::FD_EVENTFD),
+            Ok(StatTarget::Special(fd_table::FD_EVENTFD))
+        );
+        assert_eq!(
+            descriptor_target_from_state(fd_table::FD_PIPE_READ),
+            Ok(StatTarget::Special(fd_table::FD_PIPE_READ))
+        );
+        assert_eq!(
+            descriptor_target_from_state(fd_table::FD_PIPE_WRITE),
+            Ok(StatTarget::Special(fd_table::FD_PIPE_WRITE))
+        );
+    }
 
     #[test]
     fn special_stat_records_match_console_pipe_and_eventfd() {
