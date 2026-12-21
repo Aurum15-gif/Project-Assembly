@@ -498,7 +498,6 @@ endstruc
 %define RDRAND_RETRY_LIMIT     10
 %define FIXTURE_RANDOM_BYTES   16
 %define LINUX_ENOMEM           12
-%define LINUX_SYS_IOCTL        16
 %define LINUX_SYS_WRITEV       20
 %define LINUX_IOV_MAX          1024
 %define LINUX_PRIO_USER        2
@@ -572,14 +571,6 @@ endstruc
 %define LINUX_CAP_HIGH_ALL     0x000001FF
 %define LINUX_SYS_CAPSET       126
 %define LINUX_CAP_SETPCAP      8
-%define LINUX_TCGETS           0x5401
-%define LINUX_TCSETS           0x5402
-%define LINUX_TCSETSF          0x5404
-%define LINUX_TERMIOS_SIZE     36
-%define LINUX_WINSIZE_SIZE     8
-%define LINUX_TIOCSPGRP        0x5410
-%define LINUX_TIOCSWINSZ       0x5414
-%define LINUX_FIONREAD         0x541B
 %define LINUX_FD_CLOEXEC       1
 %define LINUX_FD_CONSOLE       1
 %define LINUX_FD_CLOEXEC_STATE 0x80
