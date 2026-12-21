@@ -12411,5 +12411,53 @@ class RustCredentialUpdateTests(unittest.TestCase):
         self.assertEqual((tuple(self.ids[:]), tuple(self.fsids[:])), before)
 
 
+class RustRseqSyscallTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
+        cls.rseq = cls.library.kernel_user_rseq_host
+        cls.rseq.argtypes = [ctypes.c_uint64] * 5
+        cls.rseq.restype = ctypes.c_int64
+        cls.reset = cls.library.kernel_user_rseq_reset
+        cls.reset.argtypes = []
+        cls.reset.restype = None
+
+    def setUp(self):
+        self.reset()
+        self.storage = ctypes.create_string_buffer(128)
+        self.pointer = (ctypes.addressof(self.storage) + 31) & ~31
+        ctypes.memset(self.pointer, 0xA5, 64)
+
+    def test_register_duplicate_mismatch_and_unregister(self):
+        self.assertEqual(self.rseq(self.pointer, 32, 0, 5, 1), 0)
+        self.assertEqual(ctypes.string_at(self.pointer, 8), bytes(8))
+        self.assertEqual(self.rseq(self.pointer, 32, 0, 5, 1), -16)
+        self.assertEqual(self.rseq(self.pointer + 32, 32, 0, 5, 1), -22)
+        self.assertEqual(self.rseq(self.pointer, 32, 0, 6, 1), -1)
+        self.assertEqual(self.rseq(self.pointer, 32, 1, 6, 1), -1)
+        self.assertEqual(self.rseq(self.pointer, 32, 1, 5, 1), 0)
+        self.assertEqual(self.rseq(self.pointer, 32, 1, 5, 1), -22)
+
+    def test_registration_validates_flags_length_pointer_alignment_and_range(self):
+        self.assertEqual(self.rseq(0, 32, 0, 5, 1), -22)
+        self.assertEqual(self.rseq(self.pointer + 1, 32, 0, 5, 1), -22)
+        self.assertEqual(self.rseq(self.pointer, 31, 0, 5, 1), -22)
+        self.assertEqual(self.rseq(self.pointer, 32, 2, 5, 1), -22)
+        self.assertEqual(self.rseq(self.pointer, 32, 0, 5, 0), -14)
+        self.assertEqual(self.rseq(self.pointer, 32, 0, 5, 1), 0)
+
+    def test_syscall_arguments_retain_the_original_32_bit_truncation(self):
+        self.assertEqual(
+            self.rseq(self.pointer, (1 << 32) | 32, 1 << 32, (1 << 32) | 5, 1),
+            0,
+        )
+        self.assertEqual(
+            self.rseq(self.pointer, 32, (1 << 32) | 1, (1 << 32) | 5, 1),
+            0,
+        )
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
