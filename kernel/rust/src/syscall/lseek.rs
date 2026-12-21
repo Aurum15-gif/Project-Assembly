@@ -29,6 +29,7 @@ unsafe extern "C" {
 static mut kernel_user_ext4_files: [u8; fd_table::EXT4_FD_COUNT * fd_table::EXT4_FD_SIZE] =
     [0; fd_table::EXT4_FD_COUNT * fd_table::EXT4_FD_SIZE];
 
+#[cfg(not(test))]
 unsafe extern "sysv64" {
     fn ext4_user_validate_directory(cookie: u64, row: u64) -> u32;
 }
@@ -214,6 +215,7 @@ where
 }
 
 /// Linux lseek(fd, offset, whence).
+#[cfg(not(test))]
 #[no_mangle]
 pub extern "sysv64" fn kernel_user_lseek(fd: u64, offset: u64, whence: u64) -> i64 {
     lseek_with_validator(fd, offset, whence, |cookie, node| {
@@ -223,7 +225,7 @@ pub extern "sysv64" fn kernel_user_lseek(fd: u64, offset: u64, whence: u64) -> i
     })
 }
 
-#[cfg(not(target_os = "none"))]
+#[cfg(all(not(test), not(target_os = "none")))]
 #[no_mangle]
 pub extern "sysv64" fn kernel_user_lseek_host(fd: u64, offset: u64, whence: u64) -> i64 {
     kernel_user_lseek(fd, offset, whence)
