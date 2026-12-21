@@ -1979,7 +1979,7 @@ class SnapshotChmodSyscallTests(SnapshotPathFixture):
         c.c_uint64.from_buffer(self.files, offset + 24).value = self.row
 
     def test_chmod_path_uses_rust_snapshot_metadata_update(self):
-        (path,) = self.paths(b"child\\0")
+        (path,) = self.paths(b"child\0")
         mode = c.c_uint32.from_address(self.row + 4)
         self.assertEqual(mode.value, 0o100644)
         self.assertEqual(self.chmod(path, 0o600), 0)
@@ -1995,14 +1995,14 @@ class SnapshotChmodSyscallTests(SnapshotPathFixture):
         self.assert_root_pairs(0)
 
     def test_fchmodat_follows_relative_path_from_at_fdcwd(self):
-        (path,) = self.paths(b"child\\0")
+        (path,) = self.paths(b"child\0")
         self.assertEqual(self.fchmodat((1 << 64) - 100, path, 0o604), 0)
         self.assertEqual(c.c_uint32.from_address(self.row + 4).value, 0o100604)
         self.assert_root_pairs(1)
 
     def test_fchmodat2_empty_path_accepts_file_fd_and_at_fdcwd(self):
         self.open_file_fd()
-        (empty,) = self.paths(b"\\0")
+        (empty,) = self.paths(b"\0")
         self.assertEqual(self.fchmodat2(3, empty, 0o600, 0x1000), 0)
         self.assertEqual(c.c_uint32.from_address(self.row + 4).value, 0o100600)
 
@@ -2019,14 +2019,14 @@ class SnapshotChmodSyscallTests(SnapshotPathFixture):
         self.entries((11, b"child", 7))
         c.c_uint32.from_address(self.row + 4).value = 0o120777
         c.c_uint32.from_address(self.row + 56).value = 7
-        (path,) = self.paths(b"child\\0")
+        (path,) = self.paths(b"child\0")
         self.assertEqual(self.fchmodat2((1 << 64) - 100, path, 0o600, 0x100), -95)
         self.assertEqual(c.c_uint32.from_address(self.row + 4).value, 0o120777)
         self.assert_root_pairs(1)
 
     def test_chmod_requires_owner_or_cap_fowner(self):
         self.fsids[0] = 1234
-        (path,) = self.paths(b"child\\0")
+        (path,) = self.paths(b"child\0")
         self.assertEqual(self.chmod(path, 0o600), -1)
         self.caps.value = 1 << 3
         self.assertEqual(self.chmod(path, 0o600), 0)
