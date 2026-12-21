@@ -362,6 +362,8 @@ limits, unlimited defaults and validated rlimit copy-out are Rust.
 
 The getrusage selector validation, complete writable-range check and zeroed 144-byte usage record are Rust.
 
+The readv syscall dispatch, iovec validation, console EOF behavior, pipe scatter reads and ring-buffer cursor updates are Rust; vectored reads from regular files and eventfds retain their existing errno results.
+
 The Linux `getrandom` flags, zero-count handling, RDRAND feature gate, capped user-range validation, bounded retries, partial-read behavior and little-endian buffer filling are Rust.
 
 **Still assembly**, in the order to port them (leaf modules first, so each

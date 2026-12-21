@@ -122,6 +122,7 @@ EXTERN kernel_user_set_utsname
 EXTERN kernel_user_signal_handler
 EXTERN kernel_user_ioctl_readonly
 EXTERN kernel_user_poll
+EXTERN kernel_user_readv
 EXTERN ext4_node_permission
 EXTERN ext4_mutation_permission
 EXTERN time_calibrate_tsc
@@ -10724,8 +10725,6 @@ kernel_user_exit_handler:
     je .sys_preadv
     cmp rax, LINUX_SYS_PWRITEV
     je .sys_preadv
-    cmp rax, LINUX_SYS_READV
-    je .sys_readv
     cmp rax, LINUX_SYS_PIPE
     je .sys_pipe
     cmp rax, LINUX_SYS_PIPE2
@@ -13196,110 +13195,15 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 
 .sys_readv:
-    ; M258: readv on fds 0-2 reports end of input, like read (M247).
-    ; M287: readv on a pipe read end scatters its bytes over the iovecs.
+    ; PREADV2 with position -1 shares readv semantics. Its Rust helper
+    ; validates and scatters the already-selected pipe/console input.
     mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    call kernel_user_fd_state
-    test eax, eax
-    jz .sys_ret_ebadf
-    and eax, LINUX_FD_TYPE_MASK
-    cmp eax, LINUX_FD_CONSOLE
-    je .sys_readv_console
-    test eax, LINUX_FD_EXT4_READ
-    jnz .sys_ret_ebadf                   ; regular-file readv is not implemented
-    test eax, LINUX_FD_EVENTFD          ; M288: no vectored eventfd I/O
-    jnz .sys_dup_einval
-    test eax, LINUX_FD_PIPE_READ
-    jnz .sys_readv_pipe
-    test eax, LINUX_FD_PIPE_WRITE
-    jnz .sys_ret_ebadf
-    test eax, LINUX_FD_EXT4_DIR
-    jnz .sys_read_isdir
-    jmp .sys_ret_ebadf
-.sys_readv_pipe:
-    mov r14, [rbx + IRQ_FRAME_RDX_OFFSET]
-    cmp r14, LINUX_IOV_MAX
-    ja .sys_dup_einval
-    test r14, r14
-    jz .sys_ret_zero
-    ; M307: the iovec array must be readable before anything else.
-    mov r12d, eax
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov rsi, r14
-    shl rsi, 4
-    call kernel_user_range_readable
-    test eax, eax
-    jz .sys_misc_efault
-    mov eax, r12d
-    and eax, LINUX_FD_PIPE_INDEX_MASK
-    imul eax, eax, LINUX_PIPE_SIZE
-    lea r13, [rel kernel_user_pipes]
-    add r13, rax
-    cmp dword [r13 + LINUX_PIPE_COUNT_OFFSET], 0
-    jne .sys_readv_pipe_table
-    cmp byte [r13 + LINUX_PIPE_WRITERS_OFFSET], 0
-    je .sys_ret_zero
-    jmp .sys_pipe_eagain
-.sys_readv_pipe_table:
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], 0   ; bytes copied so far
-    mov r12, [rbx + IRQ_FRAME_RSI_OFFSET]
-    xor r15d, r15d
-.sys_readv_pipe_iov:
-    cmp r15, r14
-    jae .sys_readv_pipe_done
-    cmp dword [r13 + LINUX_PIPE_COUNT_OFFSET], 0
-    je .sys_readv_pipe_done
-    mov rsi, [r12 + 8]
-    mov eax, [r13 + LINUX_PIPE_COUNT_OFFSET]
-    cmp rsi, rax
-    cmova rsi, rax
-    test rsi, rsi
-    jz .sys_readv_pipe_next
-    mov rdi, [r12]
-    call kernel_user_range_writable
-    test eax, eax
-    jnz .sys_readv_pipe_copy
-    cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], 0
-    je .sys_misc_efault
-    jmp .sys_readv_pipe_done
-.sys_readv_pipe_copy:
-    mov rsi, [r12 + 8]                  ; recompute the chunk after the call
-    mov eax, [r13 + LINUX_PIPE_COUNT_OFFSET]
-    cmp rsi, rax
-    cmova rsi, rax
-    add [rbx + IRQ_FRAME_RAX_OFFSET], rsi
-    sub [r13 + LINUX_PIPE_COUNT_OFFSET], esi
-    mov rdi, [r12]
-    mov edx, [r13 + LINUX_PIPE_HEAD_OFFSET]
-.sys_readv_pipe_byte:
-    movzx eax, byte [r13 + rdx]
-    mov [rdi], al
-    inc rdi
-    inc edx
-    and edx, LINUX_PIPE_CAPACITY - 1
-    dec rsi
-    jnz .sys_readv_pipe_byte
-    mov [r13 + LINUX_PIPE_HEAD_OFFSET], edx
-.sys_readv_pipe_next:
-    add r12, LINUX_IOVEC_SIZE
-    inc r15
-    jmp .sys_readv_pipe_iov
-.sys_readv_pipe_done:
+    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov rdx, [rbx + IRQ_FRAME_RDX_OFFSET]
+    call kernel_user_readv
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
-.sys_readv_console:
-    mov rsi, [rbx + IRQ_FRAME_RDX_OFFSET]
-    cmp rsi, LINUX_IOV_MAX
-    ja .sys_dup_einval
-    test rsi, rsi
-    jz .sys_ret_zero
-    ; M307: end of input only after the iovec array proves readable.
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    shl rsi, 4
-    call kernel_user_range_readable
-    test eax, eax
-    jz .sys_misc_efault
-    jmp .sys_ret_zero
 
 .sys_fchown:
     mov r15d, [rbx + IRQ_FRAME_RDI_OFFSET]

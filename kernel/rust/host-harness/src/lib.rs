@@ -46,6 +46,8 @@ pub mod sync;
 pub mod fadvise;
 #[path = "../../src/syscall/flock.rs"]
 pub mod flock;
+#[path = "../../src/syscall/readv.rs"]
+pub mod readv;
 #[path = "../../src/syscall/reboot.rs"]
 pub mod reboot;
 #[path = "../../src/syscall/mincore.rs"]

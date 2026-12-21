@@ -12,6 +12,7 @@ pub const DUP: u64 = 32;
 pub const DUP2: u64 = 33;
 pub const GETITIMER: u64 = 36;
 pub const GETPID: u64 = 39;
+pub const READV: u64 = 19;
 pub const EXIT: u64 = 60;
 pub const UNAME: u64 = 63;
 pub const GETPRIORITY: u64 = 140;
