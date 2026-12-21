@@ -100,6 +100,7 @@ EXTERN kernel_user_fd_lowest_free
 EXTERN kernel_user_fd_acquire
 EXTERN kernel_user_fd_release
 EXTERN kernel_user_caps_load
+EXTERN kernel_user_membarrier_syscall
 EXTERN kernel_user_umask_update
 EXTERN kernel_user_ioprio_syscall
 EXTERN kernel_user_sched_rr_interval_validate
@@ -13698,33 +13699,18 @@ kernel_user_exit_handler:
     jmp .sys_ret_zero
 
 .sys_membarrier:
-    ; M273: membarrier(cmd, flags, cpu_id). One CPU, so a valid barrier is
-    ; already satisfied. QUERY lists GLOBAL and PRIVATE_EXPEDITED (which
-    ; needs registration first, else -EPERM); other commands -EINVAL.
-    cmp dword [rbx + IRQ_FRAME_RSI_OFFSET], 0
-    jne .sys_dup_einval
-    mov eax, [rbx + IRQ_FRAME_RDI_OFFSET]
-    test eax, eax
-    jnz .sys_membarrier_not_query
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_MEMBARRIER_SUPPORTED
+    ; Rust validates commands and returns the updated per-process registration state.
+    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov esi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    movzx edx, byte [rel kernel_user_membarrier_registered]
+    call kernel_user_membarrier_syscall
+    mov ecx, eax
+    shr rax, 32
+    mov [rel kernel_user_membarrier_registered], al
+    movsxd rax, ecx
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
-.sys_membarrier_not_query:
-    cmp eax, LINUX_MEMBARRIER_CMD_GLOBAL
-    je .sys_ret_zero
-    cmp eax, LINUX_MEMBARRIER_CMD_REGISTER_PRIVATE_EXPEDITED
-    jne .sys_membarrier_not_register
-    mov byte [rel kernel_user_membarrier_registered], 1
-    jmp .sys_ret_zero
-.sys_membarrier_not_register:
-    cmp eax, LINUX_MEMBARRIER_CMD_PRIVATE_EXPEDITED
-    jne .sys_dup_einval
-    cmp byte [rel kernel_user_membarrier_registered], 0
-    jne .sys_ret_zero
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EPERM
-    xor eax, eax
-    jmp .user_exit_return
-
 .sys_getcpu:
     ; M272: getcpu(cpu, node, tcache). The process runs on CPU 0, NUMA
     ; node 0; a NULL pointer is skipped, an unwritable one is -EFAULT.
