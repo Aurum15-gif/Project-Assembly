@@ -107,8 +107,5 @@ or target-SSD write is performed here.
 
 ## Validation
 
-`tools/test_paging_teardown.py` provides 40 reference-model and source-contract
-checks covering bounded progress, resume ordering, child unmap failures, huge
-and untracked residuals, table/root release failures, lock/IF requirements,
-budget limits, caller data/metadata retention, array alias rejection, inventory
-revalidation, and the finalizer boundary. It does not execute NASM machine code.
+The Rust implementation is tested by `cargo test` in `make check-boot`,
+and startup behavior by the QEMU boot test (`make boot-test`).

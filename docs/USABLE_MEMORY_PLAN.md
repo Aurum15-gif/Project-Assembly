@@ -86,12 +86,5 @@ for ACPI Reclaim and boot-services memory, and test under real UEFI firmware.
 
 ## Validation
 
-`tools/test_memory_planner.py` exercises a Python reference model for page
-rounding, descriptor and boot-reservation subtraction, full-range removal,
-left/right trims, splitting, sorting, adjacent-range merging, conventional-range
-overlap rejection, runtime-attributed range exclusion, partial inventory
-rejection, and output-capacity failure.
-`tools/check_source.py` checks the ABI, startup call ordering, bounds, and
-read-only contract. Rust tests call the exported planner with synthetic
-inventories to check page-zero exclusion, overlapping and adjacent inputs,
-runtime blockers, rounded overlays, capacity errors and overflow.
+The Rust implementation is tested by `cargo test` in `make check-boot`,
+and startup behavior by the QEMU boot test (`make boot-test`).

@@ -38,14 +38,13 @@ class NativeValidationWorkflowTests(unittest.TestCase):
 
     def test_workflow_runs_all_bounded_host_validation_groups_in_parallel(self) -> None:
         step = self.source.split("      - name: Run bounded host validation groups in parallel", 1)[1].split("      - name:", 1)[0]
-        for target in ("check-audit", "check-boot", "check-build-transaction", "check-firmware", "check-memory"):
+        for target in ("check-audit", "check-boot", "check-build-transaction", "check-memory"):
             with self.subTest(target=target):
                 self.assertIn(f"run_group {target} &", step)
         for target, output in (
             ("check-audit", "audit"),
             ("check-boot", "boot_tests"),
             ("check-build-transaction", "build_transaction"),
-            ("check-firmware", "firmware"),
             ("check-memory", "memory"),
         ):
             with self.subTest(target=target):
@@ -110,7 +109,7 @@ class NativeValidationWorkflowTests(unittest.TestCase):
                          "qemu-nmi-test", "qemu-mce-test", "qemu-double-fault-test", "debian-test"):
             with self.subTest(step_id=step_id):
                 self.assertIn(f"steps.{step_id}.outcome", report_step)
-        for output in ("audit", "boot_tests", "build_transaction", "firmware", "memory"):
+        for output in ("audit", "boot_tests", "build_transaction", "memory"):
             with self.subTest(output=output):
                 self.assertIn(f"steps.host-validation.outputs.{output}", report_step)
         self.assertIn("tools/native_validation_report.py", report_step)
@@ -223,7 +222,7 @@ class NativeValidationWorkflowTests(unittest.TestCase):
                          "qemu-nmi-test", "qemu-mce-test"):
             with self.subTest(step_id=step_id):
                 self.assertIn(f"steps.{step_id}.outcome", gate)
-        for output in ("audit", "boot_tests", "build_transaction", "firmware", "memory"):
+        for output in ("audit", "boot_tests", "build_transaction", "memory"):
             with self.subTest(output=output):
                 self.assertIn(f"steps.host-validation.outputs.{output}", gate)
 

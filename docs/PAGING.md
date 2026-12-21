@@ -177,12 +177,8 @@ the root is inactive and the parent table is exclusive to it, this operation
 does not alter the active address space and does not require `INVLPG`. A future
 CR3 activation must implement an explicit PCID/translation-flush policy.
 
-See `docs/PAGING_COMMIT.md` for callback contracts and limits. The backend is
-linked but not called during startup. Missing-table allocation, rollback,
-unmapping, access-registry registration, address-space activation, and SMP TLB
-shootdown remain future work. `tools/test_paging_commit.py` validates a Python
-reference model; it does not execute the NASM module. NASM remains unavailable,
-so assembly/link validation and all VM/physical boot testing remain outstanding.
+The Rust implementation is tested by `cargo test` in `make check-boot`,
+and startup behavior by the QEMU boot test (`make boot-test`).
 
 
 ## Allocator-RAM direct-map layout — Milestone 28

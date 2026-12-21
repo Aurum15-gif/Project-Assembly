@@ -247,10 +247,9 @@ skipped and allocator claims/releases remain disabled by the SMP gate.
 
 ## Validation boundary
 
-`tools/test_paging_smp.py`, `tools/test_apic_discovery.py`,
-`tools/test_irq_dispatch.py`, and `tools/test_qemu_boot.py` cover the
-reference model, sender/callback contracts, vector installation, EOI behavior,
-the self-IPI marker and the AP INIT target ID. Rust fixtures exercise MADT
+`tools/test_paging_smp.py` runs the Rust shootdown code through the native
+harness, and `tools/test_qemu_boot.py` covers vector installation, the
+self-IPI marker and the AP INIT target ID. Rust fixtures exercise MADT
 admission, overlap rejection, lock failure, generation revalidation and
 BSP-only publication. Native linking and QEMU/OVMF tests cover boot, SIPI,
 AP descriptor setup, cache qualification and admission. The first AP must

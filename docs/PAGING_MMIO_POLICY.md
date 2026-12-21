@@ -71,11 +71,8 @@ and the narrow inherited framebuffer UC case.
 
 ## Validation and remaining limits
 
-`tools/test_mmio_mapping_policy.py` is a Python reference model and source
-contract suite. It checks exact handle matching, no-handle overlap rejection,
-MAXPHYADDR, WB/UC proof requirements, the framebuffer exception, lock ordering,
-publication ordering, build wiring, and ABI layout. The tests do not execute
-the NASM routines.
+The Rust implementation is tested by `cargo test` in `make check-boot`,
+and startup behavior by the QEMU boot test (`make boot-test`).
 
 The alias guard depends on the sealed root inventory built during startup.
 The only startup MMIO mapping using this policy is the exact xAPIC LAPIC page;

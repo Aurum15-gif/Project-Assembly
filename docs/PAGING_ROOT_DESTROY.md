@@ -82,10 +82,5 @@ claim that every built address space can already be destroyed automatically.
 
 ## Validation
 
-`tools/test_paging_root_destroy.py` covers terminal-state transitions, active
-root rejection, nonempty ledgers and roots, known detached-table leaks,
-owner/resolver failures, allocator-release failure retryability, generation
-exhaustion, callback ordering, lock requirements, and source contracts. These
-are reference/source tests; they do not execute the NASM implementation.
-Native assembly/link and QEMU/OVMF boot remain required before relying on the
-code on real hardware.
+The Rust implementation is tested by `cargo test` in `make check-boot`,
+and startup behavior by the QEMU boot test (`make boot-test`).

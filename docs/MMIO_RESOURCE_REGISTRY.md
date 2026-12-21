@@ -88,9 +88,5 @@ authorization remain unused.
 
 ## Validation
 
-`tools/test_mmio_registry.py` supplies an independent reference state machine
-and source-contract checks for conflict detection, adjacency, capacity,
-release/replay behavior, slot reuse, unique generations, malformed ledgers,
-wrap refusal, lock wiring, build integration, and xAPIC-only startup use. These
-Python tests do not execute the NASM implementation. NASM assembly/link and
-QEMU/OVMF execution remain required native gates.
+The Rust implementation is tested by `cargo test` in `make check-boot`,
+and startup behavior by the QEMU boot test (`make boot-test`).

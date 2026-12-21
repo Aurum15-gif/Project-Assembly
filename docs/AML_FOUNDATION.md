@@ -69,14 +69,8 @@ implementation status.
 
 ## Validation
 
-`tools/test_aml_pkglen.py`, `tools/test_aml_walker.py`,
-`tools/test_aml_namespace.py`, and `tools/test_aml_system.py` exercise Python
-reference models, not the NASM implementation. The system tests cover DSDT/SSDT
-aggregation, per-table failure isolation, malformed SDT envelopes, individual
-and aggregate byte caps, and the 32-SSDT inventory cap. `tools/check_source.py`
-separately checks the Assembly source contract, bounds, summary ABI layouts,
-startup integration, build/link inclusion, and absence of AML execution or
-hardware I/O.
+The Rust implementation is tested by `cargo test` in `make check-boot`,
+and startup behavior by the QEMU boot test (`make boot-test`).
 
 `make check` is a source-level validation suite. NASM assembly/linking,
 execution-level tests of the Assembly helpers, fuzzing, UEFI VM boot, and physical

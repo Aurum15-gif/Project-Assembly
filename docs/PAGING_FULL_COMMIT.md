@@ -115,12 +115,5 @@ modify CR registers, write EFER, or switch CR3.
 
 ## Validation boundary
 
-`tools/test_paging_full_commit.py` is a Python reference model. It covers four-
-and five-level 4-KiB and 2-MiB leaf creation, zero-table 2-MiB commits, variable
-missing depth, owner and writable-alias
-validation, zero-before-link, final plan and empty-slot revalidation, callback
-allocation failure, reverse rollback, failed release/leak reporting, stale
-context, inactive-root rejection, IF/lock policy, and absence of TLB operations.
-These are reference tests; they do not execute the NASM implementation. NASM is
-not installed in the current workspace, so the source has not yet been assembled
-or linked. QEMU/OVMF and physical hardware tests remain outstanding.
+The Rust implementation is tested by `cargo test` in `make check-boot`,
+and startup behavior by the QEMU boot test (`make boot-test`).

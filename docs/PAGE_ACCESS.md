@@ -145,13 +145,5 @@ exception-delivery checks passed.
 
 ## Validation
 
-tools/test_page_access.py models owner checks, 48/57-bit canonical ranges,
-exact-idempotent registration, virtual/physical overlap rejection,
-stale-generation invalidation, unique mapping resolution, and zero-before-use
-preflight. tools/test_ap_trampoline_resource_initialize.py adds reference and
-source-contract coverage for active-root identity, PTE and cache proofs,
-metadata/call-stack disjointness, registry preflight, and two-extent
-zero-initialization order. These Python tests remain reference and source
-contracts; the hosted M166 QEMU smoke separately executes the real
-empty-registry rejection path described above. See docs/PAGING.md for the
-resolver contract and walker limits.
+The Rust implementation is tested by `cargo test` in `make check-boot`,
+and startup behavior by the QEMU boot test (`make boot-test`).

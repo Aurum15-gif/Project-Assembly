@@ -62,7 +62,7 @@ mod tests {
         unsafe { pcie_ecam_validate_physical_address(pointer, address) }
     }
 
-    /// Reference model from tools/test_ecam_physical_width.py.
+    /// Independent model of the expected result.
     fn reference(cpu: Option<&CpuInfo>, address: u64) -> u64 {
         match cpu {
             Some(c) if c.max_extended_leaf >= 0x8000_0008

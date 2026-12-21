@@ -93,17 +93,5 @@ continues to restrict firmware table reads to ACPI Reclaim/NVS descriptors.
 
 ## Validation
 
-`tools/test_memory_inventory.py` exercises a Python reference model for:
-
-- Conventional versus reserved classification and the known EFI type flags.
-- Runtime attributes and extended descriptor strides.
-- Per-entry rejection, map metadata rejection, and physical-end overflow.
-- Bounded detail storage while aggregate counts continue.
-- Aggregate-counter saturation.
-- The four explicit boot reservation overlays and malformed reservation input.
-
-`tools/check_source.py` verifies the fixed ABI sizes/layout, startup integration,
-build inclusion, bounded capacities, and the no-allocation/no-mapping contract.
-These tests do not execute the NASM routine. Assembly, linking, QEMU/OVMF boot,
-and physical hardware validation remain outstanding while NASM and the UEFI
-VM toolchain are unavailable in the current workspace.
+The Rust implementation is tested by `cargo test` in `make check-boot`,
+and startup behavior by the QEMU boot test (`make boot-test`).

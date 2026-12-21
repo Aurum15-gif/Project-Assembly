@@ -382,19 +382,11 @@ routines; those routines are still disconnected from the BSP startup path.
 
 ## Validation boundary
 
-`tools/test_ap_trampoline_validation.py` contains 61 reference-model and
-source-contract tests for the concrete page/root, complete resource-extent, and
-AP-local cache gates. The SMP suite additionally tests the cross-CPU lock-owner
-query. `tools/test_ap_trampoline_resources.py` contains 20 resource-allocation,
-rollback, owner-binding, and source-contract tests. `tools/test_ap_trampoline_resource_map.py`
-contains 46 reference-model tests for the AP mapping transaction contract; it
-does not execute a NASM mapping implementation, because that module is not yet present. `tools/test_ap_trampoline.py`
-also covers preparation and mailbox behavior. These host tests do not execute the NASM implementation. The native QEMU/OVMF
-workflow additionally executes the SIPI-launched AP and requires the cache-qualified
-ARRIVED serial marker. `tools/test_artifact_verifier.py` validates synthetic
-trampoline header/mailbox fixtures. `make check-audit` checks the build manifest, ABI, linker layout,
-position-independence, and UEFI handoff; `make check-boot` exercises the host
-boot suites. These checks do not execute the NASM implementation.
+The native QEMU/OVMF workflow executes the SIPI-launched AP and requires the
+cache-qualified ARRIVED serial marker. `tools/test_artifact_verifier.py`
+validates synthetic trampoline header/mailbox fixtures. `make check-audit`
+checks the build manifest, ABI, linker layout, position-independence, and
+UEFI handoff.
 
 The required native validation workflow assembles and links the kernel,
 validates the flat trampoline artifact, boots under OVMF/QEMU, and checks the

@@ -17,14 +17,13 @@ REQUIRED_STEPS = (
     "audit",
     "boot-tests",
     "build-transaction",
-    "firmware",
     "memory",
     "native-build",
 )
 VALID_OUTCOMES = {"success", "failure", "cancelled", "skipped"}
 
 
-HOST_STEPS = ("audit", "boot-tests", "build-transaction", "firmware", "memory")
+HOST_STEPS = ("audit", "boot-tests", "build-transaction", "memory")
 
 
 def evaluate_outcomes(

@@ -320,8 +320,6 @@ for symbol, module_name in allocator_symbols.items():
         raise AssertionError(f"Rust allocator ABI export is missing {symbol}")
 if "page_allocator_inactive_mapping_data_base" not in allocator_rust["mapping"]:
     raise AssertionError("Rust allocator mapping diagnostic state word is missing")
-if "kernel/mm/page_allocator.asm" in BUILD or "kernel-page-allocator.o" in BUILD:
-    raise AssertionError("The retired NASM page allocator must not be assembled or linked")
 if "extern page_allocator_init" not in KERNEL or "call page_allocator_init" not in KERNEL:
     raise AssertionError("Kernel startup does not initialize page allocator metadata")
 if KERNEL.index("call memory_map_plan_usable") > KERNEL.index("call page_allocator_init"):
@@ -434,10 +432,6 @@ for struct_name, (expected_size, expected_fields) in access_structs.items():
         offset += {"d": 4, "q": 8}[width] * int(count)
     if actual != expected_fields or offset != expected_size:
         raise AssertionError(f"Unexpected {struct_name} layout: size={offset}, fields={actual}")
-if "tools/test_page_access.py" not in (ROOT / "Makefile").read_text():
-    raise AssertionError("Page-access reference tests are not in make check")
-if "tools/test_page_access.py" not in (ROOT / "Makefile").read_text().split("py_compile", 1)[1]:
-    raise AssertionError("Page-access reference tests are not bytecode-compiled")
 
 print("Physical page access: owner-checked verified mapping registry, allocator-epoch invalidation, and guarded page zeroing.")
 
@@ -478,9 +472,6 @@ for token in ("%define EFI_MEMORY_WB", "%define EFI_MEMORY_RP",
     if token not in MEMORY_INFO:
         raise AssertionError(f"UEFI identity resolver is missing attribute definition: {token}")
 makefile = (ROOT / "Makefile").read_text()
-for test_path in ("tools/test_paging.py", "tools/test_paging_resolver.py", "tools/test_paging_edit.py"):
-    if test_path not in makefile or test_path not in makefile.split("py_compile", 1)[1]:
-        raise AssertionError(f"Paging reference test is missing from make check/py_compile: {test_path}")
 
 paging_structs = {
     "PAGING_INFO": (64, {"flags": 0, "last_error": 4, "cr0": 8, "cr3_raw": 16,
@@ -524,8 +515,6 @@ if "call paging_commit_map_4k_guarded" not in KERNEL:
     raise AssertionError("The BSP xAPIC LAPIC mapping must use the exact-guarded commit path")
 if re.search(r"call\s+paging_commit_map_4k(?:\s|$)", KERNEL):
     raise AssertionError("Startup must not use the unguarded 4-KiB page-table commit entry")
-if "tools/test_paging_commit.py" not in makefile or "tools/test_paging_commit.py" not in makefile.split("py_compile", 1)[1]:
-    raise AssertionError("Paging commit reference tests are missing from make check/py_compile")
 commit_struct = re.search(r"struc PAGING_COMMIT_CONTEXT\n(.*?)endstruc", PAGING_INFO, re.S)
 if not commit_struct:
     raise AssertionError("PAGING_COMMIT_CONTEXT ABI is missing")
@@ -565,8 +554,6 @@ if "%define AML_WALK_MAX_TERMS             256" not in AML_INFO or "AML_WALK_INF
 for forbidden in ("wrmsr", "out dx", "in al", "in eax", "eval_method", "aml_execute", "method_dispatch"):
     if forbidden in AML_RUST.lower():
         raise AssertionError(f"AML parser contains forbidden execution/hardware operation: {forbidden}")
-if "tools/test_aml_walker.py" not in (ROOT / "Makefile").read_text():
-    raise AssertionError("AML walker reference tests are not part of make check")
 
 # The namespace inventory descends only into explicitly recognized namespace
 # containers, skips method bodies, and supports a narrow scalar Name initializer.
@@ -587,8 +574,6 @@ expected_namespace = {
 if len(namespace_fields) != 16 or namespace_layout != {**expected_namespace,
         "reserved0": 52, "reserved1": 56, "reserved2": 60}:
     raise AssertionError(f"Unexpected AML_NAMESPACE_INFO layout: {namespace_layout}")
-if "tools/test_aml_namespace.py" not in (ROOT / "Makefile").read_text():
-    raise AssertionError("AML namespace reference tests are not part of make check")
 
 # Whole-system inventory scans validated DSDT/SSDT payloads at startup. It
 # aggregates bounded per-table namespace results without evaluating AML.
@@ -623,8 +608,6 @@ for token in (
 ):
     if token not in KERNEL:
         raise AssertionError(f"AML system inventory is not wired into kernel startup: {token}")
-if "tools/test_aml_system.py" not in (ROOT / "Makefile").read_text():
-    raise AssertionError("AML system inventory reference tests are not part of make check")
 
 print("AML foundation: bounded package parsing, namespace and whole-system inventory; no AML execution.")
 
@@ -639,8 +622,6 @@ for token in (
 ):
     if KERNEL.count(token) < 2:
         raise AssertionError(f"Kernel does not pass UEFI memory-map metadata to both ACPI parsers: {token}")
-if "tools/test_memory_map.py" not in (ROOT / "Makefile").read_text():
-    raise AssertionError("UEFI memory-map reference tests are not part of make check")
 
 
 # Physical-memory inventory preserves typed UEFI ranges and records explicit
@@ -680,8 +661,6 @@ for token in ("serial_memory_map_complete", "serial_memory_map_partial", "serial
         raise AssertionError(f"Physical-memory inventory lacks status reporting: {token}")
 if "alloc_page" in MEMORY_MAP or "mov cr3" in MEMORY_MAP or "invlpg" in MEMORY_MAP:
     raise AssertionError("Read-only memory inventory unexpectedly allocates pages or changes mappings")
-if "tools/test_memory_inventory.py" not in (ROOT / "Makefile").read_text():
-    raise AssertionError("Physical-memory inventory reference tests are not part of make check")
 
 memory_info_match = re.search(r"struc MEMORY_MAP_INFO\n(.*?)endstruc", MEMORY_INFO, re.S)
 if not memory_info_match:
@@ -747,10 +726,6 @@ USABLE_PLAN = (ROOT / "kernel/rust/src/firmware/usable.rs").read_text()
 if any(token in USABLE_PLAN.lower() for token in ("mov cr3", "invlpg", "alloc_page", "free_page")):
     raise AssertionError("Read-only usable-range planning must not allocate or change mappings")
 makefile = (ROOT / "Makefile").read_text()
-if "tools/test_memory_planner.py" not in makefile:
-    raise AssertionError("Usable-range planner reference tests are not part of make check")
-if "tools/test_memory_planner.py" not in makefile.split("py_compile", 1)[1]:
-    raise AssertionError("Usable-range planner test is not syntax-compiled by make check")
 
 usable_info_match = re.search(r"struc MEMORY_USABLE_INFO\n(.*?)endstruc", MEMORY_INFO, re.S)
 if not usable_info_match:
@@ -798,8 +773,6 @@ for token in (
         raise AssertionError(f"AP mapping adapter lost required guard: {token}")
 if "PAGING_SPACE_MAP_MASK           0x7" not in PAGING_INFO:
     raise AssertionError("The 4-KiB address-space ledger must not accept 2-MiB map flags")
-if "tools/test_paging_full_commit.py" not in makefile or "tools/test_paging_full_commit.py" not in makefile.split("py_compile", 1)[1]:
-    raise AssertionError("Full paging commit reference tests are missing from make check/py_compile")
 print("Paging full commit: 4-KiB PTE and 2-MiB PDE leaves; allocate/zero/verify first; transactional publication into exclusive inactive roots; rollback before publication; no CR3/TLB operation.")
 
 
@@ -854,8 +827,6 @@ space_code = PAGING_SPACE_RUST
 for forbidden in (r"\bmov\s+cr[0-4]\s*,", r"\bwrmsr\b", r"\binvlpg\b", r"\binvpcid\b"):
     if re.search(forbidden, space_code, re.IGNORECASE):
         raise AssertionError(f"Address-space lifecycle bookkeeping must not modify active paging/TLB state: {forbidden}")
-if "kernel/mm/paging_space.asm" in BUILD or "kernel-paging-space.o" in BUILD:
-    raise AssertionError("Rust paging-space lifecycle must not retain a NASM object")
 # Startup has one deliberately negative paging_space_init probe: two
 # distinct metadata records describe the same live CR3 root, so the API must
 # return PAGING_SPACE_ERROR_ACTIVE_ROOT before taking the lock or clearing the
@@ -996,12 +967,8 @@ nvme_lifecycle_startup = KERNEL.split("; M220: map the claimed NVMe BAR0 registe
 if (KERNEL.count("call paging_space_register_verified") != 2 or "call paging_space_register_verified" not in lapic_lifecycle_startup
         or "call paging_space_register_verified" not in nvme_lifecycle_startup):
     raise AssertionError("Startup may publish only the exact guarded BSP LAPIC and NVMe BAR0 mappings in the lifecycle ledger")
-if "tools/test_paging_space.py" not in makefile or "tools/test_paging_space.py" not in makefile.split("py_compile", 1)[1]:
-    raise AssertionError("Address-space lifecycle reference tests are missing from make check/py_compile")
 if "APIC_INFO_size != 48" not in APIC_INFO or "APIC_IPI_SEQUENCE_size != 24" not in APIC_INFO:
     raise AssertionError("BSP APIC discovery ABI sizes changed without review")
-if "tools/test_apic_discovery.py" not in MAKEFILE:
-    raise AssertionError("BSP APIC reference/source-contract tests are not scheduled")
 for earlier, later in (
     ("call memory_map_plan_usable", "call acpi_discover"),
     ("call acpi_discover", "call madt_parse"),

@@ -120,13 +120,5 @@ logs the layout as planned and cache-verified, not installed.
 
 ## Validation
 
-`tools/test_direct_map.py` models four-/five-level window selection,
-physical-width and canonical bounds, byte-range lookup, holes, coalesced-range
-requirements, empty plans, aggregate consistency, capacity, overflow, and
-ledger corruption. `tools/test_memory_planner.py` also verifies that
-non-WB/unsupported conventional descriptors are withheld from the allocator.
-`tools/test_cache_policy.py` models effective PAT/MTRR WB proof for each
-planned interval. These are Python reference models; they do not execute the
-NASM routines.
-NASM assembly/link validation, QEMU/OVMF boot testing, and physical hardware
-validation remain outstanding.
+The Rust implementation is tested by `cargo test` in `make check-boot`,
+and startup behavior by the QEMU boot test (`make boot-test`).

@@ -134,14 +134,8 @@ Neither path unmaps, handles huge-page demotion, shares/clones kernel mappings,
 or activates a new root. The exclusive-ownership callback is enforced by the
 current address-space owner context and remains a trust boundary.
 
-`tools/test_paging_commit.py` is a Python reference model. It covers active-root
-rejection, interrupt and lock policy, stale-plan detection, root/parent
-ownership, writable alias translation and permissions, existing leaf conflicts,
-one-store success, and failure atomicity. These tests do not execute NASM.
-NASM remains unavailable in the current workspace, so the module has not been
-assembled or linked. QEMU/OVMF and physical-hardware testing have not been run.
-The ordinary unguarded commit remains opt-in. Startup uses only the guarded
-xAPIC mapping entry, with exact MMIO ownership and cache-policy checks.
+The Rust implementation is tested by `cargo test` in `make check-boot`,
+and startup behavior by the QEMU boot test (`make boot-test`).
 
 
 ## Root lifecycle requirement

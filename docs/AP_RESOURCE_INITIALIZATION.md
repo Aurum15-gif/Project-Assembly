@@ -188,20 +188,8 @@ behavior.
 
 ## Validation
 
-The focused reference/source-contract suite is
-`tools/test_ap_trampoline_resource_initialize.py`; page-access registry
-coverage remains in `tools/test_page_access.py`. These tests cover
-caller-supplied aliases distinct from any prospective direct-map VA,
-four-/five-level canonicality, exact page translation, permissions, PAT/MTRR
-WB, protected ranges, registry conflict/capacity preflight, and no mutation on
-a failed second extent. Rust unit tests exercise the orchestration through a
-deterministic adapter; the Python suite models the contract and checks source
-ownership and startup ordering. The audit also runs a conservative
-local-label scope checker over direct branch targets in 40 kernel/boot assembly
-sources (macro bodies are excluded); this caught
-and corrected two pre-existing cross-function local-label branches. The extent
-walker source contract explicitly checks that its loop bound loads the stored
-page count rather than treating the frame offset as an immediate bound. Startup invokes the API for the first AP's mapped resource set but still does not enable AP execution.
+The Rust implementation is tested by `cargo test` in `make check-boot`,
+and startup behavior by the QEMU boot test (`make boot-test`).
 
 
 ## Startup integration after page-table allocation
