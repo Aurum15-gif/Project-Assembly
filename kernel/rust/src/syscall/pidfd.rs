@@ -98,7 +98,9 @@ where
 pub fn kernel_user_pidfd_getfd(pidfd: u64, target_fd: u64, flags: u64) -> i64 {
     let pidfd = u64::from(pidfd as u32);
     let state = fd_table::kernel_user_fd_state_impl(pidfd);
-    getfd_with(state, target_fd, flags as u32, fd_dup::fcntl_dupfd)
+    getfd_with(state, target_fd, flags as u32, |fd, close_on_exec| {
+        fd_dup::fcntl_dupfd(fd, 0, close_on_exec)
+    })
 }
 
 fn signal_with<F>(
@@ -126,7 +128,7 @@ where
 }
 
 /// pidfd_send_signal(pidfd, sig, info, flags) for the current process.
-pub fn kernel_user_pidfd_send_signal(
+pub(super) fn kernel_user_pidfd_send_signal(
     frame: &IrqFrame,
 ) -> super::signal_state::Delivery {
     let pidfd = u64::from(frame.rdi as u32);
