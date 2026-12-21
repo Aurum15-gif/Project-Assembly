@@ -60,6 +60,8 @@ pub mod fallocate;
 pub mod truncate;
 #[path = "../../src/syscall/flock.rs"]
 pub mod flock;
+#[path = "../../src/syscall/getdents.rs"]
+pub mod getdents;
 #[path = "../../src/syscall/readv.rs"]
 pub mod readv;
 #[path = "../../src/syscall/reboot.rs"]

@@ -20,6 +20,7 @@ pub mod sync;
 pub mod sync_file_range;
 pub mod fadvise;
 pub mod flock;
+pub mod getdents;
 pub mod mincore;
 pub mod memory_control;
 pub mod process_reset;

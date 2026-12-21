@@ -1,5 +1,9 @@
 # Project Assembly status
 
+The getdents64 syscall dispatch, descriptor validation, directory cookie handling,
+Linux dirent64 encoding, deleted-entry skipping and partial-read/error behavior
+are Rust, using the shared Rust ext4 directory validator and stream.
+
 This file is the single list of what exists in Project Assembly, what is
 being built now, and what still has to be made. Work items have names, not
 numbers. When something is added, finished or found missing, update this file
