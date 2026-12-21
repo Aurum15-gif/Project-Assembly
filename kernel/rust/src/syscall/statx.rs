@@ -35,9 +35,6 @@ const EIO: i64 = -5;
 const EFAULT: i64 = -14;
 const EINVAL: i64 = -22;
 
-const NAMESPACE_TIMES_OFFSET: u64 =
-    crate::fs::ext4_rows::NAMESPACE_NODES
-    + crate::fs::ext4_rows::MAX_NODES as u64 * crate::fs::ext4_rows::NODE_SIZE;
 const TIMES_SIZE: u64 = 48;
 
 #[repr(C)]
