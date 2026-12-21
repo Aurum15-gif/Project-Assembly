@@ -12585,6 +12585,16 @@ class RustArchPrctlTests(unittest.TestCase):
             writable,
         )
 
+    def test_process_reset_clears_both_saved_fs_words(self):
+        reset = self.library.kernel_user_process_reset
+        reset.argtypes = []
+        reset.restype = None
+        saved = ctypes.c_uint8.in_dll(self.library, "kernel_user_fs_saved")
+        base = ctypes.c_uint64.in_dll(self.library, "kernel_user_saved_fs_base")
+        saved.value, base.value = 1, 0x12345678
+        reset()
+        self.assertEqual((saved.value, base.value), (0, 0))
+
     def test_set_fs_saves_original_base_only_once(self):
         self.assertEqual(self.call_arch_prctl(self.ARCH_SET_FS, 0x0000222233334444), 0)
         self.assertEqual(self.saved_flag.value, 1)

@@ -15923,6 +15923,8 @@ kernel_user_image_segments:
 ; Per-process BSS state uses zero to encode Linux defaults. Rust clears
 ; this range after releasing the process's open descriptors.
 alignb 8
+global kernel_user_process_state_start
+kernel_user_process_state_start:
 kernel_user_current_break: resq 1
 kernel_user_mmap_next: resq 1
 alignb 16
@@ -15966,6 +15968,8 @@ kernel_user_cap_permitted_dropped:
 global kernel_user_cap_inheritable
 kernel_user_cap_inheritable:
     resq 1
+global kernel_user_process_state_end
+kernel_user_process_state_end:
 alignb 16
 ; /init's argv, envp, layout and Linux entry-stack inputs.
 alignb 8

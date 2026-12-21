@@ -17,9 +17,9 @@ extern "C" {
     static mut kernel_user_write_count: u64;
 
     #[cfg(target_os = "none")]
-    static mut kernel_user_saved_fs_base: u64;
+    static mut kernel_user_process_state_start: u8;
     #[cfg(target_os = "none")]
-    static mut kernel_user_cap_inheritable: u64;
+    static kernel_user_process_state_end: u8;
 
     #[cfg(not(target_os = "none"))]
     static mut kernel_user_process_state_host: [u8; HOST_PROCESS_STATE_BYTES];
@@ -67,9 +67,8 @@ macro_rules! kernel_symbol_pointer {
 
 #[cfg(target_os = "none")]
 fn process_state_range() -> Option<(*mut u8, usize)> {
-    let start = kernel_symbol_pointer!(kernel_user_saved_fs_base);
-    let capability_word = kernel_symbol_pointer!(kernel_user_cap_inheritable);
-    let end = capability_word.checked_add(core::mem::size_of::<u64>())?;
+    let start = kernel_symbol_pointer!(kernel_user_process_state_start);
+    let end = kernel_symbol_pointer!(kernel_user_process_state_end);
     let length = end.checked_sub(start)?;
     Some((start as *mut u8, length))
 }
@@ -234,6 +233,7 @@ pub extern "sysv64" fn kernel_user_process_reset() {
         unsafe { clear_host_descriptor_tables() };
     }
 
+    super::arch_prctl::reset();
     super::prctl::reset();
 
     // These counters live outside the per-process state range.

@@ -49,6 +49,15 @@ fn saved_fs_base_pointer() -> *mut u64 { fs_state_pointer!(kernel_user_saved_fs_
 #[inline]
 fn saved_fs_base_pointer() -> *mut u64 { core::ptr::addr_of_mut!(kernel_user_saved_fs_base) }
 
+/// Discard the previous task's saved FS state after exit restored the MSR.
+pub(super) fn reset() {
+    // SAFETY: process replacement exclusively owns both Rust statics.
+    unsafe {
+        core::ptr::write_volatile(fs_saved_pointer(), 0);
+        core::ptr::write_volatile(saved_fs_base_pointer(), 0);
+    }
+}
+
 /// Rust dispatcher entry while retaining state consumed by syscall-exit FS restore.
 #[no_mangle]
 pub extern "sysv64" fn kernel_user_arch_prctl_dispatch(
@@ -69,8 +78,7 @@ pub extern "sysv64" fn kernel_user_arch_prctl_dispatch(
 
 /// Execute arch_prctl using injected range and MSR operations.
 ///
-/// The assembly exit path owns the two persistence words so it can restore
-/// the kernel FS base even after the syscall returns to user mode.
+/// The exit path reads the saved words to restore the original FS base.
 unsafe fn arch_prctl_with_ops<F, R, W>(
     operation: u64,
     argument: u64,
@@ -154,8 +162,7 @@ unsafe fn write_fs_base(value: u64) {
 
 /// Linux arch_prctl(operation, argument) implementation.
 ///
-/// The state pointers are NASM-owned words also consumed by the exit-time
-/// FS-base restore path.
+/// The exit path shares the saved state with the Rust dispatcher.
 ///
 /// # Safety
 /// fs_saved and saved_fs_base must point to live writable kernel state words
@@ -171,7 +178,7 @@ pub unsafe extern "sysv64" fn kernel_user_arch_prctl(
     if fs_saved.is_null() || saved_fs_base.is_null() {
         return ERRNO_EINVAL;
     }
-    // SAFETY: NASM passes addresses of the current task's kernel-owned BSS words.
+    // SAFETY: the caller supplies the current task's exclusive state words.
     unsafe {
         arch_prctl_with_ops(
             operation,
