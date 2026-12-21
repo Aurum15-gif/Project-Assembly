@@ -24,6 +24,8 @@ pub mod fd_table;
 pub mod process_reset;
 #[path = "../../src/syscall/task_identity.rs"]
 pub mod task_identity;
+#[path = "../../src/syscall/time.rs"]
+pub mod time;
 #[path = "../../src/syscall/user_ids.rs"]
 pub mod user_ids;
 #[path = "../../src/syscall/sched_rr_interval.rs"]
