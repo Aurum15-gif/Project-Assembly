@@ -246,6 +246,9 @@ fn write_regular_file(
         return ERRNO_EBADF;
     }
 
+    if count == 0 {
+        return 0;
+    }
     // SAFETY: both values are words inside the validated open description.
     let (current_offset, row) = unsafe {
         (
@@ -260,9 +263,6 @@ fn write_regular_file(
         Ok(offset) => offset,
         Err(error) => return error,
     };
-    if count == 0 {
-        return 0;
-    }
     let end = match checked_write_end(offset, count) {
         Ok(end) => end,
         Err(error) => return error,
