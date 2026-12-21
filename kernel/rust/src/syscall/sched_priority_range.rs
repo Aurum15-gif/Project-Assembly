@@ -1,7 +1,9 @@
 //! Linux sched_get_priority_min/max policy validation and static bounds.
 
-pub const SYS_SCHED_GET_PRIORITY_MAX: u64 = 146;
-pub const SYS_SCHED_GET_PRIORITY_MIN: u64 = 147;
+pub use super::nr::{
+    SCHED_GET_PRIORITY_MAX as SYS_SCHED_GET_PRIORITY_MAX,
+    SCHED_GET_PRIORITY_MIN as SYS_SCHED_GET_PRIORITY_MIN,
+};
 
 const SCHED_OTHER: u64 = 0;
 const SCHED_FIFO: u64 = 1;
