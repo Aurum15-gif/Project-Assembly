@@ -63,6 +63,7 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         nr::DUP => fd_dup::dup(a),
         nr::DUP2 => fd_dup::dup2(a, b),
         nr::DUP3 => fd_dup::dup3(a, b, c),
+        nr::MMAP | nr::MUNMAP => super::mapping::kernel_user_mapping_dispatch(frame),
         nr::MLOCK | nr::MUNLOCK => memory::lock_pages(a, b, 0),
         nr::MLOCK2 => memory::lock_pages(a, b, c as u32),
         nr::MLOCKALL => memory::lock_all(a as u32),

@@ -10561,6 +10561,25 @@ class RustMappingTests(unittest.TestCase):
                               r10=flags, r8=0xFFFFFFFFFFFFFFFF, r9=offset)
         return self.mmap(frame, self.base, self.limit, self.cursor)
 
+    def test_new_process_allocates_from_its_own_arena_base(self):
+        reset = self.library.kernel_user_process_reset
+        reset.argtypes = []
+        reset.restype = None
+        dispatch = self.library.kernel_user_mapping_dispatch
+        dispatch.argtypes = [ctypes.POINTER(_SyscallFrame)]
+        dispatch.restype = ctypes.c_int64
+        base = ctypes.c_uint64.in_dll(self.library, "kernel_user_mmap_base")
+        limit = ctypes.c_uint64.in_dll(self.library, "kernel_user_mmap_limit")
+        self.addCleanup(setattr, base, "value", base.value)
+        self.addCleanup(setattr, limit, "value", limit.value)
+        self.addCleanup(reset)
+        frame = _SyscallFrame(rax=9, rsi=4096, rdx=3, r10=0x22, r8=-1)
+        for start in (self.base, self.base + 0x2000):
+            reset()
+            base.value, limit.value = start, start + 4096
+            self.assertEqual(dispatch(frame), start)
+            self.assertEqual(dispatch(frame), -12)
+
     def test_page_rounding_zeroes_only_new_pages_and_preserves_guards(self):
         self.assertEqual(self.allocate(1, prot=0), self.base)
         self.assertEqual(self.cursor.value, self.base + 0x1000)
