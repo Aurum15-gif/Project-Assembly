@@ -56,6 +56,8 @@ pub mod memory_control;
 pub mod process_reset;
 #[path = "../../src/syscall/task_identity.rs"]
 pub mod task_identity;
+#[path = "../../src/syscall/pidfd.rs"]
+pub mod pidfd;
 #[path = "../../src/syscall/dispatch.rs"]
 pub mod dispatch;
 #[path = "../../src/syscall/nr.rs"]

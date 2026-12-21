@@ -1,7 +1,7 @@
 //! Linux x86-64 syscall routing on the validated, normalized interrupt frame.
 
 use super::{
-    fd_close, clock_entry, fd_cloexec, fd_dup, fd_table, flock, futex, getcpu, wait, getrusage, itimer, memory_control as memory, nr, personality, priority, robust_list, rseq,
+    fd_close, clock_entry, fd_cloexec, fd_dup, fd_table, flock, futex, getcpu, wait, getrusage, itimer, memory_control as memory, nr, personality, pidfd, priority, robust_list, rseq,
     sched_getaffinity, sched_policy_query, sched_policy_state, sched_policy_update, sched_priority_range, sched_rr_interval, sched_setaffinity,
     set_tid_address, task_identity as task, credentials, fadvise, getrandom, groups, sleep, sysinfo, umask, user_ids, utsname, IrqFrame,
 };
@@ -74,6 +74,7 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         nr::MINCORE => super::mincore::kernel_user_mincore(a, b, c),
         nr::MEMBARRIER => super::membarrier::membarrier(a as u32, b as u32),
 
+        nr::PIDFD_OPEN => pidfd::kernel_user_pidfd_open(a, b),
         nr::GETPID => task::current(task::PID_OFFSET, 0),
         nr::GETTID => task::current(task::TID_OFFSET, 0),
         nr::GETPPID => task::current(task::PPID_OFFSET, 0),
