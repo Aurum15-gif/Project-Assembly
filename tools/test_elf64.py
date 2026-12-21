@@ -11391,5 +11391,39 @@ class RustMembarrierTests(unittest.TestCase):
         self.assertEqual(self.call_membarrier(2) & 0xffffffff, 0xffff_ffea)
 
 
+class RustPrioritySyscallTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
+        cls.priority = cls.library.kernel_user_priority_syscall
+        cls.priority.argtypes = [
+            ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64,
+            ctypes.c_uint32, ctypes.c_int32,
+        ]
+        cls.priority.restype = ctypes.c_uint64
+
+    def test_getpriority_translates_nice_to_linux_positive_result(self):
+        for nice, expected in ((-20, 40), (0, 20), (19, 1)):
+            with self.subTest(nice=nice):
+                result = self.priority(140, 0, 0, 0, nice)
+                self.assertEqual(result & 0xffffffff, expected)
+
+    def test_setpriority_clamps_to_linux_nice_range(self):
+        for requested, expected in ((-100, -20), (-20, -20), (0, 0), (19, 19), (100, 19)):
+            with self.subTest(requested=requested):
+                result = self.priority(141, 0, 0, requested & 0xffffffff, 0)
+                self.assertEqual(result & 0xffffffff, 0)
+                self.assertEqual(result >> 32, expected & 0xffffffff)
+
+    def test_rejects_invalid_selector_and_nonexistent_targets(self):
+        self.assertEqual(self.priority(140, 3, 0, 0, 0) & 0xffffffff, 0xffff_ffea)
+        self.assertEqual(self.priority(140, 0, 2, 0, 0) & 0xffffffff, 0xffff_fffd)
+        self.assertEqual(self.priority(140, 2, 1, 0, 0) & 0xffffffff, 0xffff_fffd)
+        self.assertEqual(self.priority(140, 0x1_0000_0000, 0, 0, 0) & 0xffffffff, 0xffff_ffea)
+        self.assertEqual(self.priority(140, 0, 0x1_0000_0001, 0, 0) & 0xffffffff, 0xffff_fffd)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
