@@ -527,13 +527,6 @@ endstruc
 %define LINUX_CLOSE_RANGE_CLOEXEC 4
 %define LINUX_GROUPS_CAPACITY  32
 %define LINUX_CAP_SYS_ADMIN    21
-%define LINUX_CAP_SYSLOG       34
-%define LINUX_CAP_SYS_TTY_CONFIG 26
-%define LINUX_SYS_VHANGUP      153
-%define LINUX_SYS_ACCT         163
-%define LINUX_SYS_UMOUNT2      166
-%define LINUX_SYS_PIVOT_ROOT   155
-%define LINUX_SYS_CHROOT       161
 %define LINUX_SYS_SYNC_FILE_RANGE 277
 %define LINUX_SYS_FALLOCATE    285
 %define LINUX_SYS_INIT_MODULE  175
@@ -546,12 +539,6 @@ endstruc
 %define LINUX_CAP_SYS_MODULE   16
 %define LINUX_ENOEXEC          8
 ; M322: CLONE_VM|FS|FILES|SIGHAND|THREAD|SYSVSEM: no-ops for one process.
-%define LINUX_SYS_SWAPON       167
-%define LINUX_SYS_SWAPOFF      168
-%define LINUX_UMOUNT_FLAGS     15
-%define LINUX_CAP_SYS_PACCT    20
-%define LINUX_SYS_SYSLOG       103
-%define LINUX_SYSLOG_BUFFER    4096
 %define LINUX_CAP_SETUID       7
 %define LINUX_ENOTDIR          20
 %define LINUX_ELOOP            40
