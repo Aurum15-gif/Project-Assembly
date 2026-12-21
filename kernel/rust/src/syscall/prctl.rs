@@ -125,7 +125,7 @@ fn put_int(ptr: u64, value: u32) -> i64 {
 static mut CONTROLS: Controls = Controls::INITIAL;
 
 // UID changes also read this flag. Keep the single-byte ABI for the host harness.
-#[export_name = "kernel_user_keepcaps"]
+#[cfg_attr(not(target_os = "none"), export_name = "kernel_user_keepcaps")]
 static KEEP_CAPS: AtomicU8 = AtomicU8::new(0);
 
 pub(super) fn keep_caps() -> bool {
