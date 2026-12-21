@@ -32,6 +32,8 @@ pub mod mempolicy;
 pub mod numa_pages;
 #[path = "../../src/syscall/fd_table.rs"]
 pub mod fd_table;
+#[path = "../../src/syscall/console_io.rs"]
+pub mod console_io;
 #[path = "../../src/syscall/wait.rs"]
 pub mod wait;
 #[path = "../../src/syscall/fd_close.rs"]
@@ -151,6 +153,11 @@ pub static mut kernel_user_exit_count: u64 = 0;
 #[allow(non_upper_case_globals)]
 #[no_mangle]
 pub static mut kernel_user_write_count: u64 = 0;
+
+// The native Rust harness does not assemble serial.rs or entry.asm.
+#[no_mangle]
+pub extern "sysv64" fn arch_serial_write_bytes(_data: *const u8, _count: usize) {}
+
 
 #[allow(non_upper_case_globals)]
 #[no_mangle]
