@@ -29,6 +29,7 @@ pub mod priority;
 pub mod getcpu;
 pub mod rlimit;
 pub mod sched_getaffinity;
+pub mod sched_setaffinity;
 pub mod sched_policy_update;
 pub mod sched_priority_range;
 pub mod membarrier;

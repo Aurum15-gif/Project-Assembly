@@ -106,6 +106,7 @@ EXTERN kernel_user_setreid
 EXTERN kernel_user_setresid
 EXTERN kernel_user_setid
 EXTERN kernel_user_sched_getaffinity
+EXTERN kernel_user_sched_setaffinity
 EXTERN kernel_user_sched_policy_update
 EXTERN kernel_user_getitimer
 EXTERN kernel_user_futex_syscall
@@ -13627,29 +13628,14 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 .sys_sched_setaffinity:
-    ; M274: sched_setaffinity(pid, len, mask). Only CPU 0 exists, so a mask
-    ; that includes it is accepted (the process already runs there) and one
-    ; without it is -EINVAL. At most the first 8 bytes are read.
-    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
-    test rax, rax
-    jz .sys_setaffinity_pid_ok
-    cmp rax, LINUX_INIT_PID
-    jne .sys_priority_esrch
-.sys_setaffinity_pid_ok:
+    ; Rust validates PID/mask arguments and checks the user mask before reading it.
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
     mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    test rsi, rsi
-    jz .sys_dup_einval
-    mov eax, LINUX_CPUMASK_BYTES
-    cmp rsi, rax
-    cmova rsi, rax
-    mov rdi, [rbx + IRQ_FRAME_RDX_OFFSET]
-    call kernel_user_range_readable
-    test eax, eax
-    jz .sys_misc_efault
-    mov rdi, [rbx + IRQ_FRAME_RDX_OFFSET]
-    test byte [rdi], 1
-    jz .sys_dup_einval
-    jmp .sys_ret_zero
+    mov rdx, [rbx + IRQ_FRAME_RDX_OFFSET]
+    call kernel_user_sched_setaffinity
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
+    xor eax, eax
+    jmp .user_exit_return
 
 .sys_membarrier:
     ; Rust validates commands and returns the updated per-process registration state.

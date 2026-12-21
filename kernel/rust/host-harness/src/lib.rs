@@ -76,6 +76,8 @@ pub mod getcpu;
 pub mod rlimit;
 #[path = "../../src/syscall/sched_getaffinity.rs"]
 pub mod sched_getaffinity;
+#[path = "../../src/syscall/sched_setaffinity.rs"]
+pub mod sched_setaffinity;
 #[path = "../../src/syscall/sched_policy_update.rs"]
 pub mod sched_policy_update;
 #[path = "../../src/syscall/sched_priority_range.rs"]
