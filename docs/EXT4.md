@@ -581,6 +581,22 @@ opens its parent via dirfd.
 single-root snapshot satisfies `RESOLVE_NO_XDEV` and `RESOLVE_NO_MAGICLINKS`;
 other nonzero resolve constraints and `O_TMPFILE` are reported as unsupported.
 
+## File metadata queries
+
+The Rust dispatcher handles stat, lstat, fstat, newfstatat and statx.
+Path lookup follows the final symlink except for lstat and requests with
+`AT_SYMLINK_NOFOLLOW`. An empty path with `AT_EMPTY_PATH` selects the open
+description or the pinned cwd for `AT_FDCWD`. Only newfstatat also accepts
+a null pathname in this case. Invalid flags, conflicting statx sync modes
+and the reserved mask bit return `EINVAL` before any pathname read.
+
+Both record formats use the same snapshot row and timestamp slot.
+The 144-byte stat record reports access, modification and change times
+in order. The 256-byte statx record reports basic stats, leaves birth time
+zero and places change time before modification time. The kernel validates
+the complete destination and the selected metadata row before writing any
+output. Neither lookup nor copy-out changes an open description's offset.
+
 ## Working directory
 
 The bootstrap process pins its current directory by node pointer. Zero

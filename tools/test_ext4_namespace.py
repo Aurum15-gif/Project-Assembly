@@ -2444,6 +2444,133 @@ class SnapshotDirectoryStreamTests(SnapshotIOFixture):
         self.assert_root_pairs(2)
 
 
+class SnapshotStatSyscallTests(SnapshotPathFixture):
+    STAT, FSTAT, LSTAT, NEWFSTATAT, STATX = 4, 5, 6, 262, 332
+    AT_FDCWD, AT_EMPTY_PATH, AT_SYMLINK_NOFOLLOW = -100, 0x1000, 0x100
+
+    def setUp(self):
+        super().setUp()
+        self.output = (c.c_ubyte * 258)()
+        self.dest = c.addressof(self.output) + 1
+        self.request()
+        self.fds[3], self.fds[4] = 0x8c, 0x87  # file slot 4, directory slot 3
+        struct.pack_into("<QIIQQ", self.files, 4 * 32, 71, 1, 1, 0, self.row)
+        struct.pack_into("<QIIQQ", self.files, 3 * 32, self.root, 1, 1, 0, 24)
+        self.stamps = (-5, 901, 202, 87, 303, 65)
+        TIMES.pack_into(self.ns, self.times + TIMES.size, *self.stamps)
+        struct.pack_into("<IIIIIIQ", self.ns, HEADER.size + ROW.size,
+                         11, 0o100640, 0xabcd1234, 0x98765432, 2, 0x80000001, 1 << 35)
+
+    def request(self, name=b"", writable=256):
+        self.path = c.create_string_buffer(name)
+        self.map_segments((c.addressof(self.path), len(self.path), 4), (self.dest, writable, 2))
+        c.memset(c.addressof(self.output), 0xa5, len(self.output))
+        return c.addressof(self.path)
+
+    def check_record(self, expected, *args):
+        c.memset(c.addressof(self.output), 0xa5, len(self.output))
+        self.assertEqual(self.syscall(*args), 0)
+        self.assertEqual(bytes(self.output), b"\xa5" + expected + b"\xa5" * (257 - len(expected)))
+
+    def test_file_bytes_for_path_fd_and_empty_path_queries(self):
+        expected = struct.pack("<QQQIII4xQQQQqQqQqQ24x", 0, 11, 2, 0o100640,
+                               0xabcd1234, 0x98765432, 0, 0x80000001, 1024, 1 << 35,
+                               *self.stamps)
+        path = self.request(b"child")
+        for args in ((self.STAT, path, self.dest),
+                     (self.LSTAT, path, self.dest),
+                     (self.FSTAT, (1 << 32) | 3, self.dest),
+                     (self.NEWFSTATAT, 4, path, self.dest, 0x800),
+                     (self.NEWFSTATAT, 3, 0, self.dest, self.AT_EMPTY_PATH)):
+            self.check_record(expected, *args)
+        self.check_record(expected, self.NEWFSTATAT, 3, self.request(), self.dest, self.AT_EMPTY_PATH)
+        self.assertEqual(struct.unpack_from("<Q", self.files, 4 * 32)[0], 71)
+        self.assertEqual(struct.unpack_from("<Q", self.files, 3 * 32 + 24)[0], 24)
+
+    def test_statx_basic_mask_timestamp_order_and_zero_reserved_bytes(self):
+        expected = bytearray(256)
+        struct.pack_into("<II8xIIIH2xQQQ", expected, 0, 0x7ff, 1024, 2, 0xabcd1234,
+                         0x98765432, 0o100640, 11, 0x80000001, 1 << 35)
+        for offset, pair in zip((64, 112, 96), ((-5, 901), (202, 87), (303, 65))):
+            struct.pack_into("<qI", expected, offset, *pair)
+        self.check_record(expected, self.STATX, 3, self.request(), self.AT_EMPTY_PATH, 0, self.dest)
+        # An absolute path ignores the bad dirfd. Both sync modes are legal separately.
+        for flags in (0x2000, 0x4000):
+            self.check_record(expected, self.STATX, 999, self.request(b"/child"),
+                              flags, 0x7ff, self.dest)
+
+    def test_symlink_policy_and_empty_path_cwd(self):
+        self.child_directory()
+        self.entries((11, b"child", 2), (12, b"alias", 7))
+        self.count.value = 3
+        c.memmove(self.base + 2048, b"child", 5)
+        ROW.pack_into(self.ns, HEADER.size + 2 * ROW.size,
+                      12, 0o120777, 0, 0, 1, 5, 0, self.base + 2048, self.root, 41, 7, 1)
+        self.cwd.value = self.row
+        path = self.request(b"/alias")
+        for number, inode_number in ((self.STAT, 11), (self.LSTAT, 12)):
+            self.assertEqual(self.syscall(number, path, self.dest), 0)
+            self.assertEqual(c.c_uint64.from_address(self.dest + 8).value, inode_number)
+        self.assertEqual(self.syscall(self.STATX, 4, self.request(b"alias"),
+                                      self.AT_SYMLINK_NOFOLLOW, 0, self.dest), 0)
+        self.assertEqual(c.c_uint64.from_address(self.dest + 32).value, 12)
+        self.assertEqual(self.syscall(self.NEWFSTATAT, self.AT_FDCWD, 0, self.dest,
+                                      self.AT_EMPTY_PATH), 0)
+        self.assertEqual(c.c_uint64.from_address(self.dest + 8).value, 11)
+        self.assertEqual(self.syscall(self.STATX, self.AT_FDCWD, self.request(),
+                                      self.AT_EMPTY_PATH, 0, self.dest), 0)
+        self.assertEqual(c.c_uint64.from_address(self.dest + 32).value, 11)
+        self.assertEqual(self.syscall(self.FSTAT, 4, self.dest), 0)
+        self.assertEqual(c.c_uint64.from_address(self.dest + 8).value, 2)
+
+    def test_special_descriptors_do_not_follow_overlapping_slot_bits(self):
+        empty = self.request()
+        for state, mode, major, block in ((0x81, 0o020620, 136, 1024),
+                                           (0x14, 0o010600, 0, 4096),
+                                           (0x24, 0o010600, 0, 4096),
+                                           (0xc4, 0o600, 0, 4096)):
+            self.fds[5] = state
+            stat = bytearray(144)
+            struct.pack_into("<QI", stat, 16, 1, mode)
+            struct.pack_into("<Q8xQ", stat, 40, major << 8, block)
+            self.check_record(stat, self.FSTAT, 5, self.dest)
+            statx = bytearray(256)
+            struct.pack_into("<II8xI8xH", statx, 0, 0x7ff, block, 1, mode)
+            struct.pack_into("<I", statx, 128, major)
+            self.check_record(statx, self.STATX, 5, empty, self.AT_EMPTY_PATH, 0, self.dest)
+
+    def test_flag_path_descriptor_and_buffer_error_order(self):
+        empty = self.request()
+        for args, errno in (
+            ((self.STATX, 3, 0, 0x6000, 0, 0), -22),
+            ((self.STATX, 3, 0, 0, 1 << 31, 0), -22),
+            ((self.STATX, 3, 0, self.AT_EMPTY_PATH, 0, 0), -14),
+            ((self.NEWFSTATAT, 3, 0, 0, 0x2000), -22),
+            ((self.NEWFSTATAT, 3, 0, 0, 0), -14),
+            ((self.NEWFSTATAT, 3, empty, 0, 0), -2),
+            ((self.FSTAT, self.AT_FDCWD, 0), -9),
+            ((self.FSTAT, 3, 0), -14),
+        ):
+            self.assertEqual(self.syscall(*args), errno)
+        self.assertEqual(self.syscall(self.STAT, self.request(b"missing"), 0), -2)
+        self.assertEqual(self.syscall(self.NEWFSTATAT, 3, self.request(b"child"), 0, 0), -20)
+        self.assertEqual(self.syscall(self.STAT, self.request(b"child", 143), self.dest), -14)
+        self.assertEqual(bytes(self.output), b"\xa5" * 258)
+        self.assertEqual(self.syscall(self.STATX, 3, self.request(writable=255),
+                                      self.AT_EMPTY_PATH, 0, self.dest), -14)
+        self.assertEqual(bytes(self.output), b"\xa5" * 258)
+
+    def test_bad_slot_or_unpublished_node_never_writes_a_record(self):
+        struct.pack_into("<I", self.files, 4 * 32 + 12, 0)
+        self.assertEqual(self.syscall(self.FSTAT, 3, 0), -14)
+        self.assertEqual(self.syscall(self.FSTAT, 3, self.dest), -9)
+        struct.pack_into("<I", self.files, 4 * 32 + 12, 1)
+        for node in (0, self.row + 1, self.row + ROW.size):
+            struct.pack_into("<Q", self.files, 4 * 32 + 24, node)
+            self.assertEqual(self.syscall(self.FSTAT, 3, self.dest), -5)
+            self.assertEqual(bytes(self.output), b"\xa5" * 258)
+
+
 class SnapshotCwdSyscallTests(SnapshotPathFixture):
     CHDIR, FCHDIR, GETCWD, CLOSE = 80, 81, 79, 3
 

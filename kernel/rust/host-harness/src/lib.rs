@@ -79,6 +79,8 @@ pub mod flock;
 pub mod readv;
 #[path = "../../src/syscall/getdents64.rs"]
 pub mod getdents64;
+#[path = "../../src/syscall/stat.rs"]
+pub mod stat;
 #[path = "../../src/syscall/positional_io.rs"]
 pub mod positional_io;
 #[path = "../../src/syscall/reboot.rs"]

@@ -333,6 +333,11 @@ The `read(2)` and `write(2)` dispatch is Rust. Read preserves console EOF and fi
 
 The `lseek(2)` file offsets and validated directory cookies are Rust. File offsets remain shared by duplicated open descriptions, and directory seeks must land on validated record boundaries.
 
+Rust handles stat, lstat, fstat, newfstatat and statx. Path queries and
+pinned descriptors share the ext4 inode and timestamp snapshot. Console,
+pipe and eventfd metadata use their Linux layouts. The output record is
+checked in full before copy-out.
+
 Rust dispatches `chdir(2)` and `fchdir(2)`. Both require search permission
 on the destination before changing cwd. The selected directory stays pinned
 after the last descriptor closes. Path lookup, fchdir and getdents64 share

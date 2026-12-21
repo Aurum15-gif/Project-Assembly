@@ -20,7 +20,7 @@ use crate::{elf64::plan_query::user_readable_span, syscall::fd_table};
 #[cfg(not(target_os = "none"))]
 use crate::{fd_table, plan_query::user_readable_span};
 
-pub(super) const AT_FDCWD: i32 = -100;
+pub(crate) const AT_FDCWD: i32 = -100;
 pub(super) const PARENT: u32 = 2;
 pub(super) const TRIM_TRAILING: u32 = 4;
 const ENOENT: i64 = -2;
@@ -233,13 +233,13 @@ pub(super) unsafe fn resolve(address: u64, dirfd: i32, flags: u32) -> Result<u64
     Ok(row)
 }
 
-/// Resolve a timestamp target. A null path always denotes a descriptor.
+/// Resolve an inode for a metadata query or update. A null path denotes a descriptor.
 /// An empty AT_EMPTY_PATH string can also name the current directory.
-/// Non-filesystem descriptors have no timestamp row.
+/// Non-filesystem descriptors have no snapshot row.
 ///
 /// # Safety
 /// The current process owns its pinned descriptors, mount and load plan.
-pub unsafe fn timestamp_target(
+pub unsafe fn metadata_target(
     dirfd: i32, path: u64, empty: bool, follow: bool,
 ) -> Result<Option<u64>, i64> {
     if path != 0 && !empty {

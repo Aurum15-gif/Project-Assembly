@@ -608,6 +608,51 @@ pub(super) fn row_index(nodes: u64, pointer: u64) -> Option<usize> {
     usize::try_from(displacement / NODE_SIZE).ok()
 }
 
+/// A copy of the fields visible through stat, including the parallel
+/// seconds/nanoseconds pairs in atime, mtime, ctime order.
+#[cfg(not(test))]
+pub(crate) struct InodeMetadata {
+    pub inode: u32,
+    pub mode: u32,
+    pub uid: u32,
+    pub gid: u32,
+    pub nlink: u32,
+    pub size: u32,
+    pub blocks: u64,
+    pub block_size: u32,
+    pub times: [[u64; 2]; 3],
+}
+
+/// # Safety
+/// The caller serializes the mounted namespace and pins the selected row.
+#[cfg(not(test))]
+pub(crate) unsafe fn metadata(row: u64) -> Option<InodeMetadata> {
+    let ns = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64;
+    let index = row_index(ns + NAMESPACE_NODES, row)? as u64;
+    // SAFETY: the header is always readable. Check the publication limit
+    // before reading this slot or its corresponding timestamp record.
+    let count = unsafe { r32(ns + NAMESPACE_COUNT) };
+    if count > MAX_NODES || index >= u64::from(count) {
+        return None;
+    }
+    let times = ns + NAMESPACE_TIMES + index * NODE_TIMES_BYTES;
+    // SAFETY: index selects a complete 64-byte node and 48-byte times slot.
+    // One serialized snapshot supplies both Linux record formats.
+    unsafe {
+        Some(InodeMetadata {
+            inode: r32(row + node::INODE),
+            mode: r32(row + node::MODE),
+            uid: r32(row + node::UID),
+            gid: r32(row + node::GID),
+            nlink: r32(row + node::NLINK),
+            size: r32(row + node::SIZE),
+            blocks: r64(row + node::BLOCKS),
+            block_size: r32(ns + NAMESPACE_BLOCK_SIZE),
+            times: (times as *const [[u64; 2]; 3]).read_unaligned(),
+        })
+    }
+}
+
 #[cfg(not(test))]
 unsafe fn pin_reclamation_pointer(nodes: u64, protected: *mut u8, pointer: u64) {
     let Some(index) = row_index(nodes, pointer) else {
