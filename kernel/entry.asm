@@ -104,6 +104,7 @@ EXTERN kernel_user_ids_read
 EXTERN kernel_user_sched_getaffinity
 EXTERN kernel_user_sched_policy_update
 EXTERN kernel_user_getitimer
+EXTERN kernel_user_sigaltstack
 EXTERN kernel_user_priority_syscall
 EXTERN kernel_user_sched_priority_range
 EXTERN kernel_user_membarrier_syscall
@@ -14596,74 +14597,11 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 
 .sys_sigaltstack:
-    ; M249: sigaltstack(ss, old_ss) records the alternate signal stack
-    ; (signals are not delivered yet, M230). Disabled until first set.
-    mov r13, [rbx + IRQ_FRAME_RDI_OFFSET]
-    test r13, r13
-    jz .sys_sigaltstack_old
-    mov rdi, r13
-    mov esi, LINUX_STACK_T_SIZE
-    call kernel_user_range_readable
-    test eax, eax
-    jz .sys_sigaltstack_efault
-    mov eax, [r13 + 8]
-    cmp eax, LINUX_SS_DISABLE
-    je .sys_sigaltstack_old
-    test eax, eax
-    jz .sys_sigaltstack_size
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EINVAL
-    xor eax, eax
-    jmp .user_exit_return
-.sys_sigaltstack_size:
-    cmp qword [r13 + 16], LINUX_MINSIGSTKSZ
-    jae .sys_sigaltstack_old
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOMEM
-    xor eax, eax
-    jmp .user_exit_return
-.sys_sigaltstack_old:
-    ; Snapshot the new stack_t first: ss and old_ss may be the same buffer.
-    test r13, r13
-    jz .sys_sigaltstack_snapshot_done
-    mov rax, [r13]
-    mov [rel kernel_user_altstack_new_sp], rax
-    mov eax, [r13 + 8]
-    mov [rel kernel_user_altstack_new_flags], eax
-    mov rax, [r13 + 16]
-    mov [rel kernel_user_altstack_new_size], rax
-.sys_sigaltstack_snapshot_done:
-    mov r14, [rbx + IRQ_FRAME_RSI_OFFSET]
-    test r14, r14
-    jz .sys_sigaltstack_apply
-    mov rdi, r14
-    mov esi, LINUX_STACK_T_SIZE
-    call kernel_user_range_writable
-    test eax, eax
-    jz .sys_sigaltstack_efault
-    xor eax, eax
-    mov [r14], rax
-    mov [r14 + 16], rax
-    mov qword [r14 + 8], LINUX_SS_DISABLE
-    cmp byte [rel kernel_user_altstack_set], 0
-    je .sys_sigaltstack_apply
-    mov rax, [rel kernel_user_altstack_sp]
-    mov [r14], rax
-    mov qword [r14 + 8], 0
-    mov rax, [rel kernel_user_altstack_size]
-    mov [r14 + 16], rax
-.sys_sigaltstack_apply:
-    test r13, r13
-    jz .sys_ret_zero
-    mov byte [rel kernel_user_altstack_set], 0
-    cmp dword [rel kernel_user_altstack_new_flags], LINUX_SS_DISABLE
-    je .sys_ret_zero
-    mov rax, [rel kernel_user_altstack_new_sp]
-    mov [rel kernel_user_altstack_sp], rax
-    mov rax, [rel kernel_user_altstack_new_size]
-    mov [rel kernel_user_altstack_size], rax
-    mov byte [rel kernel_user_altstack_set], 1
-    jmp .sys_ret_zero
-.sys_sigaltstack_efault:
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EFAULT
+    ; Rust validates stack_t input/output, snapshots aliases, and updates state.
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    call kernel_user_sigaltstack
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
 
@@ -19114,13 +19052,6 @@ alignb 8
 kernel_user_sigactions: resb (LINUX_NSIG * LINUX_SIGACTION_SIZE)
 alignb 16
 kernel_user_robust_list_head: resq 1
-kernel_user_altstack_sp: resq 1
-kernel_user_altstack_size: resq 1
-kernel_user_altstack_set: resb 1
-alignb 8
-kernel_user_altstack_new_sp: resq 1
-kernel_user_altstack_new_size: resq 1
-kernel_user_altstack_new_flags: resd 1
 kernel_user_umask_xor: resd 1
 kernel_user_nice: resd 1
 kernel_user_personality: resd 1

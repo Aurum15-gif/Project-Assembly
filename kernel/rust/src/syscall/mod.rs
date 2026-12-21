@@ -5,6 +5,7 @@ pub mod process_reset;
 pub mod task_identity;
 pub mod time;
 pub mod itimer;
+pub mod sigaltstack;
 pub mod getrandom;
 pub mod adjtimex;
 pub mod prctl_name;

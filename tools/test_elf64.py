@@ -12006,5 +12006,64 @@ class RustGetitimerTests(unittest.TestCase):
                 self.assertEqual(self.getitimer(which, 0), -22)
 
 
+class RustSigaltstackTests(unittest.TestCase):
+    class StackT(ctypes.Structure):
+        _fields_ = [
+            ("sp", ctypes.c_uint64),
+            ("flags", ctypes.c_uint32),
+            ("reserved", ctypes.c_uint32),
+            ("size", ctypes.c_uint64),
+        ]
+
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
+        cls.sigaltstack = cls.library.kernel_user_sigaltstack_host
+        cls.sigaltstack.argtypes = [ctypes.c_uint64, ctypes.c_uint64]
+        cls.sigaltstack.restype = ctypes.c_int64
+
+    def setUp(self):
+        disabled = self.StackT(0, 2, 0, 0)
+        self.assertEqual(self.sigaltstack(ctypes.addressof(disabled), 0), 0)
+
+    def test_enable_readback_and_disable(self):
+        requested = self.StackT(0x123456789ABCDEF0, 0, 0, 2048)
+        previous = self.StackT()
+        self.assertEqual(self.sigaltstack(ctypes.addressof(requested), ctypes.addressof(previous)), 0)
+        self.assertEqual((previous.sp, previous.flags, previous.reserved, previous.size), (0, 2, 0, 0))
+        current = self.StackT()
+        self.assertEqual(self.sigaltstack(0, ctypes.addressof(current)), 0)
+        self.assertEqual((current.sp, current.flags, current.reserved, current.size),
+                         (requested.sp, 0, 0, requested.size))
+        disabled = self.StackT(0, 2, 0, 0)
+        self.assertEqual(self.sigaltstack(ctypes.addressof(disabled), 0), 0)
+        current = self.StackT()
+        self.assertEqual(self.sigaltstack(0, ctypes.addressof(current)), 0)
+        self.assertEqual((current.sp, current.flags, current.reserved, current.size), (0, 2, 0, 0))
+
+    def test_input_and_output_may_alias(self):
+        same = self.StackT(0xFEDCBA9876543210, 0, 0, 4096)
+        self.assertEqual(self.sigaltstack(ctypes.addressof(same), ctypes.addressof(same)), 0)
+        self.assertEqual((same.sp, same.flags, same.reserved, same.size), (0, 2, 0, 0))
+        current = self.StackT()
+        self.assertEqual(self.sigaltstack(0, ctypes.addressof(current)), 0)
+        self.assertEqual((current.sp, current.flags, current.reserved, current.size),
+                         (0xFEDCBA9876543210, 0, 0, 4096))
+
+    def test_rejects_invalid_flags_and_small_stack_without_changing_state(self):
+        requested = self.StackT(0x1111222233334444, 0, 0, 2048)
+        self.assertEqual(self.sigaltstack(ctypes.addressof(requested), 0), 0)
+        invalid_flags = self.StackT(0x5555, 1, 0, 4096)
+        self.assertEqual(self.sigaltstack(ctypes.addressof(invalid_flags), 0), -22)
+        too_small = self.StackT(0x6666, 0, 0, 2047)
+        self.assertEqual(self.sigaltstack(ctypes.addressof(too_small), 0), -12)
+        current = self.StackT()
+        self.assertEqual(self.sigaltstack(0, ctypes.addressof(current)), 0)
+        self.assertEqual((current.sp, current.flags, current.reserved, current.size),
+                         (requested.sp, 0, 0, requested.size))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

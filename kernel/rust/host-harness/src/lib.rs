@@ -28,6 +28,8 @@ pub mod task_identity;
 pub mod time;
 #[path = "../../src/syscall/itimer.rs"]
 pub mod itimer;
+#[path = "../../src/syscall/sigaltstack.rs"]
+pub mod sigaltstack;
 #[path = "../../src/syscall/getrandom.rs"]
 pub mod getrandom;
 #[path = "../../src/syscall/adjtimex.rs"]
