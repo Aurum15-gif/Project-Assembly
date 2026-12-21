@@ -1,9 +1,9 @@
 //! Linux x86-64 syscall routing on the validated, normalized interrupt frame.
 
 use super::{
-    fd_close, clock_entry, fd_cloexec, fd_dup, fd_table, flock, readv, futex, getcpu, wait, getrusage, itimer, memory_control as memory, nr, personality, priority, robust_list, rseq,
+    fd_close, clock_entry, fd_cloexec, fd_dup, fd_table, flock, futex, getcpu, wait, getrusage, itimer, memory_control as memory, nr, personality, priority, robust_list, rseq,
     sched_getaffinity, sched_policy_query, sched_policy_state, sched_policy_update, sched_priority_range, sched_rr_interval, sched_setaffinity,
-    set_tid_address, task_identity as task, credentials, fadvise, getrandom, groups, sleep, sysinfo, umask, user_ids, utsname, IrqFrame,
+    set_tid_address, task_identity as task, credentials, fadvise, getrandom, groups, rlimit, sleep, sysinfo, umask, user_ids, utsname, IrqFrame,
 };
 
 const FALLBACK: u32 = 0;
@@ -16,8 +16,7 @@ const EXIT: u32 = 2;
 pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
     let (a, b, c) = (frame.rdi, frame.rsi, frame.rdx);
     let result = match frame.rax {
-        #[cfg(not(test))]
-        nr::READV => readv::kernel_user_readv(a, b, c),
+        nr::GETRLIMIT | nr::SETRLIMIT | nr::PRLIMIT64 => rlimit::read_from_frame(frame),
         #[cfg(not(test))]
         nr::SETUID | nr::SETGID | nr::SETREUID | nr::SETREGID
         | nr::SETRESUID | nr::SETRESGID | nr::SETFSUID | nr::SETFSGID => {
@@ -47,10 +46,15 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         nr::FADVISE64 => fadvise::kernel_user_fadvise64(a, b as i64, c as i64, frame.r10),
         nr::READAHEAD => fadvise::kernel_user_readahead(a, b as i64, c as i64),
         nr::GETRANDOM => getrandom::kernel_user_getrandom(a, b, c),
+        nr::ACCESS => super::access::kernel_user_access(a, b),
+        nr::FACCESSAT => super::access::kernel_user_faccessat(a, b, c),
+        nr::FACCESSAT2 => super::access::kernel_user_faccessat2(a, b, c, frame.r10),
         nr::UMASK => umask::kernel_user_umask(a),
         nr::UNAME => utsname::kernel_user_uname(a),
         nr::WAIT4 => wait::wait4(c),
         nr::WAITID => wait::waitid(a, frame.r10),
+        #[cfg(not(test))]
+        nr::READV => super::readv::kernel_user_readv(a, b, c),
         nr::CLOSE => fd_close::close(a),
         nr::FCNTL => match b as u32 {
             fd_cloexec::F_GETFD => fd_cloexec::kernel_user_fcntl_getfd(a),
@@ -64,6 +68,7 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         nr::DUP => fd_dup::dup(a),
         nr::DUP2 => fd_dup::dup2(a, b),
         nr::DUP3 => fd_dup::dup3(a, b, c),
+        nr::MMAP | nr::MUNMAP => super::mapping::kernel_user_mapping_dispatch(frame),
         nr::MLOCK | nr::MUNLOCK => memory::lock_pages(a, b, 0),
         nr::MLOCK2 => memory::lock_pages(a, b, c as u32),
         nr::MLOCKALL => memory::lock_all(a as u32),
@@ -76,6 +81,7 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         nr::MINCORE => super::mincore::kernel_user_mincore(a, b, c),
         nr::MEMBARRIER => super::membarrier::membarrier(a as u32, b as u32),
 
+        nr::PROCESS_VM_READV | nr::PROCESS_VM_WRITEV => super::process_vm::kernel_user_process_vm(frame),
         nr::GETPID => task::current(task::PID_OFFSET, 0),
         nr::GETTID => task::current(task::TID_OFFSET, 0),
         nr::GETPPID => task::current(task::PPID_OFFSET, 0),
@@ -86,6 +92,16 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         nr::SETSID => task::setsid(),
 
         nr::EXIT | nr::EXIT_GROUP => return EXIT,
+        nr::PIDFD_SEND_SIGNAL => match super::pidfd::kernel_user_pidfd_send_signal(frame) {
+            super::signal_state::Delivery::Return(result) => result,
+            super::signal_state::Delivery::Terminate(status) => {
+                frame.rdi = status;
+                return EXIT;
+            }
+        },
+        nr::PIDFD_OPEN => super::pidfd::kernel_user_pidfd_open(a, b),
+        nr::PIDFD_GETFD => super::pidfd::kernel_user_pidfd_getfd(a, b, c),
+        nr::PROCESS_MRELEASE => super::pidfd::kernel_user_process_mrelease(a, b),
         nr::KILL | nr::TKILL | nr::TGKILL => match super::signal_state::send(frame) {
             super::signal_state::Delivery::Return(result) => result,
             super::signal_state::Delivery::Terminate(status) => {
@@ -114,6 +130,7 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
                 )
             }
         }
+        nr::IOPRIO_GET | nr::IOPRIO_SET => super::ioprio::read_from_frame(frame),
         nr::GETPRIORITY | nr::SETPRIORITY => {
             let packed = priority::kernel_user_priority_syscall(
                 frame.rax, a, b, c as u32, sched_policy_state::current_nice(),

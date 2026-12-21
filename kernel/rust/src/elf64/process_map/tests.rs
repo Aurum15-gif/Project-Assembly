@@ -207,3 +207,67 @@ fn checks_context_and_publishes_only_a_stack_pointer_inside_the_extent() {
         assert_eq!(publication_flags(&state), Err(ACCESS));
     }
 }
+
+#[test]
+fn kernel_supervisor_mapping_publication_requires_complete_installs_and_ledger_growth() {
+    let build = KernelMapBuildInfo {
+        flags: KERNEL_MAP_BUILD_READY_FLAGS,
+        last_error: 0,
+        root_physical: 0x9000,
+        ..KernelMapBuildInfo::default()
+    };
+    let direct = DirectMapInstallInfo {
+        flags: DIRECT_MAP_INSTALL_INFO_VALID | DIRECT_MAP_INSTALL_INFO_BUILT_INACTIVE,
+        root_physical: 0x9000,
+        expected_4k_leaves: 3,
+        expected_2m_leaves: 4,
+        committed_4k_leaves: 3,
+        committed_2m_leaves: 4,
+        committed_bytes: 0x800000,
+        ..DirectMapInstallInfo::default()
+    };
+    let boot = KernelMapBootInstallInfo {
+        flags: KERNEL_MAP_BOOT_INSTALL_READY_FLAGS,
+        root_physical: 0x9000,
+        expected_pages: 12,
+        committed_pages: 12,
+        committed_bytes: 12 * PAGE_SIZE,
+        ..KernelMapBootInstallInfo::default()
+    };
+    let space = PagingSpaceInfo {
+        flags: PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED,
+        root_physical: 0x9000,
+        generation: 15,
+        mapping_count: 11,
+        pcid: 0,
+        ..PagingSpaceInfo::default()
+    };
+
+    assert!(kernel_mapping_installations_complete(
+        0x9000, 7, 9, &build, &direct, &boot, &space
+    ));
+
+    let mut incomplete_direct = direct;
+    incomplete_direct.committed_4k_leaves -= 1;
+    assert!(!kernel_mapping_installations_complete(
+        0x9000, 7, 9, &build, &incomplete_direct, &boot, &space
+    ));
+
+    let mut incomplete_boot = boot;
+    incomplete_boot.plan_error = 1;
+    assert!(!kernel_mapping_installations_complete(
+        0x9000, 7, 9, &build, &direct, &incomplete_boot, &space
+    ));
+
+    let mut incomplete_build = build;
+    incomplete_build.flags |= 1 << 5;
+    assert!(!kernel_mapping_installations_complete(
+        0x9000, 7, 9, &incomplete_build, &direct, &boot, &space
+    ));
+
+    let mut stale_space = space;
+    stale_space.generation = 9;
+    assert!(!kernel_mapping_installations_complete(
+        0x9000, 7, 9, &build, &direct, &boot, &stale_space
+    ));
+}

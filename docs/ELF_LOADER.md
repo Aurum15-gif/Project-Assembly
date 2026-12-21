@@ -179,8 +179,9 @@ user CS/SS, saved RIP, saved RSP, exit value, and live process-root CR3.
 
 The interrupt handler does not acquire the shared page-table lock. It rewrites
 the frame to a CPL0 continuation; IRETQ first leaves interrupt context and
-returns to that continuation on the TSS RSP0 stack. The continuation then
-switches back to the kernel root through
+returns to that continuation on the TSS RSP0 stack. Rust restores a saved
+IA32_FS_BASE, truncates the exit status to Linux's low eight bits, and prepares
+the CPL0 CS/SS/RSP/RIP/RFLAGS frame. The continuation then switches back to the kernel root through
 `paging_root_set_switch_active_root`. That operation is restricted to one
 online BSP with no TLB-IPI sender, validates the registered active and inactive
 kernel-covered roots and both sealed PCID-0 lifecycle records, reloads CR3 with
