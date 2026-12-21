@@ -138,7 +138,6 @@ EXTERN kernel_user_set_robust_list
 EXTERN kernel_user_get_robust_list
 EXTERN kernel_user_set_tid_address
 EXTERN kernel_user_arch_prctl
-EXTERN kernel_user_time_read
 EXTERN kernel_user_getrandom_fill
 EXTERN kernel_user_getcpu
 EXTERN kernel_user_mincore
@@ -147,24 +146,20 @@ EXTERN kernel_user_getrlimit
 EXTERN kernel_user_prlimit64
 EXTERN kernel_user_personality
 EXTERN kernel_user_rseq
-EXTERN kernel_user_adjtimex_read
 EXTERN kernel_user_prctl_name_get
 EXTERN kernel_user_prctl_name_set
 EXTERN kernel_user_groups_copy
 EXTERN kernel_user_groups_replace
 EXTERN kernel_user_uname
 EXTERN kernel_user_set_utsname
-EXTERN kernel_user_clock_gettime
+EXTERN kernel_user_clock_syscall
 EXTERN kernel_user_rt_sigaction
 EXTERN kernel_user_rt_sigprocmask
 EXTERN kernel_user_signal_handler
 EXTERN kernel_user_nanosleep
 EXTERN kernel_user_clock_nanosleep
-EXTERN kernel_user_clock_getres
-EXTERN kernel_user_gettimeofday
 EXTERN kernel_user_ioctl_readonly
 EXTERN kernel_user_sysinfo_write
-EXTERN kernel_user_times_read
 EXTERN ext4_node_permission
 EXTERN ext4_mutation_permission
 EXTERN time_calibrate_tsc
@@ -10689,15 +10684,15 @@ kernel_user_exit_handler:
     cmp rax, LINUX_SYS_ARCH_PRCTL
     je .sys_arch_prctl
     cmp rax, LINUX_SYS_CLOCK_ADJTIME
-    je .sys_clock_adjtime
+    je .sys_clock_control
     cmp rax, LINUX_SYS_ADJTIMEX
-    je .sys_adjtimex
+    je .sys_clock_control
     cmp rax, LINUX_SYS_SETTIMEOFDAY
-    je .sys_settimeofday
+    je .sys_clock_control
     cmp rax, LINUX_SYS_CLOCK_SETTIME
-    je .sys_clock_settime
+    je .sys_clock_control
     cmp rax, LINUX_SYS_CLOCK_GETTIME
-    je .sys_clock_gettime
+    je .sys_clock_query
     cmp rax, LINUX_SYS_SET_TID_ADDRESS
     je .sys_set_tid_address
     cmp rax, LINUX_SYS_SET_ROBUST_LIST
@@ -10872,13 +10867,13 @@ kernel_user_exit_handler:
     cmp rax, LINUX_SYS_SYSINFO
     je .sys_sysinfo
     cmp rax, LINUX_SYS_TIMES
-    je .sys_times
+    je .sys_clock_query
     cmp rax, LINUX_SYS_CLOCK_GETRES
-    je .sys_clock_getres
+    je .sys_clock_query
     cmp rax, LINUX_SYS_TIME
-    je .sys_time
+    je .sys_clock_query
     cmp rax, LINUX_SYS_GETTIMEOFDAY
-    je .sys_gettimeofday
+    je .sys_clock_query
     cmp rax, LINUX_SYS_CLOCK_NANOSLEEP
     je .sys_clock_nanosleep
     cmp rax, LINUX_SYS_PREAD64
@@ -11531,136 +11526,22 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 
-.sys_clock_gettime:
-    ; Rust converts calibrated TSC uptime to the selected clock's timespec.
-    xor r14d, r14d                   ; seconds added to the monotonic value
-    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
-    cmp rax, LINUX_CLOCK_REALTIME
-    jne .sys_clock_not_realtime
-    mov r14, [rel kernel_boot_epoch_seconds]
-    test r14, r14
-    jnz .sys_clock_id_ok
-    jmp .sys_clock_einval
-.sys_clock_not_realtime:
-    cmp rax, LINUX_CLOCK_MONOTONIC
-    je .sys_clock_id_ok
-    cmp rax, LINUX_CLOCK_MONOTONIC_RAW
-    je .sys_clock_id_ok
-    cmp rax, LINUX_CLOCK_BOOTTIME
-    je .sys_clock_id_ok
-.sys_clock_einval:
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EINVAL
-    xor eax, eax
-    jmp .user_exit_return
-.sys_clock_id_ok:
-    mov r13, [rel kernel_tsc_hz]
-    test r13, r13
-    jz .sys_clock_einval
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov esi, 16
-    call kernel_user_range_writable
-    test eax, eax
-    jnz .sys_clock_buffer_ok
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EFAULT
-    xor eax, eax
-    jmp .user_exit_return
-.sys_clock_buffer_ok:
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+.sys_clock_control:
+    call kernel_user_caps_load
+    mov r9, rax
+    jmp .sys_clock_call
+.sys_clock_query:
+    xor r9d, r9d
+.sys_clock_call:
+    mov rdi, rbx
     mov rsi, [rel kernel_tsc_base]
-    mov rdx, r13
-    mov rcx, r14
-    call kernel_user_clock_gettime
+    mov rdx, [rel kernel_tsc_hz]
+    lea rcx, [rel kernel_boot_epoch_seconds]
+    lea r8, [rel kernel_user_timezone]
+    call kernel_user_clock_syscall
     mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
-
-.sys_settimeofday:
-    ; M327: settimeofday(tv, tz), checked in Linux's order: both structs
-    ; readable (-EFAULT), tv_usec below 1e6 and tv_sec not negative
-    ; (-EINVAL), CAP_SYS_TIME (-EPERM), then tz_minuteswest within +-15h
-    ; (-EINVAL). tz is stored for gettimeofday; tv sets CLOCK_REALTIME.
-    mov r13, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov r14, [rbx + IRQ_FRAME_RSI_OFFSET]
-    test r13, r13
-    jz .sys_stod_tz_read
-    mov rdi, r13
-    mov esi, 16
-    call kernel_user_range_readable
-    test eax, eax
-    jz .sys_misc_efault
-    cmp qword [r13 + 8], LINUX_USEC_PER_SEC
-    jae .sys_clock_einval
-.sys_stod_tz_read:
-    test r14, r14
-    jz .sys_stod_valid
-    mov rdi, r14
-    mov esi, 8
-    call kernel_user_range_readable
-    test eax, eax
-    jz .sys_misc_efault
-.sys_stod_valid:
-    test r13, r13
-    jz .sys_stod_cap
-    cmp qword [r13], 0
-    jl .sys_clock_einval
-.sys_stod_cap:
-    call kernel_user_caps_load
-    bt rax, LINUX_CAP_SYS_TIME
-    jnc .sys_getrlimit_eperm
-    test r14, r14
-    jz .sys_stod_tv
-    mov eax, [r14]
-    add eax, 15 * 60
-    cmp eax, 30 * 60
-    ja .sys_clock_einval
-    mov rax, [r14]
-    mov [rel kernel_user_timezone], rax
-.sys_stod_tv:
-    test r13, r13
-    jz .sys_ret_zero
-    mov r12, [r13]
-    jmp .sys_clock_settime_set
-
-.sys_clock_settime:
-    ; M326: clock_settime(clockid, tp). Only CLOCK_REALTIME can be set
-    ; (the monotonic clocks and unknown ids are -EINVAL); tp must be
-    ; readable, a valid timespec (else -EINVAL), and the caller needs
-    ; CAP_SYS_TIME. The boot epoch moves so CLOCK_REALTIME reads tv_sec
-    ; now (whole seconds: sub-second parts follow the monotonic clock).
-    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
-    cmp rax, LINUX_CLOCK_REALTIME
-    jne .sys_clock_einval
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov esi, 16
-    call kernel_user_range_readable
-    test eax, eax
-    jz .sys_misc_efault
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov r12, [rdi]
-    test r12, r12
-    js .sys_clock_einval
-    cmp qword [rdi + 8], LINUX_NSEC_PER_SEC
-    jae .sys_clock_einval
-    call kernel_user_caps_load
-    bt rax, LINUX_CAP_SYS_TIME
-    jnc .sys_getrlimit_eperm
-.sys_clock_settime_set:
-    ; R12 = the new CLOCK_REALTIME whole seconds.
-    mov r13, [rel kernel_tsc_hz]
-    test r13, r13
-    jz .sys_clock_einval
-    rdtsc
-    shl rdx, 32
-    or rax, rdx
-    sub rax, [rel kernel_tsc_base]
-    xor edx, edx
-    div r13                          ; RAX = whole seconds since calibration
-    sub r12, rax
-    jg .sys_clock_settime_store
-    mov r12d, 1                      ; 0 means "no wall clock"; keep it set
-.sys_clock_settime_store:
-    mov [rel kernel_boot_epoch_seconds], r12
-    jmp .sys_ret_zero
 
 .sys_memory_policy:
     mov rdi, rbx
@@ -13542,143 +13423,6 @@ kernel_user_exit_handler:
     cmovnz r14, rax
     mov rdi, r13
     jmp .sys_stat_node
-
-.sys_clock_getres:
-    ; One-nanosecond resolution for the supported TSC-derived clocks.
-    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
-    cmp rax, LINUX_CLOCK_REALTIME
-    je .sys_getres_ok
-    cmp rax, LINUX_CLOCK_MONOTONIC
-    je .sys_getres_ok
-    cmp rax, LINUX_CLOCK_MONOTONIC_RAW
-    je .sys_getres_ok
-    cmp rax, LINUX_CLOCK_BOOTTIME
-    je .sys_getres_ok
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EINVAL
-    xor eax, eax
-    jmp .user_exit_return
-.sys_getres_ok:
-    mov r13, [rbx + IRQ_FRAME_RSI_OFFSET]
-    test r13, r13
-    jz .sys_ret_zero
-    mov rdi, r13
-    mov esi, 16
-    call kernel_user_range_writable
-    test eax, eax
-    jz .sys_misc_efault
-    mov rdi, r13
-    call kernel_user_clock_getres
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-
-.sys_gettimeofday:
-    ; Validate both optional outputs before Rust publishes either one.
-    mov r13, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov r14, [rbx + IRQ_FRAME_RSI_OFFSET]
-    test r13, r13
-    jz .sys_gtod_check_tz
-    mov rdi, r13
-    mov esi, 16
-    call kernel_user_range_writable
-    test eax, eax
-    jz .sys_misc_efault
-.sys_gtod_check_tz:
-    test r14, r14
-    jz .sys_gtod_call
-    mov rdi, r14
-    mov esi, 8
-    call kernel_user_range_writable
-    test eax, eax
-    jz .sys_misc_efault
-.sys_gtod_call:
-    mov rdi, r13
-    mov rsi, r14
-    mov rdx, [rel kernel_tsc_base]
-    mov rcx, [rel kernel_tsc_hz]
-    mov r8, [rel kernel_boot_epoch_seconds]
-    mov r9, [rel kernel_user_timezone]
-    call kernel_user_gettimeofday
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-
-.sys_clock_adjtime:
-    ; Only CLOCK_REALTIME is adjustable; all other clock IDs share Linux's
-    ; existing EOPNOTSUPP/EINVAL behavior.
-    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov r13, [rbx + IRQ_FRAME_RSI_OFFSET]
-    test rax, rax
-    jz .sys_adjtimex_buf
-    cmp rax, 11
-    ja .sys_dup_einval
-    cmp rax, 10
-    je .sys_dup_einval
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EOPNOTSUPP
-    xor eax, eax
-    jmp .user_exit_return
-
-.sys_adjtimex:
-    ; Read-only timex state. Nonzero modes retain their CAP_SYS_TIME check.
-    mov r13, [rbx + IRQ_FRAME_RDI_OFFSET]
-.sys_adjtimex_buf:
-    mov rdi, r13
-    mov esi, LINUX_TIMEX_SIZE
-    call kernel_user_range_writable
-    test eax, eax
-    jz .sys_misc_efault
-    cmp dword [r13], 0
-    je .sys_adjtimex_read
-    call kernel_user_caps_load
-    bt rax, LINUX_CAP_SYS_TIME
-    jnc .sys_getrlimit_eperm
-    jmp .sys_dup_einval
-.sys_adjtimex_read:
-    mov rdi, r13
-    mov rsi, [rel kernel_tsc_base]
-    mov rdx, [rel kernel_tsc_hz]
-    mov rcx, [rel kernel_boot_epoch_seconds]
-    call kernel_user_adjtimex_read
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-
-.sys_time:
-    ; time(tloc) returns epoch seconds and optionally stores the same value.
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    test rdi, rdi
-    jz .sys_time_call
-    mov esi, 8
-    call kernel_user_range_writable
-    test eax, eax
-    jz .sys_misc_efault
-.sys_time_call:
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rsi, [rel kernel_tsc_base]
-    mov rdx, [rel kernel_tsc_hz]
-    mov rcx, [rel kernel_boot_epoch_seconds]
-    call kernel_user_time_read
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-
-.sys_times:
-    ; times(buf) zeroes struct tms and returns elapsed USER_HZ clock ticks.
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    test rdi, rdi
-    jz .sys_times_call
-    mov esi, LINUX_TMS_SIZE
-    call kernel_user_range_writable
-    test eax, eax
-    jz .sys_misc_efault
-.sys_times_call:
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rsi, [rel kernel_tsc_base]
-    mov rdx, [rel kernel_tsc_hz]
-    call kernel_user_times_read
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
 
 .sys_getpid:
     mov esi, LINUX_TASK_IDENTITY.pid

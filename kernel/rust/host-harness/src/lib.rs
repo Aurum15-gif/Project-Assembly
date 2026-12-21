@@ -76,6 +76,8 @@ pub mod utsname;
 pub mod ioctl_readonly;
 #[path = "../../src/syscall/clock.rs"]
 pub mod clock;
+#[path = "../../src/syscall/clock_entry.rs"]
+pub mod clock_entry;
 #[path = "../../src/syscall/sleep.rs"]
 pub mod sleep;
 #[path = "../../src/syscall/sysinfo.rs"]

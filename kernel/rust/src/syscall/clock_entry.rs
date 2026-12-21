@@ -1,0 +1,196 @@
+//! Linux clock selection, user-memory checks and whole-second clock updates.
+
+use super::plan_query::{kernel_user_range_readable, kernel_user_range_writable};
+use super::{adjtimex, clock, time, IrqFrame};
+
+const GETTIMEOFDAY: u64 = 96;
+const TIMES: u64 = 100;
+const ADJTIMEX: u64 = 159;
+const SETTIMEOFDAY: u64 = 164;
+const TIME: u64 = 201;
+const CLOCK_SETTIME: u64 = 227;
+const CLOCK_GETTIME: u64 = 228;
+const CLOCK_GETRES: u64 = 229;
+const CLOCK_ADJTIME: u64 = 305;
+
+const REALTIME: u64 = 0;
+const MONOTONIC: u64 = 1;
+const MONOTONIC_RAW: u64 = 4;
+const BOOTTIME: u64 = 7;
+const CAP_SYS_TIME: u64 = 1 << 25;
+const EPERM: i64 = -1;
+const EFAULT: i64 = -14;
+const EINVAL: i64 = -22;
+const EOPNOTSUPP: i64 = -95;
+
+fn optional_output(address: u64, size: u64) -> bool {
+    address == 0 || kernel_user_range_writable(address, size) != 0
+}
+
+fn read_time(address: u64, fraction_limit: u64) -> Result<i64, i64> {
+    if kernel_user_range_readable(address, 16) == 0 {
+        return Err(EFAULT);
+    }
+    // SAFETY: a complete, possibly unaligned timeval or timespec is readable.
+    let [seconds, fraction] = unsafe { (address as *const [u64; 2]).read_unaligned() };
+    if fraction >= fraction_limit {
+        return Err(EINVAL);
+    }
+    Ok(seconds as i64)
+}
+
+fn epoch_at(seconds: u64, now: u64, base: u64, hz: u64) -> Option<u64> {
+    let elapsed = now.wrapping_sub(base).checked_div(hz)?;
+    // Zero is reserved for a machine without a wall clock.
+    Some(seconds.saturating_sub(elapsed).max(1))
+}
+
+fn set_wall_clock(
+    frame: &IrqFrame,
+    base: u64,
+    hz: u64,
+    epoch: &mut u64,
+    timezone: &mut u64,
+    effective: u64,
+) -> Result<(), i64> {
+    let (seconds, zone) = if frame.rax == CLOCK_SETTIME {
+        if frame.rdi != REALTIME {
+            return Err(EINVAL);
+        }
+        (Some(read_time(frame.rsi, 1_000_000_000)?), 0)
+    } else {
+        let seconds = if frame.rdi != 0 {
+            Some(read_time(frame.rdi, 1_000_000)?)
+        } else {
+            None
+        };
+        (seconds, frame.rsi)
+    };
+
+    // A timezone fault precedes the signed seconds and privilege checks.
+    if zone != 0 && kernel_user_range_readable(zone, 8) == 0 {
+        return Err(EFAULT);
+    }
+    if seconds.is_some_and(|value| value < 0) {
+        return Err(EINVAL);
+    }
+    if effective & CAP_SYS_TIME == 0 {
+        return Err(EPERM);
+    }
+    if zone != 0 {
+        // SAFETY: the entire two-word timezone record was checked above.
+        let value = unsafe { (zone as *const u64).read_unaligned() };
+        if !(-900..=900).contains(&(value as i32)) {
+            return Err(EINVAL);
+        }
+        // The original ABI commits the zone even if the TSC is uncalibrated.
+        *timezone = value;
+    }
+    if let Some(value) = seconds {
+        *epoch = epoch_at(value as u64, clock::read_tsc(), base, hz).ok_or(EINVAL)?;
+    }
+    Ok(())
+}
+
+fn query_timex(frame: &IrqFrame, base: u64, hz: u64, epoch: u64, effective: u64) -> i64 {
+    let info = if frame.rax == ADJTIMEX {
+        frame.rdi
+    } else {
+        match frame.rdi {
+            REALTIME => frame.rsi,
+            1..=9 | 11 => return EOPNOTSUPP,
+            _ => return EINVAL,
+        }
+    };
+    if kernel_user_range_writable(info, adjtimex::TIMEX_SIZE as u64) == 0 {
+        return EFAULT;
+    }
+    // SAFETY: the checked writable x86 mapping also permits reading modes.
+    if unsafe { (info as *const u32).read_unaligned() } != 0 {
+        return if effective & CAP_SYS_TIME == 0 { EPERM } else { EINVAL };
+    }
+    // SAFETY: the whole timex output was validated before inspecting modes.
+    unsafe { adjtimex::kernel_user_adjtimex_read(info as *mut u8, base, hz, epoch) }
+}
+
+/// The dispatcher passes the current TSC calibration, two system-wide
+/// clock words and the effective capability mask for clock control calls.
+#[no_mangle]
+pub extern "sysv64" fn kernel_user_clock_syscall(
+    frame: &IrqFrame,
+    base: u64,
+    hz: u64,
+    epoch: &mut u64,
+    timezone: &mut u64,
+    effective: u64,
+) -> i64 {
+    let (first, second) = (frame.rdi, frame.rsi);
+    match frame.rax {
+        CLOCK_GETTIME | CLOCK_GETRES => {
+            let offset = match first {
+                REALTIME => *epoch,
+                MONOTONIC | MONOTONIC_RAW | BOOTTIME => 0,
+                _ => return EINVAL,
+            };
+            if frame.rax == CLOCK_GETRES {
+                if !optional_output(second, 16) {
+                    return EFAULT;
+                }
+                // SAFETY: the optional output fits a complete timespec.
+                return unsafe { clock::kernel_user_clock_getres(second as *mut u8) };
+            }
+            if hz == 0 || (first == REALTIME && offset == 0) {
+                return EINVAL;
+            }
+            if kernel_user_range_writable(second, 16) == 0 {
+                return EFAULT;
+            }
+            // SAFETY: all 16 bytes of the timespec are writable.
+            unsafe { clock::kernel_user_clock_gettime(second as *mut u8, base, hz, offset) }
+        }
+        GETTIMEOFDAY => {
+            if !optional_output(first, 16) || !optional_output(second, 8) {
+                return EFAULT;
+            }
+            // SAFETY: both outputs have been checked before either is written.
+            unsafe {
+                clock::kernel_user_gettimeofday(
+                    first as *mut u8, second as *mut u64, base, hz, *epoch, *timezone,
+                )
+            }
+        }
+        TIME => {
+            if !optional_output(first, 8) {
+                return EFAULT;
+            }
+            // SAFETY: the optional time_t output is writable.
+            unsafe { time::kernel_user_time_read(first as *mut u64, base, hz, *epoch) }
+        }
+        TIMES => {
+            if !optional_output(first, time::TMS_SIZE as u64) {
+                return EFAULT;
+            }
+            // SAFETY: the optional tms output is writable.
+            unsafe { time::kernel_user_times_read(first as *mut u8, base, hz) }
+        }
+        ADJTIMEX | CLOCK_ADJTIME => query_timex(frame, base, hz, *epoch, effective),
+        CLOCK_SETTIME | SETTIMEOFDAY => {
+            set_wall_clock(frame, base, hz, epoch, timezone, effective).err().unwrap_or(0)
+        }
+        _ => EINVAL,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn epoch_uses_elapsed_whole_seconds_and_preserves_nonzero_marker() {
+        assert_eq!(epoch_at(100, 540, 15, 100), Some(95));
+        assert_eq!(epoch_at(100, 5, u64::MAX - 4, 2), Some(95));
+        assert_eq!(epoch_at(5, 500, 0, 100), Some(1));
+        assert_eq!(epoch_at(0, 500, 0, 100), Some(1));
+        assert_eq!(epoch_at(100, 50, 0, 0), None);
+    }
+}

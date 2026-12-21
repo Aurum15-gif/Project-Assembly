@@ -195,6 +195,11 @@ from elf64_model import (
     LINUX_SYS_ADJTIMEX,
     LINUX_SYS_SETTIMEOFDAY,
     LINUX_SYS_CLOCK_SETTIME,
+    LINUX_SYS_TIMES,
+    LINUX_SYS_TIME,
+    LINUX_SYS_GETTIMEOFDAY,
+    LINUX_SYS_CLOCK_GETRES,
+    LINUX_SYS_CLOCK_GETTIME,
     LINUX_SYS_MKNOD,
     LINUX_SYS_MKNODAT,
     LINUX_SYS_REBOOT,
@@ -11940,6 +11945,115 @@ class RustSysinfoTests(unittest.TestCase):
 
     def test_returns_efault_for_null_output(self):
         self.assertEqual(self.write_sysinfo(None, 0, 0, 1, 1), -14)
+
+
+class RustClockEntryTests(unittest.TestCase):
+    SET_TIME = 1 << 25
+    # Keep the elapsed whole seconds deterministic for live RDTSC calls.
+    HZ = (1 << 64) - 1
+
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
+        cls.dispatch = cls.library.kernel_user_clock_syscall
+        cls.dispatch.argtypes = [
+            ctypes.POINTER(_SyscallFrame), ctypes.c_uint64, ctypes.c_uint64,
+            ctypes.POINTER(ctypes.c_uint64), ctypes.POINTER(ctypes.c_uint64),
+            ctypes.c_uint64,
+        ]
+        cls.dispatch.restype = ctypes.c_int64
+
+    def setUp(self):
+        self.epoch = ctypes.c_uint64(123)
+        self.zone = ctypes.c_uint64(77)
+        self.storage = ctypes.create_string_buffer(210)
+        self.ptr = ctypes.addressof(self.storage) + 1
+        self.plan = _install_user_plan(self, (self.ptr, 208, 6))
+
+    def call(self, number, first=0, second=0, caps=0, hz=HZ):
+        frame = _SyscallFrame(rax=number, rdi=first, rsi=second)
+        return self.dispatch(frame, 0, hz, self.epoch, self.zone, caps)
+
+    def test_resolution_and_clock_selection_before_buffer_validation(self):
+        for clock in (0, 1, 4, 7):
+            with self.subTest(clock=clock):
+                self.assertEqual(self.call(LINUX_SYS_CLOCK_GETRES, clock, 0, hz=0), 0)
+                self.assertEqual(self.call(LINUX_SYS_CLOCK_GETRES, clock, self.ptr), 0)
+                self.assertEqual(struct.unpack_from("<QQ", self.storage, 1), (0, 1))
+                self.assertEqual(self.call(LINUX_SYS_CLOCK_GETTIME, clock, self.ptr), 0)
+                self.assertEqual(struct.unpack_from("<Q", self.storage, 1)[0],
+                                 self.epoch.value if clock == 0 else 0)
+        for clock in (2, 3, 5, 6, 8, 1 << 32):
+            self.assertEqual(self.call(LINUX_SYS_CLOCK_GETRES, clock, 1), -22)
+            self.assertEqual(self.call(LINUX_SYS_CLOCK_GETTIME, clock, 1), -22)
+        self.assertEqual(self.call(LINUX_SYS_CLOCK_GETTIME, 0, 1, hz=0), -22)
+        self.epoch.value = 0
+        self.assertEqual(self.call(LINUX_SYS_CLOCK_GETTIME, 0, 1), -22)
+        self.assertEqual(self.call(LINUX_SYS_CLOCK_GETTIME, 1, 1), -14)
+
+    def test_optional_outputs_and_short_buffer_failures(self):
+        ctypes.memset(self.ptr, 0xA5, 208)
+        self.assertEqual(self.call(LINUX_SYS_GETTIMEOFDAY, self.ptr, self.ptr + 201), -14)
+        self.assertEqual(self.call(LINUX_SYS_GETTIMEOFDAY, self.ptr + 193, self.ptr), -14)
+        self.assertEqual(self.call(LINUX_SYS_TIME, self.ptr + 201), -14)
+        self.assertEqual(self.call(LINUX_SYS_TIMES, self.ptr + 177), -14)
+        self.assertEqual(bytes(self.storage)[1:209], b"\xa5" * 208)
+        self.assertEqual(self.call(LINUX_SYS_TIME, 0, hz=0), 123)
+        self.assertEqual(self.call(LINUX_SYS_TIME, self.ptr, hz=0), 123)
+        self.assertEqual(struct.unpack_from("<Q", self.storage, 1), (123,))
+        self.assertEqual(self.call(LINUX_SYS_TIMES, self.ptr, hz=0), 0)
+        self.assertEqual(bytes(self.storage)[1:34], bytes(32) + b"\xa5")
+        self.assertEqual(self.call(LINUX_SYS_GETTIMEOFDAY, 0, 0), 0)
+
+    def test_clock_settime_range_fraction_and_privilege_order(self):
+        settime = LINUX_SYS_CLOCK_SETTIME
+        self.assertEqual(self.call(settime, 1, 1), -22)
+        self.assertEqual(self.call(settime, 0, 1), -14)
+        for seconds, nanos in ((-1, 0), (1, -1), (1, 1_000_000_000)):
+            struct.pack_into("<qq", self.storage, 1, seconds, nanos)
+            self.assertEqual(self.call(settime, 0, self.ptr), -22)
+        struct.pack_into("<qq", self.storage, 1, 77, 999_999_999)
+        self.assertEqual(self.call(settime, 0, self.ptr), -1)
+        self.assertEqual(self.call(settime, 0, self.ptr, self.SET_TIME, hz=0), -22)
+        self.assertEqual(self.epoch.value, 123)
+        self.assertEqual(self.call(settime, 0, self.ptr, self.SET_TIME), 0)
+        self.assertEqual(self.epoch.value, 77)
+
+    def test_settimeofday_validation_and_timezone_round_trip(self):
+        setday = LINUX_SYS_SETTIMEOFDAY
+        zone = self.ptr + 16
+        self.assertEqual(self.call(setday), -1)
+        struct.pack_into("<qq", self.storage, 1, -1, 1_000_000)
+        self.assertEqual(self.call(setday, self.ptr, 1), -22)
+        struct.pack_into("<qq", self.storage, 1, -1, 0)
+        self.assertEqual(self.call(setday, self.ptr, 1), -14)
+        self.assertEqual(self.call(setday, self.ptr, zone), -22)
+        struct.pack_into("<qq", self.storage, 1, 456, 999_999)
+        for minutes in (-901, 901):
+            struct.pack_into("<ii", self.storage, 17, minutes, 3)
+            self.assertEqual(self.call(setday, self.ptr, zone), -1)
+            self.assertEqual(self.call(setday, self.ptr, zone, self.SET_TIME), -22)
+            self.assertEqual((self.epoch.value, self.zone.value), (123, 77))
+        for minutes in (-900, 900):
+            struct.pack_into("<ii", self.storage, 17, minutes, 3)
+            self.assertEqual(self.call(setday, self.ptr, zone, self.SET_TIME), 0)
+            ctypes.memset(self.ptr, 0, 24)
+            self.assertEqual(self.call(LINUX_SYS_GETTIMEOFDAY, self.ptr, zone, hz=0), 0)
+            self.assertEqual(struct.unpack_from("<qqii", self.storage, 1), (456, 0, minutes, 3))
+
+    def test_timex_clock_id_mode_and_full_record_checks(self):
+        for clock, error in ((1, -95), (9, -95), (10, -22), (11, -95), (12, -22)):
+            self.assertEqual(self.call(LINUX_SYS_CLOCK_ADJTIME, clock, 0), error)
+        self.assertEqual(self.call(LINUX_SYS_ADJTIMEX, self.ptr + 1), -14)
+        struct.pack_into("<I", self.storage, 1, 1)
+        self.assertEqual(self.call(LINUX_SYS_ADJTIMEX, self.ptr), -1)
+        self.assertEqual(self.call(LINUX_SYS_CLOCK_ADJTIME, 0, self.ptr, self.SET_TIME), -22)
+        struct.pack_into("<I", self.storage, 1, 0)
+        self.assertEqual(self.call(LINUX_SYS_CLOCK_ADJTIME, 0, self.ptr, hz=0), 5)
+        self.assertEqual(struct.unpack_from("<I", self.storage, 41), (0x40,))
+        self.assertEqual(struct.unpack_from("<Q", self.storage, 73), (123,))
 
 
 class RustClockSyscallTests(unittest.TestCase):
