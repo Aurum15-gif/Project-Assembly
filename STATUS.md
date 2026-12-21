@@ -196,6 +196,10 @@ including the optional unaligned `time_t` store and zeroed 32-byte `tms` output.
 The `clock_gettime`, `clock_getres` and `gettimeofday` time conversions and
 output records are Rust; clock selection and user-range checks remain in syscall entry.
 
+The nanosleep and clock_nanosleep timespec validation, TSC deadline calculation
+and calibrated spin waits are Rust; scheduler wait queues and interrupted remainder
+handling are not implemented in the current single-task model.
+
 The read-only `adjtimex` and `clock_adjtime` timex record construction and TSC-to-wall-time conversion are Rust; syscall mode, capability and clock-ID checks remain in entry.
 
 The Linux sysinfo output is assembled in Rust: calibrated TSC uptime, page-allocator
@@ -268,7 +272,7 @@ step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 19,972 |
+| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 19,902 |
 | 15 | `boot/uefi/bootloader.asm` → Rust `x86_64-unknown-uefi` program | 698 |
 | 16 | `boot/ap_trampoline.asm` → `global_asm!` in a Rust file | 442 |
 
