@@ -44,6 +44,8 @@ pub mod open;
 pub mod read_ext4;
 #[path = "../../src/syscall/read.rs"]
 pub mod read;
+#[path = "../../src/syscall/write.rs"]
+pub mod write;
 #[path = "../../src/syscall/readlink.rs"]
 pub mod readlink;
 #[path = "../../src/syscall/io_port.rs"]
@@ -191,6 +193,13 @@ pub static mut kernel_user_exit_count: u64 = 0;
 #[allow(non_upper_case_globals)]
 #[no_mangle]
 pub static mut kernel_user_write_count: u64 = 0;
+
+/// Host-harness sink for the kernel's COM1 output side effect.
+///
+/// The real kernel links the serial driver; host tests validate the user
+/// buffer and syscall return path without issuing privileged port I/O.
+#[no_mangle]
+pub unsafe extern "sysv64" fn arch_serial_write_bytes(_data: *const u8, _count: usize) {}
 
 #[allow(non_upper_case_globals)]
 #[no_mangle]

@@ -90,6 +90,10 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         nr::WAITID => wait::waitid(a, frame.r10),
         #[cfg(not(test))]
         #[cfg(not(test))]
+        nr::WRITE => return super::write::kernel_user_write(frame),
+        #[cfg(not(test))]
+        nr::PWRITE64 => super::write::kernel_user_pwrite64(a, b, c, frame.r10),
+        #[cfg(not(test))]
         nr::READ => super::read::kernel_user_read(frame),
         #[cfg(not(test))]
         nr::READV => super::readv::kernel_user_readv(a, b, c),
