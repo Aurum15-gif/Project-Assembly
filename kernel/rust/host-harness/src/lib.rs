@@ -26,6 +26,8 @@ pub mod process_reset;
 pub mod task_identity;
 #[path = "../../src/syscall/time.rs"]
 pub mod time;
+#[path = "../../src/syscall/adjtimex.rs"]
+pub mod adjtimex;
 #[path = "../../src/syscall/prctl_name.rs"]
 pub mod prctl_name;
 #[path = "../../src/syscall/groups.rs"]

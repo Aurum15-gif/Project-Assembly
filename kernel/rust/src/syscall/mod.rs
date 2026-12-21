@@ -4,6 +4,7 @@ pub mod fd_table;
 pub mod process_reset;
 pub mod task_identity;
 pub mod time;
+pub mod adjtimex;
 pub mod prctl_name;
 pub mod groups;
 pub mod utsname;
