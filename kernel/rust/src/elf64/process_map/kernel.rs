@@ -114,7 +114,7 @@ macro_rules! word {
     }};
 }
 
-fn state_ptr() -> *mut ProcessState {
+pub(super) fn state_ptr() -> *mut ProcessState {
     address!(kernel_elf64_process_state) as *mut ProcessState
 }
 

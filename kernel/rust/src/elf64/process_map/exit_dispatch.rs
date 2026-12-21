@@ -36,12 +36,6 @@ fn exit_preflight_valid(
 }
 
 #[cfg(target_os = "none")]
-unsafe extern "C" {
-    static kernel_elf64_process_state: u8;
-    static mut kernel_user_exit_count: u64;
-}
-
-#[cfg(target_os = "none")]
 unsafe extern "sysv64" {
     fn ext4_reclaim_at_syscall_boundary();
 }
@@ -55,15 +49,14 @@ unsafe extern "sysv64" {
 #[cfg(target_os = "none")]
 #[no_mangle]
 pub unsafe extern "sysv64" fn kernel_user_exit_preflight(frame: *mut IrqFrame) -> u32 {
+    // SAFETY: the entry stub supplies a live, aligned frame for this call.
     let Some(frame_ref) = (unsafe { frame.as_ref() }) else {
         return INVALID_PREFLIGHT;
     };
 
     // SAFETY: kernel_elf64_process_state is a pinned, aligned kernel-owned
     // record published only after the complete inactive-root verification.
-    let state_ptr =
-        core::ptr::addr_of!(kernel_elf64_process_state).cast::<ProcessState>();
-    let state = unsafe { &*state_ptr };
+    let state = unsafe { &*super::kernel::state_ptr() };
 
     let space_ptr = state.space_info as *const PagingSpaceInfo;
     let space_flags = if space_ptr.is_null() {
@@ -86,7 +79,7 @@ pub unsafe extern "sysv64" fn kernel_user_exit_preflight(frame: *mut IrqFrame) -
 
     // SAFETY: this is the fixed kernel-owned syscall exit counter.
     let exit_count = unsafe {
-        core::ptr::read_volatile(core::ptr::addr_of!(kernel_user_exit_count))
+        core::ptr::read_volatile(crate::syscall::process_reset::exit_count_pointer())
     };
     if !exit_preflight_valid(frame_ref, state, cr3, exit_count, space_flags) {
         return INVALID_PREFLIGHT;
