@@ -573,6 +573,10 @@ the selected row. Dup shares the cookie. Independent opens have distinct
 cookies. The CPL3 boot probe opens lost+found, checks its dot entry and
 opens its parent via dirfd.
 
+`openat2` shares the open path for the initial `open_how` fields. The
+single-root snapshot satisfies `RESOLVE_NO_XDEV` and `RESOLVE_NO_MAGICLINKS`;
+other nonzero resolve constraints and `O_TMPFILE` are reported as unsupported.
+
 ## Working directory
 
 The single bootstrap process stores a pinned cwd node pointer (zero means
