@@ -1,6 +1,8 @@
 //! Linux syscall support shared by the NASM entry path and Rust kernel code.
 
 pub(crate) use crate::elf64::{plan, plan_query};
+#[cfg(not(test))]
+pub(crate) use crate::fs::{ext4_directory, ext4_stream, ext4_times};
 pub(crate) use crate::irq_frame::IrqFrame;
 
 pub mod access;
@@ -44,6 +46,7 @@ pub mod lseek;
 pub mod sigaltstack;
 pub mod getrandom;
 pub mod getcwd;
+pub mod getdents64;
 pub mod adjtimex;
 pub mod prctl_name;
 pub mod prctl;

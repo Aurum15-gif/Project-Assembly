@@ -2427,6 +2427,161 @@ class SnapshotDirectoryStreamTests(SnapshotIOFixture):
         self.assert_root_pairs(2)
 
 
+class SnapshotGetdents64SyscallTests(SnapshotPathFixture):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.getdents = cls.lib.kernel_user_getdents64_host
+        cls.getdents.argtypes = [c.c_uint64, c.c_uint64, c.c_uint64]
+        cls.getdents.restype = c.c_int64
+        cls.seek = cls.lib.kernel_user_lseek_host
+        cls.seek.argtypes = [c.c_uint64, c.c_uint64, c.c_uint64]
+        cls.seek.restype = c.c_int64
+
+    def setUp(self):
+        super().setUp()
+        self.child_directory((0, b"dead", 0), (12, b"long-name", 7), (0, b"", 0))
+        self.fds[3], self.fds[4] = 0x87, 0x07  # dup, one with CLOEXEC
+        self.slot = 3 * 32
+        struct.pack_into("<QIIQQ", self.files, self.slot, self.row, 2, 1, 0, 0)
+        self.position = c.c_uint64.from_buffer(self.files, self.slot + 24)
+        self.atime = c.c_uint64.from_buffer(self.ns, self.times + TIMES.size)
+        self.output = (c.c_ubyte * 514)()
+        self.dest = c.addressof(self.output) + 1  # deliberately unaligned
+        self.map_segments((self.dest, 512, 2))
+        self.clear_output()
+
+    def clear_output(self):
+        c.memset(c.addressof(self.output), 0xa5, len(self.output))
+
+    def assert_output(self, expected):
+        self.assertEqual(bytes(self.output), b"\xa5" + expected
+                         + b"\xa5" * (len(self.output) - 1 - len(expected)))
+
+    def test_shared_cookies_deleted_records_padding_and_atime(self):
+        self.assertEqual(self.getdents(3 + (1 << 32), self.dest, (1 << 32) + 48), 48)
+        self.assert_output(struct.pack("<QqHB5s", 11, 12, 24, 4, b".")
+                           + struct.pack("<QqHB5s", 2, 36, 24, 4, b".."))
+        self.assertEqual(self.seek(4, 0, 1), 36)
+        self.assertGreaterEqual(self.atime.value, 100)
+        self.clear_output()
+        self.assertEqual(self.getdents(4, self.dest, 32), 32)
+        self.assert_output(struct.pack("<QqHB13s", 12, 1024, 32, 10, b"long-name"))
+        self.assertEqual(self.position.value, 1024)
+        self.atime.value = 7
+        self.assertEqual(self.getdents(3, 0, 0), 0)
+        self.assertEqual(self.atime.value, 7)
+        self.assert_root_pairs(0)
+
+    def test_failed_first_record_only_consumes_leading_tombstones(self):
+        for count, address, error in ((31, 0, -22), (32, 0, -14), (32, (1 << 64) - 2, -14)):
+            self.assertEqual(self.seek(3, 24, 0), 24)
+            self.assertEqual(self.getdents(4, address, count), error)
+            self.assertEqual(self.position.value, 36)
+            self.assertEqual(self.atime.value, 0)
+            self.assert_output(b"")
+        self.assertEqual(self.getdents(3, self.dest, 32), 32)
+        self.assertEqual(self.position.value, 1024)
+
+    def test_fault_after_first_record_returns_only_complete_prefix(self):
+        self.map_segments((self.dest, 47, 2))
+        self.assertEqual(self.getdents(3, self.dest, 512), 24)
+        self.assertEqual(self.position.value, 12)
+        self.assert_output(struct.pack("<QqHB5s", 11, 12, 24, 4, b"."))
+        self.assertGreaterEqual(self.atime.value, 100)
+
+    def test_invalid_cookie_late_corruption_and_unlinked_eof(self):
+        self.position.value = 4
+        self.assertEqual(self.getdents(3, 0, 0), -5)
+        self.assertEqual(self.position.value, 4)
+        self.position.value = 0
+        c.c_uint16.from_address(self.data.value + 56 + 4).value = 0
+        self.assertEqual(self.getdents(3, self.dest, 24), -5)
+        self.links.value = 0
+        self.assertEqual(self.getdents(3, 0, 0), 0)
+        self.assertEqual((self.position.value, self.atime.value), (0, 0))
+        self.assert_output(b"")
+
+    def test_legacy_long_name_with_checksum_tail(self):
+        self.position.value = 24
+        c.c_uint32.in_dll(self.lib, "ext4_dirent_has_filetype").value = 0
+        name = b"x" * 255
+        block = bytearray(directory(11, 2, (12, name, 1), size=1024, filetype=False))
+        struct.pack_into("<H", block, 28, 1012 - 24)
+        struct.pack_into("<IHBBI", block, 1012, 0, 12, 0, 0xde, 0)
+        c.memmove(self.data.value, bytes(block), len(block))
+        self.assertEqual(self.getdents(3, self.dest, 279), -22)
+        self.assertEqual(self.getdents(3, self.dest, 280), 280)
+        self.assert_output(struct.pack("<QqHB261s", 12, 1024, 280, 0, name))
+        self.assertEqual(self.position.value, 1024)
+
+    def test_descriptor_type_precedence_and_stale_rows(self):
+        self.assertEqual(self.getdents(0, 0, 0), -20)
+        self.assertEqual(self.getdents(5, 0, 0), -9)
+        for state in (0x0c, 0x14, 0x24, 0x44):
+            self.fds[5] = state  # regular file, pipes and eventfd with slot bit 2 set
+            self.assertEqual(self.getdents(5, 0, 0), -20)
+        struct.pack_into("<Q", self.files, self.slot, self.row + 1)
+        self.assertEqual(self.getdents(3, 0, 0), -5)
+        struct.pack_into("<I", self.files, self.slot + 12, 0)
+        self.assertEqual(self.getdents(3, 0, 0), -9)
+        self.assert_output(b"")
+
+    def test_cross_block_lookahead_reloads_the_current_name(self):
+        self.original(2048, kind=2)
+        self.position.value = 24
+        self.blocks[0] = directory(11, 2, (12, b"one", 1), size=1024)
+        second = bytearray(directory(11, 2, (13, b"two", 7), size=1024))
+        for offset in (0, 12):
+            struct.pack_into("<I", second, offset, 0)
+        self.blocks[1] = bytes(second)
+        self.assertEqual(self.getdents(3, self.dest, 48), 48)
+        self.assert_output(struct.pack("<QqHB5s", 12, 1048, 24, 8, b"one")
+                           + struct.pack("<QqHB5s", 13, 2048, 24, 10, b"two"))
+        self.assertEqual(self.position.value, 2048)
+        self.assert_root_pairs(5)
+
+    def test_refill_rechecks_the_cookie_before_exposing_a_name(self):
+        self.original(1024, kind=2)
+        self.position.value = 24
+        self.blocks[0] = directory(11, 2, (12, b"one", 1), size=1024)
+        _, transfer = self.callbacks
+
+        @COPY_BLOCK
+        def changed_block(pointer, logical, dest):
+            status = transfer(pointer, logical, dest)
+            if self.switches.value > 1:
+                # A valid replacement block now ends with "..". The old
+                # entry still exists in its padding, outside the chain.
+                c.c_uint16.from_address(dest + 16).value = 1012
+            return status
+
+        struct.pack_into("<Q", self.ns, 40, c.cast(changed_block, c.c_void_p).value)
+        self.assertEqual(self.getdents(3, self.dest, 24), -5)
+        self.assertEqual((self.position.value, self.atime.value), (24, 0))
+        self.assert_output(b"")
+        self.assert_root_pairs(2)
+
+    def test_refill_failure_after_prefix_leaves_pending_entry_untouched(self):
+        self.original(2048, kind=2)
+        self.blocks[0] = directory(11, 2, (12, b"one", 1), size=1024)
+        self.blocks[1] = directory(11, 2, (13, b"two", 7), size=1024)
+        _, transfer = self.callbacks
+
+        @COPY_BLOCK
+        def fail_lookahead(pointer, logical, dest):
+            if logical == 1 and self.switches.value > 1:
+                return -1
+            return transfer(pointer, logical, dest)
+
+        struct.pack_into("<Q", self.ns, 40, c.cast(fail_lookahead, c.c_void_p).value)
+        self.assertEqual(self.getdents(3, self.dest, 512), 48)
+        self.assert_output(struct.pack("<QqHB5s", 11, 12, 24, 4, b".")
+                           + struct.pack("<QqHB5s", 2, 24, 24, 4, b".."))
+        self.assertEqual(self.position.value, 24)
+        self.assert_root_pairs(3)
+
+
 class SnapshotUserReadTests(SnapshotIOFixture):
     @classmethod
     def setUpClass(cls):

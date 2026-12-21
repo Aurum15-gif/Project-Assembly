@@ -176,15 +176,19 @@ invalid cookie. Disk holes and I/O failures are rejected.
 
 A successful validation binds the walk to one pinned row and resets the
 cached logical block. A failed validation retires the old walk. A page
-refill invalidates its tag before I/O. A failed refill, `getcwd` name lookup
-or `readlink` fetch cannot leave a stale tag for overwritten bytes. A
-materialized symlink supplies its target directly.
+refill invalidates its tag before I/O and checks the requested cookie
+against the new block's record boundaries before publishing its tag.
+A failed refill, `getcwd` name lookup or `readlink` fetch cannot leave a
+stale tag for overwritten bytes. A materialized symlink supplies its
+target directly.
 
 Enumeration preserves the next-visible-record cookie and skips deleted
 records, including checksum tails. After lookahead crosses a block, the
-iterator reloads the current record before copying it to the user.
-Kernel-root transitions surround disk I/O. All user copies occur under
-the process root.
+iterator reloads the current record and checks that its header still
+matches before copying it to the user. If the first record cannot be
+read, `getdents64` returns `EIO` without publishing a cookie or bytes.
+A later failure returns the complete prefix. Kernel-root transitions
+surround disk I/O. All user copies occur under the process root.
 
 ## Original directory materialization (M487)
 
