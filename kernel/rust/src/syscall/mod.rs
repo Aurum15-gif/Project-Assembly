@@ -3,11 +3,14 @@
 pub(crate) use crate::elf64::{plan, plan_query};
 pub(crate) use crate::irq_frame::IrqFrame;
 
+pub mod access;
 pub mod brk;
 pub mod mapping;
 pub mod mempolicy;
 pub mod numa_pages;
+pub mod open;
 pub mod fd_table;
+pub mod fallocate;
 pub mod wait;
 pub mod fd_close;
 pub mod fd_dup;
@@ -19,7 +22,9 @@ pub mod flock;
 pub mod mincore;
 pub mod memory_control;
 pub mod process_reset;
+pub mod process_vm;
 pub mod task_identity;
+pub mod pidfd;
 pub mod dispatch;
 pub mod nr;
 pub mod rseq;
