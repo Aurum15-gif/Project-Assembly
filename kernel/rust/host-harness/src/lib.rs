@@ -20,6 +20,8 @@ pub static mut kernel_init_script: [u8; script::BINPRM_BUF_SIZE] = [0; script::B
 
 #[path = "../../src/irq_frame.rs"]
 pub mod irq_frame;
+#[path = "../../src/cpu/ap_entry.rs"]
+pub mod cpu_ap_entry;
 pub use irq_frame::IrqFrame;
 
 #[path = "../../src/syscall/brk.rs"]
@@ -32,6 +34,10 @@ pub mod mempolicy;
 pub mod numa_pages;
 #[path = "../../src/syscall/fd_table.rs"]
 pub mod fd_table;
+#[path = "../../src/syscall/open.rs"]
+pub mod open;
+#[path = "../../src/syscall/access.rs"]
+pub mod access;
 #[path = "../../src/syscall/wait.rs"]
 pub mod wait;
 #[path = "../../src/syscall/fd_close.rs"]
@@ -44,6 +50,8 @@ pub mod fd_cloexec;
 pub mod sync;
 #[path = "../../src/syscall/fadvise.rs"]
 pub mod fadvise;
+#[path = "../../src/syscall/fallocate.rs"]
+pub mod fallocate;
 #[path = "../../src/syscall/truncate.rs"]
 pub mod truncate;
 #[path = "../../src/syscall/flock.rs"]
@@ -54,10 +62,14 @@ pub mod reboot;
 pub mod mincore;
 #[path = "../../src/syscall/memory_control.rs"]
 pub mod memory_control;
+#[path = "../../src/syscall/process_vm.rs"]
+pub mod process_vm;
 #[path = "../../src/syscall/process_reset.rs"]
 pub mod process_reset;
 #[path = "../../src/syscall/task_identity.rs"]
 pub mod task_identity;
+#[path = "../../src/syscall/pidfd.rs"]
+pub mod pidfd;
 #[path = "../../src/syscall/dispatch.rs"]
 pub mod dispatch;
 #[path = "../../src/syscall/nr.rs"]
@@ -1590,4 +1602,19 @@ pub extern "sysv64" fn paging_space_unmap_page(
         paging_global_lock_release();
         status
     }
+}
+
+
+// The production kernel links ext4_snapshot_create from kernel/entry.asm.
+// The native Rust-only host harness does not assemble that file; keep a
+// host-only ABI symbol so unrelated host tests can load the shared library.
+// Open/create mutation integration is exercised by the kernel/OVMF path.
+#[cfg(not(target_os = "none"))]
+#[no_mangle]
+pub extern "sysv64" fn ext4_snapshot_create(
+    _parent: u64,
+    _mode: u32,
+    _kind: u32,
+) -> i64 {
+    -95 // EOPNOTSUPP: the host harness has no NASM snapshot mutation backend.
 }
