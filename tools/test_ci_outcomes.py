@@ -112,11 +112,11 @@ class CiOutcomeTests(unittest.TestCase):
 
     def test_missing_and_invalid_outcomes_fail_closed(self) -> None:
         outcomes = all_success()
-        del outcomes["firmware"]
+        del outcomes["audit"]
         outcomes["memory"] = "success-ish"
         passed, problems = evaluate_outcomes(outcomes)
         self.assertFalse(passed)
-        self.assertTrue(any("firmware: outcome was not reported" in item for item in problems))
+        self.assertTrue(any("audit: outcome was not reported" in item for item in problems))
         self.assertTrue(any("memory: invalid outcome" in item for item in problems))
 
     def test_skipped_required_gate_fails(self) -> None:
@@ -165,7 +165,7 @@ class CiOutcomeTests(unittest.TestCase):
 class ScopedOutcomeTests(unittest.TestCase):
     def _outcomes(self, host, boot):
         result = {step: ("skipped" if boot == "skipped" and host != "success" else "success") for step in ("bootstrap", "doctor", "rust-toolchain", "native-build")}
-        for step in ("audit", "boot-tests", "build-transaction", "firmware", "memory"):
+        for step in ("audit", "boot-tests", "build-transaction", "memory"):
             result[step] = host
         for step in ("qemu-boot", "qemu-user-write-return-test", "qemu-user-exit-status-test",
                      "qemu-nmi-test", "qemu-mce-test", "qemu-double-fault-test"):

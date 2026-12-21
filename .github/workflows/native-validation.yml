@@ -83,8 +83,6 @@ jobs:
           pids_boot=$!
           run_group check-build-transaction &
           pids_transaction=$!
-          run_group check-firmware &
-          pids_firmware=$!
           run_group check-memory &
           pids_memory=$!
 
@@ -93,7 +91,6 @@ jobs:
           wait "$pids_audit"
           wait "$pids_boot"
           wait "$pids_transaction"
-          wait "$pids_firmware"
           wait "$pids_memory"
 
           failed=0
@@ -116,7 +113,6 @@ jobs:
           report_group check-audit audit
           report_group check-boot boot_tests
           report_group check-build-transaction build_transaction
-          report_group check-firmware firmware
           report_group check-memory memory
           exit "$failed"
 
@@ -186,7 +182,6 @@ jobs:
           NATIVE_STEP_AUDIT: ${{ steps.host-validation.outputs.audit || steps.host-validation.outcome }}
           NATIVE_STEP_BOOT_TESTS: ${{ steps.host-validation.outputs.boot_tests || steps.host-validation.outcome }}
           NATIVE_STEP_BUILD_TRANSACTION: ${{ steps.host-validation.outputs.build_transaction || steps.host-validation.outcome }}
-          NATIVE_STEP_FIRMWARE: ${{ steps.host-validation.outputs.firmware || steps.host-validation.outcome }}
           NATIVE_STEP_MEMORY: ${{ steps.host-validation.outputs.memory || steps.host-validation.outcome }}
           NATIVE_STEP_NATIVE_BUILD: ${{ steps.native-build.outcome }}
           NATIVE_STEP_QEMU_BOOT: ${{ steps.qemu-boot.outcome }}
@@ -255,7 +250,6 @@ jobs:
           NATIVE_STEP_AUDIT: ${{ steps.host-validation.outputs.audit || steps.host-validation.outcome }}
           NATIVE_STEP_BOOT_TESTS: ${{ steps.host-validation.outputs.boot_tests || steps.host-validation.outcome }}
           NATIVE_STEP_BUILD_TRANSACTION: ${{ steps.host-validation.outputs.build_transaction || steps.host-validation.outcome }}
-          NATIVE_STEP_FIRMWARE: ${{ steps.host-validation.outputs.firmware || steps.host-validation.outcome }}
           NATIVE_STEP_MEMORY: ${{ steps.host-validation.outputs.memory || steps.host-validation.outcome }}
           NATIVE_STEP_NATIVE_BUILD: ${{ steps.native-build.outcome }}
           NATIVE_STEP_QEMU_BOOT: ${{ steps.qemu-boot.outcome }}

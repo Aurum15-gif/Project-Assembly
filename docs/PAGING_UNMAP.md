@@ -100,11 +100,8 @@ first page-table store and leaves both the tree and the mapping ledger intact.
 
 ## Validation boundary
 
-`tools/test_paging_unmap.py` is a reference model. It covers four-/five-level
-pruning, sibling preservation, exact/edge/interior ledger updates, ownership
-and permission checks, global/huge rejection, stale/active/sealed roots,
-lock/IF policy, alias failures, capacity/generation limits, release leaks, and
-retention of data-page ownership. It does not execute the NASM module.
+The Rust implementation is tested by `cargo test` in `make check-boot`,
+and startup behavior by the QEMU boot test (`make boot-test`).
 
 The module is linked into the kernel and is exercised by M171-M173 startup
 smokes in an inactive root. M171 verifies sibling preservation and final table

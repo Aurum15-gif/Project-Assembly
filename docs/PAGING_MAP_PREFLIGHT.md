@@ -104,15 +104,8 @@ canonical 4-KiB page, parent permissions, and non-present-slot cleanliness.
 It accepts only absent paths or empty leaf slots. It does not modify the page
 tables, allocator, page-access registry, control registers, or TLB state.
 
-`tools/test_paging_edit.py` is a Python reference model covering four-/five-
-level index selection, 4-KiB/2-MiB leaf construction, missing-table depth,
-target-owner validation, existing mapping conflicts, huge-page rejection, ancestor permission restrictions,
-nonzero non-present slots, canonicality, address width, alignment, NXE, and
-resolver failures. The reference model and source checks do not execute NASM.
-NASM is unavailable in the current workspace, so assembly and link validation
-remain outstanding. QEMU/OVMF and physical-hardware tests have not been run.
-The planner is not called during startup and does not make page zeroing or
-writable mapping available.
+The Rust implementation is tested by `cargo test` in `make check-boot`,
+and startup behavior by the QEMU boot test (`make boot-test`).
 
 
 ## Follow-on commit stage

@@ -115,11 +115,8 @@ conflicting cache types. MMIO and non-WB RAM remain outside this normal-RAM map.
 
 ## Build and validation status
 
-`tools/test_cache_policy.py` is a Python reference model covering PAT/MTRR
-encodings, fixed/variable/default ranges, normalization, overlap behavior,
-range-boundary segmentation, direct-map extent coverage, CR0 cache mode,
-and overflow. `tools/check_source.py` checks the ABI, read-only MSR access,
-startup order, and direct-map proof marker.
+The Rust implementation is tested by `cargo test` in `make check-boot`,
+and startup behavior by the QEMU boot test (`make boot-test`).
 
 These tests do not execute the assembly or validate actual CPU MSR contents.
 NASM is not installed in the current environment and package-repository DNS

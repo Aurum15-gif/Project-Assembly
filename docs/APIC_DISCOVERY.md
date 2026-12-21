@@ -283,14 +283,9 @@ before READY.
 
 ## Validation boundary
 
-`tools/test_apic_discovery.py` provides a Python reference model and source
-contracts for read-only discovery plus bounded fixed-IPI transport.
-`tools/test_irq_dispatch.py` covers vector-32 and vector-0xF1 dispatch,
-mode-specific EOI, and normalized frame behavior. `tools/test_kernel_startup.py`
-covers the post-handoff timer path. `tools/qemu_boot_test.py` requires both
-the nonzero serial tick-count marker and the BSP self-IPI delivery marker
-before READY. These source tests do not execute NASM or hardware registers;
-native assembly/link and OVMF/QEMU validation remain required.
+The Rust implementation is tested by `cargo test` in `make check-boot`.
+`tools/qemu_boot_test.py` requires both the nonzero serial tick-count marker
+and the BSP self-IPI delivery marker before READY.
 
 
 ### Allocator generation and final address-space seal

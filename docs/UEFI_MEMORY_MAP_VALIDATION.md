@@ -59,13 +59,8 @@ tables are ignored while later root entries remain eligible for validation.
 
 ## Validation
 
-`tools/test_memory_map.py` exercises a Python reference model for accepted
-ACPI Reclaim/NVS ranges, descriptor strides, cross-descriptor rejection,
-malformed maps, and arithmetic overflow. Rust tests in
-`kernel/rust/src/firmware/uefi.rs` call the exported validator with synthetic
-descriptor arrays, including unaligned map storage and padded strides. ACPI
-discovery and FADT parsing call this same implementation. The inventory and usable-range planner are implemented in
-`kernel/rust/src/firmware/inventory.rs` and `kernel/rust/src/firmware/usable.rs`.
+The Rust implementation is tested by `cargo test` in `make check-boot`,
+and startup behavior by the QEMU boot test (`make boot-test`).
 
 ## Specification references
 

@@ -7,7 +7,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 MAKEFILE = ROOT / "Makefile"
-GROUPS = ("check-audit", "check-boot", "check-build-transaction", "check-firmware", "check-memory")
+GROUPS = ("check-audit", "check-boot", "check-build-transaction", "check-memory")
 
 
 def target_prerequisites(lines: list[str], target: str) -> list[str]:

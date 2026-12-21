@@ -99,12 +99,8 @@ activated.
 
 ## Validation limits
 
-`tools/test_boot_map.py` is a Python reference model for W^X section policy,
-range rounding, descriptor membership, boot metadata read-only permissions,
-ACPI and framebuffer cache policies, overlap normalization, 4-/5-level table
-counts, and malformed descriptor metadata. `tools/check_source.py` checks the
-ABI layouts, linker alignment, build integration, startup planning, and the
-absence of CR3/TLB/cache-state writes.
+The Rust implementation is tested by `cargo test` in `make check-boot`,
+and startup behavior by the QEMU boot test (`make boot-test`).
 
 M175 passed GitHub Actions PR run
 [#48930577909](https://github.com/Aurum15-gif/Project-Assembly/actions/runs/48930577909)

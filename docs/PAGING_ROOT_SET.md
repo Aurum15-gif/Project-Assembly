@@ -201,18 +201,8 @@ outstanding.
 
 ## Validation
 
-`tools/test_paging_root_set.py` provides reference-model and source-contract
-coverage for strict UEFI table-page ownership, root registration/removal and
-retirement, MAXPHYADDR and CR3 checks, architectural-mode consistency, caller
-storage non-aliasing, generation/capacity exhaustion, startup ordering,
-alias-guard sealing, and the retirement/map/unmap boundary. These tests do not execute NASM machine code.
-Native assembly/link and QEMU/OVMF boot remain required before relying on this
-code on real hardware.
-
-Retired-root finalization is separately covered by
-`tools/test_paging_root_destroy.py`, including the empty-root, release-failure,
-metadata terminal-state, and callback ordering requirements. The test suite
-still does not execute NASM machine code.
+The Rust implementation is tested by `cargo test` in `make check-boot`,
+and startup behavior by the QEMU boot test (`make boot-test`).
 
 
 ## Kernel-root inventory handoff preflight — Milestone 178

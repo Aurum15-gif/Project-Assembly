@@ -55,13 +55,8 @@ kernel ABI, not a userspace API.
 
 ## Validation still required
 
-- Assemble and link with NASM.
-- Run synthetic valid and invalid RSDP/RSDT/XSDT fixtures in a test harness.
-  `tools/test_acpi.py` covers root preference, the zero-XSDT RSDT fallback,
-  missing root pointers, and both RSDP checksums.
-- Boot under OVMF and compare discovered tables against firmware tables.
-- Test on the target motherboard and validate every table address against the
-  UEFI memory map before relying on it for interrupt or timer setup.
+The Rust implementation is tested by `cargo test` in `make check-boot`,
+and startup behavior by the QEMU boot test (`make boot-test`).
 
 ## FADT metadata
 

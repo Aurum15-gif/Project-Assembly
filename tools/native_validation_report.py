@@ -30,7 +30,6 @@ STEP_ENV = {
     "audit": "NATIVE_STEP_AUDIT",
     "boot_tests": "NATIVE_STEP_BOOT_TESTS",
     "build_transaction": "NATIVE_STEP_BUILD_TRANSACTION",
-    "firmware_tests": "NATIVE_STEP_FIRMWARE",
     "memory_tests": "NATIVE_STEP_MEMORY",
     "native_build": "NATIVE_STEP_NATIVE_BUILD",
     "qemu_boot": "NATIVE_STEP_QEMU_BOOT",

@@ -75,14 +75,8 @@ leaves the claim active as a conservative recovery state.
 
 ## Validation
 
-`tools/test_ecam_authorization.py` supplies a reference transaction model and
-source-contract checks for validation ordering, begin/claim/end sequencing,
-claim-conflict handling, callback failure, interval bounds, and startup/build
-isolation. These tests do not execute NASM machine code. The alias-guard
-callback is now implemented as a standalone module, but the address-space
-lifecycle manager does not yet construct and seal the required complete root
-inventory. Native assembly/link and QEMU/OVMF boot remain required validation
-gates.
+The Rust implementation is tested by `cargo test` in `make check-boot`,
+and startup behavior by the QEMU boot test (`make boot-test`).
 
 ## Verified read-only ECAM access boundary
 
@@ -92,6 +86,6 @@ The caller supplies an 80-byte `PCIE_ECAM_READ_CONTEXT` with the MCFG inventory,
 
 For every request the accessor validates segment/bus/device/function/register bounds, captures a fresh live paging snapshot, revalidates the full aperture against MAXPHYADDR and PAT[3]=UC, calculates the exact physical address, and verifies that the handle names the exact active ECAM registry entry. It then walks the live translation and requires the requested VA to resolve to the exact physical dword with present, supervisor, writable, NX permissions. Only 4-KiB and 2-MiB leaves are accepted; PWT=1, PCD=1, PAT=0 is required, and the complete physical leaf must remain within the authorized claim and UC before the single aligned 32-bit load.
 
-The ABI returns status in EAX and the configuration dword in EDX on success; failures return EDX=0. It does not write configuration space, BARs, command registers, or page tables, and it does not switch CR3 or invalidate TLBs. `tools/test_ecam_read.py` covers the reference model and source contract; it does not execute the NASM routine or create a real ECAM mapping. The registry entry array must also have a bounded, non-wrapping extent and remain disjoint from the read context, MCFG, CPU, cache-policy, registry-header, and handle records. All of those caller-owned records, the entry array, and the opaque resolver cookie must also remain outside the accessor's writable 216-byte stack frame; the context is checked before the routine writes any scratch values. A registry header/entry alias with any of those inputs is rejected before the live claim is consulted.
+The ABI returns status in EAX and the configuration dword in EDX on success; failures return EDX=0. It does not write configuration space, BARs, command registers, or page tables, and it does not switch CR3 or invalidate TLBs. The registry entry array must also have a bounded, non-wrapping extent and remain disjoint from the read context, MCFG, CPU, cache-policy, registry-header, and handle records. All of those caller-owned records, the entry array, and the opaque resolver cookie must also remain outside the accessor's writable 216-byte stack frame; the context is checked before the routine writes any scratch values. A registry header/entry alias with any of those inputs is rejected before the live claim is consulted.
 
 The accessor is linked but remains disconnected from startup. Native validation and target-hardware validation are required before enabling a runtime ECAM scan.

@@ -25,9 +25,9 @@ Each area lists what works today and the test that shows it.
 | Area | What works | Proven by |
 |---|---|---|
 | Boot | UEFI loader reads the kernel, exits boot services and hands over a validated boot information block; the kernel builds its own page tables | `make boot-test` (QEMU + OVMF) |
-| Firmware discovery | ACPI (RSDP/XSDT), MADT, FADT, MCFG and a bounded AML inventory; UEFI memory map inventory and usable-memory plan | host reference-model tests, boot test |
+| Firmware discovery | ACPI (RSDP/XSDT), MADT, FADT, MCFG and a bounded AML inventory; UEFI memory map inventory and usable-memory plan | Rust `cargo test`, boot test |
 | CPU and interrupts | GDT, IDT, TSS with IST stacks, exception handling, CPUID discovery, local APIC and timer | boot test counts timer ticks; fault-delivery QEMU tests |
-| Memory management | Physical page allocator, cache/PAT policy, direct map, page-table commit and unmap, MMIO registry, address-space build and teardown | host model tests, boot test |
+| Memory management | Physical page allocator, cache/PAT policy, direct map, page-table commit and unmap, MMIO registry, address-space build and teardown | Rust `cargo test` and native harness tests, boot test |
 | Scheduler | Kernel threads that take turns on each CPU | boot test (two threads alternate output) |
 | Multicore | AP startup through the real-mode trampoline, per-CPU state, TLB shootdown | boot test (all QEMU vCPUs come online) |
 | User mode | Ring 3 entry, `syscall`/`sysret`, static ELF loading | `make qemu-user-write-return-test`, `make qemu-user-exit-status-test` |

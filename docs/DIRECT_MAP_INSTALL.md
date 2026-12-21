@@ -105,12 +105,8 @@ constructed and verified in an inactive root.
 
 ## Validation status
 
-`tools/test_direct_map_install.py` covers aligned and unaligned extents, holes,
-16-GiB sizing, 1-GiB/512-GiB/256-TiB bucket boundaries, owner/journal/access
-registry budgets, leaf permissions, preflight lock ownership, return-value
-preservation, and clean/partial failure states. Source checks cover startup
-context wiring and the post-install page-access registry generation/count
-checks.
+The Rust implementation is tested by `cargo test` in `make check-boot`,
+and startup behavior by the QEMU boot test (`make boot-test`).
 
 M174 passed GitHub Actions PR run
 [#48921362494](https://github.com/Aurum15-gif/Project-Assembly/actions/runs/48921362494)

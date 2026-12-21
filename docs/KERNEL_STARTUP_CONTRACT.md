@@ -29,10 +29,5 @@ so later work cannot silently weaken them.
 
 ## Validation boundary
 
-`tools/test_kernel_startup.py` checks source structure and instruction ordering.
-It does not assemble or execute the NASM source, prove the correctness of the
-machine code, or validate UEFI firmware behavior. `make check` includes these
-ten invariants. Native assembly/link, QEMU/OVMF boot, and target-hardware validation
-remain separate required gates. No paging activation, CR3/TLB transition, or WRMSR is introduced by this
-milestone. Descriptor-selector normalization and pre-accessed GDT entries are
-explicitly covered above.
+The Rust implementation is tested by `cargo test` in `make check-boot`,
+and startup behavior by the QEMU boot test (`make boot-test`).

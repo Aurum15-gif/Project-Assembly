@@ -115,9 +115,8 @@ Read this file at the start of every task. Follow the owner's decisions in
   replacement exports the same symbols with `extern "sysv64"` and the same
   behavior, so remaining NASM callers keep working; delete the NASM source in
   the same PR. Never leave two live implementations of one function.
-- **No regressions.** Every existing behavior test, Python reference-model
-  test and QEMU test must keep passing unchanged unless it only inspected
-  NASM source text. Tests that drive a NASM object through a native harness
+- **No regressions.** Every existing behavior test and QEMU test must keep
+  passing unchanged unless it only inspected NASM source text. Tests that drive a NASM object through a native harness
   are retargeted at the Rust implementation, not deleted: add the module to
   `kernel/rust/host-harness` (self-contained modules only) and load it with
   `tools/rust_harness.py`.
@@ -146,9 +145,11 @@ Read this file at the start of every task. Follow the owner's decisions in
 - For code work, make a real behavior change or add a test of real behavior.
   Documentation-only work is valid when documentation is the requested task
   or when behavior/contract changes require it.
-- Do not add tests that merely search source text for expected lines. Test
-  behavior through reference models, executable fixtures, or QEMU where
-  appropriate.
+- Do not add tests that merely search source text for expected lines, and do
+  not add Python tests that only check a Python copy of a kernel algorithm
+  (owner decision, December 2026): such tests never run the kernel code.
+  Test the real code through Rust `cargo test`, the native harness
+  (`tools/rust_harness.py`), executable fixtures, or QEMU.
 - Do not build or test locally before pushing, and do not install
   toolchains (NASM, Rust, QEMU, OVMF) to reproduce CI. GitHub Actions selects affected
   checks for each PR head; pre-checking the same thing is redundant. Push and
@@ -168,7 +169,8 @@ Read this file at the start of every task. Follow the owner's decisions in
   processor, syscall, and other kernel subsystems (NASM being ported).
 - `kernel/rust/` — the Rust kernel crate that replaces the NASM modules.
 - `include/` — shared assembly structures and constants.
-- `tools/` — source audits, Python reference models/tests, and QEMU tests.
+- `tools/` — build and source audits, native harness tests, ELF/ext4 fixture
+  models, and QEMU tests.
 - `docs/` — subsystem contracts and design records.
 - `STATUS.md` — what exists, what is being built, what still needs building.
 
@@ -176,8 +178,8 @@ Read this file at the start of every task. Follow the owner's decisions in
 
 - A `struc` in `include/` → update its size assertion and every assembly
   consumer.
-- A kernel algorithm → update the matching reference model and add a real-behavior
-  test for new behavior.
+- A kernel algorithm → add or update a test that runs the real code
+  (`cargo test` or the native harness) for the new behavior.
 - A new or reordered boot serial message → update the markers in the QEMU boot
   test.
 - A subsystem contract or externally visible behavior → update its relevant

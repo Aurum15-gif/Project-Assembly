@@ -104,8 +104,8 @@ NVIDIA's open kernel modules and their OS-interface layer).
 **Formal verification is no longer required** (owner decision, December
 2026). The Lean proofs checked exact NASM bytes and do not carry over to
 Rust; they were retired. Correctness rests on Rust's type and memory-safety
-guarantees, the Python reference models and behavior tests, and the QEMU
-tests.
+guarantees, Rust unit tests and native harness tests that run the real
+kernel code, and the QEMU tests.
 
 ## Installation
 
