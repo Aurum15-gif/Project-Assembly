@@ -34,6 +34,8 @@ pub mod set_tid_address;
 pub mod time;
 #[path = "../../src/syscall/itimer.rs"]
 pub mod itimer;
+#[path = "../../src/syscall/futex.rs"]
+pub mod futex;
 #[path = "../../src/syscall/sigaltstack.rs"]
 pub mod sigaltstack;
 #[path = "../../src/syscall/getrandom.rs"]

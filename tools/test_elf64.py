@@ -12459,6 +12459,36 @@ class RustRseqSyscallTests(unittest.TestCase):
         )
 
 
+class RustFutexTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
+        cls.futex = cls.library.kernel_user_futex_host
+        cls.futex.argtypes = [ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64]
+        cls.futex.restype = ctypes.c_int64
+
+    def test_wake_returns_zero_and_enforces_alignment(self):
+        word = ctypes.c_uint32(7)
+        address = ctypes.addressof(word)
+        self.assertEqual(self.futex(address, 1 | 128, 0), 0)
+        self.assertEqual(self.futex(address, 1, 0), 0)
+        self.assertEqual(self.futex(address + 1, 1 | 128, 0), -22)
+
+    def test_wait_returns_eagain_for_mismatch_and_etimedout_for_match(self):
+        word = ctypes.c_uint32(0x12345678)
+        address = ctypes.addressof(word)
+        self.assertEqual(self.futex(address, 0 | 128, 0x87654321), -11)
+        self.assertEqual(self.futex(address, 0 | 128, 0x12345678), -110)
+
+    def test_rejects_unaligned_wait_and_unknown_commands(self):
+        word = ctypes.c_uint32(0)
+        address = ctypes.addressof(word)
+        self.assertEqual(self.futex(address + 1, 0, 0), -22)
+        self.assertEqual(self.futex(address, 2, 0), -38)
+
+
 class RustPersonalitySyscallTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

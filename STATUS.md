@@ -244,6 +244,9 @@ quantum remains a current-task result.
 The rt_sigpending output-set clearing is Rust; the one-task model has no
 pending signals.
 
+The futex WAIT/WAKE command, alignment, readable-range and value checks are
+Rust; wake has no waiters and a matching wait value times out in the one-task model.
+
 The rt_sigaction disposition table and rt_sigprocmask blocked-signal mask,
 including unblockable-signal filtering, are Rust; signal delivery remains future work.
 
@@ -285,7 +288,7 @@ step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 19,549 |
+| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 19,506 |
 | 15 | `boot/uefi/bootloader.asm` → Rust `x86_64-unknown-uefi` program | 698 |
 | 16 | `boot/ap_trampoline.asm` → `global_asm!` in a Rust file | 442 |
 

@@ -8,6 +8,7 @@ pub mod robust_list;
 pub mod set_tid_address;
 pub mod time;
 pub mod itimer;
+pub mod futex;
 pub mod sigaltstack;
 pub mod getrandom;
 pub mod adjtimex;
