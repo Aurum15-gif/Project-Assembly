@@ -1,9 +1,70 @@
 //! Linux getgroups() copy-out and setgroups() supplementary-group updates.
 
+use super::plan_query::{kernel_user_range_readable, kernel_user_range_writable};
+use super::IrqFrame;
+
+const CAP_SETGID: u64 = 1 << 6;
+const NGROUPS_MAX: u32 = 65536;
+const ERRNO_EPERM: i64 = -1;
 const GROUPS_CAPACITY: u32 = 32;
 const ERRNO_ENOMEM: i64 = -12;
 const ERRNO_EFAULT: i64 = -14;
 const ERRNO_EINVAL: i64 = -22;
+
+/// A size of zero asks only for the count, independent of the pointer.
+///
+/// # Safety
+/// The group array must contain count initialized IDs from the current task.
+#[no_mangle]
+pub unsafe extern "sysv64" fn kernel_user_getgroups(
+    frame: &IrqFrame,
+    groups: *const u32,
+    count: u32,
+) -> i64 {
+    let size = frame.rdi as i32;
+    if size < 0 || count > GROUPS_CAPACITY || (size != 0 && (size as u32) < count) {
+        return ERRNO_EINVAL;
+    }
+    if size == 0 || count == 0 {
+        return i64::from(count);
+    }
+    if kernel_user_range_writable(frame.rsi, u64::from(count) * 4) == 0 {
+        return ERRNO_EFAULT;
+    }
+    // SAFETY: the kernel array is live and the complete output was validated.
+    let result = unsafe { kernel_user_groups_copy(frame.rsi as *mut u32, groups, count) };
+    if result == 0 { i64::from(count) } else { result }
+}
+
+/// Reject a count outside the Linux ABI before checking privilege. The
+/// smaller per-task storage limit is checked only for privileged callers.
+///
+/// # Safety
+/// The caller supplies the task's exclusive group array and count word.
+#[no_mangle]
+pub unsafe extern "sysv64" fn kernel_user_setgroups(
+    frame: &IrqFrame,
+    groups: *mut u32,
+    group_count: *mut u32,
+    effective: u64,
+) -> i64 {
+    let count = frame.rdi as u32;
+    if count > NGROUPS_MAX {
+        return ERRNO_EINVAL;
+    }
+    if effective & CAP_SETGID == 0 {
+        return ERRNO_EPERM;
+    }
+    if count > GROUPS_CAPACITY {
+        return ERRNO_ENOMEM;
+    }
+    if count != 0 && kernel_user_range_readable(frame.rsi, u64::from(count) * 4) == 0 {
+        return ERRNO_EFAULT;
+    }
+    // SAFETY: the two kernel objects are exclusive and nonempty input spans
+    // exactly count readable user IDs. The helper checks each ID before commit.
+    unsafe { kernel_user_groups_replace(groups, group_count, frame.rsi as *const u32, count) }
+}
 
 /// Copy the current supplementary group IDs to a validated user buffer.
 ///

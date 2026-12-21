@@ -148,8 +148,8 @@ EXTERN kernel_user_personality
 EXTERN kernel_user_rseq
 EXTERN kernel_user_prctl_name_get
 EXTERN kernel_user_prctl_name_set
-EXTERN kernel_user_groups_copy
-EXTERN kernel_user_groups_replace
+EXTERN kernel_user_getgroups
+EXTERN kernel_user_setgroups
 EXTERN kernel_user_uname
 EXTERN kernel_user_set_utsname
 EXTERN kernel_user_clock_syscall
@@ -15903,64 +15903,18 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 
 .sys_getgroups:
-    ; size zero returns the count; undersized buffers fail before copy-out.
-    mov eax, [rbx + IRQ_FRAME_RDI_OFFSET]
-    test eax, eax
-    js .sys_dup_einval
-    mov r13d, [rel kernel_user_group_count]
-    test eax, eax
-    jz .sys_getgroups_count
-    cmp eax, r13d
-    jb .sys_dup_einval
-    test r13d, r13d
-    jz .sys_getgroups_count
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    lea esi, [r13d * 4]
-    call kernel_user_range_writable
-    test eax, eax
-    jz .sys_misc_efault
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov rdi, rbx
     lea rsi, [rel kernel_user_groups]
-    mov edx, r13d
-    call kernel_user_groups_copy
-    test rax, rax
-    jnz .sys_groups_return
-.sys_getgroups_count:
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], r13
-    xor eax, eax
-    jmp .user_exit_return
-
+    mov edx, [rel kernel_user_group_count]
+    call kernel_user_getgroups
+    jmp .sys_groups_return
 .sys_setgroups:
-    ; CAP_SETGID, NGROUPS_MAX and user-readable range are checked in entry.
-    ; Rust validates every GID before publishing the replacement set.
-    mov r13d, [rbx + IRQ_FRAME_RDI_OFFSET]
-    cmp r13d, 65536
-    ja .sys_dup_einval
     call kernel_user_caps_load
-    bt rax, LINUX_CAP_SETGID
-    jnc .sys_getrlimit_eperm
-    cmp r13d, LINUX_GROUPS_CAPACITY
-    ja .sys_setgroups_enomem
-    test r13d, r13d
-    jz .sys_setgroups_call
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    lea esi, [r13d * 4]
-    call kernel_user_range_readable
-    test eax, eax
-    jz .sys_misc_efault
-.sys_setgroups_call:
-    lea rdi, [rel kernel_user_groups]
-    lea rsi, [rel kernel_user_group_count]
-    mov rdx, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov ecx, r13d
-    call kernel_user_groups_replace
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-.sys_setgroups_enomem:
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOMEM
-    xor eax, eax
-    jmp .user_exit_return
+    mov rcx, rax
+    mov rdi, rbx
+    lea rsi, [rel kernel_user_groups]
+    lea rdx, [rel kernel_user_group_count]
+    call kernel_user_setgroups
 .sys_groups_return:
     mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax

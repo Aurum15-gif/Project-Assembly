@@ -209,7 +209,8 @@ The `brk` heap bounds checks and zero-filling of newly exposed bytes are Rust.
 Rust handles `arch_prctl` FS-base validation, MSR access and unaligned
 `ARCH_GET_FS` output. NASM restores the original FS base at exit.
 
-The `getgroups` copy-out and `setgroups` validated, atomic group-list replacement are Rust; capability and user-range checks remain in syscall entry.
+Rust handles `getgroups` count queries and copy-out, and checks the
+`setgroups` count, capability, input range and all IDs before replacing the list.
 
 Rust handles `time`, `times`, `clock_gettime`, `clock_getres` and
 `gettimeofday`, including clock selection, TSC conversions and user ranges.
