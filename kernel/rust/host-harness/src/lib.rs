@@ -68,6 +68,8 @@ pub mod process_vm;
 pub mod process_reset;
 #[path = "../../src/syscall/task_identity.rs"]
 pub mod task_identity;
+#[path = "../../src/syscall/namespace.rs"]
+pub mod namespace;
 #[path = "../../src/syscall/pidfd.rs"]
 pub mod pidfd;
 #[path = "../../src/syscall/dispatch.rs"]

@@ -216,7 +216,9 @@ counts and aggregate lengths return `EINVAL`; non-current PIDs return
 and cross-address-space access are implemented.
 
 The rseq registration/unregistration state, 32-byte alignment and length checks,
-and initial cpu_id_start/cpu_id clearing are Rust.
+and initial cpu_id_start/cpu_id clearing are Rust. The unshare no-op flag mask and setns descriptor validation are also handled
+by the Rust syscall dispatcher, preserving EINVAL for unsupported namespace
+operations and EBADF for a closed descriptor.
 
 The robust-futex list head registration, current-task PID validation and
 24-byte get_robust_list output are Rust.

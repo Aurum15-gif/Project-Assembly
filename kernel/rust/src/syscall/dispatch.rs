@@ -91,6 +91,8 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         nr::GETPID => task::current(task::PID_OFFSET, 0),
         nr::GETTID => task::current(task::TID_OFFSET, 0),
         nr::GETPPID => task::current(task::PPID_OFFSET, 0),
+        nr::UNSHARE => super::namespace::kernel_user_unshare(a),
+        nr::SETNS => super::namespace::kernel_user_setns(a, b),
         nr::GETPGRP => task::current(task::PGID_OFFSET, 0),
         nr::GETPGID => task::current(task::PGID_OFFSET, a as u32),
         nr::GETSID => task::current(task::SID_OFFSET, a as u32),
