@@ -363,9 +363,6 @@ class QemuBootHarnessTests(unittest.TestCase):
             "serial_kernel_root_activated",
             "serial_kernel_root_walk_ready",
             "serial_kernel_root_isolation_ready",
-            "serial_breakpoint_exception_ready",
-            "serial_irq_dispatch_smoke_ready",
-            "serial_apic_timer_ready",
             "serial_ap_trampoline_ready",
             "serial_ap_trampoline_arrived",
             "serial_ap_scheduler_ready",
@@ -388,6 +385,10 @@ class QemuBootHarnessTests(unittest.TestCase):
             ELF64_PROCESS_MAP_READY_MARKER, ELF64_USER_STACK_READY_MARKER,
             ELF64_CPL3_READY_MARKER, ELF64_USER_HELLO_READY_MARKER,
             "Project Assembly: init: no /init in the ext4 snapshot; skipped",
+            # Rust also checks the interrupt path.
+            "Project Assembly: recoverable breakpoint exception preserved all GPRs, RSP, and DF/IF RFLAGS through IRETQ",
+            "Project Assembly: software interrupt vector 32 frame, error-code, IF-clear, dispatch, duplicate-registration, and IRET smoke passed",
+            APIC_TIMER_MARKER,
             "Project Assembly: two kernel threads alternated output A-B-A-B",
             "Project Assembly: NVMe controller registers readable; version 1.0 or newer",
             "Project Assembly: NVMe controller enabled with a 16-entry admin queue pair",
@@ -628,24 +629,6 @@ class QemuBootHarnessTests(unittest.TestCase):
             classify_serial_output(output.replace(SCHEDULER_OUTPUT_SEQUENCE, "")),
             "INCOMPLETE",
         )
-
-    def test_kernel_prints_tick_count_immediately_after_timer_marker_before_ready(self):
-        root = Path(__file__).resolve().parents[1]
-        entry = (root / "kernel" / "entry.asm").read_text(encoding="utf-8")
-        scheduler = (root / "kernel" / "rust" / "src" / "scheduler.rs").read_text(encoding="utf-8")
-        self.assertIn("db 'Project Assembly: APIC timer ticks counted on serial for 1 s: ', 0", entry)
-        marker = entry.index("lea rdi, [rel serial_apic_timer_ready]")
-        marker_write = entry.index("call arch_serial_write", marker)
-        count_load = entry.index("mov rdi, [rel kernel_apic_timer_ticks]", marker_write)
-        count_write = entry.index("call arch_serial_write_hex64", count_load)
-        scheduler_start = entry.index("call kernel_scheduler_init", count_write)
-        report = scheduler.split("fn report_ready()", 1)[1].split("\n    }", 1)[0]
-        self.assertIn("BSP_KERNEL_IDLE_MESSAGE.as_ptr()", report)
-        self.assertLess(marker, marker_write)
-        self.assertEqual(entry[marker_write:count_load].count("call arch_serial_write"), 1)
-        self.assertLess(marker_write, count_load)
-        self.assertLess(count_load, count_write)
-        self.assertLess(count_write, scheduler_start)
 
     def test_timer_tick_parser_requires_exact_sixteen_digit_hex_and_line_end(self):
         self.assertEqual(apic_timer_tick_count(APIC_TIMER_MARKER + " 00000000000000AF\r\n"), 0xAF)

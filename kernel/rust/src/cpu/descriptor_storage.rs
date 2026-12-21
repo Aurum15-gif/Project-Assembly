@@ -61,10 +61,6 @@ pub static mut machine_check_stack_bottom: Stack = Stack([0; TSS_STACK_BYTES as 
 
 #[no_mangle]
 pub static kernel_breakpoint_count: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
-#[no_mangle]
-pub static mut kernel_breakpoint_test_rsp: u64 = 0;
-#[no_mangle]
-pub static mut kernel_breakpoint_test_rflags: u64 = 0;
 
 #[cfg(test)]
 mod tests {
