@@ -914,33 +914,9 @@ if not (
     < _static_body.index("kernel_elf64_materialize_backing")
 ):
     raise AssertionError("Static /init must append reserves before page planning and materialize only after planning")
-ap_startup_resource_mapping = KERNEL.split("; M204 maps and zero-initializes every retained AP", 1)[1].split(".ap_startup_map_gate:", 1)[0]
-for token in (
-    "ap_startup_resource_slot_count",
-    "ap_startup_slot_index",
-    "AP_TRAMPOLINE_RESOURCE_RECORD_size",
-    "AP_TRAMPOLINE_REQUEST_size",
-    "call ap_trampoline_resources_map",
-    "call ap_trampoline_resources_initialize",
-    "call page_allocator_mapping_refresh_access",
-    "AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT_VALID",
-):
-    if token not in ap_startup_resource_mapping:
-        raise AssertionError(f"M192 AP startup mapping/initialization gate is incomplete: {token}")
-# Callback behavior is tested in cpu/ap_startup_pages.rs. Check that the
-# startup code still wires the two distinct entry points into the adapter.
-for callback in ("ap_startup_map_page", "ap_startup_verify_page"):
-    if f"lea rax, [rel {callback}]" not in ap_startup_resource_mapping:
-        raise AssertionError(f"Missing AP mapping callback: {callback}")
-if KERNEL.index("call ap_trampoline_resources_map") < KERNEL.index("call address_space_build_inactive"):
-    raise AssertionError("AP resource mapping must target the fully constructed inactive kernel root")
-if KERNEL.index("call ap_trampoline_resources_map") > KERNEL.index("call address_space_build_seal"):
-    raise AssertionError("AP resource mappings must be ledgered before the kernel root is sealed")
-if KERNEL.index("call ap_trampoline_resources_initialize") > KERNEL.index("call address_space_build_seal"):
-    raise AssertionError("AP resource initialization must complete before the kernel root is sealed")
 if not (KERNEL.index("call address_space_build_inactive") < KERNEL.index("call kernel_device_registers_map")
-        < KERNEL.index("call ap_trampoline_resources_map")):
-    raise AssertionError("Device registers must be mapped after the new page tables are built and before processor stacks")
+        < KERNEL.index("call kernel_processors_memory_map") < KERNEL.index("call address_space_build_seal")):
+    raise AssertionError("Device registers, then processor memory, must be mapped after the new page tables are built and before they are sealed")
 if "APIC_INFO_size != 48" not in APIC_INFO or "APIC_IPI_SEQUENCE_size != 24" not in APIC_INFO:
     raise AssertionError("BSP APIC discovery ABI sizes changed without review")
 for earlier, later in (
@@ -1009,9 +985,8 @@ if ("AP_TRAMPOLINE_RESOURCE_RECORD.stack_bytes], AP_TRAMPOLINE_SCHEDULER_STACK_B
         "AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_bytes], 336" not in KERNEL):
     raise AssertionError("M202 AP startup must reserve the expanded per-CPU scheduler state and stacks")
 if ("AP_TRAMPOLINE_RESOURCE_RECORD.stack_page_count], 6" not in KERNEL or
-        "PAGE_OWNER_RANGE.page_count], 6" not in KERNEL or
-        "add rax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.stack_bytes]" not in KERNEL):
-    raise AssertionError("M202 AP stack reservation and mapped stack-top calculation must agree")
+        "PAGE_OWNER_RANGE.page_count], 6" not in KERNEL):
+    raise AssertionError("AP stacks must reserve six pages")
 print("AP-local preemptive scheduler: vector 33 saves and restores per-CPU thread frames; both AP worker threads must run before READY.")
 
 
