@@ -20,8 +20,6 @@ pub static mut kernel_init_script: [u8; script::BINPRM_BUF_SIZE] = [0; script::B
 
 #[path = "../../src/irq_frame.rs"]
 pub mod irq_frame;
-#[path = "../../src/serial.rs"]
-pub mod serial;
 #[path = "../../src/cpu/ap_entry.rs"]
 pub mod cpu_ap_entry;
 pub use irq_frame::IrqFrame;
@@ -195,6 +193,13 @@ pub static mut kernel_user_exit_count: u64 = 0;
 #[allow(non_upper_case_globals)]
 #[no_mangle]
 pub static mut kernel_user_write_count: u64 = 0;
+
+/// Host-harness sink for the kernel's COM1 output side effect.
+///
+/// The real kernel links the serial driver; host tests validate the user
+/// buffer and syscall return path without issuing privileged port I/O.
+#[no_mangle]
+pub unsafe extern "sysv64" fn arch_serial_write_bytes(_data: *const u8, _count: usize) {}
 
 #[allow(non_upper_case_globals)]
 #[no_mangle]
