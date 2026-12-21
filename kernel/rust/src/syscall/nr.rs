@@ -1,6 +1,11 @@
 //! Linux x86-64 system-call numbers handled by the Rust dispatcher.
 
 pub const CLOSE: u64 = 3;
+pub const STAT: u64 = 4;
+pub const FSTAT: u64 = 5;
+pub const LSTAT: u64 = 6;
+pub const NEWFSTATAT: u64 = 262;
+pub const STATX: u64 = 332;
 pub const GETDENTS64: u64 = 217;
 pub const BRK: u64 = 12;
 pub const READ: u64 = 0;

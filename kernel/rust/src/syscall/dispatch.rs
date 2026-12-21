@@ -123,6 +123,10 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         #[cfg(not(test))]
         nr::GETDENTS64 => super::getdents64::kernel_user_getdents64(frame),
         #[cfg(not(test))]
+        nr::STAT | nr::LSTAT | nr::FSTAT | nr::NEWFSTATAT | nr::STATX => {
+            super::stat::read_from_frame(frame)
+        }
+        #[cfg(not(test))]
         nr::READ => super::read::kernel_user_read(frame),
         #[cfg(not(test))]
         nr::READV => super::readv::kernel_user_readv(a, b, c),

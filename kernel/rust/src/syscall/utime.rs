@@ -92,7 +92,7 @@ fn update(dirfd: i32, path: u64, address: u64, flags: u32, layout: Layout) -> i6
     let follow = flags & AT_SYMLINK_NOFOLLOW == 0;
     // SAFETY: the syscall gate serializes the descriptor table, namespace
     // and process credentials. The path walker validates user bytes.
-    match unsafe { ext4_path::timestamp_target(dirfd, path, empty, follow) } {
+    match unsafe { ext4_path::metadata_target(dirfd, path, empty, follow) } {
         // SAFETY: the resolved row remains pinned during this transaction.
         Ok(Some(row)) => unsafe { ext4_times::set_user_times(row, times) },
         Ok(None) if address == 0 => 0,
