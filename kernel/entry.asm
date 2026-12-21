@@ -125,7 +125,6 @@ EXTERN kernel_user_setgroups
 EXTERN kernel_user_set_utsname
 EXTERN kernel_user_signal_handler
 EXTERN kernel_user_ioctl_readonly
-EXTERN kernel_user_sysinfo_write
 EXTERN kernel_user_poll
 EXTERN ext4_node_permission
 EXTERN ext4_mutation_permission
@@ -10535,8 +10534,6 @@ kernel_user_exit_handler:
     je .sys_poll
     cmp rax, LINUX_SYS_FCNTL
     je .sys_fcntl
-    cmp rax, LINUX_SYS_SYSINFO
-    je .sys_sysinfo
     cmp rax, LINUX_SYS_PREAD64
     je .sys_pread64
     cmp rax, LINUX_SYS_PWRITE64
@@ -12769,23 +12766,6 @@ kernel_user_exit_handler:
     cmovnz r14, rax
     mov rdi, r13
     jmp .sys_stat_node
-
-.sys_sysinfo:
-    ; Rust writes uptime, RAM totals, process count and the 4-KiB mem_unit.
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov esi, LINUX_SYSINFO_SIZE
-    call kernel_user_range_writable
-    test eax, eax
-    jz .sys_misc_efault
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rsi, [rel kernel_tsc_base]
-    mov rdx, [rel kernel_tsc_hz]
-    mov rcx, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.total_pages]
-    mov r8, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.free_pages]
-    call kernel_user_sysinfo_write
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
 
 .sys_fcntl:
     ; Implemented descriptor commands are handled by the Rust dispatcher.
@@ -16456,6 +16436,7 @@ alignb 16
 page_allocator_runtime_smoke_status:
     resd 1
 alignb 16
+global page_allocator_info_record
 page_allocator_info_record:
     resb PAGE_ALLOCATOR_INFO_size
 alignb 16

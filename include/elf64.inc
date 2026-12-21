@@ -828,7 +828,6 @@ endstruc
 %define LINUX_SYS_READ         0
 %define LINUX_SYS_POLL         7
 %define LINUX_SYS_FCNTL        72
-%define LINUX_SYS_SYSINFO      99
 %define LINUX_SYS_PREAD64      17
 %define LINUX_SYS_PWRITE64     18
 %define LINUX_SYS_READV        19
@@ -836,7 +835,6 @@ endstruc
 %define LINUX_TIMER_ABSTIME    1
 %define LINUX_NSEC_PER_USEC    1000
 %define LINUX_USER_HZ          100
-%define LINUX_SYSINFO_SIZE     112
 %define LINUX_SYSINFO_TOTALRAM_OFFSET 32
 %define LINUX_SYSINFO_FREERAM_OFFSET  40
 %define LINUX_SYSINFO_PROCS_OFFSET    80
