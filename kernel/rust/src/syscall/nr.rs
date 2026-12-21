@@ -28,6 +28,7 @@ pub const KILL: u64 = 62;
 pub const FCNTL: u64 = 72;
 pub const FLOCK: u64 = 73;
 pub const GETRUSAGE: u64 = 98;
+pub const STATX: u64 = 332;
 pub const SETUID: u64 = 105;
 pub const SETGID: u64 = 106;
 pub const SETREUID: u64 = 113;

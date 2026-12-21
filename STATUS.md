@@ -173,7 +173,9 @@ private mutation lookups, sparse row discovery and inode reference checks.
 The snapshot basename buffer, validated rename record search, file unlink
 and empty-directory removal are Rust. The user pathname adapter handles
 segment-checked copies, cwd and dirfd selection, basename splitting, search
-permissions and disk or mixed-view lookup in Rust.
+permissions and disk or mixed-view lookup in Rust. The statx path and
+AT_EMPTY_PATH descriptor lookup, basic ext4 metadata, timestamps and
+special-descriptor records are Rust.
 
 The user capability snapshot loader (effective, permitted and inheritable sets) is Rust.
 

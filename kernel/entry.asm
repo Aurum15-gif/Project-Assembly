@@ -10738,8 +10738,6 @@ kernel_user_exit_handler:
     je .sys_getrlimit
     cmp rax, LINUX_SYS_NEWFSTATAT
     je .sys_newfstatat
-    cmp rax, LINUX_SYS_STATX
-    je .sys_statx
     cmp rax, LINUX_SYS_FSYNC
     je .sys_fsync
     cmp rax, LINUX_SYS_FDATASYNC
@@ -12356,127 +12354,6 @@ kernel_user_exit_handler:
     call ext4_snapshot_sync
     jmp .sys_open_error
 
-.sys_statx:
-    ; M271: statx(dirfd, path, flags, mask, buf). Same path rules as
-    ; newfstatat (M270); fds 0-2 report the terminal with the basic stats.
-    mov eax, [rbx + IRQ_FRAME_RDX_OFFSET]
-    test eax, ~LINUX_STATX_VALID_FLAGS
-    jnz .sys_dup_einval
-    and eax, LINUX_AT_STATX_SYNC_TYPE
-    cmp eax, LINUX_AT_STATX_SYNC_TYPE
-    je .sys_dup_einval
-    test dword [rbx + IRQ_FRAME_R10_OFFSET], LINUX_STATX_RESERVED
-    jnz .sys_dup_einval
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov esi, 1
-    call kernel_user_range_readable
-    test eax, eax
-    jz .sys_misc_efault
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    cmp byte [rdi], 0
-    jne .sys_statx_nonempty_path
-    test dword [rbx + IRQ_FRAME_RDX_OFFSET], LINUX_AT_EMPTY_PATH
-    jz .sys_ret_enoent
-    movsxd rdi, dword [rbx + IRQ_FRAME_RDI_OFFSET]
-    cmp rdi, LINUX_AT_FDCWD
-    je .sys_statx_empty_cwd
-    call kernel_user_fd_state
-    test eax, eax
-    jz .sys_ret_ebadf
-    and eax, LINUX_FD_TYPE_MASK
-    mov r15d, eax
-    jmp .sys_statx_empty_type_ready
-.sys_statx_empty_cwd:
-    mov r15d, LINUX_FD_EXT4_DIR
-.sys_statx_empty_type_ready:
-    mov r13, [rbx + IRQ_FRAME_R8_OFFSET]
-    jmp .sys_statx_buffer
-.sys_statx_nonempty_path:
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov esi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    xor edx, edx
-    test dword [rbx + IRQ_FRAME_RDX_OFFSET], LINUX_AT_SYMLINK_NOFOLLOW
-    setz dl
-    call ext4_root_path_lookup
-    test edx, edx
-    jz .sys_statx_path_inode
-    cmp edx, 1
-    je .sys_ret_eio
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-.sys_statx_path_inode:
-    mov r14, rax
-    mov r13, [rbx + IRQ_FRAME_R8_OFFSET]
-    mov rdi, r13
-    mov esi, LINUX_STATX_SIZE
-    call kernel_user_range_writable
-    test eax, eax
-    jz .sys_misc_efault
-    jmp .sys_statx_node
-.sys_statx_buffer:
-    mov rdi, r13
-    mov esi, LINUX_STATX_SIZE
-    call kernel_user_range_writable
-    test eax, eax
-    jz .sys_misc_efault
-    mov rdi, r13
-    xor eax, eax
-    mov ecx, LINUX_STATX_SIZE
-    cld
-    rep stosb
-    mov dword [r13], LINUX_STATX_BASIC_STATS
-    mov dword [r13 + 4], LINUX_TTY_BLKSIZE
-    mov dword [r13 + 16], 1
-    mov word [r13 + 28], LINUX_TTY_MODE
-    mov dword [r13 + 128], LINUX_TTY_RDEV_MAJOR
-    cmp r15d, LINUX_FD_CONSOLE
-    je .sys_ret_zero
-    test r15d, LINUX_FD_EXT4_READ
-    jnz .sys_statx_ext4_file
-    test r15d, LINUX_FD_EVENTFD | LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
-    jnz .sys_statx_non_ext4
-    test r15d, LINUX_FD_EXT4_DIR
-    jnz .sys_statx_ext4_dir
-.sys_statx_non_ext4:
-    mov dword [r13 + 4], LINUX_PIPE_CAPACITY
-    mov word [r13 + 28], LINUX_FIFO_MODE
-    mov dword [r13 + 128], 0
-    test r15d, LINUX_FD_EVENTFD
-    jz .sys_ret_zero
-    mov word [r13 + 28], LINUX_ANON_INODE_MODE
-    jmp .sys_ret_zero
-.sys_statx_ext4_dir:
-    ; AT_FDCWD has no open-description slot; cwd is still root.
-    cmp dword [rbx + IRQ_FRAME_RDI_OFFSET], LINUX_AT_FDCWD
-    je .sys_statx_root_node
-    mov eax, r15d
-    and eax, LINUX_FD_EXT4_DIR_INDEX_MASK
-    imul eax, eax, LINUX_EXT4_FD_SIZE
-    lea rcx, [rel kernel_user_ext4_files]
-    add rcx, rax
-    cmp dword [rcx + LINUX_EXT4_FD_IN_USE], 1
-    jne .sys_ret_ebadf
-    mov r14, [rcx + LINUX_EXT4_FD_DIR_NODE]
-    jmp .sys_statx_node
-.sys_statx_root_node:
-    lea r14, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
-    mov rax, [rel kernel_user_cwd_node]
-    test rax, rax
-    cmovnz r14, rax
-    jmp .sys_statx_node
-
-.sys_statx_ext4_file:
-    mov eax, r15d
-    and eax, LINUX_FD_PIPE_INDEX_MASK
-    imul eax, eax, LINUX_EXT4_FD_SIZE
-    lea rcx, [rel kernel_user_ext4_files]
-    add rcx, rax
-    cmp dword [rcx + LINUX_EXT4_FD_IN_USE], 1
-    jne .sys_ret_ebadf
-    mov r14, [rcx + LINUX_EXT4_FD_NODE]
-    jmp .sys_statx_node
-
 .sys_stat_path:
     ; stat/lstat(path, statbuf): resolve the path from AT_FDCWD (root).
     mov edx, 1
@@ -12553,50 +12430,6 @@ kernel_user_exit_handler:
     jmp .sys_ret_zero
 
 ; M397: R13=user struct statx (checked writable), R14=ext4 snapshot row.
-.sys_statx_node:
-    mov rdi, r13
-    xor eax, eax
-    mov ecx, LINUX_STATX_SIZE
-    cld
-    rep stosb
-    mov dword [r13], LINUX_STATX_BASIC_STATS
-    mov eax, [rel ext4_block_size]
-    mov [r13 + 4], eax
-    mov eax, [r14 + EXT4_NODE.nlink]
-    mov [r13 + 16], eax
-    mov eax, [r14 + EXT4_NODE.uid]
-    mov [r13 + 20], eax
-    mov eax, [r14 + EXT4_NODE.gid]
-    mov [r13 + 24], eax
-    mov eax, [r14 + EXT4_NODE.mode]
-    mov [r13 + 28], ax
-    mov eax, [r14 + EXT4_NODE.inode]
-    mov [r13 + 32], rax
-    mov eax, [r14 + EXT4_NODE.size]
-    mov [r13 + 40], rax
-    mov rax, [r14 + EXT4_NODE.blocks]
-    mov [r13 + 48], rax
-    mov rdx, r14
-    lea rcx, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
-    sub rdx, rcx
-    shr rdx, 6
-    imul edx, EXT4_NODE_TIMES_SIZE
-    lea rcx, [rel ext4_namespace + EXT4_NAMESPACE.times]
-    add rdx, rcx
-    mov rax, [rdx + 0]
-    mov [r13 + 64], rax
-    mov rax, [rdx + 8]
-    mov [r13 + 72], rax
-    mov rax, [rdx + 16]
-    mov [r13 + 112], rax
-    mov rax, [rdx + 24]
-    mov [r13 + 120], rax
-    mov rax, [rdx + 32]
-    mov [r13 + 96], rax
-    mov rax, [rdx + 40]
-    mov [r13 + 104], rax
-    jmp .sys_ret_zero
-
 .sys_newfstatat:
     ; M270/M388: empty-path AT_EMPTY_PATH is fstat(dirfd); nonempty paths
     ; resolve against AT_FDCWD or a root-directory fd. Absolute paths ignore
