@@ -194,6 +194,9 @@ The umask update preserves the zero-filled BSS default and applies the Linux
 The Linux ioprio_get and ioprio_set argument validation and per-task priority
 state are Rust.
 
+The membarrier command and flag validation, supported-command query and
+private-expedited registration state are Rust.
+
 The sched_rr_get_interval PID validation is Rust; the zero-length scheduler
 quantum remains a current-task result.
 
@@ -213,7 +216,7 @@ step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 20,410 |
+| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 20,396 |
 | 15 | `boot/uefi/bootloader.asm` → Rust `x86_64-unknown-uefi` program | 698 |
 | 16 | `boot/ap_trampoline.asm` → `global_asm!` in a Rust file | 442 |
 

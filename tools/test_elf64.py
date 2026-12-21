@@ -11348,5 +11348,48 @@ class RustUmaskTests(unittest.TestCase):
         self.assertEqual(result & 0xffffffff, 0o777 ^ 0o022)
 
 
+class RustMembarrierTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
+        cls.membarrier = cls.library.kernel_user_membarrier_syscall
+        cls.membarrier.argtypes = [
+            ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32
+        ]
+        cls.membarrier.restype = ctypes.c_uint64
+
+    def call_membarrier(self, command, flags=0, registered=0):
+        return self.membarrier(command, flags, registered)
+
+    def test_query_lists_supported_commands(self):
+        result = self.call_membarrier(0)
+        self.assertEqual(result & 0xffffffff, 25)
+        self.assertEqual(result >> 32, 0)
+
+    def test_global_barrier_needs_no_registration(self):
+        result = self.call_membarrier(1)
+        self.assertEqual(result & 0xffffffff, 0)
+        self.assertEqual(result >> 32, 0)
+
+    def test_private_expedited_requires_registration(self):
+        before = self.call_membarrier(8)
+        self.assertEqual(before & 0xffffffff, 0xffffffff)
+        self.assertEqual(before >> 32, 0)
+
+        registered = self.call_membarrier(16)
+        self.assertEqual(registered & 0xffffffff, 0)
+        self.assertEqual(registered >> 32, 1)
+
+        after = self.call_membarrier(8, registered=registered >> 32)
+        self.assertEqual(after & 0xffffffff, 0)
+        self.assertEqual(after >> 32, 1)
+
+    def test_rejects_unknown_commands_and_nonzero_flags(self):
+        self.assertEqual(self.call_membarrier(0, flags=1) & 0xffffffff, 0xffff_ffea)
+        self.assertEqual(self.call_membarrier(2) & 0xffffffff, 0xffff_ffea)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
