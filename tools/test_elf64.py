@@ -11854,5 +11854,40 @@ class RustPrctlNameTests(unittest.TestCase):
         self.assertEqual(self.set_name(None, None, None), -14)
 
 
+class RustAdjtimexSyscallTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
+        cls.read_timex = cls.library.kernel_user_adjtimex_read
+        cls.read_timex.argtypes = [
+            ctypes.c_void_p, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64
+        ]
+        cls.read_timex.restype = ctypes.c_int64
+
+    def test_returns_time_error_and_populates_the_read_only_timex_record(self):
+        storage = (ctypes.c_ubyte * 209)(*([0xA5] * 209))
+        output = ctypes.c_void_p(ctypes.addressof(storage) + 1)
+        epoch = 1_700_000_000
+        self.assertEqual(self.read_timex(output, 123, 0, epoch), 5)
+
+        expected = bytearray(208)
+        expected[24:32] = (16_000_000).to_bytes(8, "little")
+        expected[32:40] = (16_000_000).to_bytes(8, "little")
+        expected[40:44] = (0x40).to_bytes(4, "little")
+        expected[48:56] = (2).to_bytes(8, "little", signed=True)
+        expected[56:64] = (1).to_bytes(8, "little", signed=True)
+        expected[64:72] = (500 << 16).to_bytes(8, "little", signed=True)
+        expected[72:80] = epoch.to_bytes(8, "little", signed=True)
+        expected[80:88] = (0).to_bytes(8, "little", signed=True)
+        expected[88:96] = (10_000).to_bytes(8, "little", signed=True)
+        self.assertEqual(bytes(storage)[0], 0xA5)
+        self.assertEqual(bytes(storage)[1:209], bytes(expected))
+
+    def test_returns_efault_for_null_buffer(self):
+        self.assertEqual(self.read_timex(None, 0, 0, 1_700_000_000), -14)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
