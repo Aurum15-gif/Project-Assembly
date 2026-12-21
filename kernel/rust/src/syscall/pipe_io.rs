@@ -388,6 +388,85 @@ fn sigpipe_disposition(handler: u64) -> PipeDisposition {
 }
 
 /// Linux write(pipe): preserve zero-count, SIGPIPE, PIPE_BUF and short-write rules.
+
+/// Write a validated iovec stream into a pipe, preserving PIPE_BUF semantics.
+///
+/// # Safety
+/// The complete iovec array and every non-empty source span must have been
+/// validated by the caller. The current syscall keeps the user address space
+/// stable until this synchronous copy completes.
+#[cfg(not(test))]
+pub(super) unsafe fn write_pipe_vectored(
+    fd: u64,
+    iovecs_address: u64,
+    iovecs_count: u64,
+    total: u64,
+) -> PipeDisposition {
+    let state = fd_table::kernel_user_fd_state_impl(u64::from(fd as u32));
+    let index = match pipe_index(state, fd_table::FD_PIPE_WRITE) {
+        Ok(index) => index,
+        Err(error) => return PipeDisposition::Return(error),
+    };
+    let Some(row) = pipe_row_pointer(index) else {
+        return PipeDisposition::Return(ERRNO_EIO);
+    };
+
+    // SAFETY: these fields are inside the fixed resource row.
+    let (readers, queued, head) = unsafe {
+        (
+            read_u8(row, PIPE_READERS_OFFSET),
+            read_u32(row, PIPE_COUNT_OFFSET),
+            read_u32(row, PIPE_HEAD_OFFSET),
+        )
+    };
+    if readers == 0 {
+        // SAFETY: the signal helper reads the current process's SIGPIPE action.
+        let handler = unsafe { kernel_user_signal_handler(SIGPIPE) };
+        return sigpipe_disposition(handler);
+    }
+    if head >= PIPE_CAPACITY {
+        return PipeDisposition::Return(ERRNO_EIO);
+    }
+
+    let length = match pipe_write_length(queued, total) {
+        Ok(value) => value,
+        Err(error) => return PipeDisposition::Return(error),
+    };
+    if length == 0 {
+        return PipeDisposition::Return(0);
+    }
+
+    let mut remaining = length;
+    let mut index = 0u64;
+    let mut tail = (head + queued) & (PIPE_CAPACITY - 1);
+    while index < iovecs_count && remaining != 0 {
+        // SAFETY: the caller prevalidated the complete vector array.
+        let Some(iovec) = (unsafe {
+            super::writev::read_iovec(iovecs_address, index)
+        }) else {
+            return PipeDisposition::Return(ERRNO_EIO);
+        };
+        let transfer = core::cmp::min(iovec.len, u64::from(remaining)) as u32;
+        if transfer != 0 {
+            // SAFETY: the caller validated each non-empty source span and the
+            // pipe copy helper confines both ring destinations to PIPE_CAPACITY.
+            let Some(next_tail) = (unsafe { copy_to_ring(row, tail, iovec.base, transfer) }) else {
+                return PipeDisposition::Return(ERRNO_EIO);
+            };
+            tail = next_tail;
+            remaining -= transfer;
+        }
+        index += 1;
+    }
+    if remaining != 0 {
+        return PipeDisposition::Return(ERRNO_EIO);
+    }
+
+    // SAFETY: count is an aligned word in this fixed pipe resource row.
+    unsafe { write_u32(row, PIPE_COUNT_OFFSET, queued + length) };
+    PipeDisposition::Return(i64::from(length))
+}
+
 #[cfg(not(test))]
 fn write_pipe(fd: u64, buffer: u64, count: u64) -> PipeDisposition {
     let state = fd_table::kernel_user_fd_state_impl(u64::from(fd as u32));

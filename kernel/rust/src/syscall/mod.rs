@@ -14,6 +14,7 @@ pub mod fallocate;
 pub mod read_ext4;
 pub mod read;
 pub mod write;
+pub mod writev;
 pub mod readlink;
 pub mod io_port;
 pub mod wait;

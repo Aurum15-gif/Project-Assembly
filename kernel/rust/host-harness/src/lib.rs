@@ -46,6 +46,9 @@ pub mod read_ext4;
 pub mod read;
 #[path = "../../src/syscall/write.rs"]
 pub mod write;
+
+#[path = "../../src/syscall/writev.rs"]
+pub mod writev;
 #[path = "../../src/syscall/readlink.rs"]
 pub mod readlink;
 #[path = "../../src/syscall/io_port.rs"]
@@ -194,12 +197,39 @@ pub static mut kernel_user_exit_count: u64 = 0;
 #[no_mangle]
 pub static mut kernel_user_write_count: u64 = 0;
 
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut kernel_user_host_serial_bytes: [u8; 8192] = [0; 8192];
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut kernel_user_host_serial_len: usize = 0;
+
 /// Host-harness sink for the kernel's COM1 output side effect.
 ///
 /// The real kernel links the serial driver; host tests validate the user
 /// buffer and syscall return path without issuing privileged port I/O.
 #[no_mangle]
-pub unsafe extern "sysv64" fn arch_serial_write_bytes(_data: *const u8, _count: usize) {}
+pub unsafe extern "sysv64" fn arch_serial_write_bytes(data: *const u8, count: usize) {
+    const CAPACITY: usize = 8192;
+    if data.is_null() || count == 0 {
+        return;
+    }
+    // SAFETY: host integration calls pass the same source spans validated by
+    // the kernel's syscall range checker before reaching the serial sink.
+    unsafe {
+        let length_pointer = core::ptr::addr_of_mut!(kernel_user_host_serial_len);
+        let start = core::ptr::read_volatile(length_pointer);
+        if start >= CAPACITY {
+            return;
+        }
+        let copied = core::cmp::min(count, CAPACITY - start);
+        let destination = core::ptr::addr_of_mut!(kernel_user_host_serial_bytes)
+            .cast::<u8>()
+            .add(start);
+        core::ptr::copy_nonoverlapping(data, destination, copied);
+        core::ptr::write_volatile(length_pointer, start + copied);
+    }
+}
 
 #[allow(non_upper_case_globals)]
 #[no_mangle]
