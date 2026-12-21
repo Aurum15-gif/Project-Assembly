@@ -165,7 +165,7 @@ mod tests {
 }
 
 
-pub const FUTEX_32: u32 = 2;
+pub const FUTEX_32: u64 = 2;
 pub const FUTEX_WAITV_MAX: u32 = 128;
 const WAITV_ENTRY_SIZE: u64 = 24;
 const WAITV_PRIVATE: u32 = 128;
@@ -217,7 +217,7 @@ unsafe fn waitv_with_validator<F>(
         let Some(address_at)=waiters.checked_add(offset+8) else { return ERRNO_EFAULT; };
         // SAFETY: the entire waiter array has passed readable().
         let entry_flags=unsafe { read_user_u32(flags_at) };
-        if entry_flags & !WAITV_PRIVATE != FUTEX_32 {
+        if entry_flags & !WAITV_PRIVATE != FUTEX_32 as u32 {
             return ERRNO_EINVAL;
         }
         // SAFETY: the entire waiter array has passed readable().
@@ -344,8 +344,8 @@ mod extended_tests {
         let mut a=0x1234_5678u32;
         let mut b=0xABCD_EF01u32;
         let entries=[
-            Waiter{value:u64::from(a),address:&mut a as *mut u32 as u64,flags:FUTEX_32,reserved:0},
-            Waiter{value:u64::from(b),address:&mut b as *mut u32 as u64,flags:FUTEX_32|WAITV_PRIVATE,reserved:0},
+            Waiter{value:u64::from(a),address:&mut a as *mut u32 as u64,flags:FUTEX_32 as u32,reserved:0},
+            Waiter{value:u64::from(b),address:&mut b as *mut u32 as u64,flags:(FUTEX_32 as u32)|WAITV_PRIVATE,reserved:0},
         ];
         assert_eq!(run_waitv(&entries,0,0,9,|_,_|true),ERRNO_ETIMEDOUT);
         b^=1;
@@ -355,7 +355,7 @@ mod extended_tests {
     #[test]
     fn waitv_validates_arguments_and_array_before_word_checks() {
         let mut word=4u32;
-        let entries=[Waiter{value:4,address:&mut word as *mut u32 as u64,flags:FUTEX_32,reserved:0}];
+        let entries=[Waiter{value:4,address:&mut word as *mut u32 as u64,flags:FUTEX_32 as u32,reserved:0}];
         let calls=Cell::new(0);
         let mk_validator=|| {
             let calls=&calls;
@@ -378,8 +378,8 @@ mod extended_tests {
         let mut word=0u32;
         for (flags,reserved,address) in [
             (1,0,&mut word as *mut u32 as u64),
-            (FUTEX_32,1,&mut word as *mut u32 as u64),
-            (FUTEX_32,0,(&mut word as *mut u32 as u64)+1),
+            (FUTEX_32 as u32,1,&mut word as *mut u32 as u64),
+            (FUTEX_32 as u32,0,(&mut word as *mut u32 as u64)+1),
         ] {
             let entries=[Waiter{value:0,address,flags,reserved}];
             let calls=Cell::new(0);
@@ -391,7 +391,7 @@ mod extended_tests {
     #[test]
     fn waitv_returns_efault_for_unreadable_futex_word() {
         let mut word=1u32;
-        let entries=[Waiter{value:1,address:&mut word as *mut u32 as u64,flags:FUTEX_32,reserved:0}];
+        let entries=[Waiter{value:1,address:&mut word as *mut u32 as u64,flags:FUTEX_32 as u32,reserved:0}];
         let calls=Cell::new(0);
         assert_eq!(
             run_waitv(&entries,0,0,0,|_,_|{let n=calls.get();calls.set(n+1);n<1}),
