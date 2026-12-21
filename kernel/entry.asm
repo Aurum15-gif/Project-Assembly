@@ -15925,8 +15925,10 @@ kernel_user_image_segments:
 alignb 8
 global kernel_user_process_state_start
 kernel_user_process_state_start:
-kernel_user_current_break: resq 1
-kernel_user_mmap_next: resq 1
+kernel_user_current_break:
+    resq 1
+kernel_user_mmap_next:
+    resq 1
 alignb 16
 kernel_user_mempolicy: resb 1
 alignb 8
