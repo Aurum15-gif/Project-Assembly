@@ -1,9 +1,9 @@
 //! Linux x86-64 syscall routing on the validated, normalized interrupt frame.
 
 use super::{
-    fd_close, fd_cloexec, fd_dup, fd_table, futex, getcpu, wait, getrusage, itimer, memory_control as memory, nr, personality, priority, robust_list, rseq,
+    fd_close, clock_entry, fd_cloexec, fd_dup, fd_table, futex, getcpu, wait, getrusage, itimer, memory_control as memory, nr, personality, priority, robust_list, rseq,
     sched_getaffinity, sched_policy_query, sched_policy_state, sched_policy_update, sched_priority_range, sched_rr_interval, sched_setaffinity,
-    set_tid_address, task_identity as task, fadvise, getrandom, umask, utsname, IrqFrame,
+    set_tid_address, task_identity as task, fadvise, getrandom, sleep, umask, utsname, IrqFrame,
 };
 
 const FALLBACK: u32 = 0;
@@ -16,6 +16,22 @@ const EXIT: u32 = 2;
 pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
     let (a, b, c) = (frame.rdi, frame.rsi, frame.rdx);
     let result = match frame.rax {
+        nr::GETTIMEOFDAY | nr::TIMES | nr::TIME | nr::CLOCK_GETTIME | nr::CLOCK_GETRES
+        | nr::SETTIMEOFDAY | nr::CLOCK_SETTIME | nr::ADJTIMEX | nr::CLOCK_ADJTIME => {
+            clock_entry::kernel_user_clock_dispatch(frame)
+        }
+        nr::NANOSLEEP => {
+            let (_, tsc_hz, _) = clock_entry::clock_snapshot();
+            // SAFETY: the sleep helper validates the complete user timespec.
+            unsafe { sleep::kernel_user_nanosleep(a, tsc_hz) }
+        }
+        nr::CLOCK_NANOSLEEP => {
+            let (tsc_base, tsc_hz, boot_epoch) = clock_entry::clock_snapshot();
+            // SAFETY: the sleep helper validates the complete user timespec.
+            unsafe {
+                sleep::kernel_user_clock_nanosleep(a, b, c, tsc_base, tsc_hz, boot_epoch)
+            }
+        }
         nr::FADVISE64 => fadvise::kernel_user_fadvise64(a, b as i64, c as i64, frame.r10),
         nr::READAHEAD => fadvise::kernel_user_readahead(a, b as i64, c as i64),
         nr::GETRANDOM => getrandom::kernel_user_getrandom(a, b, c),
