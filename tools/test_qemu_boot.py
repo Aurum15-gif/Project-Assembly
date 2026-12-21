@@ -46,6 +46,8 @@ from qemu_boot_test import (
     AP_RESOURCE_MAP_GATE_MARKER,
     USER_MAPPING_MARKER,
     USER_DESCRIPTORS_READY_MARKER,
+    ELF64_PLAN_READY_MARKER,
+    ELF64_PAGE_PLAN_READY_MARKER,
     ELF64_BACKING_READY_MARKER,
     ELF64_INITIAL_STACK_READY_MARKER,
     ELF64_INITIAL_STACK_FAILED_MARKER,
@@ -361,15 +363,6 @@ class QemuBootHarnessTests(unittest.TestCase):
             "serial_kernel_root_activated",
             "serial_kernel_root_walk_ready",
             "serial_kernel_root_isolation_ready",
-            "serial_kernel_elf64_plan_ready",
-            "serial_kernel_elf64_page_plan_ready",
-            "serial_kernel_elf64_backing_ready",
-            "serial_kernel_elf64_initial_stack_ready",
-            "serial_kernel_elf64_process_map_ready",
-            "serial_kernel_elf64_user_stack_ready",
-            "serial_kernel_elf64_cpl3_roundtrip_ready",
-            "serial_kernel_elf64_user_hello_ready",
-            "serial_init_absent",
             "serial_breakpoint_exception_ready",
             "serial_irq_dispatch_smoke_ready",
             "serial_apic_timer_ready",
@@ -386,9 +379,15 @@ class QemuBootHarnessTests(unittest.TestCase):
         )
         # The user program, not the kernel, prints ELF64_USER_HELLO_OUTPUT and
         # ELF64_USER_EXT4_READ_MARKER (M385).
-        # Rust starts and mounts the disk, and reports it.
+        # Rust starts and mounts the disk, runs the first programs, and
+        # reports both.
         elsewhere = {
             ELF64_USER_HELLO_OUTPUT, ELF64_USER_EXT4_READ_MARKER,
+            ELF64_PLAN_READY_MARKER, ELF64_PAGE_PLAN_READY_MARKER,
+            ELF64_BACKING_READY_MARKER, ELF64_INITIAL_STACK_READY_MARKER,
+            ELF64_PROCESS_MAP_READY_MARKER, ELF64_USER_STACK_READY_MARKER,
+            ELF64_CPL3_READY_MARKER, ELF64_USER_HELLO_READY_MARKER,
+            "Project Assembly: init: no /init in the ext4 snapshot; skipped",
             "Project Assembly: two kernel threads alternated output A-B-A-B",
             "Project Assembly: NVMe controller registers readable; version 1.0 or newer",
             "Project Assembly: NVMe controller enabled with a 16-entry admin queue pair",

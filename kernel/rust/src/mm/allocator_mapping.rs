@@ -558,12 +558,12 @@ pub unsafe extern "sysv64" fn page_allocator_mapping_resolve_writable_alias(
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
-struct DirectAliasContext {
-    active_paging_info: u64,
-    direct_map_context: u64,
-    cache_policy_info: u64,
-    flags: u32,
-    reserved: u32,
+pub(crate) struct DirectAliasContext {
+    pub active_paging_info: u64,
+    pub direct_map_context: u64,
+    pub cache_policy_info: u64,
+    pub flags: u32,
+    pub reserved: u32,
 }
 
 #[repr(C)]

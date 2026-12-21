@@ -183,10 +183,11 @@ switching are Rust. The regular-file syscall range reader and its supervisor
 bounce page are Rust as well. Rust handles directory validation and record
 streaming for syscalls, canonical-name lookup, symlink target access,
 private mutation lookups, sparse row discovery and inode reference checks.
-The Rust `kernel_run_init` adapter orchestrates `/init` lookup and script handling,
+The start-up check of the program loader (planning, loading, mapping, sealing
+and running the built-in program) is Rust, as are the records it shares with
+`/init`. The Rust `/init` loader orchestrates path lookup and script handling,
 ELF/interpreter planning, page backing, relative relocations, Linux stack setup,
-inactive-root installation, sealing and initial user entry. A small NASM shim
-preserves the existing two-register return ABI.
+inactive-root installation, sealing and initial user entry.
 
 The snapshot basename buffer, validated rename record search, file unlink
 and empty-directory removal are Rust. The user pathname adapter handles

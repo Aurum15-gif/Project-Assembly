@@ -7,7 +7,7 @@ use super::plan::{EHDR_SIZE, ET_EXEC, PAGE_SIZE, PF_R, PF_W, PF_X, PHDR_SIZE};
 const ENTRY: u64 = 0x400000;
 const TEXT: &[u8; 0xfff] = include_bytes!(concat!(env!("OUT_DIR"), "/bootstrap.bin"));
 const OFFSET: usize = PAGE_SIZE as usize;
-const SIZE: usize = OFFSET + TEXT.len();
+pub(super) const SIZE: usize = OFFSET + TEXT.len();
 
 const fn put<const N: usize>(out: &mut [u8; SIZE], at: usize, bytes: [u8; N]) {
     let mut i = 0;

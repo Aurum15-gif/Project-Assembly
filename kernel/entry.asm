@@ -37,22 +37,10 @@ default rel
 %include "include/elf64.inc"
 
 global kernel_entry
-global kernel_init_path
-global kernel_init_env_home
-global kernel_init_env_term
-global kernel_init_argv
-global kernel_init_envp
-global kernel_init_layout
-global kernel_init_exec_args
-global kernel_elf64_interpreter_plan
-global kernel_elf64_interpreter_page_plan
-global kernel_elf64_combined_page_plan
-global kernel_elf64_combined_backing_plan
-global kernel_elf64_backing_sources
-global kernel_elf64_test_page_plan
-global kernel_elf64_test_backing_plan
-global kernel_elf64_backing_context
 global page_access_info_record
+global page_access_ranges
+global kernel_root_resolver_context
+global mmio_registry_info_record
 global kernel_user_heap_base
 global kernel_user_heap_limit
 global kernel_user_stack_bytes
@@ -63,9 +51,8 @@ global kernel_user_fsids
 global kernel_user_cwd_node
 global ext4_checksum_type
 EXTERN kernel_storage_start
-EXTERN kernel_storage_mount
+EXTERN kernel_first_programs_run
 global nvme_mapping_status
-global kernel_elf64_direct_alias_context
 global ext4_writeback_failed
 global ext4_snapshot_capacities
 global ext4_reclaim_protected
@@ -79,13 +66,7 @@ global boot_map_ranges
 global boot_map_ranges_end
 global kernel_stack_bottom
 global kernel_stack_top
-global kernel_elf64_test_plan
 global kernel_user_image_segments
-EXTERN kernel_elf64_build_plan
-EXTERN kernel_user_mmap_base
-EXTERN kernel_user_mmap_limit
-EXTERN kernel_elf64_run_init_packed
-EXTERN kernel_enter_user_smoke
 EXTERN time_calibrate_tsc
 EXTERN time_read_rtc
 global ext4_block_count
@@ -95,29 +76,6 @@ global nvme_info_record
 global ext4_gdt_block
 global ext4_inode_block
 global ext4_data_block
-EXTERN kernel_elf64_build_page_plan
-EXTERN kernel_elf64_materialize_backing
-EXTERN kernel_elf64_prepare_initial_stack
-EXTERN kernel_elf64_initial_stack_rsp
-EXTERN kernel_elf64_initial_stack_argv0
-EXTERN kernel_elf64_initial_stack_diag_stage
-EXTERN kernel_elf64_map_backing_smoke
-EXTERN kernel_elf64_process_map_context
-EXTERN kernel_elf64_process_state
-EXTERN paging_space_seal_for_activation
-EXTERN kernel_elf64_process_map_diag_stage
-EXTERN kernel_elf64_process_map_diag_segment
-EXTERN kernel_elf64_process_map_diag_page
-EXTERN kernel_elf64_process_map_diag_error
-EXTERN kernel_elf64_process_map_diag_va
-EXTERN kernel_elf64_process_map_diag_pa
-EXTERN kernel_elf64_process_map_diag_space_error
-EXTERN kernel_elf64_process_map_diag_reclaimed
-EXTERN kernel_elf64_process_map_diag_leaked
-EXTERN kernel_elf64_process_map_diag_tables
-EXTERN kernel_elf64_test_image
-EXTERN kernel_elf64_test_image_end
-EXTERN page_access_owner_contains
 EXTERN kernel_halt
 global ap_entry
 global ap_startup_resource_request
@@ -208,21 +166,17 @@ extern __bss_start
 extern __bss_end
 extern __kernel_memory_size
 extern arch_init_descriptors
-extern arch_init_ap_descriptors
 extern arch_verify_user_descriptors
 extern arch_init_syscall
-extern ap_trampoline_validate_local_cache
 extern arch_register_timer_irq_handler
 extern arch_serial_init
 extern kernel_draw_boot_screen
 extern arch_serial_write
-extern arch_serial_write_bytes
 extern arch_serial_write_hex64
 extern kernel_breakpoint_count
 extern kernel_breakpoint_test_rsp
 extern kernel_breakpoint_test_rflags
 extern kernel_scheduler_init
-extern kernel_scheduler_ap_init
 extern kernel_scheduler_ap_idle
 extern kernel_irq_smoke_handler
 extern kernel_irq_smoke_count
@@ -246,12 +200,6 @@ extern direct_map_install
 extern boot_map_target_validate
 extern boot_map_plan_paging_detail
 extern address_space_build_inactive
-extern address_space_build_validate_mapping_owner
-extern address_space_build_verify_boot_mappings
-extern address_space_build_verify_direct_mappings
-extern paging_space_validate_pair
-extern paging_space_validate_ledger
-extern page_allocator_mapping_resolve_direct_alias_one
 extern address_space_build_seal
 extern address_space_build_prepare_activation
 extern direct_map_install_target_validate
@@ -264,8 +212,6 @@ extern boot_map_plan_helper_status
 extern boot_map_plan_pages_diag
 extern boot_map_plan_ranges_diag
 extern boot_map_plan_tables_diag
-extern boot_map_descriptor_diag_requested_base
-extern boot_map_descriptor_diag_requested_length
 extern boot_map_descriptor_diag_requested_type
 extern boot_map_descriptor_diag_overlap_count
 extern boot_map_descriptor_diag_type
@@ -322,7 +268,6 @@ extern mmio_registry_init
 extern mmio_registry_claim
 extern mmio_registry_authorize_mapping
 extern cache_policy_range_is_uc
-extern cache_policy_range_is_wb
 extern paging_smp_init
 extern paging_smp_set_ipi_sender
 extern paging_smp_tlb_shootdown
@@ -333,7 +278,6 @@ extern paging_global_lock_release
 extern apic_send_fixed_ipi
 extern apic_send_tlb_ipi
 extern paging_smp_init_failure_stage
-extern paging_smp_init_failure_status
 extern apic_probe_bsp
 extern apic_prepare_startup_sequence
 extern apic_send_init_sequence
@@ -3278,449 +3222,9 @@ kernel_idle:
     ; With the kernel root live, start the disk and check its filesystem.
     call kernel_storage_start
 
-    ; M205: run the real kernel ELF64 parser against a valid static ET_EXEC
-    ; fixture and a truncated copy. Seed the output as a previously published
-    ; plan so the truncated-header case proves failure invalidates stale state.
-    mov dword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.flags], ELF64_PLAN_FLAG_VALID
-    mov dword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segment_count], 1
-    lea rdi, [rel kernel_elf64_test_image]
-    mov esi, 0x1000
-    lea rdx, [rel kernel_elf64_test_plan]
-    call kernel_elf64_build_plan
-    mov [rel kernel_elf64_test_status], eax
-    cmp eax, ELF64_STATUS_BOUNDS
-    jne .elf64_plan_failed
-    cmp dword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.flags], 0
-    jne .elf64_plan_failed
-    cmp dword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segment_count], 0
-    jne .elf64_plan_failed
-
-    lea rdi, [rel kernel_elf64_test_image]
-    lea rsi, [rel kernel_elf64_test_image_end]
-    lea rax, [rel kernel_elf64_test_image]
-    sub rsi, rax
-    lea rdx, [rel kernel_elf64_test_plan]
-    call kernel_elf64_build_plan
-    mov [rel kernel_elf64_test_status], eax
-    test eax, eax
-    jnz .elf64_plan_failed
-    cmp dword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.flags], ELF64_PLAN_FLAG_VALID
-    jne .elf64_plan_failed
-    lea rax, [rel kernel_elf64_test_image_end]
-    lea rdx, [rel kernel_elf64_test_image]
-    sub rax, rdx
-    cmp [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.image_size], rax
-    jne .elf64_plan_failed
-    cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.entry_point], 0x400000
-    jne .elf64_plan_failed
-    cmp dword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segment_count], ELF64_BOOTSTRAP_SEGMENT_COUNT
-    jne .elf64_plan_failed
-    cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT.file_offset], 0x1000
-    jne .elf64_plan_failed
-    cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT.virtual_address], 0x400000
-    jne .elf64_plan_failed
-    cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT.file_size], ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE
-    jne .elf64_plan_failed
-    cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT.memory_size], ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE
-    jne .elf64_plan_failed
-    cmp dword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT.flags], (ELF64_PF_R | ELF64_PF_X)
-    jne .elf64_plan_failed
-    cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT.alignment], 0x1000
-    jne .elf64_plan_failed
-    cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT_size + ELF64_LOAD_SEGMENT.file_offset], 0x1000
-    jne .elf64_plan_failed
-    cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT_size + ELF64_LOAD_SEGMENT.virtual_address], 0x401000
-    jne .elf64_plan_failed
-    cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT_size + ELF64_LOAD_SEGMENT.file_size], 0
-    jne .elf64_plan_failed
-    cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT_size + ELF64_LOAD_SEGMENT.memory_size], 16
-    jne .elf64_plan_failed
-    cmp dword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT_size + ELF64_LOAD_SEGMENT.flags], (ELF64_PF_R | ELF64_PF_W)
-    jne .elf64_plan_failed
-    cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT_size + ELF64_LOAD_SEGMENT.alignment], 0x1000
-    jne .elf64_plan_failed
-    cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + (2 * ELF64_LOAD_SEGMENT_size) + ELF64_LOAD_SEGMENT.file_offset], 0x1000
-    jne .elf64_plan_failed
-    cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + (2 * ELF64_LOAD_SEGMENT_size) + ELF64_LOAD_SEGMENT.virtual_address], ELF64_BOOTSTRAP_STACK_BASE
-    jne .elf64_plan_failed
-    cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + (2 * ELF64_LOAD_SEGMENT_size) + ELF64_LOAD_SEGMENT.file_size], 0
-    jne .elf64_plan_failed
-    cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + (2 * ELF64_LOAD_SEGMENT_size) + ELF64_LOAD_SEGMENT.memory_size], (ELF64_BOOTSTRAP_STACK_PAGE_COUNT * ELF64_PAGE_SIZE)
-    jne .elf64_plan_failed
-    cmp dword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + (2 * ELF64_LOAD_SEGMENT_size) + ELF64_LOAD_SEGMENT.flags], (ELF64_PF_R | ELF64_PF_W)
-    jne .elf64_plan_failed
-    cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + (2 * ELF64_LOAD_SEGMENT_size) + ELF64_LOAD_SEGMENT.alignment], ELF64_PAGE_SIZE
-    jne .elf64_plan_failed
-    lea rdi, [rel serial_kernel_elf64_plan_ready]
-    call arch_serial_write
-
-    ; M206: derive exact 4-KiB user mapping extents and their per-page policy.
-    ; The valid fixture includes an RX segment, RW BSS, and a four-page RW+NX
-    ; bootstrap stack reservation; M206 only derives descriptors and maps nothing.
-    lea rdi, [rel kernel_elf64_test_plan]
-    lea rsi, [rel kernel_elf64_test_page_plan]
-    call kernel_elf64_build_page_plan
-    mov [rel kernel_elf64_page_plan_status], eax
-    test eax, eax
-    jnz .elf64_page_plan_failed
-    cmp dword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.flags], ELF64_PAGE_PLAN_FLAG_VALID
-    jne .elf64_page_plan_failed
-    cmp dword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segment_count], ELF64_BOOTSTRAP_SEGMENT_COUNT
-    jne .elf64_page_plan_failed
-    cmp qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.total_page_count], ELF64_BOOTSTRAP_TOTAL_PAGES
-    jne .elf64_page_plan_failed
-    cmp qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + ELF64_PAGE_SEGMENT.virtual_page_base], 0x400000
-    jne .elf64_page_plan_failed
-    cmp qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + ELF64_PAGE_SEGMENT.page_count], 1
-    jne .elf64_page_plan_failed
-    cmp dword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + ELF64_PAGE_SEGMENT.first_page_offset], 0
-    jne .elf64_page_plan_failed
-    cmp dword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + ELF64_PAGE_SEGMENT.map_flags], ELF64_PAGE_MAP_USER
-    jne .elf64_page_plan_failed
-    cmp qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + ELF64_PAGE_SEGMENT_size + ELF64_PAGE_SEGMENT.virtual_page_base], 0x401000
-    jne .elf64_page_plan_failed
-    cmp qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + ELF64_PAGE_SEGMENT_size + ELF64_PAGE_SEGMENT.page_count], 1
-    jne .elf64_page_plan_failed
-    cmp qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + ELF64_PAGE_SEGMENT_size + ELF64_PAGE_SEGMENT.file_size], 0
-    jne .elf64_page_plan_failed
-    cmp dword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + ELF64_PAGE_SEGMENT_size + ELF64_PAGE_SEGMENT.map_flags], (ELF64_PAGE_MAP_USER | ELF64_PAGE_MAP_WRITE | ELF64_PAGE_MAP_NX)
-    jne .elf64_page_plan_failed
-
-    ; The third extent is a 16-KiB initial stack. Its permissions are user,
-    ; writable, and NX; the preceding guard page is intentionally omitted.
-    cmp qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + (2 * ELF64_PAGE_SEGMENT_size) + ELF64_PAGE_SEGMENT.virtual_page_base], ELF64_BOOTSTRAP_STACK_BASE
-    jne .elf64_page_plan_failed
-    cmp qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + (2 * ELF64_PAGE_SEGMENT_size) + ELF64_PAGE_SEGMENT.page_count], ELF64_BOOTSTRAP_STACK_PAGE_COUNT
-    jne .elf64_page_plan_failed
-    cmp qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + (2 * ELF64_PAGE_SEGMENT_size) + ELF64_PAGE_SEGMENT.file_size], 0
-    jne .elf64_page_plan_failed
-    cmp qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + (2 * ELF64_PAGE_SEGMENT_size) + ELF64_PAGE_SEGMENT.memory_size], (ELF64_BOOTSTRAP_STACK_PAGE_COUNT * ELF64_PAGE_SIZE)
-    jne .elf64_page_plan_failed
-    cmp dword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + (2 * ELF64_PAGE_SEGMENT_size) + ELF64_PAGE_SEGMENT.first_page_offset], 0
-    jne .elf64_page_plan_failed
-    cmp dword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + (2 * ELF64_PAGE_SEGMENT_size) + ELF64_PAGE_SEGMENT.map_flags], (ELF64_PAGE_MAP_USER | ELF64_PAGE_MAP_WRITE | ELF64_PAGE_MAP_NX)
-    jne .elf64_page_plan_failed
-
-    ; Byte-disjoint segments can still share a page. Such a plan would need
-    ; ambiguous page-level permissions, so the builder must reject it and
-    ; clear a previously valid output page plan.
-    lea rsi, [rel kernel_elf64_test_plan]
-    lea rdi, [rel kernel_elf64_test_overlap_plan]
-    mov ecx, ELF64_LOAD_PLAN_size / 8
-    cld
-    rep movsq
-    mov qword [rel kernel_elf64_test_overlap_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT_size + ELF64_LOAD_SEGMENT.virtual_address], 0x400018
-    mov qword [rel kernel_elf64_test_overlap_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT_size + ELF64_LOAD_SEGMENT.alignment], 1
-    mov dword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.flags], ELF64_PAGE_PLAN_FLAG_VALID
-    mov dword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segment_count], 1
-    mov qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.total_page_count], 1
-    lea rdi, [rel kernel_elf64_test_overlap_plan]
-    lea rsi, [rel kernel_elf64_test_page_plan]
-    call kernel_elf64_build_page_plan
-    mov [rel kernel_elf64_page_plan_status], eax
-    cmp eax, ELF64_STATUS_INVALID
-    jne .elf64_page_plan_failed
-    cmp dword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.flags], 0
-    jne .elf64_page_plan_failed
-    cmp dword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segment_count], 0
-    jne .elf64_page_plan_failed
-    cmp qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.total_page_count], 0
-    jne .elf64_page_plan_failed
-
-    ; The intentional overlap-negative test above clears its output plan.
-    ; Rebuild the valid fixture page plan before M208 consumes it.
-    lea rdi, [rel kernel_elf64_test_plan]
-    lea rsi, [rel kernel_elf64_test_page_plan]
-    call kernel_elf64_build_page_plan
-    mov [rel kernel_elf64_page_plan_status], eax
-    test eax, eax
-    jnz .elf64_page_plan_failed
-    cmp dword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.flags], ELF64_PAGE_PLAN_FLAG_VALID
-    jne .elf64_page_plan_failed
-    cmp dword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segment_count], ELF64_BOOTSTRAP_SEGMENT_COUNT
-    jne .elf64_page_plan_failed
-    cmp qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.total_page_count], ELF64_BOOTSTRAP_TOTAL_PAGES
-    jne .elf64_page_plan_failed
-    cmp qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + (2 * ELF64_PAGE_SEGMENT_size) + ELF64_PAGE_SEGMENT.virtual_page_base], ELF64_BOOTSTRAP_STACK_BASE
-    jne .elf64_page_plan_failed
-    cmp qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + (2 * ELF64_PAGE_SEGMENT_size) + ELF64_PAGE_SEGMENT.page_count], ELF64_BOOTSTRAP_STACK_PAGE_COUNT
-    jne .elf64_page_plan_failed
-    cmp dword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + (2 * ELF64_PAGE_SEGMENT_size) + ELF64_PAGE_SEGMENT.map_flags], (ELF64_PAGE_MAP_USER | ELF64_PAGE_MAP_WRITE | ELF64_PAGE_MAP_NX)
-    jne .elf64_page_plan_failed
-    lea rdi, [rel serial_kernel_elf64_page_plan_ready]
-    call arch_serial_write
-
-    ; M208: materialize the page plan, including the four-page zero-fill stack,
-    ; into allocator-owned frames. The active
-    ; direct map is validated against the live CR3, WB policy and per-page
-    ; permissions before page_access registers the aliases. The routine zeros
-    ; every page, copies file bytes, checks BSS/padding zeroes, and returns only
-    ; after the frame ownership and byte-content proofs succeed.
-    lea rax, [rel page_allocator_info_record]
-    mov [rel kernel_elf64_backing_context + ELF64_BACKING_CONTEXT.allocator_info], rax
-    lea rax, [rel page_access_info_record]
-    mov [rel kernel_elf64_backing_context + ELF64_BACKING_CONTEXT.page_access_info], rax
-    lea rax, [rel page_access_ranges]
-    mov [rel kernel_elf64_backing_context + ELF64_BACKING_CONTEXT.page_access_ranges], rax
-    lea rax, [rel kernel_elf64_direct_alias_context]
-    mov [rel kernel_elf64_backing_context + ELF64_BACKING_CONTEXT.direct_alias_context], rax
-    mov dword [rel kernel_elf64_backing_context + ELF64_BACKING_CONTEXT.page_access_capacity], PAGE_ACCESS_MAX_MAPPINGS
-    mov dword [rel kernel_elf64_backing_context + ELF64_BACKING_CONTEXT.flags], ELF64_BACKING_CONTEXT_VALID
-    mov qword [rel kernel_elf64_backing_context + ELF64_BACKING_CONTEXT.reserved], 0
-
-    lea rax, [rel inactive_root_smoke_target_info]
-    mov [rel kernel_elf64_direct_alias_context + PAGE_ALLOCATOR_DIRECT_ALIAS_CONTEXT.active_paging_info], rax
-    lea rax, [rel kernel_root_resolver_context]
-    mov [rel kernel_elf64_direct_alias_context + PAGE_ALLOCATOR_DIRECT_ALIAS_CONTEXT.direct_map_context], rax
-    lea rax, [rel cache_policy_info_record]
-    mov [rel kernel_elf64_direct_alias_context + PAGE_ALLOCATOR_DIRECT_ALIAS_CONTEXT.cache_policy_info], rax
-    mov dword [rel kernel_elf64_direct_alias_context + PAGE_ALLOCATOR_DIRECT_ALIAS_CONTEXT.flags], PAGE_ALLOCATOR_DIRECT_ALIAS_CONTEXT_VALID
-    mov dword [rel kernel_elf64_direct_alias_context + PAGE_ALLOCATOR_DIRECT_ALIAS_CONTEXT.reserved], 0
-
-    ; Snapshot the volume before allocating any user-image frames. The
-    ; process inherits the supervisor direct map, never the NVMe doorbells.
-    call kernel_storage_mount
-
-    lea rdi, [rel kernel_elf64_test_image]
-    lea rsi, [rel kernel_elf64_test_page_plan]
-    lea rdx, [rel kernel_elf64_test_backing_plan]
-    lea rcx, [rel kernel_elf64_backing_context]
-    xor r8d, r8d
-    call kernel_elf64_materialize_backing
-    mov [rel kernel_elf64_backing_status], eax
-    test eax, eax
-    jnz .elf64_backing_failed
-    cmp dword [rel kernel_elf64_test_backing_plan + ELF64_BACKING_PLAN.flags], ELF64_BACKING_PLAN_FLAG_VALID
-    jne .elf64_backing_failed
-    cmp dword [rel kernel_elf64_test_backing_plan + ELF64_BACKING_PLAN.segment_count], ELF64_BOOTSTRAP_SEGMENT_COUNT
-    jne .elf64_backing_failed
-    cmp qword [rel kernel_elf64_test_backing_plan + ELF64_BACKING_PLAN.total_page_count], ELF64_BOOTSTRAP_TOTAL_PAGES
-    jne .elf64_backing_failed
-    cmp dword [rel page_access_info_record + PAGE_ACCESS_INFO.flags], PAGE_ACCESS_FLAG_VALID
-    jne .elf64_backing_failed
-    cmp dword [rel page_access_info_record + PAGE_ACCESS_INFO.mapping_count], ELF64_BOOTSTRAP_SEGMENT_COUNT
-    jne .elf64_backing_failed
-    mov rax, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.generation]
-    cmp rax, [rel page_access_info_record + PAGE_ACCESS_INFO.allocator_generation]
-    jne .elf64_backing_failed
-
-    ; Check each returned frame against the authoritative owner ledger.
-    mov rsi, [rel kernel_elf64_test_backing_plan + ELF64_BACKING_PLAN.segments + ELF64_BACKING_SEGMENT.physical_base]
-    test rsi, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
-    jnz .elf64_backing_failed
-    test rsi, rsi
-    jz .elf64_backing_failed
-    mov rdx, rsi
-    add rdx, PAGE_ALLOCATOR_PAGE_SIZE
-    jc .elf64_backing_failed
-    lea rdi, [rel page_allocator_info_record]
-    mov ecx, PAGE_OWNER_USER_IMAGE
-    call page_access_owner_contains
-    test eax, eax
-    jnz .elf64_backing_failed
-    mov rsi, [rel kernel_elf64_test_backing_plan + ELF64_BACKING_PLAN.segments + ELF64_BACKING_SEGMENT_size + ELF64_BACKING_SEGMENT.physical_base]
-    test rsi, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
-    jnz .elf64_backing_failed
-    test rsi, rsi
-    jz .elf64_backing_failed
-    cmp rsi, [rel kernel_elf64_test_backing_plan + ELF64_BACKING_PLAN.segments + ELF64_BACKING_SEGMENT.physical_base]
-    je .elf64_backing_failed
-    mov rdx, rsi
-    add rdx, PAGE_ALLOCATOR_PAGE_SIZE
-    jc .elf64_backing_failed
-    lea rdi, [rel page_allocator_info_record]
-    mov ecx, PAGE_OWNER_USER_IMAGE
-    call page_access_owner_contains
-    test eax, eax
-    jnz .elf64_backing_failed
-
-    ; The full four-page stack extent must have one matching image-owner row.
-    mov rsi, [rel kernel_elf64_test_backing_plan + ELF64_BACKING_PLAN.segments + (2 * ELF64_BACKING_SEGMENT_size) + ELF64_BACKING_SEGMENT.physical_base]
-    test rsi, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
-    jnz .elf64_backing_failed
-    test rsi, rsi
-    jz .elf64_backing_failed
-    mov rdx, rsi
-    add rdx, (ELF64_BOOTSTRAP_STACK_PAGE_COUNT * PAGE_ALLOCATOR_PAGE_SIZE)
-    jc .elf64_backing_failed
-    lea rdi, [rel page_allocator_info_record]
-    mov ecx, PAGE_OWNER_USER_IMAGE
-    call page_access_owner_contains
-    test eax, eax
-    jnz .elf64_backing_failed
-
-    ; These prepared frames remain supervisor-only. No user PTE at the ELF
-    ; entry address may appear before the later mapping/process milestones.
-    lea rdi, [rel inactive_root_smoke_target_info]
-    mov rsi, 0x400000
-    lea rdx, [rel direct_map_resolve_table]
-    lea rcx, [rel kernel_root_resolver_context]
-    lea r8, [rel kernel_root_walk_result]
-    call paging_walk_virtual
-    cmp eax, PAGING_ERROR_NOT_PRESENT
-    jne .elf64_backing_failed
-
-    lea rdi, [rel serial_kernel_elf64_backing_ready]
-    call arch_serial_write
-
-    ; M210 builds the System V AMD64 initial process stack in the verified
-    ; four-page backing extent, then checks the published user virtual frame
-    ; and argv string before allowing the later mapping smoke to proceed.
-    lea rdi, [rel kernel_elf64_test_page_plan]
-    lea rsi, [rel kernel_elf64_test_backing_plan]
-    lea rdx, [rel kernel_elf64_backing_context]
-    call kernel_elf64_prepare_initial_stack
-    test eax, eax
-    jnz .elf64_initial_stack_failed
-    cmp qword [rel kernel_elf64_initial_stack_rsp], (ELF64_BOOTSTRAP_STACK_BASE + ELF64_BOOTSTRAP_STACK_FRAME_OFFSET)
-    jne .elf64_backing_failed
-    cmp qword [rel kernel_elf64_initial_stack_argv0], (ELF64_BOOTSTRAP_STACK_BASE + ELF64_BOOTSTRAP_STACK_ARGV0_OFFSET)
-    jne .elf64_backing_failed
-    lea rdi, [rel serial_kernel_elf64_initial_stack_ready]
-    call arch_serial_write
-
-    ; M209/M210: map the ELF image and guarded stack in a distinct inactive
-    ; process root. Verify exact RX/RW+NX leaves and the mapping ledger, unmap
-    ; reclaim all process page tables and the empty root, then rebase
-    ; PAGE_ACCESS_INFO to the allocator's new generation.
-    lea rax, [rel page_allocator_info_record]
-    mov [rel kernel_elf64_process_map_context + ELF64_PROCESS_MAP_CONTEXT.allocator_info], rax
-    lea rax, [rel paging_root_set_info_record]
-    mov [rel kernel_elf64_process_map_context + ELF64_PROCESS_MAP_CONTEXT.root_set], rax
-    lea rax, [rel inactive_root_smoke_target_info]
-    mov [rel kernel_elf64_process_map_context + ELF64_PROCESS_MAP_CONTEXT.active_paging_info], rax
-    lea rax, [rel kernel_root_resolver_context]
-    mov [rel kernel_elf64_process_map_context + ELF64_PROCESS_MAP_CONTEXT.direct_map_context], rax
-    lea rax, [rel kernel_elf64_direct_alias_context]
-    mov [rel kernel_elf64_process_map_context + ELF64_PROCESS_MAP_CONTEXT.direct_alias_context], rax
-    lea rax, [rel mmio_registry_info_record]
-    mov [rel kernel_elf64_process_map_context + ELF64_PROCESS_MAP_CONTEXT.mmio_registry], rax
-    lea rax, [rel cache_policy_info_record]
-    mov [rel kernel_elf64_process_map_context + ELF64_PROCESS_MAP_CONTEXT.cache_policy], rax
-    lea rax, [rel page_access_info_record]
-    mov [rel kernel_elf64_process_map_context + ELF64_PROCESS_MAP_CONTEXT.page_access_info], rax
-    lea rax, [rel page_access_ranges]
-    mov [rel kernel_elf64_process_map_context + ELF64_PROCESS_MAP_CONTEXT.page_access_ranges], rax
-    mov dword [rel kernel_elf64_process_map_context + ELF64_PROCESS_MAP_CONTEXT.flags], (ELF64_PROCESS_MAP_CONTEXT_VALID | ELF64_PROCESS_MAP_CONTEXT_KEEP_ROOT)
-    mov dword [rel kernel_elf64_process_map_context + ELF64_PROCESS_MAP_CONTEXT.reserved], 0
-    mov dword [rel kernel_elf64_process_map_context + ELF64_PROCESS_MAP_CONTEXT.stack_segment_index], ELF64_BOOTSTRAP_STACK_SEGMENT_INDEX
-    mov dword [rel kernel_elf64_process_map_context + ELF64_PROCESS_MAP_CONTEXT.reserved2], 0
-    lea rdi, [rel kernel_elf64_test_page_plan]
-    lea rsi, [rel kernel_elf64_test_backing_plan]
-    lea rdx, [rel kernel_elf64_process_map_context]
-    call kernel_elf64_map_backing_smoke
-    mov [rel kernel_elf64_process_map_status], eax
-    test eax, eax
-    jnz .elf64_process_map_failed
-    cmp dword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.flags], ELF64_PROCESS_STATE_RETAINED_FLAGS
-    jne .elf64_process_map_failed
-    cmp qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_physical], 0
-    je .elf64_process_map_failed
-    cmp qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.entry_point], 0x400000
-    jne .elf64_process_map_failed
-    cmp qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set_generation], 0
-    je .elf64_process_map_failed
-    cmp qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.initial_rsp], (ELF64_BOOTSTRAP_STACK_BASE + ELF64_BOOTSTRAP_STACK_FRAME_OFFSET)
-    jne .elf64_process_map_failed
-    cmp qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.stack_base], ELF64_BOOTSTRAP_STACK_BASE
-    jne .elf64_process_map_failed
-    cmp qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.stack_top], ELF64_BOOTSTRAP_STACK_TOP
-    jne .elf64_process_map_failed
-    cmp qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.paging_info], 0
-    je .elf64_process_map_failed
-    cmp qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set], 0
-    je .elf64_process_map_failed
-    cmp qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info], 0
-    je .elf64_process_map_failed
-    cmp qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_context], 0
-    je .elf64_process_map_failed
-    mov rax, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_physical]
-    test rax, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
-    jnz .elf64_process_map_failed
-    cmp rax, [rel inactive_root_smoke_target_info + PAGING_INFO.root_physical]
-    je .elf64_process_map_failed
-    lea rdi, [rel serial_kernel_elf64_process_map_ready]
-    call arch_serial_write
-    lea rdi, [rel serial_kernel_elf64_user_stack_ready]
-    call arch_serial_write
-
-    ; Seal the retained process ledger only after both user and supervisor
-    ; mappings were rewalked. The transition API admits only the sole online BSP.
-    mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info]
-    mov rsi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_context]
-    test rdi, rdi
-    jz .elf64_cpl3_transition_failed
-    test rsi, rsi
-    jz .elf64_cpl3_transition_failed
-    mov rdx, [rdi + PAGING_SPACE_INFO.generation]
-    call paging_space_seal_for_activation
-    test eax, eax
-    jnz .elf64_cpl3_transition_failed
-    cmp qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info], 0
-    je .elf64_cpl3_transition_failed
-    mov rax, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info]
-    cmp dword [rax + PAGING_SPACE_INFO.flags], (PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED)
-    jne .elf64_cpl3_transition_failed
-    cmp qword [rax + PAGING_SPACE_INFO.activation_generation], 0
-    je .elf64_cpl3_transition_failed
-
-    ; M470: the smoke's syscalls use the fixture's own reserve PT_LOADs.
-    mov dword [rel kernel_user_image_segments], ELF64_BOOTSTRAP_STACK_SEGMENT_INDEX
-    mov qword [rel kernel_user_heap_base], ELF64_BOOTSTRAP_HEAP_BASE
-    mov qword [rel kernel_user_heap_limit], ELF64_BOOTSTRAP_HEAP_LIMIT
-    mov qword [rel kernel_user_mmap_base], ELF64_BOOTSTRAP_MMAP_BASE
-    mov qword [rel kernel_user_mmap_limit], ELF64_BOOTSTRAP_MMAP_LIMIT
-    mov qword [rel kernel_user_stack_bytes], ELF64_BOOTSTRAP_STACK_PAGE_COUNT * ELF64_PAGE_SIZE
-
-    ; Execute the fixed ET_EXEC smoke at CPL3: one bounded hello write
-    ; followed by exit status 42 through vector 0x80. Its exit handler rewrites
-    ; IRETQ to a CPL0 continuation, which restores the kernel root.
-    call kernel_enter_user_smoke
-    push rax
-    push rax
-    lea rdi, [rel serial_user_exit_status]
-    call arch_serial_write
-    mov rdi, [rsp]
-    call arch_serial_write_hex64
-    pop rax
-    pop rax
-    cmp eax, ELF64_BOOTSTRAP_TEST_EXIT_CODE
-    jne .elf64_cpl3_transition_failed
-    cmp qword [rel kernel_user_exit_count], 1
-    jne .elf64_cpl3_transition_failed
-    cmp qword [rel kernel_user_write_count], 2
-    jne .elf64_cpl3_transition_failed
-    cmp dword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.flags], ELF64_PROCESS_STATE_ROUNDTRIP_FLAGS
-    jne .elf64_cpl3_transition_failed
-    lea rdi, [rel serial_kernel_elf64_cpl3_roundtrip_ready]
-    call arch_serial_write
-
-    lea rdi, [rel serial_kernel_elf64_user_hello_ready]
-    call arch_serial_write
-
-    ; M470: the smoke has exited; start /init from the ext4 snapshot.
-    call kernel_run_init
-    cmp eax, 1
-    jne .init_started
-    lea rdi, [rel serial_init_absent]
-    call arch_serial_write
-    jmp .init_reported
-.init_started:
-    sub rsp, 16
-    mov [rsp], rdx
-    mov [rsp + 8], rax
-    lea rdi, [rel serial_init_exited]
-    cmp dword [rsp + 8], 0
-    je .init_report_value
-    lea rdi, [rel serial_init_failed]
-    mov eax, [rsp + 8]
-    mov [rsp], rax
-.init_report_value:
-    call arch_serial_write
-    mov rdi, [rsp]
-    call arch_serial_write_hex64
-    add rsp, 16
-.init_reported:
+    ; Mount the disk, check the program loader with the built-in program,
+    ; then run /init.
+    call kernel_first_programs_run
 
     ; Verify IRETQ restores every interrupted GPR, the exact stack pointer,
     ; and selected RFLAGS bits. Preserve startup's register state around the
@@ -4748,121 +4252,6 @@ kernel_idle:
 .ap_timer_delivery_halt:
     jmp kernel_halt
 
-.elf64_plan_failed:
-    mov eax, [rel kernel_elf64_test_status]
-    test eax, eax
-    jnz .elf64_plan_report
-    mov eax, 0xFFFF
-    mov [rel kernel_elf64_test_status], eax
-.elf64_plan_report:
-    lea rdi, [rel serial_kernel_elf64_plan_failed]
-    call arch_serial_write
-    mov edi, [rel kernel_elf64_test_status]
-    call arch_serial_write_hex64
-    jmp kernel_halt
-
-.elf64_page_plan_failed:
-    lea rdi, [rel serial_kernel_elf64_page_plan_failed]
-    call arch_serial_write
-    mov edi, [rel kernel_elf64_page_plan_status]
-    call arch_serial_write_hex64
-    jmp kernel_halt
-
-.elf64_cpl3_transition_failed:
-    mov [rel kernel_user_exit_status], rax
-    lea rdi, [rel serial_kernel_elf64_cpl3_roundtrip_failed]
-    call arch_serial_write
-    mov rdi, [rel kernel_user_exit_status]
-    call arch_serial_write_hex64
-    jmp kernel_halt
-.elf64_initial_stack_failed:
-    sub rsp, 16
-    mov [rsp], rax
-    lea rdi, [rel serial_kernel_elf64_initial_stack_failed]
-    call arch_serial_write
-    mov rdi, [rsp]
-    call arch_serial_write_hex64
-    add rsp, 16
-    lea rdi, [rel serial_kernel_elf64_initial_stack_diag_stage]
-    call arch_serial_write
-    mov edi, [rel kernel_elf64_initial_stack_diag_stage]
-    call arch_serial_write_hex64
-    jmp kernel_halt
-
-.elf64_backing_failed:
-    lea rdi, [rel serial_kernel_elf64_backing_failed]
-    call arch_serial_write
-    mov edi, [rel kernel_elf64_backing_status]
-    call arch_serial_write_hex64
-    jmp kernel_halt
-
-.elf64_process_map_failed:
-    lea rdi, [rel serial_kernel_elf64_process_map_failed]
-    call arch_serial_write
-    mov edi, [rel kernel_elf64_process_map_status]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_kernel_elf64_process_map_diag_stage]
-    call arch_serial_write
-    mov edi, [rel kernel_elf64_process_map_diag_stage]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_kernel_elf64_process_map_diag_segment]
-    call arch_serial_write
-    mov edi, [rel kernel_elf64_process_map_diag_segment]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_kernel_elf64_process_map_diag_page]
-    call arch_serial_write
-    mov edi, [rel kernel_elf64_process_map_diag_page]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_kernel_elf64_process_map_diag_error]
-    call arch_serial_write
-    mov edi, [rel kernel_elf64_process_map_diag_error]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_kernel_elf64_process_map_diag_va]
-    call arch_serial_write
-    mov rdi, [rel kernel_elf64_process_map_diag_va]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_kernel_elf64_process_map_diag_space_error]
-    call arch_serial_write
-    mov edi, [rel kernel_elf64_process_map_diag_space_error]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_kernel_elf64_process_map_diag_reclaimed]
-    call arch_serial_write
-    mov edi, [rel kernel_elf64_process_map_diag_reclaimed]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_kernel_elf64_process_map_diag_leaked]
-    call arch_serial_write
-    mov edi, [rel kernel_elf64_process_map_diag_leaked]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_kernel_elf64_process_map_diag_tables]
-    call arch_serial_write
-    mov edi, [rel kernel_elf64_process_map_diag_tables]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_kernel_elf64_process_map_diag_pa]
-    call arch_serial_write
-    mov rdi, [rel kernel_elf64_process_map_diag_pa]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_address_space_build_substage]
-    call arch_serial_write
-    mov edi, [rel address_space_build_stage]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_process_build_info_flags]
-    call arch_serial_write
-    mov edi, [rel kernel_process_address_space_build_info + ADDRESS_SPACE_BUILD_INFO.flags]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_process_build_info_error]
-    call arch_serial_write
-    mov edi, [rel kernel_process_address_space_build_info + ADDRESS_SPACE_BUILD_INFO.last_error]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_process_direct_map_preflight_stage]
-    call arch_serial_write
-    mov edi, [rel kernel_process_direct_map_install_info + DIRECT_MAP_INSTALL_INFO.current_range]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_process_direct_map_install_error]
-    call arch_serial_write
-    mov edi, [rel kernel_process_direct_map_install_info + DIRECT_MAP_INSTALL_INFO.last_error]
-    call arch_serial_write_hex64
-    jmp kernel_halt
-
 .breakpoint_exception_smoke_failed:
     lea rdi, [rel serial_breakpoint_exception_failed]
     call arch_serial_write
@@ -4928,26 +4317,6 @@ ap_entry:
     jmp kernel_ap_entry_rust
 ap_entry_end:
 
-; Start /init from the ext4 snapshot as a new process, using the Linux
-; interpreter argv convention for a validated #! script. Its PT_LOADs are
-; followed by stack, brk-heap and mmap reserves. Returns EAX = 0 after /init
-; exits (status in RDX), 1 when /init is absent, otherwise stage << 8 | status.
-; M470: once the CPL3 smoke has exited, and while the BSP is the only online
-; CPU, start /init from the ext4 snapshot as a new process, as Linux does
-; for an initramfs: argv {"/init"}, envp {"HOME=/", "TERM=linux"}, root
-; credentials, descriptors 0-2 on the console. Its PT_LOADs are followed by
-; stack, brk-heap and mmap reserves. Returns EAX = 0 after /init exits, with
-; its exit status in RDX; 1 when the snapshot has no /init; otherwise a
-; failure code, stage << 8 | status.
-kernel_run_init:
-    ; Preserve EAX=status and EDX=exit status through the packed Rust adapter.
-    sub rsp, 8
-    call kernel_elf64_run_init_packed
-    add rsp, 8
-    mov rdx, rax
-    shr rdx, 32
-    ret
-
 section .rdata progbits alloc noexec nowrite align=8
 align 8, db 0
 serial_kernel_start:
@@ -4964,66 +4333,6 @@ serial_kernel_root_walk_ready:
     db 'Project Assembly: kernel root self-walk via high direct map verified code RX, stack RW+NX, and root-table alias', 13, 10, 0
 serial_kernel_root_isolation_ready:
     db 'Project Assembly: firmware root page and null page are not present in the live kernel root', 13, 10, 0
-serial_kernel_elf64_plan_ready:
-    db 'Project Assembly: ELF64 static executable load-plan validation passed; no user transition yet', 13, 10, 0
-serial_kernel_elf64_plan_failed:
-    db 'Project Assembly: ELF64 load-plan validation failed; status (hex): ', 0
-serial_kernel_elf64_page_plan_ready:
-    db 'Project Assembly: ELF64 page-granular mapping plan passed; ELF segment pages not mapped yet', 13, 10, 0
-serial_kernel_elf64_page_plan_failed:
-    db 'Project Assembly: ELF64 page-plan preparation failed; status (hex): ', 0
-serial_kernel_elf64_backing_ready:
-    db 'Project Assembly: ELF64 image pages allocated, verified, zeroed and populated; still supervisor-only', 13, 10, 0
-serial_kernel_elf64_initial_stack_ready:
-    db 'Project Assembly: ELF64 initial user stack frame verified: argc=1 argv[0]=hello envp=empty auxv=AT_PAGESZ,AT_ENTRY,AT_NULL RSP aligned', 13, 10, 0
-serial_kernel_elf64_initial_stack_failed:
-    db 'Project Assembly: ELF64 initial user stack frame preparation failed; status (hex): ', 0
-serial_kernel_elf64_initial_stack_diag_stage:
-    db 'Project Assembly: initial stack plan validation stage (hex): ', 0
-serial_kernel_elf64_backing_failed:
-    db 'Project Assembly: ELF64 physical backing population failed; status (hex): ', 0
-serial_kernel_elf64_process_map_ready:
-    db 'Project Assembly: ELF64 process root has verified supervisor direct-map and boot-continuity mappings plus user image and guarded stack; CPL3 smoke follows', 13, 10, 0
-serial_kernel_elf64_user_stack_ready:
-    db 'Project Assembly: ELF64 user stack verified as 16 KiB RW+NX with a non-present lower guard page and 16-byte-aligned top', 13, 10, 0
-serial_kernel_elf64_cpl3_roundtrip_ready:
-    db 'Project Assembly: ELF64 CPL3 entry and vector-0x80 exit returned to the kernel root; status 42 verified', 13, 10, 0
-serial_kernel_elf64_user_hello_ready:
-    db 'Project Assembly: ELF64 user fixture wrote hello, read ext4 /hello.txt, and exited with status 42', 13, 10, 0
-serial_kernel_elf64_cpl3_roundtrip_failed:
-    db 'Project Assembly: ELF64 CPL3 entry/exit transition failed; status (hex): ', 0
-serial_kernel_elf64_process_map_failed:
-    db 'Project Assembly: ELF64 private process-root mapping/teardown smoke failed; status (hex): ', 0
-serial_address_space_build_substage:
-    db 'Project Assembly: process supervisor address-space build substage (hex): ', 0
-serial_process_build_info_flags:
-    db 'Project Assembly: process supervisor build flags (hex): ', 0
-serial_process_build_info_error:
-    db 'Project Assembly: process supervisor build error (hex): ', 0
-serial_process_direct_map_preflight_stage:
-    db 'Project Assembly: process direct-map preflight stage (hex): ', 0
-serial_process_direct_map_install_error:
-    db 'Project Assembly: process direct-map install error (hex): ', 0
-serial_kernel_elf64_process_map_diag_stage:
-    db 'Project Assembly: M209 diagnostic stage: ', 0
-serial_kernel_elf64_process_map_diag_segment:
-    db 'Project Assembly: M209 diagnostic segment: ', 0
-serial_kernel_elf64_process_map_diag_page:
-    db 'Project Assembly: M209 diagnostic page: ', 0
-serial_kernel_elf64_process_map_diag_error:
-    db 'Project Assembly: M209 paging error: ', 0
-serial_kernel_elf64_process_map_diag_va:
-    db 'Project Assembly: M209 virtual address: ', 0
-serial_kernel_elf64_process_map_diag_pa:
-    db 'Project Assembly: M209 physical address: ', 0
-serial_kernel_elf64_process_map_diag_space_error:
-    db 'Project Assembly: M209 space last_error: ', 0
-serial_kernel_elf64_process_map_diag_reclaimed:
-    db 'Project Assembly: M209 reclaimed tables: ', 0
-serial_kernel_elf64_process_map_diag_leaked:
-    db 'Project Assembly: M209 leaked tables: ', 0
-serial_kernel_elf64_process_map_diag_tables:
-    db 'Project Assembly: M209 table journal count: ', 0
 serial_breakpoint_exception_ready:
     db 'Project Assembly: recoverable breakpoint exception preserved all GPRs, RSP, and DF/IF RFLAGS through IRETQ', 13, 10, 0
 serial_breakpoint_exception_failed:
@@ -5088,25 +4397,8 @@ serial_nvme_mapping_installed:
     db 'Project Assembly: NVMe BAR0 register and doorbell pages mapped UC in the private kernel root', 13, 10, 0
 serial_nvme_mapping_unavailable:
     db 'Project Assembly: NVMe BAR0 register page mapping unavailable', 13, 10, 0
-serial_crlf:
-    db 13, 10, 0
 serial_syscall_ready:
     db 'Project Assembly: SYSCALL entry enabled (EFER.SCE, STAR, LSTAR, SFMASK)', 13, 10, 0
-serial_user_exit_status:
-    db 'Project Assembly: user process exited with status (hex): ', 0
-serial_init_absent:
-    db 'Project Assembly: init: no /init in the ext4 snapshot; skipped', 13, 10, 0
-serial_init_exited:
-    db 'Project Assembly: init: /init exited with status (hex): ', 0
-serial_init_failed:
-    db 'Project Assembly: init: /init could not be started; status (hex): ', 0
-kernel_init_path:
-    db '/init', 0
-kernel_init_path_size equ $ - kernel_init_path
-kernel_init_env_home:
-    db 'HOME=/', 0
-kernel_init_env_term:
-    db 'TERM=linux', 0
 serial_madt_discovery:
     db 'Project Assembly: MADT topology parsed', 13, 10, 0
 serial_madt_invalid:
@@ -5489,27 +4781,6 @@ kernel_user_fsids:
 global kernel_user_process_state_end
 kernel_user_process_state_end:
 alignb 16
-; /init's argv, envp, layout and Linux entry-stack inputs.
-alignb 8
-kernel_init_argv:
-    resq 3        ; interpreter, argument, "/init"
-global kernel_init_interp_name
-kernel_init_interp_name:
-    resq 1
-global kernel_init_interp_arg
-kernel_init_interp_arg:
-    resq 1
-global kernel_init_script
-kernel_init_script:
-    resb LINUX_BINPRM_BUF_SIZE
-kernel_init_envp:
-    resq 3
-kernel_init_layout:
-    resb ELF64_PROCESS_LAYOUT_size
-alignb 8
-kernel_init_exec_args:
-    resb ELF64_EXEC_ARGS_size
-
 alignb 16
 paging_info_record:
     resb PAGING_INFO_size
@@ -6179,60 +5450,6 @@ boot_map_ranges:
 boot_map_ranges_end:
 alignb 16
 boot_map_install_lock:
-    resq 1
-alignb 16
-kernel_elf64_test_plan:
-    resb ELF64_LOAD_PLAN_size
-alignb 16
-kernel_elf64_interpreter_plan:
-    resb ELF64_LOAD_PLAN_size
-alignb 16
-kernel_elf64_interpreter_page_plan:
-    resb ELF64_PAGE_PLAN_size
-alignb 16
-kernel_elf64_combined_page_plan:
-    resb ELF64_PAGE_PLAN_size
-alignb 16
-kernel_elf64_combined_backing_plan:
-    resb ELF64_BACKING_PLAN_size
-alignb 16
-kernel_elf64_backing_sources:
-    resb ELF64_BACKING_SOURCE_TABLE_size
-alignb 16
-kernel_elf64_test_overlap_plan:
-    resb ELF64_LOAD_PLAN_size
-alignb 16
-kernel_elf64_test_page_plan:
-    resb ELF64_PAGE_PLAN_size
-kernel_elf64_test_backing_plan:
-    resb ELF64_BACKING_PLAN_size
-alignb 16
-kernel_elf64_backing_context:
-    resb ELF64_BACKING_CONTEXT_size
-alignb 16
-kernel_elf64_direct_alias_context:
-    resb PAGE_ALLOCATOR_DIRECT_ALIAS_CONTEXT_size
-alignb 8
-kernel_elf64_test_status:
-    resd 1
-kernel_elf64_page_plan_status:
-    resd 1
-kernel_elf64_backing_status:
-    resd 1
-kernel_elf64_process_map_status:
-    resd 1
-alignb 8
-global kernel_user_return_rsp
-kernel_user_return_rsp:
-    resq 1
-global kernel_user_exit_status
-kernel_user_exit_status:
-    resq 1
-global kernel_user_exit_count
-kernel_user_exit_count:
-    resq 1
-global kernel_user_write_count
-kernel_user_write_count:
     resq 1
 alignb 16
 kernel_stack_bottom:

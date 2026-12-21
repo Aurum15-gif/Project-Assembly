@@ -23,7 +23,7 @@ pub const fn script_argv(interpreter: u64, argument: u64, script_path: u64) -> (
 }
 
 #[cfg(target_os = "none")]
-mod kernel;
+pub(super) mod kernel;
 
 #[cfg(test)]
 mod tests {

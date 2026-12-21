@@ -1,5 +1,5 @@
 //! The byte-range load plan built by `kernel_elf64_build_plan`
-//! (`ELF64_LOAD_PLAN` and `ELF64_LOAD_SEGMENT` in include/elf64.inc).
+//! (`ELF64_LOAD_PLAN` and `ELF64_LOAD_SEGMENT`).
 
 pub const MAX_LOAD_SEGMENTS: usize = 16;
 pub const ET_DYN: u32 = 3;

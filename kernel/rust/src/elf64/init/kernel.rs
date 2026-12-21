@@ -1,4 +1,4 @@
-//! BSP-only `kernel_run_init` orchestration.
+//! Boot-processor loader for `/init`.
 
 use super::{failure_status, packed_result, relocation_failure_status, script_argv};
 use crate::elf64::plan::{
@@ -34,9 +34,9 @@ struct Ext4Node {
 }
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
-struct PageAccessInfo {
-    flags: u32, last_error: u32, mapping_count: u32, mapping_capacity: u32,
-    mappings_pointer: u64, allocator_generation: u64, virtual_address_bits: u32, reserved: u32,
+pub(in crate::elf64) struct PageAccessInfo {
+    pub flags: u32, last_error: u32, pub mapping_count: u32, mapping_capacity: u32,
+    mappings_pointer: u64, pub allocator_generation: u64, virtual_address_bits: u32, reserved: u32,
 }
 const _: () = {
     assert!(core::mem::size_of::<Ext4Node>() == 64);
@@ -172,7 +172,7 @@ fn namespace_empty()->bool{
     // SAFETY: ext4 namespace header is a resident fixed-size record.
     unsafe{ptr::read_volatile((address!(ext4_namespace)+NS_COUNT) as *const u32)==0}
 }
-fn process_state()->ProcessState{
+pub(in crate::elf64) fn process_state()->ProcessState{
     // SAFETY: BSP serializes this static process record.
     unsafe{ptr::read_volatile(address!(kernel_elf64_process_state) as *const ProcessState)}
 }
@@ -183,7 +183,7 @@ fn unregister_smoke_root()->Result<(),u32>{
     let rc=unsafe{paging_root_set_unregister_inactive(s.root_set,s.root_physical)};
     if rc==0{Ok(())}else{Err(rc)}
 }
-fn set_process_globals(layout:&ProcessLayout){
+pub(in crate::elf64) fn set_process_globals(layout:&ProcessLayout){
     // SAFETY: single initial process owns these per-process BSS fields.
     unsafe{
         ptr::write_volatile(address!(kernel_user_image_segments) as *mut u32,layout.image_segment_count);
@@ -194,7 +194,7 @@ fn set_process_globals(layout:&ProcessLayout){
         ptr::write_volatile(address!(kernel_user_stack_bytes) as *mut u64,layout.stack_top-layout.stack_base);
     }
 }
-fn seal_root()->Result<(),u32>{
+pub(in crate::elf64) fn seal_root()->Result<(),u32>{
     let s=process_state();
     if s.space_info==0||s.space_context==0{return Err(0xff);}
     // SAFETY: map_backing_smoke published this page-space record.
