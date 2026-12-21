@@ -236,6 +236,9 @@ read, and current-policy update are Rust.
 The getitimer selector validation and zero-initialized 32-byte itimerval output
 are Rust; no interval timer is armed in the current task model.
 
+The sigaltstack stack_t validation, alias-safe old-stack snapshot and
+alternate-stack state transitions are Rust; signal delivery remains future work.
+
 The sched_get_priority_min/max policy validation and static Linux priority
 bounds are Rust.
 
@@ -259,7 +262,7 @@ step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 20,054 |
+| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 19,985 |
 | 15 | `boot/uefi/bootloader.asm` → Rust `x86_64-unknown-uefi` program | 698 |
 | 16 | `boot/ap_trampoline.asm` → `global_asm!` in a Rust file | 442 |
 
