@@ -19,11 +19,20 @@ const PIPE_CAPACITY: u32 = 4096;
 const PIPE_HEAD_OFFSET: usize = 4096;
 const PIPE_COUNT_OFFSET: usize = 4100;
 const PIPE_WRITERS_OFFSET: usize = fd_table::PIPE_WRITERS_OFFSET;
+const EXT4_FD_IN_USE_OFFSET: usize = fd_table::EXT4_FD_IN_USE_OFFSET;
+const EXT4_FD_FLAGS_OFFSET: usize = fd_table::EXT4_FD_FLAGS_OFFSET;
+const EXT4_FD_OFFSET_OFFSET: usize = 0;
+const EXT4_FD_NODE_OFFSET: usize = 24;
+const NODE_SIZE_OFFSET: u64 = 20;
+const O_ACCMODE: u32 = 3;
+const FILE_FD_BASE: usize = 4;
+const FILE_FD_COUNT: usize = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ReadvTarget {
     Console,
     Pipe(usize),
+    Ext4(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,8 +42,15 @@ struct Iovec {
 }
 
 #[cfg(not(test))]
-extern "C" {
+unsafe extern "C" {
     static mut kernel_user_pipes: [u8; fd_table::PIPE_COUNT * fd_table::PIPE_SIZE];
+    static mut kernel_user_ext4_files: [u8; fd_table::EXT4_FD_COUNT * fd_table::EXT4_FD_SIZE];
+}
+
+#[cfg(not(test))]
+unsafe extern "sysv64" {
+    fn ext4_user_read_range(row: u64, offset: u64, count: u64, destination: u64) -> i64;
+    fn ext4_snapshot_touch_atime(row: *mut u8);
 }
 
 #[cfg(target_os = "none")]
@@ -61,6 +77,164 @@ fn pipes_pointer() -> *mut u8 {
     unsafe { core::ptr::addr_of_mut!(kernel_user_pipes).cast::<u8>() }
 }
 
+#[cfg(target_os = "none")]
+#[inline]
+fn ext4_files_pointer() -> *mut u8 {
+    let address: u64;
+    // SAFETY: RIP-relative LEA obtains the fixed kernel descriptor table
+    // without introducing a GOT relocation into the flat kernel image.
+    unsafe {
+        core::arch::asm!(
+            "lea {}, [rip + {}]",
+            out(reg) address,
+            sym kernel_user_ext4_files,
+            options(nomem, nostack, preserves_flags)
+        );
+    }
+    address as *mut u8
+}
+
+#[cfg(all(not(target_os = "none"), not(test)))]
+#[inline]
+fn ext4_files_pointer() -> *mut u8 {
+    // SAFETY: the host harness exports the matching fixed descriptor table.
+    unsafe { core::ptr::addr_of_mut!(kernel_user_ext4_files).cast::<u8>() }
+}
+
+fn regular_file_index(state: u32) -> Result<usize, i64> {
+    if state == 0 {
+        return Err(ERRNO_EBADF);
+    }
+    let kind = state & FD_TYPE_MASK;
+    if kind & fd_table::FD_EXT4_READ == 0
+        || kind & (fd_table::FD_EXT4_DIR | fd_table::FD_PIPE_READ | fd_table::FD_PIPE_WRITE | fd_table::FD_EVENTFD) != 0
+    {
+        return Err(ERRNO_EBADF);
+    }
+    let index = (kind & fd_table::FD_PIPE_INDEX_MASK) as usize;
+    if index < FILE_FD_BASE || index >= FILE_FD_BASE + FILE_FD_COUNT {
+        return Err(ERRNO_EBADF);
+    }
+    Ok(index)
+}
+
+const fn readable_open_flags(flags: u32) -> bool {
+    matches!(flags & O_ACCMODE, 0 | 2)
+}
+
+const fn clipped_file_read_length(offset: u64, size: u64, requested: u64) -> u64 {
+    if requested == 0 || offset >= size {
+        0
+    } else {
+        core::cmp::min(requested, size - offset)
+    }
+}
+
+fn next_file_read_offset(offset: u64, bytes: u64) -> Option<u64> {
+    offset.checked_add(bytes)
+}
+
+#[cfg(not(test))]
+#[inline]
+unsafe fn ext4_record_u32(record: *const u8, offset: usize) -> u32 {
+    // SAFETY: record is a fixed-size descriptor row and offset is an in-row word.
+    unsafe { core::ptr::read_unaligned(record.add(offset).cast::<u32>()) }
+}
+
+#[cfg(not(test))]
+#[inline]
+unsafe fn ext4_record_u64(record: *const u8, offset: usize) -> u64 {
+    // SAFETY: record is a fixed-size descriptor row and offset is an in-row qword.
+    unsafe { core::ptr::read_unaligned(record.add(offset).cast::<u64>()) }
+}
+
+#[cfg(not(test))]
+#[inline]
+unsafe fn ext4_write_record_u64(record: *mut u8, offset: usize, value: u64) {
+    // SAFETY: record is a fixed-size descriptor row and offset is an in-row qword.
+    unsafe { core::ptr::write_unaligned(record.add(offset).cast::<u64>(), value) };
+}
+
+#[cfg(not(test))]
+fn readv_regular_file(index: usize, iov: u64, iovcnt: u64) -> i64 {
+    if index < FILE_FD_BASE || index >= FILE_FD_BASE + FILE_FD_COUNT {
+        return ERRNO_EBADF;
+    }
+    let Some(record_offset) = index.checked_mul(fd_table::EXT4_FD_SIZE) else {
+        return ERRNO_EIO;
+    };
+    // SAFETY: the selected index is one of the four regular-file description rows.
+    let record = unsafe { ext4_files_pointer().add(record_offset) };
+    // SAFETY: in-use, flags, offset and node are fields in that fixed row.
+    if unsafe { ext4_record_u32(record, EXT4_FD_IN_USE_OFFSET) } != 1 {
+        return ERRNO_EBADF;
+    }
+    // The descriptor number is not recoverable from the encoded resource index;
+    // read access mode directly from the pinned open-description flags word.
+    // SAFETY: flags are an aligned u32 inside the validated descriptor row.
+    let flags = unsafe { ext4_record_u32(record, EXT4_FD_FLAGS_OFFSET) };
+    if !readable_open_flags(flags) {
+        return ERRNO_EBADF;
+    }
+    // SAFETY: these fields are inside the validated 32-byte descriptor record.
+    let (mut offset, node) = unsafe {
+        (
+            ext4_record_u64(record, EXT4_FD_OFFSET_OFFSET),
+            ext4_record_u64(record, EXT4_FD_NODE_OFFSET),
+        )
+    };
+    if node == 0 {
+        return ERRNO_EIO;
+    }
+    // SAFETY: the descriptor reference keeps the ext4 row pinned; SIZE is a
+    // fixed field in the validated 64-byte EXT4_NODE record.
+    let file_size = u64::from(unsafe {
+        core::ptr::read_unaligned((node + NODE_SIZE_OFFSET) as *const u32)
+    });
+    let mut transferred = 0u64;
+    let mut vector_index = 0u64;
+    while vector_index < iovcnt {
+        // SAFETY: the complete iovec metadata table was validated by readv dispatch.
+        let Some(vector) = (unsafe { read_iovec(iov, vector_index) }) else {
+            return if transferred == 0 { ERRNO_EFAULT } else { transferred as i64 };
+        };
+        let length = clipped_file_read_length(offset, file_size, vector.length);
+        if length == 0 {
+            break;
+        }
+        if kernel_user_range_writable(vector.base, length) == 0 {
+            return if transferred == 0 { ERRNO_EFAULT } else { transferred as i64 };
+        }
+        // SAFETY: the destination is checked for the exact clipped length and
+        // the descriptor pins the namespace row while the ext4 helper runs.
+        let result = unsafe { ext4_user_read_range(node, offset, length, vector.base) };
+        if result < 0 {
+            return if transferred == 0 { result } else { transferred as i64 };
+        }
+        if result == 0 {
+            break;
+        }
+        let bytes = result as u64;
+        if bytes > length {
+            return if transferred == 0 { ERRNO_EIO } else { transferred as i64 };
+        }
+        let Some(next_offset) = next_file_read_offset(offset, bytes) else {
+            return if transferred == 0 { ERRNO_EIO } else { transferred as i64 };
+        };
+        offset = next_offset;
+        // SAFETY: syscall entry serializes updates to this shared open description.
+        unsafe { ext4_write_record_u64(record, EXT4_FD_OFFSET_OFFSET, offset) };
+        // SAFETY: the pinned node remains valid until its descriptor is closed.
+        unsafe { ext4_snapshot_touch_atime(node as *mut u8) };
+        transferred += bytes;
+        if bytes < length {
+            break;
+        }
+        vector_index += 1;
+    }
+    transferred as i64
+}
+
 /// Apply readv descriptor checks in the original syscall precedence order.
 fn readv_target(state: u32) -> Result<ReadvTarget, i64> {
     if state == 0 {
@@ -71,7 +245,14 @@ fn readv_target(state: u32) -> Result<ReadvTarget, i64> {
         return Ok(ReadvTarget::Console);
     }
     if kind & fd_table::FD_EXT4_READ != 0 {
-        return Err(ERRNO_EBADF);
+        if kind & (fd_table::FD_EXT4_DIR | fd_table::FD_PIPE_READ | fd_table::FD_PIPE_WRITE | fd_table::FD_EVENTFD) != 0 {
+            return Err(ERRNO_EBADF);
+        }
+        let index = (kind & fd_table::FD_PIPE_INDEX_MASK) as usize;
+        if index < FILE_FD_BASE || index >= FILE_FD_BASE + FILE_FD_COUNT {
+            return Err(ERRNO_EBADF);
+        }
+        return Ok(ReadvTarget::Ext4(index));
     }
     if kind & fd_table::FD_EVENTFD != 0 {
         return Err(ERRNO_EINVAL);
@@ -314,6 +495,7 @@ pub extern "sysv64" fn kernel_user_readv(fd: u64, iov: u64, iovcnt: u64) -> i64 
         // The console has no input source yet, so validated iovecs observe EOF.
         ReadvTarget::Console => 0,
         ReadvTarget::Pipe(index) => readv_pipe(index, iov, iovcnt),
+        ReadvTarget::Ext4(index) => readv_regular_file(index, iov, iovcnt),
     }
 }
 
@@ -342,6 +524,38 @@ mod tests {
             readv_target(u32::from(fd_table::FD_CONSOLE)),
             Ok(ReadvTarget::Console)
         );
+    }
+
+
+    #[test]
+    fn regular_file_descriptors_are_limited_to_the_four_regular_file_rows() {
+        assert_eq!(regular_file_index(0), Err(ERRNO_EBADF));
+        assert_eq!(regular_file_index(fd_table::FD_EXT4_READ), Err(ERRNO_EBADF));
+        assert_eq!(regular_file_index(fd_table::FD_EXT4_READ | 3), Err(ERRNO_EBADF));
+        assert_eq!(regular_file_index(fd_table::FD_EXT4_READ | 4), Ok(4));
+        assert_eq!(regular_file_index(fd_table::FD_EXT4_READ | 7), Ok(7));
+        assert_eq!(
+            regular_file_index(fd_table::FD_EXT4_READ | fd_table::FD_PIPE_READ | 4),
+            Err(ERRNO_EBADF)
+        );
+        assert_eq!(
+            readv_target(fd_table::FD_EXT4_READ | 4),
+            Ok(ReadvTarget::Ext4(4))
+        );
+    }
+
+    #[test]
+    fn regular_file_read_mode_and_iovec_lengths_follow_read_semantics() {
+        assert!(readable_open_flags(0));
+        assert!(!readable_open_flags(1));
+        assert!(readable_open_flags(2));
+        assert!(!readable_open_flags(3));
+        assert_eq!(clipped_file_read_length(0, 20, 8), 8);
+        assert_eq!(clipped_file_read_length(4, 20, 100), 16);
+        assert_eq!(clipped_file_read_length(20, 20, 100), 0);
+        assert_eq!(clipped_file_read_length(0, 20, 0), 0);
+        assert_eq!(next_file_read_offset(8, 12), Some(20));
+        assert_eq!(next_file_read_offset(u64::MAX, 1), None);
     }
 
     #[test]
