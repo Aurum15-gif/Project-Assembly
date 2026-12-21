@@ -100,6 +100,7 @@ EXTERN kernel_user_fd_lowest_free
 EXTERN kernel_user_fd_acquire
 EXTERN kernel_user_fd_release
 EXTERN kernel_user_caps_load
+EXTERN kernel_user_umask_update
 EXTERN kernel_user_ioprio_syscall
 EXTERN kernel_user_sched_rr_interval_validate
 EXTERN kernel_user_task_identity_read
@@ -14612,18 +14613,15 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 
 .sys_umask:
-    ; M252: umask(mask) swaps the file-creation mask (default 022; stored
-    ; XORed with the default so zero-filled BSS means 022).
-    mov eax, [rel kernel_user_umask_xor]
-    xor eax, LINUX_DEFAULT_UMASK
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
-    and eax, 0o777
-    xor eax, LINUX_DEFAULT_UMASK
+    ; Rust applies the 9-bit mask and preserves the zero-default XOR storage.
+    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov esi, [rel kernel_user_umask_xor]
+    call kernel_user_umask_update
     mov [rel kernel_user_umask_xor], eax
+    shr rax, 32
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
-
 .sys_getrusage:
     ; M251: getrusage(who, usage) for SELF, CHILDREN (-1) or THREAD reports
     ; zeroed usage: CPU time and fault accounting do not exist yet.

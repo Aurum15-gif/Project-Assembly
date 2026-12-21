@@ -188,6 +188,9 @@ The zero-default Linux descriptor table, including state decoding, stores,
 lowest-free descriptor selection and reference-counted pipe, eventfd and ext4
 resource acquisition and release, is Rust.
 
+The umask update preserves the zero-filled BSS default and applies the Linux
+9-bit file-creation mask in Rust.
+
 The Linux ioprio_get and ioprio_set argument validation and per-task priority
 state are Rust.
 
@@ -210,7 +213,7 @@ step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 20,412 |
+| 14 | `kernel/entry.asm` (syscalls, processes, startup) | 20,410 |
 | 15 | `boot/uefi/bootloader.asm` → Rust `x86_64-unknown-uefi` program | 698 |
 | 16 | `boot/ap_trampoline.asm` → `global_asm!` in a Rust file | 442 |
 

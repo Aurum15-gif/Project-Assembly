@@ -1,0 +1,45 @@
+//! Linux umask update, preserving the zero-default BSS representation.
+
+pub const DEFAULT_UMASK: u32 = 0o022;
+const PERMISSION_MASK: u32 = 0o777;
+
+/// Return the previous umask in the high word and the stored XOR value low.
+///
+/// The kernel stores `mask ^ DEFAULT_UMASK`, so a zero-filled BSS word
+/// represents the conventional 022 default without an explicit initializer.
+#[no_mangle]
+pub extern "sysv64" fn kernel_user_umask_update(mask: u32, stored_xor: u32) -> u64 {
+    let previous = stored_xor ^ DEFAULT_UMASK;
+    let next = (mask & PERMISSION_MASK) ^ DEFAULT_UMASK;
+    (u64::from(previous) << 32) | u64::from(next)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zero_filled_storage_decodes_to_default_umask() {
+        let result = kernel_user_umask_update(0, 0);
+        assert_eq!(result >> 32, u64::from(DEFAULT_UMASK));
+        assert_eq!(result as u32, DEFAULT_UMASK);
+    }
+
+    #[test]
+    fn update_returns_previous_mask_and_encodes_new_mask() {
+        let first = kernel_user_umask_update(0o077, 0);
+        assert_eq!(first >> 32, u64::from(DEFAULT_UMASK));
+        assert_eq!(first as u32, 0o077 ^ DEFAULT_UMASK);
+
+        let second = kernel_user_umask_update(0o027, first as u32);
+        assert_eq!(second >> 32, 0o077);
+        assert_eq!(second as u32, 0o027 ^ DEFAULT_UMASK);
+    }
+
+    #[test]
+    fn masks_off_bits_outside_file_permissions() {
+        let result = kernel_user_umask_update(u32::MAX, 0);
+        assert_eq!(result as u32, PERMISSION_MASK ^ DEFAULT_UMASK);
+        assert_eq!(result >> 32, u64::from(DEFAULT_UMASK));
+    }
+}
