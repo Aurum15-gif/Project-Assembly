@@ -552,8 +552,6 @@ endstruc
 %define LINUX_CAP_SYS_PACCT    20
 %define LINUX_SYS_SYSLOG       103
 %define LINUX_SYSLOG_BUFFER    4096
-%define LINUX_SYS_SETHOSTNAME   170
-%define LINUX_SYS_SETDOMAINNAME 171
 %define LINUX_CAP_SETUID       7
 %define LINUX_ENOTDIR          20
 %define LINUX_ELOOP            40

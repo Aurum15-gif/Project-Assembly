@@ -103,6 +103,14 @@ pub extern "sysv64" fn kernel_user_set_utsname(frame: &IrqFrame, effective: u64)
     unsafe { kernel_user_utsname_set(field, name as *const u8, length) }
 }
 
+/// Rust-dispatch boundary for sethostname(2) and setdomainname(2).
+pub fn set_utsname_dispatch(frame: &IrqFrame) -> i64 {
+    kernel_user_set_utsname(
+        frame,
+        super::credentials::current_effective_capabilities(),
+    )
+}
+
 /// Copy the current 390-byte Linux struct utsname to a validated user buffer.
 ///
 /// # Safety
