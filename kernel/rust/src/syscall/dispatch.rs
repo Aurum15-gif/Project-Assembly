@@ -6,8 +6,12 @@ use super::{
     set_tid_address, task_identity as task, IrqFrame,
 };
 
-/// Return one after writing the syscall result, including negative errno values.
-/// A zero return leaves the entire frame intact for the remaining entry code.
+const FALLBACK: u32 = 0;
+const COMPLETED: u32 = 1;
+const EXIT: u32 = 2;
+
+/// A completed syscall updates RAX, an exit supplies the status in RDI and
+/// a fallback leaves the entire frame intact for the remaining entry code.
 #[no_mangle]
 pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
     let (a, b, c) = (frame.rdi, frame.rsi, frame.rdx);
@@ -20,6 +24,19 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         nr::GETSID => task::current(task::SID_OFFSET, a as u32),
         nr::SETPGID => task::setpgid(a as u32, b as i32),
         nr::SETSID => task::setsid(),
+
+        nr::EXIT | nr::EXIT_GROUP => return EXIT,
+        nr::KILL | nr::TKILL | nr::TGKILL => match super::signal_state::send(frame) {
+            super::signal_state::Delivery::Return(result) => result,
+            super::signal_state::Delivery::Terminate(status) => {
+                frame.rdi = status;
+                return EXIT;
+            }
+        },
+        nr::RT_SIGACTION => super::signal_state::kernel_user_rt_sigaction(a, b, c, frame.r10),
+        nr::RT_SIGPROCMASK => super::signal_state::kernel_user_rt_sigprocmask(a, b, c, frame.r10),
+        nr::RT_SIGPENDING => super::rt_sigpending::pending(a, b),
+        nr::SIGALTSTACK => super::sigaltstack::kernel_user_sigaltstack(a, b),
 
         nr::SCHED_YIELD => 0, // No other runnable user task.
         nr::SCHED_GET_PRIORITY_MAX | nr::SCHED_GET_PRIORITY_MIN => {
@@ -40,9 +57,9 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         nr::SET_ROBUST_LIST => robust_list::kernel_user_set_robust_list(a, b),
         nr::GET_ROBUST_LIST => robust_list::kernel_user_get_robust_list(a as u32, b, c),
         nr::RSEQ => rseq::kernel_user_rseq(a, b, c, frame.r10),
-        _ => return 0,
+        _ => return FALLBACK,
     };
 
     frame.rax = result as u64;
-    1
+    COMPLETED
 }

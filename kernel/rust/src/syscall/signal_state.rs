@@ -1,5 +1,7 @@
 //! Linux signal dispositions and blocked-signal mask for the current task.
 
+use super::{nr, IrqFrame};
+
 const SIGNAL_COUNT: usize = 64;
 const SIGNAL_COUNT_U64: u64 = 64;
 const SIGSET_SIZE: u64 = 8;
@@ -224,10 +226,47 @@ pub extern "sysv64" fn kernel_user_rt_sigprocmask(
     }
 }
 
+pub(super) enum Delivery {
+    Return(i64),
+    Terminate(u64),
+}
+
+/// Resolve kill, tkill and tgkill against the one live process and thread.
+pub(super) fn send(frame: &IrqFrame) -> Delivery {
+    const ESRCH: i64 = -3;
+    const ENOSYS: i64 = -38;
+    const SIG_IGN: u64 = 1;
+    const INIT_PID: u64 = 1;
+
+    let (signal, found) = match frame.rax {
+        nr::KILL => (frame.rsi, frame.rdi == 0 || frame.rdi == INIT_PID),
+        nr::TKILL => (frame.rsi, frame.rdi == INIT_PID),
+        nr::TGKILL => (frame.rdx, frame.rdi == INIT_PID && frame.rsi == INIT_PID),
+        _ => return Delivery::Return(ERRNO_EINVAL),
+    };
+    if signal > SIGNAL_COUNT_U64 {
+        return Delivery::Return(ERRNO_EINVAL);
+    }
+    if !found {
+        return Delivery::Return(ESRCH);
+    }
+    if signal == 0 {
+        return Delivery::Return(0);
+    }
+
+    match kernel_user_signal_handler(signal) {
+        SIG_IGN => Delivery::Return(0),
+        // Default-ignore signals and job-control stops in the single-task model.
+        0 if matches!(signal, 17..=23 | 28) => Delivery::Return(0),
+        0 => Delivery::Terminate(128 + signal),
+        // User handler frames are not implemented yet.
+        _ => Delivery::Return(ENOSYS),
+    }
+}
+
 /// Return the registered handler pointer for a valid signal number.
 ///
-/// The kill and pipe syscall paths use this accessor rather than reading
-/// Rust-owned signal state from NASM.
+/// Shared by signal dispatch and the pipe write path.
 #[no_mangle]
 pub extern "sysv64" fn kernel_user_signal_handler(signum: u64) -> u64 {
     if !valid_signal(signum) {
@@ -268,11 +307,10 @@ pub extern "sysv64" fn kernel_user_rt_sigprocmask_host(
     }
 }
 
-/// Reset signal state between independent host-harness tests.
-#[cfg(not(target_os = "none"))]
+/// Clear all dispositions and the blocked mask before entering a fresh task.
 #[no_mangle]
 pub extern "sysv64" fn kernel_user_signal_state_reset() {
-    // SAFETY: host harness calls this before each serialized test.
+    // SAFETY: process setup runs while no user task can access the state.
     unsafe {
         let actions = &mut *core::ptr::addr_of_mut!(SIGNAL_ACTIONS);
         for action in actions.iter_mut() {

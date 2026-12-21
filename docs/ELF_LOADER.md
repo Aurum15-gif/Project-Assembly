@@ -335,12 +335,22 @@ the Linux dispatcher reads the full number in `rax` from the normalized
 interrupt frame. Arguments come from `rdi`, `rsi`, `rdx`, `r10`, `r8` and `r9`.
 A completed Rust call replaces only saved `rax` with its result and returns
 one to the entry code. Zero leaves the frame intact for the remaining
-assembly handlers. Both paths use the existing interrupt return sequence.
+assembly handlers. A return of two selects the common process exit path
+with a status in `rdi`. Explicit exits supply the caller's argument. A
+terminating signal supplies 128 plus its number. The exit path takes the
+low eight status bits, restores the kernel FS base if necessary and sets
+up the return to the kernel stack.
 
 The initial task is PID and TID 1 with parent 0, process group 1 and session
 1. Group and session queries accept PID 0 or 1. A negative destination group
 takes precedence over PID lookup in `setpgid`. The session leader cannot
 change group or create a new session.
+
+Signal probes check the signal number and target before consulting the
+disposition. The single-task model discards ignored signals, default job
+control stops and default-ignore signals. Installed user handlers still
+return `ENOSYS`. Before a fresh task starts, process reset clears the
+dispositions and blocked mask and disables the alternate signal stack.
 
 ### Single-node page queries
 

@@ -211,6 +211,8 @@ unsafe fn clear_host_descriptor_tables() {
 
 #[no_mangle]
 pub extern "sysv64" fn kernel_user_process_reset() {
+    super::signal_state::kernel_user_signal_state_reset();
+    super::sigaltstack::reset();
     let mut fd = 0u64;
     while fd < NOFILE_LIMIT as u64 {
         if descriptor_state(fd) != 0 {

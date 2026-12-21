@@ -472,8 +472,6 @@ endstruc
 
 ; M228: Linux x86-64 system-call numbers and errno values used so far.
 %define LINUX_SYS_WRITE        1
-%define LINUX_SYS_EXIT         60
-%define LINUX_SYS_EXIT_GROUP   231
 %define LINUX_SYS_BRK          12
 %define LINUX_SYS_UNAME        63
 %define LINUX_SYS_ARCH_PRCTL   158
@@ -511,14 +509,9 @@ endstruc
 %define LINUX_SYS_IOCTL        16
 %define LINUX_SYS_WRITEV       20
 %define LINUX_IOV_MAX          1024
-%define LINUX_SYS_KILL         62
-%define LINUX_SYS_TKILL        200
-%define LINUX_SYS_TGKILL       234
 %define LINUX_SYS_DUP          32
 %define LINUX_SYS_DUP2         33
 %define LINUX_SYS_DUP3         292
-%define LINUX_SYS_RT_SIGPENDING 127
-%define LINUX_SIGSET_BYTES     8
 %define LINUX_SYS_GETPRIORITY  140
 %define LINUX_SYS_SETPRIORITY  141
 %define LINUX_PRIO_USER        2
@@ -721,25 +714,9 @@ endstruc
 %define LINUX_O_DIRECTORY      0x10000
 %define LINUX_O_NOFOLLOW       0x20000
 %define LINUX_AT_FDCWD          -100
-%define LINUX_NSIG             64
-%define LINUX_SIG_IGN          1
 %define LINUX_SIGNAL_EXIT_BASE 128
-; Default action ignore (SIGCHLD 17, SIGCONT 18, SIGURG 23, SIGWINCH 28) or
-; stop (SIGSTOP 19, SIGTSTP 20, SIGTTIN 21, SIGTTOU 22: no job control yet).
-%define LINUX_DEFAULT_NO_TERMINATE_MASK ((1 << 16) | (1 << 17) | (1 << 22) | (1 << 27) | (1 << 18) | (1 << 19) | (1 << 20) | (1 << 21))
 %define LINUX_IOVEC_SIZE       16
 %define LINUX_ENOTTY           25
-%define LINUX_SYS_RT_SIGACTION  13
-%define LINUX_SYS_RT_SIGPROCMASK 14
-%define LINUX_NSIG             64
-%define LINUX_SIGSET_SIZE      8
-%define LINUX_SIGACTION_SIZE   32 ; handler, flags, restorer, mask
-%define LINUX_SIGKILL          9
-%define LINUX_SIGSTOP          19
-%define LINUX_SIG_BLOCK        0
-%define LINUX_SIG_UNBLOCK      1
-%define LINUX_SIG_SETMASK      2
-%define LINUX_UNBLOCKABLE_MASK ((1 << (LINUX_SIGKILL - 1)) | (1 << (LINUX_SIGSTOP - 1)))
 %define LINUX_SYS_NANOSLEEP    35
 %define LINUX_SLEEP_MAX_SECONDS 1000000000
 %define FIXTURE_SLEEP_NSEC     1000000 ; 1 ms
@@ -907,7 +884,6 @@ endstruc
 %define LINUX_SYS_OPEN         2
 %define LINUX_SYS_CLOSE        3
 %define LINUX_SYS_READ         0
-%define LINUX_SYS_SIGALTSTACK  131
 %define LINUX_SYS_POLL         7
 %define LINUX_SYS_FCNTL        72
 %define LINUX_SYS_SYSINFO      99
@@ -964,8 +940,6 @@ endstruc
 %define LINUX_EVENTFD_SEMAPHORE_FLAG 1
 %define LINUX_EVENTFD_NONBLOCK_FLAG 2
 %define LINUX_POLL_MAX_FDS     1024
-%define LINUX_SS_DISABLE       2
-%define LINUX_MINSIGSTKSZ      2048
 %define LINUX_STACK_T_SIZE     24
 %define LINUX_FUTEX_WAIT       0
 %define LINUX_FUTEX_WAKE       1
