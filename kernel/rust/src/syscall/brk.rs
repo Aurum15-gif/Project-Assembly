@@ -53,6 +53,24 @@ fn heap_limit_pointer() -> *const u64 {
     ptr::addr_of!(kernel_user_heap_limit)
 }
 
+#[cfg(all(not(test), target_os = "none"))]
+#[inline]
+fn current_break_pointer() -> *mut u64 {
+    kernel_symbol_pointer!(kernel_user_current_break) as *mut u64
+}
+
+#[cfg(all(not(test), not(target_os = "none")))]
+#[inline]
+fn current_break_pointer() -> *mut u64 {
+    ptr::addr_of_mut!(kernel_user_current_break)
+}
+
+#[cfg(test)]
+#[inline]
+fn current_break_pointer() -> *mut u64 {
+    ptr::addr_of_mut!(kernel_user_current_break)
+}
+
 /// Return the resulting break, leaving it unchanged on an invalid request.
 /// Shrinking does not clear memory until a later growth exposes it again.
 ///
@@ -78,7 +96,7 @@ unsafe fn update_break(current: u64, requested: u64, base: u64, limit: u64) -> u
 /// executable starts, and returned unchanged for out-of-reserve requests.
 #[cfg(not(test))]
 pub extern "sysv64" fn kernel_user_brk_syscall(requested: u64) -> i64 {
-    let current_pointer = ptr::addr_of_mut!(kernel_user_current_break);
+    let current_pointer = current_break_pointer();
     // SAFETY: syscall entry serializes access to the current process state.
     let mut current = unsafe { ptr::read_volatile(current_pointer) };
     if current == 0 {
@@ -101,7 +119,7 @@ pub extern "sysv64" fn kernel_user_brk_syscall(requested: u64) -> i64 {
 /// Forget the prior process's heap break before another executable is entered.
 pub(crate) fn reset() {
     // SAFETY: process reset runs with exclusive ownership of syscall state.
-    unsafe { ptr::write_volatile(ptr::addr_of_mut!(kernel_user_current_break), 0) };
+    unsafe { ptr::write_volatile(current_break_pointer(), 0) };
 }
 
 /// Host-only adapter that exercises the production syscall dispatcher.
