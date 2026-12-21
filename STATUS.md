@@ -333,6 +333,11 @@ The `read(2)` and `write(2)` dispatch is Rust. Read preserves console EOF and fi
 
 The `lseek(2)` file offsets and validated directory cookies are Rust. File offsets remain shared by duplicated open descriptions, and directory seeks must land on validated record boundaries.
 
+Rust dispatches `chdir(2)` and `fchdir(2)`. Both require search permission
+on the destination before changing cwd. The selected directory stays pinned
+after the last descriptor closes. Path lookup, fchdir and getdents64 share
+the directory descriptor checks.
+
 Rust dispatches `getdents64(2)` over validated ext4 disk and RAM directories.
 It skips deleted records, shares the next visible cookie across duplicates,
 and writes whole Linux dirent64 records with zero padding. Positive reads

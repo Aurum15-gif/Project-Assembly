@@ -2,7 +2,7 @@
 
 pub(crate) use crate::elf64::{plan, plan_query};
 #[cfg(not(test))]
-pub(crate) use crate::fs::{ext4_directory, ext4_stream, ext4_times};
+pub(crate) use crate::fs::{ext4_directory, ext4_path, ext4_stream, ext4_times};
 pub(crate) use crate::irq_frame::IrqFrame;
 
 pub mod access;
