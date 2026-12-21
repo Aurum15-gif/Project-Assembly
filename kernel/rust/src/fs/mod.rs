@@ -22,3 +22,5 @@ pub mod ext4_rows;
 pub mod ext4_user;
 #[cfg(not(test))]
 pub mod ext4_stream;
+#[cfg(not(test))]
+pub mod ext4_writeback;

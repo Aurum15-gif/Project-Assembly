@@ -9,13 +9,6 @@
 %define EXT4_SB_MAGIC            0x38
 %define EXT4_SB_VOLUME_NAME      0x78
 %define EXT4_SB_FIRST_DATA_BLOCK 0x14
-%define EXT4_SB_FREE_BLOCKS_LO   0x0C
-%define EXT4_SB_FREE_BLOCKS_HI   0x158
-%define EXT4_SB_RESERVED_BLOCKS_LO 0x08
-%define EXT4_SB_RESERVED_BLOCKS_HI 0x154
-%define EXT4_SB_BLOCKS_PER_GROUP 0x20
-%define EXT4_SB_STATE            0x3A
-%define EXT4_SB_CHECKSUM         0x3FC
 %define EXT4_SB_INODES_PER_GROUP 0x28
 %define EXT4_SB_INODE_SIZE       0x58
 %define EXT4_SB_FEATURE_INCOMPAT 0x60
@@ -26,7 +19,6 @@
 %define EXT4_SB_UUID             0x68
 %define EXT4_SB_CHECKSUM_TYPE    0x175
 %define EXT4_SB_CHECKSUM_SEED    0x270
-%define EXT4_CSUM_TYPE_CRC32C    1
 %define EXT4_FEATURE_INCOMPAT_64BIT 0x80
 %define EXT4_FEATURE_INCOMPAT_FILETYPE 0x02
 %define EXT4_FEATURE_INCOMPAT_EXTENTS 0x40
@@ -36,19 +28,6 @@
 %define EXT4_FEATURE_RO_COMPAT_METADATA_CSUM 0x0400
 %define EXT4_FEATURE_INCOMPAT_SUPPORTED (EXT4_FEATURE_INCOMPAT_FILETYPE | EXT4_FEATURE_INCOMPAT_EXTENTS | EXT4_FEATURE_INCOMPAT_64BIT | EXT4_FEATURE_INCOMPAT_FLEX_BG | EXT4_FEATURE_INCOMPAT_CSUM_SEED)
 ; Block group descriptor fields.
-%define EXT4_BG_INODE_TABLE_LO   0x08
-%define EXT4_BG_INODE_TABLE_HI   0x28
-%define EXT4_BG_BLOCK_BITMAP_LO  0x00
-%define EXT4_BG_INODE_BITMAP_LO  0x04
-%define EXT4_BG_FREE_BLOCKS_LO   0x0C
-%define EXT4_BG_FLAGS            0x12
-%define EXT4_BG_BLOCK_CSUM_LO    0x18
-%define EXT4_BG_CHECKSUM         0x1E
-%define EXT4_BG_BLOCK_BITMAP_HI  0x20
-%define EXT4_BG_INODE_BITMAP_HI  0x24
-%define EXT4_BG_FREE_BLOCKS_HI   0x2C
-%define EXT4_BG_BLOCK_CSUM_HI    0x38
-%define EXT4_BG_BLOCK_UNINIT     0x02
 ; Four direct-mapped clean read slots; block zero is the invalid tag.
 %define EXT4_READ_CACHE_SLOTS 4
 ; Demand inode reader geometry and descriptor cache state.
@@ -86,12 +65,6 @@ endstruc
 %define EXT4_INODE_UID_LO        0x02
 %define EXT4_INODE_UID_HI        0x78
 %define EXT4_INODE_SIZE_LO       0x04
-%define EXT4_INODE_ATIME         0x08
-%define EXT4_INODE_CTIME         0x0C
-%define EXT4_INODE_MTIME         0x10
-%define EXT4_INODE_CTIME_EXTRA   0x84
-%define EXT4_INODE_MTIME_EXTRA   0x88
-%define EXT4_INODE_ATIME_EXTRA   0x8C
 %define EXT4_NODE_TIMES_SIZE     48     ; atime, mtime, ctime: sec/ns qwords
 %define EXT4_INODE_GID_LO        0x18
 %define EXT4_INODE_GID_HI        0x7A
@@ -101,25 +74,12 @@ endstruc
 %define EXT4_INODE_HUGE_FILE_FL  0x00040000
 %define EXT4_FEATURE_RO_COMPAT_HUGE_FILE 0x0008
 %define EXT4_INODE_FLAGS         0x20
-%define EXT4_INODE_BLOCK         0x28
 %define EXT4_INODE_SIZE_HI       0x6C
-%define EXT4_INODE_GENERATION    0x64
-%define EXT4_INODE_CHECKSUM_LO   0x7C
-%define EXT4_INODE_EXTRA_ISIZE   0x80
-%define EXT4_INODE_CHECKSUM_HI   0x82
-%define EXT4_S_IFMT              0xF000
 %define EXT4_S_IFDIR             0x4000
-%define EXT4_EXTENTS_FL          0x00080000
-%define EXT4_EXT_MAGIC           0xF30A
-%define EXT4_EXT_HEADER_SIZE     12
-%define EXT4_EXTENT_SIZE         12
-%define EXT4_EXTENT_ROOT_MAX     4
 %define EXT4_EXTENT_MAX_DEPTH    5
-%define EXT4_EXTENT_INITIALIZED_MAX 0x8000
 
 ; Boot-time, read-only namespace. The arena is a supervisor-only direct
 ; alias of driver-owned frames. Rows never move once added to the queue.
-%define EXT4_S_IFREG              0x8000
 %define EXT4_S_IFLNK              0xA000
 %define EXT4_CACHE_MAX_NODES      128
 %define EXT4_PATH_MAX             4096   ; Linux PATH_MAX, including the NUL

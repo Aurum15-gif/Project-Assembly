@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::fs::ext4_extents::{read_cached_block, InodeReader, ReadFn};
+use crate::pci_info::PciNvmeInfo;
 use core::arch::{asm, naked_asm};
 
 // The initial four commands use explicit CQ pointers. This cursor first
@@ -25,6 +26,8 @@ extern "sysv64" {
     static mut ext4_data_block: u8;
     static ext4_lba_shift: u32;
     static ext4_lbas_per_block: u32;
+    static nvme_mapping_status: u32;
+    static nvme_info_record: PciNvmeInfo;
 }
 
 macro_rules! address {
@@ -135,14 +138,7 @@ extern "sysv64" fn write(page: u64, lba: u64, nlb: u32, bar: u64) -> u32 {
     issue(bar, Request { op: Operation::Write, page, lba, nlb })
 }
 
-/// # Safety
-/// Same as nvme_io_write_lba. Force Unit Access is required for writeback.
-#[no_mangle]
-#[unsafe(naked)]
-pub unsafe extern "sysv64" fn nvme_io_write_lba_fua(page: u64, lba: u64, nlb: u32) -> u32 {
-    naked_asm!("mov rcx, rbx", "jmp {body}", body = sym write_fua)
-}
-
+/// Force Unit Access is required for writeback.
 extern "sysv64" fn write_fua(page: u64, lba: u64, nlb: u32, bar: u64) -> u32 {
     issue(bar, Request { op: Operation::WriteFua, page, lba, nlb })
 }
@@ -167,48 +163,57 @@ extern "sysv64" fn read_block(page: u64, block: u64, bar: u64) -> u32 {
     block_io(Operation::Read, page, block, bar)
 }
 
-/// Verify one 4-KiB ext4 metadata write before its caller publishes references
-/// to the new block. The caller supplies the mapped BAR in RBX, as the legacy
-/// assembly entry did.
+/// The mapped controller registers, or zero if the device is not mapped.
+#[no_mangle]
+pub extern "sysv64" fn ext4_device_registers() -> u64 {
+    if field!(nvme_mapping_status, u32) != 1 {
+        return 0;
+    }
+    field!(nvme_info_record, PciNvmeInfo).bar0_physical
+}
+
+/// # Safety
+/// As for ext4_read_block, with the mapped BAR as an ordinary argument.
+#[no_mangle]
+pub unsafe extern "sysv64" fn ext4_device_read(page: *mut u8, block: u64, bar: u64) -> u32 {
+    read_block(page as u64, block, bar)
+}
+
+/// Write one filesystem block durably and check that it reads back unchanged.
+/// Writeback does this before it publishes references to the block.
 ///
 /// # Safety
 /// The BSP serializes the queue and supplies a live, aligned kernel-owned DMA
 /// page; ext4_data_block is a separate aligned page reserved for readback.
-#[inline(never)]
-unsafe extern "sysv64" fn verify_write(page: u64, block: u64, bar: u64) -> u32 {
-    if page == 0 || page & 4095 != 0 || field!(ext4_block_size, u32) != 4096 {
+#[no_mangle]
+pub unsafe extern "sysv64" fn ext4_device_write_verified(page: *const u8, block: u64, bar: u64) -> u32 {
+    let length = field!(ext4_block_size, u32) as usize;
+    let page = page as u64;
+    if page == 0 || page & 4095 != 0 || !matches!(length, 1024 | 2048 | 4096) {
         return 1;
     }
     let Some((lba, nlb)) = block_range(
-        block,
-        field!(ext4_block_count, u64),
-        field!(ext4_lba_shift, u32),
+        block, field!(ext4_block_count, u64), field!(ext4_lba_shift, u32),
         field!(ext4_lbas_per_block, u32),
-    ) else {
-        return 1;
-    };
+    ) else { return 1 };
     if write_fua(page, lba, nlb, bar) != 0 {
         return 1;
     }
 
     let readback = address!(ext4_data_block) as *mut u8;
+    // A transfer that moves no data must not leave a matching page behind.
+    // SAFETY: the serialized writer owns this whole scratch page.
+    unsafe { core::ptr::write_bytes(readback, 0, length) };
     if read_block(readback as u64, block, bar) != 0 {
         return 1;
     }
-
-    // SAFETY: the serialized caller owns the source metadata page for the
-    // whole operation. read_block has filled the aligned 4-KiB scratch page.
-    let expected = unsafe { &*(page as *const [u8; 4096]) };
-    let actual = unsafe { &*(readback as *const [u8; 4096]) };
+    // SAFETY: both distinct pages hold at least one block, and no transfer
+    // into them is live any more.
+    let (expected, actual) = unsafe {
+        (core::slice::from_raw_parts(page as *const u8, length),
+         core::slice::from_raw_parts(readback, length))
+    };
     u32::from(!super::metadata_page_matches(expected, actual))
-}
-
-/// Preserve the hidden-RBX BAR argument used by ext4_alloc_write_verify's
-/// assembly callers, forwarding it explicitly to the Rust implementation.
-#[no_mangle]
-#[unsafe(naked)]
-pub unsafe extern "sysv64" fn ext4_alloc_write_verify(page: u64, block: u64) -> u32 {
-    naked_asm!("mov rdx, rbx", "jmp {body}", body = sym verify_write)
 }
 
 /// # Safety
