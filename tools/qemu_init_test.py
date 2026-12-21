@@ -1,4 +1,12 @@
 #!/usr/bin/env python3
+"""Boot QEMU with probe executables and dynamic images at /init.
+
+The probe checks its Linux entry stack, process-memory syscalls, pidfd open,
+self-signal and self-fd duplication from CPL3. It also exercises a normal
+static executable, execute-permission rejection, a shebang script with a
+symlinked interpreter, a missing script interpreter, missing/static/non-
+executable PT_INTERP targets, a valid dynamic interpreter with relative
+relocations, and rejection of unsupported PLT relocation metadata.
 """Boot QEMU with a probe executable at /init and require that the kernel
 starts it from the ext4 snapshot as a Linux process (M470).
 
