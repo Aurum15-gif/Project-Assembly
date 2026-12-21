@@ -22,6 +22,8 @@ pub static mut kernel_init_script: [u8; script::BINPRM_BUF_SIZE] = [0; script::B
 pub mod fd_table;
 #[path = "../../src/syscall/fd_cloexec.rs"]
 pub mod fd_cloexec;
+#[path = "../../src/syscall/fadvise.rs"]
+pub mod fadvise;
 #[path = "../../src/syscall/flock.rs"]
 pub mod flock;
 #[path = "../../src/syscall/process_reset.rs"]

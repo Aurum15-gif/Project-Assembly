@@ -12674,5 +12674,79 @@ class RustFlockSyscallTests(unittest.TestCase):
         self.assertEqual(self.flock((1 << 32) | self.FD, (1 << 32) | 2), 0)
         self.assertEqual(self.flock((1 << 32) | self.FD, (1 << 32) | 4), -22)
 
+class RustFadviseReadaheadTests(unittest.TestCase):
+    FD_EXT4_READ = 0x08
+    FD_EXT4_DIR = 0x04
+    FD_PIPE_READ = 0x10
+    FD_PIPE_WRITE = 0x20
+    FD_EVENTFD = 0x40
+
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
+        cls.fd_state = cls.library.kernel_user_fd_state_impl
+        cls.fd_state.argtypes = [ctypes.c_uint64]
+        cls.fd_state.restype = ctypes.c_uint32
+        cls.fd_store = cls.library.kernel_user_fd_store_impl
+        cls.fd_store.argtypes = [ctypes.c_uint64, ctypes.c_uint32]
+        cls.fd_store.restype = None
+        cls.fadvise = cls.library.kernel_user_fadvise64
+        cls.fadvise.argtypes = [ctypes.c_uint64, ctypes.c_int64, ctypes.c_int64, ctypes.c_uint64]
+        cls.fadvise.restype = ctypes.c_int64
+        cls.readahead = cls.library.kernel_user_readahead
+        cls.readahead.argtypes = [ctypes.c_uint64, ctypes.c_int64, ctypes.c_int64]
+        cls.readahead.restype = ctypes.c_int64
+
+    def setUp(self):
+        self.fd = 1000
+        self.original_state = self.fd_state(self.fd)
+
+    def tearDown(self):
+        self.fd_store(self.fd, self.original_state)
+
+    def test_fadvise_accepts_ext4_files_and_directories_and_truncates_advice(self):
+        for state in (self.FD_EXT4_READ, self.FD_EXT4_DIR):
+            self.fd_store(self.fd, state)
+            for advice in range(6):
+                self.assertEqual(self.fadvise(self.fd, 0, 4096, advice), 0)
+        self.fd_store(self.fd, self.FD_EXT4_READ)
+        self.assertEqual(self.fadvise(self.fd, 0, 0, (1 << 32) | 5), 0)
+
+    def test_fadvise_errors_match_descriptor_range_and_advice_rules(self):
+        self.fd_store(self.fd, 0)
+        self.assertEqual(self.fadvise(self.fd, 0, 0, 0), -9)
+        for state, expected in (
+            (self.FD_EVENTFD, -22),
+            (self.FD_PIPE_READ, -29),
+            (self.FD_PIPE_WRITE, -29),
+            (1, -22),
+        ):
+            self.fd_store(self.fd, state)
+            self.assertEqual(self.fadvise(self.fd, 0, 0, 0), expected)
+        self.fd_store(self.fd, self.FD_EXT4_READ)
+        self.assertEqual(self.fadvise(self.fd, -1, 0, 0), -22)
+        self.assertEqual(self.fadvise(self.fd, 0, -1, 0), -22)
+        self.assertEqual(self.fadvise(self.fd, 0, 0, 6), -22)
+
+    def test_readahead_accepts_only_ext4_regular_files(self):
+        self.fd_store(self.fd, self.FD_EXT4_READ)
+        self.assertEqual(self.readahead(self.fd, 0, 4096), 0)
+        self.assertEqual(self.readahead((1 << 32) | self.fd, 0, 4096), 0)
+        for state, expected in (
+            (0, -9),
+            (self.FD_PIPE_WRITE, -9),
+            (self.FD_PIPE_READ, -22),
+            (self.FD_EXT4_DIR, -22),
+            (self.FD_EVENTFD, -22),
+            (1, -22),
+        ):
+            self.fd_store(self.fd, state)
+            self.assertEqual(self.readahead(self.fd, 0, 1), expected)
+        self.fd_store(self.fd, self.FD_EXT4_READ)
+        self.assertEqual(self.readahead(self.fd, -1, 0), -22)
+        self.assertEqual(self.readahead(self.fd, 0, -1), -22)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

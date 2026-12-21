@@ -2,6 +2,7 @@
 
 pub mod fd_table;
 pub mod fd_cloexec;
+pub mod fadvise;
 pub mod flock;
 pub mod process_reset;
 pub mod task_identity;

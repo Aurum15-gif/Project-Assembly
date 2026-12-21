@@ -93,6 +93,8 @@ EXTERN ext4_validate_fd_directory
 EXTERN kernel_init_parse_script
 EXTERN kernel_random_qword
 EXTERN kernel_user_fd_state
+EXTERN kernel_user_fadvise64
+EXTERN kernel_user_readahead
 EXTERN kernel_user_flock
 EXTERN kernel_user_fcntl_getfd
 EXTERN kernel_user_fcntl_setfd
@@ -11537,52 +11539,25 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 
 .sys_fadvise64:
-    ; fadvise64 uses a signed 32-bit fd and advice plus signed 64-bit range.
-    ; The cached ext4 image is already resident, so supported hints are no-ops.
-    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    call kernel_user_fd_state
-    test eax, eax
-    jz .sys_ret_ebadf
-    and eax, LINUX_FD_TYPE_MASK
-    test eax, LINUX_FD_EXT4_READ
-    jnz .sys_fadvise64_ext4
-    test eax, LINUX_FD_EVENTFD
-    jnz .sys_dup_einval
-    test eax, LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
-    jnz .sys_positional_io_espipe
-    test eax, LINUX_FD_EXT4_DIR
-    jz .sys_dup_einval
-.sys_fadvise64_ext4:
-    mov rax, [rbx + IRQ_FRAME_RSI_OFFSET]
-    test rax, rax
-    js .sys_dup_einval
-    mov rax, [rbx + IRQ_FRAME_RDX_OFFSET]
-    test rax, rax
-    js .sys_dup_einval
-    mov eax, [rbx + IRQ_FRAME_R10_OFFSET]
-    cmp eax, 5                         ; POSIX_FADV_NORMAL through DONTNEED
-    ja .sys_dup_einval
-    jmp .sys_ret_zero
+    ; Rust validates the descriptor, signed range and advice; ext4 data is resident.
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov rdx, [rbx + IRQ_FRAME_RDX_OFFSET]
+    mov rcx, [rbx + IRQ_FRAME_R10_OFFSET]
+    call kernel_user_fadvise64
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
+    xor eax, eax
+    jmp .user_exit_return
+
 .sys_readahead:
-    ; readahead requires a readable regular file; the ext4 data block is
-    ; already cached, so a valid request is a no-op. fd is signed 32-bit.
-    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    call kernel_user_fd_state
-    test eax, eax
-    jz .sys_ret_ebadf
-    test eax, LINUX_FD_PIPE_WRITE
-    jnz .sys_ret_ebadf
-    test eax, LINUX_FD_EXT4_READ
-    jnz .sys_readahead_ext4
-    jmp .sys_dup_einval
-.sys_readahead_ext4:
-    mov rax, [rbx + IRQ_FRAME_RSI_OFFSET]
-    test rax, rax
-    js .sys_dup_einval
-    mov rax, [rbx + IRQ_FRAME_RDX_OFFSET]
-    test rax, rax
-    js .sys_dup_einval
-    jmp .sys_ret_zero
+    ; Rust validates the regular-file descriptor and signed byte range.
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov rdx, [rbx + IRQ_FRAME_RDX_OFFSET]
+    call kernel_user_readahead
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
+    xor eax, eax
+    jmp .user_exit_return
 
 .sys_pivot_root:
     ; M319: pivot_root(new_root, put_old) needs CAP_SYS_ADMIN; both paths
