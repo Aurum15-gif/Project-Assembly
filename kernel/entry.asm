@@ -121,6 +121,7 @@ EXTERN kernel_user_set_utsname
 EXTERN kernel_user_signal_handler
 EXTERN kernel_user_ioctl_readonly
 EXTERN kernel_user_poll
+EXTERN kernel_enter_user_smoke
 EXTERN ext4_node_permission
 EXTERN ext4_mutation_permission
 EXTERN time_calibrate_tsc
@@ -10245,47 +10246,6 @@ mov r13d, [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segment_count]
     pop rbp
     pop rbx
     ret
-
-; Enter the retained process root only while the BSP is the sole online CPU.
-; The function's prologue is retained in kernel_user_return_rsp so a successful
-; vector-0x80 exit can discard the temporary TSS stack and resume this caller.
-kernel_enter_user_smoke:
-    push rbx
-    push rbp
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 8
-    mov [rel kernel_user_return_rsp], rsp
-
-    mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set]
-    mov rsi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_physical]
-    test rdi, rdi
-    jz kernel_halt
-    test rsi, rsi
-    jz kernel_halt
-    mov rdx, [rdi + PAGING_ROOT_SET_INFO.generation]
-    mov rcx, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info]
-    lea r8, [rel inactive_root_smoke_space_info]
-    call paging_root_set_switch_active_root
-    test eax, eax
-    jnz kernel_halt
-
-    ; A failed post-switch identity check is fatal; never continue on the wrong root.
-    mov rax, cr3
-    and rax, -4096
-    cmp rax, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_physical]
-    jne kernel_halt
-
-    ; IRETQ consumes the five-word privilege frame and establishes the
-    ; validated user selectors, user entry, and initial System V stack.
-    push qword BSP_USER_DS_SELECTOR
-    push qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.initial_rsp]
-    push qword 2
-    push qword BSP_USER_CS_SELECTOR
-    push qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.entry_point]
-    iretq
 
 kernel_user_exit_handler:
     test rdi, rdi

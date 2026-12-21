@@ -113,6 +113,10 @@ validates idle CPU membership before mapping changes or physical reuse.
 The BSP two-thread demonstration scheduler and its readiness/idle diagnostics, and the per-AP scheduler (frame
 setup, idle-thread admission, vector-33 worker dispatch) are Rust.
 
+The CPL3 entry adapter is Rust: it saves the exact return frame, switches to
+the retained process root, verifies CR3 against the published root, and builds
+the validated IRETQ privilege frame from the process state and user selectors.
+
 The AP trampoline mailbox preparer (request, image, APIC, SIPI sequence,
 MADT revalidation, provenance callbacks and READY publication) is Rust. The
 AP trampoline page and target-root validators (SIPI page proof, stack,
