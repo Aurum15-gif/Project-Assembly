@@ -497,8 +497,6 @@ endstruc
 %define LINUX_EAGAIN           11
 %define RDRAND_RETRY_LIMIT     10
 %define FIXTURE_RANDOM_BYTES   16
-%define LINUX_SYS_MMAP         9
-%define LINUX_SYS_MUNMAP       11
 %define LINUX_ENOMEM           12
 %define LINUX_SYS_IOCTL        16
 %define LINUX_SYS_WRITEV       20
@@ -523,8 +521,6 @@ endstruc
 %define LINUX_SCHED_RESET_ON_FORK 0x40000000
 %define LINUX_SYS_CHDIR        80
 %define LINUX_SYS_FCHDIR       81
-%define LINUX_SYS_IOPRIO_SET    251
-%define LINUX_SYS_IOPRIO_GET    252
 %define LINUX_SYS_SETGROUPS    116
 %define LINUX_SYS_PREADV      295
 %define LINUX_SYS_PWRITEV     296
@@ -663,7 +659,6 @@ endstruc
 %define LINUX_SYS_USELIB        134
 %define LINUX_SYS_USTAT         136
 %define LINUX_SYS_SYSFS         139
-%define LINUX_SYS_FACCESSAT2    439
 %define LINUX_SYS_FCHMODAT2     452
 %define LINUX_SYS_MOUNT_SETATTR 442
 %define LINUX_SYS_OPENAT2       437
@@ -677,8 +672,6 @@ endstruc
 %define LINUX_SYS_PERF_EVENT_OPEN 298
 %define LINUX_SYS_KEXEC_LOAD 246
 %define LINUX_SYS_KEXEC_FILE_LOAD 320
-%define LINUX_SYS_PROCESS_VM_READV 310
-%define LINUX_SYS_PROCESS_VM_WRITEV 311
 %define LINUX_SYS_USERFAULTFD 323
 %define LINUX_SYS_REMAP_FILE_PAGES 216
 %define LINUX_SYS_PREADV2 327
@@ -695,7 +688,6 @@ endstruc
 %define LINUX_SYS_INOTIFY_RM_WATCH 255
 %define LINUX_SYS_FANOTIFY_INIT 300
 %define LINUX_SYS_FANOTIFY_MARK 301
-%define LINUX_SYS_PIDFD_OPEN 434
 %define LINUX_SYS_CLONE3 435
 %define LINUX_SYS_CLONE 56
 %define LINUX_SYS_FORK 57
@@ -799,9 +791,6 @@ endstruc
 %define LINUX_CAP_FOWNER 3
 %define LINUX_CAP_FSETID 4
 %define LINUX_ESTALE           116
-%define LINUX_SYS_PIDFD_SEND_SIGNAL 424
-%define LINUX_SYS_PIDFD_GETFD   438
-%define LINUX_SYS_PROCESS_MRELEASE 448
 %define LINUX_KCMP_TYPES       8
 %define LINUX_INIT_PID         1
 
@@ -885,11 +874,9 @@ endstruc
 %define LINUX_TTY_MODE         0o020620
 %define LINUX_TTY_RDEV         0x8800
 %define LINUX_TTY_BLKSIZE      1024
-%define LINUX_SYS_ACCESS       21
 %define LINUX_SYS_READLINK     89
 %define LINUX_SYS_OPENAT       257
 %define LINUX_SYS_READLINKAT   267
-%define LINUX_SYS_FACCESSAT    269
 %define LINUX_ERANGE           34
 %define LINUX_ESRCH            3
 %define LINUX_RLIM_NLIMITS     16
