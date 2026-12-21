@@ -120,6 +120,8 @@ pub mod ioctl_readonly;
 pub mod clock;
 #[path = "../../src/syscall/clock_entry.rs"]
 pub mod clock_entry;
+#[path = "../../src/syscall/chown.rs"]
+pub mod chown;
 #[path = "../../src/syscall/sleep.rs"]
 pub mod sleep;
 #[path = "../../src/syscall/sysinfo.rs"]

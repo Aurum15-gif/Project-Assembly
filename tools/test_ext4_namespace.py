@@ -1,5 +1,96 @@
 """Exercise the ext4 namespace model and its mixed Rust/NASM implementation."""
 
+class SnapshotChownSyscallTests(SnapshotPathFixture):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.chown = cls.lib.kernel_user_chown
+        cls.lchown = cls.lib.kernel_user_lchown
+        cls.fchown = cls.lib.kernel_user_fchown
+        cls.fchownat = cls.lib.kernel_user_fchownat
+        cls.chown.argtypes = [c.c_uint64, c.c_uint64, c.c_uint64]
+        cls.lchown.argtypes = [c.c_uint64, c.c_uint64, c.c_uint64]
+        cls.fchown.argtypes = [c.c_uint64, c.c_uint64, c.c_uint64]
+        cls.fchownat.argtypes = [c.c_uint64, c.c_uint64, c.c_uint64, c.c_uint64, c.c_uint64]
+        for entry in (cls.chown, cls.lchown, cls.fchown, cls.fchownat):
+            entry.restype = c.c_int64
+
+    def setUp(self):
+        super().setUp()
+        self.group_count = self.record(c.c_uint32, "kernel_user_group_count")
+        self.groups = self.record(c.c_uint32 * 32, "kernel_user_groups")
+        self.fsids[0] = 1000
+        self.fsids[1] = 2000
+        c.c_uint32.from_address(self.row + 8).value = 1000
+        c.c_uint32.from_address(self.row + 12).value = 100
+        c.c_uint32.from_address(self.row + 4).value = 0o100644
+        c.c_uint32.from_address(self.row + 56).value = 1
+
+    def open_ext4_file(self, fd=3, slot=4):
+        self.fds[fd] = 0x08 | slot
+        offset = slot * 32
+        c.c_uint32.from_buffer(self.files, offset + 12).value = 1
+        c.c_uint32.from_buffer(self.files, offset + 16).value = 1
+        c.c_uint64.from_buffer(self.files, offset + 24).value = self.row
+
+    def test_chown_authorizes_owner_group_changes_from_supplementary_groups(self):
+        self.group_count.value = 1
+        self.groups[0] = 3000
+        (path,) = self.paths(b"child\0")
+        self.assertEqual(self.chown(path, 0xffffffff, 3000), 0)
+        self.assertEqual(c.c_uint32.from_address(self.row + 8).value, 1000)
+        self.assertEqual(c.c_uint32.from_address(self.row + 12).value, 3000)
+        self.assert_root_pairs(1)
+
+    def test_chown_rejects_uid_changes_by_unprivileged_owner(self):
+        (path,) = self.paths(b"child\0")
+        self.assertEqual(self.chown(path, 1001, 0xffffffff), -1)
+        self.assertEqual(c.c_uint32.from_address(self.row + 8).value, 1000)
+        self.assertEqual(c.c_uint32.from_address(self.row + 12).value, 100)
+        self.assert_root_pairs(1)
+
+    def test_cap_chown_bypasses_owner_checks_and_clears_regular_file_setid_bits(self):
+        self.caps.value = 1
+        c.c_uint32.from_address(self.row + 4).value = 0o102755
+        (path,) = self.paths(b"child\0")
+        self.assertEqual(self.chown(path, 1234, 2345), 0)
+        self.assertEqual(c.c_uint32.from_address(self.row + 8).value, 1234)
+        self.assertEqual(c.c_uint32.from_address(self.row + 12).value, 2345)
+        self.assertEqual(c.c_uint32.from_address(self.row + 4).value, 0o100755)
+        self.assert_root_pairs(1)
+
+    def test_fchown_validates_descriptor_and_preserves_non_ext4_noop_behavior(self):
+        self.assertEqual(self.fchown(9, 1234, 2345), -9)
+        self.assertEqual(self.fchown(0, 0xffffffff, 0xffffffff), 0)
+        self.assertEqual(self.fchown(0, 1234, 0xffffffff), -1)
+        self.open_ext4_file()
+        self.assertEqual(self.fchown(3, 0xffffffff, 100), 0)
+        self.assertEqual(c.c_uint32.from_address(self.row + 12).value, 100)
+        self.assert_root_pairs(0)
+
+    def test_fchownat_empty_path_uses_the_open_file_description(self):
+        self.open_ext4_file()
+        self.group_count.value = 1
+        self.groups[0] = 3000
+        (empty,) = self.paths(b"\0")
+        self.assertEqual(self.fchownat(3, empty, 0xffffffff, 3000, 0x1000), 0)
+        self.assertEqual(c.c_uint32.from_address(self.row + 12).value, 3000)
+        self.assertEqual(self.fchownat(3, 0, 1000, 100, 4), -22)
+        self.assert_root_pairs(0)
+
+    def test_lchown_updates_symlink_owner_without_regular_file_mode_clearing(self):
+        self.entries((11, b"child", 7))
+        c.c_uint32.from_address(self.row + 56).value = 7
+        c.c_uint32.from_address(self.row + 4).value = 0o120777
+        self.group_count.value = 1
+        self.groups[0] = 3000
+        (path,) = self.paths(b"child\0")
+        self.assertEqual(self.lchown(path, 0xffffffff, 3000), 0)
+        self.assertEqual(c.c_uint32.from_address(self.row + 12).value, 3000)
+        self.assertEqual(c.c_uint32.from_address(self.row + 4).value, 0o120777)
+        self.assert_root_pairs(1)
+
+
 import ctypes as c
 from dataclasses import replace
 from itertools import permutations, product

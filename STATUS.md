@@ -1,5 +1,9 @@
 # Project Assembly status
 
+The chown, fchown, lchown and fchownat syscall dispatch, ownership
+authorization, supplementary-group lookup, set-id clearing, ctime update and
+snapshot metadata-persistence policy are Rust.
+
 Rust performs pipe reads and writes against the fixed ring buffers, including
 EOF/EAGAIN, wrapped copies, PIPE_BUF atomicity, large-write short results,
 SIGPIPE process exit and EPIPE when the signal is handled or ignored.

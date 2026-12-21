@@ -46,6 +46,7 @@ pub mod utsname;
 pub mod ioctl_readonly;
 pub mod clock;
 pub mod clock_entry;
+pub mod chown;
 pub mod sleep;
 pub mod sysinfo;
 pub mod user_ids;

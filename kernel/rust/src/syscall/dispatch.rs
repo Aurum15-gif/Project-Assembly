@@ -2,7 +2,7 @@
 
 use super::{
     system_admin,
-    fd_close, clock_entry, fd_cloexec, fd_dup, fd_table, flock, ioctl_readonly, futex, getcpu, wait, getrusage, itimer, memory_control as memory, nr, personality, priority, robust_list, rseq,
+    fd_close, chown, clock_entry, fd_cloexec, fd_dup, fd_table, flock, ioctl_readonly, futex, getcpu, wait, getrusage, itimer, memory_control as memory, nr, personality, priority, robust_list, rseq,
     sched_getaffinity, sched_policy_query, sched_policy_state, sched_policy_update, sched_priority_range, sched_rr_interval, sched_setaffinity,
     set_tid_address, task_identity as task, credentials, fadvise, getrandom, groups, reboot, rlimit, sleep, sysinfo, umask, user_ids, utsname, IrqFrame,
 };
@@ -17,6 +17,10 @@ const EXIT: u32 = 2;
 pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
     let (a, b, c) = (frame.rdi, frame.rsi, frame.rdx);
     let result = match frame.rax {
+        nr::CHOWN => chown::kernel_user_chown(a, b, c),
+        nr::FCHOWN => chown::kernel_user_fchown(a, b, c),
+        nr::LCHOWN => chown::kernel_user_lchown(a, b, c),
+        nr::FCHOWNAT => chown::kernel_user_fchownat(a, b, c, frame.r10, frame.r8),
         #[cfg(not(test))]
         nr::CHROOT => system_admin::kernel_user_chroot(a),
         #[cfg(not(test))]
