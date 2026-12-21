@@ -2,7 +2,7 @@
 
 use super::plan_query::{kernel_user_range_readable, kernel_user_range_writable};
 #[cfg(not(test))]
-use super::process_reset::inheritable_pointer;
+use super::credentials::inheritable_pointer;
 
 // Match the two-word return ABI of kernel_user_caps_load without depending on
 // the filesystem module path used by the standalone native host harness.

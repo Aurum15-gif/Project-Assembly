@@ -224,6 +224,7 @@ fn setid_state(state: &mut CredentialState, is_gid: bool, id: u32) -> i64 {
 extern "C" {
     static mut kernel_user_ids: [u32; 6];
     static mut kernel_user_fsids: [u32; 2];
+    static mut kernel_user_cap_inheritable: u64;
 }
 
 extern "sysv64" {
@@ -267,6 +268,12 @@ macro_rules! kernel_symbol_pointer {
         // SAFETY: the host harness defines the matching fixed state record.
         unsafe { core::ptr::addr_of_mut!($symbol) as $pointer }
     }};
+}
+
+#[cfg(not(test))]
+#[inline]
+pub(super) fn inheritable_pointer() -> *mut u64 {
+    kernel_symbol_pointer!(kernel_user_cap_inheritable, *mut u64)
 }
 
 #[cfg(not(test))]

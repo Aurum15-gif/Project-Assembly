@@ -18,6 +18,7 @@ extern "C" {
 
     #[cfg(target_os = "none")]
     static mut kernel_user_saved_fs_base: u64;
+    #[cfg(target_os = "none")]
     static mut kernel_user_cap_inheritable: u64;
 
     #[cfg(not(target_os = "none"))]
@@ -65,21 +66,9 @@ macro_rules! kernel_symbol_pointer {
 }
 
 #[cfg(target_os = "none")]
-#[inline]
-pub(super) fn inheritable_pointer() -> *mut u64 {
-    kernel_symbol_pointer!(kernel_user_cap_inheritable) as *mut u64
-}
-
-#[cfg(all(not(target_os = "none"), not(test)))]
-#[inline]
-pub(super) fn inheritable_pointer() -> *mut u64 {
-    core::ptr::addr_of_mut!(kernel_user_cap_inheritable)
-}
-
-#[cfg(target_os = "none")]
 fn process_state_range() -> Option<(*mut u8, usize)> {
     let start = kernel_symbol_pointer!(kernel_user_saved_fs_base);
-    let capability_word = inheritable_pointer() as usize;
+    let capability_word = kernel_symbol_pointer!(kernel_user_cap_inheritable);
     let end = capability_word.checked_add(core::mem::size_of::<u64>())?;
     let length = end.checked_sub(start)?;
     Some((start as *mut u8, length))
