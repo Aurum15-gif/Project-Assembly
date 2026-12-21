@@ -265,7 +265,7 @@ Rust dispatches `mmap` and `munmap`, allocates and zeroes whole pages for
 private anonymous mappings in the pre-mapped RW+NX arena, resets the allocation
 cursor between processes, and validates unmap ranges without reclaiming space.
 
-The `brk` heap bounds checks and zero-filling of newly exposed bytes are Rust.
+Rust dispatches `brk(2)`, derives the initial break from the validated ELF plan, enforces the pre-mapped heap reserve, zeroes newly exposed bytes, preserves the break on invalid requests, and resets per-process break state.
 
 Rust handles `arch_prctl` FS-base validation, MSR access and unaligned
 `ARCH_GET_FS` output. NASM restores the original FS base at exit.
