@@ -9174,10 +9174,6 @@ kernel_user_exit_handler:
     je .sys_brk
     cmp rax, LINUX_SYS_WRITEV
     je .sys_writev
-    cmp rax, LINUX_SYS_MKNOD
-    je .sys_mknod
-    cmp rax, LINUX_SYS_MKNODAT
-    je .sys_mknodat
     cmp rax, LINUX_SYS_INIT_MODULE
     je .sys_init_module
     cmp rax, LINUX_SYS_FINIT_MODULE
@@ -9535,34 +9531,6 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 
-
-.sys_mknod:
-    ; M325: mknod(path, mode, dev) / mknodat(dirfd, path, mode, dev). The
-    ; file type is checked first: a directory is -EPERM, an unknown type
-    ; -EINVAL; then the path is read and its directory is not found.
-    mov eax, [rbx + IRQ_FRAME_RSI_OFFSET]
-    lea rcx, [rel .sys_path_rdi_enoent]
-    jmp .sys_mknod_type
-.sys_mknodat:
-    mov eax, [rbx + IRQ_FRAME_RDX_OFFSET]
-    lea rcx, [rel .sys_path_rsi_enoent]
-.sys_mknod_type:
-    and eax, 0o170000
-    jz .sys_mknod_ok
-    cmp eax, 0o040000
-    je .sys_getrlimit_eperm
-    cmp eax, 0o100000
-    je .sys_mknod_ok
-    cmp eax, 0o020000
-    je .sys_mknod_ok
-    cmp eax, 0o060000
-    je .sys_mknod_ok
-    cmp eax, 0o010000
-    je .sys_mknod_ok
-    cmp eax, 0o140000
-    jne .sys_dup_einval
-.sys_mknod_ok:
-    jmp rcx
 
 
 .sys_init_module:

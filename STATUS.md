@@ -1,5 +1,10 @@
 # Project Assembly status
 
+Rust handles mknod and mknodat mode-type validation and the complete bounded
+pathname readability scan, preserving directory EPERM, unsupported-type EINVAL,
+EFAULT for unreadable bytes, ENAMETOOLONG at PATH_MAX and the model's ENOENT
+result after a valid path.
+
 This file is the single list of what exists in Project Assembly, what is
 being built now, and what still has to be made. Work items have names, not
 numbers. When something is added, finished or found missing, update this file
