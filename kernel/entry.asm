@@ -93,6 +93,8 @@ EXTERN ext4_validate_fd_directory
 EXTERN kernel_init_parse_script
 EXTERN kernel_random_qword
 EXTERN kernel_user_fd_state
+EXTERN kernel_user_fcntl_getfd
+EXTERN kernel_user_fcntl_setfd
 EXTERN kernel_user_process_reset
 EXTERN kernel_user_exit_return
 EXTERN kernel_user_fd_store
@@ -14242,9 +14244,12 @@ kernel_user_exit_handler:
 
 .sys_fcntl:
     ; fd and cmd are Linux unsigned-int syscall arguments.
-    ; M252: fcntl on fds 0-2: F_GETFL reports O_RDWR (the console),
-    ; M285: F_GETFD/F_SETFD keep the descriptor's close-on-exec flag, and
-    ; F_DUPFD/F_DUPFD_CLOEXEC take the lowest free descriptor >= arg.
+    ; Rust handles F_GETFD/F_SETFD; other fcntl commands keep the existing path.
+    mov eax, [rbx + IRQ_FRAME_RSI_OFFSET]
+    cmp eax, LINUX_F_GETFD
+    je .sys_fcntl_getfd_rust
+    cmp eax, LINUX_F_SETFD
+    je .sys_fcntl_setfd_rust
     mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
     call kernel_user_fd_state
     test eax, eax
@@ -14255,10 +14260,6 @@ kernel_user_exit_handler:
     mov eax, [rbx + IRQ_FRAME_RSI_OFFSET]
     cmp eax, LINUX_F_GETFL
     je .sys_fcntl_getfl
-    cmp rax, LINUX_F_GETFD
-    je .sys_fcntl_getfd
-    cmp rax, LINUX_F_SETFD
-    je .sys_fcntl_setfd
     cmp rax, LINUX_F_SETFL
     je .sys_fcntl_setfl
     cmp rax, LINUX_F_DUPFD
@@ -14268,20 +14269,19 @@ kernel_user_exit_handler:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EINVAL
     xor eax, eax
     jmp .user_exit_return
-.sys_fcntl_getfd:
-    shr r13d, 7                         ; LINUX_FD_CLOEXEC_STATE -> FD_CLOEXEC
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], r13
+.sys_fcntl_getfd_rust:
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fcntl_getfd
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
-.sys_fcntl_setfd:
-    mov esi, r15d
-    mov eax, r15d
-    or eax, LINUX_FD_CLOEXEC_STATE
-    test qword [rbx + IRQ_FRAME_RDX_OFFSET], LINUX_FD_CLOEXEC
-    cmovnz esi, eax
-    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    call kernel_user_fd_store
-    jmp .sys_ret_zero
+.sys_fcntl_setfd_rust:
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov rsi, [rbx + IRQ_FRAME_RDX_OFFSET]
+    call kernel_user_fcntl_setfd
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
+    xor eax, eax
+    jmp .user_exit_return
 .sys_fcntl_setfl:
     ; M287/M388: F_SETFL changes only O_NONBLOCK on pipe, eventfd, and ext4 descriptions.
     cmp r15d, LINUX_FD_CONSOLE
