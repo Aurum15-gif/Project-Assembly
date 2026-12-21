@@ -565,7 +565,7 @@ pub unsafe extern "sysv64" fn kernel_user_open_compat(frame: *mut IrqFrame) -> u
     if frame.is_null() {
         return 0;
     }
-    // SAFETY: entry.asm passes the current mutable IRQ frame.
+    // SAFETY: the dispatcher passes the current mutable IRQ frame.
     let frame = unsafe { &mut *frame };
     let request = decode_request(
         frame.rax,
@@ -593,7 +593,7 @@ pub unsafe extern "sysv64" fn kernel_user_openat2_compat(frame: *mut IrqFrame) -
     if frame.is_null() {
         return 0;
     }
-    // SAFETY: entry.asm passes the current mutable IRQ frame.
+    // SAFETY: the dispatcher passes the current mutable IRQ frame.
     let frame = unsafe { &mut *frame };
     let result = match openat2_size(frame.r10) {
         Err(error) => error,
