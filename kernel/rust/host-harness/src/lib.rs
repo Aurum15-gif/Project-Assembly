@@ -18,8 +18,14 @@ pub static mut kernel_init_interp_arg: u64 = 0;
 #[no_mangle]
 pub static mut kernel_init_script: [u8; script::BINPRM_BUF_SIZE] = [0; script::BINPRM_BUF_SIZE];
 
+#[path = "../../src/irq_frame.rs"]
+pub mod irq_frame;
+pub use irq_frame::IrqFrame;
+
 #[path = "../../src/syscall/brk.rs"]
 pub mod brk;
+#[path = "../../src/syscall/mapping.rs"]
+pub mod mapping;
 #[path = "../../src/syscall/fd_table.rs"]
 pub mod fd_table;
 #[path = "../../src/syscall/fd_cloexec.rs"]

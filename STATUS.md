@@ -201,6 +201,9 @@ policy updates are Rust. Hardware restart and shutdown remain unsupported.
 The flock descriptor validation and shared/exclusive/unlock operation handling,
 including nonblocking variants, are Rust; the one-task model grants supported locks immediately.
 
+Rust allocates and zeroes whole pages for private anonymous `mmap` in the
+pre-mapped RW+NX arena. `munmap` validates ranges without reclaiming space.
+
 The `brk` heap bounds checks and zero-filling of newly exposed bytes are Rust.
 
 Rust handles `arch_prctl` FS-base validation, MSR access and unaligned

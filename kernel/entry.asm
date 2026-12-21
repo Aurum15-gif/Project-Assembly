@@ -63,6 +63,8 @@ EXTERN kernel_elf64_build_plan
 EXTERN kernel_elf64_test_dynamic_plan
 EXTERN kernel_elf64_copy_interpreter_path
 EXTERN kernel_user_brk
+EXTERN kernel_user_mmap
+EXTERN kernel_user_munmap
 EXTERN kernel_user_initial_break
 EXTERN kernel_user_range_readable
 EXTERN kernel_user_range_writable
@@ -11235,70 +11237,22 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 
 .sys_mmap:
-    ; M239: anonymous private RW mappings, bump-allocated from the
-    ; pre-mapped reserve. Hints are ignored; MAP_FIXED, file mappings,
-    ; PROT_EXEC and non-zero offsets give -EINVAL; exhaustion gives -ENOMEM.
-    ; PROT_NONE/read-only are not enforced yet: the reserve is RW+NX.
-    mov rax, [rbx + IRQ_FRAME_RDX_OFFSET]
-    test rax, ~LINUX_PROT_RW_MASK
-    jnz .sys_mmap_einval
-    cmp qword [rbx + IRQ_FRAME_R10_OFFSET], (LINUX_MAP_PRIVATE | LINUX_MAP_ANONYMOUS)
-    jne .sys_mmap_einval
-    cmp qword [rbx + IRQ_FRAME_R9_OFFSET], 0
-    jne .sys_mmap_einval
-    mov r13, [rbx + IRQ_FRAME_RSI_OFFSET]
-    test r13, r13
-    jz .sys_mmap_einval
-    mov rax, [rel kernel_user_mmap_limit]
-    sub rax, [rel kernel_user_mmap_base]
-    cmp r13, rax
-    ja .sys_mmap_enomem
-    add r13, ELF64_PAGE_MASK
-    and r13, ~ELF64_PAGE_MASK
-    mov r14, [rel kernel_user_mmap_next]
-    test r14, r14
-    jnz .sys_mmap_have_next
-    mov r14, [rel kernel_user_mmap_base]
-.sys_mmap_have_next:
-    mov rax, [rel kernel_user_mmap_limit]
-    sub rax, r14
-    cmp r13, rax
-    ja .sys_mmap_enomem
-    mov rdi, r14
-    mov rcx, r13
-    xor eax, eax
-    cld
-    rep stosb
-    lea rax, [r14 + r13]
-    mov [rel kernel_user_mmap_next], rax
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], r14
-    xor eax, eax
-    jmp .user_exit_return
-.sys_mmap_einval:
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EINVAL
-    xor eax, eax
-    jmp .user_exit_return
-.sys_mmap_enomem:
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOMEM
-    xor eax, eax
-    jmp .user_exit_return
-
+    mov rdi, rbx
+    mov rsi, [rel kernel_user_mmap_base]
+    mov rdx, [rel kernel_user_mmap_limit]
+    lea rcx, [rel kernel_user_mmap_next]
+    call kernel_user_mmap
+    jmp .sys_mapping_result
 .sys_munmap:
-    ; M239: accept page-aligned ranges inside the mmap reserve. Pages are not
-    ; reclaimed for reuse yet; the bump allocator only moves forward.
-    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
-    test rax, ELF64_PAGE_MASK
-    jnz .sys_mmap_einval
-    cmp rax, [rel kernel_user_mmap_base]
-    jb .sys_mmap_einval
-    mov rdx, [rbx + IRQ_FRAME_RSI_OFFSET]
-    test rdx, rdx
-    jz .sys_mmap_einval
-    add rdx, rax
-    jc .sys_mmap_einval
-    cmp rdx, [rel kernel_user_mmap_limit]
-    ja .sys_mmap_einval
-    jmp .sys_ret_zero
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov rdx, [rel kernel_user_mmap_base]
+    mov rcx, [rel kernel_user_mmap_limit]
+    call kernel_user_munmap
+.sys_mapping_result:
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
+    xor eax, eax
+    jmp .user_exit_return
 
 .sys_uname:
     ; Copy the fixed six-field utsname record after validating the user buffer.

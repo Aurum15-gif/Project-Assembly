@@ -516,9 +516,6 @@ endstruc
 %define FIXTURE_RANDOM_BYTES   16
 %define LINUX_SYS_MMAP         9
 %define LINUX_SYS_MUNMAP       11
-%define LINUX_PROT_RW_MASK     3 ; PROT_READ | PROT_WRITE
-%define LINUX_MAP_PRIVATE      0x02
-%define LINUX_MAP_ANONYMOUS    0x20
 %define LINUX_ENOMEM           12
 %define LINUX_SYS_IOCTL        16
 %define LINUX_SYS_WRITEV       20
