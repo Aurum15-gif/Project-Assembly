@@ -10730,10 +10730,6 @@ kernel_user_exit_handler:
     je .sys_pipe
     cmp rax, LINUX_SYS_PIPE2
     je .sys_pipe2
-    cmp rax, LINUX_SYS_EVENTFD
-    je .sys_eventfd
-    cmp rax, LINUX_SYS_EVENTFD2
-    je .sys_eventfd2
     cmp rax, LINUX_SYS_GETRLIMIT
     je .sys_getrlimit
     cmp rax, LINUX_SYS_NEWFSTATAT
@@ -14777,59 +14773,6 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 
-.sys_eventfd:
-    ; M288: eventfd(initval) / eventfd2(initval, flags): up to 8 counters
-    ; on the lowest free descriptor. Flags: EFD_CLOEXEC, EFD_NONBLOCK,
-    ; EFD_SEMAPHORE; others -EINVAL. The initial value is 32-bit.
-    xor r14d, r14d
-    jmp .sys_eventfd_common
-.sys_eventfd2:
-    mov r14d, [rbx + IRQ_FRAME_RSI_OFFSET]
-    test r14d, ~(LINUX_O_CLOEXEC | LINUX_O_NONBLOCK | LINUX_EFD_SEMAPHORE)
-    jnz .sys_dup_einval
-.sys_eventfd_common:
-    xor edi, edi
-    call kernel_user_fd_lowest_free
-    test rax, rax
-    js .sys_ret_emfile
-    mov r13, rax
-    lea rcx, [rel kernel_user_eventfds]
-    xor eax, eax
-.sys_eventfd_find:
-    cmp eax, LINUX_EVENTFD_COUNT
-    jae .sys_pipe_enfile
-    cmp byte [rcx + LINUX_EVENTFD_IN_USE_OFFSET], 0
-    je .sys_eventfd_found
-    add rcx, LINUX_EVENTFD_SIZE
-    inc eax
-    jmp .sys_eventfd_find
-.sys_eventfd_found:
-    mov edx, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov [rcx + LINUX_EVENTFD_COUNTER_OFFSET], rdx
-    mov dword [rcx + LINUX_EVENTFD_REFS_OFFSET], 0
-    mov byte [rcx + LINUX_EVENTFD_IN_USE_OFFSET], 1
-    xor edx, edx
-    test r14d, LINUX_EFD_SEMAPHORE
-    jz .sys_eventfd_nonblock
-    or edx, LINUX_EVENTFD_SEMAPHORE_FLAG
-.sys_eventfd_nonblock:
-    test r14d, LINUX_O_NONBLOCK
-    jz .sys_eventfd_flags
-    or edx, LINUX_EVENTFD_NONBLOCK_FLAG
-.sys_eventfd_flags:
-    mov [rcx + LINUX_EVENTFD_FLAGS_OFFSET], dl
-    or eax, LINUX_FD_EVENTFD
-    test r14d, LINUX_O_CLOEXEC
-    jz .sys_eventfd_state
-    or eax, LINUX_FD_CLOEXEC_STATE
-.sys_eventfd_state:
-    mov esi, eax
-    call kernel_user_fd_acquire
-    mov rdi, r13
-    call kernel_user_fd_store
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], r13
-    xor eax, eax
-    jmp .user_exit_return
 .sys_read_eventfd:
     ; M288: read takes the whole counter (1 with EFD_SEMAPHORE) as 8
     ; bytes; a zero counter would block forever (one thread): -EAGAIN.

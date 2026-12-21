@@ -30,6 +30,8 @@ pub mod mapping;
 pub mod mempolicy;
 #[path = "../../src/syscall/numa_pages.rs"]
 pub mod numa_pages;
+#[path = "../../src/syscall/eventfd.rs"]
+pub mod eventfd;
 #[path = "../../src/syscall/fd_table.rs"]
 pub mod fd_table;
 #[path = "../../src/syscall/wait.rs"]

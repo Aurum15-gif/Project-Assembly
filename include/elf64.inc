@@ -845,9 +845,6 @@ endstruc
 %define LINUX_POLLHUP          0x10
 %define LINUX_FIFO_MODE        0o010600
 %define LINUX_ANON_INODE_MODE  0o600
-%define LINUX_SYS_EVENTFD      284
-%define LINUX_SYS_EVENTFD2     290
-%define LINUX_EFD_SEMAPHORE    1
 %define LINUX_FD_EVENTFD       0x40
 %define LINUX_EVENTFD_COUNT    8
 %define LINUX_EVENTFD_COUNTER_OFFSET 0
