@@ -111,7 +111,6 @@ EXTERN kernel_user_fd_release
 EXTERN kernel_user_caps_load
 EXTERN kernel_user_priority_syscall
 EXTERN kernel_user_umask_xor
-EXTERN kernel_user_ioprio_syscall
 EXTERN kernel_user_close_range
 EXTERN kernel_user_dispatch
 EXTERN kernel_user_arch_prctl
@@ -10494,10 +10493,6 @@ kernel_user_exit_handler:
     je .sys_chdir
     cmp rax, LINUX_SYS_FCHDIR
     je .sys_fchdir
-    cmp rax, LINUX_SYS_IOPRIO_GET
-    je .sys_ioprio
-    cmp rax, LINUX_SYS_IOPRIO_SET
-    je .sys_ioprio
     cmp rax, LINUX_SYS_READLINK
     je .sys_readlink
     cmp rax, LINUX_SYS_OPENAT
@@ -12270,17 +12265,6 @@ kernel_user_exit_handler:
     js .sys_sync_validation_error
     jmp .sys_snapshot_sync
 
-.sys_ioprio:
-    ; Keep ioprio argument validation and per-task state in Rust.
-    mov rdi, [rbx + IRQ_FRAME_RAX_OFFSET]
-    mov esi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov edx, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov ecx, [rbx + IRQ_FRAME_RDX_OFFSET]
-    lea r8, [rel kernel_user_ioprio]
-    call kernel_user_ioprio_syscall
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
 .sys_fchdir:
     ; M400: the pinned directory node survives closing its descriptor.
     ; fd is an unsigned-int syscall argument.
@@ -15966,7 +15950,9 @@ kernel_user_ext4_files:
 kernel_user_cwd_node:
     resq 1 ; zero denotes root until first chdir
 alignb 4
-kernel_user_ioprio: resd 1
+global kernel_user_ioprio
+kernel_user_ioprio:
+    resd 1
 kernel_user_ids:
     resd 6
 kernel_user_group_count:
