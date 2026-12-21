@@ -149,12 +149,12 @@ fn pipes_pointer() -> *mut u8 {
 
 #[cfg(target_os = "none")]
 #[inline]
-fn eventfds_pointer() -> *mut u8 {
+pub(crate) fn eventfds_pointer() -> *mut u8 {
     kernel_symbol_pointer!(kernel_user_eventfds)
 }
 #[cfg(not(target_os = "none"))]
 #[inline]
-fn eventfds_pointer() -> *mut u8 {
+pub(crate) fn eventfds_pointer() -> *mut u8 {
     // SAFETY: the host harness exports this fixed, 16-byte-aligned backing table.
     unsafe { core::ptr::addr_of_mut!(kernel_user_eventfds.0).cast::<u8>() }
 }
