@@ -1,11 +1,14 @@
 //! Linux eventfd(2) and eventfd2(2) resource creation.
 
-use super::fd_table;
+use super::{fd_table, plan_query::{kernel_user_range_readable, kernel_user_range_writable}};
 
 const SYS_EVENTFD: u64 = 284;
 const SYS_EVENTFD2: u64 = 290;
 
 const ERRNO_EINVAL: i64 = -22;
+const ERRNO_EBADF: i64 = -9;
+const ERRNO_EFAULT: i64 = -14;
+const ERRNO_EAGAIN: i64 = -11;
 const ERRNO_EMFILE: i64 = -24;
 const ERRNO_ENFILE: i64 = -23;
 
@@ -187,14 +190,189 @@ pub extern "sysv64" fn kernel_user_eventfd(
         },
         free_eventfd_slot,
         initialize_eventfd,
-        fd_table::kernel_user_fd_acquire_impl,
-        fd_table::kernel_user_fd_store_impl,
+        |fd, state| fd_table::kernel_user_fd_acquire_impl(fd, state),
+        |fd, state| fd_table::kernel_user_fd_store_impl(fd, state),
     )
+}
+
+
+/// Validate the fixed-width eventfd read/write buffer size.
+fn eventfd_io_count(count: u64) -> Result<(), i64> {
+    if count < 8 { Err(ERRNO_EINVAL) } else { Ok(()) }
+}
+
+/// Return the value consumed and the counter that remains after eventfd read.
+fn eventfd_read_value(counter: u64, flags: u8) -> Result<(u64, u64), i64> {
+    if counter == 0 {
+        return Err(ERRNO_EAGAIN);
+    }
+    let value = if flags & fd_table::EVENTFD_SEMAPHORE_FLAG != 0 {
+        1
+    } else {
+        counter
+    };
+    Ok((value, counter - value))
+}
+
+/// Compute the counter after eventfd write, preserving the reserved all-ones value.
+fn eventfd_write_value(counter: u64, value: u64) -> Result<u64, i64> {
+    if value == u64::MAX {
+        return Err(ERRNO_EINVAL);
+    }
+    let maximum = u64::MAX - 1;
+    if counter > maximum || value > maximum - counter {
+        return Err(ERRNO_EAGAIN);
+    }
+    Ok(counter + value)
+}
+
+#[cfg(not(test))]
+fn eventfd_index(fd: u64) -> Result<usize, i64> {
+    let state = fd_table::kernel_user_fd_state_impl(u64::from(fd as u32));
+    if state == 0 {
+        return Err(ERRNO_EBADF);
+    }
+    let kind = state & 0x7f;
+    if kind & fd_table::FD_EVENTFD == 0 {
+        return Err(ERRNO_EBADF);
+    }
+    let index = (kind & fd_table::FD_PIPE_INDEX_MASK) as usize;
+    if index >= fd_table::EVENTFD_COUNT {
+        return Err(ERRNO_EBADF);
+    }
+    Ok(index)
+}
+
+#[cfg(not(test))]
+fn eventfd_row(index: usize) -> Result<*mut u8, i64> {
+    if index >= fd_table::EVENTFD_COUNT {
+        return Err(ERRNO_EBADF);
+    }
+    let Some(offset) = index.checked_mul(fd_table::EVENTFD_SIZE) else {
+        return Err(ERRNO_EBADF);
+    };
+    // SAFETY: index is bounded by the fixed eight-row eventfd table.
+    Ok(unsafe { eventfds_pointer().add(offset) })
+}
+
+/// Linux read(eventfd): validate the output range before inspecting the counter.
+#[cfg(not(test))]
+#[no_mangle]
+pub extern "sysv64" fn kernel_user_eventfd_read(
+    fd: u64,
+    buffer: u64,
+    count: u64,
+) -> i64 {
+    let index = match eventfd_index(fd) {
+        Ok(index) => index,
+        Err(error) => return error,
+    };
+    if let Err(error) = eventfd_io_count(count) {
+        return error;
+    }
+    if kernel_user_range_writable(buffer, 8) == 0 {
+        return ERRNO_EFAULT;
+    }
+    let row = match eventfd_row(index) {
+        Ok(row) => row,
+        Err(error) => return error,
+    };
+    // SAFETY: the row is a pinned eventfd slot selected by a live descriptor.
+    let (in_use, counter, flags) = unsafe {
+        (
+            core::ptr::read_volatile(row.add(fd_table::EVENTFD_IN_USE_OFFSET)) == 1,
+            core::ptr::read_volatile(row.cast::<u64>()),
+            core::ptr::read_volatile(row.add(fd_table::EVENTFD_FLAGS_OFFSET)),
+        )
+    };
+    if !in_use {
+        return ERRNO_EBADF;
+    }
+    let (value, remaining) = match eventfd_read_value(counter, flags) {
+        Ok(value) => value,
+        Err(error) => return error,
+    };
+    // SAFETY: the complete eight-byte user output range was checked above.
+    unsafe {
+        core::ptr::write_unaligned(buffer as *mut u64, value);
+        core::ptr::write_volatile(row.cast::<u64>(), remaining);
+    }
+    8
+}
+
+/// Linux write(eventfd): validate the input range before reading the new counter value.
+#[cfg(not(test))]
+#[no_mangle]
+pub extern "sysv64" fn kernel_user_eventfd_write(
+    fd: u64,
+    buffer: u64,
+    count: u64,
+) -> i64 {
+    let index = match eventfd_index(fd) {
+        Ok(index) => index,
+        Err(error) => return error,
+    };
+    if let Err(error) = eventfd_io_count(count) {
+        return error;
+    }
+    if kernel_user_range_readable(buffer, 8) == 0 {
+        return ERRNO_EFAULT;
+    }
+    // SAFETY: the complete eight-byte user input range was checked above.
+    let value = unsafe { core::ptr::read_unaligned(buffer as *const u64) };
+    let row = match eventfd_row(index) {
+        Ok(row) => row,
+        Err(error) => return error,
+    };
+    // SAFETY: the row is a pinned eventfd slot selected by a live descriptor.
+    let (in_use, counter) = unsafe {
+        (
+            core::ptr::read_volatile(row.add(fd_table::EVENTFD_IN_USE_OFFSET)) == 1,
+            core::ptr::read_volatile(row.cast::<u64>()),
+        )
+    };
+    if !in_use {
+        return ERRNO_EBADF;
+    }
+    let next = match eventfd_write_value(counter, value) {
+        Ok(next) => next,
+        Err(error) => return error,
+    };
+    // SAFETY: counter is the first aligned u64 in this eventfd row.
+    unsafe { core::ptr::write_volatile(row.cast::<u64>(), next) };
+    8
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+
+    #[test]
+    fn eventfd_io_requires_an_eight_byte_buffer() {
+        assert_eq!(eventfd_io_count(0), Err(ERRNO_EINVAL));
+        assert_eq!(eventfd_io_count(7), Err(ERRNO_EINVAL));
+        assert_eq!(eventfd_io_count(8), Ok(()));
+        assert_eq!(eventfd_io_count(u64::MAX), Ok(()));
+    }
+
+    #[test]
+    fn eventfd_read_drains_the_counter_or_consumes_one_in_semaphore_mode() {
+        assert_eq!(eventfd_read_value(0, 0), Err(ERRNO_EAGAIN));
+        assert_eq!(eventfd_read_value(9, 0), Ok((9, 0)));
+        assert_eq!(
+            eventfd_read_value(9, fd_table::EVENTFD_SEMAPHORE_FLAG),
+            Ok((1, 8))
+        );
+    }
+
+    #[test]
+    fn eventfd_write_rejects_reserved_all_ones_and_counter_overflow() {
+        assert_eq!(eventfd_write_value(0, u64::MAX), Err(ERRNO_EINVAL));
+        assert_eq!(eventfd_write_value(u64::MAX - 1, 1), Err(ERRNO_EAGAIN));
+        assert_eq!(eventfd_write_value(10, u64::MAX - 11), Ok(u64::MAX - 1));
+        assert_eq!(eventfd_write_value(10, 7), Ok(17));
+    }
 
     #[test]
     fn eventfd_ignores_the_unused_second_argument() {
