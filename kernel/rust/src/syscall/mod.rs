@@ -20,6 +20,7 @@ pub mod adjtimex;
 pub mod prctl_name;
 pub mod groups;
 pub mod utsname;
+pub mod ioctl_readonly;
 pub mod clock;
 pub mod sleep;
 pub mod sysinfo;
