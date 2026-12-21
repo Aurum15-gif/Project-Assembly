@@ -547,8 +547,6 @@ endstruc
 %define LINUX_SYS_UNSHARE      272
 %define LINUX_SYS_INIT_MODULE  175
 %define LINUX_SYS_REBOOT       169
-%define LINUX_SYS_MKNOD        133
-%define LINUX_SYS_MKNODAT      259
 %define LINUX_CAP_SYS_BOOT     22
 %define LINUX_CAP_SYS_PTRACE   19
 %define LINUX_SYS_DELETE_MODULE 176

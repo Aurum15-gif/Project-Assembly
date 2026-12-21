@@ -175,6 +175,11 @@ and empty-directory removal are Rust. The user pathname adapter handles
 segment-checked copies, cwd and dirfd selection, basename splitting, search
 permissions and disk or mixed-view lookup in Rust.
 
+Rust handles mknod and mknodat mode-type validation and the complete bounded
+pathname readability scan, preserving directory EPERM, unsupported-type EINVAL,
+EFAULT for unreadable bytes, ENAMETOOLONG at PATH_MAX and the model's ENOENT
+result after a valid path.
+
 The user capability snapshot loader (effective, permitted and inheritable sets) is Rust.
 
 The Rust syscall dispatcher reads the validated interrupt frame and routes
