@@ -7,18 +7,12 @@ use super::{
 };
 
 #[cfg(not(test))]
-const ERRNO_EBADF: i64 = -9;
-#[cfg(not(test))]
 const ERRNO_EFAULT: i64 = -14;
 #[cfg(not(test))]
 const ERRNO_EIO: i64 = -5;
 #[cfg(not(test))]
 const ERRNO_EINVAL: i64 = -22;
-#[cfg(not(test))]
-const ERRNO_ENOTDIR: i64 = -20;
 
-#[cfg(not(test))]
-const FD_TYPE_MASK: u32 = 0x7f;
 #[cfg(not(test))]
 const DIR_NODE_OFFSET: usize = 0;
 #[cfg(not(test))]
@@ -58,36 +52,6 @@ const fn linux_dtype(file_type: u8, has_filetype: bool) -> u8 {
         7 => DT_LNK,
         _ => DT_UNKNOWN,
     }
-}
-
-/// Return the pinned directory descriptor row after Linux type validation.
-#[cfg(not(test))]
-fn directory_descriptor_row(fd: u64) -> Result<*mut u8, i64> {
-    let state = fd_table::kernel_user_fd_state_impl(fd);
-    if state == 0 {
-        return Err(ERRNO_EBADF);
-    }
-    let kind = state & FD_TYPE_MASK;
-    // The directory bit overlaps descriptor slot bits on other resource types.
-    if kind & fd_table::FD_EXT4_READ != 0
-        || kind & fd_table::FD_EVENTFD != 0
-        || kind & (fd_table::FD_PIPE_READ | fd_table::FD_PIPE_WRITE) != 0
-        || kind & fd_table::FD_EXT4_DIR == 0
-    {
-        return Err(ERRNO_ENOTDIR);
-    }
-    let index = (kind & fd_table::FD_EXT4_DIR_INDEX_MASK) as usize;
-    let Some(row) = fd_table::ext4_descriptor_row(index) else {
-        return Err(ERRNO_EBADF);
-    };
-    // SAFETY: ext4_descriptor_row bounds the complete descriptor row.
-    let in_use = unsafe {
-        core::ptr::read_unaligned(row.add(fd_table::EXT4_FD_IN_USE_OFFSET).cast::<u32>())
-    };
-    if in_use != 1 {
-        return Err(ERRNO_EBADF);
-    }
-    Ok(row)
 }
 
 /// The ext4 validator restricts the high name-length byte of every live
@@ -193,7 +157,7 @@ impl Directory {
 
 #[cfg(not(test))]
 pub fn kernel_user_getdents64(frame: &IrqFrame) -> i64 {
-    let row = match directory_descriptor_row(u64::from(frame.rdi as u32)) {
+    let row = match fd_table::directory_description(frame.rdi as u32) {
         Ok(row) => row,
         Err(error) => return error,
     };

@@ -583,18 +583,19 @@ other nonzero resolve constraints and `O_TMPFILE` are reported as unsupported.
 
 ## Working directory
 
-The single bootstrap process stores a pinned cwd node pointer (zero means
-initial root). `chdir` follows snapshot symlinks and only commits a new
-node for a directory; `fchdir` uses the selected directory description.
-Closing the fd does not change cwd. Relative open and stat paths, including
-AT_FDCWD and empty-path cwd stat, use this node; absolute paths still start
-at root and explicit dirfds retain their own base. `getcwd` reconstructs
-canonical directory names by following the parent/entry-cookie chain,
-including the NUL in its return length. It bounds traversal to the snapshot
-row count limit and output to PATH_MAX. Too-small buffers return ERANGE,
-unwritable buffers EFAULT, overlong paths ENAMETOOLONG; failed chdir leaves
-cwd unchanged. Directory mutation, permission enforcement and per-task
-state for multiple processes remain future work.
+The bootstrap process pins its current directory by node pointer. Zero
+means the initial root. `chdir` follows the final symlink. `fchdir` takes an
+unsigned 32-bit descriptor and rejects `AT_FDCWD` as an invalid descriptor.
+Both calls check that the target is a directory and grants search permission
+using the filesystem credentials before changing cwd. A failed call leaves
+cwd unchanged. Closing the descriptor leaves the selected node pinned.
+
+Relative paths using `AT_FDCWD` and empty-path cwd stat use this node.
+Absolute paths start at root and explicit dirfds retain their own base.
+`getcwd` follows the parent and entry-cookie chain to reconstruct canonical
+names. The returned length includes the NUL. Traversal is bounded by the
+snapshot row count and PATH_MAX. A small buffer returns ERANGE, an
+unwritable one EFAULT and an overlong path ENAMETOOLONG.
 
 ## M401 bounded snapshot writes
 

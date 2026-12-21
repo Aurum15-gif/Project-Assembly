@@ -8,6 +8,7 @@ import unittest
 from dataclasses import replace
 
 import rust_harness
+from rust_harness import SyscallFrame as _SyscallFrame
 
 from elf64_model import ELF64_ET_DYN, inspect_elf64_metadata
 from inspect_debian_elf import inspect_debian_root
@@ -10521,15 +10522,6 @@ class _UserBreakPlan(ctypes.Structure):
         ("dynamic_virtual_address", ctypes.c_uint64),
         ("segments", _UserBreakSegment * 16),
     ]
-
-
-class _SyscallFrame(ctypes.Structure):
-    """Normalized IRQ_FRAME shared by the scheduler and the syscall handler."""
-    _fields_ = [(reg, ctypes.c_uint64) for reg in (
-        "r15", "r14", "r13", "r12", "r11", "r10", "r9", "r8",
-        "rdi", "rsi", "rbp", "rdx", "rcx", "rbx", "rax", "vector",
-        "error", "rip", "cs", "rflags", "rsp", "ss",
-    )]
 
 
 class RustMappingTests(unittest.TestCase):

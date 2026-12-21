@@ -51,6 +51,8 @@ pub const O_NONBLOCK: u32 = 0x800;
 const O_WRONLY: i64 = 1;
 const O_RDWR: i64 = 2;
 const EBADF: i64 = -9;
+#[cfg(not(test))]
+const ENOTDIR: i64 = -20;
 
 const fn initial_state(fd: u64) -> u8 {
     if fd < 3 { FD_CONSOLE } else { 0 }
@@ -176,7 +178,7 @@ fn ext4_files_pointer() -> *mut u8 {
 /// The index is derived from the validated descriptor type bits. Returning a
 /// raw pointer keeps ownership of the descriptor row with the shared table.
 #[cfg(not(test))]
-pub(crate) fn ext4_descriptor_row(index: usize) -> Option<*mut u8> {
+fn ext4_descriptor_row(index: usize) -> Option<*mut u8> {
     if index >= EXT4_FD_COUNT {
         return None;
     }
@@ -184,6 +186,26 @@ pub(crate) fn ext4_descriptor_row(index: usize) -> Option<*mut u8> {
     // SAFETY: the index bound and fixed table dimensions prove that the
     // complete EXT4_FD_SIZE row lies inside the ext4 descriptor table.
     Some(unsafe { ext4_files_pointer().add(offset) })
+}
+
+/// Select a live directory description, ignoring close-on-exec. The directory
+/// marker also occurs in the slot index of regular files, pipes and eventfds.
+#[cfg(not(test))]
+pub(crate) fn directory_description(fd: u32) -> Result<*mut u8, i64> {
+    let state = kernel_user_fd_state_impl(u64::from(fd));
+    if state == 0 {
+        return Err(EBADF);
+    }
+    let other = FD_EXT4_READ | FD_EVENTFD | FD_PIPE_READ | FD_PIPE_WRITE;
+    if state & other != 0 || state & FD_EXT4_DIR == 0 {
+        return Err(ENOTDIR);
+    }
+    let row = ext4_descriptor_row((state & FD_EXT4_DIR_INDEX_MASK) as usize).ok_or(EBADF)?;
+    // SAFETY: row is a bounded, aligned description in the serialized table.
+    if unsafe { read_u32(row, EXT4_FD_IN_USE_OFFSET) } != 1 {
+        return Err(EBADF);
+    }
+    Ok(row)
 }
 
 #[inline]

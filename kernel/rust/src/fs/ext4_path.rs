@@ -28,7 +28,6 @@ const EIO: i64 = -5;
 const EBADF: i64 = -9;
 const EFAULT: i64 = -14;
 const EEXIST: i64 = -17;
-const ENOTDIR: i64 = -20;
 const ENAMETOOLONG: i64 = -36;
 
 #[allow(non_upper_case_globals)]
@@ -81,25 +80,46 @@ unsafe fn start_directory(root: u64, absolute: bool, dirfd: i32) -> Result<u64, 
         let cwd = unsafe { slot.read_volatile() };
         return Ok(if cwd == 0 { root } else { cwd });
     }
-    let state = fd_table::kernel_user_fd_state_impl(dirfd as u64);
-    if state == 0 {
-        return Err(EBADF);
-    }
-    let other = fd_table::FD_EXT4_READ | fd_table::FD_EVENTFD
-        | fd_table::FD_PIPE_READ | fd_table::FD_PIPE_WRITE;
-    if state & other != 0 || state & fd_table::FD_EXT4_DIR == 0 {
-        return Err(ENOTDIR);
-    }
-    let files = kernel_symbol_pointer!(kernel_user_ext4_files, *const u8) as u64;
-    let index = (state & fd_table::FD_EXT4_DIR_INDEX_MASK) as usize;
-    let description = files + (index * fd_table::EXT4_FD_SIZE) as u64;
-    // SAFETY: the two-bit mask selects one of the four directory slots.
+    directory_node(dirfd as u32)
+}
+
+fn directory_node(fd: u32) -> Result<u64, i64> {
+    let description = fd_table::directory_description(fd)?;
+    // SAFETY: a live directory description holds the pinned node in its
+    // first word. The serialized caller keeps the descriptor table stable.
+    Ok(unsafe { r64(description as u64) })
+}
+
+pub(crate) enum DirectoryTarget {
+    Path(u64),
+    Descriptor(u32),
+}
+
+/// Change the pinned cwd only after the final directory grants search.
+/// fchdir always checks a real descriptor. AT_FDCWD has special meaning
+/// only during pathname resolution.
+///
+/// # Safety
+/// The serialized syscall owns the mount, cwd, process root, load plan,
+/// credentials, descriptor table and the path walk's private buffers.
+pub(crate) unsafe fn change_directory(target: DirectoryTarget) -> Result<(), i64> {
+    let row = match target {
+        // SAFETY: the path is checked and copied before any root switch.
+        DirectoryTarget::Path(path) => unsafe { resolve(path, AT_FDCWD, FLAG_FOLLOW_FINAL) }?,
+        DirectoryTarget::Descriptor(fd) => directory_node(fd)?,
+    };
+    let cwd = kernel_symbol_pointer!(kernel_user_cwd_node, *mut u64);
+    // SAFETY: check_directory verifies membership and type before we read
+    // permissions. The pinned row outlives the descriptor used to select it.
     unsafe {
-        if r32(description + fd_table::EXT4_FD_IN_USE_OFFSET as u64) != 1 {
-            return Err(EBADF);
+        check_directory(row)?;
+        let status = ext4_node_permission(row as *const u8, 1, 0);
+        if status != 0 {
+            return Err(status);
         }
-        Ok(r64(description))
+        cwd.write_volatile(row);
     }
+    Ok(())
 }
 
 /// # Safety

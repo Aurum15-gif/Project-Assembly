@@ -1929,6 +1929,23 @@ class SnapshotMutationFixture(SnapshotNamesFixture):
 
 
 class SnapshotPathFixture(SnapshotMutationFixture):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.dispatch = cls.lib.kernel_user_dispatch
+        cls.dispatch.argtypes = [c.POINTER(rust_harness.SyscallFrame)]
+        cls.dispatch.restype = c.c_uint32
+
+    def syscall(self, number, arg0=0, arg1=0, arg2=0, arg3=0, arg4=0, arg5=0):
+        frame = rust_harness.SyscallFrame(rax=number, rdi=arg0, rsi=arg1, rdx=arg2,
+                                         r10=arg3, r8=arg4, r9=arg5, rip=0x401000, cs=0x23)
+        before = bytes(frame)
+        self.assertEqual(self.dispatch(frame), 1, number)
+        result = c.c_int64(frame.rax).value
+        frame.rax = number
+        self.assertEqual(bytes(frame), before)
+        return result
+
     def setUp(self):
         super().setUp()
         self.state.value = 1
@@ -2425,6 +2442,81 @@ class SnapshotDirectoryStreamTests(SnapshotIOFixture):
         self.data.value = self.base
         self.assertEqual(self.target(self.row), self.base)
         self.assert_root_pairs(2)
+
+
+class SnapshotCwdSyscallTests(SnapshotPathFixture):
+    CHDIR, FCHDIR, GETCWD, CLOSE = 80, 81, 79, 3
+
+    def open_child(self):
+        self.child_directory()
+        self.fds[3] = 0x87  # directory slot 3, FD_CLOEXEC
+        struct.pack_into("<QIIQQ", self.files, 3 * 32, self.row, 1, 1, 0, 24)
+
+    def assert_cwd(self, expected):
+        output = c.create_string_buffer(64)
+        self.map_segments((c.addressof(output), len(output), 2))
+        self.assertEqual(self.syscall(self.GETCWD, c.addressof(output), len(output)),
+                         len(expected) + 1)
+        self.assertEqual(output.value, expected)
+
+    def test_chdir_follows_final_symlink_and_relative_parent(self):
+        self.child_directory()
+        self.entries((11, b"child", 2), (12, b"alias", 7))
+        self.count.value = 3
+        c.memmove(self.base + 2048, b"child", 5)
+        ROW.pack_into(self.ns, HEADER.size + 2 * ROW.size,
+                      12, 0o120777, 0, 0, 1, 5, 0, self.base + 2048, self.root, 41, 7, 1)
+        self.assertEqual(self.syscall(self.CHDIR, *self.paths(b"/alias")), 0)
+        self.assertEqual(self.cwd.value, self.row)
+        self.assert_cwd(b"/child")
+        self.assertEqual(self.syscall(self.CHDIR, *self.paths(b"..")), 0)
+        self.assertEqual(self.cwd.value, self.root)
+        self.assert_cwd(b"/")
+
+    def test_failed_path_walk_never_changes_cwd(self):
+        self.cwd.value = self.root
+        for name, error in ((b"child", -20), (b"missing", -2), (b"", -2), (b"a" * 4096, -36)):
+            self.assertEqual(self.syscall(self.CHDIR, *self.paths(name)), error)
+            self.assertEqual(self.cwd.value, self.root)
+        self.assertEqual(self.syscall(self.CHDIR, 0), -14)
+        self.assertEqual(self.cwd.value, self.root)
+
+    def test_fchdir_uses_low_word_and_survives_the_last_close(self):
+        self.open_child()
+        before = bytes(self.files)
+        self.assertEqual(self.syscall(self.FCHDIR, (1 << 32) | 3), 0)
+        self.assertEqual(bytes(self.files), before)
+        self.assertEqual(self.syscall(self.CLOSE, 3), 0)
+        self.assertEqual(self.syscall(self.FCHDIR, 3), -9)
+        self.assertEqual(self.cwd.value, self.row)
+        self.assert_cwd(b"/child")
+        self.assert_root_pairs(0)
+
+    def test_fchdir_rejects_wrong_types_and_stale_descriptions(self):
+        self.cwd.value = self.root
+        for fd in (-100, 1024, 3):
+            self.assertEqual(self.syscall(self.FCHDIR, fd), -9)
+        for state in (1, 2, 0x0c, 0x14, 0x24, 0x44):
+            self.fds[3] = state
+            self.assertEqual(self.syscall(self.FCHDIR, 3), -20)
+        self.fds[3] = 0x04
+        self.assertEqual(self.syscall(self.FCHDIR, 3), -9)
+        struct.pack_into("<QII", self.files, 0, self.row + 1, 1, 1)
+        self.assertEqual(self.syscall(self.FCHDIR, 3), -5)
+        self.assertEqual(self.cwd.value, self.root)
+
+    def test_both_paths_check_current_search_permission_before_commit(self):
+        self.open_child()
+        self.cwd.value = self.root
+        c.c_uint32.from_address(self.row + 4).value = 0o040744
+        self.fsids[0], self.fsids[1] = 1000, 1000
+        (path,) = self.paths(b"/child")
+        for number, arg in ((self.CHDIR, path), (self.FCHDIR, 3)):
+            self.assertEqual(self.syscall(number, arg), -13)
+            self.assertEqual(self.cwd.value, self.root)
+        self.caps.value = 1 << 2  # CAP_DAC_READ_SEARCH
+        self.assertEqual(self.syscall(self.FCHDIR, 3), 0)
+        self.assertEqual(self.cwd.value, self.row)
 
 
 class SnapshotGetdents64SyscallTests(SnapshotPathFixture):

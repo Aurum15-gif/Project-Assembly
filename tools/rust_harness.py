@@ -19,6 +19,15 @@ ROOT = Path(__file__).resolve().parents[1]
 HARNESS = ROOT / "kernel" / "rust" / "host-harness"
 
 
+class SyscallFrame(ctypes.Structure):
+    """Normalized IRQ_FRAME shared by the scheduler and the syscall handler."""
+    _fields_ = [(reg, ctypes.c_uint64) for reg in (
+        "r15", "r14", "r13", "r12", "r11", "r10", "r9", "r8",
+        "rdi", "rsi", "rbp", "rdx", "rcx", "rbx", "rax", "vector",
+        "error", "rip", "cs", "rflags", "rsp", "ss",
+    )]
+
+
 @lru_cache(maxsize=1)
 def build() -> Path | None:
     """The harness release directory, or None without an x86-64 Linux Rust toolchain."""
