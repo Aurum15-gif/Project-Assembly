@@ -442,7 +442,7 @@ The `writev(2)` dispatch is Rust for console and pipe descriptors. It validates
 the complete iovec array and every non-empty source span before any output,
 writes console vectors in order, and gathers pipe vectors while preserving
 PIPE_BUF atomicity, short writes and SIGPIPE behavior. Eventfd and regular-file
-writev remain unsupported.
+writev remain unsupported. Rust also dispatches preadv, pwritev, preadv2 and pwritev2. The v2 position=-1 forms reuse the Rust readv/writev implementations; other positional-vector requests preserve signed-offset and descriptor error ordering, returning EOPNOTSUPP for regular-file descriptors and ESPIPE for other open descriptor kinds.
 
 The Linux `getrandom` flags, zero-count handling, RDRAND feature gate, capped user-range validation, bounded retries, partial-read behavior and little-endian buffer filling are Rust.
 
