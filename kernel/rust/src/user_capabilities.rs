@@ -84,6 +84,41 @@ mod tests {
             (ALL_CAPABILITIES | outside, ALL_CAPABILITIES | outside, outside)
         );
     }
+
+    #[test]
+    fn reset_restores_the_initial_root_capability_sets() {
+        // SAFETY: this unit test has exclusive access to the state globals.
+        unsafe {
+            core::ptr::write_volatile(
+                core::ptr::addr_of_mut!(kernel_user_cap_effective_dropped),
+                1 << 4,
+            );
+            core::ptr::write_volatile(
+                core::ptr::addr_of_mut!(kernel_user_cap_permitted_dropped),
+                1 << 7,
+            );
+            core::ptr::write_volatile(
+                core::ptr::addr_of_mut!(kernel_user_cap_inheritable),
+                1 << 39,
+            );
+        }
+        reset();
+        // SAFETY: this unit test has exclusive access to the state globals.
+        unsafe {
+            assert_eq!(
+                core::ptr::read_volatile(core::ptr::addr_of!(kernel_user_cap_effective_dropped)),
+                0
+            );
+            assert_eq!(
+                core::ptr::read_volatile(core::ptr::addr_of!(kernel_user_cap_permitted_dropped)),
+                0
+            );
+            assert_eq!(
+                core::ptr::read_volatile(core::ptr::addr_of!(kernel_user_cap_inheritable)),
+                0
+            );
+        }
+    }
 }
 
 /// Kernel-owned capability state consumed by the assembly ABI leaf above.
@@ -165,4 +200,33 @@ pub fn publish_sets(sets: CapabilitySets) {
     let pointer = inheritable_capabilities_pointer();
     // SAFETY: the helper returns the aligned kernel-owned inheritable-set word.
     unsafe { core::ptr::write_volatile(pointer, sets.inheritable) };
+}
+
+/// Restore the initial task's root capability sets during process reset.
+#[cfg(not(test))]
+pub fn reset() {
+    publish_sets(CapabilitySets {
+        effective: ALL_CAPABILITIES,
+        permitted: ALL_CAPABILITIES,
+        inheritable: 0,
+    });
+}
+
+#[cfg(test)]
+pub fn reset() {
+    // SAFETY: unit tests exclusively own these capability-state globals.
+    unsafe {
+        core::ptr::write_volatile(
+            core::ptr::addr_of_mut!(kernel_user_cap_effective_dropped),
+            0,
+        );
+        core::ptr::write_volatile(
+            core::ptr::addr_of_mut!(kernel_user_cap_permitted_dropped),
+            0,
+        );
+        core::ptr::write_volatile(
+            core::ptr::addr_of_mut!(kernel_user_cap_inheritable),
+            0,
+        );
+    }
 }
