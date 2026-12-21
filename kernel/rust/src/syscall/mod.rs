@@ -8,6 +8,7 @@ pub mod mapping;
 pub mod mempolicy;
 pub mod numa_pages;
 pub mod fd_table;
+pub mod mkdir;
 pub mod wait;
 pub mod fd_close;
 pub mod fd_dup;

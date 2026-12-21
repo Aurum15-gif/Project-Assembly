@@ -57,6 +57,7 @@ global kernel_stack_bottom
 global kernel_stack_top
 global kernel_elf64_build_process_kernel_mappings
 global kernel_user_exit_handler
+global ext4_snapshot_create
 global kernel_elf64_test_plan
 global kernel_user_image_segments
 EXTERN kernel_elf64_build_plan
@@ -10565,8 +10566,6 @@ kernel_user_exit_handler:
     cmp rax, LINUX_SYS_UTIMENSAT
     je .sys_utimensat
     ; M378: *at path-mutating calls: flag checks, then the path lookup.
-    cmp rax, LINUX_SYS_MKDIRAT
-    je .sys_mkdirat
     cmp rax, LINUX_SYS_FCHMODAT
     je .sys_fchmodat
     cmp rax, LINUX_SYS_RENAMEAT
@@ -10586,8 +10585,6 @@ kernel_user_exit_handler:
     je .sys_truncate
     cmp rax, LINUX_SYS_RENAME
     je .sys_rename
-    cmp rax, LINUX_SYS_MKDIR
-    je .sys_mkdir
     cmp rax, LINUX_SYS_RMDIR
     je .sys_rmdir
     cmp rax, LINUX_SYS_LINK
@@ -13590,33 +13587,6 @@ kernel_user_exit_handler:
 .sys_utimens_volatile:
     mov byte [rel kernel_user_snapshot_dirty], 1
     jmp .sys_ret_zero
-.sys_mkdirat:
-    mov r12d, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov r15d, [rbx + IRQ_FRAME_RDX_OFFSET]
-    jmp .sys_mkdir_common
-.sys_mkdir:
-    mov r12d, LINUX_AT_FDCWD
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov r15d, [rbx + IRQ_FRAME_RSI_OFFSET]
-.sys_mkdir_common:
-    mov esi, r12d
-    mov edx, 7                       ; resolve parent, trim trailing slash
-    call ext4_root_path_lookup
-    test edx, edx
-    jz .sys_mkdir_parent
-    cmp edx, 1
-    je .sys_ret_eio
-    jmp .sys_open_error
-.sys_mkdir_parent:
-    mov rdi, rax
-    mov esi, r15d
-    mov edx, 2                       ; directory
-    call ext4_snapshot_create
-    test rax, rax
-    js .sys_open_error
-    jmp .sys_ret_zero
-
 .sys_unlinkat:
     test dword [rbx + IRQ_FRAME_RDX_OFFSET], ~0x200
     jnz .sys_dup_einval
