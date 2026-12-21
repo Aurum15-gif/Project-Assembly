@@ -309,7 +309,9 @@ complete 4-KiB readback before callers publish the new metadata block.
 
 The zero-default Linux descriptor table, including state decoding, stores,
 lowest-free descriptor selection, the close syscall and reference-counted
-pipe, eventfd and ext4 resource acquisition and release, are Rust.
+pipe, eventfd and ext4 resource acquisition and release are Rust. Eventfd
+creation and counter reads/writes, including semaphore reads, user-range
+validation and counter overflow handling, are Rust as well.
 
 Rust implements Linux dup, dup2 and dup3 and the fcntl F_DUPFD, F_DUPFD_CLOEXEC, F_GETFD, F_SETFD, F_GETFL and F_SETFL commands. Descriptor type bits, close-on-exec state, shared-resource reference counts and per-description status flags are preserved.
 
