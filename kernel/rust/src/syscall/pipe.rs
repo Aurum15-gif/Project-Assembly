@@ -195,6 +195,9 @@ pub extern "sysv64" fn kernel_user_pipe(
         Ok(flags) => flags,
         Err(error) => return error,
     };
+    let Some(second_output) = output.checked_add(4) else {
+        return ERRNO_EFAULT;
+    };
     let output_writable = kernel_user_range_writable(output, 8) != 0;
     create_with_hooks(
         output_writable,
@@ -211,7 +214,7 @@ pub extern "sysv64" fn kernel_user_pipe(
             // SAFETY: the complete eight-byte output range was validated above.
             unsafe {
                 core::ptr::write_unaligned(output as *mut u32, read_fd as u32);
-                core::ptr::write_unaligned((output + 4) as *mut u32, write_fd as u32);
+                core::ptr::write_unaligned(second_output as *mut u32, write_fd as u32);
             }
         },
     )
@@ -325,7 +328,7 @@ mod tests {
         let result = create_with_hooks(
             true,
             PipeFlags::default(),
-            |minimum| Some(minimum + 2),
+            |minimum| if minimum == 0 { Some(2) } else { Some(minimum) },
             || None,
             |_, _| {},
             |_, _| acquired += 1,
