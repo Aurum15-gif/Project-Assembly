@@ -349,7 +349,7 @@ mod tests {
         let result = create_with_hooks(
             true,
             flags,
-            |minimum| Some(minimum + 2),
+            |minimum| if minimum == 0 { Some(2) } else { Some(minimum) },
             || Some(3),
             |index, resource_flags| initialized = Some((index, resource_flags)),
             |fd, state| acquired.push((fd, state)),
