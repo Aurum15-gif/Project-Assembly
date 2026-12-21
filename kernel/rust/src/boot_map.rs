@@ -2175,7 +2175,7 @@ pub unsafe extern "sysv64" fn boot_map_plan_build(context_address: u64) -> u32 {
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct BootMapInstallInfo {
+pub(crate) struct BootMapInstallInfo {
     flags: u32,
     last_error: u32,
     root_physical: u64,
@@ -2186,7 +2186,7 @@ struct BootMapInstallInfo {
     failed_physical: u64,
     current_range: u32,
     plan_error: u32,
-    allocator_generation: u64,
+    pub(crate) allocator_generation: u64,
 }
 
 const _: () = {

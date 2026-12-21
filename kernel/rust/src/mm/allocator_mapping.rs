@@ -173,13 +173,13 @@ struct PagingInfo {
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
-struct PageAccessInfo {
+pub(super) struct PageAccessInfo {
     flags: u32,
     last_error: u32,
-    mapping_count: u32,
-    mapping_capacity: u32,
+    pub(super) mapping_count: u32,
+    pub(super) mapping_capacity: u32,
     mappings_pointer: u64,
-    allocator_generation: u64,
+    pub(super) allocator_generation: u64,
     virtual_address_bits: u32,
     reserved: u32,
 }
