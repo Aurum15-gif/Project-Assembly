@@ -221,14 +221,16 @@ Rust handles `arch_prctl` FS-base validation, MSR access and unaligned
 Rust handles `getgroups` count queries and copy-out, and checks the
 `setgroups` count, capability, input range and all IDs before replacing the list.
 
-Rust handles `time`, `times`, `clock_gettime`, `clock_getres` and
-`gettimeofday`, including clock selection, TSC conversions and user ranges.
-`clock_settime` and `settimeofday` check input and privilege in Rust, update
-the whole-second epoch and retain the timezone for later queries.
+Rust dispatches `time`, `times`, `clock_gettime`, `clock_getres`,
+`gettimeofday`, `clock_settime`, `settimeofday`, `adjtimex` and
+`clock_adjtime`. The shared TSC calibration, boot epoch and timezone state
+are Rust-owned; clock selection, TSC conversions, user ranges and capability
+checks remain in the Rust clock module.
 
-The nanosleep and clock_nanosleep timespec validation, TSC deadline calculation
-and calibrated spin waits are Rust; scheduler wait queues and interrupted remainder
-handling are not implemented in the current single-task model.
+Rust dispatches nanosleep and clock_nanosleep to the Rust timespec validation,
+TSC deadline and calibrated spin-wait routines; scheduler wait queues and
+interrupted remainder handling are not implemented in the current single-task
+model.
 
 The read-only `adjtimex` and `clock_adjtime` paths validate clock IDs,
 capabilities and modes and fill the unsynchronized timex record in Rust.

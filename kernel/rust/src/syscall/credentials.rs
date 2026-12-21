@@ -196,6 +196,19 @@ extern "sysv64" {
     fn kernel_user_caps_store(effective: u64, permitted: u64);
 }
 
+#[cfg(not(test))]
+pub fn current_effective_capabilities() -> u64 {
+    // SAFETY: the capability ABI returns the current effective set and
+    // does not access caller-controlled pointers.
+    unsafe { kernel_user_caps_load().effective }
+}
+
+#[cfg(test)]
+pub fn current_effective_capabilities() -> u64 {
+    // Unit tests inject capability values into the syscall-specific helpers.
+    0
+}
+
 #[cfg(target_os = "none")]
 macro_rules! kernel_symbol_pointer {
     ($symbol:ident, $pointer:ty) => {{

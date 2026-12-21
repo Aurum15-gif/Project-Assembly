@@ -126,10 +126,7 @@ EXTERN kernel_user_prlimit64
 EXTERN kernel_user_getgroups
 EXTERN kernel_user_setgroups
 EXTERN kernel_user_set_utsname
-EXTERN kernel_user_clock_syscall
 EXTERN kernel_user_signal_handler
-EXTERN kernel_user_nanosleep
-EXTERN kernel_user_clock_nanosleep
 EXTERN kernel_user_ioctl_readonly
 EXTERN kernel_user_sysinfo_write
 EXTERN kernel_user_poll
@@ -10354,8 +10351,6 @@ kernel_user_exit_handler:
     je .sys_write
     cmp rax, LINUX_SYS_BRK
     je .sys_brk
-    cmp rax, LINUX_SYS_NANOSLEEP
-    je .sys_nanosleep
     cmp rax, LINUX_SYS_WRITEV
     je .sys_writev
     cmp rax, LINUX_SYS_IOCTL
@@ -10406,16 +10401,6 @@ kernel_user_exit_handler:
     je .sys_set_utsname
     cmp rax, LINUX_SYS_ARCH_PRCTL
     je .sys_arch_prctl
-    cmp rax, LINUX_SYS_CLOCK_ADJTIME
-    je .sys_clock_control
-    cmp rax, LINUX_SYS_ADJTIMEX
-    je .sys_clock_control
-    cmp rax, LINUX_SYS_SETTIMEOFDAY
-    je .sys_clock_control
-    cmp rax, LINUX_SYS_CLOCK_SETTIME
-    je .sys_clock_control
-    cmp rax, LINUX_SYS_CLOCK_GETTIME
-    je .sys_clock_query
     cmp rax, LINUX_SYS_SET_MEMPOLICY
     je .sys_memory_policy
     cmp rax, LINUX_SYS_MBIND
@@ -10563,16 +10548,6 @@ kernel_user_exit_handler:
     je .sys_fcntl
     cmp rax, LINUX_SYS_SYSINFO
     je .sys_sysinfo
-    cmp rax, LINUX_SYS_TIMES
-    je .sys_clock_query
-    cmp rax, LINUX_SYS_CLOCK_GETRES
-    je .sys_clock_query
-    cmp rax, LINUX_SYS_TIME
-    je .sys_clock_query
-    cmp rax, LINUX_SYS_GETTIMEOFDAY
-    je .sys_clock_query
-    cmp rax, LINUX_SYS_CLOCK_NANOSLEEP
-    je .sys_clock_nanosleep
     cmp rax, LINUX_SYS_PREAD64
     je .sys_pread64
     cmp rax, LINUX_SYS_PWRITE64
@@ -11110,23 +11085,6 @@ kernel_user_exit_handler:
     lea rdx, [rel kernel_user_fs_saved]
     lea rcx, [rel kernel_user_saved_fs_base]
     call kernel_user_arch_prctl
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-
-.sys_clock_control:
-    call kernel_user_caps_load
-    mov r9, rax
-    jmp .sys_clock_call
-.sys_clock_query:
-    xor r9d, r9d
-.sys_clock_call:
-    mov rdi, rbx
-    mov rsi, [rel kernel_tsc_base]
-    mov rdx, [rel kernel_tsc_hz]
-    lea rcx, [rel kernel_boot_epoch_seconds]
-    lea r8, [rel kernel_user_timezone]
-    call kernel_user_clock_syscall
     mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
@@ -15402,28 +15360,6 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 
-.sys_clock_nanosleep:
-    ; Rust validates clock/flags/timespec and spins to an absolute or relative TSC deadline.
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov rdx, [rbx + IRQ_FRAME_RDX_OFFSET]
-    mov rcx, [rel kernel_tsc_base]
-    mov r8, [rel kernel_tsc_hz]
-    mov r9, [rel kernel_boot_epoch_seconds]
-    call kernel_user_clock_nanosleep
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-
-.sys_nanosleep:
-    ; Rust validates the request and spins for the requested calibrated duration.
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov rsi, [rel kernel_tsc_hz]
-    call kernel_user_nanosleep
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-
 .sys_ioctl:
     ; Consoles share a serial terminal. The read-only query path also
     ; returns ENOTTY for unsupported commands. Pipe handling is separate.
@@ -16113,7 +16049,6 @@ alignb 8
 ; System-wide state that outlives a process: the console terminal, the UTS
 ; and time-zone settings, the reboot policy and the ext4 snapshot status.
 kernel_user_winsize: resq 1
-kernel_user_timezone: resq 1
 kernel_user_termios_set: resb 1
 kernel_user_winsize_set: resb 1
 kernel_user_cad_enabled: resb 1

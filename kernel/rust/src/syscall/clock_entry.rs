@@ -23,6 +23,99 @@ const EFAULT: i64 = -14;
 const EINVAL: i64 = -22;
 const EOPNOTSUPP: i64 = -95;
 
+extern "sysv64" {
+    static mut kernel_tsc_base: u64;
+    static mut kernel_tsc_hz: u64;
+    static mut kernel_boot_epoch_seconds: u64;
+}
+
+/// Per-process timezone retained by gettimeofday and settimeofday.
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut kernel_user_timezone: u64 = 0;
+
+#[cfg(target_os = "none")]
+macro_rules! clock_global_pointer {
+    ($symbol:ident) => {{
+        let address: u64;
+        // SAFETY: RIP-relative LEA forms the flat-image symbol address without
+        // introducing a GOT relocation into kernel text.
+        unsafe {
+            core::arch::asm!(
+                "lea {}, [rip + {}]",
+                out(reg) address,
+                sym $symbol,
+                options(nomem, nostack, preserves_flags)
+            );
+        }
+        address as *mut u64
+    }};
+}
+
+#[cfg(target_os = "none")]
+#[inline]
+fn tsc_base_pointer() -> *mut u64 { clock_global_pointer!(kernel_tsc_base) }
+#[cfg(not(target_os = "none"))]
+#[inline]
+fn tsc_base_pointer() -> *mut u64 { unsafe { core::ptr::addr_of_mut!(kernel_tsc_base) } }
+
+#[cfg(target_os = "none")]
+#[inline]
+fn tsc_hz_pointer() -> *mut u64 { clock_global_pointer!(kernel_tsc_hz) }
+#[cfg(not(target_os = "none"))]
+#[inline]
+fn tsc_hz_pointer() -> *mut u64 { unsafe { core::ptr::addr_of_mut!(kernel_tsc_hz) } }
+
+#[cfg(target_os = "none")]
+#[inline]
+fn boot_epoch_pointer() -> *mut u64 { clock_global_pointer!(kernel_boot_epoch_seconds) }
+#[cfg(not(target_os = "none"))]
+#[inline]
+fn boot_epoch_pointer() -> *mut u64 { unsafe { core::ptr::addr_of_mut!(kernel_boot_epoch_seconds) } }
+
+#[cfg(target_os = "none")]
+#[inline]
+fn timezone_pointer() -> *mut u64 { clock_global_pointer!(kernel_user_timezone) }
+#[cfg(not(target_os = "none"))]
+#[inline]
+fn timezone_pointer() -> *mut u64 { core::ptr::addr_of_mut!(kernel_user_timezone) }
+
+/// Read the shared TSC calibration and wall-clock state for clock syscalls.
+pub fn clock_snapshot() -> (u64, u64, u64) {
+    // SAFETY: startup writes the calibration and RTC epoch before user mode;
+    // syscall entry serializes wall-clock updates.
+    unsafe {
+        (
+            core::ptr::read_volatile(tsc_base_pointer()),
+            core::ptr::read_volatile(tsc_hz_pointer()),
+            core::ptr::read_volatile(boot_epoch_pointer()),
+        )
+    }
+}
+
+/// Rust syscall-dispatch entry for the Linux clock/time family.
+#[no_mangle]
+pub extern "sysv64" fn kernel_user_clock_dispatch(frame: &IrqFrame) -> i64 {
+    let (base, hz, _) = clock_snapshot();
+    let needs_capability = matches!(
+        frame.rax,
+        ADJTIMEX | CLOCK_ADJTIME | CLOCK_SETTIME | SETTIMEOFDAY
+    );
+    // SAFETY: the capability ABI returns the effective set in RAX.
+    let effective = if needs_capability { super::credentials::current_effective_capabilities() } else { 0 };
+    // SAFETY: these are private kernel-owned globals; the syscall path is serialized.
+    unsafe {
+        kernel_user_clock_syscall(
+            frame,
+            base,
+            hz,
+            &mut *boot_epoch_pointer(),
+            &mut *timezone_pointer(),
+            effective,
+        )
+    }
+}
+
 fn optional_output(address: u64, size: u64) -> bool {
     address == 0 || kernel_user_range_writable(address, size) != 0
 }
@@ -184,6 +277,13 @@ pub extern "sysv64" fn kernel_user_clock_syscall(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dispatcher_wrapper_rejects_unknown_clock_syscall_numbers() {
+        let mut frame = IrqFrame::default();
+        frame.rax = u64::MAX;
+        assert_eq!(kernel_user_clock_dispatch(&frame), EINVAL);
+    }
 
     #[test]
     fn epoch_uses_elapsed_whole_seconds_and_preserves_nonzero_marker() {
