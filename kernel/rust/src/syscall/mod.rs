@@ -45,6 +45,7 @@ pub mod personality;
 pub mod reboot;
 pub mod close_range;
 pub mod credentials;
+pub mod module_control;
 pub mod sched_rr_interval;
 pub mod rt_sigpending;
 pub mod signal_state;
