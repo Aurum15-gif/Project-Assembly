@@ -1,4 +1,13 @@
 #!/usr/bin/env python3
+"""Boot QEMU with probe executables and dynamic images at /init.
+
+The probe checks its entry stack and process memory syscalls from CPL3, prints
+PA_INIT_PROBE_OK and exits with status 6 + argc. The cases cover a normal
+executable, execute-permission rejection, a shebang script with a symlinked
+interpreter, a missing script interpreter, missing/static/non-executable
+PT_INTERP targets, a valid dynamic interpreter that checks AT_BASE, AT_ENTRY
+and both images' relocated words, and rejection of unsupported PLT relocation
+metadata.
 """Boot QEMU with a probe executable at /init and require that the kernel
 starts it from the ext4 snapshot as a Linux process (M470).
 
