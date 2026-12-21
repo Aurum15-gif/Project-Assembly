@@ -34,6 +34,8 @@ pub mod mempolicy;
 pub mod numa_pages;
 #[path = "../../src/syscall/fd_table.rs"]
 pub mod fd_table;
+#[path = "../../src/syscall/pipe_io.rs"]
+pub mod pipe_io;
 #[path = "../../src/syscall/pipe.rs"]
 pub mod pipe;
 #[path = "../../src/syscall/open.rs"]
