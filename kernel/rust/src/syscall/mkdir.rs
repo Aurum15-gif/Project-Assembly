@@ -46,7 +46,7 @@ const fn parent_lookup_flags() -> u32 {
 /// Linux mkdir(path, mode).
 #[cfg(target_os = "none")]
 #[no_mangle]
-pub unsafe extern "sysv64" fn kernel_user_mkdir(path: u64, mode: u64) -> i64 {
+pub extern "sysv64" fn kernel_user_mkdir(path: u64, mode: u64) -> i64 {
     // SAFETY: this reuses the mkdirat implementation with AT_FDCWD.
     unsafe { kernel_user_mkdirat(AT_FDCWD as u64, path, mode) }
 }
@@ -54,7 +54,7 @@ pub unsafe extern "sysv64" fn kernel_user_mkdir(path: u64, mode: u64) -> i64 {
 /// Linux mkdirat(dirfd, path, mode).
 #[cfg(target_os = "none")]
 #[no_mangle]
-pub unsafe extern "sysv64" fn kernel_user_mkdirat(
+pub extern "sysv64" fn kernel_user_mkdirat(
     dirfd: u64,
     path: u64,
     mode: u64,
