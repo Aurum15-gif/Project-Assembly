@@ -32,6 +32,8 @@ pub mod mempolicy;
 pub mod numa_pages;
 #[path = "../../src/syscall/fd_table.rs"]
 pub mod fd_table;
+#[path = "../../src/syscall/open.rs"]
+pub mod open;
 #[path = "../../src/syscall/wait.rs"]
 pub mod wait;
 #[path = "../../src/syscall/fd_close.rs"]
@@ -52,12 +54,12 @@ pub mod reboot;
 pub mod mincore;
 #[path = "../../src/syscall/memory_control.rs"]
 pub mod memory_control;
+#[path = "../../src/syscall/process_vm.rs"]
+pub mod process_vm;
 #[path = "../../src/syscall/process_reset.rs"]
 pub mod process_reset;
 #[path = "../../src/syscall/task_identity.rs"]
 pub mod task_identity;
-#[path = "../../src/syscall/process_vm.rs"]
-pub mod process_vm;
 #[path = "../../src/syscall/dispatch.rs"]
 pub mod dispatch;
 #[path = "../../src/syscall/nr.rs"]
@@ -1590,4 +1592,19 @@ pub extern "sysv64" fn paging_space_unmap_page(
         paging_global_lock_release();
         status
     }
+}
+
+
+// The production kernel links ext4_snapshot_create from kernel/entry.asm.
+// The native Rust-only host harness does not assemble that file; keep a
+// host-only ABI symbol so unrelated host tests can load the shared library.
+// Open/create mutation integration is exercised by the kernel/OVMF path.
+#[cfg(not(target_os = "none"))]
+#[no_mangle]
+pub extern "sysv64" fn ext4_snapshot_create(
+    _parent: u64,
+    _mode: u32,
+    _kind: u32,
+) -> i64 {
+    -95 // EOPNOTSUPP: the host harness has no NASM snapshot mutation backend.
 }

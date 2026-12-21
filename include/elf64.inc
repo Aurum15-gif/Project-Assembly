@@ -509,8 +509,6 @@ endstruc
 %define LINUX_SCHED_RR         2
 %define LINUX_SCHED_IDLE       5
 %define LINUX_RT_PRIORITY_MAX  99
-%define LINUX_SYS_GETRLIMIT    97
-%define LINUX_SYS_SETRLIMIT    160
 %define LINUX_SYS_NEWFSTATAT   262
 %define LINUX_AT_SYMLINK_NOFOLLOW 0x100
 %define LINUX_AT_EMPTY_PATH    0x1000
@@ -811,7 +809,6 @@ endstruc
 %define LINUX_KCMP_TYPES       8
 %define LINUX_INIT_PID         1
 
-%define LINUX_SYS_PRLIMIT64    302
 %define LINUX_SYS_GETCWD       79
 %define LINUX_ENOENT           2
 %define LINUX_SYS_OPEN         2

@@ -1,9 +1,9 @@
 //! Linux x86-64 syscall routing on the validated, normalized interrupt frame.
 
 use super::{
-    fd_close, clock_entry, fd_cloexec, fd_dup, fd_table, flock, futex, getcpu, wait, getrusage, itimer, memory_control as memory, nr, personality, priority, process_vm, robust_list, rseq,
+    fd_close, clock_entry, fd_cloexec, fd_dup, fd_table, flock, futex, getcpu, wait, getrusage, itimer, memory_control as memory, nr, personality, priority, robust_list, rseq,
     sched_getaffinity, sched_policy_query, sched_policy_state, sched_policy_update, sched_priority_range, sched_rr_interval, sched_setaffinity,
-    set_tid_address, task_identity as task, credentials, fadvise, getrandom, groups, sleep, sysinfo, umask, user_ids, utsname, IrqFrame,
+    set_tid_address, task_identity as task, credentials, fadvise, getrandom, groups, rlimit, sleep, sysinfo, umask, user_ids, utsname, IrqFrame,
 };
 
 const FALLBACK: u32 = 0;
@@ -16,6 +16,7 @@ const EXIT: u32 = 2;
 pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
     let (a, b, c) = (frame.rdi, frame.rsi, frame.rdx);
     let result = match frame.rax {
+        nr::GETRLIMIT | nr::SETRLIMIT | nr::PRLIMIT64 => rlimit::read_from_frame(frame),
         #[cfg(not(test))]
         nr::SETUID | nr::SETGID | nr::SETREUID | nr::SETREGID
         | nr::SETRESUID | nr::SETRESGID | nr::SETFSUID | nr::SETFSGID => {
@@ -73,8 +74,8 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         nr::PKEY_FREE => memory::EINVAL, // No key can have been allocated.
         nr::MINCORE => super::mincore::kernel_user_mincore(a, b, c),
         nr::MEMBARRIER => super::membarrier::membarrier(a as u32, b as u32),
-        nr::PROCESS_VM_READV | nr::PROCESS_VM_WRITEV => process_vm::kernel_user_process_vm(frame),
 
+        nr::PROCESS_VM_READV | nr::PROCESS_VM_WRITEV => super::process_vm::kernel_user_process_vm(frame),
         nr::GETPID => task::current(task::PID_OFFSET, 0),
         nr::GETTID => task::current(task::TID_OFFSET, 0),
         nr::GETPPID => task::current(task::PPID_OFFSET, 0),
