@@ -9,7 +9,8 @@ backend, or proof that a replacement root can safely be loaded.
 
 ## ABI
 
-Include include/transition_state.inc for the 144-byte BSP_TRANSITION_STATE record
+Use the 144-byte BSP_TRANSITION_STATE record (`BspTransitionState` in
+kernel/rust/src/address_space_build.rs, size and offsets asserted there)
 and call arch_capture_transition_state with RDI pointing to the record.
 EAX returns BSP_TRANSITION_CAPTURE_ERROR_*.
 

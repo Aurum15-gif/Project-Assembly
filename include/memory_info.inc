@@ -9,7 +9,6 @@
 %define MEMORY_MAP_DESCRIPTOR_VERSION 1
 %define MEMORY_MAP_DESCRIPTOR_MIN      40
 %define MEMORY_MAP_DESCRIPTOR_MAX      4096
-%define MEMORY_MAP_PAGE_SHIFT          12
 %define MEMORY_MAP_MAX_RESERVATIONS    5
 
 %define MEMORY_MAP_FLAG_VALID              (1 << 0)
@@ -124,11 +123,6 @@ endstruc
 ; Canonical page-aligned candidate ranges after removing every reserved type and
 ; boot-owned overlay. This remains a plan only; no physical page is allocated.
 %define MEMORY_USABLE_MAX_RANGES          1024
-%define MEMORY_USABLE_FLAG_VALID          (1 << 0)
-%define MEMORY_USABLE_FLAG_CAPACITY       (1 << 1)
-%define MEMORY_USABLE_FLAG_OVERLAP        (1 << 2)
-%define MEMORY_USABLE_FLAG_INPUT_INVALID  (1 << 3)
-%define MEMORY_USABLE_FLAG_OVERFLOW       (1 << 4)
 
 struc MEMORY_USABLE_RANGE
     .base:          resq 1

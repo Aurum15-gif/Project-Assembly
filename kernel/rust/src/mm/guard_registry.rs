@@ -1,8 +1,8 @@
 //! AP stack guard registry storage, validation, reservation, and release.
 //!
 //! The NASM paging module retains its existing callers and resolves these
-//! stable System V exports and registry statics. The static layouts match
-//! include/paging_guard.inc.
+//! stable System V exports and registry statics. The record layouts are
+//! fixed by the size assertions below.
 
 use core::mem::size_of;
 use core::ptr::{read, read_volatile, write_volatile};
@@ -394,7 +394,7 @@ pub extern "sysv64" fn paging_guard_forget_root(root_physical: u64) -> u32 {
 }
 
 
-// AP guard reservation request. This is the fixed 56-byte include/paging_guard.inc ABI.
+// AP guard reservation request. This is a fixed 56-byte ABI.
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct PagingGuardReservation {

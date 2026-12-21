@@ -86,7 +86,6 @@ endstruc
 %define NVME_NS_NLBAF           0x19
 %define NVME_NS_FLBAS           0x1A
 %define NVME_NS_LBAF            0x80
-%define NVME_NS_LBAF_SIZE       4
 %define NVME_NS_LBAF_METADATA   0x00
 %define NVME_NS_LBAF_DATA_SIZE  0x02
 %define NVME_NS_LBAF_COUNT_MAX  16

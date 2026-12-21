@@ -97,8 +97,6 @@ endstruc
 %define AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_RUNNING           4
 %define AP_TRAMPOLINE_CPU_LOCAL_GDT_BYTES               56
 %define AP_TRAMPOLINE_STACK_SLICE_SIZE                  0x1000
-%define AP_TRAMPOLINE_AP_THREAD_A_STACK_OFFSET             0x4000
-%define AP_TRAMPOLINE_AP_THREAD_B_STACK_OFFSET             0x5000
 %define AP_TRAMPOLINE_SCHEDULER_STACK_BYTES                0x6000
 %define AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_OFFLINE      (1 << 0)
 %define AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_ADMIT_REQUEST (1 << 1)
@@ -264,20 +262,7 @@ endstruc
 ; ledger publication remains unresolved. Recovery must independently verify
 ; the target leaf before retrying ledger publication; it must never replay the
 ; PTE commit while the outcome is uncertain.
-%define AP_TRAMPOLINE_MAP_TXN_STATE_EMPTY                  0
-%define AP_TRAMPOLINE_MAP_TXN_STATE_PREPARED               1
-%define AP_TRAMPOLINE_MAP_TXN_STATE_MAPPING_STACK          2
-%define AP_TRAMPOLINE_MAP_TXN_STATE_MAPPING_CPU_LOCAL      3
-%define AP_TRAMPOLINE_MAP_TXN_STATE_MAPPING_RECOVERY      4
-%define AP_TRAMPOLINE_MAP_TXN_STATE_COMMITTED_UNLEDGERED   5
-%define AP_TRAMPOLINE_MAP_TXN_STATE_LEDGER_PARTIAL         6
-%define AP_TRAMPOLINE_MAP_TXN_STATE_LEDGERED               7
-%define AP_TRAMPOLINE_MAP_TXN_STATE_ROLLBACK_REQUIRED      8
 
-%define AP_TRAMPOLINE_MAP_TXN_FLAG_VALID                   (1 << 0)
-%define AP_TRAMPOLINE_MAP_TXN_PENDING_NONE                 0
-%define AP_TRAMPOLINE_MAP_TXN_PENDING_STACK                1
-%define AP_TRAMPOLINE_MAP_TXN_PENDING_CPU_LOCAL            2
 
 struc AP_TRAMPOLINE_MAP_TRANSACTION
     .state:                         resd 1
@@ -409,10 +394,6 @@ endstruc
     %error "AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT must remain exactly 56 bytes"
 %endif
 
-%define AP_TRAMPOLINE_MIN_STACK_BYTES       4096
-%define AP_TRAMPOLINE_MAX_STACK_BYTES       65536
-%define AP_TRAMPOLINE_MAX_CPU_LOCAL_BYTES   16384
-%define AP_TRAMPOLINE_MAX_ENTRY_CODE_BYTES  1048576
 
 ; ap_trampoline_prepare(RDI=AP_TRAMPOLINE_REQUEST *) -> AP_TRAMPOLINE_STATUS_*.
 ; `validate_page` receives RDI=request and returns EAX=1 only if the physical
@@ -429,45 +410,7 @@ endstruc
 ; root retirement, one-page unmap, root finalization, and allocator release APIs.
 ; It must return DONE/ALREADY only after independently verifying the exact
 ; postcondition; RETRY/UNCERTAIN leave the operation pending for recovery.
-%define AP_TRAMPOLINE_LIFECYCLE_STATE_EMPTY                 0
-%define AP_TRAMPOLINE_LIFECYCLE_STATE_ALLOCATE              1
-%define AP_TRAMPOLINE_LIFECYCLE_STATE_MAP                   2
-%define AP_TRAMPOLINE_LIFECYCLE_STATE_BIND                  3
-%define AP_TRAMPOLINE_LIFECYCLE_STATE_INITIALIZE            4
-%define AP_TRAMPOLINE_LIFECYCLE_STATE_READY                 5
-%define AP_TRAMPOLINE_LIFECYCLE_STATE_RETIRE_ROOT            6
-%define AP_TRAMPOLINE_LIFECYCLE_STATE_UNMAP_CPU_LOCAL        7
-%define AP_TRAMPOLINE_LIFECYCLE_STATE_UNMAP_STACK            8
-%define AP_TRAMPOLINE_LIFECYCLE_STATE_FINALIZE_ROOT          9
-%define AP_TRAMPOLINE_LIFECYCLE_STATE_RELEASE_CPU_LOCAL     10
-%define AP_TRAMPOLINE_LIFECYCLE_STATE_RELEASE_STACK         11
-%define AP_TRAMPOLINE_LIFECYCLE_STATE_COMPLETE              12
-%define AP_TRAMPOLINE_LIFECYCLE_STATE_FAILED        0x80000000
 
-%define AP_TRAMPOLINE_LIFECYCLE_FLAG_VALID          (1 << 0)
-%define AP_TRAMPOLINE_LIFECYCLE_FLAG_TEARDOWN       (1 << 1)
-
-%define AP_TRAMPOLINE_LIFECYCLE_CONTEXT_VALID       (1 << 0)
-%define AP_TRAMPOLINE_LIFECYCLE_CONTEXT_AP_QUIESCED (1 << 1)
-
-%define AP_TRAMPOLINE_LIFECYCLE_CALLBACK_DONE       0
-%define AP_TRAMPOLINE_LIFECYCLE_CALLBACK_ALREADY    1
-%define AP_TRAMPOLINE_LIFECYCLE_CALLBACK_RETRY      2
-%define AP_TRAMPOLINE_LIFECYCLE_CALLBACK_UNCERTAIN  3
-%define AP_TRAMPOLINE_LIFECYCLE_CALLBACK_FATAL     4
-%define AP_TRAMPOLINE_LIFECYCLE_UNMAP_ACTION_DONE     0
-%define AP_TRAMPOLINE_LIFECYCLE_UNMAP_ACTION_ALREADY   1
-%define AP_TRAMPOLINE_LIFECYCLE_UNMAP_ACTION_RETRY     2
-%define AP_TRAMPOLINE_LIFECYCLE_UNMAP_ACTION_FATAL     3
-
-%define AP_TRAMPOLINE_LIFECYCLE_STATUS_OK           0
-%define AP_TRAMPOLINE_LIFECYCLE_STATUS_INVALID      1
-%define AP_TRAMPOLINE_LIFECYCLE_STATUS_STATE        2
-%define AP_TRAMPOLINE_LIFECYCLE_STATUS_CONTEXT      3
-%define AP_TRAMPOLINE_LIFECYCLE_STATUS_RETRY        4
-%define AP_TRAMPOLINE_LIFECYCLE_STATUS_UNCERTAIN    5
-%define AP_TRAMPOLINE_LIFECYCLE_STATUS_FATAL        6
-%define AP_TRAMPOLINE_LIFECYCLE_STATUS_GENERATION   7
 
 ; A durable 128-byte journal. Cursor indices are processed in descending order
 ; so unmapping and physical release follow reverse acquisition order. The
@@ -526,7 +469,6 @@ endstruc
 ; rules. launch_state_validate is called for every teardown operation:
 ;   RDI=APIC_ID, RSI=launch generation, RDX=target root PA, RCX=launch_cookie
 ;   EAX=1 only when the AP is authoritatively proven never to have used the root.
-%define AP_TRAMPOLINE_LIFECYCLE_ADAPTER_VALID 1
 struc AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER
     .resource_record:       resq 1 ; AP_TRAMPOLINE_RESOURCE_RECORD *
     .request:               resq 1 ; AP_TRAMPOLINE_REQUEST *

@@ -62,7 +62,7 @@ mutation lock.
 `PAGING_GUARD_RESERVATION` is a fixed 56-byte request. The internal registry
 row is 64 bytes. Existing AP resource, request, mapping journal, and paging
 space ABIs are unchanged. Constants and field offsets are defined in
-`include/paging_guard.inc`.
+`kernel/rust/src/mm/guard_registry.rs`, which asserts both record sizes.
 
 ## Validation boundary
 

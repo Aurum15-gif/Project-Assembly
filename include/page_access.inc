@@ -18,8 +18,6 @@
 ; mutations with the allocator's required global lock and recheck generation.
 
 %define PAGE_ACCESS_MAX_MAPPINGS       256
-%define PAGE_ACCESS_PAGE_SHIFT         12
-%define PAGE_ACCESS_PAGE_SIZE          4096
 
 %define PAGE_ACCESS_FLAG_VALID         (1 << 0)
 

@@ -37,7 +37,6 @@ PAGING_SPACE_RUST = "\n".join(
     )
 )
 PAGING_ROOT_SET_ABI = (ROOT / "include/paging_root_set.inc").read_text()
-PAGING_TEARDOWN_ABI = (ROOT / "include/paging_teardown.inc").read_text()
 BOOT_MAP_INFO = (ROOT / "include/boot_map.inc").read_text()
 LINKER = (ROOT / "kernel/linker.ld").read_text()
 AML_RUST = (ROOT / "kernel/rust/src/firmware/aml.rs").read_text()
