@@ -11528,12 +11528,12 @@ class RustTimeSyscallTests(unittest.TestCase):
         storage = (ctypes.c_ubyte * 33)(*([0xA5] * 33))
         output = ctypes.c_void_p(ctypes.addressof(storage) + 1)
         self.assertEqual(self.times_read(output, 0, 0), 0)
-        self.assertEqual(bytes(storage)[1:33], b"\\x00" * 32)
+        self.assertEqual(bytes(storage)[1:33], b"\x00" * 32)
 
     def test_times_returns_zero_when_tsc_rate_is_below_user_hz(self):
         storage = (ctypes.c_ubyte * 32)(*([0xA5] * 32))
         self.assertEqual(self.times_read(ctypes.cast(storage, ctypes.c_void_p), 0, 99), 0)
-        self.assertEqual(bytes(storage), b"\\x00" * 32)
+        self.assertEqual(bytes(storage), b"\x00" * 32)
         self.assertEqual(self.times_read(None, 0, 0), 0)
 
     def test_times_returns_bounded_ticks_with_a_calibrated_tsc(self):
@@ -11543,6 +11543,4 @@ class RustTimeSyscallTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main(verbosity=2)
-
     unittest.main(verbosity=2)
