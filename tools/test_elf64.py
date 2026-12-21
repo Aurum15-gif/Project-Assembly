@@ -10616,6 +10616,15 @@ class RustBrkSyscallTests(unittest.TestCase):
         self.base = ctypes.addressof(self.heap) + 1
         self.limit = self.base + 32
 
+    def test_process_reset_discards_the_previous_executables_break(self):
+        reset = self.library.kernel_user_process_reset
+        reset.argtypes = []
+        reset.restype = None
+        current = ctypes.c_uint64.in_dll(self.library, "kernel_user_current_break")
+        current.value = self.base + 7
+        reset()
+        self.assertEqual(current.value, 0)
+
     def test_shrink_then_regrow_clears_only_exposed_bytes(self):
         base, limit = self.base, self.limit
         self.assertEqual(self.brk(limit, base + 3, base, limit), base + 3)

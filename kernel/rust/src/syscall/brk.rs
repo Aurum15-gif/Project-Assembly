@@ -57,6 +57,12 @@ fn current_break_pointer() -> *mut u64 { brk_state_pointer!(kernel_user_current_
 #[inline]
 fn current_break_pointer() -> *mut u64 { core::ptr::addr_of_mut!(kernel_user_current_break) }
 
+/// Force the first brk query to consult the new executable's load plan.
+pub(super) fn reset() {
+    // SAFETY: process replacement has exclusive access to the saved break.
+    unsafe { core::ptr::write_volatile(current_break_pointer(), 0) };
+}
+
 fn brk_dispatch_with_state(
     current_state: u64,
     requested: u64,

@@ -15908,8 +15908,10 @@ alignb 8
 kernel_user_termios: resb LINUX_TERMIOS_SIZE
 ; M470: the running process's address-space layout, set before it is entered.
 alignb 8
-kernel_user_heap_base: resq 1
-kernel_user_heap_limit: resq 1
+kernel_user_heap_base:
+    resq 1
+kernel_user_heap_limit:
+    resq 1
 kernel_user_mmap_base: resq 1
 kernel_user_mmap_limit: resq 1
 kernel_user_stack_bytes: resq 1
