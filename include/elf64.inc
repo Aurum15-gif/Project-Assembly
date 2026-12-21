@@ -472,7 +472,6 @@ endstruc
 
 ; M228: Linux x86-64 system-call numbers and errno values used so far.
 %define LINUX_SYS_WRITE        1
-%define LINUX_SYS_BRK          12
 %define LINUX_SYS_ARCH_PRCTL   158
 %define LINUX_EPERM            1
 %define LINUX_EACCES          13
