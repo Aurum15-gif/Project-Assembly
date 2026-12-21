@@ -61,4 +61,5 @@ pub mod sched_policy_state;
 pub mod sched_priority_range;
 pub mod membarrier;
 pub mod umask;
+pub mod io_permissions;
 pub mod poll;
