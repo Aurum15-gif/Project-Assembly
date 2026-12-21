@@ -32,6 +32,8 @@ pub mod mempolicy;
 pub mod numa_pages;
 #[path = "../../src/syscall/fd_table.rs"]
 pub mod fd_table;
+#[path = "../../src/syscall/lseek.rs"]
+pub mod lseek;
 #[path = "../../src/syscall/wait.rs"]
 pub mod wait;
 #[path = "../../src/syscall/fd_close.rs"]
