@@ -6,6 +6,7 @@ pub mod task_identity;
 pub mod sched_rr_interval;
 pub mod ioprio;
 pub mod priority;
+pub mod sched_getaffinity;
 pub mod sched_policy_update;
 pub mod membarrier;
 pub mod umask;

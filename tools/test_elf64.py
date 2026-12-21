@@ -11451,5 +11451,26 @@ class RustSchedPolicyUpdateTests(unittest.TestCase):
         self.assertEqual(self.update(999, 1, 0, 0, 0) & 0xffffffff, 0xffff_ffea)
 
 
+class RustSchedGetaffinityTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.library = rust_harness.load()
+        if cls.library is None:
+            raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
+        cls.getaffinity = cls.library.kernel_user_sched_getaffinity
+        cls.getaffinity.argtypes = [
+            ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64
+        ]
+        cls.getaffinity.restype = ctypes.c_int64
+
+    def test_rejects_noncurrent_pid_before_mask_validation(self):
+        self.assertEqual(self.getaffinity(2, 8, 0), -3)
+        self.assertEqual(self.getaffinity((1 << 64) - 1, 8, 0), -3)
+
+    def test_rejects_short_or_non_word_sized_mask(self):
+        self.assertEqual(self.getaffinity(0, 7, 0), -22)
+        self.assertEqual(self.getaffinity(1, 9, 0), -22)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

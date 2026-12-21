@@ -30,6 +30,8 @@ pub mod sched_rr_interval;
 pub mod ioprio;
 #[path = "../../src/syscall/priority.rs"]
 pub mod priority;
+#[path = "../../src/syscall/sched_getaffinity.rs"]
+pub mod sched_getaffinity;
 #[path = "../../src/syscall/sched_policy_update.rs"]
 pub mod sched_policy_update;
 #[path = "../../src/syscall/membarrier.rs"]
