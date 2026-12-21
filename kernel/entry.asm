@@ -10582,8 +10582,6 @@ kernel_user_exit_handler:
     cmp rax, LINUX_SYS_SYMLINKAT
     je .sys_symlinkat
     ; M377: legacy path-mutating calls: no path resolves yet.
-    cmp rax, LINUX_SYS_TRUNCATE
-    je .sys_truncate
     cmp rax, LINUX_SYS_RENAME
     je .sys_rename
     cmp rax, LINUX_SYS_MKDIR
@@ -10748,8 +10746,6 @@ kernel_user_exit_handler:
     je .sys_snapshot_sync
     cmp rax, LINUX_SYS_SYNCFS
     je .sys_syncfs
-    cmp rax, LINUX_SYS_FTRUNCATE
-    je .sys_ftruncate
     cmp rax, LINUX_SYS_CAPGET
     je .sys_capget
     cmp rax, LINUX_SYS_CAPSET
@@ -12206,61 +12202,6 @@ kernel_user_exit_handler:
     jmp .sys_ret_zero
 .sys_capset_eperm:
     jmp .sys_getrlimit_eperm
-
-.sys_truncate:
-    cmp qword [rbx + IRQ_FRAME_RSI_OFFSET], 0
-    jl .sys_dup_einval
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov esi, LINUX_AT_FDCWD
-    mov edx, 1
-    call ext4_root_path_lookup
-    test edx, edx
-    jz .sys_truncate_node
-    cmp edx, 1
-    je .sys_ret_eio
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
-.sys_truncate_node:
-    cmp dword [rax + EXT4_NODE.kind], 2
-    je .sys_read_isdir
-    cmp dword [rax + EXT4_NODE.kind], 1
-    jne .sys_dup_einval
-    mov r13, rax
-    mov rdi, r13
-    mov esi, 2
-    xor edx, edx
-    call ext4_node_permission
-    test rax, rax
-    js .sys_open_error
-    mov rdi, r13
-    jmp .sys_resize_file
-
-.sys_ftruncate:
-    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    call kernel_user_fd_state
-    test eax, eax
-    jz .sys_ret_ebadf
-    test qword [rbx + IRQ_FRAME_RSI_OFFSET], -1
-    js .sys_dup_einval
-    and eax, LINUX_FD_TYPE_MASK
-    test eax, LINUX_FD_EXT4_READ
-    jz .sys_dup_einval
-    and eax, LINUX_FD_PIPE_INDEX_MASK
-    imul eax, eax, LINUX_EXT4_FD_SIZE
-    lea rcx, [rel kernel_user_ext4_files]
-    add rcx, rax
-    cmp dword [rcx + LINUX_EXT4_FD_IN_USE], 1
-    jne .sys_ret_ebadf
-    test dword [rcx + LINUX_EXT4_FD_FLAGS], 3
-    jz .sys_dup_einval
-    mov rdi, [rcx + LINUX_EXT4_FD_NODE]
-.sys_resize_file:
-    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    call ext4_user_resize_file
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
-    xor eax, eax
-    jmp .user_exit_return
 
 .sys_fsync:
     ; Rust validates fsync/fdatasync descriptors before snapshot writeback.
