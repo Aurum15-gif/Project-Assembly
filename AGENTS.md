@@ -3,18 +3,8 @@
 Read this file at the start of every task. Follow the owner's decisions in
 [docs/VISION.md](docs/VISION.md) and the work list in [STATUS.md](STATUS.md).
 
-## Which instructions win
-
-1. The owner's direct requests in the current conversation, for that task.
-   If one conflicts with a repository rule here, follow the owner within
-   applicable platform and tool constraints and identify the overridden rule.
-2. This file, subject to higher-priority platform instructions.
-3. Other compatible project preferences.
-
 ## Execution contract (mandatory)
 
-- A request to continue, advance, or work on Project Assembly is an execution
-  request, not a request for a plan, permission check, or status report.
 - After reading the required instructions, list the open PRs first. If any
   exist, the work for this turn is to get them merged, oldest first (see
   "Finish open PRs before starting new ones"). Only when no open PR remains,
@@ -22,8 +12,7 @@ Read this file at the start of every task. Follow the owner's decisions in
   highest-priority actionable slice.
 - In the same turn, implement a coherent change, publish it through the
   branch/PR workflow, and inspect applicable exact-head CI results as available.
-  Correct failures. While CI runs, prepare the next change locally; do not
-  publish it until the current PR has merged.
+  Correct failures.
 - Reading files, identifying a target, and describing
   intended work are prerequisites, not completed work. Do not issue a final
   response at any of these points while an actionable tool operation remains.
@@ -59,8 +48,6 @@ Read this file at the start of every task. Follow the owner's decisions in
   that scope and do not expand into unrelated work.
 - Choose what to build next and in what order yourself, from `STATUS.md`.
   Do not ask the owner to pick between next steps.
-- Stop only at a genuine blocker, or for a decision
-  these files cannot reasonably settle. Pending CI is none of these.
 
 ## Communication with the owner
 
