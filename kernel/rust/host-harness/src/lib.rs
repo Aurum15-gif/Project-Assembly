@@ -76,6 +76,8 @@ pub mod futex;
 pub mod sigaltstack;
 #[path = "../../src/syscall/getrandom.rs"]
 pub mod getrandom;
+#[path = "../../src/syscall/readlink.rs"]
+pub mod readlink;
 #[path = "../../src/syscall/adjtimex.rs"]
 pub mod adjtimex;
 #[path = "../../src/syscall/prctl_name.rs"]

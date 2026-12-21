@@ -29,6 +29,7 @@ pub mod itimer;
 pub mod futex;
 pub mod sigaltstack;
 pub mod getrandom;
+pub mod readlink;
 pub mod adjtimex;
 pub mod prctl_name;
 pub mod prctl;

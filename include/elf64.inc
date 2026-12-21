@@ -895,9 +895,7 @@ endstruc
 %define LINUX_TTY_RDEV         0x8800
 %define LINUX_TTY_BLKSIZE      1024
 %define LINUX_SYS_ACCESS       21
-%define LINUX_SYS_READLINK     89
 %define LINUX_SYS_OPENAT       257
-%define LINUX_SYS_READLINKAT   267
 %define LINUX_SYS_FACCESSAT    269
 %define LINUX_ERANGE           34
 %define LINUX_ESRCH            3
