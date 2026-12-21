@@ -127,6 +127,9 @@ EXTERN kernel_user_groups_replace
 EXTERN kernel_user_utsname_write
 EXTERN kernel_user_utsname_set
 EXTERN kernel_user_clock_gettime
+EXTERN kernel_user_rt_sigaction
+EXTERN kernel_user_rt_sigprocmask
+EXTERN kernel_user_signal_handler
 EXTERN kernel_user_nanosleep
 EXTERN kernel_user_clock_nanosleep
 EXTERN kernel_user_clock_getres
@@ -15026,9 +15029,10 @@ kernel_user_exit_handler:
     cmp byte [r13 + LINUX_PIPE_READERS_OFFSET], 0
     jne .sys_write_pipe_reader
 .sys_write_pipe_noreader:
-    lea rcx, [rel kernel_user_sigactions]
-    cmp qword [rcx + (LINUX_SIGPIPE - 1) * 32], 0
-    jne .sys_write_pipe_epipe
+    mov edi, LINUX_SIGPIPE
+    call kernel_user_signal_handler
+    test rax, rax
+    jnz .sys_write_pipe_epipe
     mov qword [rbx + IRQ_FRAME_RDI_OFFSET], LINUX_SIGNAL_EXIT_BASE + LINUX_SIGPIPE
     jmp .sys_exit
 .sys_write_pipe_epipe:
@@ -15130,10 +15134,8 @@ kernel_user_exit_handler:
     ja .sys_signal_einval
     test r13, r13
     jz .sys_ret_zero
-    lea rax, [r13 - 1]
-    shl rax, 5
-    lea rcx, [rel kernel_user_sigactions]
-    mov rax, [rcx + rax]             ; sa_handler
+    mov rdi, r13
+    call kernel_user_signal_handler
     cmp rax, LINUX_SIG_IGN
     je .sys_ret_zero
     test rax, rax
@@ -18061,111 +18063,27 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 
 .sys_rt_sigaction:
-    ; M241: record per-signal actions (delivery is a later milestone).
-    ; The old action is copied out before the new one is installed.
-    cmp qword [rbx + IRQ_FRAME_R10_OFFSET], LINUX_SIGSET_SIZE
-    jne .sys_signal_einval
-    mov r13, [rbx + IRQ_FRAME_RDI_OFFSET]
-    lea rax, [r13 - 1]
-    cmp rax, LINUX_NSIG
-    jae .sys_signal_einval
-    mov r14, [rbx + IRQ_FRAME_RSI_OFFSET]
-    test r14, r14
-    jz .sys_sigaction_no_act
-    cmp r13, LINUX_SIGKILL
-    je .sys_signal_einval
-    cmp r13, LINUX_SIGSTOP
-    je .sys_signal_einval
-    mov rdi, r14
-    mov esi, LINUX_SIGACTION_SIZE
-    call kernel_user_range_readable
-    test eax, eax
-    jz .sys_signal_efault
-.sys_sigaction_no_act:
-    mov r15, [rbx + IRQ_FRAME_RDX_OFFSET]
-    test r15, r15
-    jz .sys_sigaction_no_oact
-    mov rdi, r15
-    mov esi, LINUX_SIGACTION_SIZE
-    call kernel_user_range_writable
-    test eax, eax
-    jz .sys_signal_efault
-.sys_sigaction_no_oact:
-    lea r12, [rel kernel_user_sigactions]
-    lea rax, [r13 - 1]
-    shl rax, 5
-    add r12, rax
-    test r15, r15
-    jz .sys_sigaction_install
-    mov rax, [r12]
-    mov [r15], rax
-    mov rax, [r12 + 8]
-    mov [r15 + 8], rax
-    mov rax, [r12 + 16]
-    mov [r15 + 16], rax
-    mov rax, [r12 + 24]
-    mov [r15 + 24], rax
-.sys_sigaction_install:
-    test r14, r14
-    jz .sys_ret_zero
-    mov rax, [r14]
-    mov [r12], rax
-    mov rax, [r14 + 8]
-    mov [r12 + 8], rax
-    mov rax, [r14 + 16]
-    mov [r12 + 16], rax
-    mov rax, [r14 + 24]
-    mov [r12 + 24], rax
-    jmp .sys_ret_zero
+    ; Rust validates, snapshots and records the signal disposition.
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov rdx, [rbx + IRQ_FRAME_RDX_OFFSET]
+    mov rcx, [rbx + IRQ_FRAME_R10_OFFSET]
+    call kernel_user_rt_sigaction
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
+    xor eax, eax
+    jmp .user_exit_return
 
 .sys_rt_sigprocmask:
-    ; M241: track the blocked-signal mask. SIGKILL/SIGSTOP stay unblockable.
-    cmp qword [rbx + IRQ_FRAME_R10_OFFSET], LINUX_SIGSET_SIZE
-    jne .sys_signal_einval
-    mov r14, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov r15, [rbx + IRQ_FRAME_RDX_OFFSET]
-    test r14, r14
-    jz .sys_sigprocmask_how_ok
-    cmp qword [rbx + IRQ_FRAME_RDI_OFFSET], LINUX_SIG_SETMASK
-    ja .sys_signal_einval
-    mov rdi, r14
-    mov esi, LINUX_SIGSET_SIZE
-    call kernel_user_range_readable
-    test eax, eax
-    jz .sys_signal_efault
-.sys_sigprocmask_how_ok:
-    test r15, r15
-    jz .sys_sigprocmask_apply
-    mov rdi, r15
-    mov esi, LINUX_SIGSET_SIZE
-    call kernel_user_range_writable
-    test eax, eax
-    jz .sys_signal_efault
-    mov rax, [rel kernel_user_sigmask]
-    mov [r15], rax
-.sys_sigprocmask_apply:
-    test r14, r14
-    jz .sys_ret_zero
-    mov rax, [r14]
-    mov rcx, ~LINUX_UNBLOCKABLE_MASK
-    and rax, rcx
-    mov rdx, [rel kernel_user_sigmask]
-    mov rcx, [rbx + IRQ_FRAME_RDI_OFFSET]
-    cmp rcx, LINUX_SIG_BLOCK
-    jne .sys_sigprocmask_not_block
-    or rdx, rax
-    jmp .sys_sigprocmask_store
-.sys_sigprocmask_not_block:
-    cmp rcx, LINUX_SIG_UNBLOCK
-    jne .sys_sigprocmask_set
-    not rax
-    and rdx, rax
-    jmp .sys_sigprocmask_store
-.sys_sigprocmask_set:
-    mov rdx, rax
-.sys_sigprocmask_store:
-    mov [rel kernel_user_sigmask], rdx
-    jmp .sys_ret_zero
+    ; Rust validates, snapshots and updates the blocked-signal mask.
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov rdx, [rbx + IRQ_FRAME_RDX_OFFSET]
+    mov rcx, [rbx + IRQ_FRAME_R10_OFFSET]
+    call kernel_user_rt_sigprocmask
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
+    xor eax, eax
+    jmp .user_exit_return
+
 .sys_signal_einval:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EINVAL
     xor eax, eax
@@ -18965,9 +18883,6 @@ kernel_user_fs_saved: resb 1
 alignb 8
 kernel_user_current_break: resq 1
 kernel_user_mmap_next: resq 1
-kernel_user_sigmask: resq 1
-alignb 8
-kernel_user_sigactions: resb (LINUX_NSIG * LINUX_SIGACTION_SIZE)
 alignb 16
 kernel_user_umask_xor: resd 1
 kernel_user_nice: resd 1
