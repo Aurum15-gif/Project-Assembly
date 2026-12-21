@@ -1,0 +1,692 @@
+//! Adding, linking and moving names in the mounted snapshot. Every check
+//! and allocation finishes before a record, inode row or link count changes.
+
+use super::ext4_directory::records;
+use super::ext4_growth::{
+    ext4_snapshot_allocate_growth, ext4_snapshot_plan_directory, ext4_snapshot_resize,
+    published_row, release_backing, CACHE_BYTES,
+};
+use super::ext4_lookup::{FLAG_FOLLOW_FINAL, PATH_MAX};
+use super::ext4_mutation::{
+    basename, check_directory, directory, ext4_create_trailing, ext4_snapshot_rmdir,
+    ext4_snapshot_unlink, find_record, lookup, mark_volatile,
+};
+use super::ext4_path::{copy_user_path, metadata_target, resolve, PARENT, TRIM_TRAILING};
+use super::ext4_permissions::{
+    effective_capability, ext4_mutation_permission, ext4_node_permission, filesystem_ids,
+    LINUX_CAP_DAC_READ_SEARCH,
+};
+use super::ext4_rows::{
+    ext4_namespace, ext4_snapshot_capacities, ext4_snapshot_reusable_row, kernel_symbol_pointer,
+    namespace_find, node, published_index, r32, r64, w32, w64, KIND_DIRECTORY, KIND_SYMLINK,
+    MAX_NODES, NAMESPACE_BLOCK_SIZE, NAMESPACE_COUNT, NAMESPACE_HAS_FILETYPE,
+    NAMESPACE_INODE_COUNT, NAMESPACE_NODES, NAMESPACE_TIMES, NODE_SIZE, NODE_TIMES_BYTES,
+};
+use super::ext4_times::{
+    ext4_snapshot_touch_ctime, ext4_snapshot_touch_data_times, ext4_snapshot_touch_new_times,
+};
+use super::ext4_user::{ext4_user_find_row, ext4_user_inode_referenced, sparse_mount};
+#[cfg(target_os = "none")]
+use crate::{elf64::plan_query::user_readable_span, syscall::umask::current_umask};
+#[cfg(not(target_os = "none"))]
+use crate::{plan_query::user_readable_span, umask::current_umask};
+
+const EPERM: i64 = -1;
+const ENOENT: i64 = -2;
+const EIO: i64 = -5;
+const EFAULT: i64 = -14;
+const EBUSY: i64 = -16;
+const EEXIST: i64 = -17;
+const EXDEV: i64 = -18;
+const ENOTDIR: i64 = -20;
+const EISDIR: i64 = -21;
+const EINVAL: i64 = -22;
+const ENOSPC: i64 = -28;
+const EMLINK: i64 = -31;
+const ENOTEMPTY: i64 = -39;
+
+const ROOT_INODE: u32 = 2;
+const FIRST_INODE: u32 = 11;
+const LINK_MAX: u32 = 65000;
+const KIND_REGULAR: u32 = 1;
+const S_IFDIR: u32 = 0o040000;
+const S_IFREG: u32 = 0o100000;
+const S_IFLNK: u32 = 0o120000;
+const S_ISGID: u32 = 0o2000;
+const CHECKSUM_TAIL: u8 = 0xDE;
+/// Resolve the containing directory, ignoring slashes after the last name.
+const NEW_NAME: u32 = FLAG_FOLLOW_FINAL | PARENT | TRIM_TRAILING;
+
+pub(crate) const AT_SYMLINK_FOLLOW: u32 = 0x400;
+pub(crate) const AT_EMPTY_PATH: u32 = 0x1000;
+
+// The target is copied before the parent walk reuses the path buffer.
+static mut SYMLINK_TARGET: [u8; PATH_MAX] = [0; PATH_MAX];
+
+// SAFETY (the helpers below): callers pass addresses inside a validated,
+// exclusively owned directory reservation or namespace row.
+unsafe fn w8(address: u64, value: u8) {
+    // SAFETY: see above.
+    unsafe { (address as *mut u8).write(value) }
+}
+
+unsafe fn w16(address: u64, value: u16) {
+    // SAFETY: see above.
+    unsafe { (address as *mut u16).write_unaligned(value) }
+}
+
+unsafe fn add32(address: u64, change: i32) {
+    // SAFETY: see above.
+    unsafe { w32(address, r32(address).wrapping_add_signed(change)) }
+}
+
+fn namespace() -> u64 {
+    kernel_symbol_pointer!(ext4_namespace, *mut u8) as u64
+}
+
+fn check(status: i64) -> Result<(), i64> {
+    if status == 0 { Ok(()) } else { Err(status) }
+}
+
+/// The space an entry needs, including its header and alignment.
+fn record_bytes(name: usize) -> usize {
+    (name + 11) & !3
+}
+
+/// Room for one record, as a byte offset that stays valid if the parent
+/// moves. The first `used` bytes keep the record that already lives there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Slot {
+    offset: usize,
+    used: usize,
+    length: usize,
+}
+
+/// First record with enough slack. A vacant record is wholly available,
+/// unless it is the block's checksum tail.
+fn find_slot(bytes: &[u8], needed: usize) -> Option<Slot> {
+    records(bytes).find_map(|record| {
+        let used = match record.inode {
+            0 if record.kind == CHECKSUM_TAIL => return None,
+            0 => 0,
+            _ => record_bytes(record.name.len()),
+        };
+        (record.length.checked_sub(used)? >= needed)
+            .then_some(Slot { offset: record.offset, used, length: record.length })
+    })
+}
+
+/// A new block at the end of the parent, holding one record.
+///
+/// # Safety
+/// The parent is a checked, pinned directory row.
+unsafe fn appended_slot(parent: u64) -> Result<Slot, i64> {
+    // SAFETY: the row and namespace header are complete live records.
+    let (offset, length) = unsafe {
+        (r32(parent + node::SIZE) as usize, r32(namespace() + NAMESPACE_BLOCK_SIZE) as usize)
+    };
+    match offset.checked_add(length) {
+        Some(end) if end <= CACHE_BYTES => Ok(Slot { offset, used: 0, length }),
+        _ => Err(ENOSPC),
+    }
+}
+
+/// Find or allocate space for a name without publishing it.
+///
+/// # Safety
+/// The parent is a checked, pinned directory. No borrow of its bytes is
+/// live, because growth may move them.
+unsafe fn reserve_slot(parent: u64, name: usize) -> Result<Slot, i64> {
+    // SAFETY: the directory borrow ends before any resize.
+    unsafe {
+        if let Some(slot) = find_slot(directory(parent)?, record_bytes(name)) {
+            return Ok(slot);
+        }
+        let slot = appended_slot(parent)?;
+        check(ext4_snapshot_resize(parent, slot.offset + slot.length))?;
+        Ok(slot)
+    }
+}
+
+/// Split the slot if needed and return the offset of the new record.
+///
+/// # Safety
+/// The slot was found in, or appended to, this parent and is still valid.
+unsafe fn claim_slot(parent: u64, slot: Slot) -> usize {
+    // SAFETY: the slot and both split lengths stay in one checked block.
+    unsafe {
+        let base = r64(parent + node::DATA) + slot.offset as u64;
+        if slot.used != 0 {
+            w16(base + 4, slot.used as u16);
+        }
+        w16(base + slot.used as u64 + 4, (slot.length - slot.used) as u16);
+    }
+    slot.offset + slot.used
+}
+
+/// Fill in a claimed record, whose length is already set.
+///
+/// # Safety
+/// The record holds the aligned name. The name is outside the directory.
+unsafe fn write_record(parent: u64, offset: usize, inode: u32, kind: u32, name: &[u8]) {
+    // SAFETY: the caller reserved the header and every name byte.
+    unsafe {
+        let record = r64(parent + node::DATA) + offset as u64;
+        w32(record, inode);
+        w8(record + 6, name.len() as u8);
+        w8(record + 7, (kind * r32(namespace() + NAMESPACE_HAS_FILETYPE)) as u8);
+        core::ptr::copy_nonoverlapping(name.as_ptr(), (record + 8) as *mut u8, name.len());
+    }
+}
+
+/// # Safety
+/// The preceding path lookup set the private trailing-slash flag.
+unsafe fn trailing_slash() -> bool {
+    // SAFETY: this one-byte flag belongs to the serialized path lookup.
+    unsafe { kernel_symbol_pointer!(ext4_create_trailing, *const u8).read() != 0 }
+}
+
+/// An unused inode number, or ENOSPC.
+///
+/// # Safety
+/// The caller owns the mounted namespace on the process root.
+unsafe fn free_inode() -> Result<u32, i64> {
+    let ns = namespace();
+    // SAFETY: the header is live. The disk scan runs on the kernel root and
+    // reports an inode as referenced whenever it cannot prove otherwise.
+    unsafe {
+        (FIRST_INODE..=r32(ns + NAMESPACE_INODE_COUNT))
+            .find(|&inode| {
+                namespace_find(ns, inode) == 0
+                    && !(sparse_mount() && ext4_user_inode_referenced(ns, inode) != 0)
+            })
+            .ok_or(ENOSPC)
+    }
+}
+
+/// Create the private basename in `parent` and return its pinned row.
+///
+/// # Safety
+/// The caller pins the parent, owns the private basename and serializes
+/// the mounted snapshot. The symlink target is outside the snapshot arena.
+unsafe fn create(parent: u64, mode: u32, kind: u32, target: &[u8]) -> Result<u64, i64> {
+    let ns = namespace();
+    let capacities = kernel_symbol_pointer!(ext4_snapshot_capacities, *mut u32);
+    // SAFETY: each row is checked before use. No directory borrow survives
+    // an allocation. Nothing visible changes before the last failure point.
+    unsafe {
+        check_directory(parent)?;
+        if r32(parent + node::NLINK) == 0 {
+            return Err(ENOENT);
+        }
+        directory(parent)?;
+        match lookup(parent) {
+            Err(ENOENT) => {}
+            Err(error) => return Err(error),
+            // Open reaches this only for a dangling final symlink.
+            Ok(_) => return Err(if kind == KIND_REGULAR { ENOENT } else { EEXIST }),
+        }
+        check(ext4_mutation_permission(parent as *const u8, core::ptr::null()))?;
+
+        let block = r32(ns + NAMESPACE_BLOCK_SIZE) as usize;
+        let round = |bytes: usize| (bytes + block - 1) & !(block - 1);
+        let backing = match kind {
+            KIND_DIRECTORY => block,
+            KIND_SYMLINK => round(target.len()),
+            _ => 0,
+        };
+
+        // A reused row keeps its old reservation, including spare capacity.
+        let reused = ext4_snapshot_reusable_row();
+        let count = r32(ns + NAMESPACE_COUNT);
+        let (row, index, retained) = if reused != 0 {
+            let index = published_index(ns, reused).ok_or(EIO)?;
+            let saved = capacities.add(index).read() as usize;
+            let retained = if saved == 0 && r64(reused + node::DATA) != 0 {
+                round(r32(reused + node::SIZE) as usize)
+            } else {
+                saved
+            };
+            (reused, index, retained)
+        } else if count < MAX_NODES {
+            (ns + NAMESPACE_NODES + u64::from(count) * NODE_SIZE, count as usize, 0)
+        } else {
+            return Err(ENOSPC);
+        };
+        if kind == KIND_DIRECTORY && r32(parent + node::NLINK) == u32::MAX {
+            return Err(ENOSPC);
+        }
+        let previous = if reused != 0 { r32(reused + node::INODE) } else { 0 };
+        let inode = if previous != 0 { previous } else { free_inode()? };
+
+        // Growing the parent must leave enough room for the child as well.
+        let name = basename()?;
+        let fresh = if retained < backing { backing } else { 0 };
+        let slot = match find_slot(directory(parent)?, record_bytes(name.len())) {
+            Some(slot) => slot,
+            None => {
+                let slot = appended_slot(parent)?;
+                let size = slot.offset + slot.length;
+                if ext4_snapshot_plan_directory(parent, size as u32, fresh as u32) == 0 {
+                    return Err(ENOSPC);
+                }
+                check(ext4_snapshot_resize(parent, size))?;
+                slot
+            }
+        };
+        let mut data = if retained != 0 { r64(row + node::DATA) } else { r64(ns) };
+        if fresh != 0 {
+            let address = ext4_snapshot_allocate_growth(fresh as u32) as u64;
+            if address == 0 {
+                return Err(ENOSPC);
+            }
+            if retained != 0 {
+                release_backing(data, retained);
+            }
+            data = address;
+        }
+
+        // Nothing below can fail.
+        let offset = claim_slot(parent, slot);
+        write_record(parent, offset, inode, kind, name);
+        if reused == 0 {
+            w32(ns + NAMESPACE_COUNT, count + 1);
+        }
+        capacities.add(index).write(retained.max(backing) as u32);
+        let times = ns + NAMESPACE_TIMES + index as u64 * NODE_TIMES_BYTES;
+        core::ptr::write_bytes(times as *mut u8, 0, NODE_TIMES_BYTES as usize);
+
+        let (uid, mut gid) = filesystem_ids();
+        let permissions = mode & 0o777 & !current_umask();
+        let mut mode = match kind {
+            KIND_DIRECTORY => S_IFDIR | permissions,
+            KIND_SYMLINK => S_IFLNK | 0o777,
+            _ => S_IFREG | permissions,
+        };
+        // A set-group-ID parent passes on its group, and to a directory
+        // also the bit itself.
+        if r32(parent + node::MODE) & S_ISGID != 0 {
+            gid = r32(parent + node::GID);
+            if kind == KIND_DIRECTORY {
+                mode |= S_ISGID;
+            }
+        }
+        let size = if kind == KIND_DIRECTORY { block } else { target.len() };
+        w32(row + node::INODE, inode);
+        w32(row + node::MODE, mode);
+        w32(row + node::UID, uid);
+        w32(row + node::GID, gid);
+        w32(row + node::NLINK, if kind == KIND_DIRECTORY { 2 } else { 1 });
+        w32(row + node::SIZE, size as u32);
+        w64(row + node::BLOCKS, (backing >> 9) as u64);
+        w64(row + node::DATA, data);
+        w64(row + node::PARENT, parent);
+        w64(row + node::ENTRY_COOKIE, offset as u64 + 1);
+        w32(row + node::KIND, kind);
+        w32(row + node::REFERENCES, 1);
+
+        if backing != 0 {
+            core::ptr::write_bytes(data as *mut u8, 0, backing);
+        }
+        if kind == KIND_DIRECTORY {
+            w16(data + 4, 12);
+            write_record(row, 0, inode, KIND_DIRECTORY, b".");
+            w16(data + 16, (block - 12) as u16);
+            write_record(row, 12, r32(parent + node::INODE), KIND_DIRECTORY, b"..");
+            add32(parent + node::NLINK, 1);
+        } else {
+            core::ptr::copy_nonoverlapping(target.as_ptr(), data as *mut u8, target.len());
+        }
+        mark_volatile();
+        ext4_snapshot_touch_data_times(parent as *mut u8);
+        ext4_snapshot_touch_new_times(row as *mut u8);
+        Ok(row)
+    }
+}
+
+/// Create an empty regular file under the name and parent that the open
+/// path resolved.
+///
+/// # Safety
+/// The serialized syscall owns the snapshot, pinned parent and basename.
+pub(crate) unsafe fn create_file(parent: u64, mode: u32) -> Result<u64, i64> {
+    // SAFETY: forwarded caller contract.
+    unsafe { create(parent, mode, KIND_REGULAR, &[]) }
+}
+
+// SAFETY contract for the operations below: the serialized syscall owns the
+// process root, load plan, descriptors, credentials and mounted snapshot.
+// Path addresses are untrusted and are copied before any other access.
+
+/// # Safety
+/// See the contract above.
+pub(crate) unsafe fn mkdir(path: u64, dirfd: i32, mode: u32) -> Result<(), i64> {
+    // SAFETY: resolve pins the parent and fills the private basename.
+    unsafe { create(resolve(path, dirfd, NEW_NAME)?, mode, KIND_DIRECTORY, &[]) }.map(|_| ())
+}
+
+/// # Safety
+/// See the contract above.
+pub(crate) unsafe fn symlink(target: u64, path: u64, dirfd: i32) -> Result<(), i64> {
+    let buffer = kernel_symbol_pointer!(SYMLINK_TARGET, *mut [u8; PATH_MAX]);
+    // SAFETY: only this serialized call uses the target buffer.
+    unsafe {
+        let length = copy_user_path(target, &mut *buffer)?;
+        let parent = resolve(path, dirfd, NEW_NAME)?;
+        if trailing_slash() {
+            return Err(ENOENT);
+        }
+        let target = (&*buffer).get(..length).ok_or(EIO)?;
+        create(parent, 0o777, KIND_SYMLINK, target).map(|_| ())
+    }
+}
+
+/// # Safety
+/// See the contract above.
+pub(crate) unsafe fn rmdir(path: u64, dirfd: i32) -> Result<(), i64> {
+    // SAFETY: the final name is never followed, even with a trailing slash.
+    unsafe { check(ext4_snapshot_rmdir(parent_of_existing(path, dirfd)?)) }
+}
+
+/// # Safety
+/// See the contract above.
+pub(crate) unsafe fn unlink(path: u64, dirfd: i32) -> Result<(), i64> {
+    // SAFETY: both rows stay pinned. Several links can share one inode, so
+    // the second walk finds the parent of this name, not a canonical one.
+    unsafe {
+        let target = resolve(path, dirfd, 0)?;
+        if r32(target + node::KIND) == KIND_DIRECTORY {
+            return Err(EISDIR);
+        }
+        let parent = resolve(path, dirfd, FLAG_FOLLOW_FINAL | PARENT)?;
+        check(ext4_snapshot_unlink(parent, target, 0))
+    }
+}
+
+/// The parent of a name to remove or move. A path of only slashes names
+/// the root, which is always busy.
+///
+/// # Safety
+/// See the contract above.
+unsafe fn parent_of_existing(path: u64, dirfd: i32) -> Result<u64, i64> {
+    // SAFETY: forwarded caller contract.
+    unsafe { resolve(path, dirfd, NEW_NAME) }
+        .map_err(|error| if error == EEXIST { EBUSY } else { error })
+}
+
+/// # Safety
+/// See the contract above.
+unsafe fn link_source(path: u64, dirfd: i32, flags: u32) -> Result<u64, i64> {
+    if flags & AT_EMPTY_PATH != 0 {
+        if user_readable_span(path) == 0 {
+            return Err(EFAULT);
+        }
+        // SAFETY: the check above covers this one byte.
+        if unsafe { (path as *const u8).read_volatile() } == 0 {
+            if !effective_capability(LINUX_CAP_DAC_READ_SEARCH) {
+                return Err(ENOENT);
+            }
+            // SAFETY: the descriptor table and its rows are pinned.
+            let row = unsafe { metadata_target(dirfd, path, true, false) }?.ok_or(EXDEV)?;
+            // SAFETY: the check reads only the fixed namespace header.
+            return if unsafe { published_row(row) } { Ok(row) } else { Err(EIO) };
+        }
+    }
+    let follow = if flags & AT_SYMLINK_FOLLOW != 0 { FLAG_FOLLOW_FINAL } else { 0 };
+    // SAFETY: forwarded caller contract.
+    unsafe { resolve(path, dirfd, follow) }
+}
+
+/// Add another name for an existing file or symlink.
+///
+/// # Safety
+/// See the contract above.
+pub(crate) unsafe fn link(
+    old: u64, old_dirfd: i32, new: u64, new_dirfd: i32, flags: u32,
+) -> Result<(), i64> {
+    // SAFETY: both rows stay pinned, and the basename belongs to the second
+    // walk. The slot is claimed only after every check has succeeded.
+    unsafe {
+        let source = link_source(old, old_dirfd, flags)?;
+        let kind = r32(source + node::KIND);
+        let (links, references) = (r32(source + node::NLINK), r32(source + node::REFERENCES));
+        if kind == KIND_DIRECTORY {
+            return Err(EPERM);
+        }
+        if links == 0 {
+            return Err(ENOENT); // An unlinked inode cannot come back.
+        }
+        if references == 0 {
+            return Err(EIO);
+        }
+        if links >= LINK_MAX || references == u32::MAX {
+            return Err(EMLINK);
+        }
+        let parent = resolve(new, new_dirfd, NEW_NAME)?;
+        if find_record(parent)?.is_some() {
+            return Err(EEXIST);
+        }
+        if trailing_slash() {
+            return Err(ENOENT);
+        }
+        check(ext4_mutation_permission(parent as *const u8, core::ptr::null()))?;
+        let name = basename()?;
+        let slot = reserve_slot(parent, name.len())?;
+        let offset = claim_slot(parent, slot);
+        write_record(parent, offset, r32(source + node::INODE), kind, name);
+        add32(source + node::NLINK, 1);
+        add32(source + node::REFERENCES, 1);
+        mark_volatile();
+        ext4_snapshot_touch_data_times(parent as *mut u8);
+        ext4_snapshot_touch_ctime(source as *mut u8);
+    }
+    Ok(())
+}
+
+/// # Safety
+/// See the contract above.
+unsafe fn rename_parent(path: u64, dirfd: i32) -> Result<u64, i64> {
+    // SAFETY: the walk filled the private basename for this parent.
+    unsafe {
+        let parent = parent_of_existing(path, dirfd)?;
+        match basename()? {
+            b"." | b".." => Err(EBUSY),
+            _ => Ok(parent),
+        }
+    }
+}
+
+/// The inode named by the record at `offset`.
+///
+/// # Safety
+/// The offset came from a search of this still unchanged directory.
+unsafe fn record_row(parent: u64, offset: usize) -> Result<u64, i64> {
+    // SAFETY: the validated record holds a complete inode field.
+    match unsafe { ext4_user_find_row(parent, r32(r64(parent + node::DATA) + offset as u64)) } {
+        0 => Err(EIO),
+        row => Ok(row),
+    }
+}
+
+/// A rename participant must still have a name and a namespace reference.
+///
+/// # Safety
+/// The row is published and pinned.
+unsafe fn check_linked(row: u64) -> Result<(), i64> {
+    // SAFETY: forwarded caller contract.
+    let live = unsafe { r32(row + node::NLINK) != 0 && r32(row + node::REFERENCES) != 0 };
+    if live { Ok(()) } else { Err(EIO) }
+}
+
+/// Reject a move of `source` into itself or a descendant. The walk is
+/// bounded in case the parent chain is damaged.
+///
+/// # Safety
+/// The caller owns the mounted namespace.
+unsafe fn check_ancestry(source: u64, destination: u64) -> Result<(), i64> {
+    let mut row = destination;
+    for _ in 0..MAX_NODES {
+        if row == source {
+            return Err(EINVAL);
+        }
+        // SAFETY: check_directory validates the row before it is read.
+        unsafe {
+            check_directory(row)?;
+            if r32(row + node::INODE) == ROOT_INODE {
+                return Ok(());
+            }
+            row = r64(row + node::PARENT);
+        }
+    }
+    Err(EIO)
+}
+
+/// # Safety
+/// Both rows are published and pinned by the serialized rename.
+unsafe fn authorize_move(from: u64, to: u64, source: u64, directory: bool) -> Result<(), i64> {
+    // SAFETY: forwarded caller contract.
+    unsafe {
+        check(ext4_mutation_permission(from as *const u8, source as *const u8))?;
+        // A directory's ".." changes when it gets a new parent.
+        if directory && from != to {
+            check(ext4_node_permission(source as *const u8, 2, 0))?;
+        }
+    }
+    Ok(())
+}
+
+/// Where a moved name goes.
+enum Place {
+    Existing(usize),
+    New(Slot),
+}
+
+/// Move a file, symlink or directory without following either final name.
+///
+/// # Safety
+/// See the contract above.
+pub(crate) unsafe fn rename(
+    old: u64, old_dirfd: i32, new: u64, new_dirfd: i32, no_replace: bool,
+) -> Result<(), i64> {
+    // SAFETY: rows never move. Records are held as offsets because their
+    // directory may move when it grows, and no directory borrow is kept.
+    unsafe {
+        let from = rename_parent(old, old_dirfd)?;
+        let old_offset = find_record(from)?.ok_or(ENOENT)?;
+        let source = record_row(from, old_offset)?;
+        let is_dir = r32(source + node::KIND) == KIND_DIRECTORY;
+        let mut dotdot = 0;
+        if is_dir {
+            if r32(source + node::INODE) == ROOT_INODE {
+                return Err(EBUSY);
+            }
+            if r64(source + node::PARENT) != from {
+                return Err(EIO);
+            }
+            let inode = r32(from + node::INODE);
+            dotdot = records(directory(source)?).nth(1)
+                .filter(|r| r.name == b".." && r.inode == inode)
+                .ok_or(EIO)?.offset;
+        } else if trailing_slash() {
+            return Err(ENOTDIR);
+        }
+        check_linked(source)?;
+
+        let to = rename_parent(new, new_dirfd)?;
+        if is_dir {
+            check_ancestry(source, to)?;
+        } else if trailing_slash() {
+            return Err(ENOTDIR);
+        }
+
+        let name = basename()?;
+        let (victim, place) = if let Some(offset) = find_record(to)? {
+            if no_replace {
+                return Err(EEXIST);
+            }
+            let victim = record_row(to, offset)?;
+            if victim == source {
+                return Ok(()); // Two links to one inode: nothing to do.
+            }
+            authorize_move(from, to, source, is_dir)?;
+            check(ext4_mutation_permission(to as *const u8, victim as *const u8))?;
+            match (is_dir, r32(victim + node::KIND) == KIND_DIRECTORY) {
+                (true, false) => return Err(ENOTDIR),
+                (false, true) => return Err(EISDIR),
+                (true, true) => {
+                    if records(directory(victim)?)
+                        .any(|r| r.inode != 0 && r.name != b"." && r.name != b"..")
+                    {
+                        return Err(ENOTEMPTY);
+                    }
+                }
+                (false, false) => {}
+            }
+            check_linked(victim)?;
+            (Some(victim), Place::Existing(offset))
+        } else {
+            authorize_move(from, to, source, is_dir)?;
+            check(ext4_mutation_permission(to as *const u8, core::ptr::null()))?;
+            if is_dir && from != to && r32(to + node::NLINK) == u32::MAX {
+                return Err(ENOSPC);
+            }
+            // Keep the record in place when the new name still fits it.
+            let fits = from == to && records(directory(from)?)
+                .any(|r| r.offset == old_offset && r.length >= record_bytes(name.len()));
+            let place = if fits {
+                Place::Existing(old_offset)
+            } else {
+                Place::New(reserve_slot(to, name.len())?)
+            };
+            (None, place)
+        };
+
+        // Nothing below can fail.
+        let offset = match place {
+            Place::Existing(offset) => offset,
+            Place::New(slot) => claim_slot(to, slot),
+        };
+        let cookie = offset as u64 + 1;
+        if let Some(victim) = victim {
+            add32(victim + node::REFERENCES, -1);
+            if is_dir {
+                w32(victim + node::NLINK, 0);
+                add32(to + node::NLINK, -1);
+            } else {
+                add32(victim + node::NLINK, -1);
+            }
+            if r64(victim + node::PARENT) == to && r64(victim + node::ENTRY_COOKIE) == cookie {
+                w64(victim + node::ENTRY_COOKIE, 0);
+            }
+        }
+        if is_dir && from != to {
+            add32(from + node::NLINK, -1);
+            add32(to + node::NLINK, 1);
+            w32(r64(source + node::DATA) + dotdot as u64, r32(to + node::INODE));
+        }
+        if (from, old_offset) != (to, offset) {
+            let record = r64(from + node::DATA) + old_offset as u64;
+            w32(record, 0);
+            w16(record + 6, 0);
+        }
+        write_record(to, offset, r32(source + node::INODE), r32(source + node::KIND), name);
+        // Follow the canonical name, but not another link to the same inode.
+        let canonical = r64(source + node::ENTRY_COOKIE);
+        if canonical == 0
+            || (r64(source + node::PARENT) == from && canonical == old_offset as u64 + 1)
+        {
+            w64(source + node::PARENT, to);
+            w64(source + node::ENTRY_COOKIE, cookie);
+        }
+        mark_volatile();
+        ext4_snapshot_touch_data_times(from as *mut u8);
+        if from != to {
+            ext4_snapshot_touch_data_times(to as *mut u8);
+        }
+        ext4_snapshot_touch_ctime(source as *mut u8);
+        if let Some(victim) = victim {
+            ext4_snapshot_touch_ctime(victim as *mut u8);
+        }
+    }
+    Ok(())
+}

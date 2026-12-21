@@ -22,6 +22,7 @@ extern "sysv64" {
         set: u64, root: u64, generation: u64, target: u64, current: u64,
     ) -> u32;
     fn kernel_halt() -> !;
+    fn ext4_snapshot_sync() -> i64;
 }
 
 /// # Safety
@@ -159,6 +160,23 @@ pub extern "sysv64" fn ext4_user_snapshot_flags() -> u32 {
     // SAFETY: snapshot_state reads only the two resident kernel-owned flags.
     let (dirty, failed) = unsafe { snapshot_state() };
     (if dirty != 0 { 1 } else { 0 }) | ((if failed != 0 { 1 } else { 0 }) << 1)
+}
+
+/// Write the snapshot back, or report why it cannot be written. Only
+/// eligible data needs device access and so the kernel root.
+///
+/// # Safety
+/// The serialized syscall runs on the process root and holds no reference
+/// into the namespace.
+pub(crate) unsafe fn synchronize() -> i64 {
+    // SAFETY: the writer checks the snapshot state itself and touches the
+    // device only in the state that selects the kernel root here.
+    unsafe {
+        match snapshot_state() {
+            (2, 0) => with_kernel_root(|| ext4_snapshot_sync()),
+            _ => ext4_snapshot_sync(),
+        }
+    }
 }
 
 /// Read a pinned file for read or pread64. A failed read after progress

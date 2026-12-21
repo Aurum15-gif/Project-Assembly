@@ -342,7 +342,7 @@ pub unsafe extern "sysv64" fn kernel_user_process_exit_prepare(
         unsafe { core::ptr::write_volatile(fs_saved_ptr, 0) };
     }
 
-    // SAFETY: entry.asm passes the current writable IRQ frame.
+    // SAFETY: the syscall handler passes the current writable IRQ frame.
     let frame = unsafe { &mut *frame };
     let Some(status) = prepare_exit_frame(frame, return_ip) else {
         return 1;

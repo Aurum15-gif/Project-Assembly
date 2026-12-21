@@ -11,10 +11,11 @@ use crate::mm::records::{
 const ACTIVE_SPACE_FLAGS: u32 =
     PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_EVER_ACTIVATED;
 
-/// Distinguish an invalid entry frame from dispatcher results (0=fallback,
-/// 1=handled, 2=process exit). The assembly boundary converts this to its
-/// existing nonzero interrupt-failure result.
-const INVALID_PREFLIGHT: u32 = 3;
+#[cfg(target_os = "none")]
+const HANDLED: u32 = 0;
+/// Tells the interrupt entry that the frame did not come from the process.
+#[cfg(target_os = "none")]
+const INVALID: u32 = 1;
 
 fn exit_preflight_valid(
     frame: &IrqFrame,
@@ -38,20 +39,23 @@ fn exit_preflight_valid(
 #[cfg(target_os = "none")]
 unsafe extern "sysv64" {
     fn ext4_reclaim_at_syscall_boundary();
+    fn kernel_user_exit_return();
 }
 
 /// Validate the normalized CPL3 syscall frame and the active process root,
-/// reclaim ext4 rows at the syscall boundary, then dispatch in Rust.
+/// reclaim ext4 rows at the syscall boundary, then run the system call. An
+/// exit rewrites the frame to resume on the kernel-root trampoline.
 ///
 /// # Safety
 /// frame must be the writable, kernel-owned normalized IRQ frame passed by
 /// the vector-0x80 entry path. The entry path runs with IF clear on the BSP.
 #[cfg(target_os = "none")]
 #[no_mangle]
-pub unsafe extern "sysv64" fn kernel_user_exit_preflight(frame: *mut IrqFrame) -> u32 {
+#[inline(never)]
+pub unsafe extern "sysv64" fn kernel_user_exit_handler(frame: *mut IrqFrame) -> u32 {
     // SAFETY: the entry stub supplies a live, aligned frame for this call.
     let Some(frame_ref) = (unsafe { frame.as_ref() }) else {
-        return INVALID_PREFLIGHT;
+        return INVALID;
     };
 
     // SAFETY: kernel_elf64_process_state is a pinned, aligned kernel-owned
@@ -82,17 +86,37 @@ pub unsafe extern "sysv64" fn kernel_user_exit_preflight(frame: *mut IrqFrame) -
         core::ptr::read_volatile(crate::syscall::process_reset::exit_count_pointer())
     };
     if !exit_preflight_valid(frame_ref, state, cr3, exit_count, space_flags) {
-        return INVALID_PREFLIGHT;
+        return INVALID;
     }
 
     // SAFETY: the reclaimer operates only on the pinned kernel ext4 snapshot
     // and descriptor rows at the serialized syscall boundary.
     unsafe { ext4_reclaim_at_syscall_boundary() };
 
-    // SAFETY: the preflight has validated the frame pointer and the entry
-    // stub exclusively owns this mutable normalized interrupt frame.
-    let frame = unsafe { &mut *frame };
-    crate::syscall::dispatch::kernel_user_dispatch(frame)
+    // SAFETY: the frame pointer was checked above and the entry stub
+    // exclusively owns this normalized interrupt frame.
+    let result = crate::syscall::dispatch::kernel_user_dispatch(unsafe { &mut *frame });
+    if result != crate::syscall::dispatch::EXIT {
+        return HANDLED;
+    }
+
+    let trampoline: u64;
+    // SAFETY: LEA computes a permanent kernel text address without a GOT
+    // relocation in the flat image.
+    unsafe {
+        core::arch::asm!(
+            "lea {}, [rip + {}]",
+            out(reg) trampoline,
+            sym kernel_user_exit_return,
+            options(nomem, nostack, preserves_flags)
+        );
+    }
+    // SAFETY: the frame is still live and writable, and the trampoline is
+    // the linked continuation for this exact frame layout.
+    let status = unsafe {
+        crate::syscall::process_reset::kernel_user_process_exit_prepare(frame, trampoline)
+    };
+    if status == 0 { HANDLED } else { INVALID }
 }
 
 #[cfg(test)]

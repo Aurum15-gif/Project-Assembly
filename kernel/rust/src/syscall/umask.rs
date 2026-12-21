@@ -30,12 +30,18 @@ fn stored_xor_pointer() -> *mut u32 {
     core::ptr::addr_of_mut!(kernel_user_umask_xor)
 }
 
+/// The mask applied to the mode of a newly created inode.
+pub(crate) fn current_umask() -> u32 {
+    // SAFETY: the serialized process owns this aligned word.
+    unsafe { stored_xor_pointer().read_volatile() ^ DEFAULT_UMASK }
+}
+
 /// Update the process umask and return its previous value.
 #[no_mangle]
 pub extern "sysv64" fn kernel_user_umask(mask: u64) -> i64 {
     // The Linux syscall argument is an unsigned 32-bit mode mask.
-    // SAFETY: syscall dispatch serializes updates and NASM file creation
-    // reads the same shared symbol.
+    // SAFETY: syscall dispatch serializes updates and file creation, which
+    // reads the same word.
     unsafe {
         let pointer = stored_xor_pointer();
         let stored = core::ptr::read_volatile(pointer);

@@ -7,12 +7,11 @@ use super::{
     set_tid_address, task_identity as task, credentials, fadvise, getrandom, groups, reboot, rlimit, sleep, sysinfo, umask, user_ids, utsname, IrqFrame,
 };
 
-const FALLBACK: u32 = 0;
 const COMPLETED: u32 = 1;
-const EXIT: u32 = 2;
+pub(crate) const EXIT: u32 = 2;
+const ENOSYS: i64 = -38;
 
-/// A completed syscall updates RAX, an exit supplies the status in RDI and
-/// a fallback leaves the entire frame intact for the remaining entry code.
+/// A completed syscall updates RAX. An exit supplies the status in RDI.
 #[no_mangle]
 pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
     let (a, b, c) = (frame.rdi, frame.rsi, frame.rdx);
@@ -302,12 +301,18 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         nr::GET_ROBUST_LIST => robust_list::kernel_user_get_robust_list(a as u32, b, c),
         nr::RSEQ => rseq::kernel_user_rseq(a, b, c, frame.r10),
         #[cfg(not(test))]
-        _ => match super::unavailable::read_from_frame(frame) {
-            Some(result) => result,
-            None => return FALLBACK,
-        },
+        nr::MKDIR | nr::MKDIRAT | nr::RMDIR | nr::UNLINK | nr::UNLINKAT | nr::RENAME
+        | nr::RENAMEAT | nr::RENAMEAT2 | nr::LINK | nr::LINKAT | nr::SYMLINK | nr::SYMLINKAT => {
+            super::directory_entries::read_from_frame(frame)
+        }
+        #[cfg(not(test))]
+        nr::FSYNC | nr::FDATASYNC | nr::SYNC | nr::SYNCFS => {
+            super::directory_entries::sync_from_frame(frame)
+        }
+        #[cfg(not(test))]
+        _ => super::unavailable::read_from_frame(frame).unwrap_or(ENOSYS),
         #[cfg(test)]
-        _ => return FALLBACK,
+        _ => ENOSYS,
     };
 
     frame.rax = result as u64;

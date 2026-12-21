@@ -102,7 +102,10 @@ impl Arena {
 }
 
 #[cfg(not(test))]
-pub(super) use abi::{ext4_materialize_row, ext4_snapshot_resize, has_backing, published_row};
+pub(super) use abi::{
+    ext4_materialize_row, ext4_snapshot_allocate_growth, ext4_snapshot_plan_directory,
+    ext4_snapshot_resize, has_backing, published_row, release_backing,
+};
 
 #[cfg(not(test))]
 mod abi {
@@ -180,6 +183,22 @@ mod abi {
         let Some(count) = arena.whole_blocks(bytes as usize) else { return 0 };
         // SAFETY: no map borrow survives this allocation.
         unsafe { reserve(ns, arena, &mut *free_map(), count) }.unwrap_or(0)
+    }
+
+    /// Make a whole reservation available again. Ranges outside the used
+    /// part of the arena are ignored.
+    ///
+    /// # Safety
+    /// The caller owns the reservation and is about to drop its last pointer.
+    pub(crate) unsafe fn release_backing(address: u64, bytes: usize) {
+        // SAFETY: the BSP serializes the namespace and its free map.
+        let (arena, map) = unsafe { (arena(namespace()), &mut *free_map()) };
+        let run = arena.and_then(|arena| arena.backing(map, address as usize, bytes, bytes));
+        if let Some(run) = run {
+            if let Some(blocks) = map.get_mut(run) {
+                blocks.fill(1);
+            }
+        }
     }
 
     /// # Safety

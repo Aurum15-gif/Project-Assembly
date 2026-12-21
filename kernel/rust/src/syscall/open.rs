@@ -243,7 +243,6 @@ unsafe extern "C" {
 unsafe extern "sysv64" {
     fn ext4_root_path_lookup(address: u64, dirfd: i32, flags: u32) -> PathResult;
     fn ext4_node_permission(node: *const u8, requested: u32, real_ids: u32) -> i64;
-    fn ext4_snapshot_create(parent: u64, mode: u32, kind: u32) -> i64;
     fn ext4_user_resize_file(row: u64, size: usize) -> i64;
 }
 
@@ -427,16 +426,12 @@ fn open_regular(row_or_parent: u64, flags: u32, mode: u32, creating: bool) -> i6
 
     let row = if creating {
         // SAFETY: the path resolver populated the private basename for this
-        // pinned parent. ext4_snapshot_create owns its mutation checks and
-        // publishes only a complete row.
-        let created = unsafe { ext4_snapshot_create(row_or_parent, mode, NODE_KIND_REGULAR) };
-        if created < 0 {
-            return created;
+        // pinned parent. create_file owns its mutation checks and publishes
+        // only a complete row.
+        match unsafe { super::ext4_entries::create_file(row_or_parent, mode) } {
+            Ok(row) => row,
+            Err(error) => return error,
         }
-        if created == 0 {
-            return ERRNO_EIO;
-        }
-        created as u64
     } else {
         if flags & O_TRUNC != 0 {
             // SAFETY: row is the pinned existing regular-file row.

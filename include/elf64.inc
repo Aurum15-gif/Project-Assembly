@@ -529,7 +529,6 @@ endstruc
 %define LINUX_FD_CLOEXEC       1
 %define LINUX_FD_CONSOLE       1
 %define LINUX_FD_CLOEXEC_STATE 0x80
-%define LINUX_FD_TYPE_MASK     0x7F
 %define LINUX_FD_EXT4_READ     0x08
 %define LINUX_FD_EXT4_DIR      0x04
 %define LINUX_EXT4_FD_COUNT    8
@@ -541,12 +540,8 @@ endstruc
 %define LINUX_EXT4_FD_OFFSET   0
 %define LINUX_EXT4_FD_DIR_NODE 0 ; directory row pointer, overlaps regular-file offset
 %define LINUX_EXT4_FD_DIR_POS  24
-%define LINUX_EXT4_FD_NODE     24 ; regular file only; overlaps directory cookie
 %define LINUX_EXT4_FD_REFS     8
-%define LINUX_EXT4_FD_IN_USE   12
 %define LINUX_EXT4_FD_FLAGS    16
-%define LINUX_FD_PIPE_READ     0x10
-%define LINUX_FD_PIPE_WRITE    0x20
 %define LINUX_FD_PIPE_INDEX_MASK 7
 
 %if LINUX_EXT4_DIR_FD_COUNT != (LINUX_FD_EXT4_DIR_INDEX_MASK + 1)
@@ -626,7 +621,6 @@ endstruc
 %define LINUX_O_CREAT          0x40
 %define LINUX_O_EXCL           0x80
 %define LINUX_EEXIST           17
-%define LINUX_DEFAULT_UMASK    0o022
 %define LINUX_RUSAGE_SIZE      144
 %define LINUX_CPUMASK_BYTES    8
 %define LINUX_POLLOUT          0x4
@@ -635,7 +629,6 @@ endstruc
 %define LINUX_POLLERR          0x8
 %define LINUX_POLLHUP          0x10
 %define LINUX_EFD_SEMAPHORE    1
-%define LINUX_FD_EVENTFD       0x40
 %define LINUX_EVENTFD_COUNT    8
 %define LINUX_EVENTFD_COUNTER_OFFSET 0
 %define LINUX_EVENTFD_REFS_OFFSET 8
