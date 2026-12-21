@@ -285,7 +285,9 @@ global ap_startup_kernel_reservation_count
 global ap_startup_kernel_reservation_base
 global ap_startup_kernel_reservation_length
 global ap_startup_kernel_reservation_match_count
+EXTERN kernel_ap_entry_rust
 global ap_startup_local_cache_stage
+global ap_startup_local_cache_context
 global ap_startup_mtrr_raw
 extern __bss_start
 extern __bss_end
@@ -9164,84 +9166,7 @@ ext4_snapshot_create:
 ; private GDT/TSS/IST state and load the shared immutable IDT before publishing
 ; ARRIVED; the AP remains offline and interrupts stay disabled.
 ap_entry:
-    cli
-    cld
-    test rdi, rdi
-    jz .ap_entry_halt
-    test rdx, rdx
-    jz .ap_entry_halt
-    test rcx, rcx
-    jz .ap_entry_halt
-    mov r12, rdi
-    mov [r12 + AP_TRAMPOLINE_CPU_LOCAL.apic_id], esi
-    mov [r12 + AP_TRAMPOLINE_CPU_LOCAL.launch_generation], rdx
-    mov [r12 + AP_TRAMPOLINE_CPU_LOCAL.root_generation], rcx
-    mov rsi, [r12 + AP_TRAMPOLINE_CPU_LOCAL.stack_top]
-    test rsi, rsi
-    jz .ap_entry_halt
-    mov rdi, r12
-    sub rsp, 8
-    call arch_init_ap_descriptors
-    add rsp, 8
-    test eax, eax
-    jnz .ap_entry_halt
-    mov dword [r12 + AP_TRAMPOLINE_CPU_LOCAL.cache_state], AP_TRAMPOLINE_CPU_LOCAL_CACHE_BUSY
-    lea rdi, [rel ap_startup_local_cache_context]
-    sub rsp, 8
-    call ap_trampoline_validate_local_cache
-    add rsp, 8
-    test eax, eax
-    jz .ap_entry_cache_failed
-    mov dword [r12 + AP_TRAMPOLINE_CPU_LOCAL.cache_state], AP_TRAMPOLINE_CPU_LOCAL_CACHE_READY
-    mov dword [r12 + AP_TRAMPOLINE_CPU_LOCAL.cache_error], 0
-    mfence
-    mov dword [r12 + AP_TRAMPOLINE_CPU_LOCAL.descriptor_state], AP_TRAMPOLINE_CPU_LOCAL_DESCRIPTOR_READY
-    mfence
-    mov rdi, r12
-    sub rsp, 8
-    call kernel_scheduler_ap_init
-    add rsp, 8
-    test eax, eax
-    jnz .ap_entry_scheduler_failed
-    mfence
-    mov dword [r12 + AP_TRAMPOLINE_CPU_LOCAL.state], AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED
-
-    ; Start the AP-local idle thread from the frame prepared by
-    ; kernel_scheduler_ap_init. IRETQ restores its private stack and keeps IF
-    ; clear; the AP is still OFFLINE and cannot receive scheduler ticks.
-    mov rsp, [r12 + AP_TRAMPOLINE_CPU_LOCAL.scheduler_current_thread]
-    test rsp, rsp
-    jz .ap_entry_scheduler_failed
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop r11
-    pop r10
-    pop r9
-    pop r8
-    pop rdi
-    pop rsi
-    pop rbp
-    pop rdx
-    pop rcx
-    pop rbx
-    pop rax
-    add rsp, 16
-    iretq
-.ap_entry_halt:
-    cli
-    hlt
-    jmp .ap_entry_halt
-.ap_entry_scheduler_failed:
-    mfence
-    jmp .ap_entry_halt
-.ap_entry_cache_failed:
-    mov eax, [rel ap_startup_local_cache_stage]
-    mov [r12 + AP_TRAMPOLINE_CPU_LOCAL.cache_error], eax
-    mov dword [r12 + AP_TRAMPOLINE_CPU_LOCAL.cache_state], AP_TRAMPOLINE_CPU_LOCAL_CACHE_FAILED
-    mfence
-    jmp .ap_entry_halt
+    jmp kernel_ap_entry_rust
 ap_entry_end:
 
 ; Start /init from the ext4 snapshot as a new process, using the Linux

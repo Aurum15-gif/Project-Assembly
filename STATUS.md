@@ -385,6 +385,8 @@ banner rasterizer are Rust.
 
 The complete boot-continuity planner and inactive-root installer are Rust. Descriptor lookup, BootInfo/memory-map validation, linker-bound verification, kernel/AP/ACPI/framebuffer emission, target paging/cache policy, normalization, table estimation, per-page ownership validation, page commits, independent rewalk verification and partial-failure diagnostics are implemented in kernel/rust/src/boot_map.rs. The former NASM boot-map translation unit is removed from the build.
 
+The AP long-mode landing sequence is Rust: CPU-local identity publication, descriptor installation, AP-local PAT/MTRR qualification, scheduler-frame initialization, ARRIVED publication and initial IRETQ restore. NASM retains only the entry jump shim.
+
 The complete AP resource initializer and BSP runtime smoke are Rust. The
 initializer owns the SysV64 control/state/stack/allocator preflight sequence,
 active-root alias proofs, registry-capacity admission, and publication/zeroing

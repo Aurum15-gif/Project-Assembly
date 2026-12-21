@@ -20,6 +20,8 @@ pub static mut kernel_init_script: [u8; script::BINPRM_BUF_SIZE] = [0; script::B
 
 #[path = "../../src/irq_frame.rs"]
 pub mod irq_frame;
+#[path = "../../src/cpu/ap_entry.rs"]
+pub mod cpu_ap_entry;
 pub use irq_frame::IrqFrame;
 
 #[path = "../../src/syscall/brk.rs"]
