@@ -101,6 +101,10 @@ EXTERN kernel_user_fd_acquire
 EXTERN kernel_user_fd_release
 EXTERN kernel_user_caps_load
 EXTERN kernel_user_ids_read
+EXTERN kernel_user_setfsid
+EXTERN kernel_user_setreid
+EXTERN kernel_user_setresid
+EXTERN kernel_user_setid
 EXTERN kernel_user_sched_getaffinity
 EXTERN kernel_user_sched_policy_update
 EXTERN kernel_user_getitimer
@@ -16882,261 +16886,43 @@ kernel_user_exit_handler:
     jmp .sys_ret_zero
 
 .sys_setfsid:
-    ; M299: setfsuid/setfsgid(id) return the old fs ID. It changes with
-    ; CAP_SETUID/CAP_SETGID or when id is a current real/effective/saved/fs
-    ; ID; set*id calls reset it to the effective ID.
-    call kernel_user_caps_load
-    lea r12, [rel kernel_user_ids]
-    lea r11, [rel kernel_user_fsids]
-    mov ecx, LINUX_CAP_SETUID
-    cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_SYS_SETFSUID
-    je .sys_setfsid_kind
-    add r12, 12
-    add r11, 4
-    mov ecx, LINUX_CAP_SETGID
-.sys_setfsid_kind:
-    mov r13d, [r11]
-    mov edx, [rbx + IRQ_FRAME_RDI_OFFSET]
-    cmp edx, -1
-    je .sys_setfsid_done
-    bt rax, rcx
-    jc .sys_setfsid_set
-    cmp edx, r13d
-    je .sys_setfsid_set
-    cmp edx, [r12]
-    je .sys_setfsid_set
-    cmp edx, [r12 + 4]
-    je .sys_setfsid_set
-    cmp edx, [r12 + 8]
-    jne .sys_setfsid_done
-.sys_setfsid_set:
-    mov [r11], edx
-.sys_setfsid_done:
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], r13
+    ; Rust checks filesystem-ID changes against current IDs and CAP_SET*.
+    mov rdi, [rbx + IRQ_FRAME_RAX_OFFSET]
+    mov rsi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_setfsid
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
 
 .sys_setreid:
-    ; M298: setreuid/setregid(r, e); -1 keeps an ID. Unprivileged: real
-    ; only to old real/effective, effective to any old ID (else -EPERM).
-    ; Saved follows the new effective when real is set or the effective
-    ; moves away from the old real. Capabilities follow the setuid rules.
-    ; M304: setre*id(-1, -1) changes nothing (fs ID kept).
-    mov eax, [rbx + IRQ_FRAME_RDI_OFFSET]
-    and eax, [rbx + IRQ_FRAME_RSI_OFFSET]
-    cmp eax, -1
-    je .sys_ret_zero
-    call kernel_user_caps_load
-    mov r15, rax
-    mov r11, rdx
-    lea r12, [rel kernel_user_ids]
-    mov ecx, LINUX_CAP_SETUID
-    xor r14d, r14d
-    cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_SYS_SETREUID
-    je .sys_setreid_kind
-    add r12, 12
-    mov ecx, LINUX_CAP_SETGID
-    mov r14d, 1
-.sys_setreid_kind:
-    mov r8d, [r12]
-    mov r9d, [r12 + 4]
-    mov r10d, [r12 + 8]
-    mov eax, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov edx, [rbx + IRQ_FRAME_RSI_OFFSET]
-    bt r15, rcx
-    jc .sys_setreid_write
-    cmp eax, -1
-    je .sys_setreid_check_e
-    cmp eax, r8d
-    je .sys_setreid_check_e
-    cmp eax, r9d
-    jne .sys_getrlimit_eperm
-.sys_setreid_check_e:
-    cmp edx, -1
-    je .sys_setreid_write
-    cmp edx, r8d
-    je .sys_setreid_write
-    cmp edx, r9d
-    je .sys_setreid_write
-    cmp edx, r10d
-    jne .sys_getrlimit_eperm
-.sys_setreid_write:
-    xor ecx, ecx                        ; 1 = saved follows effective
-    cmp eax, -1
-    je .sys_setreid_e
-    mov [r12], eax
-    mov ecx, 1
-.sys_setreid_e:
-    cmp edx, -1
-    je .sys_setreid_saved
-    mov [r12 + 4], edx
-    cmp edx, r8d
-    je .sys_setreid_saved
-    mov ecx, 1
-.sys_setreid_saved:
-    test ecx, ecx
-    jz .sys_setid_stored
-    mov eax, [r12 + 4]
-    mov [r12 + 8], eax
-    jmp .sys_setid_stored
+    ; Rust validates the real/effective pair and updates saved/filesystem IDs.
+    mov rdi, [rbx + IRQ_FRAME_RAX_OFFSET]
+    mov rsi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov rdx, [rbx + IRQ_FRAME_RSI_OFFSET]
+    call kernel_user_setreid
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
+    xor eax, eax
+    jmp .user_exit_return
 
 .sys_setresid:
-    ; M297: setresuid/setresgid(r, e, s); -1 keeps an ID. Without
-    ; CAP_SETUID/CAP_SETGID each new ID must be one of the current three
-    ; (else -EPERM). Capabilities then follow the setuid rules below.
-    ; M304: setres*id(-1, -1, -1) changes nothing (fs ID kept).
-    mov eax, [rbx + IRQ_FRAME_RDI_OFFSET]
-    and eax, [rbx + IRQ_FRAME_RSI_OFFSET]
-    and eax, [rbx + IRQ_FRAME_RDX_OFFSET]
-    cmp eax, -1
-    je .sys_ret_zero
-    call kernel_user_caps_load
-    mov r15, rax                        ; effective
-    mov r11, rdx                        ; permitted
-    lea r12, [rel kernel_user_ids]
-    mov ecx, LINUX_CAP_SETUID
-    xor r14d, r14d
-    cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_SYS_SETRESUID
-    je .sys_setresid_kind
-    add r12, 12
-    mov ecx, LINUX_CAP_SETGID
-    mov r14d, 1
-.sys_setresid_kind:
-    mov r8d, [r12]
-    mov r9d, [r12 + 4]
-    mov r10d, [r12 + 8]
-    bt r15, rcx
-    jc .sys_setresid_write
-    mov eax, [rbx + IRQ_FRAME_RDI_OFFSET]
-    call .sys_setresid_allowed
-    mov eax, [rbx + IRQ_FRAME_RSI_OFFSET]
-    call .sys_setresid_allowed
-    mov eax, [rbx + IRQ_FRAME_RDX_OFFSET]
-    call .sys_setresid_allowed
-.sys_setresid_write:
-    mov eax, [rbx + IRQ_FRAME_RDI_OFFSET]
-    cmp eax, -1
-    je .sys_setresid_e
-    mov [r12], eax
-.sys_setresid_e:
-    mov eax, [rbx + IRQ_FRAME_RSI_OFFSET]
-    cmp eax, -1
-    je .sys_setresid_s
-    mov [r12 + 4], eax
-.sys_setresid_s:
-    mov eax, [rbx + IRQ_FRAME_RDX_OFFSET]
-    cmp eax, -1
-    je .sys_setid_stored
-    mov [r12 + 8], eax
-    jmp .sys_setid_stored
-.sys_setresid_allowed:
-    ; EAX is allowed if -1 or one of the old IDs; else drop the return
-    ; address and fail with -EPERM.
-    cmp eax, -1
-    je .sys_setresid_ok
-    cmp eax, r8d
-    je .sys_setresid_ok
-    cmp eax, r9d
-    je .sys_setresid_ok
-    cmp eax, r10d
-    je .sys_setresid_ok
-    add rsp, 8
-    jmp .sys_getrlimit_eperm
-.sys_setresid_ok:
-    ret
+    ; Rust validates and updates real/effective/saved IDs as one operation.
+    mov rdi, [rbx + IRQ_FRAME_RAX_OFFSET]
+    mov rsi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov rdx, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov rcx, [rbx + IRQ_FRAME_RDX_OFFSET]
+    call kernel_user_setresid
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
+    xor eax, eax
+    jmp .user_exit_return
 
 .sys_setid:
-    ; M295: setuid/setgid(id). With CAP_SETUID/CAP_SETGID the real,
-    ; effective and saved IDs all become id; without it only the effective
-    ; ID may change, to the real or saved one (else -EPERM). -1 is -EINVAL.
-    ; For uids, capabilities follow Linux (no keep-caps): losing every 0 uid
-    ; clears permitted and effective; effective 0 -> non-0 clears effective;
-    ; non-0 -> 0 restores effective from permitted.
-    mov r13d, [rbx + IRQ_FRAME_RDI_OFFSET]
-    cmp r13d, -1
-    je .sys_dup_einval
-    call kernel_user_caps_load
-    mov r15, rax                        ; effective
-    mov r11, rdx                        ; permitted
-    lea r12, [rel kernel_user_ids]
-    mov ecx, LINUX_CAP_SETUID
-    xor r14d, r14d                      ; 0 = uid, 1 = gid
-    cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_SYS_SETUID
-    je .sys_setid_kind
-    add r12, 12
-    mov ecx, LINUX_CAP_SETGID
-    mov r14d, 1
-.sys_setid_kind:
-    mov r8d, [r12]
-    mov r9d, [r12 + 4]
-    mov r10d, [r12 + 8]
-    bt r15, rcx
-    jnc .sys_setid_unprivileged
-    mov [r12], r13d
-    mov [r12 + 4], r13d
-    mov [r12 + 8], r13d
-    jmp .sys_setid_stored
-.sys_setid_unprivileged:
-    cmp r13d, r8d
-    je .sys_setid_effective
-    cmp r13d, r10d
-    jne .sys_getrlimit_eperm
-.sys_setid_effective:
-    mov [r12 + 4], r13d
-.sys_setid_stored:
-    lea rax, [rel kernel_user_fsids]
-    mov ecx, [r12 + 4]
-    mov [rax + r14 * 4], ecx
-    test r14d, r14d
-    jnz .sys_ret_zero
-    ; old had a 0 uid?
+    ; Rust applies setuid/setgid capability and filesystem-ID rules.
+    mov rdi, [rbx + IRQ_FRAME_RAX_OFFSET]
+    mov rsi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_setid
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
-    test r8d, r8d
-    setz al
-    test r9d, r9d
-    setz cl
-    or al, cl
-    test r10d, r10d
-    setz cl
-    or al, cl
-    ; new has a 0 uid?
-    xor edx, edx
-    cmp dword [r12], 0
-    setz dl
-    cmp dword [r12 + 4], 0
-    setz cl
-    or dl, cl
-    cmp dword [r12 + 8], 0
-    setz cl
-    or dl, cl
-    test al, al
-    jz .sys_setid_effective_rule
-    test dl, dl
-    jnz .sys_setid_effective_rule
-    xor r15d, r15d
-    cmp byte [rel kernel_user_keepcaps], 0
-    jne .sys_setid_caps
-    xor r11d, r11d
-    jmp .sys_setid_caps
-.sys_setid_effective_rule:
-    mov eax, [r12 + 4]
-    test r9d, r9d
-    jnz .sys_setid_was_nonroot
-    test eax, eax
-    jz .sys_ret_zero
-    xor r15d, r15d
-    jmp .sys_setid_caps
-.sys_setid_was_nonroot:
-    test eax, eax
-    jnz .sys_ret_zero
-    mov r15, r11
-.sys_setid_caps:
-    mov rcx, (LINUX_CAP_HIGH_ALL << 32) | LINUX_CAP_LOW_ALL
-    xor r15, rcx
-    xor r11, rcx
-    mov [rel kernel_user_cap_effective_dropped], r15
-    mov [rel kernel_user_cap_permitted_dropped], r11
-    jmp .sys_ret_zero
+    jmp .user_exit_return
 
 .sys_prctl:
     ; PR_SET_NAME stores up to 15 characters; PR_GET_NAME returns 16 bytes.
@@ -18893,7 +18679,9 @@ kernel_user_sched_policy: resb 1
 kernel_user_pdeathsig: resb 1
 kernel_user_not_dumpable: resb 1
 kernel_user_no_new_privs: resb 1
-kernel_user_keepcaps: resb 1
+global kernel_user_keepcaps
+kernel_user_keepcaps:
+    resb 1
 kernel_user_child_subreaper: resb 1
 kernel_user_thp_disable: resb 1
 kernel_user_mempolicy: resb 1
