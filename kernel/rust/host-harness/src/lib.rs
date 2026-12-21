@@ -48,6 +48,8 @@ pub mod fd_cloexec;
 pub mod sync;
 #[path = "../../src/syscall/fadvise.rs"]
 pub mod fadvise;
+#[path = "../../src/syscall/fallocate.rs"]
+pub mod fallocate;
 #[path = "../../src/syscall/flock.rs"]
 pub mod flock;
 #[path = "../../src/syscall/reboot.rs"]
