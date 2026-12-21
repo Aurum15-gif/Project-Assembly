@@ -200,7 +200,7 @@ current times and ctime, and tracks changes for writeback when supported.
 
 The Rust syscall dispatcher validates capability-gated chroot, pivot_root, umount2, swapon, swapoff and acct requests, plus vhangup and syslog action/buffer arguments. There is no mount backend or kernel log content yet.
 
-The user capability snapshot loader (effective, permitted and inheritable sets) is Rust.
+The user capability snapshot loader (effective, permitted and inheritable sets) and `capget(2)`/`capset(2)` dispatch are Rust. The v3 header and PID error ordering, version-only `capget` probe, capability 0–40 mask, and root capability drop-only rules are preserved.
 
 Rust handles open(2), openat(2) and creat(2), including ext4 path and symlink resolution, file and directory permission checks, creation/truncation order, separate directory/file descriptions, and close-on-exec descriptors.
 Rust implements fallocate(2) mode-zero allocation for writable regular files, materializing original rows and extending the bounded volatile snapshot without shrinking existing files.
