@@ -11,7 +11,7 @@ use super::ext4_rows::{
     ext4_namespace, ext4_namespace_sparse, ext4_read_original_range, ext4_snapshot_dirty_rows,
     ext4_writeback_failed, kernel_symbol_pointer, kernel_user_snapshot_dirty, namespace_find, node,
     r32, r64, read_uses_disk, row_index, rearm_shared_mapping_rows, DIRTY_DATA,
-    DIRTY_SHARED_MAPPING_DATA, MAX_NODES, SHARED_MAPPING_PIN, SHARED_MAPPING_WRITABLE,
+    DIRTY_SHARED_MAPPING_DATA, MAX_NODES, PRIVATE_MAPPING_PIN, SHARED_MAPPING_PIN, SHARED_MAPPING_WRITABLE,
     NAMESPACE_BLOCK_SIZE, NAMESPACE_NODES, KIND_DIRECTORY,
 };
 #[cfg(target_os = "none")]
@@ -206,16 +206,24 @@ pub(super) unsafe fn is_mapped(row: u64) -> bool {
     let nodes = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64 + NAMESPACE_NODES;
     let Some(index) = row_index(nodes, row) else { return false };
     let pins = kernel_symbol_pointer!(EXT4_SHARED_MAPPING_PINS, *const u8);
-    // SAFETY: row_index bounds the index of both tables, and a mapped file
-    // keeps its size, so the row describes all the memory that was mapped.
-    unsafe {
-        if pins.add(index).read_volatile() == 0 {
-            return false;
-        }
-        let size = u64::from(r32(row + node::SIZE));
-        crate::mm::user_memory::kernel::physical(r64(row + node::DATA))
-            .map_or(true, |start| maps_file(start, start + size))
+    // SAFETY: row_index bounds the index of the fixed per-row pin table.
+    let flags = unsafe { pins.add(index).read_volatile() };
+    if flags == 0 {
+        return false;
     }
+    let shared = if flags & SHARED_MAPPING_PIN != 0 {
+        // SAFETY: the pinned row keeps its size and physical data pointer stable.
+        let size = u64::from(unsafe { r32(row + node::SIZE) });
+        let data = unsafe { r64(row + node::DATA) };
+        crate::mm::user_memory::kernel::physical(data)
+            .and_then(|start| start.checked_add(size).map(|end| (start, end)))
+            .map_or(true, |(start, end)| maps_file(start, end))
+    } else {
+        false
+    };
+    let private = flags & PRIVATE_MAPPING_PIN != 0
+        && crate::process::kernel::maps_private_file(row);
+    shared || private
 }
 
 /// Whether a process maps this row's file and some mapping could write to it.
@@ -267,6 +275,32 @@ pub(crate) unsafe fn set_seals(row: u64, seals: u8) {
 /// Pin an ext4 row for MAP_SHARED. Writable mappings also record that the
 /// row must be marked dirty before every later sync.
 #[no_mangle]
+/// Pin a row for a private file mapping. The process VMA tables determine
+/// when this pin can stop protecting the row from reuse.
+///
+/// # Safety
+/// The caller owns a pinned regular-file descriptor and serializes the namespace.
+#[no_mangle]
+pub unsafe extern "sysv64" fn ext4_user_mark_private_mapping(row: u64) -> i64 {
+    if !unsafe { published_row(row) } {
+        return -5;
+    }
+    let namespace = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64;
+    let Some(nodes) = namespace.checked_add(NAMESPACE_NODES) else {
+        return -5;
+    };
+    let Some(index) = row_index(nodes, row) else {
+        return -5;
+    };
+    let pins = kernel_symbol_pointer!(EXT4_SHARED_MAPPING_PINS, *mut u8);
+    // SAFETY: row_index bounds the index to the fixed per-row pin table.
+    unsafe {
+        let slot = pins.add(index);
+        slot.write_volatile(slot.read_volatile() | PRIVATE_MAPPING_PIN);
+    }
+    0
+}
+
 pub unsafe extern "sysv64" fn ext4_user_mark_shared_mapping(
     row: u64, writable: u64,
 ) -> i64 {
