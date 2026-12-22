@@ -234,6 +234,16 @@ fn write_regular_file(
     }
 
     let offset = match explicit_offset {
+        // Every write goes to the end, on Linux even one with a position.
+        _ if flags & fd_table::O_APPEND != 0 => {
+            // SAFETY: the open description pins its complete published row.
+            let node = unsafe { read_record_u64(record, EXT4_FD_NODE_OFFSET) };
+            if node == 0 {
+                return ERRNO_EIO;
+            }
+            // SAFETY: as above.
+            u64::from(unsafe { read_record_u32(node as *const u8, NODE_SIZE_OFFSET as usize) })
+        }
         Some(value) => value,
         None => {
             // SAFETY: the shared file position is the first qword of this row.

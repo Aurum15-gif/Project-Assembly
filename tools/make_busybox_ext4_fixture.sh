@@ -144,6 +144,10 @@ kill $listener
 wait $listener
 test "$(/bin/busybox cat /news)" = 'change drm dri/card0' || { echo "wrong news: $(/bin/busybox cat /news)"; exit 97; }
 /bin/busybox rm /news
+# Two programs that append do not overwrite each other.
+(echo one >> /log; echo two) >> /log && echo three >> /log || exit 98
+test "$(/bin/busybox tr '\n' ' ' < /log)" = 'one two three ' || { echo "wrong log: $(/bin/busybox cat /log)"; exit 99; }
+/bin/busybox rm /log
 # A directory on the disk keeps its files and shows the devices too.
 /bin/busybox mkdir /dev && echo text > /dev/file || exit 78
 case " $(list /dev) " in *' console dri file full input null '*) ;; *) echo "wrong /dev: $(list /dev)"; exit 79 ;; esac

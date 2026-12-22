@@ -117,6 +117,7 @@ pub const PIPE_NONBLOCK_WRITE: u8 = 2;
 
 pub const F_GETFL: u32 = 3;
 pub const F_SETFL: u32 = 4;
+pub const O_APPEND: u32 = 0x400;
 pub const O_NONBLOCK: u32 = 0x800;
 const O_WRONLY: i64 = 1;
 const O_RDWR: i64 = 2;
@@ -672,7 +673,8 @@ pub(crate) fn wait_if_blocking(fd: u64, result: i64) -> i64 {
     result
 }
 
-/// Linux fcntl(F_SETFL): update only the mutable O_NONBLOCK status bit.
+/// Linux fcntl(F_SETFL): update only the mutable O_NONBLOCK status bit, and
+/// O_APPEND of regular files.
 pub fn set_status_flags(fd: u64, flags: u64) -> i64 {
     // The syscall ABI supplies an unsigned-int descriptor.
     let fd = u64::from(fd as u32);
@@ -709,8 +711,8 @@ pub fn set_status_flags(fd: u64, flags: u64) -> i64 {
         unsafe {
             let base = ext4_files_pointer();
             let current = read_u32(base, offset);
-            let updated = (current & !O_NONBLOCK)
-                | if set_nonblock { O_NONBLOCK } else { 0 };
+            let changeable = O_NONBLOCK | O_APPEND;
+            let updated = (current & !changeable) | (flags as u32 & changeable);
             write_u32(base, offset, updated);
         }
         return 0;
