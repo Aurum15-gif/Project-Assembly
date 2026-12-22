@@ -35,6 +35,10 @@ printf 'assembly\n' > "$CONTENT/etc/hostname"
 mkdir -p "$CONTENT/usr/local/sbin"
 cat > "$CONTENT/usr/local/sbin/pa-stage7-init" <<'INIT'
 #!/bin/sh
+# This fixture boots without mounting procfs/tmpfs. Remove any stale
+# maintenance-mode lock and allow the test serial terminal in PAM's tty list.
+rm -f /etc/nologin /run/nologin /var/run/nologin
+grep -Fxq ttyS0 /etc/securetty || echo ttyS0 >> /etc/securetty
 # sysinit normally mounts tmpfs on /run. This kernel has no mount syscall yet,
 # so prepare the small set of writable runtime records that login needs.
 mkdir -p /run /var/log
@@ -54,6 +58,16 @@ INITTAB
 cat > "$CONTENT/usr/local/sbin/pa-stage7-nss-check" <<'CHECK'
 #!/bin/sh
 echo PA_DEBIAN_NSS_PROBE_STARTED
+for lock in /etc/nologin /run/nologin /var/run/nologin; do
+    if [ -e "$lock" ]; then
+        echo PA_DEBIAN_NOLOGIN_LOCK_PRESENT
+        exit 1
+    fi
+done
+if ! grep -Fxq ttyS0 /etc/securetty; then
+    echo PA_DEBIAN_SECURETTY_MISSING
+    exit 1
+fi
 passwd_line=$(/usr/bin/getent passwd stage7) || {
     echo PA_DEBIAN_PASSWD_LOOKUP_FAILED
     exit 1
