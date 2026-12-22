@@ -280,9 +280,6 @@ pub(crate) unsafe fn set_seals(row: u64, seals: u8) {
     }
 }
 
-/// Pin an ext4 row for MAP_SHARED. Writable mappings also record that the
-/// row must be marked dirty before every later sync.
-#[no_mangle]
 /// Pin a row for a private file mapping. The process VMA tables determine
 /// when this pin can stop protecting the row from reuse.
 ///
@@ -309,6 +306,7 @@ pub unsafe extern "sysv64" fn ext4_user_mark_private_mapping(row: u64) -> i64 {
     0
 }
 
+#[no_mangle]
 pub unsafe extern "sysv64" fn ext4_user_mark_shared_mapping(
     row: u64, writable: u64,
 ) -> i64 {
