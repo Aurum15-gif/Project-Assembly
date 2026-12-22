@@ -51,6 +51,7 @@ EXTERN kernel_first_programs_run
 EXTERN kernel_interrupts_check
 EXTERN kernel_processors_launch
 EXTERN kernel_processors_online
+EXTERN kernel_new_root_create
 EXTERN kernel_page_allocator_start
 EXTERN kernel_memory_and_devices_plan
 EXTERN kernel_firmware_tables_report
@@ -100,6 +101,8 @@ global paging_uefi_resolver_context
 global apic_info_record
 global lapic_mapping_status
 global paging_smp_info_record
+global inactive_root_smoke_mappings
+global inactive_root_smoke_descriptor
 global page_allocator_owners
 global page_allocator_free_ranges
 global pci_info_record
@@ -219,13 +222,10 @@ extern address_space_build_seal
 extern address_space_build_prepare_activation
 extern direct_map_install_target_validate
 extern boot_map_plan_failure_stage
-extern page_allocator_inactive_root_smoke
-extern page_allocator_inactive_mapping_smoke
 extern page_allocator_validate_table_owner_claim
 extern page_allocator_mapping_resolve_writable_alias
 extern page_allocator_mapping_table_allocate
 extern page_allocator_mapping_table_release
-extern paging_space_init
 extern paging_global_mutation_lock
 extern paging_validate_uefi_table_owner
 extern paging_resolve_uefi_identity
@@ -477,163 +477,10 @@ kernel_entry:
     test eax, eax
     jz .memory_map_done
 
-    ; Exercise the real inactive-space initializer's active-root rejection.
-    ; Both root pointers intentionally name the currently active firmware CR3.
-    ; The API must refuse to publish an inactive-space ledger and leave the
-    ; caller's mapping storage untouched; it performs no page-table writes.
-    ; Use a distinct metadata record with the same CR3 root. The space
-    ; initializer independently rejects aliasing of its two PAGING_INFO inputs
-    ; before it reaches the more specific active-root identity check.
-    lea rsi, [rel paging_info_record]
-    lea rdi, [rel paging_space_active_root_smoke_target_info]
-    mov ecx, PAGING_INFO_size / 8
-    rep movsq
-    lea rax, [rel paging_space_active_root_smoke_target_info]
-    mov [rel paging_space_active_root_smoke_context + PAGING_SPACE_CONTEXT.target_paging_info], rax
-    lea rax, [rel paging_info_record]
-    mov [rel paging_space_active_root_smoke_context + PAGING_SPACE_CONTEXT.active_paging_info], rax
-    lea rax, [rel paging_resolve_uefi_identity]
-    mov [rel paging_space_active_root_smoke_context + PAGING_SPACE_CONTEXT.table_resolver], rax
-    lea rax, [rel paging_uefi_resolver_context]
-    mov [rel paging_space_active_root_smoke_context + PAGING_SPACE_CONTEXT.resolver_cookie], rax
-    lea rax, [rel paging_validate_uefi_table_owner]
-    mov [rel paging_space_active_root_smoke_context + PAGING_SPACE_CONTEXT.table_owner_validator], rax
-    lea rax, [rel memory_map_info_record]
-    mov [rel paging_space_active_root_smoke_context + PAGING_SPACE_CONTEXT.table_owner_cookie], rax
-    lea rax, [rel paging_validate_uefi_table_owner]
-    mov [rel paging_space_active_root_smoke_context + PAGING_SPACE_CONTEXT.target_validator], rax
-    lea rax, [rel memory_map_info_record]
-    mov [rel paging_space_active_root_smoke_context + PAGING_SPACE_CONTEXT.target_cookie], rax
-    lea rax, [rel paging_global_mutation_lock]
-    mov [rel paging_space_active_root_smoke_context + PAGING_SPACE_CONTEXT.serialization_lock], rax
-    mov dword [rel paging_space_active_root_smoke_context + PAGING_SPACE_CONTEXT.flags], PAGING_SPACE_CONTEXT_VALID
-    mov dword [rel paging_space_active_root_smoke_context + PAGING_SPACE_CONTEXT.reserved], 0
-
-    mov qword [rel paging_space_active_root_smoke_mapping + PAGING_SPACE_MAPPING.virtual_base], 0x101
-    mov qword [rel paging_space_active_root_smoke_mapping + PAGING_SPACE_MAPPING.physical_base], 0x202
-    mov qword [rel paging_space_active_root_smoke_mapping + PAGING_SPACE_MAPPING.page_count], 0x303
-    mov dword [rel paging_space_active_root_smoke_mapping + PAGING_SPACE_MAPPING.owner_id], 0x404
-    mov dword [rel paging_space_active_root_smoke_mapping + PAGING_SPACE_MAPPING.map_flags], 0x505
-    mov dword [rel paging_space_active_root_smoke_mapping + PAGING_SPACE_MAPPING.flags], 0x606
-    mov dword [rel paging_space_active_root_smoke_mapping + PAGING_SPACE_MAPPING.reserved], 0x707
-
-    lea rdi, [rel paging_space_active_root_smoke_info]
-    lea rsi, [rel paging_space_active_root_smoke_mapping]
-    mov edx, 1
-    lea rcx, [rel paging_space_active_root_smoke_context]
-    call paging_space_init
-    mov [rel paging_space_active_root_smoke_status], eax
-    cmp eax, PAGING_SPACE_ERROR_ACTIVE_ROOT
-    jne .paging_space_active_root_smoke_failed
-    cmp dword [rel paging_space_active_root_smoke_info + PAGING_SPACE_INFO.flags], 0
-    jne .paging_space_active_root_smoke_failed
-    cmp dword [rel paging_space_active_root_smoke_info + PAGING_SPACE_INFO.last_error], PAGING_SPACE_ERROR_ACTIVE_ROOT
-    jne .paging_space_active_root_smoke_failed
-    mov rax, [rel paging_info_record + PAGING_INFO.root_physical]
-    cmp [rel paging_space_active_root_smoke_info + PAGING_SPACE_INFO.root_physical], rax
-    jne .paging_space_active_root_smoke_failed
-    cmp qword [rel paging_space_active_root_smoke_mapping + PAGING_SPACE_MAPPING.virtual_base], 0x101
-    jne .paging_space_active_root_smoke_failed
-    cmp qword [rel paging_space_active_root_smoke_mapping + PAGING_SPACE_MAPPING.physical_base], 0x202
-    jne .paging_space_active_root_smoke_failed
-    cmp qword [rel paging_space_active_root_smoke_mapping + PAGING_SPACE_MAPPING.page_count], 0x303
-    jne .paging_space_active_root_smoke_failed
-    cmp dword [rel paging_space_active_root_smoke_mapping + PAGING_SPACE_MAPPING.owner_id], 0x404
-    jne .paging_space_active_root_smoke_failed
-    cmp dword [rel paging_space_active_root_smoke_mapping + PAGING_SPACE_MAPPING.map_flags], 0x505
-    jne .paging_space_active_root_smoke_failed
-    cmp dword [rel paging_space_active_root_smoke_mapping + PAGING_SPACE_MAPPING.flags], 0x606
-    jne .paging_space_active_root_smoke_failed
-    cmp dword [rel paging_space_active_root_smoke_mapping + PAGING_SPACE_MAPPING.reserved], 0x707
-    jne .paging_space_active_root_smoke_failed
-    lea rdi, [rel serial_paging_space_active_root_rejected]
-    call arch_serial_write
-    jmp .paging_space_active_root_smoke_done
-.paging_space_active_root_smoke_failed:
-    lea rdi, [rel serial_paging_space_active_root_failed]
-    call arch_serial_write
-    mov edi, [rel paging_space_active_root_smoke_status]
-    call arch_serial_write_hex64
-.paging_space_active_root_smoke_done:
-    ; Construct one empty, allocator-owned inactive root. The smoke verifies
-    ; the live identity alias and WB policy, zeroes only through the verified
-    ; page-access registry, registers the root in the sealed inventory, and
-    ; initializes an empty mapping ledger. It installs no mappings and cannot
-    ; make this root activation-ready.
-    lea rax, [rel page_allocator_info_record]
-    mov [rel page_allocator_root_smoke_context + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.allocator_info], rax
-    lea rax, [rel page_access_info_record]
-    mov [rel page_allocator_root_smoke_context + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.page_access_info], rax
-    lea rax, [rel paging_info_record]
-    mov [rel page_allocator_root_smoke_context + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.active_paging_info], rax
-    lea rax, [rel paging_uefi_resolver_context]
-    mov [rel page_allocator_root_smoke_context + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.resolver_cookie], rax
-    lea rax, [rel cache_policy_info_record]
-    mov [rel page_allocator_root_smoke_context + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.cache_policy_info], rax
-    lea rax, [rel paging_root_set_info_record]
-    mov [rel page_allocator_root_smoke_context + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.root_set], rax
-    lea rax, [rel inactive_root_smoke_target_info]
-    mov [rel page_allocator_root_smoke_context + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.target_paging_info], rax
-    lea rax, [rel inactive_root_smoke_descriptor]
-    mov [rel page_allocator_root_smoke_context + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.root_descriptor], rax
-    lea rax, [rel inactive_root_smoke_space_info]
-    mov [rel page_allocator_root_smoke_context + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_info], rax
-    lea rax, [rel inactive_root_smoke_space_context]
-    mov [rel page_allocator_root_smoke_context + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_context], rax
-    lea rax, [rel inactive_root_smoke_mappings]
-    mov [rel page_allocator_root_smoke_context + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.mapping_storage], rax
-    mov dword [rel page_allocator_root_smoke_context + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.mapping_capacity], PAGING_SPACE_MAX_MAPPINGS
-    mov dword [rel page_allocator_root_smoke_context + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.flags], PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT_VALID
-    mov qword [rel page_allocator_root_smoke_context + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.reserved], 0
-    lea rdi, [rel page_allocator_root_smoke_context]
-    call page_allocator_inactive_root_smoke
-    mov [rel page_allocator_root_smoke_status], eax
+    ; Create the kernel's new page tables, and check the code that edits them.
+    call kernel_new_root_create
     test eax, eax
-    jnz .allocator_inactive_root_failed
-    lea rdi, [rel serial_allocator_inactive_root_ready]
-    call arch_serial_write
-    jmp .allocator_inactive_root_done
-.allocator_inactive_root_failed:
-    lea rdi, [rel serial_allocator_inactive_root_failed]
-    call arch_serial_write
-    mov edi, [rel page_allocator_root_smoke_status]
-    call arch_serial_write_hex64
-.allocator_inactive_root_done:
-    cmp dword [rel page_allocator_root_smoke_status], 0
-    jne .memory_map_done
-
-    ; M169: create one allocator-owned RAM mapping in the new inactive root.
-    ; Intermediate tables are committed transactionally, then the target PTE
-    ; and lifecycle ledger are independently verified. The root stays inactive.
-    lea rax, [rel page_allocator_root_smoke_context]
-    mov [rel page_allocator_mapping_smoke_context + PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT.root_context], rax
-    lea rax, [rel mmio_registry_info_record]
-    mov [rel page_allocator_mapping_smoke_context + PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT.mmio_registry], rax
-    mov qword [rel page_allocator_mapping_smoke_context + PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT.virtual_address], 0x0000000040000000
-    mov dword [rel page_allocator_mapping_smoke_context + PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT.flags], PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT_VALID
-    mov dword [rel page_allocator_mapping_smoke_context + PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT.reserved], 0
-    lea rdi, [rel page_allocator_mapping_smoke_context]
-    call page_allocator_inactive_mapping_smoke
-    mov [rel page_allocator_mapping_smoke_status], eax
-    test eax, eax
-    jnz .allocator_inactive_mapping_failed
-    lea rdi, [rel serial_allocator_inactive_mapping_ready]
-    call arch_serial_write
-    lea rdi, [rel serial_allocator_inactive_multi_mapping_ready]
-    call arch_serial_write
-    lea rdi, [rel serial_allocator_inactive_unmap_ready]
-    call arch_serial_write
-    lea rdi, [rel serial_allocator_inactive_user_permissions_ready]
-    call arch_serial_write
-    jmp .allocator_inactive_mapping_done
-.allocator_inactive_mapping_failed:
-    lea rdi, [rel serial_allocator_inactive_mapping_failed]
-    call arch_serial_write
-    mov edi, [rel page_allocator_mapping_smoke_status]
-    call arch_serial_write_hex64
-.allocator_inactive_mapping_done:
-    cmp dword [rel page_allocator_mapping_smoke_status], 0
-    jne .memory_map_done
+    jz .memory_map_done
 
     ; M174: install the allocator-RAM direct map into the private inactive root.
     ; The root remains inactive; all leaf commits use the allocator ledger and
@@ -1132,22 +979,6 @@ serial_cpu_discovery:
     db 'Project Assembly: CPU capability discovery complete', 13, 10, 0
 serial_syscall_ready:
     db 'Project Assembly: SYSCALL entry enabled (EFER.SCE, STAR, LSTAR, SFMASK)', 13, 10, 0
-serial_paging_space_active_root_rejected:
-    db 'Project Assembly: inactive address-space initialization rejected the active CR3 root without touching mapping storage', 13, 10, 0
-serial_paging_space_active_root_failed:
-    db 'Project Assembly: active-root rejection smoke failed; stage (hex): ', 0
-serial_allocator_inactive_root_ready:
-    db 'Project Assembly: allocator-owned empty inactive root registered with an empty mapping ledger; not activation-ready', 13, 10, 0
-serial_allocator_inactive_root_failed:
-    db 'Project Assembly: allocator-owned inactive-root bootstrap failed; stage (hex): ', 0
-serial_allocator_inactive_mapping_ready:
-    db 'Project Assembly: inactive-root two-range mapping smoke completed with verified allocator ownership; not activation-ready', 13, 10, 0
-serial_allocator_inactive_multi_mapping_ready:
-    db 'Project Assembly: four allocator-owned pages mapped as two disjoint 2-page inactive-root ledger ranges with a one-page hole; not activation-ready', 13, 10, 0
-serial_allocator_inactive_unmap_ready:
-    db 'Project Assembly: first disjoint mapping range fully unmapped while second survived; both ranges then removed; shared tables reclaimed; data pages and inactive root retained', 13, 10, 0
-serial_allocator_inactive_user_permissions_ready:
-    db 'Project Assembly: private inactive root verified user RX and RW+NX page permissions; root remains inactive', 13, 10, 0
 serial_address_space_build_ready:
     db 'Project Assembly: allocator-RAM direct map and boot-continuity mappings installed, ledger-registered, and sealed in private inactive root; page-access registry verified; root not activated', 13, 10, 0
 serial_address_space_activation_ready:
@@ -1160,8 +991,6 @@ serial_address_space_activation_failed:
     db 'Project Assembly: software activation-readiness gate failed; error, report flags, root, space generation, allocator generation, required CR3 flush, PCID, stage (hex): ', 0
 serial_address_space_build_failed:
     db 'Project Assembly: inactive address-space build, ledger, access-registry, or seal failed; build status, build error, boot error, plan stage, plan error, install error, inner paging error, range, failed PA, committed, expected, range base, range length, owner, map flags, context install-info ptr, install-info address, context plan ptr, plan-info address, context ranges ptr, ranges address, plan range count, plan total pages, install flags, install root, build stage, ledger range/error, space error/count, owner validator detail/PA/owner/flags (hex): ', 0
-serial_allocator_inactive_mapping_failed:
-    db 'Project Assembly: inactive-root user mapping smoke failed; stage (hex): ', 0
 serial_paging_context_ready:
     db 'Project Assembly: active x86-64 paging context captured; walking is resolver-gated', 13, 10, 0
 serial_paging_context_unavailable:
@@ -1565,32 +1394,16 @@ alignb 16
 page_access_ranges:
     resb PAGE_ACCESS_MAX_MAPPINGS * PAGE_ACCESS_RANGE_size
 alignb 16
-paging_space_active_root_smoke_info:
-    resb PAGING_SPACE_INFO_size
 alignb 16
-paging_space_active_root_smoke_target_info:
-    resb PAGING_INFO_size
 alignb 16
-paging_space_active_root_smoke_mapping:
-    resb PAGING_SPACE_MAPPING_size
 alignb 16
-paging_space_active_root_smoke_context:
-    resb PAGING_SPACE_CONTEXT_size
 alignb 16
-paging_space_active_root_smoke_status:
-    resd 1
 alignb 16
 page_allocator_root_smoke_context:
     resb PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT_size
 alignb 16
-page_allocator_root_smoke_status:
-    resd 1
 alignb 16
-page_allocator_mapping_smoke_context:
-    resb PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT_size
 alignb 16
-page_allocator_mapping_smoke_status:
-    resd 1
 alignb 16
 direct_map_alias_context:
     resb PAGE_ALLOCATOR_ALIAS_CONTEXT_size

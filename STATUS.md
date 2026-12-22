@@ -103,6 +103,7 @@ entry, timer frame restoration, exception and TLB interrupt dispatch, and
 fatal fault diagnostics; exclusive MMIO claim registry and mapping authorization;
 listing the memory and devices at start-up and planning the page tables;
 starting the page allocator and reserving the other processors' memory;
+creating the kernel's new page tables and checking the code that edits them;
 recording the inherited page tables and the processors, then claiming the
 interrupt-controller and NVMe registers at start-up;
 PAT and MTRR capture, live snapshot validation and WB and UC range checks;

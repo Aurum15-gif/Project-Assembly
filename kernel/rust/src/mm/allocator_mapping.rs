@@ -121,21 +121,21 @@ const PAGE_ALLOCATOR_TABLE_COOKIE_VALID: u32 = 1;
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
-struct AllocatorRootSmokeContext {
-    allocator_info: u64,
-    page_access_info: u64,
-    active_paging_info: u64,
-    resolver_cookie: u64,
-    cache_policy_info: u64,
-    root_set: u64,
-    target_paging_info: u64,
-    root_descriptor: u64,
-    space_info: u64,
-    space_context: u64,
-    mapping_storage: u64,
-    mapping_capacity: u32,
-    flags: u32,
-    reserved: u64,
+pub(super) struct AllocatorRootSmokeContext {
+    pub(super) allocator_info: u64,
+    pub(super) page_access_info: u64,
+    pub(super) active_paging_info: u64,
+    pub(super) resolver_cookie: u64,
+    pub(super) cache_policy_info: u64,
+    pub(super) root_set: u64,
+    pub(super) target_paging_info: u64,
+    pub(super) root_descriptor: u64,
+    pub(super) space_info: u64,
+    pub(super) space_context: u64,
+    pub(super) mapping_storage: u64,
+    pub(super) mapping_capacity: u32,
+    pub(super) flags: u32,
+    pub(super) reserved: u64,
 }
 
 #[repr(C)]
@@ -1466,12 +1466,12 @@ const MAPPING_SMOKE_LEAF_FORBIDDEN: u64 = (1 << 3) | (1 << 4) | (1 << 7) | (1 <<
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
-struct MappingSmokeContext {
-    root_context: u64,
-    mmio_registry: u64,
-    virtual_address: u64,
-    flags: u32,
-    reserved: u32,
+pub(super) struct MappingSmokeContext {
+    pub(super) root_context: u64,
+    pub(super) mmio_registry: u64,
+    pub(super) virtual_address: u64,
+    pub(super) flags: u32,
+    pub(super) reserved: u32,
 }
 
 #[repr(C)]

@@ -332,12 +332,6 @@ class QemuBootHarnessTests(unittest.TestCase):
             "serial_user_descriptors_ready",
             "serial_syscall_ready",
             "serial_cpu_discovery",
-            "serial_paging_space_active_root_rejected",
-            "serial_allocator_inactive_root_ready",
-            "serial_allocator_inactive_mapping_ready",
-            "serial_allocator_inactive_multi_mapping_ready",
-            "serial_allocator_inactive_unmap_ready",
-            "serial_allocator_inactive_user_permissions_ready",
             "serial_address_space_build_ready",
             "serial_address_space_activation_ready",
             "serial_kernel_root_inventory_preflight_ready",
@@ -353,6 +347,13 @@ class QemuBootHarnessTests(unittest.TestCase):
             ELF64_PROCESS_MAP_READY_MARKER, ELF64_USER_STACK_READY_MARKER,
             ELF64_CPL3_READY_MARKER, ELF64_USER_HELLO_READY_MARKER,
             "Project Assembly: init: no /init in the ext4 snapshot; skipped",
+            # Rust also creates the new page tables.
+            "Project Assembly: inactive address-space initialization rejected the active CR3 root without touching mapping storage",
+            "Project Assembly: allocator-owned empty inactive root registered with an empty mapping ledger; not activation-ready",
+            "Project Assembly: inactive-root two-range mapping smoke completed with verified allocator ownership; not activation-ready",
+            "Project Assembly: four allocator-owned pages mapped as two disjoint 2-page inactive-root ledger ranges with a one-page hole; not activation-ready",
+            "Project Assembly: first disjoint mapping range fully unmapped while second survived; both ranges then removed; shared tables reclaimed; data pages and inactive root retained",
+            "Project Assembly: private inactive root verified user RX and RW+NX page permissions; root remains inactive",
             # Rust also starts the page allocator and reserves processor memory.
             AP_RESOURCE_BATCH_MARKER,
             "Project Assembly: physical page allocator metadata initialized",
@@ -419,33 +420,6 @@ class QemuBootHarnessTests(unittest.TestCase):
         self.assertIn("BSP_KERNEL_IDLE_MESSAGE.as_ptr()", report)
         self.assertNotIn("serial_scheduler_ready:", entry)
         self.assertNotIn("serial_kernel_idle:", entry)
-
-    def test_inactive_space_smoke_rejects_the_active_root_before_mapping(self):
-        entry = (Path(__file__).resolve().parents[1] / "kernel" / "entry.asm").read_text(encoding="utf-8")
-        smoke = entry[entry.index("Exercise the real inactive-space initializer's active-root rejection."):entry.index(".paging_space_active_root_smoke_done:")]
-        for token in (
-            "paging_space_active_root_smoke_target_info",
-            "PAGING_SPACE_CONTEXT.target_paging_info",
-            "PAGING_SPACE_CONTEXT.active_paging_info",
-            "mov ecx, PAGING_INFO_size / 8",
-            "rep movsq",
-            "call paging_space_init",
-            "PAGING_SPACE_ERROR_ACTIVE_ROOT",
-            "PAGING_SPACE_INFO.last_error",
-            "PAGING_SPACE_MAPPING.virtual_base",
-            "PAGING_SPACE_MAPPING.physical_base",
-            "PAGING_SPACE_MAPPING.page_count",
-            "PAGING_SPACE_MAPPING.owner_id",
-            "PAGING_SPACE_MAPPING.map_flags",
-            "PAGING_SPACE_MAPPING.flags",
-            "PAGING_SPACE_MAPPING.reserved",
-        ):
-            with self.subTest(token=token):
-                self.assertIn(token, smoke)
-        self.assertIn("serial_paging_space_active_root_rejected", smoke)
-        self.assertIn("serial_paging_space_active_root_failed", smoke)
-        self.assertNotIn("call ap_trampoline_resources_map", smoke)
-        self.assertNotIn("call paging_commit_map_4k_full", smoke)
 
     def test_serial_log_reader_preserves_crlf_user_output(self):
         with tempfile.TemporaryDirectory() as temporary:

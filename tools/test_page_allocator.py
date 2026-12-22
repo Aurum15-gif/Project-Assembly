@@ -348,7 +348,6 @@ def test_inactive_root_smoke_contract() -> None:
     abi = (ROOT / "include/page_allocator.inc").read_text(encoding="utf-8")
     entry = (ROOT / "kernel/entry.asm").read_text(encoding="utf-8")
     assert "%if PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT_size != 104" in abi
-    assert "call page_allocator_inactive_root_smoke" in entry
     for token in (
         "page_allocator_allocate(",
         "paging_walk_virtual(",
@@ -383,12 +382,8 @@ def test_inactive_root_smoke_contract() -> None:
     assert "root_smoke_cleanup(" in smoke
     assert cleanup.index("paging_root_set_unregister_inactive(") < cleanup.index("page_allocator_release(")
     assert not re.search(r"\bmov\s+cr[0-4]|\binvlpg\b|\binvpcid\b", smoke, re.IGNORECASE)
-    assert "serial_allocator_inactive_root_ready" in entry
-    assert "call page_allocator_inactive_root_smoke" in entry
-    assert entry.index("serial_paging_space_active_root_rejected") < entry.index("call page_allocator_inactive_root_smoke")
     assert "inactive_root_smoke_mappings" in entry
     assert "PAGING_SPACE_MAX_MAPPINGS * PAGING_SPACE_MAPPING_size" in entry
-    assert "PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.mapping_capacity], PAGING_SPACE_MAX_MAPPINGS" in entry
 
 
 def test_checked_table_walk_call_abi() -> None:
@@ -478,13 +473,6 @@ def test_inactive_mapping_smoke_contract() -> None:
     assert "committed" in smoke and "data_base" in smoke
     assert "mov cr3" not in smoke.lower()
     assert not re.search(r"\binvlpg\b|\binvpcid\b", smoke, re.IGNORECASE)
-    assert "serial_allocator_inactive_mapping_ready" in entry
-    assert "serial_allocator_inactive_user_permissions_ready" in entry
-    assert "call page_allocator_inactive_mapping_smoke" in entry
-    assert entry.index("serial_allocator_inactive_root_ready") < entry.index("call page_allocator_inactive_mapping_smoke")
-    assert entry.index("serial_allocator_inactive_unmap_ready") < entry.index("serial_allocator_inactive_user_permissions_ready")
-
-
 
 
 def test_rust_allocator_init() -> None:
