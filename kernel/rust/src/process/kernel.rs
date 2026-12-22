@@ -84,6 +84,7 @@ pub unsafe fn replace_memory(root: u64) {
         process.exit_signal = SIGCHLD;
     }
     table.return_memory();
+    crate::syscall::mapping::reset_private_mappings();
     // SAFETY: guaranteed by the caller.
     unsafe { memory::set_root(root) };
     if !table.memory_in_use(old) {
