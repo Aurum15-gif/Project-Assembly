@@ -124,6 +124,8 @@ struct System {
     position: u64,
     /// Opened with `O_PATH`, only to name it.
     only_path: bool,
+    /// `O_RDONLY`, `O_WRONLY` or `O_RDWR`.
+    access: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -241,8 +243,46 @@ pub(super) fn system_file(state: u32) -> Option<(usize, bool)> {
 
 /// Open something in `/sys`.
 #[cfg(not(test))]
-pub(super) fn open_system_file(row: usize, only_path: bool, flags: u32) -> i64 {
-    create(Kind::System(System { row, position: 0, only_path }), flags)
+pub(super) fn open_system_file(row: usize, only_path: bool, access: u32, flags: u32) -> i64 {
+    create(Kind::System(System { row, position: 0, only_path, access }), flags)
+}
+
+/// How a file was opened, for `fcntl`.
+pub(super) fn access_mode(state: u32) -> u32 {
+    match file(state).map(|file| file.kind) {
+        Some(Kind::System(file)) => file.access,
+        _ => 2,
+    }
+}
+
+/// `write` and `writev` on something in `/sys`. `vectors` is where the checked
+/// `iovec` records are.
+#[cfg(not(test))]
+pub(super) fn write_system_file(state: u32, vectors: u64, count: u64) -> i64 {
+    /// More than any request that makes sense.
+    const MOST: usize = 512;
+    let row = match file(state).map(|file| file.kind) {
+        Some(Kind::System(file)) if !file.only_path && file.access != 0 => file.row,
+        _ => return EBADF,
+    };
+    let mut bytes = [0u8; MOST];
+    let mut used = 0;
+    for index in 0..count {
+        // SAFETY: the caller vouches for the records.
+        let Some(vector) = (unsafe { super::writev::read_iovec(vectors, index) }) else { return EFAULT };
+        let Some(place) = usize::try_from(vector.len).ok()
+            .and_then(|length| bytes.get_mut(used..)?.get_mut(..length)) else { return EINVAL };
+        if !place.is_empty() && kernel_user_range_readable(vector.base, vector.len) == 0 {
+            return EFAULT;
+        }
+        // SAFETY: the whole source was just checked, and the place is as long.
+        unsafe { core::ptr::copy_nonoverlapping(vector.base as *const u8, place.as_mut_ptr(), place.len()) };
+        used += place.len();
+    }
+    if used == 0 {
+        return 0;
+    }
+    super::system_files::write(row, bytes.get(..used).unwrap_or(&[]))
 }
 
 /// Open a directory of device files.
@@ -815,7 +855,7 @@ pub(super) fn read(fd: u64, buffer: u64, length: u64) -> i64 {
         }
         Kind::Directory(..) => EISDIR,
         Kind::Buffer(_) => return EINVAL,
-        Kind::System(file) if file.only_path => EBADF,
+        Kind::System(file) if file.only_path || file.access == 1 => EBADF,
         Kind::System(file) => super::system_files::read(file.row, &mut file.position, buffer, length),
         Kind::Free => EBADF,
     };

@@ -234,6 +234,16 @@ fn write_regular_file(
     }
 
     let offset = match explicit_offset {
+        // Every write goes to the end, on Linux even one with a position.
+        _ if flags & fd_table::O_APPEND != 0 => {
+            // SAFETY: the open description pins its complete published row.
+            let node = unsafe { read_record_u64(record, EXT4_FD_NODE_OFFSET) };
+            if node == 0 {
+                return ERRNO_EIO;
+            }
+            // SAFETY: as above.
+            u64::from(unsafe { read_record_u32(node as *const u8, NODE_SIZE_OFFSET as usize) })
+        }
         Some(value) => value,
         None => {
             // SAFETY: the shared file position is the first qword of this row.
@@ -348,6 +358,12 @@ fn write_console(buffer: u64, count: u64) -> i64 {
 pub fn kernel_user_write(frame: &mut IrqFrame) -> u32 {
     let fd = u64::from(frame.rdi as u32);
     let state = fd_table::kernel_user_fd_state_impl(fd);
+    if super::event_files::system_file(state).is_some() {
+        let vector = [frame.rsi, frame.rdx];
+        let result = super::event_files::write_system_file(state, vector.as_ptr() as u64, 1);
+        frame.rax = result as u64;
+        return COMPLETED;
+    }
     let kind = match classify_write_descriptor(state) {
         Ok(value) => value,
         Err(error) => {

@@ -63,8 +63,11 @@ def last_lines(log: Path, count: int = 40) -> str:
 
 # Deliberately split the expected marker so echoing the command is not proof.
 # The first program finds the screen in /sys with the library of window programs.
+# The news about devices were collected at the start; if they are wrong, show them.
 COMMAND = (
     b"udevadm info -q property -n /dev/dri/card0 | grep -x SUBSYSTEM=drm"
+    b" && { grep -qx DEVNAME=/dev/dri/card0 /run/device-news"
+    b" && ! grep -qx SUBSYSTEM=input /run/device-news || { cat /run/device-news; false; }; }"
     b" && printf 'PA_DEBIAN_%s\\n' 'LOGIN_OK'\n"
 )
 

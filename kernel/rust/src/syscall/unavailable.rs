@@ -186,16 +186,20 @@ fn quotactl(command: u32, device: u64) -> Result<i64, i64> {
     Err(scan_user_path(device))
 }
 
-/// socket and socketpair: the type is checked, then no family exists.
+/// socket and socketpair: the type is checked, then the family.
 fn socket(frame: &IrqFrame) -> Result<i64, i64> {
     const AF_UNIX: u32 = 1;
     let kind = frame.rsi as u32;
     require(kind & !(O_CLOEXEC | O_NONBLOCK | 0xf) == 0, EINVAL)?;
     require(matches!(kind & 0xf, 1 | 2 | 3 | 5 | 6), EINVAL)?;
-    if frame.rdi as u32 != AF_UNIX {
-        return Err(EAFNOSUPPORT);
-    }
+    const AF_NETLINK: u32 = 16;
     let protocol = frame.rdx as u32;
+    match frame.rdi as u32 {
+        AF_UNIX => {}
+        AF_NETLINK if frame.rax == nr::SOCKET => return super::sockets::create_netlink(kind, protocol),
+        AF_NETLINK => return Err(EOPNOTSUPP),
+        _ => return Err(EAFNOSUPPORT),
+    }
     if frame.rax == nr::SOCKET {
         super::sockets::create(kind, protocol)
     } else {

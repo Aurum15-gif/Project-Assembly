@@ -41,7 +41,7 @@ const O_TMPFILE: u32 = 0x410000;
 pub(super) const O_CREAT_EXCL: u32 = O_CREAT | O_EXCL;
 const REGULAR_ALLOWED_FLAGS: u32 =
     O_ACCMODE | O_CLOEXEC | O_LARGEFILE | O_NOCTTY | O_NONBLOCK
-        | O_DIRECTORY | O_NOFOLLOW | O_TRUNC | O_CREAT | O_EXCL;
+        | O_DIRECTORY | O_NOFOLLOW | O_TRUNC | O_CREAT | O_EXCL | fd_table::O_APPEND;
 const DIRECTORY_ALLOWED_FLAGS: u32 =
     O_CLOEXEC | O_LARGEFILE | O_NOCTTY | O_NONBLOCK | O_DIRECTORY | O_NOFOLLOW
         | O_PATH;
@@ -198,7 +198,7 @@ fn directory_open_result(root_mounted: bool, flags: u32) -> Result<(), i64> {
 
 #[inline]
 const fn file_record_flags(flags: u32) -> u32 {
-    (flags & (O_ACCMODE | O_NONBLOCK | O_NOFOLLOW)) | O_LARGEFILE
+    (flags & (O_ACCMODE | O_NONBLOCK | O_NOFOLLOW | fd_table::O_APPEND)) | O_LARGEFILE
 }
 
 #[inline]

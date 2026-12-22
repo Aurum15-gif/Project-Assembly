@@ -62,6 +62,8 @@ mod bus {
         pub(crate) use crate::reports;
     }
 }
+#[path = "../../src/syscall/packet_filter.rs"]
+mod packet_filter;
 #[path = "../../src/syscall/sockets.rs"]
 mod sockets;
 #[path = "../../src/syscall/eventfd.rs"]

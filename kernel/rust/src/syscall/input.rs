@@ -137,7 +137,7 @@ fn set(words: &mut [u64], bit: u16, value: bool) {
 
 /// The event codes of one kind that a device can send; for kind zero, the
 /// kinds themselves.
-fn abilities(keyboard: bool, kind: u16) -> [u64; KEY_WORDS] {
+pub fn abilities(keyboard: bool, kind: u16) -> [u64; KEY_WORDS] {
     let mut bits = [0; KEY_WORDS];
     let mut add = |bit| set(&mut bits, bit, true);
     match (kind, keyboard) {
