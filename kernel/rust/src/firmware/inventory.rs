@@ -1,5 +1,6 @@
 //! Normalize the final UEFI descriptor array without allocating memory.
 //! A full output buffer limits stored detail, never the summary totals.
+use crate::boot_info::{BootInfo, MEMORY_MAP_CAPACITY};
 use crate::memory_info::*;
 
 const PARTIAL: u32 = 1 << 1;
@@ -130,58 +131,6 @@ pub unsafe extern "sysv64" fn memory_map_collect(
 mod tests {
     use super::*;
 
-    fn boot_info() -> BootInfo {
-        BootInfo {
-            prefix: [0x2D4A_5250, 0x314D_5341, 2],
-            size: 176,
-            flags: 4,
-            map: 0,
-            bytes: 0,
-            stride: 0,
-            version: 0,
-            reserved: 0,
-            framebuffer: 0,
-            framebuffer_bytes: 0,
-            display_and_rsdp: [0; 3],
-            kernel: 0,
-            kernel_bytes: 0,
-            // The descriptor count, below the reserved half, may be anything.
-            processor_and_totals: [0, 0, 0, 0, 0, 0xFFFF_FFFF],
-            trampoline: 0x8000,
-            trampoline_bytes: 4096,
-        }
-    }
-
-    #[test]
-    fn boot_information_for_this_kernel_is_accepted() {
-        for page in [0x1000, 0x8000, 0xF_F000] {
-            assert!(BootInfo { trampoline: page, ..boot_info() }.is_valid());
-        }
-    }
-
-    #[test]
-    fn unknown_or_damaged_boot_information_is_refused() {
-        let damage: [fn(&mut BootInfo); 12] = [
-            |b| b.prefix[0] ^= 1,
-            |b| b.prefix[1] ^= 1,
-            |b| b.prefix[2] = 1,
-            |b| b.size = 175,
-            |b| b.size = 177,
-            |b| b.flags = 3,
-            |b| b.processor_and_totals[5] |= 1 << 32,
-            |b| b.trampoline = 0,
-            |b| b.trampoline = 0x8001,
-            |b| b.trampoline = 0x10_0000,
-            |b| b.trampoline_bytes = 0,
-            |b| b.trampoline_bytes = 8192,
-        ];
-        for change in damage {
-            let mut boot = boot_info();
-            change(&mut boot);
-            assert!(!boot.is_valid());
-        }
-    }
-
     fn collect(rows: &[[u64; 6]], output: &mut [MemoryRange]) -> MemoryMapInfo {
         let mut info = MemoryMapInfo {
             ranges_capacity: output.len() as u32,
@@ -247,71 +196,6 @@ mod tests {
 }
 
 const RESERVATION_REJECTED: u32 = 1 << 5;
-const MAP_CAPACITY: u64 = 1 << 20;
-
-// Offsets from boot/uefi/bootinfo.inc. Only fields used by inventory are read.
-#[repr(C)]
-pub struct BootInfo {
-    prefix: [u32; 3],
-    size: u32,
-    flags: u64,
-    pub(crate) map: u64,
-    pub(crate) bytes: u64,
-    pub(crate) stride: u64,
-    version: u32,
-    reserved: u32,
-    pub(crate) framebuffer: u64,
-    pub(crate) framebuffer_bytes: u64,
-    display_and_rsdp: [u64; 3],
-    kernel: u64,
-    kernel_bytes: u64,
-    processor_and_totals: [u64; 6],
-    trampoline: u64,
-    trampoline_bytes: u64,
-}
-
-/// `BOOTINFO_MAGIC`, "PRJ-ASM1", as two little-endian halves.
-const BOOT_MAGIC: [u32; 2] = [0x2D4A_5250, 0x314D_5341];
-const BOOT_VERSION: u32 = 2;
-/// `BOOTINFO_FLAG_AP_TRAMPOLINE`.
-const BOOT_FLAG_TRAMPOLINE: u64 = 1 << 2;
-const PAGE: u64 = 4096;
-/// The last page below 1 MiB that may hold the other processors' first code.
-const TRAMPOLINE_LAST: u64 = 0xF_F000;
-
-impl BootInfo {
-    /// Whether the loader's block has the version and size this kernel knows,
-    /// and names a usable low page for starting the other processors.
-    pub(crate) fn is_valid(&self) -> bool {
-        // The upper half of the last word is reserved.
-        let reserved = self.processor_and_totals[5] >> 32;
-        self.prefix == [BOOT_MAGIC[0], BOOT_MAGIC[1], BOOT_VERSION]
-            && self.size as usize == core::mem::size_of::<BootInfo>()
-            && reserved == 0
-            && self.flags & BOOT_FLAG_TRAMPOLINE != 0
-            && self.trampoline % PAGE == 0
-            && (PAGE..=TRAMPOLINE_LAST).contains(&self.trampoline)
-            && self.trampoline_bytes == PAGE
-    }
-
-    /// The firmware's root ACPI pointer, or 0.
-    #[cfg(target_os = "none")]
-    pub(crate) fn rsdp(&self) -> u64 {
-        self.display_and_rsdp[2]
-    }
-}
-
-const _: () = {
-    use core::mem::{size_of, offset_of};
-    assert!(size_of::<BootInfo>() == 176);
-    assert!(offset_of!(BootInfo, size) == 12);
-    assert!(offset_of!(BootInfo, map) == 24);
-    assert!(offset_of!(BootInfo, version) == 48);
-    assert!(offset_of!(BootInfo, framebuffer) == 56);
-    assert!(offset_of!(BootInfo, kernel) == 96);
-    assert!(offset_of!(BootInfo, processor_and_totals) == 112);
-    assert!(offset_of!(BootInfo, trampoline) == 160);
-};
 
 /// # Safety
 /// Valid pointers must designate a live boot record, resident saved map,
@@ -337,9 +221,9 @@ pub unsafe extern "sysv64" fn memory_map_inventory(
     // SAFETY: caller supplies the checked boot record. Read fields individually
     // so no reference spans any unused firmware padding.
     let (map, bytes, stride, version) = unsafe {
-        ((*boot).map, (*boot).bytes, (*boot).stride, (*boot).version)
+        ((*boot).map, (*boot).bytes, (*boot).stride, (*boot).descriptor_version)
     };
-    if version < 1 || map == 0 || map & 7 != 0 || bytes == 0 || bytes > MAP_CAPACITY
+    if version < 1 || map == 0 || map & 7 != 0 || bytes == 0 || bytes > MEMORY_MAP_CAPACITY
         || !(40..=4096).contains(&stride) || stride & 7 != 0 || bytes % stride != 0
     {
         return 0;
@@ -361,7 +245,7 @@ pub unsafe extern "sysv64" fn memory_map_inventory(
         [
             (1, (*boot).kernel, (*boot).kernel_bytes),
             (2, boot as u64, u64::from((*boot).size)),
-            (3, map, MAP_CAPACITY),
+            (3, map, MEMORY_MAP_CAPACITY),
             (4, (*boot).framebuffer, (*boot).framebuffer_bytes),
             (5, (*boot).trampoline, (*boot).trampoline_bytes),
         ]
@@ -390,11 +274,11 @@ mod boot_tests {
 
     fn boot(row: &[u64; 5]) -> BootInfo {
         BootInfo {
-            prefix: [0; 3], size: 176, flags: u64::MAX,
-            map: row.as_ptr() as u64, bytes: 40, stride: 40, version: 1, reserved: 0,
-            framebuffer: 0xd000_0000, framebuffer_bytes: 8192, display_and_rsdp: [0; 3],
-            kernel: 0x100000, kernel_bytes: 0x6000, processor_and_totals: [0; 6],
-            trampoline: 0x8000, trampoline_bytes: 4096,
+            size: 176, flags: u64::MAX,
+            map: row.as_ptr() as u64, bytes: 40, stride: 40, descriptor_version: 1,
+            framebuffer: 0xd000_0000, framebuffer_bytes: 8192,
+            kernel: 0x100000, kernel_bytes: 0x6000,
+            trampoline: 0x8000, trampoline_bytes: 4096, ..Default::default()
         }
     }
 
@@ -424,11 +308,11 @@ mod boot_tests {
         let mut info = MemoryMapInfo { flags: 77, ..Default::default() };
         let mut range = MemoryRange::default();
         let mut overlay = MemoryReservation::default();
-        b.version = 0;
+        b.descriptor_version = 0;
         // SAFETY: resident input and independent single-record outputs.
         assert_eq!(unsafe { memory_map_inventory(&b, &mut info, &mut range, 1, &mut overlay, 1) }, 0);
         assert_eq!(info.flags, 77);
-        b.version = 1;
+        b.descriptor_version = 1;
         b.kernel = u64::MAX;
         // SAFETY: same live buffers. Overflowing reservation is never dereferenced.
         assert_eq!(unsafe { memory_map_inventory(&b, &mut info, &mut range, 1, &mut overlay, 1) }, 1);

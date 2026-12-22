@@ -4,8 +4,6 @@ from pathlib import Path
 import re
 
 ROOT = Path(__file__).resolve().parents[1]
-BOOTINFO = (ROOT / "boot/uefi/bootinfo.inc").read_text()
-BOOT = (ROOT / "boot/uefi/bootloader.asm").read_text()
 STARTUP = (ROOT / "kernel/rust/src/startup/kernel.rs").read_text()
 STARTUP_PATH = STARTUP.split("unsafe fn start_processor()", 1)[1]
 SERIAL_RUST = (ROOT / "kernel/rust/src/serial.rs").read_text()
@@ -44,64 +42,8 @@ BUILD = (ROOT / "build.sh").read_text()
 MAKEFILE = (ROOT / "Makefile").read_text()
 
 
-def macro(name: str) -> int:
-    match = re.search(rf"^%define\s+{re.escape(name)}\s+(0x[0-9A-Fa-f]+|[0-9]+)", BOOTINFO, re.M)
-    if not match:
-        raise AssertionError(f"Missing boot protocol constant: {name}")
-    return int(match.group(1), 0)
-
-
-# Confirm the protocol header's declared size covers every defined field.
-size = macro("BOOTINFO_SIZE")
-fields = re.findall(r"^%define\s+(BI_[A-Z0-9_]+)\s+([0-9]+)\s*;", BOOTINFO, re.M)
-for field, offset_text in fields:
-    offset = int(offset_text)
-    if offset >= size:
-        raise AssertionError(f"{field} offset {offset} is outside boot-info size {size}")
-if size != 176:
-    raise AssertionError(f"Unexpected boot-info size: {size}")
-if macro("BOOTINFO_VERSION") != 2:
-    raise AssertionError("Unexpected boot-info protocol version")
-
-# Check that the loader's key transition steps are present and correctly ordered.
-required_boot_tokens = [
-    "EFI_BOOT_SERVICES.HandleProtocol",
-    "EFI_SIMPLE_FILE_SYSTEM_PROTOCOL.OpenVolume",
-    "EFI_FILE_PROTOCOL.Read",
-    "EFI_BOOT_SERVICES.LocateProtocol",
-    "EFI_BOOT_SERVICES.GetMemoryMap",
-    "EFI_BOOT_SERVICES.ExitBootServices",
-    "jmp rax",
-]
-positions = []
-for token in required_boot_tokens:
-    position = BOOT.find(token)
-    if position < 0:
-        raise AssertionError(f"Bootloader is missing required operation: {token}")
-    positions.append(position)
-if positions != sorted(positions):
-    raise AssertionError("Bootloader operations are not in the expected order")
-
-# Check that kernel and loader share the same boot contract and entry convention.
-for token in ("BOOTINFO_MAGIC", "BOOTINFO_VERSION", "BI_FRAMEBUFFER_BASE"):
-    if token not in BOOTINFO:
-        raise AssertionError(f"Boot protocol field is missing: {token}")
 if "RDI = boot information pointer" not in (ROOT / "README.md").read_text():
     raise AssertionError("README is missing the kernel entry convention")
-if "ExitBootServices" not in BOOT:
-    raise AssertionError("UEFI handoff code is missing")
-if "KERNEL_IMAGE_MAGIC" not in BOOTINFO or "KERNEL_IMAGE_MAGIC" not in BOOT:
-    raise AssertionError("Kernel image header validation is missing")
-for token in (
-    "EFI_ALLOCATE_MAX_ADDRESS", "AP_TRAMPOLINE_PAGE_MIN", "AP_TRAMPOLINE_PAGE_MAX",
-    "read_ap_trampoline_chunk", "ap_trampoline_read_complete", "g_ap_trampoline_probe",
-    "AP_TRAMPOLINE_IMAGE_HEADER.magic", "AP_TRAMPOLINE_IMAGE_HEADER.entry_offset",
-    "BOOTINFO_FLAG_AP_TRAMPOLINE", "ap_trampoline_path",
-):
-    if token not in BOOT:
-        raise AssertionError(f"UEFI low-memory AP trampoline loading is missing {token}")
-if "mov rdx, [rax + 24]" not in BOOT or "mov [rdi + BI_KERNEL_SIZE], rdx" not in BOOT:
-    raise AssertionError("Boot information does not retain the full kernel memory footprint including BSS")
 if "__kernel_memory_size = __kernel_memory_end - __image_start" not in LINKER:
     raise AssertionError("Linker script does not calculate the complete kernel footprint")
 for token in (".kernel_header ALIGN(4096)", ".text ALIGN(4096)", ".rodata ALIGN(4096)",
@@ -110,12 +52,6 @@ for token in (".kernel_header ALIGN(4096)", ".text ALIGN(4096)", ".rodata ALIGN(
               "__kernel_data_start", "__kernel_memory_end"):
     if token not in LINKER:
         raise AssertionError(f"Page-separated kernel layout is missing {token}")
-if "js .fail_gop" not in BOOT or ".no_gop:" in BOOT:
-    raise AssertionError("Framebuffer-required boot path does not reject missing GOP")
-if "EFI_FILE_PROTOCOL.Close" not in BOOT:
-    raise AssertionError("Filesystem handles are not closed before ExitBootServices")
-if "SizeOfInfo >= sizeof mode info" not in BOOT:
-    raise AssertionError("GOP mode information size is not validated")
 
 
 # Validate that the early kernel owns its descriptor tables and has a handler
@@ -348,8 +284,6 @@ print("Physical page access: owner-checked verified mapping registry, allocator-
 # Paging capture, walker, planner and UEFI resolver are Rust (kernel/rust/src/mm/).
 if "PAGING_FLAG_UEFI_IDENTITY_VALIDATED" not in PAGING_INFO:
     raise AssertionError("Paging ABI is missing its UEFI resolver validation flag")
-if "SetVirtualAddressMap" in BOOT:
-    raise AssertionError("Bootloader must not call SetVirtualAddressMap while using UEFI identity mappings")
 for token in ("%define EFI_MEMORY_WB", "%define EFI_MEMORY_RP",
               "%define EFI_MEMORY_NV", "%define EFI_MEMORY_SP",
               "%define EFI_MEMORY_CPU_CRYPTO", "%define EFI_MEMORY_HOT_PLUGGABLE",
@@ -420,7 +354,6 @@ print("Paging commit: serialized single-leaf install into exclusive inactive roo
 
 print("Paging: read-only 4/5-level walker, UEFI identity resolver, and 4-KiB/2-MiB map preflight planner.")
 
-print(f"Boot information protocol: version {macro('BOOTINFO_VERSION')}, {size} bytes")
 print("Serial diagnostics: optional COM1, bounded polling.")
 print("CPU discovery: guarded CPUID leaves, read-only capability capture.")
 print("ACPI discovery: bounded RSDP/RSDT/XSDT validation, key table pointers, and SSDT inventory.")
@@ -455,11 +388,7 @@ if "%define MEMORY_MAP_MAX_RESERVATIONS    5" not in MEMORY_INFO:
     raise AssertionError("Explicit reservation capacity changed without review")
 if "%define MEMORY_MAP_BUFFER_CAPACITY     0x00100000" not in MEMORY_INFO:
     raise AssertionError("Explicit memory-map reservation no longer covers its full allocation")
-if not re.search(r"^%define MEMORY_MAP_CAPACITY\s+\(1024 \* 1024\)$", BOOT, re.M):
-    raise AssertionError("Bootloader map-buffer allocation changed without updating its reservation")
 # Rust ABI fixtures check all five overlays, including the full map allocation.
-if "BI_AP_TRAMPOLINE_BASE" not in BOOTINFO or "BI_AP_TRAMPOLINE_BASE" not in BOOT:
-    raise AssertionError("UEFI boot protocol does not carry the validated AP trampoline page")
 if "alloc_page" in MEMORY_MAP or "mov cr3" in MEMORY_MAP or "invlpg" in MEMORY_MAP:
     raise AssertionError("Read-only memory inventory unexpectedly allocates pages or changes mappings")
 

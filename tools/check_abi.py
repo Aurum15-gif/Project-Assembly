@@ -16,7 +16,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 LINKER_SCRIPT = ROOT / "kernel" / "linker.ld"
-BOOTLOADER = ROOT / "boot" / "uefi" / "bootloader.asm"
 
 _BINARY_OPS = {
     ast.Add: operator.add,
@@ -328,7 +327,7 @@ def _first_call_site(
 
 def audit() -> tuple[list[str], int, int]:
     errors: list[str] = []
-    sources = [BOOTLOADER, *sorted((ROOT / "kernel").rglob("*.asm"))]
+    sources = sorted((ROOT / "kernel").rglob("*.asm"))
     all_globals: dict[str, list[Path]] = defaultdict(list)
     all_externs: dict[str, list[Path]] = defaultdict(list)
     source_details: dict[Path, tuple[list[str], dict[str, int], dict[str, int], dict[str, list[str]]]] = {}
@@ -371,8 +370,7 @@ def audit() -> tuple[list[str], int, int]:
             start = top_level.get(symbol)
             if start is None:
                 continue
-            abi = "win64" if source == BOOTLOADER and symbol == "efi_main" else "sysv"
-            call = _first_call_site(source, lines, start, defines, macro_callers, abi, symbol)
+            call = _first_call_site(source, lines, start, defines, macro_callers, "sysv", symbol)
             if call is None:
                 continue
             checked_calls += 1
@@ -381,8 +379,6 @@ def audit() -> tuple[list[str], int, int]:
                 errors.append(f"{source.relative_to(ROOT)}:{call.line}: cannot prove stack alignment in {symbol} before {call.instruction}")
             elif call.rsp_mod16 != 0:
                 errors.append(f"{source.relative_to(ROOT)}:{call.line}: {symbol} has RSP % 16 = {call.rsp_mod16} before {call.instruction}")
-            if abi == "win64" and (call.stack_depth is None or call.stack_depth < 32):
-                errors.append(f"{source.relative_to(ROOT)}:{call.line}: Win64 call in {symbol} lacks 32-byte shadow space")
 
         # Validate callable, non-exported top-level helpers and local helpers
         # too. This is especially important for helpers that themselves call
@@ -415,7 +411,7 @@ def audit() -> tuple[list[str], int, int]:
                 start = local_labels[target]
             else:
                 continue  # external symbol resolution is checked above
-            helper_abi = "win64" if source == BOOTLOADER else "sysv"
+            helper_abi = "sysv"
             call = _first_call_site(
                 source,
                 lines,
@@ -433,8 +429,6 @@ def audit() -> tuple[list[str], int, int]:
                 errors.append(f"{source.relative_to(ROOT)}:{call.line}: cannot prove stack alignment in helper {target}")
             elif call.rsp_mod16 != 0:
                 errors.append(f"{source.relative_to(ROOT)}:{call.line}: helper {target} has RSP % 16 = {call.rsp_mod16} before {call.instruction}")
-            if helper_abi == "win64" and (call.stack_depth is None or call.stack_depth < 32):
-                errors.append(f"{source.relative_to(ROOT)}:{call.line}: Win64 helper {target} lacks 32-byte shadow space")
 
     # Rust's global_asm! blocks are real kernel entry points too. Check
     # their exported labels and first call sites with the same stack-alignment

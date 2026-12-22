@@ -43,7 +43,7 @@ mod kernel {
     use crate::fadt_info::FadtInfo;
     use crate::firmware::aml::{aml_inventory_system_tables, System, PARTIAL};
     use crate::firmware::fadt::fadt_parse;
-    use crate::firmware::inventory::BootInfo;
+    use crate::boot_info::BootInfo;
     use crate::firmware::mcfg::mcfg_parse;
     use crate::mcfg_info::{McfgInfo, MCFG_FLAG_PARTIAL};
     use crate::serial::hardware::arch_serial_write;
