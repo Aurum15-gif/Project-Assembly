@@ -9,6 +9,7 @@ use core::mem::{offset_of, size_of};
 
 const LAPIC: u32 = 0x4c41_5049;
 const NVME: u32 = 0x454d_564e;
+const XHCI: u32 = 0x4943_4858;
 const USER_IMAGE: u32 = 8;
 const DEVICE_FLAGS: u32 = PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX;
 const LEDGER_FLAGS: u32 = DEVICE_FLAGS | PAGING_MAP_FLAG_USER;
@@ -87,11 +88,11 @@ unsafe fn validate(
     }
     detail(2);
     match owner {
-        LAPIC | NVME => {
-            let (base, length) = if owner == LAPIC {
-                (context.lapic_physical_base, 4096)
-            } else {
-                (context.nvme_physical_base, 8192)
+        LAPIC | NVME | XHCI => {
+            let (base, length) = match owner {
+                LAPIC => (context.lapic_physical_base, 4096),
+                NVME => (context.nvme_physical_base, 8192),
+                _ => (context.xhci_physical_base, context.xhci_bytes),
             };
             if flags != DEVICE_FLAGS || base == 0 || base & 4095 != 0 || page < base
                 || !base.checked_add(length).is_some_and(|end| page < end)
@@ -240,6 +241,7 @@ mod tests {
         MappingOwnerContext {
             flags: 1, allocator_info: 0x1000, boot_map_context: address(boot),
             lapic_physical_base: 0xfee0_0000, nvme_physical_base: 0xc000_0000, reserved: 0,
+            xhci_physical_base: 0xc001_0000, xhci_bytes: 0x4000,
         }
     }
 
@@ -284,7 +286,10 @@ mod tests {
     fn devices_require_exact_pages_and_supervisor_write_nx() {
         let boot = BootContext::default();
         let mut c = context(&boot);
-        for (tag, base, pages) in [(LAPIC, c.lapic_physical_base, 1), (NVME, c.nvme_physical_base, 2)] {
+        for (tag, base, pages) in [
+            (LAPIC, c.lapic_physical_base, 1), (NVME, c.nvme_physical_base, 2),
+            (XHCI, c.xhci_physical_base, 4),
+        ] {
             for n in 0..pages {
                 for flags in 0..64 {
                     assert_eq!(run(&c, base + n * 4096, tag, flags, |_| panic!()), flags == DEVICE_FLAGS);

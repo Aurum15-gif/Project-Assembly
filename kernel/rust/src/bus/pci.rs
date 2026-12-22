@@ -12,6 +12,8 @@ use crate::pci_info::*;
 const NO_FUNCTION: u32 = 0xFFFF_FFFF;
 /// Stable "NVME" lifecycle owner ID of the BAR0 register pages.
 pub const NVME_OWNER_ID: u32 = 0x454D_564E;
+/// "XHCI", the owner of the USB controller's registers.
+pub const XHCI_OWNER_ID: u32 = 0x4943_4858;
 pub const NVME_MAP_FLAGS: u32 =
     PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX | PAGING_MAP_FLAG_PWT | PAGING_MAP_FLAG_PCD;
 const COMMAND_STATUS: u32 = 0x04;
@@ -107,8 +109,45 @@ pub fn find_nvme(config: &mut impl ConfigSpace, info: &PciInfo) -> Option<PciNvm
     })
 }
 
+/// The first USB controller and its register window, up to the size that is
+/// mapped. Reading the window's size moves it for a moment, so no driver may
+/// use the controller yet.
+pub fn find_xhci(config: &mut impl ConfigSpace, info: &PciInfo) -> Option<PciXhciInfo> {
+    let records = info.records.get(..info.device_count as usize)?;
+    let record = records.iter().find(|record| record.class_revision >> 8 == PCI_CLASS_XHCI)?;
+    let (bus, device, function) = (u32::from(record.bus), u32::from(record.device), u32::from(record.function));
+    let bar0 = read32(config, bus, device, function, 0x10);
+    let wide = match bar0 & 0x7 {
+        0 => false,
+        4 => true,
+        _ => return None,
+    };
+    let bar1 = if wide { read32(config, bus, device, function, 0x14) } else { 0 };
+    let base = u64::from(bar1) << 32 | u64::from(bar0 & 0xFFFF_FFF0);
+
+    let mut write = |offset: u32, value: u32| {
+        let address = config_address(bus, device, function, offset)?;
+        config.write(address, value);
+        Some(config.read(address))
+    };
+    // The device must not answer while its window moves. Zeroes in the status
+    // half leave its bits alone, and `enable_dma` turns the device on again.
+    write(COMMAND_STATUS, 0)?;
+    let mask = write(0x10, !0)?;
+    write(0x10, bar0)?;
+    let size = u64::from(!(mask & 0xFFFF_FFF0)) + 1;
+    (base != 0 && base % 4096 == 0 && size >= 4096).then_some(PciXhciInfo {
+        base,
+        bytes: size.min(XHCI_CLAIM_BYTES),
+        bus: record.bus,
+        device: record.device,
+        function: record.function,
+        reserved: [0; 5],
+    })
+}
+
 /// Whether the planner may map `physical` for `owner` with `flags`: a page
-/// inside the claimed NVMe BAR0 window, owned by "NVME", supervisor RW/NX
+/// inside the claimed NVMe or USB controller window, supervisor RW/NX
 /// with PAT index 3 (UC), under a valid owner context.
 pub fn mapping_target_valid(
     physical: u64,
@@ -116,22 +155,26 @@ pub fn mapping_target_valid(
     flags: u32,
     context: Option<&MappingOwnerContext>,
 ) -> bool {
-    if physical & 0xFFF != 0 || owner != NVME_OWNER_ID || flags != NVME_MAP_FLAGS {
+    if physical & 0xFFF != 0 || flags != NVME_MAP_FLAGS {
         return false;
     }
     let Some(context) = context else { return false };
-    let base = context.nvme_physical_base;
+    let (base, bytes) = match owner {
+        NVME_OWNER_ID => (context.nvme_physical_base, NVME_CLAIM_BYTES),
+        XHCI_OWNER_ID => (context.xhci_physical_base, context.xhci_bytes),
+        _ => return false,
+    };
     context.flags == ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_VALID
         && base != 0
         && physical >= base
-        && base.checked_add(NVME_CLAIM_BYTES).is_some_and(|end| physical < end)
+        && base.checked_add(bytes).is_some_and(|end| physical < end)
 }
 
 /// Set Memory Space and Bus Master in the controller's command register,
 /// writing zero to the status half so no RW1C status bit is cleared.
 /// Returns the command/status dword read back.
-pub fn enable_dma(config: &mut impl ConfigSpace, nvme: &PciNvmeInfo) -> u32 {
-    let (bus, device, function) = (u32::from(nvme.bus), u32::from(nvme.device), u32::from(nvme.function));
+pub fn enable_dma(config: &mut impl ConfigSpace, bus: u8, device: u8, function: u8) -> u32 {
+    let (bus, device, function) = (u32::from(bus), u32::from(device), u32::from(function));
     let command = read32(config, bus, device, function, COMMAND_STATUS) & 0xFFFF | COMMAND_MEMORY_SPACE_AND_BUS_MASTER;
     if let Some(address) = config_address(bus, device, function, COMMAND_STATUS) {
         config.write(address, command);
@@ -202,6 +245,32 @@ pub unsafe extern "sysv64" fn pci_find_nvme(info: *const PciInfo, nvme: *mut Pci
     u64::from(found.is_some())
 }
 
+/// Find the USB controller and fill in `xhci`, or leave it unchanged.
+///
+/// # Safety
+/// `info` is a complete inventory, `xhci` is writable, and nothing uses the
+/// controller.
+#[cfg(not(test))]
+pub unsafe fn pci_find_xhci(info: *const PciInfo, xhci: *mut PciXhciInfo) -> bool {
+    // SAFETY: caller contract.
+    let found = unsafe { info.as_ref() }.and_then(|info| find_xhci(&mut Mechanism1, info));
+    if let Some(found) = found {
+        // SAFETY: caller contract.
+        unsafe { xhci.write(found) };
+    }
+    found.is_some()
+}
+
+/// Let the USB controller answer at its registers and use memory. Returns the
+/// command and status word.
+///
+/// # Safety
+/// `xhci` came from `pci_find_xhci`.
+#[cfg(not(test))]
+pub unsafe fn pci_xhci_enable_dma(xhci: &PciXhciInfo) -> u32 {
+    enable_dma(&mut Mechanism1, xhci.bus, xhci.device, xhci.function)
+}
+
 /// Planner target callback ABI (unchanged): RDI = physical page,
 /// ESI = owner ID, EDX = complete map flags,
 /// RCX = `ADDRESS_SPACE_MAPPING_OWNER_CONTEXT*`; returns RAX = 1 to allow.
@@ -235,7 +304,7 @@ pub unsafe extern "sysv64" fn nvme_mapping_target_validate(
 pub unsafe extern "sysv64" fn pci_nvme_enable_dma(nvme: *const PciNvmeInfo) -> u64 {
     // SAFETY: caller contract.
     match unsafe { nvme.as_ref() } {
-        Some(nvme) => u64::from(enable_dma(&mut Mechanism1, nvme)),
+        Some(nvme) => u64::from(enable_dma(&mut Mechanism1, nvme.bus, nvme.device, nvme.function)),
         None => u64::from(NO_FUNCTION),
     }
 }
@@ -332,12 +401,44 @@ mod tests {
         assert_eq!(find_nvme(&mut fake, &info), None);
     }
 
+    /// A device whose first window has a fixed size.
+    struct Sized(Fake, u32);
+
+    impl ConfigSpace for Sized {
+        fn read(&mut self, address: u32) -> u32 {
+            self.0.read(address)
+        }
+        fn write(&mut self, address: u32, value: u32) {
+            let window = address & 0xFF == 0x10;
+            self.0.write(address, if window { value & !(self.1 - 1) | 4 } else { value });
+        }
+    }
+
+    #[test]
+    fn the_usb_controller_is_found_with_the_size_of_its_window() {
+        for (size, expected) in [(0x4000, 0x4000), (0x10_0000, XHCI_CLAIM_BYTES)] {
+            let mut fake = Fake::default();
+            fake.function(0, 3, 0, 0x000D_1B36, 0x0C03_3001, 0x00);
+            fake.set(0, 3, 0, 4, 0x0010_0007);
+            fake.set(0, 3, 0, 0x10, 0xFEB0_0004);
+            fake.set(0, 3, 0, 0x14, 0x8);
+            let mut fake = Sized(fake, size);
+            let mut info = zeroed_info();
+            enumerate(&mut fake, &mut info);
+            assert_eq!(find_xhci(&mut fake, &info), Some(PciXhciInfo {
+                base: 0x8_FEB0_0000, bytes: expected, device: 3, ..PciXhciInfo::default()
+            }));
+            // The window is back, and the device stays off until its driver starts.
+            assert_eq!(read32(&mut fake, 0, 3, 0, 0x10), 0xFEB0_0004);
+            assert_eq!(read32(&mut fake, 0, 3, 0, 4), 0);
+        }
+    }
+
     #[test]
     fn dma_enable_preserves_command_bits_and_zeroes_status() {
         let mut fake = Fake::default();
         fake.set(1, 0, 0, 4, 0x0010_0400);
-        let nvme = PciNvmeInfo { bus: 1, ..PciNvmeInfo::default() };
-        assert_eq!(enable_dma(&mut fake, &nvme), 0x0406);
+        assert_eq!(enable_dma(&mut fake, 1, 0, 0), 0x0406);
         assert_eq!(fake.writes, vec![(config_address(1, 0, 0, 4).unwrap(), 0x0406)]);
     }
 

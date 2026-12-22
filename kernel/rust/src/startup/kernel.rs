@@ -286,6 +286,7 @@ unsafe extern "sysv64" fn kernel_start(boot: *const BootInfo) -> ! {
     let scheduled = unsafe {
         kernel_root_start();
         kernel_storage_start();
+        crate::bus::xhci::kernel::kernel_usb_start();
         kernel_first_programs_run();
         kernel_interrupts_check(probe);
         kernel_processors_launch(boot);

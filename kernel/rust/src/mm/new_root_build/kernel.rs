@@ -12,6 +12,7 @@ use crate::boot_map::{
 };
 use crate::cpu::apic::ApicInfo;
 use crate::cpu::processors_memory::kernel_processors_memory_map;
+use crate::pci_info::PciXhciInfo;
 use crate::mm::allocator_mapping::{AliasContext, PageAccessInfo, PageAllocatorTableCookie};
 use crate::mm::device_map::kernel_device_registers_map;
 use crate::mm::direct_map_estimate::OWNER_RAM;
@@ -50,6 +51,8 @@ extern "sysv64" {
     static apic_info_record: u8;
     static nvme_info_record: u64;
     static nvme_claim_status: u32;
+    static xhci_info_record: PciXhciInfo;
+    static xhci_claim_status: u32;
     static paging_root_set_info_record: u8;
     static inactive_root_smoke_target_info: u8;
     static inactive_root_smoke_descriptor: u8;
@@ -265,6 +268,12 @@ fn prepare_boot_map() {
 fn prepare_build() {
     let apic = address!(apic_info_record) as *const ApicInfo;
     let claimed = word!(nvme_claim_status, u32) == 1;
+    let xhci = if word!(xhci_claim_status, u32) == 1 {
+        // SAFETY: the record is resident and complete.
+        unsafe { (address!(xhci_info_record) as *const PciXhciInfo).read() }
+    } else {
+        PciXhciInfo::default()
+    };
     store(address!(address_space_mapping_owner_context_record), MappingOwnerContext {
         allocator_info: address!(page_allocator_info_record),
         boot_map_context: address!(boot_map_context_record),
@@ -273,6 +282,8 @@ fn prepare_build() {
         flags: CONTEXT_VALID,
         reserved: 0,
         nvme_physical_base: if claimed { word!(nvme_info_record, u64) } else { 0 },
+        xhci_physical_base: xhci.base,
+        xhci_bytes: xhci.bytes,
     });
     store(address!(address_space_build_context_record), AddressSpaceBuildContext {
         direct_map_context: address!(direct_map_install_context),
