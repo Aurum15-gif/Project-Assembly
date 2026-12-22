@@ -125,7 +125,7 @@ for lock in /etc/nologin /run/nologin /var/run/nologin; do
         echo "PA_DEBIAN_NOLOGIN_CLEAR_AT_HANDOFF=$lock"
     fi
 done
-for module in pam_unix.so pam_deny.so pam_permit.so pam_loginuid.so pam_motd.so pam_env.so pam_group.so pam_limits.so pam_lastlog.so pam_mail.so pam_keyinit.so pam_selinux.so pam_systemd.so; do
+for module in pam_unix.so pam_deny.so pam_permit.so; do
     module_path="/lib/x86_64-linux-gnu/security/$module"
     if [ -r "$module_path" ]; then
         /usr/bin/stat -c 'PA_DEBIAN_PAM_MODULE=%F %a %u:%g %s %n' "$module_path"
@@ -133,7 +133,7 @@ for module in pam_unix.so pam_deny.so pam_permit.so pam_loginuid.so pam_motd.so 
         echo "PA_DEBIAN_PAM_MODULE_MISSING=$module_path"
     fi
 done
-for policy in /etc/pam.d/login /etc/pam.d/common-auth /etc/pam.d/common-account /etc/pam.d/common-session /etc/pam.d/common-password; do
+for policy in /etc/pam.d/login /etc/pam.d/common-auth /etc/pam.d/common-account; do
     echo "PA_DEBIAN_PAM_FILE=$policy"
     if [ -f "$policy" ]; then
         /bin/cat "$policy"
