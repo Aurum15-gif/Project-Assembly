@@ -129,6 +129,8 @@ enum Kind {
     Input(usize),
     /// The screen, which reports finished page flips.
     Screen,
+    /// The buffer for a picture with this number.
+    Buffer(usize),
     /// A directory of device files, by its state there, and the position in it.
     Directory(u32, u64),
 }
@@ -223,6 +225,68 @@ pub(super) fn open_directory(node: u32, flags: u32) -> i64 {
 pub(super) fn is_screen(state: u32) -> bool {
     state & super::fd_table::FD_EVENT_FILE != 0
         && file(state).is_some_and(|file| matches!(file.kind, Kind::Screen))
+}
+
+/// The buffer for a picture that a descriptor stands for.
+pub(super) fn buffer(state: u32) -> Option<usize> {
+    if state & super::fd_table::FD_EVENT_FILE == 0 {
+        return None;
+    }
+    match file(state)?.kind {
+        Kind::Buffer(index) => Some(index),
+        _ => None,
+    }
+}
+
+/// What a descriptor of the screen or of a buffer lets a program map.
+#[cfg(target_os = "none")]
+pub(super) fn pictures(state: u32) -> Option<super::screen::Source> {
+    use super::screen::Source;
+    if is_screen(state) {
+        return Some(Source::Card(fd_table::object_index(state)));
+    }
+    buffer(state).map(Source::Buffer)
+}
+
+/// Make a descriptor for a buffer. The card counts it until its last copy is
+/// closed.
+#[cfg(target_os = "none")]
+pub(super) fn share_buffer(index: usize, close_on_exec: bool) -> i64 {
+    const O_CLOEXEC: u32 = 0x80000;
+    create(Kind::Buffer(index), if close_on_exec { O_CLOEXEC } else { 0 })
+}
+
+/// The size of the buffer that a descriptor stands for.
+#[cfg(not(test))]
+pub(super) fn buffer_size(state: u32) -> Option<u64> {
+    let index = buffer(state)?;
+    #[cfg(target_os = "none")]
+    return Some(super::screen::kernel::card().buffer_size(index));
+    #[cfg(not(target_os = "none"))]
+    {
+        let _ = index;
+        None
+    }
+}
+
+/// An ioctl on the descriptor of a buffer. Programs announce when they start
+/// and stop drawing; the memory is the same for everybody, so nothing has to be
+/// done for that.
+#[cfg(not(test))]
+pub(super) fn control_buffer(request: u32, argument: u64) -> i64 {
+    const SYNC: u32 = 0x4008_6200;
+    const READ_OR_WRITE: u64 = 3;
+    const END: u64 = 4;
+    const ENOTTY: i64 = -25;
+    if request != SYNC {
+        return ENOTTY;
+    }
+    if kernel_user_range_readable(argument, 8) == 0 {
+        return EFAULT;
+    }
+    // SAFETY: the whole word was just checked; it may be unaligned.
+    let flags = unsafe { (argument as *const u64).read_unaligned() };
+    if flags & !(READ_OR_WRITE | END) != 0 || flags & READ_OR_WRITE == 0 { EINVAL } else { 0 }
 }
 
 /// Whether the computer has a screen that programs can use.
@@ -442,6 +506,8 @@ pub(super) fn is_ready(state: u32) -> bool {
         Some(Kind::Screen) => {
             super::screen::kernel::card().has_event(super::fd_table::object_index(state))
         }
+        // Nothing draws into it on its own, so there is nothing to wait for.
+        Some(Kind::Buffer(_)) => true,
         _ => false,
     }
 }
@@ -451,7 +517,7 @@ pub(super) fn activity(state: u32) -> u32 {
     let Some(file) = file(state) else { return 0 };
     match file.kind {
         Kind::Timer(timer, _) => file.changes.wrapping_add(timer.expiries(now()) as u32),
-        Kind::Input(_) | Kind::Screen | Kind::Directory(..) => file.changes,
+        Kind::Input(_) | Kind::Screen | Kind::Buffer(_) | Kind::Directory(..) => file.changes,
         _ => file.changes.wrapping_add(sent_signals()),
     }
 }
@@ -492,6 +558,10 @@ pub(super) fn release(state: u32) {
         if matches!(file.kind, Kind::Screen) {
             use super::screen::kernel::{card, Hardware};
             card().close(super::fd_table::object_index(state), &mut Hardware);
+        }
+        #[cfg(target_os = "none")]
+        if let Kind::Buffer(index) = file.kind {
+            super::screen::kernel::card().unshare(index);
         }
         file.kind = Kind::Free;
         super::epoll::forget(state);
@@ -712,6 +782,7 @@ pub(super) fn read(fd: u64, buffer: u64, length: u64) -> i64 {
             read_screen(row, buffer, length)
         }
         Kind::Directory(..) => EISDIR,
+        Kind::Buffer(_) => return EINVAL,
         Kind::Free => EBADF,
     };
     fd_table::wait_if_blocking(fd, result)

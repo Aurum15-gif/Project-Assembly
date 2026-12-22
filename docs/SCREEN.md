@@ -14,8 +14,11 @@ the display until the graphics card has a driver.
 - Dumb buffers have 32 bits per pixel. They come from memory that is set aside
   before the first program starts: room for four pictures of 1920 by 1080, or
   less if the machine has no free range that large. A buffer's memory is used
-  again only when it has no handle, no frame description and no mapping in any
-  process.
+  again only when it has no handle, no descriptor, no frame description and no
+  mapping in any process.
+- A buffer can become a file descriptor (PRIME), which another program or another
+  open file of the card turns into a handle. It can also be mapped itself, always
+  for reading and writing.
 - `MAP_SHARED` mappings of a buffer are its own memory, cached like all other.
 - The first open file is the master. Only the master changes the screen; when
   it is closed, another one can become the master.

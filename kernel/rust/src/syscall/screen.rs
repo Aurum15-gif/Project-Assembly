@@ -67,6 +67,15 @@ pub struct Part {
     pub height: u32,
 }
 
+/// What a program maps pictures through.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// An open file of the card, which reaches every buffer it has a handle for.
+    Card(usize),
+    /// The descriptor of one buffer.
+    Buffer(usize),
+}
+
 /// What the card needs from the rest of the kernel.
 pub trait Machine {
     fn load(&self, address: u64, bytes: &mut [u8]) -> Option<()>;
@@ -80,6 +89,10 @@ pub trait Machine {
     fn blank(&mut self);
     /// Nanoseconds since the start.
     fn time(&self) -> u64;
+    /// A new descriptor that stands for a buffer, or an error.
+    fn share(&mut self, buffer: usize, close_on_exec: bool) -> i64;
+    /// The buffer that a descriptor stands for.
+    fn shared(&self, fd: u32) -> Option<usize>;
 }
 
 /// The argument of an ioctl.
@@ -147,13 +160,15 @@ impl Arguments {
     }
 }
 
-/// Memory for a picture. `file` is the open file that has a handle for it.
+/// Memory for a picture. `files` are the open files that have a handle for it,
+/// one bit each, and `shared` counts the descriptors that stand for it.
 #[derive(Clone, Copy)]
 struct Buffer {
     start: u64,
     /// Zero if there is no buffer.
     bytes: u64,
-    file: Option<usize>,
+    files: u32,
+    shared: u32,
 }
 
 /// A buffer with the description of the picture in it.
@@ -203,7 +218,7 @@ pub struct Card {
 impl Card {
     pub const NONE: Self = Self {
         width: 0, height: 0, memory: 0,
-        buffers: [Buffer { start: 0, bytes: 0, file: None }; BUFFERS],
+        buffers: [Buffer { start: 0, bytes: 0, files: 0, shared: 0 }; BUFFERS],
         frames: [None; FRAMES], shown: None, master: None, events: [None; EVENTS], flips: 0,
         power: ON, all_planes: 0,
     };
@@ -232,7 +247,7 @@ impl Card {
         }
         self.all_planes &= !Self::bit(file);
         for buffer in &mut self.buffers {
-            buffer.file = buffer.file.filter(|&owner| owner != file);
+            buffer.files &= !Self::bit(file);
         }
         for index in 0..FRAMES {
             if self.frames.get(index).copied().flatten().is_some_and(|frame| frame.file == file) {
@@ -264,18 +279,38 @@ impl Card {
     }
 
     /// Where the memory lies that a program wants to map.
-    pub fn mapping(&self, file: usize, offset: u64, bytes: u64) -> Option<u64> {
+    pub fn mapping(&self, source: Source, offset: u64, bytes: u64) -> Option<u64> {
+        let file = match source {
+            Source::Card(file) => file,
+            Source::Buffer(index) => {
+                let buffer = self.buffers.get(index)?;
+                return (offset.checked_add(bytes)? <= buffer.bytes).then_some(buffer.start + offset);
+            }
+        };
         let start = offset.checked_sub(MAP_BASE)?;
         let end = start.checked_add(bytes)?;
         self.buffers.iter()
-            .any(|buffer| buffer.file == Some(file) && buffer.start <= start && end <= buffer.start + buffer.bytes)
+            .any(|buffer| {
+                buffer.files & Self::bit(file) != 0 && buffer.start <= start && end <= buffer.start + buffer.bytes
+            })
             .then_some(start)
+    }
+
+    pub fn buffer_size(&self, index: usize) -> u64 {
+        self.buffers.get(index).map_or(0, |buffer| buffer.bytes)
+    }
+
+    /// The last descriptor for a buffer that `share` made at once is gone.
+    pub fn unshare(&mut self, index: usize) {
+        if let Some(buffer) = self.buffers.get_mut(index) {
+            buffer.shared = buffer.shared.saturating_sub(1);
+        }
     }
 
     fn handle(&self, file: usize, handle: u32) -> Result<usize, i64> {
         let index = (handle as usize).checked_sub(1).ok_or(ENOENT)?;
         let buffer = self.buffers.get(index).ok_or(ENOENT)?;
-        if buffer.bytes != 0 && buffer.file == Some(file) { Ok(index) } else { Err(ENOENT) }
+        if buffer.bytes != 0 && buffer.files & Self::bit(file) != 0 { Ok(index) } else { Err(ENOENT) }
     }
 
     fn frame(&self, id: u32) -> Result<(usize, Frame), i64> {
@@ -288,7 +323,7 @@ impl Card {
     fn sweep(&mut self, machine: &impl Machine) {
         for (index, buffer) in self.buffers.iter_mut().enumerate() {
             let framed = self.frames.iter().flatten().any(|frame| frame.buffer == index);
-            if buffer.bytes != 0 && buffer.file.is_none() && !framed
+            if buffer.bytes != 0 && buffer.files == 0 && buffer.shared == 0 && !framed
                 && !machine.is_mapped(buffer.start, buffer.bytes)
             {
                 buffer.bytes = 0;
@@ -322,7 +357,7 @@ impl Card {
         // Nobody may see what another program drew.
         machine.clear(start, bytes);
         if let Some(buffer) = self.buffers.get_mut(index) {
-            *buffer = Buffer { start, bytes, file: Some(file) };
+            *buffer = Buffer { start, bytes, files: Self::bit(file), shared: 0 };
         }
         args.put_words(16, &[index as u32 + 1, pitch]);
         args.put_long(24, bytes);
@@ -645,7 +680,9 @@ impl Card {
                     0x01 | 0x02 | 0x06 | 0x12 => 1,
                     0x03 => 24,
                     0x08 | 0x09 => 64,
-                    0x04 | 0x05 | 0x07 | 0x10 | 0x11 | 0x13 | 0x14 => 0,
+                    // Buffers can become descriptors and the other way round.
+                    0x05 => 3,
+                    0x04 | 0x07 | 0x10 | 0x11 | 0x13 | 0x14 => 0,
                     _ => return Err(EINVAL),
                 };
                 args.put_long(8, value);
@@ -659,6 +696,30 @@ impl Card {
                 (3, _) => return Err(EOPNOTSUPP),
                 _ => return Err(EINVAL),
             },
+            // A descriptor for a buffer, and a handle for a descriptor.
+            0x2D => {
+                const WRITABLE: u32 = 2;
+                const CLOSE_ON_EXEC: u32 = 0x80000;
+                let flags = args.word(4);
+                if flags & !(WRITABLE | CLOSE_ON_EXEC) != 0 {
+                    return Err(EINVAL);
+                }
+                let index = self.handle(file, args.word(0))?;
+                let fd = machine.share(index, flags & CLOSE_ON_EXEC != 0);
+                if fd < 0 {
+                    return Err(fd);
+                }
+                if let Some(buffer) = self.buffers.get_mut(index) {
+                    buffer.shared += 1;
+                }
+                args.put_words(8, &[fd as u32]);
+            }
+            0x2E => {
+                let index = machine.shared(args.word(8)).ok_or(EINVAL)?;
+                let buffer = self.buffers.get_mut(index).ok_or(EINVAL)?;
+                buffer.files |= Self::bit(file);
+                args.put_words(0, &[index as u32 + 1]);
+            }
             0x1E => match self.master {
                 Some(master) if master != file => return Err(EBUSY),
                 _ => self.master = Some(file),
@@ -754,7 +815,7 @@ impl Card {
             0xB4 => {
                 let index = self.handle(file, args.word(0))?;
                 if let Some(buffer) = self.buffers.get_mut(index) {
-                    buffer.file = None;
+                    buffer.files &= !Self::bit(file);
                 }
             }
             0xB5 => {
@@ -855,8 +916,8 @@ pub mod kernel {
     }
 
     /// The physical address of what a program wants to map.
-    pub fn mapping(file: usize, offset: u64, bytes: u64) -> Option<u64> {
-        Some(resident!(SCREEN, Screen).memory + card().mapping(file, offset, bytes)?)
+    pub fn mapping(source: Source, offset: u64, bytes: u64) -> Option<u64> {
+        Some(resident!(SCREEN, Screen).memory + card().mapping(source, offset, bytes)?)
     }
 
     pub struct Hardware;
@@ -958,6 +1019,15 @@ pub mod kernel {
             let (base, hz, _) = crate::syscall::clock_entry::clock_snapshot();
             crate::syscall::adjtimex::elapsed_nanoseconds(base, hz)
         }
+
+        fn share(&mut self, buffer: usize, close_on_exec: bool) -> i64 {
+            crate::syscall::event_files::share_buffer(buffer, close_on_exec)
+        }
+
+        fn shared(&self, fd: u32) -> Option<usize> {
+            let state = crate::syscall::fd_table::kernel_user_fd_state_impl(u64::from(fd));
+            crate::syscall::event_files::buffer(state)
+        }
     }
 }
 
@@ -988,6 +1058,8 @@ mod tests {
         blanked: u32,
         cleared: Vec<(u64, u64)>,
         mapped: bool,
+        /// The buffers of the descriptors from 10 on.
+        shared: Vec<usize>,
     }
 
     impl Machine for Fake {
@@ -1015,6 +1087,13 @@ mod tests {
         }
         fn time(&self) -> u64 {
             3_000_005_000
+        }
+        fn share(&mut self, buffer: usize, _: bool) -> i64 {
+            self.shared.push(buffer);
+            9 + self.shared.len() as i64
+        }
+        fn shared(&self, fd: u32) -> Option<usize> {
+            self.shared.get((fd as usize).checked_sub(10)?).copied()
         }
     }
 
@@ -1226,10 +1305,10 @@ mod tests {
         let (handle, frame) = picture(&mut card, &mut fake);
         let offset = call(&mut card, &mut fake, FILE, MAP, &[handle]).unwrap();
         assert_eq!((offset[2], offset[3]), (0, 1));
-        assert_eq!(card.mapping(FILE, MAP_BASE, 6 * PAGE), Some(0));
-        assert_eq!(card.mapping(FILE, MAP_BASE + PAGE, 6 * PAGE), None);
-        assert_eq!(card.mapping(FILE, 0, PAGE), None);
-        assert_eq!(card.mapping(OTHER, MAP_BASE, PAGE), None);
+        assert_eq!(card.mapping(Source::Card(FILE), MAP_BASE, 6 * PAGE), Some(0));
+        assert_eq!(card.mapping(Source::Card(FILE), MAP_BASE + PAGE, 6 * PAGE), None);
+        assert_eq!(card.mapping(Source::Card(FILE), 0, PAGE), None);
+        assert_eq!(card.mapping(Source::Card(OTHER), MAP_BASE, PAGE), None);
         assert_eq!(call(&mut card, &mut fake, OTHER, DESTROY, &[handle]), Err(ENOENT));
         call(&mut card, &mut fake, FILE, DESTROY, &[handle]).unwrap();
         let place = |card: &mut Card, fake: &mut Fake| {
@@ -1245,6 +1324,44 @@ mod tests {
         assert_eq!(call(&mut card, &mut fake, FILE, CREATE, &[50, 100, 32]), Err(ENOMEM));
         fake.mapped = false;
         assert_eq!(place(&mut card, &mut fake), 0);
+    }
+
+    #[test]
+    fn programs_share_buffers_through_descriptors() {
+        const EXPORT: u32 = 0xC00C_642D;
+        const IMPORT: u32 = 0xC00C_642E;
+        let (mut card, mut fake) = card();
+        let create = [50, 100, 32];
+        let first = call(&mut card, &mut fake, FILE, CREATE, &create).unwrap()[4];
+        let handle = call(&mut card, &mut fake, FILE, CREATE, &create).unwrap()[4];
+        call(&mut card, &mut fake, FILE, DESTROY, &[first]).unwrap();
+        assert_eq!(call(&mut card, &mut fake, OTHER, EXPORT, &[handle]), Err(ENOENT));
+        assert_eq!(call(&mut card, &mut fake, FILE, EXPORT, &[handle, 1]), Err(EINVAL));
+        let fd = call(&mut card, &mut fake, FILE, EXPORT, &[handle, 0x80002]).unwrap()[2];
+        assert_eq!(call(&mut card, &mut fake, OTHER, IMPORT, &[0, 0, fd + 1]), Err(EINVAL));
+        for file in [FILE, OTHER] {
+            assert_eq!(call(&mut card, &mut fake, file, IMPORT, &[0, 0, fd]).unwrap()[0], handle);
+        }
+        let index = handle as usize - 1;
+        assert_eq!(card.mapping(Source::Buffer(index), PAGE, 5 * PAGE), Some(7 * PAGE));
+        assert_eq!(card.mapping(Source::Buffer(index), PAGE, 6 * PAGE), None);
+        assert_eq!(card.mapping(Source::Card(OTHER), MAP_BASE + 6 * PAGE, PAGE), Some(6 * PAGE));
+
+        // Each kind of user keeps the memory, which has room for three.
+        let free = |card: &mut Card, fake: &mut Fake| {
+            let made: Vec<u32> =
+                core::iter::from_fn(|| Some(call(card, fake, FILE, CREATE, &create).ok()?[4])).collect();
+            for handle in &made {
+                call(card, fake, FILE, DESTROY, &[*handle]).unwrap();
+            }
+            made.len()
+        };
+        call(&mut card, &mut fake, FILE, DESTROY, &[handle]).unwrap();
+        assert_eq!(free(&mut card, &mut fake), 2);
+        card.close(OTHER, &mut fake);
+        assert_eq!(free(&mut card, &mut fake), 2);
+        card.unshare(index);
+        assert_eq!(free(&mut card, &mut fake), 3);
     }
 
     #[test]

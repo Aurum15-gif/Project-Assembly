@@ -775,17 +775,15 @@ mod kernel {
         }};
     }
 
-    /// If the descriptor of an `mmap` stands for the screen, its open file and
-    /// what can be mapped of it: only shared, and the backing decides where.
-    fn screen_file(frame: &IrqFrame) -> Option<(usize, Result<File, i64>)> {
+    /// If the descriptor of an `mmap` stands for the screen or a buffer, that
+    /// and what can be mapped of it: only shared, and the backing decides where.
+    fn screen_file(frame: &IrqFrame) -> Option<(crate::syscall::screen::Source, Result<File, i64>)> {
         use crate::syscall::{event_files, fd_table};
         let state = fd_table::kernel_user_fd_state_impl(u64::from(frame.r8 as u32));
-        if !event_files::is_screen(state) {
-            return None;
-        }
+        let source = event_files::pictures(state)?;
         let file = File { node: 0, node_index: 0, size: u64::MAX & !PAGE_MASK, readable: true, writable: true };
         let shared = frame.r10 & MAP_TYPE == MAP_SHARED;
-        Some((fd_table::object_index(state), if shared { Ok(file) } else { Err(EINVAL) }))
+        Some((source, if shared { Ok(file) } else { Err(EINVAL) }))
     }
 
     /// Handle `mmap`, `munmap`, `mprotect`, `pkey_mprotect`, `mremap` and the
@@ -828,8 +826,8 @@ mod kernel {
                             read_ext4::read_exact(node, from, count, frame.wrapping_add(offset))
                         },
                         |node, from, length| match screen {
-                            Some((row, _)) => {
-                                crate::syscall::screen::kernel::mapping(row, from, length).ok_or(EINVAL)
+                            Some((source, _)) => {
+                                crate::syscall::screen::kernel::mapping(source, from, length).ok_or(EINVAL)
                             }
                             None => read_ext4::shared_mapping(node, from, length),
                         },
