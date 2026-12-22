@@ -137,6 +137,10 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         nr::STAT | nr::LSTAT | nr::FSTAT | nr::NEWFSTATAT | nr::STATX => {
             super::stat::read_from_frame(frame)
         }
+        #[cfg(target_os = "none")]
+        nr::STATFS => super::statfs::of_path(a, b),
+        #[cfg(target_os = "none")]
+        nr::FSTATFS => super::statfs::of_descriptor(a as u32, b),
         #[cfg(not(test))]
         nr::CHMOD | nr::FCHMOD | nr::FCHMODAT | nr::FCHMODAT2
         | nr::CHOWN | nr::FCHOWN | nr::LCHOWN | nr::FCHOWNAT => {

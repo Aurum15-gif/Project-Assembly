@@ -15,7 +15,7 @@ build outputs, not this fixture; remove the cache separately when desired.
 If an image was generated before M474, move it out of build before rebuilding.
 
 The 512 MiB ext4 fixture uses Debian bookworm amd64 minbase at archive snapshot
-20250115T000000Z, with stock sysvinit, getty, login and shell binaries. Only
+20250115T000000Z, with stock sysvinit, getty, login, shell and udev binaries. Only
 the fixture configuration is changed: /init points to /sbin/init, inittab
 starts a serial getty, and a disposable non-root account is provisioned.
 The image pins the package source and filesystem geometry/IDs, but password
@@ -24,7 +24,9 @@ deploy this fixture as a real system. QEMU has no network device.
 
 The harness copies the disk and firmware variable store before booting;
 it never modifies the source image. It responds to login and password
-prompts, waits for a shell prompt, then sends a printf command whose literal
+prompts, and waits for a shell prompt. There `udevadm` has to find the screen
+through `/sys`, with the same library that window programs use; the udev daemon
+does not run. Then follows a printf command whose literal
 text does not contain the expected output marker. Only a complete
 PA_DEBIAN_LOGIN_OK output line following those transitions passes.
 Kernel READY alone, a timeout, a failed login, or a missing fixture fails.

@@ -490,14 +490,20 @@ fn readv_pipe(index_of_pipe: usize, iov: u64, iovcnt: u64) -> i64 {
 
 #[cfg(not(test))]
 fn readv_device(device: u32, iov: u64, iovcnt: u64) -> i64 {
+    // SAFETY: `readv_each` checks every destination.
+    readv_each(iov, iovcnt, |base, length| unsafe { super::devices::read(device, base, length) })
+}
+
+/// Fill the buffers one after the other. `read` gets checked ones.
+#[cfg(not(test))]
+fn readv_each(iov: u64, iovcnt: u64, mut read: impl FnMut(u64, u64) -> i64) -> i64 {
     let mut transferred = 0i64;
     for index in 0..iovcnt {
         // SAFETY: the full iovec array was validated before this call.
         let vector = unsafe { read_iovec(iov, index) };
         let result = match vector {
             Some(vector) if kernel_user_range_writable(vector.base, vector.length) != 0 => {
-                // SAFETY: the whole destination was just checked.
-                unsafe { super::devices::read(device, vector.base, vector.length) }
+                read(vector.base, vector.length)
             }
             _ => ERRNO_EFAULT,
         };
@@ -532,6 +538,12 @@ fn readv_terminal(fd: u64, iov: u64, iovcnt: u64) -> i64 {
 pub extern "sysv64" fn kernel_user_readv(fd: u64, iov: u64, iovcnt: u64) -> i64 {
     // Linux declares fd as unsigned int, but iovcnt is an unsigned long.
     let state = fd_table::kernel_user_fd_state_impl(u64::from(fd as u32));
+    if super::event_files::system_file(state).is_some() {
+        return match validate_iovec_array(iov, iovcnt) {
+            Ok(_) => readv_each(iov, iovcnt, |base, length| super::event_files::read(fd, base, length)),
+            Err(error) => error,
+        };
+    }
     let target = match readv_target(state) {
         Ok(target) => target,
         Err(error) => return error,

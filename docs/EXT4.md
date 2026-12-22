@@ -438,14 +438,14 @@ been evicted. Directory rows keep one canonical parent; their parent pointers
 are retained while any live row, cwd or directory descriptor still depends
 on them.
 
-At clean syscall boundaries, the metadata reclaimer first drops unbacked
+At syscall boundaries, the metadata reclaimer first drops unbacked
 regular-file and symlink rows whose reference count agrees with i_links_count,
 then removes leaf directory rows only after all child rows are gone. It repeats
 the leaf pass to reclaim parent chains without moving any surviving row.
 Root/reserved rows, dirty or materialized rows, rows with arena reservations,
 open file/directory descriptions, cwd and every live parent ancestry remain
-pinned. Reclamation is disabled while the namespace is dirty or writeback has
-failed. This makes the 128-row table a bounded working set instead of a
+pinned. While the namespace is dirty, only rows that still equal what was read
+from the disk can go; after a failed writeback, none can. This makes the 128-row table a bounded working set instead of a
 mount-time directory-count ceiling; materialized data and the 4 MiB arena
 remain bounded. The Debian login-shell baseline remains unmeasured.
 
@@ -475,15 +475,17 @@ rename and internal creation/rmdir lookups. Creation checks both the row
 table and pinned directory references before choosing an unused volatile
 inode number. Deferred inode metadata is validated at first access.
 The 128-row limit now bounds discovered/pinned rows rather than the total
-number of typed regular files in a sparse mount. M485 reserves up to two
-free slots at syscall entry when the table approaches exhaustion. Only
+number of typed regular files in a sparse mount. The kernel frees up to sixteen
+slots at syscall entry when the table approaches exhaustion. Only
 clean, linked, unbacked regular rows without open descriptions or retained
-capacity are eligible, and reclamation is disabled for dirty namespaces
-or uncertain writeback. It clears the row and timestamps; volatile atime
+capacity are eligible, and reclamation is disabled after a failed writeback.
+In a dirty namespace, a row must also equal the copy kept from when it was
+read from the disk (`EXT4_ROWS_AS_READ`, without the access time). It clears the row and timestamps; volatile atime
 may be lost on eviction. A zero inode denotes a hole beneath the table's
 high-water count. Discovery and creation reuse holes without moving other
-rows, and failed discovery leaves the slot unpublished. Two slots cover
-the existing multi-name operations without eviction inside a syscall.
+rows, and failed discovery leaves the slot unpublished. Sixteen free
+slots cover the directories, links and files on the way of one path, or of the
+two paths of a rename, without eviction inside a syscall.
 If all candidates are pinned, further discovery can still fail.
 
 M482 adds lookup flag bit 4 for streaming original directory blocks.

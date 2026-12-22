@@ -11,6 +11,9 @@ pub(crate) use crate::irq_frame::IrqFrame;
 pub mod access;
 pub mod brk;
 pub mod devices;
+mod system_files;
+#[cfg(target_os = "none")]
+pub mod statfs;
 pub mod exec;
 pub mod mapping;
 pub mod mempolicy;

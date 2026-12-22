@@ -54,6 +54,56 @@ fn cached_reader() -> ReadFn {
     { ext4_cached_read_block }
 }
 
+/// The size of the filesystem and what is left, in blocks and inodes.
+#[cfg(target_os = "none")]
+pub(crate) struct Space {
+    pub(crate) block_size: u32,
+    pub(crate) blocks: u64,
+    pub(crate) free: u64,
+    /// Kept for the administrator.
+    pub(crate) reserved: u64,
+    pub(crate) inodes: u32,
+    pub(crate) free_inodes: u32,
+}
+
+#[cfg(target_os = "none")]
+static mut SUPERBLOCK: Page = Page::ZERO;
+
+#[cfg(target_os = "none")]
+impl Space {
+    /// Read it from the disk, where every change arrives at once.
+    pub(crate) fn now() -> Result<Self> {
+        const START: usize = 1024;
+        let volume = Volume::open()?;
+        let page = kernel_symbol_pointer!(SUPERBLOCK, *mut Page);
+        // SAFETY: only this function uses the page, and system calls run one at
+        // a time.
+        let page = unsafe { &mut *page };
+        // Blocks of 1 KiB leave block zero to a boot loader.
+        let (block, start) = if volume.block_size as usize == START { (1, 0) } else { (0, START) };
+        // The device is mapped only in the kernel's address space.
+        // SAFETY: the read touches only the static page and the device.
+        unsafe { super::super::ext4_user::with_kernel_root(|| volume.read(block, page)) }?;
+        let word = |offset: usize| {
+            let bytes = page.0.get(start + offset..).and_then(|bytes| bytes.first_chunk());
+            bytes.map(|bytes| u32::from_le_bytes(*bytes)).ok_or(Refusal::Damaged)
+        };
+        const WIDE_BLOCKS: u32 = 0x80;
+        let wide = word(0x60)? & WIDE_BLOCKS != 0;
+        let count = |low: usize, high: usize| -> Result<u64> {
+            Ok(u64::from(word(low)?) | if wide { u64::from(word(high)?) << 32 } else { 0 })
+        };
+        Ok(Self {
+            block_size: volume.block_size,
+            blocks: volume.block_count,
+            reserved: count(0x08, 0x154)?,
+            free: count(0x0C, 0x158)?,
+            inodes: word(0x00)?,
+            free_inodes: word(0x10)?,
+        })
+    }
+}
+
 impl Volume {
     pub(crate) fn open() -> Result<Self> {
         // SAFETY: this only reads the published device record.

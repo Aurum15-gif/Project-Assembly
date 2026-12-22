@@ -3810,8 +3810,10 @@ class SyscallBoundaryReclaimTests(unittest.TestCase):
         cls.descriptors = (c.c_uint8 * 256).in_dll(
             cls.library, "kernel_user_ext4_files"
         )
+        cls.as_read = (c.c_uint8 * (128 * 96)).in_dll(cls.library, "EXT4_ROWS_AS_READ")
 
     def setUp(self):
+        c.memset(c.addressof(self.as_read), 0, 128 * 96)
         c.memset(c.addressof(self.namespace), 0, self.NAMESPACE_BYTES)
         c.memset(c.addressof(self.dirty_rows), 0, 128)
         c.memset(c.addressof(self.capacities), 0, 128 * c.sizeof(c.c_uint32))
@@ -3862,10 +3864,31 @@ class SyscallBoundaryReclaimTests(unittest.TestCase):
         for index in range(1, 6):
             self.assertNotEqual(self.inode_at(index), 0, index)
             self.assertEqual(self.protected[index], 1, index)
-        # The first two eligible unpinned rows are reclaimed to make room.
-        self.assertEqual(self.inode_at(6), 0)
-        self.assertEqual(self.inode_at(7), 0)
-        self.assertNotEqual(self.inode_at(8), 0)
+        # The first eligible unpinned rows make room for the paths of one call.
+        self.assertEqual([self.inode_at(index) for index in range(6, 22)], [0] * 16)
+        self.assertNotEqual(self.inode_at(22), 0)
+
+    def test_with_unwritten_changes_only_rows_as_read_from_disk_are_reclaimed(self):
+        times = self.nodes + 128 * 64
+        for index in range(1, 128):
+            copy = c.addressof(self.as_read) + index * 96
+            c.memmove(copy, self.nodes + index * 64, 64)
+            c.memmove(copy + 64, times + index * 48 + 16, 32)
+        self.dirty.value = 1
+        # A changed mode, a changed time, a new name and a file made in memory.
+        c.c_uint32.from_address(self.nodes + 1 * 64 + 4).value = 0o100600
+        c.c_uint64.from_address(times + 2 * 48 + 32).value = 9
+        c.c_uint64.from_address(self.nodes + 3 * 64 + 48).value = 7
+        c.memset(c.addressof(self.as_read) + 4 * 96, 0, 96)
+        # The time of the last access changes only in memory.
+        c.c_uint64.from_address(times + 5 * 48).value = 9
+
+        self.reclaim()
+
+        for index in range(5):
+            self.assertNotEqual(self.inode_at(index), 0, index)
+        self.assertEqual([self.inode_at(index) for index in range(5, 21)], [0] * 16)
+        self.assertNotEqual(self.inode_at(21), 0)
 
     def test_reclamation_is_disabled_for_sparse_dirty_writeback_failed_or_low_water_state(self):
         gates = (
@@ -3882,7 +3905,7 @@ class SyscallBoundaryReclaimTests(unittest.TestCase):
                 self.assertNotEqual(self.inode_at(2), 0)
 
         self.setUp()
-        c.c_uint32.from_address(self.namespace_base + 48).value = 126
+        c.c_uint32.from_address(self.namespace_base + 48).value = 112
         self.reclaim()
         self.assertNotEqual(self.inode_at(1), 0)
         self.assertNotEqual(self.inode_at(2), 0)

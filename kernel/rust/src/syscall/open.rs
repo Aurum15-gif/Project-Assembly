@@ -24,24 +24,27 @@ const ERRNO_EOPNOTSUPP: i64 = -95;
 const AT_FDCWD: i32 = -100;
 const O_WRONLY: u32 = 1;
 const O_RDWR: u32 = 2;
-const O_ACCMODE: u32 = 3;
+pub(super) const O_ACCMODE: u32 = 3;
 const O_CREAT: u32 = 0x40;
 const O_EXCL: u32 = 0x80;
 const O_NOCTTY: u32 = 0x100;
-const O_TRUNC: u32 = 0x200;
-const O_NONBLOCK: u32 = 0x800;
+pub(super) const O_TRUNC: u32 = 0x200;
+pub(super) const O_NONBLOCK: u32 = 0x800;
 const O_LARGEFILE: u32 = 0x8000;
-const O_DIRECTORY: u32 = 0x10000;
+pub(super) const O_DIRECTORY: u32 = 0x10000;
 const O_NOFOLLOW: u32 = 0x20000;
-const O_CLOEXEC: u32 = 0x80000;
+pub(super) const O_CLOEXEC: u32 = 0x80000;
+/// Only name a file, without the right to read or write it.
+pub(super) const O_PATH: u32 = 0x200000;
 const O_TMPFILE: u32 = 0x410000;
 
-const O_CREAT_EXCL: u32 = O_CREAT | O_EXCL;
+pub(super) const O_CREAT_EXCL: u32 = O_CREAT | O_EXCL;
 const REGULAR_ALLOWED_FLAGS: u32 =
     O_ACCMODE | O_CLOEXEC | O_LARGEFILE | O_NOCTTY | O_NONBLOCK
         | O_DIRECTORY | O_NOFOLLOW | O_TRUNC | O_CREAT | O_EXCL;
 const DIRECTORY_ALLOWED_FLAGS: u32 =
-    O_CLOEXEC | O_LARGEFILE | O_NOCTTY | O_NONBLOCK | O_DIRECTORY | O_NOFOLLOW;
+    O_CLOEXEC | O_LARGEFILE | O_NOCTTY | O_NONBLOCK | O_DIRECTORY | O_NOFOLLOW
+        | O_PATH;
 
 const PATH_FOLLOW_FINAL: u32 = 1;
 const PATH_PARENT: u32 = 3;
@@ -200,7 +203,7 @@ const fn file_record_flags(flags: u32) -> u32 {
 
 #[inline]
 const fn directory_record_flags(flags: u32) -> u32 {
-    (flags & (O_NONBLOCK | O_DIRECTORY | O_NOFOLLOW)) | O_LARGEFILE
+    (flags & (O_NONBLOCK | O_DIRECTORY | O_NOFOLLOW | O_PATH)) | O_LARGEFILE
 }
 
 #[inline]
@@ -394,7 +397,7 @@ fn open_directory(row: u64, flags: u32) -> i64 {
     }
     // SAFETY: the resolver pinned the directory row for this serialized call.
     let permission = unsafe { ext4_node_permission(row as *const u8, 4, 0) };
-    if permission < 0 {
+    if permission < 0 && flags & O_PATH == 0 {
         return permission;
     }
     let fd = fd_table::kernel_user_fd_lowest_free_impl(0);
@@ -524,6 +527,10 @@ fn open_existing(row: u64, flags: u32, mode: u32) -> i64 {
     // SAFETY: the path resolver returned a complete, pinned 64-byte node row.
     let kind = unsafe { core::ptr::read_unaligned(kind_address as *const u32) };
     match classify_existing_node(kind, flags) {
+        // The other flags have no meaning with this one.
+        Ok(ExistingNode::Directory) if flags & O_PATH != 0 => {
+            open_directory(row, flags & (O_PATH | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW))
+        }
         Ok(ExistingNode::Directory) => open_directory(row, flags),
         Ok(ExistingNode::Regular) => open_regular(row, flags, mode, false),
         Err(error) => error,
@@ -590,6 +597,10 @@ fn open_device(node: &super::devices::Node, flags: u32) -> i64 {
 fn open_request(request: OpenRequest) -> i64 {
     if let Some(node) = super::devices::lookup(request.dirfd, request.path) {
         return open_device(node, request.flags);
+    }
+    let follow = path_lookup_flags(request.flags) & PATH_FOLLOW_FINAL != 0;
+    if let Some(found) = super::system_files::lookup(request.dirfd, request.path, follow) {
+        return found.map_or_else(|error| error, |row| super::system_files::open(row, request.flags));
     }
     match lookup_path(
         request.path,

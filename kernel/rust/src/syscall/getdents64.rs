@@ -3,13 +3,17 @@
 #[cfg(not(test))]
 use super::{
     devices, event_files, ext4_directory, ext4_stream, ext4_times, fd_table, plan_query::kernel_user_range_writable,
-    IrqFrame,
+    system_files, IrqFrame,
 };
 
 #[cfg(not(test))]
 const ERRNO_EFAULT: i64 = -14;
 #[cfg(not(test))]
 const ERRNO_EIO: i64 = -5;
+#[cfg(not(test))]
+const ERRNO_EBADF: i64 = -9;
+#[cfg(not(test))]
+const ERRNO_ENOTDIR: i64 = -20;
 #[cfg(not(test))]
 const ERRNO_EINVAL: i64 = -22;
 
@@ -164,21 +168,50 @@ pub(super) const DEVICES_START: u64 = 1 << 40;
 /// and the number of bytes, or the error if there are none.
 #[cfg(not(test))]
 fn list_devices(
-    node: &'static devices::Node, on_disk: bool, mut position: u64, output: u64, room: u64,
+    node: &'static devices::Node, on_disk: bool, position: u64, output: u64, room: u64,
 ) -> (u64, Result<u64, i64>) {
     let base = if on_disk { DEVICES_START } else { 0 };
-    let mut written = 0;
     // The disk's directory has already told `.` and `..`.
-    position = if on_disk { position.max(DEVICES_START + 2) } else { position };
-    while let Some(entry) = usize::try_from(position - base).ok().and_then(|at| node.entry(at)) {
-        let shown = match entry {
-            devices::Entry::Here(node, name) if !on_disk || !is_on_disk(name) => Some((node, name)),
+    let start = if on_disk { position.max(DEVICES_START + 2) } else { position };
+    list(start, output, room, |position| {
+        let entry = node.entry(usize::try_from(position.checked_sub(base)?).ok()?)?;
+        Some(match entry {
+            devices::Entry::Here(node, name) if !on_disk || !is_on_disk(name) => {
+                Some((node.inode(), if node.is_directory() { DT_DIR } else { DT_CHR }, name))
+            }
             _ => None,
-        };
-        if let Some((node, name)) = shown {
-            let kind = if node.is_directory() { DT_DIR } else { DT_CHR };
+        })
+    })
+}
+
+/// List a directory of `/sys` from a position, as `list_devices`.
+#[cfg(not(test))]
+fn list_system_files(directory: usize, position: u64, output: u64, room: u64) -> (u64, Result<u64, i64>) {
+    list(position, output, room, |position| {
+        let entry = system_files::entry(directory, position)?;
+        Some(entry.map(|(row, name)| {
+            let kind = match system_files::mode(row) >> 12 {
+                0o12 => DT_LNK,
+                0o10 => DT_REG,
+                _ => DT_DIR,
+            };
+            (system_files::inode(row), kind, name)
+        }))
+    })
+}
+
+/// Store the entries from a position. `entry` tells the inode, type and name of
+/// the one at a position, or that nothing is shown there, or that it is the end.
+#[cfg(not(test))]
+fn list(
+    mut position: u64, output: u64, room: u64,
+    entry: impl Fn(u64) -> Option<Option<(u32, u8, &'static [u8])>>,
+) -> (u64, Result<u64, i64>) {
+    let mut written = 0;
+    while let Some(shown) = entry(position) {
+        if let Some((inode, kind, name)) = shown {
             let address = output.wrapping_add(written);
-            match store_device(address, room - written, node.inode(), position + 1, kind, name) {
+            match store_entry(address, room - written, inode, position + 1, kind, name) {
                 Ok(bytes) => written += bytes,
                 Err(error) => return (position, if written == 0 { Err(error) } else { Ok(written) }),
             }
@@ -201,7 +234,7 @@ fn is_on_disk(name: &[u8]) -> bool {
 }
 
 #[cfg(not(test))]
-fn store_device(
+fn store_entry(
     address: u64, room: u64, inode: u32, next: u64, kind: u8, name: &[u8],
 ) -> Result<u64, i64> {
     let length = linux_dirent64_length(name.len() as u16).ok_or(ERRNO_EIO)?;
@@ -229,6 +262,18 @@ fn store_device(
 pub fn kernel_user_getdents64(frame: &IrqFrame) -> i64 {
     let state = fd_table::kernel_user_fd_state_impl(u64::from(frame.rdi as u32));
     let room = u64::from(frame.rdx as u32);
+    if let Some((row, only_path)) = event_files::system_file(state) {
+        if only_path {
+            return ERRNO_EBADF;
+        }
+        if system_files::mode(row) >> 12 != 0o4 {
+            return ERRNO_ENOTDIR;
+        }
+        let Some(position) = event_files::directory_position(state) else { return ERRNO_EIO };
+        let (next, result) = list_system_files(row, *position, frame.rsi, room);
+        *position = next;
+        return result.map_or_else(|error| error, |bytes| bytes as i64);
+    }
     if let Some(position) = event_files::directory_position(state) {
         let Some(node) = devices::of_descriptor(state) else { return ERRNO_EIO };
         let (next, result) = list_devices(node, false, *position, frame.rsi, room);
@@ -239,6 +284,9 @@ pub fn kernel_user_getdents64(frame: &IrqFrame) -> i64 {
         Ok(row) => row,
         Err(error) => return error,
     };
+    if fd_table::get_status_flags(u64::from(frame.rdi as u32)) & i64::from(super::open::O_PATH) != 0 {
+        return ERRNO_EBADF;
+    }
     // SAFETY: the descriptor table bounds the row. Its shared cookie and
     // pinned node remain stable throughout this serialized syscall.
     let (node, mut position) = unsafe {
