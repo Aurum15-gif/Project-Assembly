@@ -102,7 +102,11 @@ unsafe extern "C" {
 unsafe extern "sysv64" {
     fn ext4_user_regular_file_size(row: u64) -> i64;
     fn ext4_user_read_range(row: u64, offset: u64, count: u64, destination: u64) -> i64;
+    fn ext4_user_materialize_row(row: u64) -> i64;
+    fn ext4_user_shared_mapping(row: u64, offset: u64, length: u64) -> u64;
+    fn ext4_user_mark_shared_mapping(row: u64, writable: u64) -> i64;
     fn ext4_snapshot_touch_atime(row: *mut u8);
+    fn ext4_snapshot_touch_data_times(row: *mut u8);
 }
 
 #[cfg(target_os = "none")]
@@ -189,7 +193,7 @@ pub(super) fn mappable(fd: u64) -> Result<(u64, super::mapping::File), i64> {
     }
     let mode = flags as u32 & O_ACCMODE;
     let file = super::mapping::File {
-        size: size as u64, readable: matches!(mode, 0 | 2), writable: matches!(mode, 1 | 2),
+        node, size: size as u64, readable: matches!(mode, 0 | 2), writable: matches!(mode, 1 | 2),
     };
     Ok((node, file))
 }
@@ -206,6 +210,36 @@ pub(super) unsafe fn read_exact(node: u64, offset: u64, count: u64, destination:
         error if error < 0 => Err(error),
         _ => Err(ERRNO_EIO),
     }
+}
+
+/// Resolve a pinned ext4 file to the physical frames used by its MAP_SHARED
+/// PTEs. The row remains pinned by the open description during this call.
+#[cfg(target_os = "none")]
+pub(super) fn shared_mapping(node: u64, offset: u64, length: u64) -> Result<u64, i64> {
+    const ERRNO_ENODEV: i64 = -19;
+    // SAFETY: the open descriptor pins this row for the mapping syscall.
+    let status = unsafe { ext4_user_materialize_row(node) };
+    if status != 0 {
+        return Err(status);
+    }
+    // SAFETY: this helper validates the row, block geometry, arena allocation
+    // and direct-map-to-physical translation before returning a frame address.
+    let physical = unsafe { ext4_user_shared_mapping(node, offset, length) };
+    if physical == 0 { Err(ERRNO_ENODEV) } else { Ok(physical) }
+}
+
+/// Permanently pin the file's arena reservation after a MAP_SHARED mapping.
+/// Writable maps also remain scheduled for writeback after every sync, because
+/// stores through already-writable PTEs cannot trap to re-arm dirty bits.
+#[cfg(target_os = "none")]
+pub(super) fn mark_shared_mapping(node: u64, writable: bool) -> i64 {
+    // SAFETY: the open description pins the row for the mapping syscall.
+    let status = unsafe { ext4_user_mark_shared_mapping(node, u64::from(writable)) };
+    if status == 0 && writable {
+        // SAFETY: the same published row remains pinned during the syscall.
+        unsafe { ext4_snapshot_touch_data_times(node as *mut u8) };
+    }
+    status
 }
 
 /// Note that a pinned file's contents were read.

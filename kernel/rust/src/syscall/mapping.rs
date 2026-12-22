@@ -1,8 +1,7 @@
 //! Linux `mmap`, `munmap` and `mprotect` for the running process.
 //!
-//! A private file mapping is a copy of the file taken when it is made. A
-//! shared one is too, so it cannot be writable until file pages are shared
-//! with `read` and `write` and written back.
+//! Private file mappings copy file bytes into process-owned frames. Writable
+//! shared ext4 mappings instead alias the pinned file data frames directly.
 
 use crate::mm::user_memory::{Access, AddressSpace, Error, Memory, PAGE, USER_END};
 use super::IrqFrame;
@@ -47,6 +46,7 @@ pub static mut kernel_user_mmap_limit: u64 = 0;
 /// An open regular file: its size and how it was opened.
 #[derive(Clone, Copy)]
 pub(super) struct File {
+    pub node: u64,
     pub size: u64,
     pub readable: bool,
     pub writable: bool,
@@ -118,6 +118,7 @@ fn mmap<M: Memory, const WORDS: usize>(
     space: &mut AddressSpace<'_, M, WORDS>, frame: &IrqFrame, arena: (u64, u64),
     file: Option<Result<File, i64>>,
     mut read: impl FnMut(u64, u64, u64) -> Result<(), i64>,
+    mut shared_backing: impl FnMut(u64, u64, u64) -> Result<u64, i64>,
 ) -> i64 {
     let (hint, length, protection, flags, offset) =
         (frame.rdi, frame.rsi, frame.rdx, frame.r10, frame.r9);
@@ -148,15 +149,30 @@ fn mmap<M: Memory, const WORDS: usize>(
         MAP_SHARED => true,
         _ => return EINVAL,
     };
-    let mut no_write = false;
     if let Some(file) = file {
         if !file.readable || (shared && protection & PROT_WRITE != 0 && !file.writable) {
             return EACCES;
         }
-        if shared && protection & PROT_WRITE != 0 {
-            return ENODEV;
+        if shared {
+            // Page faults are not implemented yet. Restrict shared mappings to
+            // pages belonging to the file's final, rounded-up data page.
+            let Some(file_end) = round_up(file.size) else { return ENODEV };
+            if offset >= file.size
+                || offset.checked_add(size).map_or(true, |end| end > file_end)
+            {
+                return ENODEV;
+            }
+            let physical = match shared_backing(file.node, offset, size) {
+                Ok(physical) => physical,
+                Err(error) => return error,
+            };
+            return match space.map_borrowed(
+                start, start + size, physical, access(protection), !file.writable,
+            ) {
+                Ok(()) => start as i64,
+                Err(error) => errno(error),
+            };
         }
-        no_write = shared;
     }
     let mut fill = |index: u64, frame: u64| {
         let Some(file) = file else { return Ok(()) };
@@ -165,7 +181,7 @@ fn mmap<M: Memory, const WORDS: usize>(
         if count == 0 { Ok(()) } else { read(from, count, frame) }
     };
     let fill = file.is_some().then_some(&mut fill);
-    match space.map(start, start + size, access(protection), no_write, fill) {
+    match space.map(start, start + size, access(protection), false, fill) {
         Ok(()) => start as i64,
         Err(error) => errno(error),
     }
@@ -241,6 +257,8 @@ mod kernel {
                     Some(Ok((node, _))) => node,
                     _ => 0,
                 };
+                let writable = opened.as_ref().and_then(|result| result.as_ref().ok())
+                    .is_some_and(|(_, file)| file.writable);
                 let offset = space.memory.alias(0);
                 let result = mmap(
                     space, frame, (word!(kernel_user_mmap_base), word!(kernel_user_mmap_limit)),
@@ -250,9 +268,19 @@ mod kernel {
                     |from, count, frame| unsafe {
                         read_ext4::read_exact(node, from, count, frame.wrapping_add(offset))
                     },
+                    |node, from, length| read_ext4::shared_mapping(node, from, length),
                 );
                 if node != 0 && result >= 0 {
                     read_ext4::accessed(node);
+                    if frame.r10 & MAP_TYPE == MAP_SHARED {
+                        let status = read_ext4::mark_shared_mapping(node, writable);
+                        if status != 0 {
+                            if let Some(size) = round_up(frame.rsi) {
+                                space.unmap(result as u64, result as u64 + size);
+                            }
+                            return status;
+                        }
+                    }
                 }
                 result
             }
@@ -266,20 +294,21 @@ mod kernel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mm::user_memory::tests::{pool, space, Space, RW};
+    use crate::mm::user_memory::tests::{entry, pool, space, Space, FRAME_MASK, BORROWED_FLAG, RW};
     use std::vec::Vec;
 
     const ANONYMOUS: u64 = MAP_PRIVATE | MAP_ANONYMOUS;
     const ARENA: (u64, u64) = (0x5000_0000_0000, 0x7000_0000_0000);
     const TOP: u64 = ARENA.1;
-    const LIBRARY: File = File { size: 0x1804, readable: true, writable: false };
+    const SHARED_DATA: u64 = 0x8000_0000;
+    const LIBRARY: File = File { node: 7, size: 0x1804, readable: true, writable: false };
 
     fn call(hint: u64, length: u64, protection: u64, flags: u64, offset: u64) -> IrqFrame {
         IrqFrame { rdi: hint, rsi: length, rdx: protection, r10: flags, r9: offset, ..IrqFrame::default() }
     }
 
     fn anonymous(space: &mut Space<'_>, frame: IrqFrame) -> i64 {
-        mmap(space, &frame, ARENA, None, |_, _, _| Err(-5))
+        mmap(space, &frame, ARENA, None, |_, _, _| Err(-5), |_, _, _| Err(ENODEV))
     }
 
     fn with_file(space: &mut Space<'_>, frame: IrqFrame, file: Result<File, i64>) -> (i64, Vec<(u64, u64)>) {
@@ -287,6 +316,10 @@ mod tests {
         let result = mmap(space, &frame, ARENA, Some(file), |from, count, _| {
             reads.push((from, count));
             Ok(())
+        }, |node, offset, length| {
+            assert_ne!(node, 0);
+            assert!(length != 0);
+            Ok(SHARED_DATA + offset)
         });
         (result, reads)
     }
@@ -367,15 +400,50 @@ mod tests {
             (Err(ENODEV), 1, MAP_PRIVATE, ENODEV),
             (Ok(write_only), 1, MAP_PRIVATE, EACCES),
             (Ok(LIBRARY), 3, MAP_SHARED, EACCES),
-            (Ok(both), 3, MAP_SHARED, ENODEV),
         ] {
             assert_eq!(with_file(&mut space, call(0, 1, protection, flags, 0), file).0, error);
         }
         let (at, _) = with_file(&mut space, call(0, 1, 1, MAP_SHARED, 0), Ok(LIBRARY));
         assert_eq!(mprotect(&mut space, at as u64, PAGE, PROT_READ | PROT_WRITE), EACCES);
+        let (at, _) = with_file(&mut space, call(0, PAGE, 1, MAP_SHARED, PAGE), Ok(both));
+        assert_eq!(entry(&space, at as u64) & FRAME_MASK, SHARED_DATA + PAGE);
+        assert_eq!(mprotect(&mut space, at as u64, PAGE, PROT_READ | PROT_WRITE), 0);
+        assert!(space.accessible(at as u64, PAGE, true));
+        assert!(space.has_borrowed_mapping(SHARED_DATA + PAGE, SHARED_DATA + 2 * PAGE));
         let (at, _) = with_file(&mut space, call(0, 1, 1, MAP_PRIVATE, 0), Ok(LIBRARY));
         assert_eq!(mprotect(&mut space, at as u64, PAGE, PROT_READ | PROT_WRITE), 0);
         assert!(space.accessible(at as u64, PAGE, true));
+    }
+
+    #[test]
+    fn shared_file_mappings_alias_the_file_frames_without_copying_them() {
+        let mut pool = pool();
+        let mut space = space(&mut pool);
+        let free = space.pool.free_count();
+        let (at, reads) = with_file(
+            &mut space,
+            call(0, PAGE, 3, MAP_SHARED, PAGE),
+            Ok(File { writable: true, ..LIBRARY }),
+        );
+        assert_eq!(reads, Vec::<(u64, u64)>::new());
+        assert_eq!(at as u64, TOP - PAGE);
+        assert_eq!(entry(&space, at as u64) & (FRAME_MASK | BORROWED_FLAG), SHARED_DATA + PAGE | BORROWED_FLAG);
+        assert!(space.accessible(at as u64, PAGE, true));
+        assert_eq!(space.pool.free_count(), free - 3);
+        assert!(space.has_borrowed_mapping(SHARED_DATA + PAGE, SHARED_DATA + 2 * PAGE));
+        assert_eq!(munmap(&mut space, at as u64, PAGE), 0);
+        assert_eq!(space.pool.free_count(), free - 3);
+        assert!(!space.has_borrowed_mapping(SHARED_DATA + PAGE, SHARED_DATA + 2 * PAGE));
+    }
+
+    #[test]
+    fn shared_file_mappings_cannot_extend_past_the_final_file_page() {
+        let mut pool = pool();
+        let mut space = space(&mut pool);
+        let (result, reads) = with_file(&mut space, call(0, 2 * PAGE, 1, MAP_SHARED, PAGE), Ok(LIBRARY));
+        assert_eq!(result, ENODEV);
+        assert!(reads.is_empty());
+        assert!(space.is_free(TOP - PAGE, TOP));
     }
 
     #[test]
@@ -385,7 +453,7 @@ mod tests {
         let frame = call(0, 0x2000, 1, MAP_PRIVATE, 0);
         let result = mmap(&mut space, &frame, ARENA, Some(Ok(LIBRARY)), |from, _, _| {
             if from == 0 { Ok(()) } else { Err(-5) }
-        });
+        }, |_, _, _| Err(ENODEV));
         assert_eq!(result, -5);
         assert!(space.is_free(TOP - 0x2000, TOP));
     }

@@ -121,6 +121,41 @@ atime. Original regular files with no RAM backing use inode-backed reads
 even when unrelated rows are dirty. Short disk reads copy only their valid
 prefix and stop without a speculative next chunk.
 
+## Shared regular-file mappings
+
+For a regular file opened read/write, `mmap(MAP_SHARED)` maps the file's
+existing 4 KiB ext4 snapshot frames directly into the process page tables.
+It does not copy file data into process-owned frames. Stores through the
+mapping therefore update the same RAM bytes observed by `read`, `write`
+and ext4 snapshot writeback. A writable shared map marks its row dirty
+before it is returned, so `fsync`/sync writes the changed frames.
+
+Shared mappings are supported only with a 4 KiB ext4 block size and when
+the page-rounded requested range lies within the file's page-rounded EOF.
+This keeps the mapping inside allocated backing while page-fault handling
+is not yet available. The final partial page uses the zero-filled tail of
+the ext4 allocation. A read-only descriptor cannot create a writable shared
+mapping or make one writable later with `mprotect`.
+
+The PTE records that these frames belong to the ext4 arena, not the process
+frame pool. Address-space duplication retains the same file frames, while
+unmap/free never returns them to the process pool. Extending or truncating a
+file after any `MAP_SHARED` mapping has been created returns `EBUSY`.
+The mapping pin is stored separately from the writeback-dirty table and is
+conservatively retained until restart: process page-table roots can be
+dormant after fork, so this avoids resizing or reusing pages that another
+process may still map, even after the current process unmaps.
+
+Writable shared rows are re-armed in the dirty-row table immediately before
+each explicit sync. Stores through already-writable PTEs do not trap, so the
+kernel cannot mark a later store dirty after `fsync`; re-arming ensures the
+next sync writes those rows again without keeping the whole snapshot globally
+dirty between sync calls. Read-only mappings pin the allocation but do not
+force data writeback. Creating a writable shared mapping while the snapshot
+is already in the unsupported metadata-dirty state fails with `EOPNOTSUPP`.
+
+
+
 ## Read-only namespace
 
 After the write/readback check, the BSP claims 1,024 contiguous driver
