@@ -1037,6 +1037,27 @@ mod tests {
     }
 
     #[test]
+    fn private_vma_record_packs_row_index_offset_and_eof_state() {
+        assert_eq!(core::mem::size_of::<FileMapping>(), 24);
+        assert_eq!(core::mem::size_of::<FileMappings>(), 24 * FILE_MAPPING_LIMIT);
+        let at = 0x2000_0000;
+        let backed = FileMapping::new(
+            at, at + 2 * PAGE, 127, PAGE, LIBRARY.size,
+        ).unwrap();
+        assert_eq!(backed.node_index(), 127);
+        assert_eq!(backed.offset(), PAGE);
+        assert_eq!(backed.file_size(), LIBRARY.size);
+        assert!(!backed.beyond_eof());
+
+        let past_eof = FileMapping::new(
+            at, at + PAGE, 127, u64::MAX & !PAGE_MASK, LIBRARY.size,
+        ).unwrap();
+        assert_eq!(past_eof.node_index(), 127);
+        assert_eq!(past_eof.file_size(), LIBRARY.size);
+        assert!(past_eof.beyond_eof());
+    }
+
+    #[test]
     fn adjacent_file_mappings_with_contiguous_offsets_share_one_record() {
         let mut mappings = FileMappings::EMPTY;
         let start = 0x2000_0000;
