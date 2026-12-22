@@ -23,7 +23,6 @@ from qemu_boot_test import (
 ROOT = Path(__file__).resolve().parents[1]
 IMAGE_SIZE = 512 * 1024 * 1024
 LOGIN = re.compile(rb"(?:^|\n)(?:[^\r\n]* )?login: *$", re.M)
-PASSWORD = re.compile(rb"(?:^|\n)Password: *$", re.M)
 SHELL = re.compile(rb"(?:^|\n)[^\r\n]*\$ *$", re.M)
 MARKER = b"PA_DEBIAN_LOGIN_OK"
 DYNAMIC_EXECUTION_BLOCKED_STATUS = 0x420 | ELF64_STATUS_UNSUPPORTED
@@ -37,7 +36,7 @@ def reported_init_failure(output: str) -> int | None:
 
 
 def classify_debian_output(output: str) -> str:
-    """Distinguish M597's deliberate dynamic-execution guard from a kernel fatal."""
+    """Distinguish the known dynamic-execution rejection from a kernel fatal."""
     if INIT_FAILED_MARKER in output:
         failure_status = reported_init_failure(output)
         if failure_status is None:
@@ -75,9 +74,9 @@ class LoginSession:
     def feed(self, data: bytes) -> bytes | None:
         self.pending += data.replace(b"\r", b"")
         if self.state == "LOGIN_NOT_REACHED":
-            pattern, next_state, reply = LOGIN, "PASSWORD_NOT_REACHED", b"stage7\r"
-        elif self.state == "PASSWORD_NOT_REACHED":
-            pattern, next_state, reply = PASSWORD, "SHELL_NOT_REACHED", b"assembly-test\r"
+            # Queue both terminal lines together. TTY input remains buffered
+            # while getty execs login, avoiding dependence on prompt chunking.
+            pattern, next_state, reply = LOGIN, "SHELL_NOT_REACHED", b"stage7\rassembly-test\r"
         elif self.state == "SHELL_NOT_REACHED":
             pattern, next_state, reply = SHELL, "COMMAND_NOT_CONFIRMED", COMMAND
         elif self.state == "COMMAND_NOT_CONFIRMED":
