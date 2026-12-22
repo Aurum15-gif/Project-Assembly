@@ -275,14 +275,18 @@ fn access_common(path: u64, dirfd: i32, mode: u32, flags: u32) -> i64 {
     }
 
     #[cfg(not(test))]
-    if let Some(found) = super::own_files::lookup(path).filter(|_| flags & AT_SYMLINK_NOFOLLOW == 0) {
+    let of_target = |found| {
         use super::own_files::Target;
-        return match found {
+        match found {
             Err(error) => error,
             Ok(Target::Device(node)) => node.permission(mode),
             Ok(Target::System(row)) => super::system_files::permission(row, mode),
             Ok(Target::Disk(row)) => check_node(row, mode, real_ids),
-        };
+        }
+    };
+    #[cfg(not(test))]
+    if let Some(found) = super::own_files::lookup(path).filter(|_| flags & AT_SYMLINK_NOFOLLOW == 0) {
+        return of_target(found);
     }
     #[cfg(not(test))]
     if let Some(node) = super::devices::lookup(dirfd, path) {
@@ -297,6 +301,10 @@ fn access_common(path: u64, dirfd: i32, mode: u32, flags: u32) -> i64 {
     let resolved = unsafe { ext4_root_path_lookup(path, dirfd, path_lookup_flags(flags)) };
     match path_lookup_result(resolved) {
         Ok(row) => check_node(row, mode, real_ids),
+        #[cfg(not(test))]
+        Err(ERRNO_ENOENT) if flags & AT_SYMLINK_NOFOLLOW == 0 => {
+            super::own_files::behind_link(dirfd, path).map_or(ERRNO_ENOENT, of_target)
+        }
         Err(error) => error,
     }
 }

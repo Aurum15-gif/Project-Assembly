@@ -89,10 +89,11 @@ PULLED_OUT = (
     b" && grep -q 'event2 .*device removed' /run/window-log && printf 'PA_DEBIAN_%s\\n' PULLED_OUT && break; sleep 1; done\n"
 )
 
-# QEMU gives the address and names itself as the name server. The datagram goes
+# QEMU gives the address and names itself as the name server. The file is a link
+# from the disk to the kernel's /proc/net/pnp. The datagram goes
 # to a port of this computer, which answers with the text turned around.
 NETWORK = (
-    "for second in $(seq 20); do grep -qx 'nameserver 10.0.2.3' /proc/net/pnp && break; sleep 1; done;"
+    "for second in $(seq 20); do grep -qx 'nameserver 10.0.2.3' /etc/resolv.conf && break; sleep 1; done;"
     " perl -e 'socket(my $s, 2, 2, 0) or die $!; connect($s, pack(\"SnNx8\", 2, {port}, 0x0A000202)) or die $!;"
     " alarm 20; syswrite($s, \"KROWTEN_\") or die $!; sysread($s, my $answer, 99) or die $!;"
     " print \"PA_DEBIAN$answer\\n\"'\n"

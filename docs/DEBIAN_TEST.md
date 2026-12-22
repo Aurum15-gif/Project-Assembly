@@ -42,7 +42,7 @@ harness looks at QEMU's screen twice: the middle must have many colors and must
 have changed. If not, the test ends with NO_WINDOW and shows what the compositor
 said. Then QEMU plugs in a second mouse and pulls it out again. The udev service
 and the compositor must notice both; if not, the test ends with NOT_PLUGGED_IN or
-NOT_PULLED_OUT. Last, `/proc/net/pnp` must name QEMU's name server, and a program
+NOT_PULLED_OUT. Last, `/etc/resolv.conf` must name QEMU's name server, and a program
 sends a UDP datagram to the harness and prints the answer; if that fails, the test
 ends with NO_NETWORK. Then `curl` gets the certificate of a server in the harness,
 downloads 8 MB from it with HTTPS and sends them back; both sides compare the
