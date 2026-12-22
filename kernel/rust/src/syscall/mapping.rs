@@ -1169,7 +1169,9 @@ mod tests {
         assert!(mappings.at(at).is_some());
         assert!(mappings.at(at + PAGE).is_none());
         let right = mappings.at(at + 2 * PAGE).unwrap();
-        assert_eq!((right.start, right.offset()), (at + 2 * PAGE, 2 * PAGE));
+        assert_eq!(right.start, at + 2 * PAGE);
+        assert_eq!(right.node_index(), LIBRARY.node_index);
+        assert!(right.beyond_eof());
         assert!(space.is_mapped(at, at + PAGE));
         assert!(space.is_free(at + PAGE, at + 2 * PAGE));
         assert!(space.is_mapped(at + 2 * PAGE, at + 3 * PAGE));
