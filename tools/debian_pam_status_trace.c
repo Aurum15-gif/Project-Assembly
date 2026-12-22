@@ -11,16 +11,27 @@
 typedef struct pam_handle pam_handle_t;
 typedef int (*pam_status_function)(pam_handle_t *, int);
 
+static void write_bytes(const char *buffer, size_t length) {
+    while (length != 0) {
+        ssize_t written = write(STDERR_FILENO, buffer, length);
+        if (written <= 0) {
+            return;
+        }
+        buffer += (size_t)written;
+        length -= (size_t)written;
+    }
+}
+
 static void record_status(const char *operation, int status) {
     char line[112];
     int length = snprintf(line, sizeof(line),
         "PA_LOGIN_%s_STATUS=%d\n", operation, status);
     if (length > 0) {
         size_t count = (size_t)length;
-        if (count > sizeof(line)) {
-            count = sizeof(line);
+        if (count >= sizeof(line)) {
+            count = sizeof(line) - 1;
         }
-        (void)write(STDERR_FILENO, line, count);
+        write_bytes(line, count);
     }
 }
 
@@ -29,8 +40,8 @@ static pam_status_function next_function(const char *name) {
     pam_status_function function = (pam_status_function)dlsym(RTLD_NEXT, name);
     const char *error = dlerror();
     if (error != NULL || function == NULL) {
-        (void)write(STDERR_FILENO, "PA_LOGIN_PAM_TRACE_RESOLVE_FAILED\n",
-            sizeof("PA_LOGIN_PAM_TRACE_RESOLVE_FAILED\n") - 1);
+        static const char marker[] = "PA_LOGIN_PAM_TRACE_RESOLVE_FAILED\n";
+        write_bytes(marker, sizeof(marker) - 1);
         return NULL;
     }
     return function;
