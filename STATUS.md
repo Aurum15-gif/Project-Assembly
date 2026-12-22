@@ -523,8 +523,9 @@ no login prompt yet.
 
 Already in place: the test and its pinned image; on-demand ext4 metadata and
 data reads at Debian scale; PIE and interpreter loading with `AT_BASE`;
-file-backed `mmap`, `mprotect` and `munmap` for the dynamic linker; a single
-init-task identity record.
+file-backed `mmap`, `mprotect` and `munmap` for the dynamic linker; the device
+files `/dev/console`, `tty`, `ttyS0`, `null`, `zero`, `full`, `random` and
+`urandom`; a single init-task identity record.
 
 Still missing:
 
@@ -537,8 +538,8 @@ Still missing:
 - **Signals and terminals:** signal frames and `rt_sigreturn`, `SIGCHLD`,
   `SIGINT`/`SIGTSTP` from the console, process groups, sessions and a
   controlling terminal.
-- **`/dev`, `/proc`, `/sys`:** console, tty, `null`, `zero`, `urandom` and
-  `ptmx`; `/proc/self`, per-PID directories, `mounts`, `cpuinfo`, `meminfo`
+- **`/dev`, `/proc`, `/sys`:** console input, `ptmx`, listing the built-in
+  device files, and changing their owner and mode; `/proc/self`, per-PID directories, `mounts`, `cpuinfo`, `meminfo`
   and `stat`; a minimal `/sys`; `mount` for all three.
 - **Threads and futex:** `clone` with `CLONE_VM`/`CLONE_THREAD`/
   `CLONE_SETTLS`, real futex wait and wake, `set_tid_address` clearing on

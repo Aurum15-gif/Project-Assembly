@@ -475,7 +475,30 @@ fn lookup_path(path: u64, dirfd: i32, flags: u32) -> Result<u64, i64> {
 }
 
 #[cfg(not(test))]
+fn open_device(node: &super::devices::Node, flags: u32) -> i64 {
+    if flags & O_CREAT_EXCL == O_CREAT_EXCL {
+        return ERRNO_EEXIST;
+    }
+    if flags & O_DIRECTORY != 0 {
+        return ERRNO_ENOTDIR;
+    }
+    let requested = match flags & O_ACCMODE {
+        0 => 4,
+        O_WRONLY => 2,
+        _ => 6,
+    };
+    let denied = node.permission(requested, super::credentials::overrides_file_permissions());
+    if denied != 0 {
+        return denied;
+    }
+    super::devices::open(node, flags & O_CLOEXEC != 0)
+}
+
+#[cfg(not(test))]
 fn open_request(request: OpenRequest) -> i64 {
+    if let Some(node) = super::devices::lookup(request.path) {
+        return open_device(node, request.flags);
+    }
     match lookup_path(
         request.path,
         request.dirfd,

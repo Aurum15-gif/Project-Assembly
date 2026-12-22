@@ -343,6 +343,45 @@ _start:
     cmp rax, -12
     jne fail
 
+    ; /dev/zero reads as zeros and /dev/null accepts any write.
+    lea rdi, [str_zero]
+    xor esi, esi
+    mov eax, SYS_OPEN
+    syscall
+    mov edi, 62
+    test rax, rax
+    js fail
+    mov rbp, rax
+    mov rdi, rbp
+    lea rsi, [rlimit]
+    mov edx, 8
+    xor eax, eax                      ; SYS_READ
+    syscall
+    mov edi, 63
+    cmp rax, 8
+    jne fail
+    cmp qword [rlimit], 0
+    jne fail
+    mov rdi, rbp
+    mov eax, SYS_CLOSE
+    syscall
+    lea rdi, [str_null]
+    mov esi, 1                        ; O_WRONLY
+    mov eax, SYS_OPEN
+    syscall
+    mov rdi, rax
+    mov rbp, rax
+    lea rsi, [msg_fail]
+    mov edx, msg_fail_len
+    mov eax, SYS_WRITE
+    syscall
+    mov edi, 64
+    cmp rax, msg_fail_len
+    jne fail
+    mov rdi, rbp
+    mov eax, SYS_CLOSE
+    syscall
+
     ; The thread pointer is the process's own: %fs:0 reads the TCB.
     lea rax, [tcb]
     mov [tcb], rax
@@ -628,6 +667,8 @@ streq:
     ret
 
 str_init: db '/init', 0
+str_zero: db '/dev/zero', 0
+str_null: db '/dev/null', 0
 str_interpreter: db '/init-link', 0
 str_argument: db '-x  y', 0
 str_home: db 'HOME=/', 0

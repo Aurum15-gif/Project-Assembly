@@ -137,6 +137,9 @@ fn compute_revents(
     if kind == u32::from(fd_table::FD_CONSOLE) {
         return events & POLLOUT;
     }
+    if fd_table::device_index(kind).is_some() {
+        return events & (POLLIN | POLLOUT);
+    }
 
     if kind & fd_table::FD_EXT4_READ != 0 {
         return events & (POLLIN | POLLOUT);

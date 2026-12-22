@@ -1681,7 +1681,6 @@ LINUX_STATX_VALID_FLAGS = 0x7900
 LINUX_AT_STATX_SYNC_TYPE = 0x6000
 LINUX_STATX_RESERVED = 0x80000000
 LINUX_STATX_BASIC_STATS = 0x7FF
-LINUX_TTY_RDEV_MAJOR = 136
 LINUX_SYS_GETCPU = 309
 LINUX_SYS_MEMBARRIER = 324
 LINUX_MEMBARRIER_SUPPORTED = 25
@@ -2471,17 +2470,18 @@ LINUX_EOVERFLOW = 75
 LINUX_ESPIPE = 29
 LINUX_STAT_SIZE = 144
 LINUX_TTY_MODE = 0o020620  # S_IFCHR | rw--w----
-LINUX_TTY_RDEV = 0x8800  # makedev(136, 0): /dev/pts/0
-LINUX_TTY_BLKSIZE = 1024
+LINUX_TTY_RDEV = 0x440  # makedev(4, 64): /dev/ttyS0
+LINUX_TTY_BLKSIZE = 4096
 
 
 def linux_tty_statx_bytes() -> bytes:
     buf = bytearray(256)
     buf[0:4] = (0x7FF).to_bytes(4, "little")      # stx_mask: basic stats
-    buf[4:8] = (1024).to_bytes(4, "little")       # stx_blksize
+    buf[4:8] = (4096).to_bytes(4, "little")       # stx_blksize
     buf[16:20] = (1).to_bytes(4, "little")        # stx_nlink
     buf[28:30] = (0o020620).to_bytes(2, "little") # stx_mode
-    buf[128:132] = (136).to_bytes(4, "little")    # stx_rdev_major
+    buf[128:132] = (4).to_bytes(4, "little")      # stx_rdev_major
+    buf[132:136] = (64).to_bytes(4, "little")     # stx_rdev_minor
     return bytes(buf)
 
 

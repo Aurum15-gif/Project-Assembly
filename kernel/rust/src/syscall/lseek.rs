@@ -168,6 +168,10 @@ where
         return position as i64;
     }
 
+    if fd_table::device_index(kind).is_some() {
+        return 0; // As on Linux, these devices have no position.
+    }
+
     // Match the legacy type ordering: eventfds and pipes are ESPIPE even
     // though their encoded state can share low index bits with ext4 handles.
     if kind & fd_table::FD_EVENTFD != 0

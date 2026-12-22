@@ -29,6 +29,7 @@ enum WriteKind {
     Ext4,
     EventFd,
     PipeWrite,
+    Device(u32),
 }
 
 fn classify_write_descriptor(state: u32) -> Result<WriteKind, i64> {
@@ -38,6 +39,9 @@ fn classify_write_descriptor(state: u32) -> Result<WriteKind, i64> {
     let kind = state & FD_TYPE_MASK;
     if kind == u32::from(fd_table::FD_CONSOLE) {
         return Ok(WriteKind::Console);
+    }
+    if let Some(index) = fd_table::device_index(kind) {
+        return Ok(WriteKind::Device(index));
     }
     if kind & fd_table::FD_EXT4_READ != 0 {
         return Ok(WriteKind::Ext4);
@@ -339,6 +343,10 @@ pub fn kernel_user_write(frame: &mut IrqFrame) -> u32 {
     match kind {
         WriteKind::Console => {
             frame.rax = write_console(frame.rsi, frame.rdx) as u64;
+            COMPLETED
+        }
+        WriteKind::Device(index) => {
+            frame.rax = super::devices::write(index, frame.rdx) as u64;
             COMPLETED
         }
         WriteKind::Ext4 => {

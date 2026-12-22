@@ -16,6 +16,7 @@ enum ReadKind {
     PipeRead,
     PipeWrite,
     Directory,
+    Device(u32),
     Invalid,
 }
 
@@ -26,6 +27,9 @@ fn classify_descriptor(state: u32) -> Result<ReadKind, i64> {
     let kind = state & FD_TYPE_MASK;
     if kind == u32::from(fd_table::FD_CONSOLE) {
         return Ok(ReadKind::Console);
+    }
+    if let Some(index) = fd_table::device_index(kind) {
+        return Ok(ReadKind::Device(index));
     }
     if kind & fd_table::FD_EXT4_READ != 0 {
         return Ok(ReadKind::Ext4);
@@ -100,6 +104,13 @@ pub fn kernel_user_read(frame: &mut IrqFrame) -> i64 {
         }
         ReadKind::PipeWrite | ReadKind::Invalid => ERRNO_EBADF,
         ReadKind::Directory => ERRNO_EISDIR,
+        ReadKind::Device(index) => {
+            if kernel_user_range_writable(frame.rsi, frame.rdx) == 0 {
+                return ERRNO_EFAULT;
+            }
+            // SAFETY: the whole destination was just checked.
+            unsafe { super::devices::read(index, frame.rsi, frame.rdx) }
+        }
     }
 }
 
@@ -139,7 +150,7 @@ mod tests {
         );
         assert_eq!(
             classify_descriptor(fd_table::FD_PIPE_READ | fd_table::FD_PIPE_WRITE),
-            Ok(ReadKind::PipeRead)
+            Ok(ReadKind::Device(0))
         );
         assert_eq!(classify_descriptor(fd_table::FD_PIPE_WRITE), Ok(ReadKind::PipeWrite));
         assert_eq!(classify_descriptor(fd_table::FD_EXT4_DIR), Ok(ReadKind::Directory));

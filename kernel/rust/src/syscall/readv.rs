@@ -33,6 +33,7 @@ enum ReadvTarget {
     Console,
     Pipe(usize),
     Ext4(usize),
+    Device(u32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -253,6 +254,9 @@ fn readv_target(state: u32) -> Result<ReadvTarget, i64> {
     let kind = state & FD_TYPE_MASK;
     if kind == u32::from(fd_table::FD_CONSOLE) {
         return Ok(ReadvTarget::Console);
+    }
+    if let Some(index) = fd_table::device_index(kind) {
+        return Ok(ReadvTarget::Device(index));
     }
     if kind & fd_table::FD_EXT4_READ != 0 {
         if kind & (fd_table::FD_PIPE_READ | fd_table::FD_PIPE_WRITE | fd_table::FD_EVENTFD) != 0 {
@@ -484,6 +488,27 @@ fn readv_pipe(index: usize, iov: u64, iovcnt: u64) -> i64 {
     transferred as i64
 }
 
+#[cfg(not(test))]
+fn readv_device(device: u32, iov: u64, iovcnt: u64) -> i64 {
+    let mut transferred = 0i64;
+    for index in 0..iovcnt {
+        // SAFETY: the full iovec array was validated before this call.
+        let vector = unsafe { read_iovec(iov, index) };
+        let result = match vector {
+            Some(vector) if kernel_user_range_writable(vector.base, vector.length) != 0 => {
+                // SAFETY: the whole destination was just checked.
+                unsafe { super::devices::read(device, vector.base, vector.length) }
+            }
+            _ => ERRNO_EFAULT,
+        };
+        if result < 0 {
+            return if transferred == 0 { result } else { transferred };
+        }
+        transferred = transferred.saturating_add(result);
+    }
+    transferred
+}
+
 /// Linux readv(fd, iov, iovcnt).
 #[cfg(not(test))]
 #[no_mangle]
@@ -505,6 +530,7 @@ pub extern "sysv64" fn kernel_user_readv(fd: u64, iov: u64, iovcnt: u64) -> i64 
         // The console has no input source yet, so validated iovecs observe EOF.
         ReadvTarget::Console => 0,
         ReadvTarget::Pipe(index) => readv_pipe(index, iov, iovcnt),
+        ReadvTarget::Device(index) => readv_device(index, iov, iovcnt),
         ReadvTarget::Ext4(index) => readv_regular_file(index, iov, iovcnt),
     }
 }

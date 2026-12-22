@@ -278,6 +278,10 @@ fn access_common(path: u64, dirfd: i32, mode: u32, flags: u32) -> i64 {
         }
     }
 
+    #[cfg(not(test))]
+    if let Some(node) = super::devices::lookup(path) {
+        return node.permission(mode, super::credentials::overrides_file_permissions());
+    }
     // SAFETY: the resolver copies and validates the user path and checks each
     // traversed directory using the credential selector encoded in flags.
     let resolved = unsafe { ext4_root_path_lookup(path, dirfd, path_lookup_flags(flags)) };
