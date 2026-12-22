@@ -38,7 +38,7 @@ s0:2345:respawn:/sbin/agetty -L 115200 ttyS0 vt100
 INITTAB
 chroot "$CONTENT" /usr/sbin/useradd -m -s /bin/sh stage7
 # Disposable local QEMU-only account; no network or host credentials.
-printf 'stage7:assembly-test\n' | chroot "$CONTENT" /usr/sbin/chpasswd
+printf 'stage7:assembly-test\n' | chroot "$CONTENT" /usr/sbin/chpasswd --crypt-method SHA512
 # Fail fixture construction rather than ship a locked or missing test account.
 if [[ "$(chroot "$CONTENT" /usr/bin/passwd -S stage7 | awk '{print $2}')" != "P" ]]; then
     echo 'The Debian fixture account does not have an active password.' >&2
