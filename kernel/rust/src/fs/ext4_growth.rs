@@ -113,7 +113,7 @@ mod abi {
     use super::super::ext4_rows::{
         ext4_materialize_snapshot_row, ext4_namespace, ext4_snapshot_capacities, ext4_snapshot_dirty_rows,
         kernel_symbol_pointer, kernel_user_snapshot_dirty, node, r32, r64,
-        published_index as published, w32, w64, NAMESPACE_BLOCK_SIZE,
+        published_index as published, release_unused_files, w32, w64, NAMESPACE_BLOCK_SIZE,
     };
     use super::super::ext4_times::ext4_snapshot_touch_data_times;
     use core::ops::Range;
@@ -317,7 +317,14 @@ mod abi {
         // SAFETY: the BSP has exclusive access to the fixed records and map.
         let Some(arena) = (unsafe { arena(ns) }) else { return ENOSPC };
         let Some(needed) = arena.blocks(size) else { return ENOSPC };
-        // SAFETY: the only mutable borrow of the allocation map in this call.
+        // SAFETY: the shared borrow of the map ends before the call, which
+        // leaves this row alone because it is in use.
+        unsafe {
+            if needed != 0 && arena.locate(&*free_map(), needed).is_none() {
+                release_unused_files();
+            }
+        }
+        // SAFETY: the only mutable borrow of the allocation map from here on.
         let map = unsafe { &mut *free_map() };
         // SAFETY: the published row and capacity have the same checked index.
         let Some(old) = (unsafe { backing(arena, map, row, index) }) else { return ENOSPC };

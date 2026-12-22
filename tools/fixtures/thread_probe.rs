@@ -374,6 +374,25 @@ fn share_deleted_file() -> ! {
     let grow = || call(FTRUNCATE, [unnamed as u64, 8192, 0, 0, 0, 0]);
     require(grow() == -16 && call(MUNMAP, [shared as u64, 4096, 0, 0, 0, 0]) == 0, 205);
     require(grow() == 0, 206);
+    // Two full-HD pictures, and then the same memory again for other ones.
+    const PICTURES: u64 = 2 * 1920 * 1088 * 4;
+    let mut kept = [0u64; 2];
+    for turn in 0..8 {
+        // Closing this one a turn later gives each file another row.
+        let old = core::mem::replace(&mut kept[turn % 2], 0);
+        require(old == 0 || call(CLOSE, [old, 0, 0, 0, 0, 0]) == 0, 211);
+        let small = call(MEMFD_CREATE, [c"small".as_ptr() as u64, 0, 0, 0, 0, 0]);
+        require(small > 2, 212);
+        kept[turn % 2] = small as u64;
+        let fd = call(MEMFD_CREATE, [c"pictures".as_ptr() as u64, 0, 0, 0, 0, 0]);
+        require(fd > 2 && call(FTRUNCATE, [fd as u64, PICTURES, 0, 0, 0, 0]) == 0, 207);
+        let picture = call(MMAP, [0, PICTURES, 3, SHARED, fd as u64, 0]);
+        require(picture > 0 && call(CLOSE, [fd as u64, 0, 0, 0, 0, 0]) == 0, 208);
+        // SAFETY: the last word of the mapping, which is still there.
+        let word = unsafe { &*((picture as u64 + PICTURES - 4) as *const AtomicU32) };
+        require(word.swap(5, SeqCst) == 0, 209);
+        require(call(MUNMAP, [picture as u64, PICTURES, 0, 0, 0, 0]) == 0, 210);
+    }
     require(call(CLOSE, [unnamed as u64, 0, 0, 0, 0, 0]) == 0, 204);
 
     let mut status = 1u32;

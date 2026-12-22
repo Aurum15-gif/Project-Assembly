@@ -55,8 +55,9 @@ fn intact(condition: bool) -> Result<()> {
 }
 
 const KIND_FILE: u32 = 1;
-const CACHE_BYTES: u32 = super::ext4_growth::CACHE_BYTES as u32;
-const DATA_BLOCKS: usize = super::ext4_growth::CACHE_BYTES / 1024;
+/// The largest file that can be written back, and the most data at a time.
+const WRITE_BYTES: u32 = 4 << 20;
+const DATA_BLOCKS: usize = WRITE_BYTES as usize / 1024;
 const ROWS: usize = MAX_NODES as usize;
 
 /// Bits of `ext4_snapshot_dirty_rows`.
@@ -165,7 +166,7 @@ impl Row {
     /// The row's bytes must lie in the used part of the snapshot arena.
     /// Only unchanged data may be left unloaded.
     unsafe fn check_backing(&self, namespace: u64) -> Result<()> {
-        intact(self.size <= CACHE_BYTES)?;
+        supported(self.size <= WRITE_BYTES)?;
         if self.size == 0 {
             return Ok(());
         }
@@ -188,7 +189,7 @@ impl Row {
     }
 }
 
-/// Whole blocks needed for `bytes`, which is at most the snapshot size.
+/// Whole blocks needed for `bytes`, which is at most `WRITE_BYTES`.
 fn blocks(bytes: u32, block_size: u32) -> u32 {
     bytes.div_ceil(block_size.max(1))
 }
@@ -252,7 +253,7 @@ impl Work {
         supported(inode.flags() == inode::EXTENTS)?;
         intact(inode.size_high() == 0)?;
         let old = inode.size();
-        intact(old <= CACHE_BYTES)?;
+        supported(old <= WRITE_BYTES)?;
         let directory = row.kind == KIND_DIRECTORY;
         if row.has(dirty::MODE | dirty::OWNER | dirty::TIMES) {
             if directory {
@@ -393,7 +394,7 @@ impl Work {
             };
             let planned = self.data.get(..self.data_count).ok_or(Refusal::Damaged)?;
             intact(planned.iter().all(|other| other.block != block))?;
-            let slot = self.data.get_mut(self.data_count).ok_or(Refusal::Damaged)?;
+            let slot = self.data.get_mut(self.data_count).ok_or(Refusal::Unsupported)?;
             *slot = DataWrite {
                 block,
                 source: row.data + u64::from(offset),
