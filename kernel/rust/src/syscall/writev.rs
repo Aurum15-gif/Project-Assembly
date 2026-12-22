@@ -15,7 +15,7 @@ const IOVEC_BYTES: u64 = 16;
 
 const COMPLETED: u32 = 1;
 const EXIT: u32 = 2;
-const FD_TYPE_MASK: u32 = 0x7f;
+const FD_TYPE_MASK: u32 = super::fd_table::FD_TYPE_MASK;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

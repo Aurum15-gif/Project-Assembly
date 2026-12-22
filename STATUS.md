@@ -428,7 +428,8 @@ boot processor whenever a system call waits or yields, or a turn of about ten
 milliseconds is over; the local APIC timer interrupts programs that make no
 system calls. `wait4` and `waitid`
 collect ended children, children of an ended process go to the first one, and
-blocking reads and writes of pipes and eventfds wait for the other side. The
+blocking reads and writes of pipes and eventfds wait for the other side. Up to
+32 pipes and 64 eventfds can exist at once in the whole system. The
 CPL3 `/init` probe checks separate and shared memory, a pipe wait and exit
 status collection. Resource usage is reported as zero.
 

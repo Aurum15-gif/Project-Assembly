@@ -133,7 +133,7 @@ fn compute_revents(
         return POLLNVAL;
     }
 
-    let kind = state & 0x7f;
+    let kind = state & fd_table::FD_TYPE_MASK;
     if fd_table::is_terminal(kind) {
         let input = if super::terminal::readable() { POLLIN } else { 0 };
         return events & (POLLOUT | input);
@@ -189,8 +189,8 @@ fn compute_revents(
 /// The state of one descriptor.
 fn readiness(fd: i32, events: u16) -> u16 {
     let state = fd_table::kernel_user_fd_state_impl(fd as u64);
-    let kind = state & 0x7f;
-    let index = (kind & fd_table::FD_PIPE_INDEX_MASK) as usize;
+    let kind = state & fd_table::FD_TYPE_MASK;
+    let index = fd_table::object_index(kind);
     let plain = state == 0 || fd_table::is_terminal(kind) || fd_table::device_index(kind).is_some();
     let pipe = u32::from(fd_table::FD_PIPE_READ) | u32::from(fd_table::FD_PIPE_WRITE);
     let (count, readers, writers) =

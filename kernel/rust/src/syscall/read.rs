@@ -6,7 +6,7 @@ const ERRNO_EBADF: i64 = -9;
 const ERRNO_EFAULT: i64 = -14;
 const ERRNO_EISDIR: i64 = -21;
 
-const FD_TYPE_MASK: u32 = 0x7f;
+const FD_TYPE_MASK: u32 = super::fd_table::FD_TYPE_MASK;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ReadKind {

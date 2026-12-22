@@ -10,7 +10,7 @@ const ERRNO_ESPIPE: i64 = -29;
 const ERRNO_EINVAL: i64 = -22;
 const ERRNO_EOPNOTSUPP: i64 = -95;
 
-const FD_TYPE_MASK: u32 = 0x7f;
+const FD_TYPE_MASK: u32 = super::fd_table::FD_TYPE_MASK;
 const NODE_KIND_OFFSET: u64 = 56;
 const NODE_SIZE_OFFSET: u64 = 20;
 const NODE_KIND_REGULAR: u32 = 1;
@@ -67,7 +67,7 @@ fn descriptor_index(state: u32) -> Result<usize, i64> {
     if kind & fd_table::FD_EXT4_READ == 0 {
         return Err(ERRNO_ENODEV);
     }
-    let index = (kind & fd_table::FD_PIPE_INDEX_MASK) as usize;
+    let index = fd_table::object_index(kind);
     if index < REGULAR_FD_BASE || index >= fd_table::EXT4_FD_COUNT {
         return Err(ERRNO_EBADF);
     }

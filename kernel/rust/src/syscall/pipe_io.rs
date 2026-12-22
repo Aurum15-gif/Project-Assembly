@@ -12,7 +12,7 @@ const ERRNO_EFAULT: i64 = -14;
 const ERRNO_EAGAIN: i64 = -11;
 const ERRNO_EPIPE: i64 = -32;
 
-const FD_TYPE_MASK: u32 = 0x7f;
+const FD_TYPE_MASK: u32 = super::fd_table::FD_TYPE_MASK;
 const PIPE_CAPACITY: u32 = 4096;
 const PIPE_HEAD_OFFSET: usize = 4096;
 const PIPE_COUNT_OFFSET: usize = 4100;
@@ -115,7 +115,7 @@ fn create_pipe(fds_address: u64, flags: u32) -> i64 {
     // SAFETY: pipe_row_pointer accepts only indices in the fixed pipe table.
     unsafe { initialize_pipe_row(row, pipe_flags) };
 
-    let shared_state = index as u32 | descriptor_flags;
+    let shared_state = fd_table::object_bits(index) | descriptor_flags;
     let read_state = shared_state | fd_table::FD_PIPE_READ;
     let write_state = shared_state | fd_table::FD_PIPE_WRITE;
     fd_table::kernel_user_fd_acquire_impl(read_fd, read_state);
@@ -182,7 +182,7 @@ fn pipe_index(state: u32, expected_kind: u32) -> Result<usize, i64> {
     if kind & expected_kind == 0 || kind & (expected_kind ^ fd_table::FD_PIPE_READ ^ fd_table::FD_PIPE_WRITE) != 0 {
         return Err(ERRNO_EBADF);
     }
-    let index = (kind & fd_table::FD_PIPE_INDEX_MASK) as usize;
+    let index = fd_table::object_index(kind);
     if index >= fd_table::PIPE_COUNT {
         return Err(ERRNO_EBADF);
     }

@@ -56,6 +56,8 @@ pub struct Process {
     /// threads of a process share the second one.
     pub registers: u64,
     pub variables: u64,
+    /// Another frame of the process, for the rest of its descriptor table.
+    pub descriptors: u64,
     /// The row of the working directory while another process runs.
     pub directory: u64,
     /// Signals for this thread alone.
@@ -135,7 +137,7 @@ impl Signals {
 impl Process {
     const NONE: Self = Self {
         state: State::Free, pid: 0, thread: 0, parent: 0, group: 0, session: 0, root: 0, registers: 0,
-        variables: 0, directory: 0, own: Signals::NONE, shared: Signals::NONE,
+        variables: 0, descriptors: 0, directory: 0, own: Signals::NONE, shared: Signals::NONE,
         exit_signal: 0, blocked: 0, real_user: 0, saved_user: 0, forgets_children: false,
     };
     const FIRST: Self = Self {

@@ -6,12 +6,17 @@
 use core::arch::{asm, naked_asm};
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::SeqCst};
 
+const READ: u64 = 0;
+const WRITE: u64 = 1;
 const MMAP: u64 = 9;
+const PIPE: u64 = 22;
 const RT_SIGACTION: u64 = 13;
 const RT_SIGRETURN: u64 = 15;
 const SCHED_YIELD: u64 = 24;
 const GETPID: u64 = 39;
 const CLONE: u64 = 56;
+const FORK: u64 = 57;
+const WAIT4: u64 = 61;
 const EXECVE: u64 = 59;
 const EXIT: u64 = 60;
 const UMASK: u64 = 95;
@@ -270,6 +275,35 @@ extern "sysv64" fn answer() -> ! {
     end_thread()
 }
 
+/// A child finds in each of many pipes what its parent wrote there.
+fn use_many_pipes() -> ! {
+    let mut pipes = [[0u32; 2]; 20];
+    for (index, pipe) in pipes.iter_mut().enumerate() {
+        require(call(PIPE, [pipe.as_mut_ptr() as u64, 0, 0, 0, 0, 0]) == 0, 91);
+        let byte = index as u8;
+        require(call(WRITE, [u64::from(pipe[1]), &raw const byte as u64, 1, 0, 0, 0]) == 1, 92);
+    }
+    let child = call(FORK, [0; 6]);
+    require(child >= 0, 93);
+    if child == 0 {
+        for (index, pipe) in pipes.iter().enumerate() {
+            let mut byte = 0xffu8;
+            require(call(READ, [u64::from(pipe[0]), &raw mut byte as u64, 1, 0, 0, 0]) == 1, 94);
+            require(usize::from(byte) == index, 95);
+        }
+        exit(0);
+    }
+    let mut status = 1u32;
+    require(call(WAIT4, [child as u64, &raw mut status as u64, 0, 0, 0, 0]) == child, 96);
+    require(status == 0, 97);
+    // The child's copies are closed, and the pipes are empty but still open.
+    for pipe in &pipes {
+        let byte = 1u8;
+        require(call(WRITE, [u64::from(pipe[1]), &raw const byte as u64, 1, 0, 0, 0]) == 1, 98);
+    }
+    exit(0)
+}
+
 /// Two threads take turns although neither calls the kernel.
 fn take_turns() -> ! {
     start(0, answer);
@@ -314,6 +348,7 @@ extern "sysv64" fn run(stack: *const u64) -> ! {
     match kind {
         b'a' => check_all(),
         b't' => take_turns(),
+        b'm' => use_many_pipes(),
         b'f' => loop {
             core::hint::spin_loop();
         },

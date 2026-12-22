@@ -9,7 +9,7 @@ const ERRNO_EINVAL: i64 = -22;
 const ERRNO_EISDIR: i64 = -21;
 const ERRNO_ESPIPE: i64 = -29;
 
-const FD_TYPE_MASK: u32 = 0x7f;
+const FD_TYPE_MASK: u32 = super::fd_table::FD_TYPE_MASK;
 const O_ACCMODE: u32 = 3;
 
 const FILE_FD_BASE: usize = 4;
@@ -26,7 +26,7 @@ fn regular_file_index(state: u32) -> Result<usize, i64> {
     if kind & fd_table::FD_EXT4_READ == 0 {
         return Err(ERRNO_EBADF);
     }
-    let index = (kind & fd_table::FD_PIPE_INDEX_MASK) as usize;
+    let index = fd_table::object_index(kind);
     if index < FILE_FD_BASE || index >= FILE_FD_BASE + FILE_FD_COUNT {
         return Err(ERRNO_EBADF);
     }

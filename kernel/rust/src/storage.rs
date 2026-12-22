@@ -90,6 +90,11 @@ pub static mut kernel_user_eventfds: Record<[u8; fd_table::EVENTFD_COUNT * fd_ta
 #[no_mangle]
 pub static mut kernel_user_ext4_files: Record<[u8; fd_table::EXT4_FD_COUNT * fd_table::EXT4_FD_SIZE]> = Record::ZERO;
 
+// The second byte of each descriptor of the running process, kept apart from
+// the section below because both together do not fit into a page.
+#[no_mangle]
+pub static mut kernel_user_fd_high: Record<[u8; fd_table::NOFILE_LIMIT]> = Record::ZERO;
+
 // The running process's own state, exchanged when another process runs. Zero
 // is the default everywhere, and the whole section is cleared before a new
 // first process starts (`syscall::process_reset`).

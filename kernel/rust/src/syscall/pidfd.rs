@@ -9,7 +9,7 @@ use super::{fd_dup, fd_table, nr, IrqFrame};
 const PIDFD_NONBLOCK: u32 = 0x0800;
 const PIDFD_THREAD: u32 = 0x0080;
 const VALID_OPEN_FLAGS: u32 = PIDFD_NONBLOCK | PIDFD_THREAD;
-const FD_TYPE_MASK: u32 = 0x7f;
+const FD_TYPE_MASK: u32 = super::fd_table::FD_TYPE_MASK;
 const FD_CLOEXEC: u32 = 0x80;
 const INIT_PID: u32 = 1;
 const SIGNAL_COUNT: u32 = 64;

@@ -2,7 +2,11 @@
 //!
 //! Entries store the descriptor state XOR its initial state. A zero-filled
 //! table therefore starts descriptors 0-2 open on the console and all other
-//! descriptors closed, matching the NASM process-state representation.
+//! descriptors closed.
+//!
+//! The low byte says what a descriptor is and whether it closes on `execve`.
+//! Its low three bits also number the pipe, event counter or file, and the
+//! next byte, in a table of its own, holds the rest of that number.
 
 pub const NOFILE_LIMIT: usize = 1024;
 pub const FD_CONSOLE: u8 = 1;
@@ -18,6 +22,23 @@ pub const FD_PIPE_READ: u32 = 0x10;
 pub const FD_PIPE_WRITE: u32 = 0x20;
 pub const FD_PIPE_INDEX_MASK: u32 = 7;
 pub const FD_EXT4_DIR_INDEX_MASK: u32 = 3;
+/// Everything but the close-on-exec flag.
+pub const FD_TYPE_MASK: u32 = 0xff7f;
+const HIGH_INDEX_MASK: u32 = 0x1f00;
+
+/// Which pipe, event counter or regular file a descriptor stands for. Only
+/// states of existing objects are stored, so this is inside its table.
+pub const fn object_index(state: u32) -> usize {
+    (state & FD_PIPE_INDEX_MASK | (state & HIGH_INDEX_MASK) >> 5) as usize
+}
+
+/// The bits of a descriptor state that hold this number.
+pub const fn object_bits(index: usize) -> u32 {
+    let index = index as u32;
+    index & FD_PIPE_INDEX_MASK | index << 5 & HIGH_INDEX_MASK
+}
+
+const _: () = assert!(PIPE_COUNT <= 256 && EVENTFD_COUNT <= 256 && EXT4_FD_COUNT <= 256);
 pub const FD_EVENTFD: u32 = 0x40;
 /// A device without a description of its own; the low bits say which one.
 /// No pipe descriptor has both pipe bits, so this pattern is free.
@@ -45,14 +66,14 @@ pub const EXT4_FD_SIZE: usize = 32;
 pub const EXT4_FD_REFS_OFFSET: usize = 8;
 pub const EXT4_FD_IN_USE_OFFSET: usize = 12;
 
-pub const PIPE_COUNT: usize = 8;
+pub const PIPE_COUNT: usize = 32;
 pub const PIPE_SIZE: usize = 4112;
 pub const PIPE_COUNT_OFFSET: usize = 4100;
 pub const PIPE_READERS_OFFSET: usize = 4104;
 pub const PIPE_WRITERS_OFFSET: usize = 4105;
 pub const PIPE_IN_USE_OFFSET: usize = 4107;
 
-pub const EVENTFD_COUNT: usize = 8;
+pub const EVENTFD_COUNT: usize = 64;
 pub const EVENTFD_SIZE: usize = 16;
 pub const EVENTFD_REFS_OFFSET: usize = 8;
 pub const EVENTFD_FLAGS_OFFSET: usize = 12;
@@ -106,6 +127,7 @@ pub fn lowest_free(first: u64, table: &[u8; NOFILE_LIMIT]) -> u64 {
 #[cfg(not(test))]
 extern "C" {
     static mut kernel_user_fd_xor: AlignedBytes<NOFILE_LIMIT>;
+    static mut kernel_user_fd_high: AlignedBytes<NOFILE_LIMIT>;
     static mut kernel_user_pipes: AlignedBytes<{ PIPE_COUNT * PIPE_SIZE }>;
     static mut kernel_user_eventfds: AlignedBytes<{ EVENTFD_COUNT * EVENTFD_SIZE }>;
     static mut kernel_user_ext4_files: AlignedBytes<{ EXT4_FD_COUNT * EXT4_FD_SIZE }>;
@@ -114,6 +136,9 @@ extern "C" {
 #[cfg(test)]
 #[allow(non_upper_case_globals)]
 static mut kernel_user_fd_xor: AlignedBytes<NOFILE_LIMIT> = AlignedBytes([0; NOFILE_LIMIT]);
+#[cfg(test)]
+#[allow(non_upper_case_globals)]
+static mut kernel_user_fd_high: AlignedBytes<NOFILE_LIMIT> = AlignedBytes([0; NOFILE_LIMIT]);
 #[cfg(test)]
 #[allow(non_upper_case_globals)]
 static mut kernel_user_pipes: AlignedBytes<{ PIPE_COUNT * PIPE_SIZE }> =
@@ -155,6 +180,19 @@ fn fd_table_pointer() -> *mut u8 {
 fn fd_table_pointer() -> *mut u8 {
     // SAFETY: the host harness exports this fixed, 16-byte-aligned backing table.
     unsafe { core::ptr::addr_of_mut!(kernel_user_fd_xor.0).cast::<u8>() }
+}
+
+/// The second byte of every descriptor state, for each process its own.
+#[cfg(target_os = "none")]
+#[inline]
+pub(crate) fn high_table_pointer() -> *mut u8 {
+    kernel_symbol_pointer!(kernel_user_fd_high)
+}
+#[cfg(not(target_os = "none"))]
+#[inline]
+fn high_table_pointer() -> *mut u8 {
+    // SAFETY: the host harness exports this fixed backing table.
+    unsafe { core::ptr::addr_of_mut!(kernel_user_fd_high.0).cast::<u8>() }
 }
 
 #[cfg(target_os = "none")]
@@ -258,8 +296,10 @@ pub extern "sysv64" fn kernel_user_fd_state_impl(fd: u64) -> u32 {
         return 0;
     }
     // SAFETY: the bound check above proves the table index is in range.
-    let stored = unsafe { read_encoded(fd as usize) };
-    u32::from(decode_state(fd, stored))
+    let (stored, high) = unsafe {
+        (read_encoded(fd as usize), high_table_pointer().add(fd as usize).read_volatile())
+    };
+    u32::from(decode_state(fd, stored)) | u32::from(high) << 8
 }
 
 /// `kernel_user_fd_store(RDI=fd, ESI=state)`; out-of-range stores are ignored.
@@ -270,7 +310,10 @@ pub extern "sysv64" fn kernel_user_fd_store_impl(fd: u64, state: u32) {
     }
     let encoded = encode_state(fd, state);
     // SAFETY: the bound check above proves the table index is in range.
-    unsafe { write_encoded(fd as usize, encoded) };
+    unsafe {
+        write_encoded(fd as usize, encoded);
+        high_table_pointer().add(fd as usize).write_volatile((state >> 8) as u8);
+    }
 }
 
 #[inline]
@@ -298,7 +341,7 @@ pub fn pipe_buffered_count(state: u32) -> Option<u32> {
     if state & (FD_PIPE_READ | FD_PIPE_WRITE) == 0 || (device_index(state).is_some() || is_terminal(state)) {
         return None;
     }
-    let index = (state & FD_PIPE_INDEX_MASK) as usize;
+    let index = object_index(state);
     if index >= PIPE_COUNT {
         return None;
     }
@@ -334,7 +377,7 @@ pub extern "sysv64" fn kernel_user_fd_acquire_impl(_fd: u64, state: u32) {
     // Classify resource kinds before interpreting index bits: the ext4
     // directory marker overlaps low index bits used by other descriptor kinds.
     if state & FD_EXT4_READ != 0 {
-        let index = (state & FD_PIPE_INDEX_MASK) as usize;
+        let index = object_index(state);
         let offset = index * EXT4_FD_SIZE;
         // SAFETY: the masked index is in 0..EXT4_FD_COUNT and the reference
         // field is aligned and contained in the exported ext4 descriptor array.
@@ -347,7 +390,7 @@ pub extern "sysv64" fn kernel_user_fd_acquire_impl(_fd: u64, state: u32) {
     }
 
     if state & FD_EVENTFD != 0 {
-        let index = (state & FD_PIPE_INDEX_MASK) as usize;
+        let index = object_index(state);
         let offset = index * EVENTFD_SIZE;
         // SAFETY: the masked index is in 0..EVENTFD_COUNT and the reference
         // field lies within the eventfd array.
@@ -360,7 +403,7 @@ pub extern "sysv64" fn kernel_user_fd_acquire_impl(_fd: u64, state: u32) {
     }
 
     if state & (FD_PIPE_READ | FD_PIPE_WRITE) != 0 {
-        let index = (state & FD_PIPE_INDEX_MASK) as usize;
+        let index = object_index(state);
         let base_offset = index * PIPE_SIZE;
         // SAFETY: the masked index is in 0..PIPE_COUNT and both byte counters
         // lie inside the selected pipe record.
@@ -406,7 +449,7 @@ pub extern "sysv64" fn kernel_user_fd_release_impl(fd: u64) {
     }
 
     if state & FD_EXT4_READ != 0 {
-        let index = (state & FD_PIPE_INDEX_MASK) as usize;
+        let index = object_index(state);
         let offset = index * EXT4_FD_SIZE;
         // SAFETY: the masked index selects an ext4 file record; fields are
         // aligned and contained in the exported resource table.
@@ -422,7 +465,7 @@ pub extern "sysv64" fn kernel_user_fd_release_impl(fd: u64) {
     }
 
     if state & FD_EVENTFD != 0 {
-        let index = (state & FD_PIPE_INDEX_MASK) as usize;
+        let index = object_index(state);
         let offset = index * EVENTFD_SIZE;
         // SAFETY: the masked index selects a valid eventfd and its reference
         // and in-use fields lie inside the record.
@@ -438,7 +481,7 @@ pub extern "sysv64" fn kernel_user_fd_release_impl(fd: u64) {
     }
 
     if state & (FD_PIPE_READ | FD_PIPE_WRITE) != 0 {
-        let index = (state & FD_PIPE_INDEX_MASK) as usize;
+        let index = object_index(state);
         let offset = index * PIPE_SIZE;
         // SAFETY: the masked index selects one pipe; all fields are within it.
         unsafe {
@@ -483,7 +526,7 @@ pub fn get_status_flags(fd: u64) -> i64 {
         return EBADF;
     }
 
-    let kind = state & 0x7f;
+    let kind = state & FD_TYPE_MASK;
     if kind == FD_CONSOLE_NONBLOCK {
         return O_RDWR | i64::from(O_NONBLOCK);
     }
@@ -492,7 +535,7 @@ pub fn get_status_flags(fd: u64) -> i64 {
     }
 
     if kind & u32::from(FD_EXT4_READ) != 0 {
-        let index = (kind & FD_PIPE_INDEX_MASK) as usize;
+        let index = object_index(kind);
         let offset = index * EXT4_FD_SIZE + EXT4_FD_FLAGS_OFFSET;
         // SAFETY: FD_EXT4_READ encodes an index in 0..EXT4_FD_COUNT and the
         // flags word is aligned and contained in that fixed-size row.
@@ -500,7 +543,7 @@ pub fn get_status_flags(fd: u64) -> i64 {
     }
 
     if kind & u32::from(FD_EVENTFD) != 0 {
-        let index = (kind & FD_PIPE_INDEX_MASK) as usize;
+        let index = object_index(kind);
         let offset = index * EVENTFD_SIZE + EVENTFD_FLAGS_OFFSET;
         // SAFETY: FD_EVENTFD encodes an index in 0..EVENTFD_COUNT; the flags
         // byte is contained in the selected eventfd row.
@@ -514,7 +557,7 @@ pub fn get_status_flags(fd: u64) -> i64 {
     }
 
     if kind & (u32::from(FD_PIPE_READ) | u32::from(FD_PIPE_WRITE)) != 0 {
-        let index = (kind & FD_PIPE_INDEX_MASK) as usize;
+        let index = object_index(kind);
         let offset = index * PIPE_SIZE + PIPE_FLAGS_OFFSET;
         // SAFETY: pipe descriptors encode an index in 0..PIPE_COUNT and the
         // status byte is contained in the selected pipe row.
@@ -568,7 +611,7 @@ pub fn set_status_flags(fd: u64, flags: u64) -> i64 {
         return EBADF;
     }
 
-    let kind = state & 0x7f;
+    let kind = state & FD_TYPE_MASK;
     let set_nonblock = (flags as u32) & O_NONBLOCK != 0;
 
     if is_terminal(kind) {
@@ -581,7 +624,7 @@ pub fn set_status_flags(fd: u64, flags: u64) -> i64 {
     }
 
     if kind & u32::from(FD_EXT4_READ) != 0 {
-        let index = (kind & FD_PIPE_INDEX_MASK) as usize;
+        let index = object_index(kind);
         let offset = index * EXT4_FD_SIZE + EXT4_FD_FLAGS_OFFSET;
         // SAFETY: FD_EXT4_READ encodes an index in 0..EXT4_FD_COUNT and the
         // flags word is aligned and contained in that fixed-size row.
@@ -596,7 +639,7 @@ pub fn set_status_flags(fd: u64, flags: u64) -> i64 {
     }
 
     if kind & u32::from(FD_EVENTFD) != 0 {
-        let index = (kind & FD_PIPE_INDEX_MASK) as usize;
+        let index = object_index(kind);
         let offset = index * EVENTFD_SIZE + EVENTFD_FLAGS_OFFSET;
         // SAFETY: FD_EVENTFD encodes an index in 0..EVENTFD_COUNT and the
         // flags byte is contained in the selected eventfd row.
@@ -614,7 +657,7 @@ pub fn set_status_flags(fd: u64, flags: u64) -> i64 {
     }
 
     if kind & (u32::from(FD_PIPE_READ) | u32::from(FD_PIPE_WRITE)) != 0 {
-        let index = (kind & FD_PIPE_INDEX_MASK) as usize;
+        let index = object_index(kind);
         let offset = index * PIPE_SIZE + PIPE_FLAGS_OFFSET;
         let mask = if kind & u32::from(FD_PIPE_READ) != 0 {
             PIPE_NONBLOCK_READ
@@ -817,6 +860,18 @@ mod tests {
     }
 
     #[test]
+    fn object_numbers_beyond_the_low_byte_leave_the_kind_alone() {
+        for index in [0, 7, 8, 31, 63, 255] {
+            for kind in [FD_EVENTFD, FD_PIPE_READ, FD_PIPE_WRITE, FD_EXT4_READ] {
+                let state = kind | object_bits(index) | 0x80;
+                assert_eq!(object_index(state), index);
+                assert_eq!(state & 0x78, kind);
+                assert_eq!(state & !FD_TYPE_MASK, 0x80);
+            }
+        }
+    }
+
+    #[test]
     fn lowest_free_honors_start_and_exhaustion() {
         let mut table = [0u8; NOFILE_LIMIT];
         for (fd, value) in table.iter_mut().enumerate() {
@@ -842,6 +897,12 @@ mod tests {
         assert_eq!(kernel_user_fd_state_impl(0), 0);
         assert_eq!(kernel_user_fd_state_impl(3), 0x81);
         assert_eq!(kernel_user_fd_lowest_free_impl(0), 0);
+
+        let far = FD_PIPE_READ | object_bits(PIPE_COUNT - 1);
+        kernel_user_fd_store_impl(3, far);
+        assert_eq!(kernel_user_fd_state_impl(3), far);
+        kernel_user_fd_store_impl(3, 0);
+        assert_eq!(kernel_user_fd_state_impl(3), 0);
 
         kernel_user_fd_store_impl(1024, 1);
         assert_eq!(kernel_user_fd_state_impl(1024), 0);

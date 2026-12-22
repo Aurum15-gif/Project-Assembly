@@ -11,7 +11,7 @@ const EFAULT: i64 = -14;
 const EBADF: i64 = -9;
 const EMFILE: i64 = -24;
 const ENFILE: i64 = -23;
-const FD_TYPE_MASK: u32 = 0x7f;
+const FD_TYPE_MASK: u32 = super::fd_table::FD_TYPE_MASK;
 const FD_CLOEXEC_STATE: u32 = 0x80;
 const O_NONBLOCK: u32 = 0x800;
 const O_CLOEXEC: u32 = 0x80000;
@@ -49,7 +49,7 @@ fn descriptor_state(index: usize, flags: u32) -> Option<u32> {
     if index >= fd_table::EVENTFD_COUNT {
         return None;
     }
-    let mut state = fd_table::FD_EVENTFD | index as u32;
+    let mut state = fd_table::FD_EVENTFD | fd_table::object_bits(index);
     if flags & O_CLOEXEC != 0 {
         state |= FD_CLOEXEC_STATE;
     }
@@ -189,11 +189,11 @@ fn descriptor_row(fd: u64) -> Result<*mut EventFdRow, i64> {
     let kind = state & FD_TYPE_MASK;
     if state == 0
         || kind & fd_table::FD_EVENTFD == 0
-        || kind & !(fd_table::FD_EVENTFD | fd_table::FD_PIPE_INDEX_MASK) != 0
+        || kind & !(fd_table::FD_EVENTFD | fd_table::object_bits(usize::MAX)) != 0
     {
         return Err(EBADF);
     }
-    let index = (kind & fd_table::FD_PIPE_INDEX_MASK) as usize;
+    let index = fd_table::object_index(kind);
     if index >= fd_table::EVENTFD_COUNT { return Err(EBADF); }
     let base = fd_table::eventfds_pointer().cast::<EventFdRow>();
     // SAFETY: the index check bounds the pointer within the fixed resource table.

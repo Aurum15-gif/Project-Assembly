@@ -2,7 +2,7 @@
 
 use super::fd_table::{FD_EVENTFD, FD_EXT4_DIR, FD_EXT4_READ, FD_PIPE_READ, FD_PIPE_WRITE};
 
-const FD_TYPE_MASK: u32 = 0x7f;
+const FD_TYPE_MASK: u32 = super::fd_table::FD_TYPE_MASK;
 const ERRNO_EBADF: i64 = -9;
 const ERRNO_EINVAL: i64 = -22;
 

@@ -264,6 +264,10 @@ pub static mut kernel_user_fd_xor: fd_table::AlignedBytes<{ fd_table::NOFILE_LIM
     fd_table::AlignedBytes([0; fd_table::NOFILE_LIMIT]);
 #[allow(non_upper_case_globals)]
 #[no_mangle]
+pub static mut kernel_user_fd_high: fd_table::AlignedBytes<{ fd_table::NOFILE_LIMIT }> =
+    fd_table::AlignedBytes([0; fd_table::NOFILE_LIMIT]);
+#[allow(non_upper_case_globals)]
+#[no_mangle]
 pub static mut kernel_user_pipes: fd_table::AlignedBytes<{ fd_table::PIPE_COUNT * fd_table::PIPE_SIZE }> =
     fd_table::AlignedBytes([0; fd_table::PIPE_COUNT * fd_table::PIPE_SIZE]);
 #[allow(non_upper_case_globals)]

@@ -2,7 +2,7 @@
 
 use super::fd_table;
 
-const FD_TYPE_MASK: u32 = 0x7f;
+const FD_TYPE_MASK: u32 = super::fd_table::FD_TYPE_MASK;
 const FD_CLOEXEC_STATE: u32 = 0x80;
 const O_CLOEXEC: u32 = 0x80000;
 pub const F_DUPFD: u32 = 0;

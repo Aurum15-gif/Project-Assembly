@@ -38,7 +38,7 @@ const CAP_BPF: u32 = 39;
 
 const INIT_PID: u32 = 1;
 const PAGE_SIZE: u64 = 4096;
-const FD_TYPE_MASK: u32 = 0x7f;
+const FD_TYPE_MASK: u32 = super::fd_table::FD_TYPE_MASK;
 const O_NONBLOCK: u32 = 0x800;
 const O_CLOEXEC: u32 = 0x80000;
 const IPC_CREAT: u32 = 0x200;
