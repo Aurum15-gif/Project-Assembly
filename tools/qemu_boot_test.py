@@ -826,8 +826,13 @@ def run_boot_test(
     nvme_image: Path | None = None,
     required_followup_markers: tuple[str, ...] = (),
     followup_timeout_seconds: float = 10.0,
+    key_press: tuple[str, str] | None = None,
 ) -> BootTestResult:
-    """Run QEMU until kernel READY and any requested post-READY output appears."""
+    """Run QEMU until kernel READY and any requested post-READY output appears.
+
+    `key_press` names a line of output and the key to press once when it
+    appears.
+    """
     serial_log = serial_log.resolve()
     stderr_log = stderr_log.resolve()
     esp = esp.resolve()
@@ -875,10 +880,12 @@ def run_boot_test(
             serial_log.write_text("", encoding="utf-8")
             prepare_nvme_image(serial_log.parent, nvme_image)
             command = build_qemu_command(qemu_path, esp, ovmf_code, vars_copy, serial_log)
+            if key_press is not None:
+                command[command.index("-monitor") + 1] = "stdio"
             with stderr_log.open("wb") as stderr_stream:
                 process = subprocess.Popen(
                     command,
-                    stdin=subprocess.DEVNULL,
+                    stdin=subprocess.DEVNULL if key_press is None else subprocess.PIPE,
                     stdout=subprocess.DEVNULL,
                     stderr=stderr_stream,
                     env=None if process_env is None else dict(process_env),
@@ -889,6 +896,10 @@ def run_boot_test(
                 try:
                     while True:
                         output = _read_log(serial_log)
+                        if key_press is not None and key_press[0] in output:
+                            process.stdin.write(f"sendkey {key_press[1]}\n".encode())
+                            process.stdin.flush()
+                            key_press = None
                         classification = classify_serial_output(output)
                         if classification == "FATAL":
                             _stop_process(process)
@@ -948,6 +959,8 @@ def run_boot_test(
                         time.sleep(0.05)
                 finally:
                     _stop_process(process)
+                    if process.stdin is not None:
+                        process.stdin.close()
     except ValueError as exc:
         return BootTestResult(False, "INVALID", str(exc), serial_log, stderr_log)
     except OSError as exc:

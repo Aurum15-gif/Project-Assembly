@@ -232,10 +232,16 @@ impl Consumer {
         self.index
     }
 
+    /// Whether the controller has filled the entry at `index` with this last
+    /// word.
+    pub fn is_filled(&self, last: u32) -> bool {
+        last & CYCLE == self.cycle
+    }
+
     /// Accept the entry at `index` if the controller has filled it.
     pub fn take(&mut self, trb: Trb) -> Option<Trb> {
         let [_, _, _, last] = trb;
-        if last & CYCLE != self.cycle {
+        if !self.is_filled(last) {
             return None;
         }
         self.index += 1;

@@ -1,7 +1,9 @@
 //! The controller's memory and registers, and its start during boot.
 
 use super::device::{self, Context, Input, Kind, Request, MAX_INPUTS};
+use super::reports::{Event, Keyboard, Mouse};
 use super::*;
+use crate::mm::user_memory::kernel::{current_root, set_root};
 use crate::pci_info::PciXhciInfo;
 use crate::serial::hardware::{arch_serial_write, arch_serial_write_hex64};
 use core::arch::asm;
@@ -140,9 +142,116 @@ struct Controller {
     memory: Memory,
     commands: Producer,
     events: Consumer,
+    sources: [Option<Source>; MAX_SOURCES],
+    /// The kernel's own page tables. Those of programs do not map the
+    /// registers.
+    root: u64,
+}
+
+/// Keyboards and mice in use at once.
+pub const MAX_SOURCES: usize = 8;
+/// Reports that one of them can deliver before the kernel looks, and the
+/// room for each. Simple reports are much shorter.
+const REPORTS: usize = 8;
+const REPORT_BYTES: usize = 64;
+
+enum Held {
+    Keyboard(Keyboard),
+    Mouse(Mouse),
+}
+
+/// A keyboard or mouse that sends reports.
+struct Source {
+    slot: u8,
+    endpoint: u8,
+    ring: u64,
+    producer: Producer,
+    buffers: u64,
+    length: u16,
+    /// The buffer that is filled next. Transfers end in their order.
+    next: usize,
+    held: Held,
+}
+
+impl Source {
+    fn buffer(&self, index: usize) -> u64 {
+        self.buffers + (index * REPORT_BYTES) as u64
+    }
+
+    /// Let the controller fill this buffer.
+    fn offer(&mut self, index: usize) {
+        let transfer = device::report_transfer(self.buffer(index), self.length);
+        self.producer.push(&mut Entries(self.ring as *mut Trb), self.ring, transfer);
+    }
+
+    /// Translate the report that has just arrived without its last `missing`
+    /// bytes, and offer its buffer again.
+    fn receive(&mut self, missing: u32, emit: impl FnMut(Event)) {
+        let mut report = [0; REPORT_BYTES];
+        // SAFETY: the transfer into this buffer has ended, and the next one
+        // starts only below. The buffer lies in the device's own page.
+        unsafe {
+            core::ptr::copy_nonoverlapping(
+                self.buffer(self.next) as *const u8, report.as_mut_ptr(), REPORT_BYTES);
+        }
+        let length = usize::from(self.length).saturating_sub(missing as usize);
+        let report = report.get(..length).unwrap_or(&[]);
+        match &mut self.held {
+            Held::Keyboard(keyboard) => keyboard.report(report, emit),
+            Held::Mouse(mouse) => mouse.report(report, emit),
+        }
+        self.offer(self.next);
+        self.next = (self.next + 1) % REPORTS;
+    }
 }
 
 impl Controller {
+    fn ring_doorbell(&mut self, slot: u8, endpoint: u8) {
+        self.io.write(self.layout.doorbells + u32::from(slot) * 4, endpoint.into());
+    }
+
+    /// Start to collect reports. Before this, events about them would be
+    /// lost to a command that waits for its own.
+    fn listen(&mut self) {
+        for place in 0..MAX_SOURCES {
+            let Some(Some(source)) = self.sources.get_mut(place) else { continue };
+            for index in 0..REPORTS {
+                source.offer(index);
+            }
+            let (slot, endpoint) = (source.slot, source.endpoint);
+            self.ring_doorbell(slot, endpoint);
+        }
+    }
+
+    /// Pass on everything that has arrived, with the number of its source.
+    fn collect(&mut self, mut emit: impl FnMut(usize, Event)) {
+        // A device that never stops sending must not stop the kernel.
+        for _ in 0..RING_ENTRIES {
+            let Some(event) = self.event() else { return };
+            let Some(end) = device::transfer_result(event) else { continue };
+            let found = self.sources.iter_mut().enumerate().find(|(_, source)| {
+                source.as_ref().is_some_and(|source| (source.slot, source.endpoint) == (end.slot, end.endpoint))
+            });
+            let Some((place, slot)) = found else { continue };
+            match (end.result, slot.as_mut()) {
+                (Ok(missing), Some(source)) => {
+                    source.receive(missing, |event| emit(place, event));
+                    self.ring_doorbell(end.slot, end.endpoint);
+                }
+                // Unplugged or broken; its endpoint has stopped.
+                _ => *slot = None,
+            }
+        }
+    }
+
+    /// Whether an event waits. This reads only memory.
+    fn has_event(&self) -> bool {
+        let entry = (self.memory.events as *const Trb).wrapping_add(self.events.index());
+        // SAFETY: the index stays within the ring, and the last of the four
+        // words exists.
+        self.events.is_filled(unsafe { entry.cast::<u32>().add(3).read_volatile() })
+    }
+
     /// The next event, if the controller has written one.
     fn event(&mut self) -> Option<Trb> {
         let entry = (self.memory.events as *const Trb).wrapping_add(self.events.index());
@@ -295,9 +404,10 @@ impl Controller {
         let mut contexts = [(0, [0; 8]); MAX_INPUTS + 1];
         let mut count = 1;
         let mut last = 1;
-        let ring = |place: usize| {
+        let pages = device.pages;
+        let ring = move |place: usize| {
             // SAFETY: only the address of the device's own page.
-            let rings = unsafe { addr_of_mut!((*device.pages).reports) } as u64;
+            let rings = unsafe { addr_of_mut!((*pages).reports) } as u64;
             rings + (place * size_of::<[Trb; RING_ENTRIES]>()) as u64
         };
         for (place, input) in inputs.iter().enumerate() {
@@ -311,8 +421,27 @@ impl Controller {
         *contexts.first_mut()? = (0, device::slot_context(device.speed, device.port, last));
         self.configure(device::TYPE_CONFIGURE_ENDPOINT, device.slot, contexts.get(..count)?)?;
         self.request(device, Request::set_configuration(value))?;
-        for input in inputs.iter().flatten() {
+        // SAFETY: only the address of the device's own page.
+        let buffers = unsafe { addr_of_mut!((*pages).buffer) } as u64;
+        for (place, input) in inputs.iter().enumerate() {
+            let Some(input) = input else { continue };
             self.request(device, Request::set_boot_protocol(input.interface))?;
+            let Some(free) = self.sources.iter_mut().find(|source| source.is_none()) else {
+                break;
+            };
+            *free = Some(Source {
+                slot: device.slot,
+                endpoint: input.endpoint.context_index(),
+                ring: ring(place),
+                producer: Producer::NEW,
+                buffers: buffers + (place * REPORTS * REPORT_BYTES) as u64,
+                length: (input.endpoint.packet & 0x7FF).min(REPORT_BYTES as u16),
+                next: 0,
+                held: match input.kind {
+                    Kind::Keyboard => Held::Keyboard(Keyboard::default()),
+                    Kind::Mouse => Held::Mouse(Mouse::default()),
+                },
+            });
             print(match input.kind {
                 Kind::Keyboard => c"Project Assembly: USB keyboard is set up\r\n",
                 Kind::Mouse => c"Project Assembly: USB mouse is set up\r\n",
@@ -373,6 +502,7 @@ fn start_controller(info: &PciXhciInfo) -> Option<Controller> {
     }
     let mut controller = Controller {
         io, layout, memory, commands: Producer::NEW, events: Consumer::NEW,
+        sources: [const { None }; MAX_SOURCES], root: current_root(),
     };
     // Both rings work if the controller answers.
     controller.run(command(TYPE_NO_OP))?.ok()?;
@@ -426,4 +556,39 @@ pub unsafe fn kernel_usb_start() {
     print(c"Project Assembly: USB controller started and answered a command\r\n");
     let devices = enable_ports(&mut controller);
     print_value(c"Project Assembly: USB devices found (hex): ", devices.into());
+    controller.listen();
+    // SAFETY: the boot processor runs this once, before anything polls.
+    unsafe { (address!(RUNNING) as *mut Option<Controller>).write(Some(controller)) };
+}
+
+static mut RUNNING: Option<Controller> = None;
+
+/// Pass on the input that has arrived since the last call, with the number of
+/// the keyboard or mouse that it came from. `emit` may not touch the memory of
+/// programs.
+pub fn poll(emit: impl FnMut(usize, Event)) {
+    // SAFETY: only the boot processor polls, between system calls, and the
+    // reference ends with this call.
+    let running = unsafe { &mut *(address!(RUNNING) as *mut Option<Controller>) };
+    let Some(controller) = running.as_mut().filter(|controller| controller.has_event()) else {
+        return;
+    };
+    let own = current_root();
+    // SAFETY: the kernel's root maps this code, its stack and its data at the
+    // same addresses, and `emit` uses only the kernel's data. The program's
+    // root is put back unchanged.
+    unsafe {
+        set_root(controller.root);
+        controller.collect(emit);
+        set_root(own);
+    }
+}
+
+/// Whether the keyboard or mouse with this number exists, and if so, whether
+/// it is a keyboard.
+pub fn is_keyboard(place: usize) -> Option<bool> {
+    // SAFETY: as above.
+    let running = unsafe { &*(address!(RUNNING) as *const Option<Controller>) };
+    let source = running.as_ref()?.sources.get(place)?.as_ref()?;
+    Some(matches!(source.held, Held::Keyboard(_)))
 }

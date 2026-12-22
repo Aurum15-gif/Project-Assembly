@@ -49,6 +49,15 @@ mod epoll;
 mod seals;
 #[path = "../../src/syscall/event_files.rs"]
 mod event_files;
+#[path = "../../src/syscall/input.rs"]
+mod input;
+#[path = "../../src/bus/xhci/reports.rs"]
+mod reports;
+mod bus {
+    pub mod xhci {
+        pub(crate) use crate::reports;
+    }
+}
 #[path = "../../src/syscall/sockets.rs"]
 mod sockets;
 #[path = "../../src/syscall/eventfd.rs"]

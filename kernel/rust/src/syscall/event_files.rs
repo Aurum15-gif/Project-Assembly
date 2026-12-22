@@ -1,10 +1,13 @@
-//! Linux `timerfd` and `signalfd`: timers and waiting signals that a program
-//! reads from a descriptor and can wait for together with other descriptors.
+//! Linux `timerfd`, `signalfd` and input devices: timers, waiting signals and
+//! key presses that a program reads from a descriptor and can wait for together
+//! with other descriptors.
 
 #[cfg(not(test))]
 use super::fd_table::{self, FD_EVENTFD, FD_EVENT_FILE};
 #[cfg(not(test))]
 use super::plan_query::{kernel_user_range_readable, kernel_user_range_writable};
+
+use super::input::{self, Device, Queue};
 
 const FILES: usize = 32;
 const SECOND: u64 = 1_000_000_000;
@@ -17,6 +20,8 @@ const EBADF: i64 = -9;
 const EAGAIN: i64 = -11;
 #[cfg(not(test))]
 const EFAULT: i64 = -14;
+#[cfg(not(test))]
+const ENODEV: i64 = -19;
 const EINVAL: i64 = -22;
 #[cfg(not(test))]
 const ENFILE: i64 = -23;
@@ -118,6 +123,8 @@ enum Kind {
     Timer(Timer, bool),
     /// Waits for these signals.
     Signals(u64),
+    /// The keyboard or mouse with this number.
+    Input(usize),
 }
 
 #[derive(Clone, Copy)]
@@ -127,6 +134,150 @@ struct File {
     /// Grows with everything that happens to a timer.
     changes: u32,
     kind: Kind,
+}
+
+/// What the open files of keyboards and mice still have to read, by the row of
+/// the file, and the devices themselves.
+struct Inputs {
+    queues: [Queue; FILES],
+    devices: [Device; input::DEVICES],
+}
+
+static mut INPUTS: Inputs =
+    Inputs { queues: [Queue::EMPTY; FILES], devices: [Device::IDLE; input::DEVICES] };
+
+fn inputs() -> &'static mut Inputs {
+    #[cfg(target_os = "none")]
+    let address: *mut Inputs;
+    #[cfg(target_os = "none")]
+    // SAFETY: LEA only computes a resident symbol's address.
+    unsafe {
+        core::arch::asm!("lea {}, [rip + {}]", out(reg) address, sym INPUTS,
+            options(nomem, nostack, preserves_flags));
+    }
+    #[cfg(not(target_os = "none"))]
+    let address = core::ptr::addr_of_mut!(INPUTS);
+    // SAFETY: as for `table`.
+    unsafe { &mut *address }
+}
+
+/// Whether the keyboard or mouse with this number is there, and if so, whether
+/// it is a keyboard.
+pub(super) fn is_keyboard(device: usize) -> Option<bool> {
+    #[cfg(target_os = "none")]
+    return crate::bus::xhci::kernel::is_keyboard(device);
+    #[cfg(not(target_os = "none"))]
+    {
+        let _ = device;
+        None
+    }
+}
+
+/// The keyboard or mouse that a descriptor stands for.
+pub(super) fn input_device(state: u32) -> Option<usize> {
+    if state & super::fd_table::FD_EVENT_FILE == 0 {
+        return None;
+    }
+    match file(state)?.kind {
+        Kind::Input(device) => Some(device),
+        _ => None,
+    }
+}
+
+/// Open a keyboard or mouse.
+#[cfg(not(test))]
+pub(super) fn open_input(device: usize, flags: u32) -> i64 {
+    let fd = create(Kind::Input(device), flags);
+    if fd >= 0 {
+        let row = fd_table::object_index(fd_table::kernel_user_fd_state_impl(fd as u64));
+        if let Some(queue) = inputs().queues.get_mut(row) {
+            queue.reset();
+        }
+    }
+    fd
+}
+
+/// An ioctl on a keyboard or mouse.
+#[cfg(not(test))]
+pub(super) fn control_input(state: u32, device: usize, request: u32, argument: u64) -> i64 {
+    struct Caller;
+    impl input::User for Caller {
+        fn store(&mut self, address: u64, bytes: &[u8]) -> Option<()> {
+            if kernel_user_range_writable(address, bytes.len() as u64) == 0 {
+                return None;
+            }
+            // SAFETY: the whole destination was just checked.
+            unsafe {
+                core::ptr::copy_nonoverlapping(bytes.as_ptr(), address as *mut u8, bytes.len());
+            }
+            Some(())
+        }
+        fn load(&mut self, address: u64) -> Option<u32> {
+            // SAFETY: read only after the whole word was checked.
+            (kernel_user_range_readable(address, 4) != 0)
+                .then(|| unsafe { (address as *const u32).read_unaligned() })
+        }
+    }
+    let Some(keyboard) = is_keyboard(device) else { return ENODEV };
+    let row = fd_table::object_index(state);
+    let Inputs { queues, devices } = inputs();
+    let (Some(queue), Some(device)) = (queues.get_mut(row), devices.get_mut(device)) else {
+        return ENODEV;
+    };
+    match input::control(request, argument, keyboard, row, device, queue, &mut Caller) {
+        Ok(result) => result as i64,
+        Err(error) => error,
+    }
+}
+
+/// Read whole events until the buffer is full.
+#[cfg(not(test))]
+fn read_input(row: usize, device: usize, buffer: u64, length: u64) -> i64 {
+    use input::EVENT_BYTES;
+    if is_keyboard(device).is_none() {
+        return ENODEV;
+    }
+    if length == 0 {
+        return 0;
+    }
+    if length < EVENT_BYTES {
+        return EINVAL;
+    }
+    let Some(queue) = inputs().queues.get_mut(row) else { return EBADF };
+    let mut stored = 0;
+    while length - stored >= EVENT_BYTES && queue.is_ready() {
+        let address = buffer.wrapping_add(stored);
+        if kernel_user_range_writable(address, EVENT_BYTES) == 0 {
+            return if stored == 0 { EFAULT } else { stored as i64 };
+        }
+        let Some(event) = queue.take() else { break };
+        // SAFETY: the whole record was just checked; it may be unaligned.
+        unsafe { (address as *mut [u64; 3]).write_unaligned(input::record(event)) };
+        stored += EVENT_BYTES;
+    }
+    if stored == 0 { EAGAIN } else { stored as i64 }
+}
+
+/// Hand the input that has arrived to the files that are open for it. True if
+/// any of them got something.
+#[cfg(target_os = "none")]
+fn poll_input(now: Now) -> bool {
+    let mut any = false;
+    crate::bus::xhci::kernel::poll(|number, event| {
+        let Inputs { queues, devices } = inputs();
+        let Some(device) = devices.get_mut(number) else { return };
+        device.note(event);
+        let wall = now.elapsed.saturating_add(now.epoch.saturating_mul(SECOND));
+        for (row, (file, queue)) in table().iter_mut().zip(queues).enumerate() {
+            let open = matches!(file.kind, Kind::Input(device) if device == number);
+            if open && device.owner.is_none_or(|owner| owner == row) {
+                queue.push(event, now.elapsed, wall);
+                file.changes = file.changes.wrapping_add(1);
+                any = true;
+            }
+        }
+    });
+    any
 }
 
 static mut TABLE: [File; FILES] =
@@ -171,6 +322,11 @@ pub(super) fn is_ready(state: u32) -> bool {
             timer.is_canceled(now) || timer.expiries(now) != 0
         }
         Some(Kind::Signals(wanted)) => waiting_signals() & wanted != 0,
+        // A read of a device that is gone reports that at once.
+        Some(Kind::Input(device)) => {
+            let row = super::fd_table::object_index(state);
+            is_keyboard(device).is_none() || inputs().queues.get(row).is_some_and(Queue::is_ready)
+        }
         _ => false,
     }
 }
@@ -180,16 +336,17 @@ pub(super) fn activity(state: u32) -> u32 {
     let Some(file) = file(state) else { return 0 };
     match file.kind {
         Kind::Timer(timer, _) => file.changes.wrapping_add(timer.expiries(now()) as u32),
+        Kind::Input(_) => file.changes,
         _ => file.changes.wrapping_add(sent_signals()),
     }
 }
 
-/// Whether a timer has expired since the last look, so that programs that
+/// Whether a timer has expired or input has arrived since the last look, so that programs that
 /// wait have to look again.
 #[cfg(target_os = "none")]
 pub(crate) fn poll() -> bool {
     let now = now();
-    let mut any = false;
+    let mut any = poll_input(now);
     for file in table() {
         if let Kind::Timer(timer, _) = &mut file.kind {
             let count = timer.expiries(now);
@@ -210,6 +367,12 @@ pub(super) fn release(state: u32) {
     let Some(file) = file(state) else { return };
     file.users = file.users.saturating_sub(1);
     if file.users == 0 {
+        if let Kind::Input(device) = file.kind {
+            let row = super::fd_table::object_index(state);
+            if let Some(device) = inputs().devices.get_mut(device) {
+                device.owner = device.owner.filter(|&owner| owner != row);
+            }
+        }
         file.kind = Kind::Free;
         super::epoll::forget(state);
     }
@@ -420,6 +583,10 @@ pub(super) fn read(fd: u64, buffer: u64, length: u64) -> i64 {
             }
             Err(error) => error,
         },
+        Kind::Input(device) => {
+            let row = fd_table::object_index(fd_table::kernel_user_fd_state_impl(u64::from(fd as u32)));
+            read_input(row, *device, buffer, length)
+        }
         Kind::Free => EBADF,
     };
     fd_table::wait_if_blocking(fd, result)

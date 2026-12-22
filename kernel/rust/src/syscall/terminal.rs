@@ -634,6 +634,9 @@ fn session_of(group: u32) -> Option<u32> {
 pub fn ioctl(frame: &IrqFrame) -> i64 {
     use super::plan_query::{kernel_user_range_readable, kernel_user_range_writable};
     let state = fd_table::kernel_user_fd_state_impl(u64::from(frame.rdi as u32));
+    if let (Some(device), true) = (super::event_files::input_device(state), frame.rsi as u32 != FIONBIO as u32) {
+        return super::event_files::control_input(state, device, frame.rsi as u32, frame.rdx);
+    }
     let mut user = User {
         readable: |address, length| kernel_user_range_readable(address, length) != 0,
         writable: |address, length| kernel_user_range_writable(address, length) != 0,

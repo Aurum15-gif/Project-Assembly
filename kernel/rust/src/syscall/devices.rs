@@ -5,13 +5,14 @@
 
 use super::fd_table::{FD_CONSOLE, FD_DEVICE};
 use super::fd_table;
+use super::{event_files, input::DEVICES};
 #[cfg(not(test))]
 use super::ext4_permissions;
 
 const ENOSPC: i64 = -28;
 const EACCES: i64 = -13;
 const PREFIX: &[u8] = b"/dev/";
-const NAME_BYTES: usize = 7;
+const NAME_BYTES: usize = 12;
 /// The longest path in the table, with its NUL.
 const LONGEST: usize = PREFIX.len() + NAME_BYTES + 1;
 const S_IFCHR: u32 = 0o020000;
@@ -34,17 +35,38 @@ const FULL: u32 = 2;
 
 const TERMINAL: u32 = FD_CONSOLE as u32;
 
+/// Keyboards and mice, with their number.
+const INPUT: u32 = fd_table::FD_EVENT_FILE;
+
+/// Pad a name with NULs.
+const fn name(short: &[u8]) -> [u8; NAME_BYTES] {
+    let mut padded = [0; NAME_BYTES];
+    let mut index = 0;
+    while index < short.len() {
+        padded[index] = short[index];
+        index += 1;
+    }
+    padded
+}
+
+const fn input(number: u32) -> Node {
+    let mut name = name(b"input/event0");
+    name[NAME_BYTES - 1] += number as u8;
+    Node { name, state: INPUT | number, major: 13, minor: 64 + number, permissions: 0o660 }
+}
+
 /// The first `FD_DEVICE` rows are in the order of their descriptor index.
-static NODES: [Node; 8] = [
-    Node { name: *b"null\0\0\0", state: FD_DEVICE | NULL, major: 1, minor: 3, permissions: 0o666 },
-    Node { name: *b"zero\0\0\0", state: FD_DEVICE | ZERO, major: 1, minor: 5, permissions: 0o666 },
-    Node { name: *b"full\0\0\0", state: FD_DEVICE | FULL, major: 1, minor: 7, permissions: 0o666 },
-    Node { name: *b"random\0", state: FD_DEVICE | 3, major: 1, minor: 8, permissions: 0o666 },
-    Node { name: *b"urandom", state: FD_DEVICE | 4, major: 1, minor: 9, permissions: 0o666 },
+static NODES: [Node; 8 + DEVICES] = [
+    Node { name: name(b"null"), state: FD_DEVICE | NULL, major: 1, minor: 3, permissions: 0o666 },
+    Node { name: name(b"zero"), state: FD_DEVICE | ZERO, major: 1, minor: 5, permissions: 0o666 },
+    Node { name: name(b"full"), state: FD_DEVICE | FULL, major: 1, minor: 7, permissions: 0o666 },
+    Node { name: name(b"random"), state: FD_DEVICE | 3, major: 1, minor: 8, permissions: 0o666 },
+    Node { name: name(b"urandom"), state: FD_DEVICE | 4, major: 1, minor: 9, permissions: 0o666 },
     // The serial port is the only terminal, so it backs all three names.
-    Node { name: *b"ttyS0\0\0", state: TERMINAL, major: 4, minor: 64, permissions: 0o620 },
-    Node { name: *b"tty\0\0\0\0", state: TERMINAL, major: 5, minor: 0, permissions: 0o666 },
-    Node { name: *b"console", state: TERMINAL, major: 5, minor: 1, permissions: 0o600 },
+    Node { name: name(b"ttyS0"), state: TERMINAL, major: 4, minor: 64, permissions: 0o620 },
+    Node { name: name(b"tty"), state: TERMINAL, major: 5, minor: 0, permissions: 0o666 },
+    Node { name: name(b"console"), state: TERMINAL, major: 5, minor: 1, permissions: 0o600 },
+    input(0), input(1), input(2), input(3), input(4), input(5), input(6), input(7),
 ];
 
 /// Who owns a device file, and its permission bits.
@@ -83,6 +105,11 @@ impl Node {
 
     pub fn is_console(&self) -> bool {
         self.major == 5 && self.minor == 1
+    }
+
+    /// The number of a keyboard or mouse.
+    pub const fn input(&self) -> Option<usize> {
+        if self.state & INPUT != 0 { Some((self.state & !INPUT) as usize) } else { None }
     }
 
     pub fn attributes(&self) -> Attributes {
@@ -160,7 +187,11 @@ fn find(path: &[u8]) -> Option<&'static Node> {
 /// The device an open descriptor stands for. A descriptor of the terminal
 /// does not record the name it was opened by.
 pub fn of_descriptor(state: u32) -> Option<&'static Node> {
-    let kind = if fd_table::is_terminal(state) { TERMINAL } else { state & 0x7f };
+    let kind = match event_files::input_device(state) {
+        Some(device) => INPUT | device as u32,
+        None if fd_table::is_terminal(state) => TERMINAL,
+        None => state & 0x7f,
+    };
     NODES.iter().find(|node| node.state == kind)
 }
 
@@ -177,7 +208,9 @@ pub fn lookup(path: u64) -> Option<&'static Node> {
         // SAFETY: this byte was just checked, and system calls run one at a time.
         *slot = unsafe { (address as *const u8).read_volatile() };
         if *slot == 0 {
-            return bytes.get(..offset).and_then(find);
+            return bytes.get(..offset).and_then(find).filter(|node| {
+                node.input().is_none_or(|device| event_files::is_keyboard(device).is_some())
+            });
         }
         if PREFIX.get(offset).is_some_and(|expected| expected != slot) {
             return None;
@@ -240,7 +273,10 @@ mod tests {
         assert_eq!(find(b"/dev/null").map(Node::number), Some(0x103));
         assert_eq!(find(b"/dev/ttyS0").map(Node::number), Some(0x440));
         assert_eq!(find(b"/dev/console").map(Node::mode), Some(0o020600));
-        for path in [&b"/dev/"[..], b"/dev/nul", b"/dev/nulls", b"dev/null", b"/etc/null", b""] {
+        let mouse = find(b"/dev/input/event1").unwrap();
+        assert_eq!((mouse.number(), mouse.mode(), mouse.input()), (0xD41, 0o020660, Some(1)));
+        assert_eq!(find(b"/dev/null").unwrap().input(), None);
+        for path in [&b"/dev/"[..], b"/dev/input", b"/dev/input/event8", b"/dev/nul", b"/dev/nulls", b"dev/null", b"/etc/null", b""] {
             assert_eq!(find(path), None);
         }
     }
@@ -251,7 +287,7 @@ mod tests {
             assert_eq!(fd_table::device_index(node.state | 0x80), Some(index as u32));
             assert_eq!(of_descriptor(node.state | 0x80), Some(node));
         }
-        assert_eq!(of_descriptor(TERMINAL).map(|node| node.name), Some(*b"ttyS0\0\0"));
+        assert_eq!(of_descriptor(TERMINAL).map(|node| node.name), Some(name(b"ttyS0")));
         assert_eq!(of_descriptor(fd_table::FD_PIPE_READ), None);
         assert_eq!(fd_table::device_index(fd_table::FD_PIPE_WRITE | 1), None);
         assert_eq!(fd_table::device_index(fd_table::FD_EVENTFD | 0x30), None);

@@ -75,6 +75,7 @@ pub mod pipe_io;
 mod epoll;
 pub(crate) mod event_files;
 pub mod eventfd;
+pub mod input;
 mod sockets;
 pub mod readv;
 pub mod positional_io;
