@@ -12,7 +12,7 @@ use super::ext4_rows::{
     ext4_writeback_failed, kernel_symbol_pointer, kernel_user_snapshot_dirty, namespace_find, node,
     r32, r64, read_uses_disk, row_index, rearm_shared_mapping_rows, DIRTY_DATA,
     DIRTY_SHARED_MAPPING_DATA, MAX_NODES, PRIVATE_MAPPING_PIN, SHARED_MAPPING_PIN, SHARED_MAPPING_WRITABLE,
-    NAMESPACE_BLOCK_SIZE, NAMESPACE_NODES, KIND_DIRECTORY,
+    NAMESPACE_BLOCK_SIZE, NAMESPACE_COUNT, NAMESPACE_NODES, NODE_SIZE, KIND_DIRECTORY,
 };
 #[cfg(target_os = "none")]
 use crate::{elf64::process_map::ProcessState, mm::records::{PagingRootSetInfo, PagingSpaceInfo}};
@@ -223,7 +223,7 @@ pub(super) unsafe fn is_mapped(row: u64) -> bool {
     };
     #[cfg(target_os = "none")]
     let private = flags & PRIVATE_MAPPING_PIN != 0
-        && crate::process::kernel::maps_private_file(row);
+        && crate::process::kernel::maps_private_file(index as u8);
     #[cfg(not(target_os = "none"))]
     let private = false;
     shared || private
@@ -304,6 +304,37 @@ pub unsafe extern "sysv64" fn ext4_user_mark_private_mapping(row: u64) -> i64 {
         slot.write_volatile(slot.read_volatile() | PRIVATE_MAPPING_PIN);
     }
     0
+}
+
+/// Stable compact identifier for a pinned ext4 row while a private VMA exists.
+#[cfg(target_os = "none")]
+pub(super) fn mapping_index(row: u64) -> Option<u8> {
+    // SAFETY: the descriptor pins the row for mmap, and the namespace is serialized.
+    if !unsafe { published_row(row) } {
+        return None;
+    }
+    let namespace = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64;
+    let nodes = namespace.checked_add(NAMESPACE_NODES)?;
+    let index = row_index(nodes, row)?;
+    u8::try_from(index).ok().filter(|index| *index < 128)
+}
+
+/// Reconstitute a row pointer from a private VMA's stable namespace index.
+#[cfg(target_os = "none")]
+pub(super) fn mapping_row(index: u8) -> Option<u64> {
+    if u32::from(index) >= MAX_NODES {
+        return None;
+    }
+    let namespace = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64;
+    let count = unsafe { r32(namespace + NAMESPACE_COUNT) };
+    if u32::from(index) >= count {
+        return None;
+    }
+    let row = namespace
+        .checked_add(NAMESPACE_NODES)?
+        .checked_add(u64::from(index).checked_mul(NODE_SIZE)?)?;
+    // SAFETY: the row remains pinned by the VMA until its mapping record is removed.
+    unsafe { published_row(row) }.then_some(row)
 }
 
 #[no_mangle]
