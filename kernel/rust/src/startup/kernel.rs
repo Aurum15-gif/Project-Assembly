@@ -7,14 +7,65 @@ use crate::mm::records::PagingInfo;
 use crate::mm::root_set_init::PAGING_FLAG_UEFI_IDENTITY_VALIDATED;
 use crate::mm::uefi_resolver::ResolverContext;
 use crate::serial::hardware::{arch_serial_init, arch_serial_write, arch_serial_write_hex64, kernel_halt};
-use core::arch::asm;
+use core::arch::{asm, global_asm, naked_asm};
 use core::ptr::{addr_of, addr_of_mut};
 
-/// Where `kernel_entry` lies in the kernel image: after the header page.
-const ENTRY_OFFSET: u64 = 0x1000;
+/// `KERNEL_IMAGE_MAGIC` (boot/uefi/bootinfo.inc), "PASKERN1".
+const IMAGE_MAGIC: u64 = 0x314E_5245_4B53_4150;
+const IMAGE_VERSION: u32 = 1;
+const IMAGE_HEADER_BYTES: u32 = 32;
+
+// The header the loader checks, at the start of the image. The image is linked
+// at address zero, so the entry point is an offset. This is assembly because
+// Rust would put these two addresses in writable memory.
+global_asm!(
+    ".pushsection .kernel_header, \"a\", @progbits",
+    ".balign 8",
+    ".quad {magic}",
+    ".long {version}",
+    ".long {header_bytes}",
+    ".quad kernel_entry",
+    ".quad __kernel_memory_size",
+    ".popsection",
+    magic = const IMAGE_MAGIC,
+    version = const IMAGE_VERSION,
+    header_bytes = const IMAGE_HEADER_BYTES,
+);
+
+/// The loader jumps here with the address of its block in RDI, on its own
+/// stack. The image file leaves out the kernel's cleared memory, so clear it,
+/// including the first stack, before Rust uses any of it.
+#[no_mangle]
+#[link_section = ".kernel_entry"]
+#[unsafe(naked)]
+unsafe extern "sysv64" fn kernel_entry() -> ! {
+    naked_asm!(
+        "cli",
+        "cld",
+        "xor ebp, ebp",
+        "mov r12, rdi",
+        "lea rsp, [rip + {stack_top}]",
+        "and rsp, -16",
+        "lea rdi, [rip + {start}]",
+        "lea rcx, [rip + {end}]",
+        "sub rcx, rdi",
+        "xor eax, eax",
+        "rep stosb",
+        "mov rdi, r12",
+        "call {rust}",
+        "ud2",
+        stack_top = sym kernel_stack_top,
+        start = sym __bss_start,
+        end = sym __bss_end,
+        rust = sym kernel_start,
+    )
+}
 
 extern "sysv64" {
-    static kernel_entry: u8;
+    static __kernel_header_start: u8;
+    static __bss_start: u8;
+    static __bss_end: u8;
+    static kernel_stack_top: u8;
     static cpu_info_record: u8;
     static paging_info_record: u8;
     static paging_uefi_resolver_context: u8;
@@ -100,7 +151,7 @@ unsafe fn start_processor() {
         arch_serial_init();
     }
     print(c"Project Assembly: kernel entry reached\r\n");
-    print_value(c"Project Assembly: kernel load base (hex): ", address!(kernel_entry).wrapping_sub(ENTRY_OFFSET));
+    print_value(c"Project Assembly: kernel load base (hex): ", address!(__kernel_header_start));
     // SAFETY: the descriptor tables are installed.
     if unsafe { arch_verify_user_descriptors() } != 0 {
         halt();
@@ -211,8 +262,7 @@ unsafe fn prepare_memory(boot: *const BootInfo) {
 /// # Safety
 /// Called once, by `kernel_entry`, with interrupts off, on the kernel's own
 /// stack and with its memory cleared. `boot` is the loader's block or null.
-#[no_mangle]
-pub unsafe extern "sysv64" fn kernel_start(boot: *const BootInfo) -> ! {
+unsafe extern "sysv64" fn kernel_start(boot: *const BootInfo) -> ! {
     // SAFETY: forwarded caller contract.
     unsafe { start_processor() };
     // SAFETY: the loader's block is readable while the firmware's page tables

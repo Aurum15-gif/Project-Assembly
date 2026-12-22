@@ -150,7 +150,7 @@ const MAX_STACK_BYTES: u64 = 65536;
 const MAX_CPU_LOCAL_BYTES: u64 = 16384;
 const MAX_ENTRY_CODE_BYTES: u64 = 1_048_576;
 
-/// Startup diagnostic slots, one per exported global in entry.asm.
+/// Startup diagnostic slots, one per static in `storage`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Note {
     RootStage(u32),

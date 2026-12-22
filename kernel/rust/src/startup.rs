@@ -1,7 +1,7 @@
 //! The boot processor's path from the kernel entry point to the idle loop.
 //!
-//! `kernel/entry.asm` sets up the stack and clears the kernel's memory, then
-//! calls [`kernel::kernel_start`].
+//! `kernel::kernel_entry` sets up the stack and clears the kernel's memory,
+//! then calls `kernel::kernel_start`.
 
 use crate::mm::records::{PagingResult, PAGING_RESULT_PRESENT, PAGING_RESULT_USER};
 use crate::mm::walk::{ERROR_ALIGNMENT, ERROR_NOT_PRESENT, ERROR_RESERVED, ERROR_RESOLVER, ERROR_UNSUPPORTED};

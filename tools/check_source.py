@@ -6,7 +6,6 @@ import re
 ROOT = Path(__file__).resolve().parents[1]
 BOOTINFO = (ROOT / "boot/uefi/bootinfo.inc").read_text()
 BOOT = (ROOT / "boot/uefi/bootloader.asm").read_text()
-KERNEL = (ROOT / "kernel/entry.asm").read_text()
 STARTUP = (ROOT / "kernel/rust/src/startup/kernel.rs").read_text()
 STARTUP_PATH = STARTUP.split("unsafe fn start_processor()", 1)[1]
 SERIAL_RUST = (ROOT / "kernel/rust/src/serial.rs").read_text()
@@ -103,10 +102,6 @@ for token in (
         raise AssertionError(f"UEFI low-memory AP trampoline loading is missing {token}")
 if "mov rdx, [rax + 24]" not in BOOT or "mov [rdi + BI_KERNEL_SIZE], rdx" not in BOOT:
     raise AssertionError("Boot information does not retain the full kernel memory footprint including BSS")
-if "section .kernel_header" not in KERNEL:
-    raise AssertionError("Kernel image header is not emitted")
-if "dq __kernel_memory_size" not in KERNEL:
-    raise AssertionError("Kernel image header does not declare its in-memory footprint")
 if "__kernel_memory_size = __kernel_memory_end - __image_start" not in LINKER:
     raise AssertionError("Linker script does not calculate the complete kernel footprint")
 for token in (".kernel_header ALIGN(4096)", ".text ALIGN(4096)", ".rodata ALIGN(4096)",
@@ -115,23 +110,19 @@ for token in (".kernel_header ALIGN(4096)", ".text ALIGN(4096)", ".rodata ALIGN(
               "__kernel_data_start", "__kernel_memory_end"):
     if token not in LINKER:
         raise AssertionError(f"Page-separated kernel layout is missing {token}")
-if "rep stosb" not in KERNEL or "__bss_start" not in KERNEL or "__bss_end" not in KERNEL:
-    raise AssertionError("Kernel BSS is not explicitly initialized")
 if "js .fail_gop" not in BOOT or ".no_gop:" in BOOT:
     raise AssertionError("Framebuffer-required boot path does not reject missing GOP")
 if "EFI_FILE_PROTOCOL.Close" not in BOOT:
     raise AssertionError("Filesystem handles are not closed before ExitBootServices")
 if "SizeOfInfo >= sizeof mode info" not in BOOT:
     raise AssertionError("GOP mode information size is not validated")
-if "section .kernel_header progbits alloc" not in KERNEL:
-    raise AssertionError("Kernel image header section does not declare its allocation attributes")
 
 
 # Validate that the early kernel owns its descriptor tables and has a handler
 # for each architectural exception vector. This is structural validation only.
 # The entry point clears memory, then Rust (kernel/rust/src/startup/kernel.rs)
 # runs every step in this order.
-if KERNEL.index("rep stosb") > KERNEL.index("call kernel_start"):
+if STARTUP.index('"rep stosb"') > STARTUP.index('"call {rust}"'):
     raise AssertionError("Kernel memory must be cleared before Rust runs")
 _steps = [STARTUP_PATH.find(step) for step in (
     "arch_init_descriptors();", "arch_serial_init();", "arch_verify_user_descriptors()", "arch_init_syscall()",

@@ -21,6 +21,8 @@ SECTIONS
     .text ALIGN(4096) :
     {
         __kernel_text_start = .;
+        /* The entry point is the first byte of the code. */
+        KEEP(*(.kernel_entry))
         *(.text*)
         /* The verifier rewalks the full fatal dispatcher and both writers. */
         KEEP(*(.exception_dispatch))
