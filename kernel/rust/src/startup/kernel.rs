@@ -151,7 +151,8 @@ unsafe fn check_firmware_tables(boot: *const BootInfo) {
     if status != 0 {
         // SAFETY: the record is resident.
         let error = unsafe { addr_of!((*info_record).last_error).read() };
-        print(walk_problem(error));
+        // SAFETY: the serial port is ready, and every text ends in a zero byte.
+        unsafe { arch_serial_write(walk_problem(error).as_ptr()) };
         if error == ERROR_RESOLVER {
             report_refused_page();
         }

@@ -24,8 +24,11 @@ fn mapping_problem(address: u64, found: &PagingResult) -> Option<&'static CStr> 
 
 const TEXT_SIZE: usize = 88;
 
-/// Copy `text` into a fixed-size buffer that ends in zeros.
-const fn padded(text: &str) -> [u8; TEXT_SIZE] {
+/// A message that always ends in at least one zero byte.
+type Text = [u8; TEXT_SIZE];
+
+/// Copy `text` into a [`Text`].
+const fn padded(text: &str) -> Text {
     let bytes = text.as_bytes();
     assert!(bytes.len() < TEXT_SIZE);
     let mut buffer = [0; TEXT_SIZE];
@@ -40,7 +43,7 @@ const fn padded(text: &str) -> [u8; TEXT_SIZE] {
 /// Why the firmware's page tables could not be read. The texts are stored in
 /// the table itself: a table of pointers would need addresses fixed at link
 /// time, which the kernel image does not allow.
-static WALK_PROBLEMS: [(u32, [u8; TEXT_SIZE]); 5] = [
+static WALK_PROBLEMS: [(u32, Text); 5] = [
     (ERROR_RESOLVER, padded("Project Assembly: UEFI identity resolver rejected a page-table physical page\r\n")),
     (ERROR_NOT_PRESENT, padded("Project Assembly: initial page-table walk found a non-present entry\r\n")),
     (ERROR_RESERVED, padded("Project Assembly: initial page-table walk found reserved address bits\r\n")),
@@ -48,13 +51,15 @@ static WALK_PROBLEMS: [(u32, [u8; TEXT_SIZE]); 5] = [
     (ERROR_UNSUPPORTED, padded("Project Assembly: initial page-table walk rejected paging context metadata\r\n")),
 ];
 
+static OTHER_WALK_PROBLEM: Text =
+    padded("Project Assembly: initial page-table walk failed with another paging error\r\n");
+
 /// Describe why the firmware's page tables could not be read.
-fn walk_problem(error: u32) -> &'static CStr {
+fn walk_problem(error: u32) -> &'static Text {
     WALK_PROBLEMS
         .iter()
         .find(|(known, _)| *known == error)
-        .and_then(|(_, text)| CStr::from_bytes_until_nul(text).ok())
-        .unwrap_or(c"Project Assembly: initial page-table walk failed with another paging error\r\n")
+        .map_or(&OTHER_WALK_PROBLEM, |(_, text)| text)
 }
 
 #[cfg(target_os = "none")]
