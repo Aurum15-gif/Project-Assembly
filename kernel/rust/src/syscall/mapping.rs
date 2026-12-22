@@ -57,7 +57,7 @@ pub(super) struct File {
     pub writable: bool,
 }
 
-const FILE_MAPPING_LIMIT: usize = 32;
+const FILE_MAPPING_LIMIT: usize = 16;
 
 #[derive(Clone, Copy)]
 pub(crate) struct FileMapping {
@@ -956,7 +956,6 @@ mod tests {
         assert_eq!(reads, [
             (LIBRARY.node, 0, PAGE),
             (LIBRARY.node, PAGE, 0x804),
-            (LIBRARY.node, 2 * PAGE, 0),
         ].to_vec());
         assert!(space.is_mapped(at, at + 3 * PAGE));
         assert_eq!(mappings.exact(at, at + 3 * PAGE).unwrap().offset, 0);
@@ -991,7 +990,6 @@ mod tests {
         assert_eq!(moved as u64, new);
         assert_eq!(reads, [
             (LIBRARY.node, PAGE, 0x804),
-            (LIBRARY.node, 2 * PAGE, 0),
         ].to_vec());
         assert!(space.is_free(at, at + PAGE));
         assert!(space.is_mapped(new, new + 2 * PAGE));
