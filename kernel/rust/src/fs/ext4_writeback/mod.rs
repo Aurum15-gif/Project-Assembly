@@ -552,8 +552,8 @@ pub unsafe extern "sysv64" fn ext4_snapshot_sync() -> i64 {
         }
         match (*work).run() {
             Ok(()) => {
-                let shared = reschedule_shared_mapping_rows(&mut *rows);
-                state.write_volatile(if shared { 2 } else { 0 });
+                rows.write([0; ROWS]);
+                state.write_volatile(0);
                 0
             }
             Err(Refusal::NoSpace) => ENOSPC,

@@ -50,19 +50,25 @@ pub(super) const DIRTY_DATA: u8 = 1;
 /// Writable shared mappings remain writeback-dirty across successful syncs.
 pub(super) const DIRTY_SHARED_MAPPING_DATA: u8 = 1 << 6;
 
-/// Clear successfully synchronized rows while keeping shared files scheduled
-/// for the next sync. Returns whether any sticky shared row remains.
-pub(super) fn reschedule_shared_mapping_rows(rows: &mut [u8; MAX_NODES as usize]) -> bool {
-    let mut shared = false;
-    for flags in rows {
-        if *flags & DIRTY_SHARED_MAPPING_DATA != 0 {
-            *flags = DIRTY_DATA | DIRTY_SHARED_MAPPING_DATA;
-            shared = true;
-        } else {
-            *flags = 0;
+/// Bits in the separate per-row MAP_SHARED pin table.
+pub(super) const SHARED_MAPPING_PIN: u8 = 1;
+pub(super) const SHARED_MAPPING_WRITABLE: u8 = 2;
+
+/// Re-arm writable shared rows immediately before an explicit snapshot sync.
+/// Writable PTEs do not trap on stores, so their rows must be marked dirty
+/// again for each sync after the previous successful sync cleared its table.
+pub(super) fn rearm_shared_mapping_rows(
+    pins: &[u8; MAX_NODES as usize],
+    rows: &mut [u8; MAX_NODES as usize],
+) -> bool {
+    let mut writable = false;
+    for (&pin, flags) in pins.iter().zip(rows.iter_mut()) {
+        if pin & SHARED_MAPPING_WRITABLE != 0 {
+            *flags |= DIRTY_DATA | DIRTY_SHARED_MAPPING_DATA;
+            writable = true;
         }
     }
-    shared
+    writable
 }
 
 /// Return a complete block pointer only when both its start and end are
@@ -2720,32 +2726,44 @@ mod tests {
     }
 
     #[test]
-    fn successful_writeback_keeps_writable_shared_rows_dirty() {
+    fn explicit_sync_rearms_only_writable_shared_rows() {
+        let mut pins = [0u8; MAX_NODES as usize];
         let mut dirty = [0u8; MAX_NODES as usize];
-        dirty[0] = DIRTY_DATA | DIRTY_SHARED_MAPPING_DATA | 32;
-        dirty[1] = DIRTY_DATA | 2;
-        dirty[2] = 2;
+        pins[0] = SHARED_MAPPING_PIN;
+        pins[1] = SHARED_MAPPING_PIN | SHARED_MAPPING_WRITABLE;
+        pins[2] = SHARED_MAPPING_PIN | SHARED_MAPPING_WRITABLE;
+        dirty[0] = 2;
+        dirty[1] = 8;
+        dirty[3] = DIRTY_DATA;
 
-        assert!(reschedule_shared_mapping_rows(&mut dirty));
+        assert!(rearm_shared_mapping_rows(&pins, &mut dirty));
         assert_eq!(
             &dirty[..4],
-            &[DIRTY_DATA | DIRTY_SHARED_MAPPING_DATA, 0, 0, 0],
+            &[
+                2,
+                8 | DIRTY_DATA | DIRTY_SHARED_MAPPING_DATA,
+                DIRTY_DATA | DIRTY_SHARED_MAPPING_DATA,
+                DIRTY_DATA,
+            ],
         );
-        // A second completed sync must not forget mappings whose PTEs remain
-        // writable and can receive stores without entering the kernel.
-        assert!(reschedule_shared_mapping_rows(&mut dirty));
+        // Successful writeback may clear the dirty table. The next explicit
+        // sync re-arms the same live writable mappings again.
+        dirty.fill(0);
+        assert!(rearm_shared_mapping_rows(&pins, &mut dirty));
         assert_eq!(
             &dirty[..4],
-            &[DIRTY_DATA | DIRTY_SHARED_MAPPING_DATA, 0, 0, 0],
+            &[0, DIRTY_DATA | DIRTY_SHARED_MAPPING_DATA,
+              DIRTY_DATA | DIRTY_SHARED_MAPPING_DATA, 0],
         );
     }
 
     #[test]
-    fn unshared_rows_are_cleared_after_writeback() {
+    fn read_only_shared_pins_do_not_force_data_writeback() {
+        let mut pins = [0u8; MAX_NODES as usize];
         let mut dirty = [0u8; MAX_NODES as usize];
-        dirty[0] = DIRTY_DATA | 2 | 8;
-        dirty[1] = 8 | 32;
-        assert!(!reschedule_shared_mapping_rows(&mut dirty));
+        pins[0] = SHARED_MAPPING_PIN;
+        pins[1] = SHARED_MAPPING_PIN;
+        assert!(!rearm_shared_mapping_rows(&pins, &mut dirty));
         assert!(dirty.iter().all(|&flags| flags == 0));
     }
 

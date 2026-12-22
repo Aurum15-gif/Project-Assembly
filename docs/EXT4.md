@@ -146,13 +146,13 @@ conservatively retained until restart: process page-table roots can be
 dormant after fork, so this avoids resizing or reusing pages that another
 process may still map, even after the current process unmaps.
 
-Writable shared rows remain scheduled for data writeback after a successful
-sync. User stores through an already-writable mapping do not trap, so the
-kernel cannot observe a later store to re-arm the dirty bit after `fsync`.
-As a correctness-first policy, each later sync writes those mapped file rows
-again until the system is restarted; other rows have their dirty flags cleared
-normally. Creating a writable shared mapping while the snapshot is already in
-the unsupported metadata-dirty state fails with `EOPNOTSUPP`.
+Writable shared rows are re-armed in the dirty-row table immediately before
+each explicit sync. Stores through already-writable PTEs do not trap, so the
+kernel cannot mark a later store dirty after `fsync`; re-arming ensures the
+next sync writes those rows again without keeping the whole snapshot globally
+dirty between sync calls. Read-only mappings pin the allocation but do not
+force data writeback. Creating a writable shared mapping while the snapshot
+is already in the unsupported metadata-dirty state fails with `EOPNOTSUPP`.
 
 
 
