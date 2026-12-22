@@ -36,6 +36,7 @@ global_asm!(
 /// stack. The image file leaves out the kernel's cleared memory, so clear it,
 /// including the first stack, before Rust uses any of it.
 #[no_mangle]
+#[link_section = ".kernel_entry"]
 #[unsafe(naked)]
 unsafe extern "sysv64" fn kernel_entry() -> ! {
     naked_asm!(
