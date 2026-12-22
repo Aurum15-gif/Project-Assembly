@@ -45,6 +45,9 @@ const OPEN: u64 = 2;
 const CLOSE: u64 = 3;
 const LSEEK: u64 = 8;
 const PREAD: u64 = 17;
+const PAUSE: u64 = 34;
+const ALARM: u64 = 37;
+const SETITIMER: u64 = 38;
 const OPENAT: u64 = 257;
 const O_DIRECTORY: u64 = 0x1_0000;
 
@@ -55,6 +58,7 @@ const EINTR: i64 = -4;
 const EAGAIN: i64 = -11;
 const ETIMEDOUT: i64 = -110;
 const SIGUSR1: u64 = 10;
+const SA_RESTORER: u64 = 0x0400_0000;
 /// What `pthread_create` asks for.
 const THREAD: u64 = 0x3d_0f00;
 const STACK: u64 = 16384;
@@ -258,7 +262,6 @@ fn check_all() -> ! {
     require(futex(&GATE, WAIT, 1, [0; 3]) == EAGAIN, 80);
 
     // A signal reaches the thread it was sent to.
-    const SA_RESTORER: u64 = 0x0400_0000;
     let action = [handler as *const () as u64, SA_RESTORER, restorer as *const () as u64, 0];
     require(call(RT_SIGACTION, [SIGUSR1, action.as_ptr() as u64, 0, 8, 0, 0]) == 0, 81);
     let thread = start(2, wait_for_signal);
@@ -322,6 +325,35 @@ fn use_many_pipes() -> ! {
         let byte = 1u8;
         require(call(WRITE, [u64::from(pipe[1]), &raw const byte as u64, 1, 0, 0, 0]) == 1, 98);
     }
+    exit(0)
+}
+
+static ALARMS: AtomicU32 = AtomicU32::new(0);
+
+extern "sysv64" fn count_alarm(signal: u32) {
+    require(signal == 14, 180);
+    ALARMS.fetch_add(1, SeqCst);
+}
+
+/// Timers interrupt a program that waits and one that only computes.
+fn check_alarm() -> ! {
+    const MILLISECONDS: u64 = 1000;
+    let action = [count_alarm as *const () as u64, SA_RESTORER, restorer as *const () as u64, 0];
+    require(call(RT_SIGACTION, [14, action.as_ptr() as u64, 0, 8, 0, 0]) == 0, 181);
+    require(call(ALARM, [100, 0, 0, 0, 0, 0]) == 0, 182);
+    let mut old = [0u64; 4];
+    let once = [0, 0, 0, 20 * MILLISECONDS];
+    let place = &raw mut old as u64;
+    require(call(SETITIMER, [0, once.as_ptr() as u64, place, 0, 0, 0]) == 0, 183);
+    require(old[0] == 0 && old[1] == 0 && (90..=100).contains(&old[2]), 184);
+    require(call(PAUSE, [0; 6]) == EINTR && ALARMS.load(SeqCst) == 1, 185);
+    require(call(ALARM, [0; 6]) == 0, 186);
+    let again = [0, 20 * MILLISECONDS, 0, 20 * MILLISECONDS];
+    require(call(SETITIMER, [0, again.as_ptr() as u64, 0, 0, 0, 0]) == 0, 187);
+    while ALARMS.load(SeqCst) < 4 {
+        core::hint::spin_loop();
+    }
+    require(call(ALARM, [0; 6]) == 1, 188);
     exit(0)
 }
 
@@ -605,6 +637,7 @@ extern "sysv64" fn run(stack: *const u64) -> ! {
         b'n' => check_event_files(),
         b's' => check_sockets(),
         b'o' => open_many_files(),
+        b'c' => check_alarm(),
         b'f' => loop {
             core::hint::spin_loop();
         },

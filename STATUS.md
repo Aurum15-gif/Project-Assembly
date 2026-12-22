@@ -568,7 +568,7 @@ them, so each is built with the first item that does:
   have 252 regular files and 64 directories open at once, but no more than
   about 120 different ones, because it keeps 128 files' metadata in memory.
 - **Signals and terminals:** stopping and continuing processes (job control),
-  `alarm` and `setitimer`, `int3` as `SIGTRAP`, `vhangup`.
+  the timers of `setitimer` that count processor time, `int3` as `SIGTRAP`, `vhangup`.
 - **`/dev`, `/proc`, `/sys`:** `ptmx`, listing the built-in
   device files; `/proc/self`, per-PID directories, `mounts`, `cpuinfo`, `meminfo`
   and `stat`; a minimal `/sys`; `mount` for all three.

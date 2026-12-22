@@ -5,7 +5,7 @@ use super::signal_frame::{information, places, SignalFrame, FRAME_SIZE};
 use super::*;
 use crate::irq_frame::IrqFrame;
 use crate::mm::user_memory::{kernel as memory, PAGE};
-use crate::syscall::{credentials, event_files, fd_table, nr, robust_list, rseq, sigaltstack, signal_state, terminal, plan_query::{kernel_user_range_readable, kernel_user_range_writable}, set_tid_address};
+use crate::syscall::{credentials, event_files, fd_table, itimer, nr, robust_list, rseq, sigaltstack, signal_state, terminal, plan_query::{kernel_user_range_readable, kernel_user_range_writable}, set_tid_address};
 use core::arch::asm;
 use core::mem::size_of;
 
@@ -290,6 +290,7 @@ fn load(process: &Process, frame: &mut IrqFrame) {
 /// Forget all processes but the first, before a new program starts.
 pub fn reset() {
     table().reset();
+    itimer::reset();
     request(Request::None);
 }
 
@@ -551,7 +552,7 @@ fn go_on(
     table: &mut Table, frame: &mut IrqFrame, mut fate: Result<State, End>, mut may_go_on: bool,
 ) -> Next {
     loop {
-        send_terminal_signals(table);
+        send_kernel_signals(table);
         if let Ok(state) = &mut fate {
             if let Some(signal) = act_on_signals(table, frame, state) {
                 frame.rdi = 128 + u64::from(signal);
@@ -593,7 +594,7 @@ fn go_on(
             if terminal::poll() | event_files::poll() {
                 table.changes = table.changes.wrapping_add(1);
             }
-            send_terminal_signals(table);
+            send_kernel_signals(table);
             if let Some(before) = table.switch(time()) {
                 break before;
             }
@@ -636,7 +637,11 @@ fn publish(process: &mut Process) {
 }
 
 /// Characters like Ctrl-C signal the foreground group.
-fn send_terminal_signals(table: &mut Table) {
+fn send_kernel_signals(table: &mut Table) {
+    const SIGALRM: u32 = 14;
+    itimer::expire(|pid| {
+        table.send(Selection::Pid(pid), SIGALRM, Sender::KERNEL, |_| true);
+    });
     let (group, mut signals) = terminal::take_signals();
     while signals != 0 {
         let signal = signals.trailing_zeros() + 1;
@@ -864,6 +869,7 @@ fn end_all(table: &mut Table) {
 /// Close what the running process holds and leave a zombie.
 fn end(table: &mut Table, running: &Process, status: u32) {
     threads::end_others(table);
+    itimer::stop(running.pid);
     // Other processes may share the memory of these locks.
     threads::give_up_locks(table, running.thread);
     for fd in 0..fd_table::NOFILE_LIMIT as u64 {

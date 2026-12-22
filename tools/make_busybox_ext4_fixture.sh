@@ -81,6 +81,9 @@ test $? -eq 6 || exit 59
 /tests/thread open-files
 code=$?
 test $code -eq 0 || { echo "open file check $code failed"; exit 67; }
+/tests/thread clock
+code=$?
+test $code -eq 0 || { echo "alarm check $code failed"; exit 68; }
 /tests/thread watch
 code=$?
 test $code -eq 0 || { echo "epoll check $code failed"; exit 63; }
