@@ -188,8 +188,8 @@ pub unsafe extern "sysv64" fn ext4_user_mark_data_dirty(row: u64) -> i64 {
 #[no_mangle]
 pub static mut EXT4_SHARED_MAPPING_PINS: [u8; MAX_NODES as usize] = [0; MAX_NODES as usize];
 
-/// Pin an ext4 row for MAP_SHARED. Writable mappings also set a sticky
-/// writeback bit so stores after fsync are included in every later sync.
+/// Pin an ext4 row for MAP_SHARED. Writable mappings also record that the
+/// row must be marked dirty before every later sync.
 #[no_mangle]
 pub unsafe extern "sysv64" fn ext4_user_mark_shared_mapping(
     row: u64, writable: u64,

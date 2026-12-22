@@ -47,7 +47,7 @@ const NAMESPACE_BYTES: u64 = NAMESPACE_TIMES + MAX_NODES as u64 * NODE_TIMES_BYT
 /// Such a row must continue to be written at later sync calls because stores
 /// through an already-writable PTE do not trap and cannot re-mark dirtiness.
 pub(super) const DIRTY_DATA: u8 = 1;
-/// Writable shared mappings remain writeback-dirty across successful syncs.
+/// Marks file data rows whose writable shared mappings must be re-armed at sync.
 pub(super) const DIRTY_SHARED_MAPPING_DATA: u8 = 1 << 6;
 
 /// Bits in the separate per-row MAP_SHARED pin table.
