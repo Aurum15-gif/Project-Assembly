@@ -52,6 +52,7 @@ pub static mut kernel_user_mmap_limit: u64 = 0;
 #[derive(Clone, Copy)]
 pub(super) struct File {
     pub node: u64,
+    pub node_index: u8,
     pub size: u64,
     pub readable: bool,
     pub writable: bool,
@@ -76,7 +77,7 @@ impl FileMapping {
     const EMPTY: Self = Self { start: 0, end: 0, meta: 0 };
 
     fn new(start: u64, end: u64, node_index: u8, offset: u64, file_size: u64) -> Option<Self> {
-        if start >= end || u32::try_from(file_size).is_err() || offset & PAGE_MASK != 0 {
+        if start >= end || node_index >= 128 || u32::try_from(file_size).is_err() || offset & PAGE_MASK != 0 {
             return None;
         }
         let file_size = file_size as u32;
@@ -540,7 +541,7 @@ fn grow_mapping<M: Memory, const WORDS: usize>(
 ) -> Result<(), Error> {
     if let Some(backing) = backing {
         let mut fill = |index: u64, frame: u64| {
-            let Some(from) = u64::from(backing.offset)
+            let Some(from) = backing.offset()
                 .checked_add(from_offset)
                 .and_then(|offset| index.checked_mul(PAGE).and_then(|delta| offset.checked_add(delta)))
             else {
@@ -737,9 +738,9 @@ fn discard_tracked<M: Memory, const WORDS: usize>(
             let Some(from) = backing.offset().checked_add(page - backing.start) else {
                 return EOVERFLOW;
             };
-            let count = u64::from(backing.file_size).saturating_sub(from).min(PAGE);
+            let count = if backing.beyond_eof() { 0 } else { backing.file_size().saturating_sub(from).min(PAGE) };
             let mut fill = |_, frame| {
-                if count == 0 { Ok(()) } else { read(backing.node, from, count, frame) }
+                if count == 0 { Ok(()) } else { read(u64::from(backing.node_index()), from, count, frame) }
             };
             if let Err(error) = space.map(page, page + PAGE, access, false, Some(&mut fill)) {
                 return errno(error);
@@ -872,7 +873,7 @@ mod tests {
     const ARENA: (u64, u64) = (0x5000_0000_0000, 0x7000_0000_0000);
     const TOP: u64 = ARENA.1;
     const SHARED_DATA: u64 = 0x8000_0000;
-    const LIBRARY: File = File { node: 7, size: 0x1804, readable: true, writable: false };
+    const LIBRARY: File = File { node: 7, node_index: 7, size: 0x1804, readable: true, writable: false };
 
     fn call(hint: u64, length: u64, protection: u64, flags: u64, offset: u64) -> IrqFrame {
         IrqFrame { rdi: hint, rsi: length, rdx: protection, r10: flags, r9: offset, ..IrqFrame::default() }
@@ -1057,12 +1058,13 @@ mod tests {
         for index in 0..FILE_MAPPING_LIMIT {
             let start = 0x2000_0000 + index as u64 * 2 * PAGE;
             assert!(mappings.insert(FileMapping::new(
-                    start, start + PAGE, (index as u8 + 1), 0, PAGE,
+                    start, start + PAGE, index as u8 + 1, 0, PAGE,
                 ).unwrap(),));
         }
         let start = 0x3000_0000;
-        assert!(!mappings.insert(FileMapping::new(            start, start + PAGE, u8::MAX, 0, PAGE,)));
-        assert_eq!(mappings.entries.iter().filter(|mapping| mapping.node != 0).count(),
+        let full = FileMapping::new(start, start + PAGE, 127, 0, PAGE).unwrap();
+        assert!(!mappings.insert(full));
+        assert_eq!(mappings.entries.iter().filter(|mapping| mapping.end != 0).count(),
             FILE_MAPPING_LIMIT);
     }
 
