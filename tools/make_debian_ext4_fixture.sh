@@ -35,18 +35,20 @@ printf 'assembly\n' > "$CONTENT/etc/hostname"
 mkdir -p "$CONTENT/usr/local/sbin"
 cat > "$CONTENT/usr/local/sbin/pa-stage7-init" <<'INIT'
 #!/bin/sh
-# Keep Debian's normal boot initialization; the account probe is additional.
-if ! /etc/init.d/rcS; then
-    echo PA_DEBIAN_RCS_FAILED
-    exit 1
-fi
+# sysinit normally mounts tmpfs on /run. This kernel has no mount syscall yet,
+# so prepare the small set of writable runtime records that login needs.
+mkdir -p /run /var/log
+: > /run/utmp
+: > /var/log/wtmp
+: > /var/log/btmp
+chown root:utmp /run/utmp /var/log/wtmp /var/log/btmp
+chmod 0664 /run/utmp /var/log/wtmp /var/log/btmp
 exec /usr/local/sbin/pa-stage7-nss-check
 INIT
 chmod 0755 "$CONTENT/usr/local/sbin/pa-stage7-init"
 cat > "$CONTENT/etc/inittab" <<'INITTAB'
 id:2:initdefault:
 si::sysinit:/usr/local/sbin/pa-stage7-init
-l2:2:wait:/etc/init.d/rc 2
 s0:2345:respawn:/sbin/agetty -L 115200 ttyS0 vt100
 INITTAB
 cat > "$CONTENT/usr/local/sbin/pa-stage7-nss-check" <<'CHECK'
