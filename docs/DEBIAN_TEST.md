@@ -24,9 +24,9 @@ by agetty, confirms whether `stage7` was passed and remains in NSS, and prints
 the terminal name, device metadata, login mode and active PAM login/auth/
 account policy before execing the unmodified `/bin/login` with the exact
 agetty arguments. It verifies both that stdin is a tty and that the
-controlling-terminal path `/dev/tty` can be opened. It checks both
-`TCGETS` and `TCSETS` by briefly disabling and restoring terminal echo,
-then execs stock login. If the custom getty login hook inherits the serial
+controlling-terminal path `/dev/tty` opens read/write and accepts
+`TCGETS`/`TCSETS` operations through that descriptor, briefly disabling and
+restoring terminal echo. It then execs stock login. If the custom getty login hook inherits the serial
 descriptor without a controlling session, it uses util-linux
 `setsid --ctty --wait` to establish a session and acquire that already-open
 terminal through the kernel before execing stock login. The fixture leaves

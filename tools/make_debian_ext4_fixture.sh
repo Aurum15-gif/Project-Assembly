@@ -129,11 +129,11 @@ echo PA_DEBIAN_LOGIN_DIAGNOSTICS_END
 # PAM conversation opens /dev/tty, not merely stdin. If getty left the
 # terminal attached to a different/no session, create a session leader and
 # acquire the already-open serial terminal before starting stock login.
-if (exec 9</dev/tty) 2>/dev/null; then
-    echo PA_DEBIAN_CONTROLLING_TTY_OK
+if (exec 9<>/dev/tty && /usr/bin/stty -echo <&9 && /usr/bin/stty echo <&9) 2>/dev/null; then
+    echo PA_DEBIAN_CONTROLLING_TTY_RDWR_OK
     exec /bin/login "$@"
 else
-    echo PA_DEBIAN_CONTROLLING_TTY_MISSING
+    echo PA_DEBIAN_CONTROLLING_TTY_RDWR_MISSING
     exec /usr/bin/setsid --ctty --wait /bin/login "$@"
 fi
 LOGIN

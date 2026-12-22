@@ -554,10 +554,11 @@ something from a later item, build that piece as part of the current item.
 ### 1. Debian userland boots to a login shell
 
 The serial login-shell acceptance test is not passing yet. Fixture-only
-PAM probes trace the PAM user, tty and whether the unchanged common-auth stack
-succeeds, without exposing credentials. **Test:** `make debian-test` boots a
-pinned, unmodified Debian root filesystem under QEMU, logs in on the serial
-console and checks a shell command's output
+diagnostics verify the account database, serial device identity and
+read/write controlling-terminal operations while leaving Debian's PAM policy
+unchanged. **Test:** `make debian-test` boots a pinned, unmodified Debian root
+filesystem under QEMU, logs in on the serial console and checks a shell
+command's output
 ([docs/DEBIAN_TEST.md](docs/DEBIAN_TEST.md)). GitHub Actions requires it for
 every change to the kernel.
 
