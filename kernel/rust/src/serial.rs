@@ -8,6 +8,7 @@ const LINE: u16 = DATA + 3;
 const MODEM: u16 = DATA + 4;
 const STATUS: u16 = DATA + 5;
 const THRE: u8 = 0x20;
+const RECEIVED: u8 = 1;
 const POLL_LIMIT: u32 = 0x10000;
 
 trait Uart {
@@ -117,6 +118,20 @@ pub(crate) mod hardware {
     pub unsafe extern "sysv64" fn arch_serial_init() {
         ready_flag().store(0, Ordering::Release);
         ready_flag().store(u8::from(initialize(&mut Com1)), Ordering::Release);
+    }
+
+    /// The next byte that has arrived, if any.
+    pub(crate) fn receive() -> Option<u8> {
+        if ready_flag().load(Ordering::Acquire) != 1 || Com1.status() & RECEIVED == 0 {
+            return None;
+        }
+        let value: u8;
+        // SAFETY: reads the UART's receive register at CPL0.
+        unsafe {
+            core::arch::asm!("in al, dx", in("dx") DATA, out("al") value,
+                             options(nomem, nostack, preserves_flags));
+        }
+        Some(value)
     }
 
     /// # Safety

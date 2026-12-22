@@ -36,7 +36,7 @@ fn classify_writev_descriptor(state: u32) -> Result<WritevKind, i64> {
         return Err(ERRNO_EBADF);
     }
     let kind = state & FD_TYPE_MASK;
-    if kind == u32::from(fd_table::FD_CONSOLE) {
+    if fd_table::is_terminal(kind) {
         return Ok(WritevKind::Console);
     }
     if let Some(index) = fd_table::device_index(kind) {
@@ -89,7 +89,6 @@ unsafe extern "C" {
 
 #[cfg(not(test))]
 unsafe extern "sysv64" {
-    fn arch_serial_write_bytes(data: *const u8, count: usize);
 }
 
 #[cfg(all(not(test), target_os = "none"))]
@@ -156,11 +155,8 @@ fn write_console_iovecs(address: u64, count: u64, total: u64) -> i64 {
             return ERRNO_EFAULT;
         };
         if iovec.len != 0 {
-            let Ok(length) = usize::try_from(iovec.len) else {
-                return ERRNO_EINVAL;
-            };
             // SAFETY: the complete iovec source span passed the user read-range check.
-            unsafe { arch_serial_write_bytes(iovec.base as *const u8, length) };
+            unsafe { super::terminal::write(iovec.base, iovec.len) };
         }
         index += 1;
     }

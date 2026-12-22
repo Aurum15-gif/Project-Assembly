@@ -274,6 +274,7 @@ pub extern "sysv64" fn kernel_elf64_run_init_packed()->u64{
     if namespace_empty(){return packed_result(1,0);}
     // SAFETY: the former CPL3 smoke has exited; BSP owns process state.
     unsafe{kernel_user_process_reset();}
+    crate::syscall::terminal::reset();
 
     let (main_row,argc)=match lookup_main(){
         Ok(v)=>v,Err(ENOENT)=>return packed_result(1,0),

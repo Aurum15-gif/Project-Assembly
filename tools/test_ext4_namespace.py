@@ -2866,7 +2866,16 @@ class SnapshotAttributeSyscallTests(SnapshotPathFixture):
             ((self.FCHOWN, 200, -1, -1), -9),
         ):
             self.assertEqual(self.syscall(*args), error)
-        for state in (0x81, 0x14, 0x24, 0xc4):
+        # A device file keeps its owner and mode in memory.
+        self.fds[5] = 0x81
+        saved = self.caps.value
+        self.assertEqual(self.syscall(self.FCHOWN, 5, 0, 5), -1)
+        self.caps.value = 0b1001  # CAP_CHOWN and CAP_FOWNER
+        for mode, group in ((0o600, 5), (0o620, 0)):
+            self.assertEqual(self.syscall(self.FCHMOD, 5, mode), 0)
+            self.assertEqual(self.syscall(self.FCHOWN, 5, 0, group), 0)
+        self.caps.value = saved
+        for state in (0x14, 0x24, 0xc4):
             self.fds[5] = state
             self.assertEqual(self.syscall(self.FCHMOD, 5, 0), -1)
             self.assertEqual(self.syscall(self.FCHOWN, 5, 0, -1), -1)

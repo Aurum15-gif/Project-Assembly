@@ -44,7 +44,7 @@ unsafe fn read_timespec(address: u64) -> Timespec {
 
 /// Return ceil/truncated TSC ticks using the same multiply/divide sequence as
 /// the previous x86 syscall path (unsigned 128-bit product, divided by 1e9).
-fn ticks_for_nanoseconds(nanoseconds: u64, tsc_hz: u64) -> u64 {
+pub(super) fn ticks_for_nanoseconds(nanoseconds: u64, tsc_hz: u64) -> u64 {
     let ticks: u64;
     // SAFETY: MUL produces the full RDX:RAX product and DIV performs unsigned
     // division by the fixed nonzero NSEC_PER_SEC constant.

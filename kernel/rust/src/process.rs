@@ -19,7 +19,7 @@ pub enum State {
     Free,
     Ready,
     /// Make the system call again once `Table::changes` differs from this.
-    Retry(u64),
+    Retry(u64, u64),
     /// Continue at this processor time.
     Sleeping(u64),
     /// Lent its memory to this child, until the child ends.
@@ -212,7 +212,7 @@ impl Table {
             let Some(process) = self.processes.get_mut(index) else { continue };
             let again = match process.state {
                 State::Ready => false,
-                State::Retry(seen) if seen != self.changes => true,
+                State::Retry(seen, until) if seen != self.changes || now >= until => true,
                 State::Sleeping(until) if now >= until => false,
                 _ => continue,
             };
@@ -270,6 +270,12 @@ impl Table {
         0
     }
 
+    /// The session a process group belongs to.
+    pub fn session_of_group(&self, group: u32) -> Option<u32> {
+        self.processes.iter().find(|process| process.exists() && process.group == group)
+            .map(|process| process.session)
+    }
+
     /// `setsid`: the caller leads a new session and a new group.
     pub fn new_session(&mut self) -> i64 {
         let pid = self.current().pid;
@@ -321,7 +327,7 @@ mod tests {
     fn a_waiting_call_is_repeated_only_after_another_call_completed() {
         let mut table = table();
         table.add_child(Process::NONE);
-        table.current_mut().unwrap().state = State::Retry(table.changes);
+        table.current_mut().unwrap().state = State::Retry(table.changes, 100);
         assert_eq!(table.switch(0), Some(false));
         table.current_mut().unwrap().state = State::Sleeping(10);
         assert_eq!(table.switch(9), None);

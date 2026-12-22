@@ -252,7 +252,7 @@ fn readv_target(state: u32) -> Result<ReadvTarget, i64> {
         return Err(ERRNO_EBADF);
     }
     let kind = state & FD_TYPE_MASK;
-    if kind == u32::from(fd_table::FD_CONSOLE) {
+    if fd_table::is_terminal(kind) {
         return Ok(ReadvTarget::Console);
     }
     if let Some(index) = fd_table::device_index(kind) {
@@ -509,6 +509,23 @@ fn readv_device(device: u32, iov: u64, iovcnt: u64) -> i64 {
     transferred
 }
 
+/// A terminal gives at most one line, so the first buffer with room gets it.
+#[cfg(not(test))]
+fn readv_terminal(fd: u64, iov: u64, iovcnt: u64) -> i64 {
+    for index in 0..iovcnt {
+        // SAFETY: the full iovec array was validated before this call.
+        match unsafe { read_iovec(iov, index) } {
+            Some(vector) if vector.length == 0 => {}
+            Some(vector) if kernel_user_range_writable(vector.base, vector.length) != 0 => {
+                // SAFETY: the whole destination was just checked.
+                return unsafe { super::terminal::read(fd, vector.base, vector.length) };
+            }
+            _ => return ERRNO_EFAULT,
+        }
+    }
+    0
+}
+
 /// Linux readv(fd, iov, iovcnt).
 #[cfg(not(test))]
 #[no_mangle]
@@ -527,8 +544,7 @@ pub extern "sysv64" fn kernel_user_readv(fd: u64, iov: u64, iovcnt: u64) -> i64 
         return 0;
     }
     match target {
-        // The console has no input source yet, so validated iovecs observe EOF.
-        ReadvTarget::Console => 0,
+        ReadvTarget::Console => readv_terminal(fd, iov, iovcnt),
         ReadvTarget::Pipe(index) => fd_table::wait_if_blocking(fd, readv_pipe(index, iov, iovcnt)),
         ReadvTarget::Device(index) => readv_device(index, iov, iovcnt),
         ReadvTarget::Ext4(index) => readv_regular_file(index, iov, iovcnt),

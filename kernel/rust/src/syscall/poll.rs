@@ -134,8 +134,9 @@ fn compute_revents(
     }
 
     let kind = state & 0x7f;
-    if kind == u32::from(fd_table::FD_CONSOLE) {
-        return events & POLLOUT;
+    if fd_table::is_terminal(kind) {
+        let input = if super::terminal::readable() { POLLIN } else { 0 };
+        return events & (POLLOUT | input);
     }
     if fd_table::device_index(kind).is_some() {
         return events & (POLLIN | POLLOUT);
@@ -185,79 +186,171 @@ fn compute_revents(
     0
 }
 
-/// Linux poll(fds, nfds, timeout) for the current single-task descriptor model.
-///
-/// Timeouts are not waited: without another runnable task or an input device,
-/// no additional readiness can arrive while this syscall is executing.
+/// The state of one descriptor.
+fn readiness(fd: i32, events: u16) -> u16 {
+    let state = fd_table::kernel_user_fd_state_impl(fd as u64);
+    let kind = state & 0x7f;
+    let index = (kind & fd_table::FD_PIPE_INDEX_MASK) as usize;
+    let plain = state == 0 || fd_table::is_terminal(kind) || fd_table::device_index(kind).is_some();
+    let pipe = u32::from(fd_table::FD_PIPE_READ) | u32::from(fd_table::FD_PIPE_WRITE);
+    let (count, readers, writers) =
+        if !plain && kind & pipe != 0 { pipe_state(index) } else { (0, 0, 0) };
+    let value = if !plain && kind & fd_table::FD_EVENTFD != 0 { eventfd_counter(index) } else { 0 };
+    compute_revents(state, events, count, readers, writers, value)
+}
+
+/// Make this system call again until a time limit in nanoseconds has passed.
+/// Returns false when it has.
+pub(super) fn wait(limit: Option<u64>) -> bool {
+    #[cfg(target_os = "none")]
+    if limit != Some(0) {
+        let (_, hz, _) = super::clock_entry::clock_snapshot();
+        let ticks = |limit| super::sleep::ticks_for_nanoseconds(limit, hz);
+        return crate::process::kernel::wait_for(limit.map(ticks));
+    }
+    let _ = limit;
+    false
+}
+
+/// Read a time limit made of seconds and a fraction of `unit` nanoseconds.
+#[cfg(not(test))]
+fn time_limit(address: u64, unit: u64) -> Result<Option<u64>, i64> {
+    const SECOND: u64 = 1_000_000_000;
+    if address == 0 {
+        return Ok(None);
+    }
+    if super::plan_query::kernel_user_range_readable(address, 16) == 0 {
+        return Err(ERRNO_EFAULT);
+    }
+    // SAFETY: both words were just checked; they may be unaligned.
+    let [seconds, fraction] = unsafe { (address as *const [i64; 2]).read_unaligned() };
+    if seconds < 0 || fraction < 0 || fraction as u64 >= SECOND / unit {
+        return Err(ERRNO_EINVAL);
+    }
+    // Nobody waits for more than thirty years.
+    Ok(Some((seconds as u64).min(SECOND) * SECOND + fraction as u64 * unit))
+}
+
+/// Linux poll(fds, nfds, timeout) with a timeout in milliseconds.
 #[no_mangle]
-pub extern "sysv64" fn kernel_user_poll(fds: u64, nfds: u64) -> i64 {
+pub extern "sysv64" fn kernel_user_poll(fds: u64, nfds: u64, timeout: i32) -> i64 {
+    poll(fds, nfds, u64::try_from(timeout).ok().map(|limit| limit * 1_000_000))
+}
+
+/// `ppoll`. The signal mask has no effect, as no signal can arrive yet.
+#[cfg(not(test))]
+pub(super) fn ppoll(fds: u64, nfds: u64, timeout: u64) -> i64 {
+    match time_limit(timeout, 1) {
+        Ok(limit) => poll(fds, nfds, limit),
+        Err(error) => error,
+    }
+}
+
+fn poll(fds: u64, nfds: u64, limit: Option<u64>) -> i64 {
     if nfds > MAX_POLL_FDS {
         return ERRNO_EINVAL;
     }
-    if nfds == 0 {
-        return 0;
-    }
-
-    let Some(length) = nfds.checked_mul(POLLFD_SIZE as u64) else {
-        return ERRNO_EINVAL;
-    };
-    if !user_range_is_writable(fds, length) {
+    let length = nfds * POLLFD_SIZE as u64;
+    if nfds != 0 && !user_range_is_writable(fds, length) {
         return ERRNO_EFAULT;
     }
 
     let mut ready_count = 0i64;
-    let mut index = 0usize;
-    let count = nfds as usize;
-    while index < count {
+    for index in 0..nfds as usize {
         let entry = (fds as *mut u8).wrapping_add(index * POLLFD_SIZE);
         // SAFETY: the range validator accepted all nfds * 8 bytes; these
         // unaligned fields are fully contained within the current pollfd.
-        let fd = unsafe { core::ptr::read_unaligned(entry.cast::<i32>()) };
-        // SAFETY: events is the 2-byte field at offset four in the validated row.
-        let events = unsafe { core::ptr::read_unaligned(entry.wrapping_add(4).cast::<u16>()) };
-
-        let revents = if fd < 0 {
-            0
-        } else {
-            let state = fd_table::kernel_user_fd_state_impl(fd as u64);
-            let kind = state & 0x7f;
-            let (pipe_count, pipe_readers, pipe_writers) =
-                if state != 0
-                    && kind & (u32::from(fd_table::FD_PIPE_READ)
-                        | u32::from(fd_table::FD_PIPE_WRITE)) != 0
-                {
-                    let index = (kind & fd_table::FD_PIPE_INDEX_MASK) as usize;
-                    pipe_state(index)
-                } else {
-                    (0, 0, 0)
-                };
-            let eventfd_value = if state != 0 && kind & fd_table::FD_EVENTFD != 0 {
-                let index = (kind & fd_table::FD_PIPE_INDEX_MASK) as usize;
-                eventfd_counter(index)
-            } else {
-                0
-            };
-            compute_revents(
-                state,
-                events,
-                pipe_count,
-                pipe_readers,
-                pipe_writers,
-                eventfd_value,
-            )
+        let (fd, events) = unsafe {
+            (entry.cast::<i32>().read_unaligned(), entry.wrapping_add(4).cast::<u16>().read_unaligned())
         };
-
+        let revents = if fd < 0 { 0 } else { readiness(fd, events) };
         // SAFETY: revents is the 2-byte field at offset six in the validated row.
-        unsafe {
-            core::ptr::write_unaligned(entry.wrapping_add(6).cast::<u16>(), revents);
-        }
-        if revents != 0 {
-            ready_count += 1;
-        }
-        index += 1;
+        unsafe { entry.wrapping_add(6).cast::<u16>().write_unaligned(revents) };
+        ready_count += i64::from(revents != 0);
     }
-
+    if ready_count == 0 {
+        wait(limit);
+    }
     ready_count
+}
+
+/// The three sets of `select`: what they ask for and which answers count.
+const SETS: [(u16, u16); 3] = [
+    (POLLIN, POLLIN | POLLHUP | POLLERR),
+    (POLLOUT, POLLOUT | POLLERR),
+    (0, 0), // Nothing here has exceptional conditions.
+];
+
+/// `select` and `pselect6`, whose time limits count fractions of `unit`
+/// nanoseconds. Unlike Linux, they do not store the time that was left.
+#[cfg(not(test))]
+pub(super) fn select(frame: &super::IrqFrame, unit: u64) -> i64 {
+    let limit = match time_limit(frame.r8, unit) {
+        Ok(limit) => limit,
+        Err(error) => return error,
+    };
+    let count = frame.rdi as i32;
+    if count < 0 {
+        return ERRNO_EINVAL;
+    }
+    let count = (count as usize).min(MAX_POLL_FDS as usize);
+    let sets = [frame.rsi, frame.rdx, frame.r10];
+    let mut words = [[0u64; 16]; 3];
+    let used = count.div_ceil(64);
+    for (set, words) in sets.iter().zip(&mut words) {
+        if *set == 0 || used == 0 {
+            continue;
+        }
+        if !user_range_is_writable(*set, used as u64 * 8) {
+            return ERRNO_EFAULT;
+        }
+        for (index, word) in words.iter_mut().take(used).enumerate() {
+            // SAFETY: inside the range that was just checked.
+            *word = unsafe { ((*set + index as u64 * 8) as *const u64).read_unaligned() };
+        }
+    }
+    let ready = match select_ready(&mut words, count, readiness) {
+        Ok(ready) => ready,
+        Err(error) => return error,
+    };
+    if ready == 0 && wait(limit) {
+        return 0; // The sets still hold the question.
+    }
+    for (set, words) in sets.iter().zip(&words) {
+        for (index, word) in words.iter().take(if *set == 0 { 0 } else { used }).enumerate() {
+            // SAFETY: checked above.
+            unsafe { ((*set + index as u64 * 8) as *mut u64).write_unaligned(*word) };
+        }
+    }
+    ready
+}
+
+/// Leave only the ready descriptors in the sets and count them.
+fn select_ready(
+    sets: &mut [[u64; 16]; 3], count: usize, readiness: impl Fn(i32, u16) -> u16,
+) -> Result<i64, i64> {
+    const ERRNO_EBADF: i64 = -9;
+    let mut ready = 0;
+    for (words, (events, answers)) in sets.iter_mut().zip(SETS) {
+        for (index, word) in words.iter_mut().enumerate() {
+            let asked = core::mem::take(word);
+            for bit in 0..64 {
+                let fd = index * 64 + bit;
+                if asked >> bit & 1 == 0 || fd >= count {
+                    continue;
+                }
+                let found = readiness(fd as i32, events);
+                if found & POLLNVAL != 0 {
+                    return Err(ERRNO_EBADF);
+                }
+                if found & answers != 0 {
+                    *word |= 1 << bit;
+                    ready += 1;
+                }
+            }
+        }
+    }
+    Ok(ready)
 }
 
 #[cfg(test)]
@@ -338,5 +431,24 @@ mod tests {
             compute_revents(write_end, POLLOUT, 0, 1, 1, 0),
             POLLOUT,
         );
+    }
+
+    #[test]
+    fn select_keeps_only_ready_descriptors() {
+        let mut sets = [[0u64; 16]; 3];
+        sets[0][0] = 0b1011;
+        sets[1][1] = 1;
+        sets[2][0] = 1;
+        let answer = |fd: i32, events: u16| match fd {
+            0 => 0,
+            1 => POLLHUP,
+            64 => events & POLLOUT,
+            _ => POLLNVAL,
+        };
+        // Descriptor 3 is closed.
+        assert_eq!(select_ready(&mut sets.clone(), 65, answer), Err(-9));
+        sets[0][0] = 0b11;
+        assert_eq!(select_ready(&mut sets, 65, answer), Ok(2));
+        assert_eq!((sets[0][0], sets[1][1], sets[2][0]), (0b10, 1, 0));
     }
 }

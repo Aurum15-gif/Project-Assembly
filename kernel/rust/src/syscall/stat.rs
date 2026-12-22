@@ -99,7 +99,11 @@ impl Stat {
     }
 
     fn device(node: &devices::Node) -> Self {
-        Self { mode: node.mode(), rdev: node.number(), block_size: 4096, nlink: 1, ..Self::default() }
+        let devices::Attributes { uid, gid, .. } = node.attributes();
+        Self {
+            mode: node.mode(), uid, gid, rdev: node.number(), block_size: 4096, nlink: 1,
+            ..Self::default()
+        }
     }
 
     fn special(state: u32) -> Self {

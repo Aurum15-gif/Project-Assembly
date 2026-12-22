@@ -25,7 +25,19 @@ pub const FD_DEVICE: u32 = FD_PIPE_READ | FD_PIPE_WRITE;
 
 /// Which device a descriptor stands for. Check this before the pipe bits.
 pub const fn device_index(state: u32) -> Option<u32> {
-    if state & 0x78 == FD_DEVICE { Some(state & FD_PIPE_INDEX_MASK) } else { None }
+    if state & 0x78 == FD_DEVICE && !is_terminal(state) {
+        Some(state & FD_PIPE_INDEX_MASK)
+    } else {
+        None
+    }
+}
+
+/// A descriptor of the terminal opened with `O_NONBLOCK`. The flag belongs to
+/// the descriptor here, not to the open file.
+pub const FD_CONSOLE_NONBLOCK: u32 = FD_DEVICE | 7;
+
+pub const fn is_terminal(state: u32) -> bool {
+    matches!(state & 0x7f, 1 | FD_CONSOLE_NONBLOCK)
 }
 
 pub const EXT4_FD_COUNT: usize = 8;
@@ -283,7 +295,7 @@ unsafe fn read_u8(base: *mut u8, offset: usize) -> u8 {
 
 /// Read the buffered-byte count for an open pipe descriptor.
 pub fn pipe_buffered_count(state: u32) -> Option<u32> {
-    if state & (FD_PIPE_READ | FD_PIPE_WRITE) == 0 || device_index(state).is_some() {
+    if state & (FD_PIPE_READ | FD_PIPE_WRITE) == 0 || (device_index(state).is_some() || is_terminal(state)) {
         return None;
     }
     let index = (state & FD_PIPE_INDEX_MASK) as usize;
@@ -316,7 +328,7 @@ unsafe fn write_u8(base: *mut u8, offset: usize, value: u8) {
 /// selection is encoded in the second argument, just as in the old helper.
 #[no_mangle]
 pub extern "sysv64" fn kernel_user_fd_acquire_impl(_fd: u64, state: u32) {
-    if device_index(state).is_some() {
+    if (device_index(state).is_some() || is_terminal(state)) {
         return;
     }
     // Classify resource kinds before interpreting index bits: the ext4
@@ -389,7 +401,7 @@ pub extern "sysv64" fn kernel_user_fd_release_impl(fd: u64) {
         return;
     }
     kernel_user_fd_store_impl(fd, 0);
-    if device_index(state).is_some() {
+    if (device_index(state).is_some() || is_terminal(state)) {
         return;
     }
 
@@ -472,7 +484,10 @@ pub fn get_status_flags(fd: u64) -> i64 {
     }
 
     let kind = state & 0x7f;
-    if kind == u32::from(FD_CONSOLE) || device_index(kind).is_some() {
+    if kind == FD_CONSOLE_NONBLOCK {
+        return O_RDWR | i64::from(O_NONBLOCK);
+    }
+    if is_terminal(kind) || device_index(kind).is_some() {
         return O_RDWR;
     }
 
@@ -556,7 +571,12 @@ pub fn set_status_flags(fd: u64, flags: u64) -> i64 {
     let kind = state & 0x7f;
     let set_nonblock = (flags as u32) & O_NONBLOCK != 0;
 
-    if kind == u32::from(FD_CONSOLE) || device_index(kind).is_some() {
+    if is_terminal(kind) {
+        let kind = if set_nonblock { FD_CONSOLE_NONBLOCK } else { u32::from(FD_CONSOLE) };
+        kernel_user_fd_store_impl(fd, state & !0x7f | kind);
+        return 0;
+    }
+    if device_index(kind).is_some() {
         return 0;
     }
 
@@ -896,22 +916,6 @@ mod tests {
         }
         assert_eq!(pipe_buffered_count(FD_PIPE_READ | 6), Some(29));
         assert_eq!(pipe_buffered_count(FD_PIPE_WRITE | 6), Some(29));
-        let mut ioctl_frame = super::super::IrqFrame::default();
-        ioctl_frame.rsi = 0x541b;
-        let mut ioctl_output = [0u8; 4];
-        ioctl_frame.rdx = ioctl_output.as_mut_ptr() as u64;
-        let mut console_state = super::super::ioctl_readonly::ConsoleIoctlState::default();
-        assert_eq!(
-            super::super::ioctl_readonly::dispatch_with_validators(
-                &ioctl_frame,
-                FD_PIPE_READ | 6,
-                &mut console_state,
-                |_, _| false,
-                |address, length| address == ioctl_output.as_mut_ptr() as u64 && length == 4,
-            ),
-            0
-        );
-        assert_eq!(u32::from_ne_bytes(ioctl_output), 29);
         kernel_user_fd_release_impl(24);
         unsafe {
             let pipes = core::ptr::addr_of_mut!(kernel_user_pipes.0).cast::<u8>();
@@ -932,6 +936,10 @@ mod tests {
         // independent pipe end. Only O_NONBLOCK changes for mutable resources.
         assert_eq!(get_status_flags(1), O_RDWR);
         assert_eq!(set_status_flags(1, u64::from(O_NONBLOCK)), 0);
+        assert_eq!(get_status_flags(1), O_RDWR | i64::from(O_NONBLOCK));
+        assert!(is_terminal(kernel_user_fd_state_impl(1)));
+        assert_eq!(set_status_flags(1, 0), 0);
+        assert_eq!(kernel_user_fd_state_impl(1), u32::from(FD_CONSOLE));
         assert_eq!(get_status_flags(1), O_RDWR);
         assert_eq!(get_status_flags((1u64 << 32) | 1), O_RDWR);
         assert_eq!(get_status_flags(1024), EBADF);

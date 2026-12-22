@@ -280,7 +280,7 @@ fn access_common(path: u64, dirfd: i32, mode: u32, flags: u32) -> i64 {
 
     #[cfg(not(test))]
     if let Some(node) = super::devices::lookup(path) {
-        return node.permission(mode, super::credentials::overrides_file_permissions());
+        return node.permission(mode);
     }
     // SAFETY: the resolver copies and validates the user path and checks each
     // traversed directory using the credential selector encoded in flags.

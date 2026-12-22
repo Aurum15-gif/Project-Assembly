@@ -256,14 +256,14 @@ unsafe extern "sysv64" fn ext4_mutation_permission_impl(
 
 /// The filesystem UID and GID given to a new inode.
 #[cfg(not(test))]
-pub(super) fn filesystem_ids() -> (u32, u32) {
+pub(crate) fn filesystem_ids() -> (u32, u32) {
     let ids = kernel_symbol_pointer!(kernel_user_fsids, *const u32);
     // SAFETY: the process record holds both words, stable during a syscall.
     unsafe { (ids.read_volatile(), ids.add(1).read_volatile()) }
 }
 
 #[cfg(not(test))]
-pub(super) fn effective_capability(bit: u32) -> bool {
+pub(crate) fn effective_capability(bit: u32) -> bool {
     // SAFETY: the capability loader only reads the current process record.
     let effective = unsafe { kernel_user_caps_load() }.effective;
     effective & (1 << bit) != 0
@@ -271,7 +271,7 @@ pub(super) fn effective_capability(bit: u32) -> bool {
 
 /// Caller owns the inode or holds CAP_FOWNER for the current operation.
 #[cfg(not(test))]
-pub(super) fn owner_or_fowner(uid: u32) -> bool {
+pub(crate) fn owner_or_fowner(uid: u32) -> bool {
     let fsids = kernel_symbol_pointer!(kernel_user_fsids, *const u32);
     // SAFETY: the serialized syscall keeps the current filesystem IDs and
     // effective capability set stable until the operation completes.
@@ -289,7 +289,7 @@ pub(crate) enum AttributeChange {
 }
 
 #[cfg(not(test))]
-fn in_group(gid: u32) -> Result<bool, i64> {
+pub(crate) fn in_group(gid: u32) -> Result<bool, i64> {
     let ids = kernel_symbol_pointer!(kernel_user_fsids, *const u32);
     // SAFETY: the process has two filesystem IDs, stable during this syscall.
     if unsafe { ids.add(1).read_volatile() } == gid {

@@ -25,7 +25,7 @@ fn classify_descriptor(state: u32) -> Result<ReadKind, i64> {
         return Err(ERRNO_EBADF);
     }
     let kind = state & FD_TYPE_MASK;
-    if kind == u32::from(fd_table::FD_CONSOLE) {
+    if fd_table::is_terminal(kind) {
         return Ok(ReadKind::Console);
     }
     if let Some(index) = fd_table::device_index(kind) {
@@ -49,15 +49,6 @@ fn classify_descriptor(state: u32) -> Result<ReadKind, i64> {
     Ok(ReadKind::Invalid)
 }
 
-/// The console has no input device yet: validate one byte and report EOF.
-fn console_read_result(count: u64, buffer_writable: bool) -> i64 {
-    if count == 0 || buffer_writable {
-        0
-    } else {
-        ERRNO_EFAULT
-    }
-}
-
 #[cfg(not(test))]
 use super::{plan_query::kernel_user_range_writable, IrqFrame};
 
@@ -74,9 +65,11 @@ pub fn kernel_user_read(frame: &mut IrqFrame) -> i64 {
 
     match kind {
         ReadKind::Console => {
-            let writable = frame.rdx == 0
-                || kernel_user_range_writable(frame.rsi, 1) != 0;
-            console_read_result(frame.rdx, writable)
+            if frame.rdx != 0 && kernel_user_range_writable(frame.rsi, frame.rdx) == 0 {
+                return ERRNO_EFAULT;
+            }
+            // SAFETY: the whole destination was just checked.
+            unsafe { super::terminal::read(descriptor, frame.rsi, frame.rdx) }
         }
         ReadKind::Ext4 => {
             // SAFETY: frame is the current mutable syscall frame and the
@@ -161,11 +154,4 @@ mod tests {
         );
     }
 
-    #[test]
-    fn console_read_preserves_zero_count_and_first_byte_validation() {
-        assert_eq!(console_read_result(0, false), 0);
-        assert_eq!(console_read_result(1, true), 0);
-        assert_eq!(console_read_result(1, false), ERRNO_EFAULT);
-        assert_eq!(console_read_result(u64::MAX, true), 0);
-    }
 }

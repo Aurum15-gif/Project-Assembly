@@ -12267,6 +12267,7 @@ class RustClockSyscallTests(unittest.TestCase):
 
 class RustConsoleIoctlQueryTests(_RustDispatchCase):
     IOCTL = 16
+    TIOCSCTTY = 0x540E
     TIOCGPGRP = 0x540F
     TIOCGWINSZ = 0x5413
     TIOCSWINSZ = 0x5414
@@ -12274,6 +12275,7 @@ class RustConsoleIoctlQueryTests(_RustDispatchCase):
     TIOCGSID = 0x5429
 
     def setUp(self):
+        self.library.kernel_user_terminal_reset()
         stdin = ctypes.c_ubyte.in_dll(self.library, "kernel_user_fd_xor")
         self.addCleanup(setattr, stdin, "value", stdin.value)
         stdin.value = 0
@@ -12290,6 +12292,8 @@ class RustConsoleIoctlQueryTests(_RustDispatchCase):
         self.plan.segments[0].flags = 2
 
     def test_pgrp_sid_and_fionread_write_expected_unaligned_words(self):
+        # Take the terminal; it stays the controlling one of session 1.
+        self.assertEqual(self.syscall(self.IOCTL, 0, self.TIOCSCTTY, 0), 0)
         for request, expected in (
             (self.TIOCGPGRP, 1),
             ((1 << 32) | self.TIOCGPGRP, 1),

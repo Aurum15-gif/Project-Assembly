@@ -27,6 +27,14 @@ fn apply(dirfd: i32, path: Option<u64>, flags: u32, change: AttributeChange) -> 
         }
         _ => false,
     };
+    let named = path.filter(|_| !empty).and_then(super::devices::lookup);
+    let descriptor = u64::from(dirfd as u32);
+    let opened = || {
+        super::devices::of_descriptor(super::fd_table::kernel_user_fd_state_impl(descriptor))
+    };
+    if let Some(node) = named.or_else(|| if path.is_none() || empty { opened() } else { None }) {
+        return node.change(change);
+    }
     // A direct fd never selects cwd, even if its low word is AT_FDCWD.
     let follow = flags & AT_SYMLINK_NOFOLLOW == 0;
     // SAFETY: the serialized syscall pins the mount, descriptors and user plan.

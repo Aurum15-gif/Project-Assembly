@@ -63,7 +63,7 @@ pub mod prctl_name;
 pub mod prctl;
 pub mod groups;
 pub mod utsname;
-pub mod ioctl_readonly;
+pub mod terminal;
 pub mod clock;
 pub mod clock_entry;
 pub mod sleep;
