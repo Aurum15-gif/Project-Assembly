@@ -638,7 +638,6 @@ extern "C" {
     pub(super) static mut ext4_writeback_failed: u8;
     pub(super) static mut ext4_snapshot_capacities: [u32; MAX_NODES as usize];
     static mut ext4_reclaim_protected: [u8; MAX_NODES as usize];
-    pub(super) static mut kernel_user_snapshot_dirty: u8;
     pub(super) static mut ext4_snapshot_dirty_rows: [u8; MAX_NODES as usize];
     pub(super) static mut kernel_user_cwd_node: u64;
     pub(super) static mut kernel_user_ext4_files: [u8; fd_table::EXT4_FD_COUNT * fd_table::EXT4_FD_SIZE];
