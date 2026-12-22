@@ -17,6 +17,7 @@ pub const MOST_DATA: usize = FRAME - DATA;
 pub const KIND_IPV4: u16 = 0x0800;
 pub const KIND_ARP: u16 = 0x0806;
 pub const PROTOCOL_ICMP: u8 = 1;
+pub const PROTOCOL_TCP: u8 = 6;
 pub const PROTOCOL_UDP: u8 = 17;
 
 pub fn read16(bytes: &[u8], at: usize) -> Option<u16> {
@@ -56,7 +57,12 @@ pub fn checksum(sum: u32) -> u16 {
     !((folded & 0xFFFF) + (folded >> 16)) as u16
 }
 
-/// The sum of what a UDP checksum covers besides the datagram.
+/// The checksum of a TCP segment. It is zero over a correct one.
+pub fn segment_checksum(source: u32, target: u32, segment: &[u8]) -> u16 {
+    checksum(add(sum_of_ends(source, target, PROTOCOL_TCP, segment.len()), segment))
+}
+
+/// The sum of what a UDP or TCP checksum covers besides the packet.
 fn sum_of_ends(source: u32, target: u32, protocol: u8, length: usize) -> u32 {
     let sum = add(add(0, &source.to_be_bytes()), &target.to_be_bytes());
     add(sum, &(u32::from(protocol) << 16 | length as u32).to_be_bytes())

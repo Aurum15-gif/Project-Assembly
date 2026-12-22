@@ -1,14 +1,15 @@
 //! Linux Unix sockets: connected pairs, and servers with a name. Netlink
-//! sockets for news about devices, which the kernel and programs send. UDP
-//! sockets (`docs/NETWORK.md`).
+//! sockets for news about devices, which the kernel and programs send. UDP and
+//! TCP sockets (`docs/NETWORK.md`); the connections are in `net/tcp`.
 //!
 //! Data waits at its receiver in a ring of records. Each record keeps who sent
 //! it and may carry open files. A name is the inode of a file, or abstract.
-//! Other address families do not exist yet, and neither does TCP.
+//! Other address families do not exist yet.
 
 use super::{fd_table, packet_filter::{self, Step}};
+use crate::net::{kernel as network, packet::End, stack::Arrival};
 
-const SOCKETS: usize = 64;
+const SOCKETS: usize = 256;
 const BATCHES: usize = 32;
 /// The most files that one message may carry.
 const BATCH: usize = 28;
@@ -241,6 +242,10 @@ struct Socket {
     backlog: usize,
     netlink: Option<Netlink>,
     internet: Option<Internet>,
+    /// The number of its TCP connection. Then most of the above is unused.
+    tcp: Option<usize>,
+    /// End the connection at once when it is closed (`SO_LINGER`).
+    ends_at_once: bool,
     /// Counts everything that a waiting program could notice.
     changes: u32,
 }
@@ -251,7 +256,7 @@ impl Socket {
         wants_senders: false, ended_in: false, ended_out: false, connected: false, peer: 0,
         owner: [0; 3], peer_owner: [0; 3], name: Name::NONE, file: 0, queue: Queue::EMPTY,
         waiting: [0; WAITING], waiting_count: 0, backlog: 0,
-        netlink: None, internet: None, changes: 0,
+        netlink: None, internet: None, tcp: None, ends_at_once: false, changes: 0,
     };
 
     fn note(&mut self) {
@@ -900,11 +905,8 @@ pub(super) fn announce(message: &[u8]) {
 
 /// Take in what the network has for a program. False if nobody wants it.
 #[cfg(target_os = "none")]
-pub(super) fn arrive(
-    from: crate::net::packet::End, to: crate::net::packet::End, arrival: crate::net::stack::Arrival<'_>,
-) -> bool {
-    use crate::net::stack::Arrival;
-    let everyone = crate::net::kernel::lease().is_none_or(|lease| lease.address != to.address);
+pub(super) fn arrive(from: End, to: End, arrival: Arrival<'_>) -> bool {
+    let everyone = network::lease().is_none_or(|lease| lease.address != to.address);
     let [from, to] = [from, to].map(|end| Address { port: end.port.into(), groups: end.address });
     match arrival {
         Arrival::Datagram(data) => {
@@ -913,17 +915,28 @@ pub(super) fn arrive(
             })
         }
         Arrival::Refused => sockets().refuse(from, to),
+        // The connections get these.
+        Arrival::Segment(..) => false,
     }
 }
 
 /// What `poll` reports, of the asked events and the ones that are always told.
 pub(super) fn ready(state: u32, events: u16) -> u16 {
     const ALWAYS: u16 = 0x018;
-    sockets().readiness(fd_table::object_index(state)) & (events | ALWAYS)
+    let index = fd_table::object_index(state);
+    let ready = match sockets().at(index).tcp {
+        Some(connection) => network::tcp(|table, _, _| table.readiness(connection)),
+        None => sockets().readiness(index),
+    };
+    ready & (events | ALWAYS)
 }
 
 pub(super) fn activity(state: u32) -> u32 {
-    sockets().at(fd_table::object_index(state)).changes
+    let socket = sockets().at(fd_table::object_index(state));
+    match socket.tcp {
+        Some(connection) => network::tcp(|table, _, _| table.changes(connection)),
+        None => socket.changes,
+    }
 }
 
 pub(super) fn is_nonblocking(state: u32) -> bool {
@@ -943,6 +956,10 @@ pub(super) fn release(state: u32) {
     let socket = sockets().at(index);
     socket.users = socket.users.saturating_sub(1);
     if socket.users == 0 {
+        if let Some(connection) = socket.tcp {
+            let at_once = socket.ends_at_once;
+            network::tcp(|table, now, wires| table.leave(connection, now, at_once, wires));
+        }
         super::epoll::forget(state);
         sockets().end(index);
         close_lost_files();
@@ -1004,6 +1021,7 @@ mod calls {
     const NETLINK_ADDRESS: u64 = 12;
     const AF_INET: u16 = 2;
     const INTERNET_ADDRESS: u64 = 16;
+    const PROTOCOL_TCP: u32 = 6;
     const PROTOCOL_UDP: u32 = 17;
     const ENETUNREACH: i64 = -101;
     const LOOPBACK: u32 = 0x7F00_0001;
@@ -1112,31 +1130,122 @@ mod calls {
     pub(crate) fn create_internet(flags: u32, protocol: u32) -> Result<i64, i64> {
         const EPROTONOSUPPORT: i64 = -93;
         const ESOCKTNOSUPPORT: i64 = -94;
-        if flags & 0xf != DATAGRAM.into() {
-            return Err(ESOCKTNOSUPPORT);
-        }
-        if !matches!(protocol, 0 | PROTOCOL_UDP) {
+        let (kind, own_protocol) = match flags & 0xf {
+            1 => (STREAM, PROTOCOL_TCP),
+            2 => (DATAGRAM, PROTOCOL_UDP),
+            _ => return Err(ESOCKTNOSUPPORT),
+        };
+        if protocol != 0 && protocol != own_protocol {
             return Err(EPROTONOSUPPORT);
         }
         let fd = free_descriptor(0)?;
-        let index = sockets().create(DATAGRAM, caller())?;
-        sockets().at(index).internet = Some(Internet::NEW);
+        let index = sockets().create(kind, caller())?;
+        if kind == DATAGRAM {
+            sockets().at(index).internet = Some(Internet::NEW);
+        } else {
+            match network::tcp(|table, _, _| table.create()) {
+                Ok(connection) => sockets().at(index).tcp = Some(connection),
+                Err(error) => {
+                    sockets().end(index);
+                    return Err(error);
+                }
+            }
+        }
         Ok(open(fd, index, flags))
+    }
+
+    fn end_of(address: Address) -> End {
+        End { address: address.groups, port: address.port as u16 }
+    }
+
+    fn address_of(end: End) -> Address {
+        Address { port: end.port.into(), groups: end.address }
+    }
+
+    /// Whether this computer has the address and the program may use the port.
+    fn check_own(own: Address) -> Result<(), i64> {
+        const EACCES: i64 = -13;
+        const EADDRNOTAVAIL: i64 = -99;
+        if own.groups != 0 && !is_local(own.groups) {
+            return Err(EADDRNOTAVAIL);
+        }
+        let [_, user, _] = caller();
+        if (1..1024).contains(&own.port) && user != 0 { Err(EACCES) } else { Ok(()) }
+    }
+
+    /// The calls about a TCP socket.
+    fn tcp_call(index: usize, connection: usize, frame: &IrqFrame) -> Result<i64, i64> {
+        let (address, length) = (frame.rsi, frame.rdx);
+        match frame.rax {
+            nr::BIND => {
+                let own = read_internet(address, length)?;
+                check_own(own)?;
+                let random = random();
+                network::tcp(|table, _, _| table.bind(connection, end_of(own), random))?;
+            }
+            nr::LISTEN => {
+                let (most, random) = (address as i32 as u32 as usize, random());
+                network::tcp(|table, _, _| table.listen(connection, most, random))?;
+            }
+            nr::CONNECT => {
+                let mut to = read_internet(address, length)?;
+                if to.groups == 0 {
+                    to.groups = LOOPBACK;
+                }
+                if is_for_everyone(to.groups) || !is_local(to.groups) && own_address() == 0 {
+                    return Err(ENETUNREACH);
+                }
+                let own = address_towards(Address::NONE, to).groups;
+                let random = u64::from(random()) << 32 | u64::from(random());
+                let nonblocking = sockets().at(index).nonblocking;
+                let result = network::tcp(|table, _, _| table.connect(connection, own, end_of(to), random, nonblocking));
+                if let Err(error) = result {
+                    return Err(finish(frame.rdi, 0, error));
+                }
+            }
+            nr::SHUTDOWN => match address as u32 {
+                how @ 0..=2 => network::tcp(|table, _, _| table.shut_down(connection, how != 1, how != 0))?,
+                _ => return Err(EINVAL),
+            },
+            nr::GETSOCKNAME => {
+                write_internet(address_of(network::tcp(|table, _, _| table.own(connection))), address, length)?;
+            }
+            nr::GETPEERNAME => {
+                let other = network::tcp(|table, _, _| table.other(connection)).ok_or(ENOTCONN)?;
+                write_internet(address_of(other), address, length)?;
+            }
+            _ => return Err(EOPNOTSUPP),
+        }
+        Ok(0)
+    }
+
+    fn accept_tcp(connection: usize, frame: &IrqFrame, flags: u32) -> Result<i64, i64> {
+        let fd = free_descriptor(0)?;
+        let index = sockets().create(STREAM, caller())?;
+        let new = match network::tcp(|table, _, _| table.accept(connection)) {
+            Ok(new) => new,
+            Err(error) => {
+                sockets().end(index);
+                return Err(finish(frame.rdi, 0, error));
+            }
+        };
+        sockets().at(index).tcp = Some(new);
+        open(fd, index, flags);
+        let other = network::tcp(|table, _, _| table.other(new)).map_or(Address::NONE, address_of);
+        if let Err(error) = write_internet(other, frame.rsi, frame.rdx) {
+            fd_table::kernel_user_fd_release_impl(fd);
+            return Err(error);
+        }
+        Ok(fd as i64)
     }
 
     /// The address that the network gave this computer, or zero.
     fn own_address() -> u32 {
-        #[cfg(target_os = "none")]
-        return crate::net::kernel::lease().map_or(0, |lease| lease.address);
-        #[cfg(not(target_os = "none"))]
-        0
+        network::lease().map_or(0, |lease| lease.address)
     }
 
     fn is_for_everyone(address: u32) -> bool {
-        #[cfg(target_os = "none")]
-        return crate::net::kernel::is_for_everyone(address);
-        #[cfg(not(target_os = "none"))]
-        return address == !0;
+        network::is_for_everyone(address)
     }
 
     fn random() -> u32 {
@@ -1231,14 +1340,12 @@ mod calls {
         send_away(internet.own, to, buffers, length)
     }
 
-    #[cfg(target_os = "none")]
     fn send_away(own: Address, to: Address, mut buffers: Buffers, length: u32) -> Result<u32, i64> {
         // Only the address of the network leads out.
         if own.groups != 0 && own.groups != own_address() {
             return Err(EINVAL);
         }
-        let end = crate::net::packet::End { address: to.groups, port: to.port as u16 };
-        crate::net::kernel::send(own.port as u16, end, length as usize, |data| {
+        network::send(own.port as u16, end_of(to), length as usize, |data| {
             let mut place = data.as_mut_ptr();
             buffers.advance(length, |base, part| {
                 // SAFETY: the program's memory was checked, and all parts
@@ -1252,26 +1359,14 @@ mod calls {
         Ok(length)
     }
 
-    #[cfg(not(target_os = "none"))]
-    fn send_away(_: Address, _: Address, _: Buffers, _: u32) -> Result<u32, i64> {
-        Err(ENETUNREACH)
-    }
-
     /// The calls about the addresses of a UDP socket.
     fn internet_call(index: usize, internet: Internet, frame: &IrqFrame) -> Result<i64, i64> {
         const EACCES: i64 = -13;
-        const EADDRNOTAVAIL: i64 = -99;
         let (address, length) = (frame.rsi, frame.rdx);
         match frame.rax {
             nr::BIND => {
                 let own = read_internet(address, length)?;
-                if own.groups != 0 && !is_local(own.groups) && !is_for_everyone(own.groups) {
-                    return Err(EADDRNOTAVAIL);
-                }
-                let [_, user, _] = caller();
-                if (1..1024).contains(&own.port) && user != 0 {
-                    return Err(EACCES);
-                }
+                check_own(if is_for_everyone(own.groups) { Address { groups: 0, ..own } } else { own })?;
                 sockets().bind_internet(index, own, random())?;
             }
             nr::CONNECT => {
@@ -1583,6 +1678,19 @@ mod calls {
                 buffers.advance(length, |base, part| queue.put(base as *const u8, part));
             });
         }
+        if let Some(connection) = sockets().at(index).tcp {
+            let total = buffers.total;
+            return network::tcp(|table, _, _| table.send(connection, total, |mut place, _, part| {
+                buffers.advance(part as u32, |base, length| {
+                    // SAFETY: the program's memory was checked, and all parts
+                    // together are as long as the place.
+                    unsafe {
+                        core::ptr::copy_nonoverlapping(base as *const u8, place, length as usize);
+                        place = place.add(length as usize);
+                    }
+                });
+            }));
+        }
         if sockets().at(index).internet.is_some() {
             let has_target = address != 0 && address_length != 0;
             let to = if has_target { Some(read_internet(address, address_length)?) } else { None };
@@ -1618,6 +1726,20 @@ mod calls {
     }
 
     fn receive(index: usize, mut buffers: Buffers, flags: u32) -> Result<Received, i64> {
+        if let Some(connection) = sockets().at(index).tcp {
+            let total = buffers.total;
+            let look = flags & MSG_PEEK != 0;
+            let bytes = network::tcp(|table, _, _| table.receive(connection, total, look, |mut place, _, part| {
+                buffers.advance(part as u32, |base, length| {
+                    // SAFETY: as for sending.
+                    unsafe {
+                        core::ptr::copy_nonoverlapping(place, base as *mut u8, length as usize);
+                        place = place.add(length as usize);
+                    }
+                });
+            }))?.into();
+            return Ok(Received { bytes, length: bytes, batch: 0, sender: [0; 3], from: Address::NONE });
+        }
         sockets().receive(index, buffers.total, flags & MSG_PEEK != 0, |queue, length| {
             buffers.advance(length, |base, part| queue.take(base as *mut u8, part));
         })
@@ -1795,6 +1917,9 @@ mod calls {
             return Err(EINVAL);
         }
         let index = socket_of(frame.rdi)?;
+        if let Some(connection) = sockets().at(index).tcp {
+            return accept_tcp(connection, frame, flags);
+        }
         if sockets().at(index).netlink.is_some() || sockets().at(index).internet.is_some() {
             return Err(EOPNOTSUPP);
         }
@@ -1816,12 +1941,29 @@ mod calls {
         let index = socket_of(frame.rdi)?;
         let socket = *sockets().at(index);
         let (level, option, address, length_address) = (frame.rsi as u32, frame.rdx as u32, frame.r10, frame.r8);
-        if level != SOL_SOCKET {
+        const NO_DELAY: u32 = 1;
+        if level != SOL_SOCKET && !(level == PROTOCOL_TCP && socket.tcp.is_some()) {
             return Err(EOPNOTSUPP);
+        }
+        if level == PROTOCOL_TCP && option != NO_DELAY {
+            return Err(ENOPROTOOPT);
         }
         let length = u32::try_from(load::<i32>(length_address)?).map_err(|_| EINVAL)?;
         let [process, user, group] = socket.peer_owner;
         let (words, size) = match option {
+            // Data is never held back to send more at once.
+            _ if level == PROTOCOL_TCP => ([1, 0, 0], 4),
+            4 if socket.tcp.is_some() => {
+                let error = socket.tcp.map_or(0, |connection| network::tcp(|table, _, _| table.take_error(connection)));
+                ([-error as u32, 0, 0], 4)
+            }
+            13 => ([u32::from(socket.ends_at_once), 0, 0], 8),
+            30 if socket.tcp.is_some() => {
+                let listens = |connection| network::tcp(|table, _, _| table.is_listening(connection));
+                ([u32::from(socket.tcp.is_some_and(listens)), 0, 0], 4)
+            }
+            38 if socket.tcp.is_some() => ([PROTOCOL_TCP, 0, 0], 4),
+            39 if socket.tcp.is_some() => ([AF_INET.into(), 0, 0], 4),
             3 if socket.netlink.is_some_and(|netlink| netlink.raw) => ([3, 0, 0], 4),
             3 => ([u32::from(socket.kind), 0, 0], 4),
             4 if sockets().take_overrun(index).is_err() => ([-ENOBUFS as u32, 0, 0], 4),
@@ -1871,6 +2013,19 @@ mod calls {
                 return if frame.r8 as u32 == 0 { Err(EINVAL) } else { load::<u8>(frame.r10).map(|_| 0) };
             }
             (SOL_IP, _) if sockets().at(index).internet.is_some() => return Err(ENOPROTOOPT),
+            (SOL_SOCKET, 13) if sockets().at(index).tcp.is_some() => {
+                if (frame.r8 as u32) < 8 {
+                    return Err(EINVAL);
+                }
+                let [on, seconds] = load::<[u32; 2]>(frame.r10)?;
+                sockets().at(index).ends_at_once = on != 0 && seconds == 0;
+                return Ok(0);
+            }
+            // Nothing is ever held back, and silent connections are not tested.
+            (SOL_IP, IP_TOS) | (PROTOCOL_TCP, 1 | 4 | 5 | 6 | 12) if sockets().at(index).tcp.is_some() => {
+                return if (frame.r8 as u32) < 4 { Err(EINVAL) } else { load::<u32>(frame.r10).map(|_| 0) };
+            }
+            (SOL_IP | PROTOCOL_TCP, _) if sockets().at(index).tcp.is_some() => return Err(ENOPROTOOPT),
             _ => return Err(EOPNOTSUPP),
         }
         if (frame.r8 as u32) < 4 {
@@ -2004,6 +2159,9 @@ mod calls {
         }
         if let Some(internet) = sockets().at(index).internet {
             return internet_call(index, internet, frame);
+        }
+        if let Some(connection) = sockets().at(index).tcp {
+            return tcp_call(index, connection, frame);
         }
         match frame.rax {
             nr::BIND => {

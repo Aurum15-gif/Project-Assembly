@@ -630,8 +630,8 @@ virtio-net, then the target PC's Realtek RTL8111/8168 (`10ec:8168`); TCP/IP,
 sockets, DNS, TLS-capable. No Wi-Fi or Bluetooth.
 
 The virtio network card works, the kernel gets an address with DHCP, and programs
-can send and receive UDP datagrams, which is enough to look up names
-([docs/NETWORK.md](docs/NETWORK.md), `make debian-test`). Missing: TCP, the
+can use UDP and TCP, which is enough for `curl` to download with HTTPS
+([docs/NETWORK.md](docs/NETWORK.md), `make debian-test`). Missing: the
 Realtek card, IPv6, and telling programs about the network card.
 
 **Test:** `curl https://example.com` succeeds.
@@ -669,6 +669,9 @@ HP Pavilion TG01-2260xt.
 
 ## Known problems
 
+- A file cannot grow beyond 20 MiB, and each write that makes a file longer takes
+  longer the bigger the file is: in QEMU 500 writes of 4 KiB take 0.3 s at the
+  start of a file and 1.4 s after 4 MiB. Larger downloads fail.
 - ext4 metadata reservation does not account for path depth. Syscall-entry
   reclamation keeps only a small fixed reserve, so a deep path or a
   multi-path operation can fill the 128-row table before the next clean

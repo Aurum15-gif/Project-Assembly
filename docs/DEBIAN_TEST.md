@@ -23,6 +23,7 @@ the screen while `udevadm trigger` announces all devices. Then it starts
 Debian's udev service and lets it look at the screen, the keyboard and the mouse. `/etc/window` starts
 the Wayland compositor weston as root, with software drawing, and a program that
 draws in a window all the time.
+`/etc/resolv.conf` leads to `/proc/net/pnp`, where the kernel names the name servers.
 The image pins the package source and filesystem geometry/IDs, but password
 salt and host-tool-generated metadata are not byte-reproducible. Do not
 deploy this fixture as a real system. QEMU's network card is connected to QEMU's
@@ -43,7 +44,11 @@ said. Then QEMU plugs in a second mouse and pulls it out again. The udev service
 and the compositor must notice both; if not, the test ends with NOT_PLUGGED_IN or
 NOT_PULLED_OUT. Last, `/proc/net/pnp` must name QEMU's name server, and a program
 sends a UDP datagram to the harness and prints the answer; if that fails, the test
-ends with NO_NETWORK.
+ends with NO_NETWORK. Then `curl` gets the certificate of a server in the harness,
+downloads 8 MB from it with HTTPS and sends them back; both sides compare the
+contents, and a difference ends the test with NO_DOWNLOAD. Finally `curl` tries
+`https://example.com`. The harness prints whether that worked, but the result of
+the test does not depend on it, because the internet can fail.
 Kernel READY alone, a timeout, a failed login, or a missing fixture fails.
 Serial and QEMU stderr are retained in build/debian-test.*.log.
 

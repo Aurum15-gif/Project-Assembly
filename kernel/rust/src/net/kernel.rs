@@ -2,9 +2,11 @@
 //! which every program's page tables map, and the card is reached through ports,
 //! so no page tables are switched.
 
+use super::bytes::Bytes;
 use super::dhcp::Lease;
 use super::packet::{End, Mac, FRAME};
-use super::stack::{Arrival, Link, Stack, ENETUNREACH};
+use super::stack::{write_segment, Arrival, Link, Stack, ENETUNREACH};
+use super::tcp::{table::{Table, Wire}, Segment, LONGEST_HEADER, SEGMENT_DATA};
 use super::virtio::{Queue, ENTRIES, FOR_CARD, QUEUE_BYTES};
 use crate::pci_info::PciInfo;
 use crate::serial::hardware::arch_serial_write;
@@ -50,6 +52,36 @@ struct Network {
 }
 
 static mut RUNNING: Option<Network> = None;
+
+static mut CONNECTIONS: Table = Table::NEW;
+
+/// A segment from this computer to itself.
+#[derive(Clone, Copy)]
+struct Own {
+    from: End,
+    to: End,
+    length: usize,
+    bytes: [u8; LONGEST_HEADER + SEGMENT_DATA as usize],
+}
+
+const OWN_SEGMENTS: usize = 64;
+
+/// Segments that this computer sends to itself. They are read before the system
+/// call that made them returns.
+struct OwnSegments {
+    list: [Own; OWN_SEGMENTS],
+    first: usize,
+    count: usize,
+}
+
+static mut OWN: OwnSegments = OwnSegments {
+    list: [Own {
+        from: End { address: 0, port: 0 }, to: End { address: 0, port: 0 }, length: 0,
+        bytes: [0; LONGEST_HEADER + SEGMENT_DATA as usize],
+    }; OWN_SEGMENTS],
+    first: 0,
+    count: 0,
+};
 
 /// The ports of the card.
 const FEATURES: u16 = 0;
@@ -242,9 +274,90 @@ pub unsafe fn kernel_network_start() {
     unsafe { arch_serial_write(text.as_ptr().cast()) }
 }
 
-/// Take in what has arrived and send what is due. `deliver` gets what is for a
-/// program, and may not use the network. True if anything reached a program.
-pub fn poll(now: u64, mut deliver: impl FnMut(End, End, Arrival<'_>) -> bool) -> bool {
+/// The ways out of this computer, and back into it.
+pub struct Wires {
+    now: u64,
+}
+
+impl Wire for Wires {
+    fn send(&mut self, from: End, to: End, segment: &Segment, bytes: &Bytes, offset: u32, length: u32) -> bool {
+        let own = lease().map_or(0, |lease| lease.address);
+        if to.address >> 24 != 127 && to.address != own {
+            let Some(Network { card, stack }) = network() else { return true };
+            return stack.send_segment(card, self.now, from, to, segment, bytes, offset, length);
+        }
+        // SAFETY: as for `network`; `deliver_own` holds only the first segment.
+        let own = unsafe { &mut *(address!(OWN) as *mut OwnSegments) };
+        if own.count == OWN_SEGMENTS {
+            return false;
+        }
+        let Some(place) = own.list.get_mut((own.first + own.count) % OWN_SEGMENTS) else { return false };
+        (place.from, place.to, place.length) = (from, to, segment.header_length() + length as usize);
+        if let Some(bytes_place) = place.bytes.get_mut(..place.length) {
+            write_segment(bytes_place, from, to, segment, bytes, offset, length);
+            own.count += 1;
+        }
+        true
+    }
+}
+
+/// Read the oldest segment of this computer to itself. False if there is none.
+fn deliver_own(table: &mut Table, wires: &mut Wires, any: &mut bool) -> bool {
+    let own = address!(OWN) as *mut OwnSegments;
+    // SAFETY: as for `network`. The segment is copied, so that answers can be
+    // stored while it is read.
+    let segment = unsafe {
+        if (*own).count == 0 {
+            return false;
+        }
+        let segment = (&(*own).list).get((*own).first).copied();
+        (*own).first = ((*own).first + 1) % OWN_SEGMENTS;
+        (*own).count -= 1;
+        segment
+    };
+    let Some(Own { from, to, length, bytes }) = segment else { return false };
+    if let Some((_, _, header, data)) = bytes.get(..length).and_then(Segment::read) {
+        *any |= table.arrive(wires.now, from, to, &header, data, getrandom::kernel_word() as u32, wires);
+    }
+    true
+}
+
+/// Send what is due until nothing more happens inside this computer. True if a
+/// program could notice something.
+fn settle(table: &mut Table, wires: &mut Wires) -> bool {
+    let mut any = false;
+    loop {
+        any |= table.poll(wires.now, wires);
+        if !deliver_own(table, wires, &mut any) {
+            return any;
+        }
+        while deliver_own(table, wires, &mut any) {}
+    }
+}
+
+/// Do something with the TCP connections, and send what results from it.
+pub fn tcp<R>(work: impl FnOnce(&mut Table, u64, &mut Wires) -> R) -> R {
+    // SAFETY: as for `network`.
+    let table = unsafe { &mut *(address!(CONNECTIONS) as *mut Table) };
+    let mut wires = Wires { now: now() };
+    let result = work(table, wires.now, &mut wires);
+    settle(table, &mut wires);
+    result
+}
+
+/// Take in what has arrived and send what is due. `deliver` gets datagrams for
+/// programs, and may not use the network. True if anything reached a program.
+pub fn poll(now: u64, deliver: impl FnMut(End, End, Arrival<'_>) -> bool) -> bool {
+    // SAFETY: as for `network`.
+    let table = unsafe { &mut *(address!(CONNECTIONS) as *mut Table) };
+    let mut wires = Wires { now };
+    let any = receive(now, table, &mut wires, deliver);
+    any | settle(table, &mut wires)
+}
+
+fn receive(
+    now: u64, table: &mut Table, wires: &mut Wires, mut deliver: impl FnMut(End, End, Arrival<'_>) -> bool,
+) -> bool {
     let Some(Network { card, stack }) = network() else { return false };
     if now >= stack.next() {
         stack.poll(card, now, getrandom::kernel_word() as u32);
@@ -253,20 +366,32 @@ pub fn poll(now: u64, mut deliver: impl FnMut(End, End, Arrival<'_>) -> bool) ->
     // Whoever sends without end must not stop the programs.
     let mut count = 0;
     while count < ENTRIES {
+        // An answer to the last segment has used the network too.
+        let Some(Network { card, stack }) = network() else { break };
         let Some((number, length)) = card.receive.take() else { break };
         let length = (length as usize).min(BUFFER).saturating_sub(HEADER);
         let place = received(number) as usize + HEADER;
         // SAFETY: the buffer is resident, and the card is done with it until it
         // is given back.
         let frame = unsafe { core::slice::from_raw_parts(place as *const u8, length) };
+        let mut segment = None;
         stack.receive(card, now, frame, |from, to, arrival| {
+            if let Arrival::Segment(header, data) = arrival {
+                segment = Some((from, to, header, data));
+                return true;
+            }
             let wanted = deliver(from, to, arrival);
             any |= wanted;
             wanted
         });
+        if let Some((from, to, header, data)) = segment {
+            any |= table.arrive(now, from, to, &header, data, getrandom::kernel_word() as u32, wires);
+        }
+        let Some(Network { card, .. }) = network() else { break };
         card.receive.give(number, received(number), BUFFER as u32, FOR_CARD);
         count += 1;
     }
+    let Some(Network { card, .. }) = network() else { return any };
     if count != 0 && card.receive.wants_notice() {
         // SAFETY: `start` got these ports.
         unsafe { write16(card.ports + NOTICE, RECEIVE) };
