@@ -22,9 +22,9 @@ The image pins the package source and filesystem geometry/IDs, but password
 salt and host-tool-generated metadata are not byte-reproducible. Do not
 deploy this fixture as a real system. QEMU has no network device.
 
-The fixture builder verifies that the provisioned account has an active
-password in the source tree and that its passwd and shadow records are present
-in the completed ext4 image. The harness copies the disk and firmware variable
+The fixture builder sets the disposable account's password with
+SHA-512 crypt, verifies the account is active in the source tree, and checks
+that the passwd entry and shadow file are present in the completed ext4 image. The harness copies the disk and firmware variable
 store before booting; it never modifies the source image. After the login
 prompt, it queues the username and password as separate carriage-return-
 terminated lines, allowing getty to hand off to login before the password is
