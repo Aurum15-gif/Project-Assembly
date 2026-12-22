@@ -117,6 +117,22 @@ else
     exit 1
 fi
 /usr/bin/stat -c 'PA_DEBIAN_STAT=%a %u:%g %n' /bin/login /dev/ttyS0 /dev/tty /dev/console 2>&1
+for lock in /etc/nologin /run/nologin /var/run/nologin; do
+    if [ -e "$lock" ] || [ -L "$lock" ]; then
+        echo "PA_DEBIAN_NOLOGIN_LOCK_AT_HANDOFF=$lock"
+        /usr/bin/stat -c 'PA_DEBIAN_NOLOGIN_STAT=%F %a %u:%g %n' "$lock" 2>&1 || true
+    else
+        echo "PA_DEBIAN_NOLOGIN_CLEAR_AT_HANDOFF=$lock"
+    fi
+done
+for module in pam_unix.so pam_deny.so pam_permit.so; do
+    module_path="/lib/x86_64-linux-gnu/security/$module"
+    if [ -r "$module_path" ]; then
+        /usr/bin/stat -c 'PA_DEBIAN_PAM_MODULE=%F %a %u:%g %s %n' "$module_path"
+    else
+        echo "PA_DEBIAN_PAM_MODULE_MISSING=$module_path"
+    fi
+done
 for policy in /etc/pam.d/login /etc/pam.d/common-auth /etc/pam.d/common-account; do
     echo "PA_DEBIAN_PAM_FILE=$policy"
     if [ -f "$policy" ]; then
@@ -129,7 +145,7 @@ echo PA_DEBIAN_LOGIN_DIAGNOSTICS_END
 # Trace the dynamic loader while stock login loads its PAM modules. This
 # distinguishes an authentication failure from a missing module dependency
 # without changing the PAM stack or bypassing credential verification.
-export LD_DEBUG=libs
+export LD_DEBUG=files,libs
 # PAM conversation opens /dev/tty, not merely stdin. If getty left the
 # terminal attached to a different/no session, create a session leader and
 # acquire the already-open serial terminal before starting stock login.
