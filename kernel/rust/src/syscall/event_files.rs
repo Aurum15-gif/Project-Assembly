@@ -521,8 +521,19 @@ pub(super) fn control_input(state: u32, device: usize, request: u32, argument: u
                 .then(|| unsafe { (address as *const u32).read_unaligned() })
         }
     }
+    /// Take the device away from this file, as a session does when it ends.
+    const EVIOCREVOKE: u32 = 0x4004_4591;
     let Some(keyboard) = is_keyboard(device) else { return ENODEV };
     let row = fd_table::object_index(state);
+    if request == EVIOCREVOKE {
+        if argument != 0 {
+            return EINVAL;
+        }
+        if let (Some(file), Some(device)) = (file(state), inputs().devices.get_mut(device)) {
+            lose_input(row, file, device);
+        }
+        return 0;
+    }
     let Inputs { queues, devices } = inputs();
     let (Some(queue), Some(device)) = (queues.get_mut(row), devices.get_mut(device)) else {
         return ENODEV;
@@ -561,25 +572,67 @@ fn read_input(row: usize, device: usize, buffer: u64, length: u64) -> i64 {
     if stored == 0 { EAGAIN } else { stored as i64 }
 }
 
-/// Hand the input that has arrived to the files that are open for it. True if
-/// any of them got something.
+/// The number of a device that a file lost: it was unplugged, or the file may
+/// no longer use it.
+const LOST: usize = usize::MAX;
+
+/// Let a file no longer use its keyboard or mouse. Reads then fail.
+fn lose_input(row: usize, file: &mut File, device: &mut Device) {
+    device.owner = device.owner.filter(|&owner| owner != row);
+    file.kind = Kind::Input(LOST);
+    file.changes = file.changes.wrapping_add(1);
+}
+
+/// Hand the input that has arrived to the files that are open for it, and tell
+/// about devices that were plugged in or out. True if anything happened.
 #[cfg(target_os = "none")]
 fn poll_input(now: Now) -> bool {
+    use crate::bus::xhci::kernel::News;
     let mut any = false;
-    crate::bus::xhci::kernel::poll(|number, event| {
+    // Devices that came or went, in this order, and whether each is a keyboard.
+    let mut changes = [None; 2 * input::DEVICES];
+    let mut count = 0;
+    let mut note = |change: (usize, bool, bool)| {
+        if let Some(place) = changes.get_mut(count) {
+            *place = Some(change);
+            count += 1;
+        }
+    };
+    crate::bus::xhci::kernel::poll(now.elapsed, |news| {
         let Inputs { queues, devices } = inputs();
+        let (News::Input(number, _) | News::Added(number) | News::Removed(number, _)) = news;
         let Some(device) = devices.get_mut(number) else { return };
-        device.note(event);
-        let wall = now.elapsed.saturating_add(now.epoch.saturating_mul(SECOND));
-        for (row, (file, queue)) in table().iter_mut().zip(queues).enumerate() {
-            let open = matches!(file.kind, Kind::Input(device) if device == number);
-            if open && device.owner.is_none_or(|owner| owner == row) {
-                queue.push(event, now.elapsed, wall);
-                file.changes = file.changes.wrapping_add(1);
-                any = true;
+        let files = table().iter_mut().zip(queues).enumerate()
+            .filter(|(_, (file, _))| matches!(file.kind, Kind::Input(device) if device == number));
+        match news {
+            News::Input(_, event) => {
+                device.note(event);
+                let wall = now.elapsed.saturating_add(now.epoch.saturating_mul(SECOND));
+                for (row, (file, queue)) in files {
+                    if device.owner.is_none_or(|owner| owner == row) {
+                        queue.push(event, now.elapsed, wall);
+                        file.changes = file.changes.wrapping_add(1);
+                        any = true;
+                    }
+                }
+            }
+            News::Added(_) => {
+                *device = Device::IDLE;
+                note((number, true, false));
+            }
+            News::Removed(_, keyboard) => {
+                for (row, (file, _)) in files {
+                    lose_input(row, file, device);
+                }
+                note((number, false, keyboard));
             }
         }
     });
+    for (number, is_new, was_keyboard) in changes.into_iter().flatten() {
+        let keyboard = if is_new { is_keyboard(number).unwrap_or(false) } else { was_keyboard };
+        super::system_files::tell_about_input(number, is_new, keyboard);
+        any = true;
+    }
     any
 }
 

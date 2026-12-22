@@ -73,12 +73,24 @@ for input in event0:KEYBOARD event1:MOUSE; do
     tail -n 60 /run/device-log
     exit 1
 done
+for second in 1 2 3 4 5 6 7 8 9 10; do
+    grep -qx 'taken away: 19' /run/window-log && exit
+    sleep 1
+done
+echo "the keyboard was not taken away"
+cat /run/window-log
+exit 1
 CHECK
 # A Wayland compositor shows the window of a program that keeps drawing. There
 # is no login manager and there are no virtual terminals, so it takes the devices
 # itself.
 cat > "$CONTENT/etc/window" <<'WINDOW'
 exec > /run/window-log 2>&1
+# EVIOCREVOKE takes the keyboard away from this program: reading then fails with
+# ENODEV. The login test looks for the result.
+perl -e 'open(my $keyboard, "<", "/dev/input/event0") or die $!;
+    ioctl($keyboard, 0x40044591, 0) or die $!;
+    print defined(sysread($keyboard, my $event, 24)) ? "still there" : "taken away: " . ($! + 0), "\n"'
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root
 export XDG_RUNTIME_DIR=/run/window WAYLAND_DISPLAY=wayland-1 LIBSEAT_BACKEND=builtin SEATD_VTBOUND=0
 mkdir -m 700 $XDG_RUNTIME_DIR

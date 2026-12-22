@@ -1,7 +1,8 @@
 //! The controller's memory and registers, and its start during boot.
 
-use super::device::{self, Context, Input, Kind, Request, MAX_INPUTS};
+use super::device::{self, Kind, Request, MAX_INPUTS};
 use super::reports::{Event, Keyboard, Mouse};
+use super::setup::{Action, Contexts, Outcome, Rings, Setup};
 use super::*;
 use crate::mm::user_memory::kernel::{current_root, set_root};
 use crate::pci_info::PciXhciInfo;
@@ -12,11 +13,11 @@ use core::ptr::addr_of_mut;
 use core::sync::atomic::{fence, Ordering};
 
 const BUDGET: u32 = 0x0100_0000;
-/// Register reads, each up to a microsecond, while devices show up.
-const SETTLE_READS: u32 = 200_000;
-/// The same for the 10 ms that a device may need after a reset or a new
-/// address.
-const RECOVERY_READS: u32 = 20_000;
+const SECOND: u64 = 1_000_000_000;
+/// How long the ports get to show their devices during boot.
+const SETTLE: u64 = SECOND / 5;
+/// How long a device or the controller may take for one step.
+const PATIENCE: u64 = SECOND;
 const PAGE: usize = 4096;
 const MAX_DEVICES: usize = 8;
 const MAX_SCRATCHPADS: usize = 64;
@@ -143,9 +144,55 @@ struct Controller {
     commands: Producer,
     events: Consumer,
     sources: [Option<Source>; MAX_SOURCES],
+    /// Since when a device waits in each port to get ready, or zero.
+    plugged: [u64; PORTS_AND_ZERO],
+    /// The port of the device in each slot, or zero. The first slot is 1.
+    ports: [u8; MAX_DEVICES],
+    /// Slots of devices that are gone or cannot be used.
+    leaving: [bool; MAX_DEVICES],
+    /// Whether the three above may have work to start.
+    has_work: bool,
+    job: Option<Job>,
+    /// Whether to tell about devices. Later, the slow serial port would hold
+    /// up the input.
+    speaks: bool,
     /// The kernel's own page tables. Those of programs do not map the
     /// registers.
     root: u64,
+}
+
+const PORTS_AND_ZERO: usize = 256;
+
+/// What the driver does for one device while everything else goes on.
+struct Job {
+    task: Task,
+    waits_for: Awaited,
+    /// The time when a wait ends or the driver gives up.
+    until: u64,
+}
+
+enum Task {
+    SetUp { setup: Setup, slot: u8, control: Producer, gone: bool },
+    /// Free the slot of a device.
+    Leave(u8),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Awaited {
+    Time,
+    Port,
+    /// The command at this address.
+    Command(u64),
+    /// So many bytes from the device.
+    Answer(u16),
+}
+
+/// News for the rest of the kernel, with the number of a keyboard or mouse.
+pub enum News {
+    Input(usize, Event),
+    Added(usize),
+    /// Whether it was a keyboard.
+    Removed(usize, bool),
 }
 
 /// Keyboards and mice in use at once.
@@ -210,38 +257,266 @@ impl Controller {
         self.io.write(self.layout.doorbells + u32::from(slot) * 4, endpoint.into());
     }
 
-    /// Start to collect reports. Before this, events about them would be
-    /// lost to a command that waits for its own.
-    fn listen(&mut self) {
-        for place in 0..MAX_SOURCES {
-            let Some(Some(source)) = self.sources.get_mut(place) else { continue };
-            for index in 0..REPORTS {
-                source.offer(index);
+    /// Take everything in that has arrived, and go on with the job.
+    fn collect(&mut self, now: u64, news: &mut impl FnMut(News)) {
+        // A device that never stops sending must not stop the kernel.
+        for _ in 0..RING_ENTRIES {
+            let Some(event) = self.event() else { break };
+            if let Some(port) = changed_port(event) {
+                self.look_at(port, now, news);
+            } else if let Some(end) = device::transfer_result(event) {
+                self.end_transfer(end, now, news);
+            } else if let Some(Awaited::Command(address)) = self.job.as_ref().map(|job| job.waits_for) {
+                if let Some(result) = command_result(event, address) {
+                    self.end_command(result, now, news);
+                }
             }
-            let (slot, endpoint) = (source.slot, source.endpoint);
-            self.ring_doorbell(slot, endpoint);
+        }
+        match &self.job {
+            Some(job) if now < job.until => {}
+            Some(Job { waits_for: Awaited::Time, .. }) => self.go_on(Some(Outcome::Done), now, news),
+            // It took too long.
+            Some(_) => self.go_on(None, now, news),
+            None if self.has_work => self.start_job(now),
+            None => {}
         }
     }
 
-    /// Pass on everything that has arrived, with the number of its source.
-    fn collect(&mut self, mut emit: impl FnMut(usize, Event)) {
-        // A device that never stops sending must not stop the kernel.
-        for _ in 0..RING_ENTRIES {
-            let Some(event) = self.event() else { return };
-            let Some(end) = device::transfer_result(event) else { continue };
-            let found = self.sources.iter_mut().enumerate().find(|(_, source)| {
-                source.as_ref().is_some_and(|source| (source.slot, source.endpoint) == (end.slot, end.endpoint))
-            });
-            let Some((place, slot)) = found else { continue };
-            match (end.result, slot.as_mut()) {
-                (Ok(missing), Some(source)) => {
-                    source.receive(missing, |event| emit(place, event));
-                    self.ring_doorbell(end.slot, end.endpoint);
-                }
-                // Unplugged or broken; its endpoint has stopped.
-                _ => *slot = None,
+    fn end_transfer(&mut self, end: device::Transfer, now: u64, news: &mut impl FnMut(News)) {
+        if let Some(Job { task: Task::SetUp { slot, .. }, waits_for: Awaited::Answer(length), .. }) = self.job {
+            if (slot, 1) == (end.slot, end.endpoint) {
+                let missing = end.result.ok().map(|missing| usize::try_from(missing).unwrap_or(usize::MAX));
+                let answer = missing.map(|missing| {
+                    let bytes = usize::from(length).saturating_sub(missing);
+                    // SAFETY: the transfer into this page has ended, and the
+                    // next one starts only after the answer was used.
+                    let buffer: &[u8; PAGE] = unsafe { &*pages_of(slot).cast::<u8>().add(BUFFER).cast() };
+                    Outcome::Answer(buffer.get(..bytes).unwrap_or(&[]))
+                });
+                return self.go_on(answer, now, news);
             }
         }
+        let found = self.sources.iter_mut().enumerate().find(|(_, source)| {
+            source.as_ref().is_some_and(|source| (source.slot, source.endpoint) == (end.slot, end.endpoint))
+        });
+        let Some((place, slot)) = found else { return };
+        match (end.result, slot.as_mut()) {
+            (Ok(missing), Some(source)) => {
+                source.receive(missing, |event| news(News::Input(place, event)));
+                self.ring_doorbell(end.slot, end.endpoint);
+            }
+            // Unplugged or broken; its endpoint has stopped.
+            _ => self.remove_sources(end.slot, news),
+        }
+    }
+
+    /// Forget the keyboards and mice of a device.
+    fn remove_sources(&mut self, slot: u8, news: &mut impl FnMut(News)) {
+        for (place, source) in self.sources.iter_mut().enumerate() {
+            if let Some(Source { held, .. }) = source.take_if(|source| source.slot == slot) {
+                news(News::Removed(place, matches!(held, Held::Keyboard(_))));
+            }
+        }
+    }
+
+    /// A port has changed: a plug was put in or pulled out, or its reset is
+    /// over.
+    fn look_at(&mut self, port: u8, now: u64, news: &mut impl FnMut(News)) {
+        let layout = self.layout;
+        let Some(state) = look_at_port(&mut self.io, &layout, port) else { return };
+        if state.changed || !state.connected {
+            for index in 0..MAX_DEVICES {
+                if self.ports.get(index) == Some(&port) {
+                    self.remove_sources(index as u8 + 1, news);
+                    if let Some(leaving) = self.leaving.get_mut(index) {
+                        *leaving = true;
+                    }
+                }
+            }
+            if let Some(plugged) = self.plugged.get_mut(usize::from(port)) {
+                *plugged = if state.connected { now.max(1) } else { 0 };
+            }
+            self.has_work = true;
+            if let Some(Job { task: Task::SetUp { setup, gone, .. }, waits_for, .. }) = &mut self.job {
+                if setup.port == port {
+                    *gone = true;
+                    // The end of a command tells whether there is a slot.
+                    if !matches!(waits_for, Awaited::Command(_)) {
+                        self.go_on(None, now, news);
+                    }
+                }
+            }
+        } else if let (Some(speed), Some(Job { task: Task::SetUp { setup, .. }, waits_for: Awaited::Port, .. })) =
+            (state.enabled, &self.job)
+        {
+            if setup.port == port {
+                self.go_on(Some(Outcome::Enabled(speed)), now, news);
+            }
+        }
+    }
+
+    fn end_command(&mut self, result: Result<u8, u8>, now: u64, news: &mut impl FnMut(News)) {
+        let Some(job) = &mut self.job else { return };
+        match &mut job.task {
+            Task::Leave(slot) => {
+                let index = usize::from(*slot).wrapping_sub(1);
+                if let Some(port) = self.ports.get_mut(index) {
+                    *port = 0;
+                }
+                self.job = None;
+                self.has_work = true;
+            }
+            Task::SetUp { setup, slot, .. } if *slot == 0 => {
+                let rings = result.ok().and_then(|new| {
+                    *slot = new;
+                    let index = usize::from(new.checked_sub(1)?);
+                    *self.ports.get_mut(index)? = setup.port;
+                    // SAFETY: the index is in range, and the slot is new, so
+                    // nothing uses its pages.
+                    Some(unsafe { prepare_pages(new) })
+                });
+                self.go_on(rings.map(Outcome::Slot), now, news);
+            }
+            Task::SetUp { .. } => self.go_on(result.ok().map(|_| Outcome::Done), now, news),
+        }
+    }
+
+    /// Start to free a slot, or else to set up a device.
+    fn start_job(&mut self, now: u64) {
+        if let Some(index) = self.leaving.iter().position(|&leaving| leaving) {
+            if let Some(leaving) = self.leaving.get_mut(index) {
+                *leaving = false;
+            }
+            let slot = index as u8 + 1;
+            self.start_leaving(slot, now);
+            return;
+        }
+        let Some(port) = self.plugged.iter().position(|&since| since != 0) else {
+            self.has_work = false;
+            return;
+        };
+        let Some(plugged) = self.plugged.get_mut(port) else { return };
+        let since = core::mem::take(plugged);
+        let (setup, action) = Setup::new(port as u8, now.saturating_sub(since));
+        let task = Task::SetUp { setup, slot: 0, control: Producer::NEW, gone: false };
+        self.job = Some(Job { task, waits_for: Awaited::Time, until: now });
+        self.act(action, now, &mut |_| {});
+    }
+
+    fn start_leaving(&mut self, slot: u8, now: u64) {
+        let address = self.command(device::slot_command(TYPE_DISABLE_SLOT, slot, 0));
+        self.job = Some(Job {
+            task: Task::Leave(slot), waits_for: Awaited::Command(address), until: now + PATIENCE,
+        });
+    }
+
+    /// Do what comes after a step that ended like this, or give up.
+    fn go_on(&mut self, outcome: Option<Outcome<'_>>, now: u64, news: &mut impl FnMut(News)) {
+        let Some(job) = &mut self.job else { return };
+        let Task::SetUp { setup, slot, gone, .. } = &mut job.task else {
+            // The controller does not free the slot, so it stays unused.
+            self.job = None;
+            self.has_work = true;
+            return;
+        };
+        if let (Some(Outcome::Enabled(_)), true) = (outcome, self.speaks) {
+            print_value(c"Project Assembly: USB device on port (hex): ", setup.port.into());
+        }
+        let action = outcome.filter(|_| !*gone).and_then(|outcome| setup.next(outcome));
+        let slot = *slot;
+        match action {
+            Some(action) => self.act(action, now, news),
+            None => {
+                if self.speaks {
+                    print(c"Project Assembly: this USB device is not used\r\n");
+                }
+                self.job = None;
+                if let Some(leaving) = self.leaving.get_mut(usize::from(slot).wrapping_sub(1)) {
+                    *leaving = true;
+                }
+                self.has_work = true;
+            }
+        }
+    }
+
+    fn act(&mut self, action: Action, now: u64, news: &mut impl FnMut(News)) {
+        let layout = self.layout;
+        let Some(Job { task: Task::SetUp { setup, slot, control, .. }, .. }) = &mut self.job else { return };
+        let (port, slot) = (setup.port, *slot);
+        let (waits_for, until) = match action {
+            Action::Wait(time) => (Awaited::Time, now + time),
+            Action::Enable => {
+                let state = look_at_port(&mut self.io, &layout, port);
+                if let Some(speed) = state.and_then(|state| state.enabled) {
+                    return self.go_on(Some(Outcome::Enabled(speed)), now, news);
+                }
+                reset_port(&mut self.io, &layout, port);
+                (Awaited::Port, now + PATIENCE)
+            }
+            Action::NewSlot => (Awaited::Command(self.command(command(TYPE_ENABLE_SLOT))), now + PATIENCE),
+            Action::Configure(kind, contexts) => {
+                (Awaited::Command(self.configure(kind, slot, &contexts)), now + PATIENCE)
+            }
+            Action::Request(request) => {
+                let pages = pages_of(slot) as u64;
+                let ring = pages + CONTROL as u64;
+                for trb in request.stages(pages + BUFFER as u64).into_iter().flatten() {
+                    control.push(&mut Entries(ring as *mut Trb), ring, trb);
+                }
+                self.ring_doorbell(slot, 1);
+                (Awaited::Answer(request.length), now + PATIENCE)
+            }
+            Action::Listen => {
+                let inputs = setup.inputs;
+                self.job = None;
+                self.has_work = true;
+                return self.listen(slot, inputs, news);
+            }
+        };
+        if let Some(job) = &mut self.job {
+            (job.waits_for, job.until) = (waits_for, until);
+        }
+    }
+
+    /// Start to collect the reports of a device's keyboards and mice.
+    fn listen(&mut self, slot: u8, inputs: [Option<device::Input>; MAX_INPUTS], news: &mut impl FnMut(News)) {
+        let pages = pages_of(slot) as u64;
+        for (place, input) in inputs.into_iter().enumerate() {
+            let Some(input) = input else { continue };
+            let Some((number, free)) = self.sources.iter_mut().enumerate().find(|(_, source)| source.is_none())
+            else {
+                return;
+            };
+            let endpoint = input.endpoint.context_index();
+            let source = free.insert(Source {
+                slot, endpoint,
+                ring: pages + (REPORT_RINGS + place * PAGE) as u64,
+                producer: Producer::NEW,
+                buffers: pages + (BUFFER + place * REPORTS * REPORT_BYTES) as u64,
+                length: (input.endpoint.packet & 0x7FF).min(REPORT_BYTES as u16),
+                next: 0,
+                held: match input.kind {
+                    Kind::Keyboard => Held::Keyboard(Keyboard::default()),
+                    Kind::Mouse => Held::Mouse(Mouse::default()),
+                },
+            });
+            for index in 0..REPORTS {
+                source.offer(index);
+            }
+            self.ring_doorbell(slot, endpoint);
+            if self.speaks {
+                print(match input.kind {
+                    Kind::Keyboard => c"Project Assembly: USB keyboard is set up\r\n",
+                    Kind::Mouse => c"Project Assembly: USB mouse is set up\r\n",
+                });
+            }
+            news(News::Added(number));
+        }
+    }
+
+    /// Whether there is anything to do. This reads only memory.
+    fn is_due(&self, now: u64) -> bool {
+        self.has_event() || self.job.as_ref().map_or(self.has_work, |job| now >= job.until)
     }
 
     /// Whether an event waits. This reads only memory.
@@ -268,187 +543,76 @@ impl Controller {
         Some(event)
     }
 
-    /// Run one command. Events about anything else are dropped.
-    fn run(&mut self, trb: Trb) -> Option<Result<u8, u8>> {
+    /// Give the controller a command and return its address.
+    fn command(&mut self, trb: Trb) -> u64 {
         let base = self.memory.commands;
         let address = self.commands.push(&mut Entries(base as *mut Trb), base, trb);
-        self.io.write(self.layout.doorbells, 0);
-        for _ in 0..BUDGET {
-            if let Some(result) = self.event().and_then(|event| command_result(event, address)) {
-                return Some(result);
-            }
-            self.io.pause();
-        }
-        None
-    }
-}
-
-/// A device while it is set up.
-struct Device {
-    slot: u8,
-    speed: Speed,
-    port: u8,
-    pages: *mut DevicePages,
-    control: Producer,
-}
-
-impl Controller {
-    fn settle(&mut self, reads: u32) {
-        for _ in 0..reads {
-            self.io.read(self.layout.operational + STATUS);
-        }
+        self.ring_doorbell(0, 0);
+        address
     }
 
-    /// Run a command about a device whose changed contexts are `contexts`,
-    /// each with its index. Index 0 is the slot.
-    fn configure(&mut self, kind: u32, slot: u8, contexts: &[(u8, Context)]) -> Option<()> {
+    /// Give it a command about a device with these changed contexts.
+    fn configure(&mut self, kind: u32, slot: u8, contexts: &Contexts) -> u64 {
         let words = usize::from(self.layout.context_bytes) / 4;
         // SAFETY: the page belongs to the driver, and the controller reads it
-        // only during the command below, which has ended when this returns.
+        // only during such a command. There is one at a time.
         let input = unsafe {
             let dma = address!(DMA) as *mut Dma;
             &mut *addr_of_mut!((*dma).input)
         };
         input.fill(0);
-        for (index, context) in contexts {
+        for (index, context) in contexts.iter().flatten() {
             // The second word says which contexts to use. They follow the
             // block that this word is in.
-            *input.get_mut(1)? |= 1u32 << *index;
-            let start = (usize::from(*index) + 1) * words;
-            input.get_mut(start..start + context.len())?.copy_from_slice(context);
-        }
-        let command = device::slot_command(kind, slot, input.as_ptr() as u64);
-        self.run(command)?.ok().map(|_| ())
-    }
-
-    /// Run one request on endpoint 0. Data arrives in the device's buffer.
-    fn request(&mut self, device: &mut Device, request: Request) -> Option<()> {
-        // SAFETY: only the addresses of the device's own pages.
-        let (ring, buffer) = unsafe {
-            (addr_of_mut!((*device.pages).control) as u64, addr_of_mut!((*device.pages).buffer) as u64)
-        };
-        for trb in request.stages(buffer).into_iter().flatten() {
-            device.control.push(&mut Entries(ring as *mut Trb), ring, trb);
-        }
-        self.io.write(self.layout.doorbells + u32::from(device.slot) * 4, 1);
-        for _ in 0..BUDGET {
-            let ended = self.event().and_then(device::transfer_result)
-                .filter(|end| end.slot == device.slot && end.endpoint == 1);
-            if let Some(end) = ended {
-                return end.result.ok().map(|_| ());
+            if let Some(used) = input.get_mut(1) {
+                *used |= 1u32 << *index;
             }
-            self.io.pause();
+            let start = (usize::from(*index) + 1) * words;
+            if let Some(place) = input.get_mut(start..start + context.len()) {
+                place.copy_from_slice(context);
+            }
         }
-        None
+        self.command(device::slot_command(kind, slot, input.as_ptr() as u64))
     }
+}
 
-    /// Read a descriptor of `length` bytes.
-    fn descriptor<'a>(&mut self, device: &'a mut Device, kind: u8, length: u16) -> Option<&'a [u8]> {
-        let length = length.min(PAGE as u16);
-        self.request(device, Request::descriptor(kind, length))?;
-        // SAFETY: the transfer into this page has ended, and the next one
-        // needs the device that the result borrows.
-        let buffer = unsafe { &*addr_of_mut!((*device.pages).buffer) };
-        buffer.get(..usize::from(length))
-    }
+/// Where the parts of a device's pages start.
+const CONTROL: usize = core::mem::offset_of!(DevicePages, control);
+const REPORT_RINGS: usize = core::mem::offset_of!(DevicePages, reports);
+const BUFFER: usize = core::mem::offset_of!(DevicePages, buffer);
 
-    /// Give the device on an enabled port an address, and make its keyboards
-    /// and mice send their reports. Returns `None` if the device fails.
-    fn set_up(&mut self, port: u8, speed: Speed) -> Option<()> {
-        self.settle(RECOVERY_READS);
-        let slot = self.run(command(TYPE_ENABLE_SLOT))?.ok()?;
-        let index = usize::from(slot.checked_sub(1)?);
-        if index >= MAX_DEVICES || slot > self.layout.slots {
-            return None;
-        }
+/// The pages of the device in a slot. Slots without pages are never set up.
+fn pages_of(slot: u8) -> *mut DevicePages {
+    let index = usize::from(slot).saturating_sub(1).min(MAX_DEVICES - 1);
+    let dma = address!(DMA) as *mut Dma;
+    // SAFETY: only the address of a resident page; the index is in range.
+    unsafe { addr_of_mut!((*dma).devices).cast::<DevicePages>().add(index) }
+}
+
+/// Clear the pages of a new slot and give them to the controller.
+///
+/// # Safety
+/// The slot has pages, and the controller does not use them.
+unsafe fn prepare_pages(slot: u8) -> Rings {
+    let pages = pages_of(slot);
+    let start = pages as u64;
+    // SAFETY: guaranteed by the caller. The context pointer is one of the 256
+    // in its page.
+    unsafe {
+        core::ptr::write_bytes(pages, 0, 1);
         let dma = address!(DMA) as *mut Dma;
-        // SAFETY: the index is in range, and the slot is new, so nothing uses
-        // its pages. Its context pointer is one of the 256 in the page.
-        let (pages, control) = unsafe {
-            let pages = addr_of_mut!((*dma).devices).cast::<DevicePages>().add(index);
-            let contexts = addr_of_mut!((*dma).contexts).cast::<u64>();
-            contexts.add(usize::from(slot)).write_volatile(addr_of_mut!((*pages).contexts) as u64);
-            (pages, addr_of_mut!((*pages).control) as u64)
-        };
-        let mut device = Device { slot, speed, port, pages, control: Producer::NEW };
-        let first = speed.first_packet();
-        self.configure(device::TYPE_ADDRESS_DEVICE, slot, &[
-            (0, device::slot_context(speed, port, 1)),
-            (1, device::control_context(first, control)),
-        ])?;
-        self.settle(RECOVERY_READS);
-
-        let packet = device::control_packet(speed, self.descriptor(&mut device, Request::DEVICE, 8)?)?;
-        if packet != first {
-            self.configure(device::TYPE_EVALUATE_CONTEXT, slot, &[
-                (1, device::control_context(packet, control)),
-            ])?;
-        }
-        let head = self.descriptor(&mut device, Request::CONFIGURATION, 9)?;
-        let length = u16::from_le_bytes([*head.get(2)?, *head.get(3)?]);
-        let configuration = self.descriptor(&mut device, Request::CONFIGURATION, length)?;
-        let value = device::configuration_value(configuration)?;
-        let mut inputs = [None; MAX_INPUTS];
-        for (place, input) in inputs.iter_mut().zip(device::inputs(configuration)) {
-            *place = Some(input);
-        }
-        if inputs.iter().any(Option::is_some) {
-            self.start_inputs(&mut device, value, &inputs)?;
-        }
-        Some(())
+        addr_of_mut!((*dma).contexts).cast::<u64>().add(usize::from(slot)).write_volatile(start);
     }
-
-    fn start_inputs(&mut self, device: &mut Device, value: u8, inputs: &[Option<Input>; MAX_INPUTS])
-        -> Option<()> {
-        // The slot, then one endpoint for each input.
-        let mut contexts = [(0, [0; 8]); MAX_INPUTS + 1];
-        let mut count = 1;
-        let mut last = 1;
-        let pages = device.pages;
-        let ring = move |place: usize| {
-            // SAFETY: only the address of the device's own page.
-            let rings = unsafe { addr_of_mut!((*pages).reports) } as u64;
-            rings + (place * size_of::<[Trb; RING_ENTRIES]>()) as u64
-        };
-        for (place, input) in inputs.iter().enumerate() {
-            let Some(input) = input else { continue };
-            let index = input.endpoint.context_index();
-            let context = device::interrupt_context(device.speed, &input.endpoint, ring(place));
-            *contexts.get_mut(count)? = (index, context);
-            count += 1;
-            last = last.max(index);
-        }
-        *contexts.first_mut()? = (0, device::slot_context(device.speed, device.port, last));
-        self.configure(device::TYPE_CONFIGURE_ENDPOINT, device.slot, contexts.get(..count)?)?;
-        self.request(device, Request::set_configuration(value))?;
-        // SAFETY: only the address of the device's own page.
-        let buffers = unsafe { addr_of_mut!((*pages).buffer) } as u64;
-        for (place, input) in inputs.iter().enumerate() {
-            let Some(input) = input else { continue };
-            self.request(device, Request::set_boot_protocol(input.interface))?;
-            let Some(free) = self.sources.iter_mut().find(|source| source.is_none()) else {
-                break;
-            };
-            *free = Some(Source {
-                slot: device.slot,
-                endpoint: input.endpoint.context_index(),
-                ring: ring(place),
-                producer: Producer::NEW,
-                buffers: buffers + (place * REPORTS * REPORT_BYTES) as u64,
-                length: (input.endpoint.packet & 0x7FF).min(REPORT_BYTES as u16),
-                next: 0,
-                held: match input.kind {
-                    Kind::Keyboard => Held::Keyboard(Keyboard::default()),
-                    Kind::Mouse => Held::Mouse(Mouse::default()),
-                },
-            });
-            print(match input.kind {
-                Kind::Keyboard => c"Project Assembly: USB keyboard is set up\r\n",
-                Kind::Mouse => c"Project Assembly: USB mouse is set up\r\n",
-            });
-        }
-        Some(())
+    let mut reports = [start + REPORT_RINGS as u64; MAX_INPUTS];
+    for (place, ring) in reports.iter_mut().enumerate() {
+        *ring += (place * PAGE) as u64;
     }
+    Rings { control: start + CONTROL as u64, reports }
+}
+
+fn now() -> u64 {
+    let (base, hz, _) = crate::syscall::clock_entry::clock_snapshot();
+    crate::syscall::adjtimex::elapsed_nanoseconds(base, hz)
 }
 
 /// Fill in the tables that name the other pages.
@@ -502,34 +666,45 @@ fn start_controller(info: &PciXhciInfo) -> Option<Controller> {
     }
     let mut controller = Controller {
         io, layout, memory, commands: Producer::NEW, events: Consumer::NEW,
-        sources: [const { None }; MAX_SOURCES], root: current_root(),
+        sources: [const { None }; MAX_SOURCES], plugged: [0; PORTS_AND_ZERO], ports: [0; MAX_DEVICES],
+        leaving: [false; MAX_DEVICES], has_work: false, job: None, speaks: true, root: current_root(),
     };
     // Both rings work if the controller answers.
-    controller.run(command(TYPE_NO_OP))?.ok()?;
-    Some(controller)
+    let address = controller.command(command(TYPE_NO_OP));
+    for _ in 0..BUDGET {
+        if let Some(result) = controller.event().and_then(|event| command_result(event, address)) {
+            return result.ok().map(|_| controller);
+        }
+        controller.io.pause();
+    }
+    None
 }
 
-/// Enable every port with a device, set the devices up and return how many
-/// there are.
-fn enable_ports(controller: &mut Controller) -> u32 {
+/// Set up the devices in all ports and return how many there are.
+fn set_up_devices(controller: &mut Controller) -> u32 {
     let layout = controller.layout;
     power_ports(&mut controller.io, &layout);
-    controller.settle(SETTLE_READS);
+    let start = now();
+    // Every round reads a register, so this ends even without a clock.
+    let mut rounds = 0..BUDGET;
+    let mut wait = |controller: &mut Controller| {
+        controller.io.read(layout.operational + STATUS);
+        rounds.next().is_some()
+    };
+    while now().saturating_sub(start) < SETTLE && wait(controller) {}
     let mut devices = 0;
     for port in 1..=layout.ports {
-        if let Some(speed) = enable_port(&mut controller.io, &layout, port, BUDGET) {
+        let state = look_at_port(&mut controller.io, &layout, port);
+        if state.is_some_and(|state| state.connected) {
             devices += 1;
-            print(match speed {
-                Speed::Low => c"Project Assembly: low-speed USB device",
-                Speed::Full => c"Project Assembly: full-speed USB device",
-                Speed::High => c"Project Assembly: high-speed USB device",
-                Speed::Super => c"Project Assembly: SuperSpeed USB device",
-            });
-            print_value(c" on port (hex): ", port.into());
-            if controller.set_up(port, speed).is_none() {
-                print(c"Project Assembly: this USB device could not be set up\r\n");
+            if let Some(plugged) = controller.plugged.get_mut(usize::from(port)) {
+                *plugged = start.max(1);
             }
         }
+    }
+    controller.has_work = true;
+    while (controller.has_work || controller.job.is_some()) && wait(controller) {
+        controller.collect(now(), &mut |_| {});
     }
     devices
 }
@@ -554,32 +729,32 @@ pub unsafe fn kernel_usb_start() {
         return;
     };
     print(c"Project Assembly: USB controller started and answered a command\r\n");
-    let devices = enable_ports(&mut controller);
+    let devices = set_up_devices(&mut controller);
     print_value(c"Project Assembly: USB devices found (hex): ", devices.into());
-    controller.listen();
+    controller.speaks = false;
     // SAFETY: the boot processor runs this once, before anything polls.
     unsafe { (address!(RUNNING) as *mut Option<Controller>).write(Some(controller)) };
 }
 
 static mut RUNNING: Option<Controller> = None;
 
-/// Pass on the input that has arrived since the last call, with the number of
-/// the keyboard or mouse that it came from. `emit` may not touch the memory of
-/// programs.
-pub fn poll(emit: impl FnMut(usize, Event)) {
+/// Pass on the input that has arrived since the last call, and set up or forget
+/// devices that were plugged in or out. `news` may not touch the memory of
+/// programs or ask this module about devices.
+pub fn poll(now: u64, mut news: impl FnMut(News)) {
     // SAFETY: only the boot processor polls, between system calls, and the
     // reference ends with this call.
     let running = unsafe { &mut *(address!(RUNNING) as *mut Option<Controller>) };
-    let Some(controller) = running.as_mut().filter(|controller| controller.has_event()) else {
+    let Some(controller) = running.as_mut().filter(|controller| controller.is_due(now)) else {
         return;
     };
     let own = current_root();
     // SAFETY: the kernel's root maps this code, its stack and its data at the
-    // same addresses, and `emit` uses only the kernel's data. The program's
+    // same addresses, and `news` uses only the kernel's data. The program's
     // root is put back unchanged.
     unsafe {
         set_root(controller.root);
-        controller.collect(emit);
+        controller.collect(now, &mut news);
         set_root(own);
     }
 }
