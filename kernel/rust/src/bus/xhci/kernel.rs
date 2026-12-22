@@ -392,9 +392,10 @@ impl Controller {
         let mut contexts = [(0, [0; 8]); MAX_INPUTS + 1];
         let mut count = 1;
         let mut last = 1;
-        let ring = |place: usize| {
+        let pages = device.pages;
+        let ring = move |place: usize| {
             // SAFETY: only the address of the device's own page.
-            let rings = unsafe { addr_of_mut!((*device.pages).reports) } as u64;
+            let rings = unsafe { addr_of_mut!((*pages).reports) } as u64;
             rings + (place * size_of::<[Trb; RING_ENTRIES]>()) as u64
         };
         for (place, input) in inputs.iter().enumerate() {
@@ -409,7 +410,7 @@ impl Controller {
         self.configure(device::TYPE_CONFIGURE_ENDPOINT, device.slot, contexts.get(..count)?)?;
         self.request(device, Request::set_configuration(value))?;
         // SAFETY: only the address of the device's own page.
-        let buffers = unsafe { addr_of_mut!((*device.pages).buffer) } as u64;
+        let buffers = unsafe { addr_of_mut!((*pages).buffer) } as u64;
         for (place, input) in inputs.iter().enumerate() {
             let Some(input) = input else { continue };
             self.request(device, Request::set_boot_protocol(input.interface))?;
