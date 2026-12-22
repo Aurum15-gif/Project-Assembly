@@ -321,28 +321,48 @@ pub fn disk_file(path: &[u8]) -> Option<u64> {
     }
 }
 
+/// Whether an absolute path with this byte here can still name a device.
+/// Repeated slashes and dots move the letters, so they are always allowed.
+fn may_name_device(offset: usize, byte: u8) -> bool {
+    matches!(byte, b'/' | b'.') || match offset {
+        0 => false,
+        1..=3 => matches!(byte, b'd' | b'e' | b'v'),
+        _ => true,
+    }
+}
+
 /// The device or directory of devices that a user path names, relative to an
 /// open directory. Any other path, an unreadable one included, is left to the
 /// file system.
 #[cfg(not(test))]
 pub fn lookup(dirfd: i32, path: u64) -> Option<&'static Node> {
     let mut bytes = [0u8; LONGEST];
+    let mut readable = 0;
+    let mut base = None;
     for (offset, slot) in bytes.iter_mut().enumerate() {
         let address = path.checked_add(offset as u64)?;
-        if super::plan_query::kernel_user_range_readable(address, 1) == 0 {
-            return None;
+        if readable == 0 {
+            readable = super::plan_query::user_readable_span(address);
+            if readable == 0 {
+                return None;
+            }
         }
+        readable -= 1;
         // SAFETY: this byte was just checked, and system calls run one at a time.
         *slot = unsafe { (address as *const u8).read_volatile() };
         if *slot == 0 {
-            let base = if dirfd < 0 {
-                None
-            } else {
-                of_descriptor(fd_table::kernel_user_fd_state_impl(dirfd as u64)).filter(|node| node.is_directory())
-            };
             let node = find(bytes.get(..offset)?, base).filter(|node| node.is_there())?;
             let on_disk = node.state == DIRECTORY && base.is_none() && disk_file(b"/dev").is_some();
             return (!on_disk).then_some(node);
+        }
+        if offset == 0 && *slot != b'/' {
+            let state = u64::try_from(dirfd).map_or(0, fd_table::kernel_user_fd_state_impl);
+            base = of_descriptor(state).filter(|node| node.is_directory());
+            base?;
+        }
+        // Nearly every path is an ordinary one, so stop at its first letters.
+        if base.is_none() && !may_name_device(offset, *slot) {
+            return None;
         }
     }
     None
@@ -411,6 +431,20 @@ mod tests {
         for path in [&b"/"[..], b"/dev/input/event8", b"/dev/null/", b"/dev/null/.", b"/dev/dri/../null", b"/dev/input/event00", b"null", b"/dev/nul", b"/dev/nulls", b"dev/null", b"/etc/null", b""] {
             assert_eq!(find(path, None), None);
         }
+    }
+
+    #[test]
+    fn ordinary_paths_are_given_up_early() {
+        let read = |path: &[u8]| {
+            path.iter().enumerate().take_while(|(offset, byte)| may_name_device(*offset, **byte)).count()
+        };
+        for path in [&b"/dev/null"[..], b"//dev/./input", b"/./dev/dri/card0", b"/dev"] {
+            assert_eq!(read(path), path.len());
+        }
+        for path in [&b"/usr/lib"[..], b"/lib", b"/proc/self"] {
+            assert_eq!(read(path), 1);
+        }
+        assert_eq!(read(b"/debian"), 3);
     }
 
     #[test]
