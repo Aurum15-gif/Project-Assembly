@@ -542,8 +542,9 @@ These parts of a Linux userland are still missing. Later items need most of
 them, so each is built with the first item that does:
 
 - **Memory:** `MAP_SHARED` aliases 4 KiB-block ext4 snapshot frames for
-  coherent shared I/O and writeback; resizing a file with live shared pages
-  returns `EBUSY`. Still missing: `mremap`, `MADV_DONTNEED`, a heap over
+  coherent shared I/O and writeback; once a file is shared-mapped, resizing
+  it returns `EBUSY` until restart. Still missing: `mremap`,
+  `MADV_DONTNEED`, a heap over
   1 MiB, and page faults that end the program instead of the kernel.
 - **Processes:** `execve` of non-PIE dynamic programs and of set-user-ID
   files with their owner's rights; copy-on-write memory;

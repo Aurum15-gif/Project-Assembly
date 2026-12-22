@@ -650,8 +650,7 @@ pub mod kernel {
 
         /// Recover a physical address from a verified direct-map alias.
         pub fn physical(&self, alias: u64) -> Option<u64> {
-            let physical = alias.wrapping_sub(self.offset);
-            (physical.wrapping_add(self.offset) == alias).then_some(physical)
+            alias.checked_sub(self.offset)
         }
     }
 
@@ -732,8 +731,7 @@ pub mod kernel {
     /// borrowing the current process's frame pool.
     pub fn physical(alias: u64) -> Option<u64> {
         let offset = unsafe { (address!(DIRECT_OFFSET) as *const u64).read_volatile() };
-        let physical = alias.wrapping_sub(offset);
-        (physical.wrapping_add(offset) == alias).then_some(physical)
+        alias.checked_sub(offset)
     }
 
     /// Whether the current process maps any part of this physical range as
