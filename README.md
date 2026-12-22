@@ -15,7 +15,7 @@ An x86-64 operating system for one computer: the HP Pavilion Gaming Desktop TG01
 
 ## Boot protocol
 
-The boot information block is defined in `boot/uefi/bootinfo.inc`; the bootloader and kernel share its magic, version and field offsets. The kernel entry convention is `RDI = boot information pointer`.
+The boot information block is defined in `kernel/rust/src/boot_info.rs`, which the bootloader and the kernel both compile. The kernel entry convention is `RDI = boot information pointer`.
 
 ## Build and validation
 

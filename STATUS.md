@@ -108,6 +108,7 @@ filling, sealing and checking the tables;
 the whole path from the kernel entry point to the idle loop, with the checks of
 the loader's block and of the firmware's page tables; the kernel's fixed
 storage and first stack, the image header and the first instructions;
+the UEFI loader and the page on which the other processors start;
 recording the inherited page tables and the processors, then claiming the
 interrupt-controller and NVMe registers at start-up;
 PAT and MTRR capture, live snapshot validation and WB and UC range checks;
@@ -496,15 +497,12 @@ writev remain unsupported. Rust also dispatches preadv, pwritev, preadv2 and pwr
 
 The Linux `getrandom` flags, zero-count handling, RDRAND feature gate, capped user-range validation, bounded retries, partial-read behavior and little-endian buffer filling are Rust.
 
-**Still assembly**, in the order to port them (leaf modules first, so each
-step links against callers that are still NASM):
+The UEFI loader is a Rust program (`boot/uefi/`). Unit tests run it against a
+pretend firmware: loading, refusing bad files, and stopping the firmware.
 
-| # | File | Lines |
-|---|---|---|
-| 15 | `boot/uefi/bootloader.asm` → Rust `x86_64-unknown-uefi` program | 698 |
-
-Large files are ported in pieces, one coherent group of functions per pull
-request. Remove a row when its file is deleted.
+**Left before this is done:** remove the include files (`include/*.inc`) and the
+source checks that only served NASM, and confirm that `make busybox-test`
+passes.
 
 The truncate and ftruncate syscall dispatch, signed-size checks, path
 resolution, write-permission checks, descriptor validation and snapshot resize

@@ -13,7 +13,7 @@ from check_linker_layout import ROOT, audit
 class LinkerLayoutAuditTests(unittest.TestCase):
     def _fixture(self, temporary: str) -> Path:
         root = Path(temporary)
-        for relative in ("kernel/linker.ld", "kernel/rust/src/startup/kernel.rs", "boot/uefi/bootloader.asm", "build.sh"):
+        for relative in ("kernel/linker.ld", "kernel/rust/src/startup/kernel.rs", "build.sh"):
             target = root / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / relative, target)
@@ -52,13 +52,6 @@ class LinkerLayoutAuditTests(unittest.TestCase):
             path = root / "kernel/rust/src/startup/kernel.rs"
             path.write_text(path.read_text().replace(".quad kernel_entry", ".quad kernel_start"))
             self.assertTrue(any(".quad kernel_entry" in error for error in audit(root)))
-
-    def test_invalid_loader_entry_transfer_is_detected(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            root = self._fixture(temporary)
-            path = root / "boot/uefi/bootloader.asm"
-            path.write_text(path.read_text().replace("jmp rax", "call rax", 1))
-            self.assertTrue(any("transfer to allocated image base" in error for error in audit(root)))
 
     def test_non_flat_link_command_is_detected(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

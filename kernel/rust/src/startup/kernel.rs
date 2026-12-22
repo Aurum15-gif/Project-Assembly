@@ -2,18 +2,13 @@
 
 use super::*;
 use crate::cpu_info::CpuInfo;
-use crate::firmware::inventory::BootInfo;
+use crate::boot_info::{BootInfo, IMAGE_HEADER_BYTES, IMAGE_MAGIC, IMAGE_VERSION};
 use crate::mm::records::PagingInfo;
 use crate::mm::root_set_init::PAGING_FLAG_UEFI_IDENTITY_VALIDATED;
 use crate::mm::uefi_resolver::ResolverContext;
 use crate::serial::hardware::{arch_serial_init, arch_serial_write, arch_serial_write_hex64, kernel_halt};
 use core::arch::{asm, global_asm, naked_asm};
 use core::ptr::{addr_of, addr_of_mut};
-
-/// `KERNEL_IMAGE_MAGIC` (boot/uefi/bootinfo.inc), "PASKERN1".
-const IMAGE_MAGIC: u64 = 0x314E_5245_4B53_4150;
-const IMAGE_VERSION: u32 = 1;
-const IMAGE_HEADER_BYTES: u32 = 32;
 
 // The header the loader checks, at the start of the image. The image is linked
 // at address zero, so the entry point is an offset. This is assembly because

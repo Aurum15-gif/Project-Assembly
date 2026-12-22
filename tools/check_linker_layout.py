@@ -17,12 +17,10 @@ def audit(root: Path = ROOT) -> list[str]:
     errors: list[str] = []
     linker_path = root / "kernel/linker.ld"
     entry_path = root / "kernel/rust/src/startup/kernel.rs"
-    boot_path = root / "boot/uefi/bootloader.asm"
     build_path = root / "build.sh"
     try:
         linker = linker_path.read_text(encoding="utf-8")
         entry = entry_path.read_text(encoding="utf-8")
-        boot = boot_path.read_text(encoding="utf-8")
         build = build_path.read_text(encoding="utf-8")
     except OSError as exc:
         return [f"cannot read linker contract input: {exc}"]
@@ -89,16 +87,6 @@ def audit(root: Path = ROOT) -> list[str]:
         if sum(1 for line in body.splitlines() if re.match(r'\s*"\.(?:quad|long)\s+', line)) != 5:
             errors.append("kernel image header must contain exactly five integer fields (32 bytes)")
 
-    # The bootloader adds the header's entry offset to the allocated image base
-    # and transfers control only after range/header validation.
-    handoff = re.search(
-        r"mov\s+rax,\s*\[rel\s+g_kernel_base\].*?\n\s*add\s+rax,\s*\[rel\s+g_kernel_entry_offset\].*?\n\s*xor\s+rbp,\s*rbp.*?\n\s*jmp\s+rax",
-        boot,
-        re.IGNORECASE | re.DOTALL,
-    )
-    if handoff is None:
-        errors.append("UEFI loader does not transfer to allocated image base plus validated entry offset")
-
     # Require the flat binary linker mode and persistent map output. Linking
     # must occur after all 23 ELF64 object files have been produced.
     link_match = re.search(r"(?ms)^ld\.lld\s+(.+?)(?=\n\s*\n|\n[A-Za-z#]|\Z)", build)
@@ -143,7 +131,7 @@ def main() -> int:
         for error in errors:
             print(f"[FAIL] {error}")
         return 1
-    print("Linker layout contract: entry point, ordered page-separated W^X sections, 32-byte image header, BSS footprint, flat output, and UEFI handoff verified.")
+    print("Linker layout contract: entry point, ordered page-separated W^X sections, 32-byte image header, BSS footprint and flat output verified.")
     print("Note: this is a static contract audit; native linking and relocation validation still require NASM/LLD execution.")
     return 0
 

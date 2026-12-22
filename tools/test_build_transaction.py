@@ -60,30 +60,18 @@ class TransactionalBuildTests(unittest.TestCase):
             f"exec {sys.executable!s} \"$@\"\n",
         )
         self._write_tool(
-            "nasm",
+            "rustc",
             "#!/bin/sh\n"
             "out='' source='' previous=''\n"
             "for arg in \"$@\"; do\n"
             "  if [ \"$previous\" = '-o' ]; then out=$arg; fi\n"
-            "  case \"$arg\" in *.asm) source=$arg ;; esac\n"
+            "  case \"$arg\" in *.rs) source=$arg ;; esac\n"
             "  previous=$arg\n"
             "done\n"
-            "printf 'nasm %s\\n' \"$source\" >> \"$FAKE_TOOL_LOG\"\n"
-            "if [ -n \"${FAKE_NASM_FAIL_SOURCE:-}\" ] && [ \"${source##*/}\" = \"$FAKE_NASM_FAIL_SOURCE\" ]; then\n"
-            "  echo 'simulated NASM failure' >&2; exit 41\n"
+            "if [ \"${source##*/}\" = \"${FAKE_RUSTC_FAIL_SOURCE:-}\" ]; then\n"
+            "  echo 'simulated rustc failure' >&2; exit 41\n"
             "fi\n"
-            "mkdir -p \"$(dirname \"$out\")\"\n"
-            "printf 'fake object' > \"$out\"\n",
-        )
-        self._write_tool(
-            "rustc",
-            "#!/bin/sh\n"
-            "out='' previous=''\n"
-            "for arg in \"$@\"; do\n"
-            "  if [ \"$previous\" = '-o' ]; then out=$arg; fi\n"
-            "  previous=$arg\n"
-            "done\n"
-            "printf 'fake object' > \"$out\"\n",
+            "printf 'fake output' > \"$out\"\n",
         )
         self._write_tool(
             "cargo",
@@ -93,14 +81,6 @@ class TransactionalBuildTests(unittest.TestCase):
             "archive=\"$CARGO_TARGET_DIR/x86_64-unknown-none/release/libproject_assembly_kernel.a\"\n"
             "mkdir -p \"$(dirname \"$archive\")\"\n"
             "printf 'fake rust archive' > \"$archive\"\n",
-        )
-        self._write_tool(
-            "lld-link",
-            "#!/bin/sh\n"
-            "out=''\n"
-            "for arg in \"$@\"; do case \"$arg\" in /out:*) out=${arg#/out:} ;; esac; done\n"
-            "mkdir -p \"$(dirname \"$out\")\"\n"
-            "printf 'fake PE image' > \"$out\"\n",
         )
         self._write_tool(
             "ld.lld",
@@ -158,13 +138,13 @@ class TransactionalBuildTests(unittest.TestCase):
         if not keep_lock:
             self.assertFalse((self.project / ".build.lock").exists())
 
-    def test_assembly_failure_preserves_previous_build(self) -> None:
+    def test_loader_build_failure_preserves_previous_build(self) -> None:
         build = self.project / "build"
         build.mkdir()
         sentinel = build / "previous-build.txt"
         sentinel.write_text("known-good", encoding="utf-8")
 
-        result = self._run_build(FAKE_NASM_FAIL_SOURCE="bootloader.asm")
+        result = self._run_build(FAKE_RUSTC_FAIL_SOURCE="main.rs")
 
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertEqual(sentinel.read_text(encoding="utf-8"), "known-good")

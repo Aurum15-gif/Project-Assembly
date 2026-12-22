@@ -7,11 +7,8 @@ therefore performs a fresh `GetMemoryMap` and retries `ExitBootServices` with
 the returned key. It does not allocate/free memory, print to the console, close
 protocols, or call arbitrary helper routines inside that retry window.
 
-The current implementation allows three `ExitBootServices` attempts. The
-`GetMemoryMap` call passes its fifth parameter (`DescriptorVersion`) in the
-Microsoft x64 ABI stack argument slot at `[rsp + 32]`. `ExitBootServices` gets
-the image handle in `RCX` and the current memory-map key in `RDX`. A failed
-sequence enters a `CLI`/`HLT` loop; it does not try to use firmware services
+The current implementation (`stop_firmware` in `boot/uefi/loader.rs`) allows
+three `ExitBootServices` attempts. A failed sequence enters a `CLI`/`HLT` loop; it does not try to use firmware services
 after the exit attempt sequence is exhausted.
 
 After a successful `ExitBootServices`, the loader performs no further calls.
@@ -20,10 +17,8 @@ block pointer in `RDI`, computes the validated kernel entry address in `RAX`,
 clears `RBP`, and transfers control with `JMP`. This is the custom kernel entry
 contract documented in `BOOT_PROTOCOL.md`.
 
-`tools/check_uefi_handoff.py` checks the source-level ordering and call contract.
-Its regression tests mutate the source to confirm that incorrect memory-map
-keys, wrong stack argument placement, unexpected calls in the retry window,
-firmware calls after exit, missing interrupt disable, or a broken failure halt
-path are rejected. These checks do not prove instruction encoding, firmware
-conformance, or actual execution. NASM assembly, PE/COFF linking, and QEMU/OVMF
-boot remain required.
+`boot/uefi/loader_tests.rs` runs this sequence against a pretend firmware. The
+tests confirm that each attempt uses the newest memory-map key, that nothing is
+called between the two firmware calls, and that no firmware call follows a
+successful exit or the third failed one. The final jump and real firmware are
+covered by the QEMU/OVMF boot test.

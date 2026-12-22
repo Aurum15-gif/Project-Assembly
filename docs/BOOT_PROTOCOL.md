@@ -24,7 +24,7 @@ The kernel must establish its own stack before using stack memory. The current k
 
 ## Boot information block, version 2
 
-The block is little-endian, naturally aligned, and currently 176 bytes. The exact offsets are defined in `boot/uefi/bootinfo.inc` and shared by the loader and kernel.
+The block is little-endian, naturally aligned, and currently 176 bytes. The exact offsets are defined in `kernel/rust/src/boot_info.rs`, which the loader and the kernel both compile.
 
 | Offset | Size | Field |
 |---:|---:|---|

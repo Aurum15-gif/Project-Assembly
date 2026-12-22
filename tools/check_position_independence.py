@@ -346,8 +346,6 @@ def audit() -> AuditSummary:
         errors.append("kernel/linker.ld: ENTRY(kernel_entry) is required")
     if "--oformat=binary" not in build or "kernel/linker.ld" not in build:
         errors.append("build.sh: kernel must be linked as the zero-origin flat image described by kernel/linker.ld")
-    if "g_kernel_base" not in (ROOT / "boot" / "uefi" / "bootloader.asm").read_text(encoding="utf-8") or "g_kernel_entry_offset" not in (ROOT / "boot" / "uefi" / "bootloader.asm").read_text(encoding="utf-8"):
-        errors.append("boot/uefi/bootloader.asm: kernel base plus image-relative entry offset handoff is missing")
 
     return AuditSummary(tuple(errors), result.source_count, result.checked_symbol_operands, result.header_offset_fields)
 

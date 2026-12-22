@@ -80,13 +80,18 @@ BUILD="$STAGING_DIR"
 ESP="$BUILD/esp"
 mkdir -p "$BUILD/obj" "$ESP/EFI/BOOT" "$ESP/EFI/PROJECT"
 
-printf '[1/6] Assembling UEFI bootloader...\n'
-nasm -f win64 -I "$ROOT/boot/uefi/" -I "$ROOT/" \
-    "$ROOT/boot/uefi/bootloader.asm" \
-    -o "$BUILD/obj/bootloader.obj"
-
-printf '[2/6] Building the standalone AP trampoline image...\n'
+printf '[1/5] Building the UEFI loader...\n'
 # Compile from kernel/rust, where rust-toolchain.toml pins the compiler.
+(
+    cd "$ROOT/kernel/rust"
+    rustc --edition=2021 --crate-type=bin --target=x86_64-unknown-uefi \
+        -Cpanic=abort -Copt-level=s -Ccodegen-units=1 -Cstrip=symbols \
+        -Clinker=lld-link "$ROOT/boot/uefi/main.rs" \
+        -o "$BUILD/obj/BOOTX64.EFI"
+)
+cp "$BUILD/obj/BOOTX64.EFI" "$ESP/EFI/BOOT/BOOTX64.EFI"
+
+printf '[2/5] Building the standalone AP trampoline image...\n'
 (
     cd "$ROOT/kernel/rust"
     rustc --edition=2021 --crate-type=lib --emit=obj -Cpanic=abort \
@@ -102,12 +107,7 @@ if (( TRAMPOLINE_BYTES != 4096 )); then
 fi
 cp "$BUILD/obj/ap-trampoline.bin" "$ESP/EFI/PROJECT/APTRAMP.BIN"
 
-printf '[3/6] Linking UEFI application...\n'
-lld-link /nologo /subsystem:efi_application /entry:efi_main \
-    /machine:x64 /nodefaultlib /fixed:no \
-    /out:"$ESP/EFI/BOOT/BOOTX64.EFI" "$BUILD/obj/bootloader.obj"
-
-printf '[4/6] Building the Rust kernel crate...\n'
+printf '[3/5] Building the Rust kernel crate...\n'
 # rust-toolchain.toml in kernel/rust pins the compiler; rustup selects it from
 # the working directory, so build from there.
 (
@@ -118,13 +118,13 @@ printf '[4/6] Building the Rust kernel crate...\n'
 cp "$BUILD/rust-target/x86_64-unknown-none/release/libproject_assembly_kernel.a" \
     "$BUILD/obj/kernel-rust.a"
 
-printf '[5/6] Linking flat kernel image...\n'
+printf '[4/5] Linking flat kernel image...\n'
 ld.lld -T "$ROOT/kernel/linker.ld" --oformat=binary \
     -Map "$BUILD/kernel.map" \
     -o "$ESP/EFI/PROJECT/KERNEL.BIN" \
     "$BUILD/obj/kernel-rust.a"
 
-printf '[6/6] Linking relocation-preserving kernel ELF...\n'
+printf '[5/5] Linking relocation-preserving kernel ELF...\n'
 ld.lld -T "$ROOT/kernel/linker.ld" --emit-relocs \
     -Map "$BUILD/kernel-reloc.map" \
     -o "$BUILD/kernel-reloc.elf" \

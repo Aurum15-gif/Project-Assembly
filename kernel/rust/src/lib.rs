@@ -14,6 +14,7 @@ pub mod address_space;
 pub mod address_space_build;
 pub mod bus;
 pub mod boot_map;
+pub mod boot_info;
 mod boot_screen;
 pub mod cache_policy;
 pub mod cpu;
@@ -38,6 +39,11 @@ pub mod serial;
 mod startup;
 #[cfg(target_os = "none")]
 mod storage;
+
+/// The UEFI loader is a separate program. Only its tests run here.
+#[cfg(test)]
+#[path = "../../../boot/uefi/loader.rs"]
+mod uefi_loader;
 
 /// The kernel never unwinds. A panic is a kernel bug: stop this CPU.
 #[cfg(not(test))]

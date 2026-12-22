@@ -12,7 +12,8 @@ use crate::boot_map::{
 use crate::bus::pci::{pci_enumerate, pci_find_nvme};
 use crate::cache_policy::cache_policy_capture;
 use crate::firmware::acpi::acpi_discover;
-use crate::firmware::inventory::{memory_map_inventory, BootInfo};
+use crate::boot_info::BootInfo;
+use crate::firmware::inventory::memory_map_inventory;
 use crate::firmware::madt::madt_parse;
 use crate::firmware::usable::memory_map_plan_usable;
 use crate::memory_info::MemoryMapInfo;
@@ -173,7 +174,7 @@ fn list_devices(boot: *const BootInfo) {
     // SAFETY: both records are resident, and every table is checked against
     // the firmware's memory map before it is read.
     let (flags, madt) = unsafe {
-        acpi_discover((*boot).rsdp(), acpi, (*boot).map, (*boot).bytes, (*boot).stride);
+        acpi_discover((*boot).rsdp, acpi, (*boot).map, (*boot).bytes, (*boot).stride);
         (addr_of!((*acpi).flags).read(), addr_of!((*acpi).madt_address).read())
     };
     if flags & ROOT_VALID != 0 {
