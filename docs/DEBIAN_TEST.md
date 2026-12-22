@@ -10,7 +10,8 @@ make debian-test
 ```
 
 The fixture is cached at `.debian-fixture/nvme-ext4-debian.img` outside
-`build/`, which native builds replace transactionally. The fixture's sysinit wrapper prepares the writable `/run/utmp`,
+`build/`, which native builds replace transactionally. The fixture's sysinit wrapper removes stale nologin lock files, ensures
+`ttyS0` is allowed by `/etc/securetty`, and prepares writable `/run/utmp`,
 `/var/log/wtmp`, and `/var/log/btmp` records that Debian login expects.
 Mounting tmpfs and procfs remains unsupported by this kernel, so the fixture
 does not run the stock rcS/runlevel scripts; it starts the stock serial getty
