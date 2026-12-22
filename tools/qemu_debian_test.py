@@ -62,7 +62,7 @@ def last_lines(log: Path, count: int = 40) -> str:
 
 
 # Deliberately split the expected marker so echoing the command is not proof.
-COMMAND = b"printf 'PA_DEBIAN_%s\\n' 'LOGIN_OK'\n"
+COMMAND = b"printf 'PA_DEBIAN_%s\\n' 'LOGIN_OK'\r"
 
 
 class LoginSession:
