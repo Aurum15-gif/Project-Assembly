@@ -24,6 +24,12 @@ const MAP_BASE: u64 = 1 << 32;
 const CRTC: u32 = 1;
 const ENCODER: u32 = 2;
 const CONNECTOR: u32 = 3;
+/// The layer of the screen that shows pictures. There is no other.
+const PLANE: u32 = 4;
+/// The property that tells what a plane is for, and the one that switches the
+/// screen off.
+const PLANE_TYPE: u32 = 5;
+const POWER: u32 = 6;
 const FIRST_FRAME: u32 = 16;
 
 const ENOENT: i64 = -2;
@@ -35,9 +41,19 @@ const EBUSY: i64 = -16;
 const EINVAL: i64 = -22;
 const ENOTTY: i64 = -25;
 const ENOSPC: i64 = -28;
+const EOPNOTSUPP: i64 = -95;
 
 /// "XR24" and "AR24": blue in the lowest byte, then green and red.
 const FORMATS: [u32; 2] = [0x3432_5258, 0x3432_5241];
+
+/// The values of the two properties, with their names. Pointers to the names
+/// would need relocations, which the kernel image cannot have.
+const PLANE_TYPES: [(u64, [u8; 8]); 3] = [(0, *b"Overlay\0"), (PRIMARY, *b"Primary\0"), (2, *b"Cursor\0\0")];
+const PRIMARY: u64 = 1;
+const POWER_STATES: [(u64, [u8; 8]); 4] =
+    [(ON, *b"On\0\0\0\0\0\0"), (1, *b"Standby\0"), (2, *b"Suspend\0"), (OFF, *b"Off\0\0\0\0\0")];
+const ON: u64 = 0;
+const OFF: u64 = 3;
 
 /// A part of a picture that goes to the screen, all in pixels but `from`, the
 /// place of its first byte in the memory for buffers, and `pitch`.
@@ -108,6 +124,17 @@ impl Arguments {
         Ok(())
     }
 
+    /// The same for long values, without telling how many there are.
+    fn values(
+        &self, pointer: usize, count: usize, values: &[u64], machine: &mut impl Machine,
+    ) -> Result<(), i64> {
+        for (index, value) in values.iter().take(self.word(count) as usize).enumerate() {
+            let address = self.long(pointer).wrapping_add(index as u64 * 8);
+            machine.store(address, &value.to_le_bytes()).ok_or(EFAULT)?;
+        }
+        Ok(())
+    }
+
     /// The same for a text whose length comes before its pointer.
     fn text(&mut self, at: usize, text: &[u8], machine: &mut impl Machine) -> Result<(), i64> {
         let room = usize::try_from(self.long(at)).unwrap_or(usize::MAX);
@@ -167,6 +194,10 @@ pub struct Card {
     /// Finished page flips, the oldest first.
     events: [Option<Event>; EVENTS],
     flips: u32,
+    /// Whether a program switched the screen off: 0 is on.
+    power: u64,
+    /// The open files that asked to see every plane, one bit each.
+    all_planes: u32,
 }
 
 impl Card {
@@ -174,6 +205,7 @@ impl Card {
         width: 0, height: 0, memory: 0,
         buffers: [Buffer { start: 0, bytes: 0, file: None }; BUFFERS],
         frames: [None; FRAMES], shown: None, master: None, events: [None; EVENTS], flips: 0,
+        power: ON, all_planes: 0,
     };
 
     pub fn set_screen(&mut self, width: u32, height: u32) {
@@ -198,6 +230,7 @@ impl Card {
         if self.master == Some(file) {
             self.master = None;
         }
+        self.all_planes &= !Self::bit(file);
         for buffer in &mut self.buffers {
             buffer.file = buffer.file.filter(|&owner| owner != file);
         }
@@ -211,6 +244,10 @@ impl Card {
             *slot = Some(*event);
         }
         self.events = kept;
+    }
+
+    fn bit(file: usize) -> u32 {
+        1u32.checked_shl(file as u32).unwrap_or(0)
     }
 
     pub fn has_event(&self, file: usize) -> bool {
@@ -323,7 +360,7 @@ impl Card {
 
     /// Copy a rectangle of the current picture, in pixels of the screen.
     fn copy(&self, [left, top, right, bottom]: [u32; 4], machine: &mut impl Machine) {
-        let Some(shown) = self.shown else { return };
+        let Some(shown) = self.shown.filter(|_| self.power == ON) else { return };
         let Some(frame) = self.frames.get(shown.frame).copied().flatten() else { return };
         let Some(buffer) = self.buffers.get(frame.buffer) else { return };
         let (right, bottom) = (right.min(self.width), bottom.min(self.height));
@@ -422,7 +459,82 @@ impl Card {
             (CURRENT, None) => return Err(EINVAL),
             _ => id,
         };
-        self.present(id, args.word(20), args.word(24), machine)
+        // As on Linux, this also switches the screen on.
+        let before = core::mem::replace(&mut self.power, ON);
+        self.present(id, args.word(20), args.word(24), machine).inspect_err(|_| self.power = before)
+    }
+
+    /// `DRM_IOCTL_MODE_SETPLANE`: the plane always covers the whole screen, and
+    /// nothing scales a picture.
+    fn set_plane(&mut self, args: &Arguments, machine: &mut impl Machine) -> Result<(), i64> {
+        if args.word(0) != PLANE || args.word(4) != CRTC {
+            return Err(ENOENT);
+        }
+        let [x, y, height, width] = [32, 36, 40, 44].map(|at| args.word(at));
+        let whole = [16, 20, 24, 28].map(|at| args.word(at)) == [0, 0, self.width, self.height];
+        if !whole || self.shown.is_none() || (x | y) & 0xFFFF != 0
+            || (width, height) != (self.width << 16, self.height << 16)
+        {
+            return Err(EINVAL);
+        }
+        self.present(args.word(8), x >> 16, y >> 16, machine)
+    }
+
+    /// The only property of a part of the card, with its value.
+    fn property(&self, object: u32) -> Option<(u32, u64)> {
+        match object {
+            PLANE => Some((PLANE_TYPE, PRIMARY)),
+            CONNECTOR => Some((POWER, self.power)),
+            _ => None,
+        }
+    }
+
+    fn set_property(&mut self, object: u32, id: u32, value: u64, machine: &mut impl Machine) -> Result<(), i64> {
+        if self.property(object).is_none_or(|(property, _)| property != id) {
+            return Err(ENOENT);
+        }
+        // What a plane is for never changes.
+        if id != POWER || value > OFF {
+            return Err(EINVAL);
+        }
+        let was_on = self.power == ON;
+        self.power = value;
+        match (was_on, value == ON) {
+            (true, false) => machine.blank(),
+            (false, true) => self.copy([0, 0, self.width, self.height], machine),
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// `struct drm_mode_get_property`: the name and the possible values.
+    fn describe_property(args: &mut Arguments, machine: &mut impl Machine) -> Result<(), i64> {
+        const IMMUTABLE: u32 = 4;
+        const CHOICE: u32 = 8;
+        const NAME: usize = 32;
+        let (flags, name, choices): (u32, &[u8], &[(u64, [u8; 8])]) = match args.word(16) {
+            PLANE_TYPE => (CHOICE | IMMUTABLE, b"type", &PLANE_TYPES),
+            POWER => (CHOICE, b"DPMS", &POWER_STATES),
+            _ => return Err(ENOENT),
+        };
+        for (index, (value, name)) in choices.iter().enumerate() {
+            if index < args.word(56) as usize {
+                let address = args.long(0).wrapping_add(index as u64 * 8);
+                machine.store(address, &value.to_le_bytes()).ok_or(EFAULT)?;
+            }
+            if index < args.word(60) as usize {
+                let mut record = Arguments([0; Arguments::BYTES]);
+                record.put_long(0, *value);
+                record.put(8, name);
+                let address = args.long(8).wrapping_add((index * (8 + NAME)) as u64);
+                machine.store(address, record.0.get(..8 + NAME).unwrap_or(&[])).ok_or(EFAULT)?;
+            }
+        }
+        args.put_words(20, &[flags]);
+        args.put(24, &[0; NAME]);
+        args.put(24, name);
+        args.put_words(56, &[choices.len() as u32; 2]);
+        Ok(())
     }
 
     fn flip(&mut self, file: usize, args: &Arguments, machine: &mut impl Machine) -> Result<(), i64> {
@@ -436,6 +548,9 @@ impl Card {
             return Err(ENOENT);
         }
         let shown = self.shown.ok_or(EBUSY)?;
+        if self.power != ON {
+            return Err(EINVAL);
+        }
         let place = self.events.iter().position(Option::is_none);
         if flags & WITH_EVENT != 0 && place.is_none() {
             return Err(ENOMEM);
@@ -495,7 +610,7 @@ impl Card {
             machine.load(argument, bytes).ok_or(EFAULT)?;
         }
         // Only one program at a time changes the screen.
-        if matches!(number, 0xA2 | 0xB0 | 0xB1 | 0x11) && self.master != Some(file) {
+        if matches!(number, 0xA2 | 0xAB | 0xB0 | 0xB1 | 0xB7 | 0xBA | 0x11) && self.master != Some(file) {
             return Err(EACCES);
         }
         self.call(file, number, &mut args, machine)?;
@@ -535,6 +650,15 @@ impl Card {
                 };
                 args.put_long(8, value);
             }
+            // What the program knows about: stereo modes and aspect ratios, which
+            // the mode does not have, and planes that are not overlays.
+            0x0D => match (args.long(0), args.long(8)) {
+                (1 | 4, 0 | 1) => {}
+                (2, 0) => self.all_planes &= !Self::bit(file),
+                (2, 1) => self.all_planes |= Self::bit(file),
+                (3, _) => return Err(EOPNOTSUPP),
+                _ => return Err(EINVAL),
+            },
             0x1E => match self.master {
                 Some(master) if master != file => return Err(EBUSY),
                 _ => self.master = Some(file),
@@ -584,10 +708,14 @@ impl Card {
                 const VIRTUAL: u32 = 15;
                 const CONNECTED: u32 = 1;
                 const UNKNOWN_ORDER: u32 = 1;
-                // One mode, no properties; the size in millimeters is unknown.
-                args.put_words(32, &[1, 0]);
+                args.values(24, 36, &[self.power], machine)?;
+                args.list(16, 36, &[POWER], machine)?;
+                // One mode; the size in millimeters is unknown.
+                args.put_words(32, &[1]);
                 args.put_words(44, &[ENCODER, CONNECTOR, VIRTUAL, 1, CONNECTED, 0, 0, UNKNOWN_ORDER]);
             }
+            0xAA => Self::describe_property(args, machine)?,
+            0xAB | 0xBA => self.set_property(args.word(12), args.word(8), args.long(0), machine)?,
             0xAE => {
                 let [width, height, pitch, bits, depth, handle] =
                     [4, 8, 12, 16, 20, 24].map(|at| args.word(at));
@@ -629,13 +757,27 @@ impl Card {
                     buffer.file = None;
                 }
             }
-            // Its parts have no properties.
-            0xB9 => {
-                if !matches!(args.word(20), CRTC | ENCODER | CONNECTOR) {
+            0xB5 => {
+                let planes: &[u32] = if self.all_planes & Self::bit(file) != 0 { &[PLANE] } else { &[] };
+                args.list(0, 8, planes, machine)?;
+            }
+            0xB6 => {
+                if args.word(0) != PLANE {
                     return Err(ENOENT);
                 }
-                args.put_words(16, &[0]);
+                args.list(24, 20, &FORMATS, machine)?;
+                let (crtc, frame) = self.shown.map_or((0, 0), |shown| (CRTC, FIRST_FRAME + shown.frame as u32));
+                args.put_words(4, &[crtc, frame, 1, 0]);
             }
+            0xB7 => self.set_plane(args, machine)?,
+            0xB9 => match self.property(args.word(20)) {
+                Some((id, value)) => {
+                    args.values(8, 16, &[value], machine)?;
+                    args.list(0, 16, &[id], machine)?;
+                }
+                None if matches!(args.word(20), CRTC | ENCODER) => args.put_words(16, &[0]),
+                None => return Err(ENOENT),
+            },
             _ => return Err(EINVAL),
         }
         Ok(())
@@ -934,7 +1076,7 @@ mod tests {
         let mut words = [0; 14];
         (words[2], words[8], words[12]) = (700, 1, CONNECTOR);
         let answer = call(&mut card, &mut fake, FILE, CONNECTOR_INFO, &words).unwrap();
-        assert_eq!((answer[8], answer[9], answer[10], answer[11], answer[15]), (1, 0, 1, ENCODER, 1));
+        assert_eq!((answer[8], answer[9], answer[10], answer[11], answer[15]), (1, 1, 1, ENCODER, 1));
         let sizes = [&fake.user[704..706], &fake.user[714..716]].map(|side| u16::from_le_bytes([side[0], side[1]]));
         assert_eq!(sizes, [100, 50]);
         assert_eq!(&fake.user[736..743], b"100x50\0");
@@ -974,6 +1116,68 @@ mod tests {
         assert_eq!(fake.blanked, 0);
         call(&mut card, &mut fake, FILE, REMOVE_FRAME, &[second]).unwrap();
         assert_eq!(fake.blanked, 1);
+    }
+
+    #[test]
+    fn programs_find_the_plane_and_its_kind() {
+        const CLIENT: u32 = 0x4010_640D;
+        const PLANES: u32 = 0xC010_64B5;
+        const PLANE_INFO: u32 = 0xC020_64B6;
+        const SET_PLANE: u32 = 0xC030_64B7;
+        const PROPERTIES: u32 = 0xC020_64B9;
+        const PROPERTY: u32 = 0xC040_64AA;
+        let (mut card, mut fake) = card();
+        assert_eq!(call(&mut card, &mut fake, FILE, PLANES, &[600, 0, 1]).unwrap()[2], 0);
+        assert_eq!(call(&mut card, &mut fake, FILE, CLIENT, &[3, 0, 1]), Err(EOPNOTSUPP));
+        call(&mut card, &mut fake, FILE, CLIENT, &[2, 0, 1]).unwrap();
+        assert_eq!(call(&mut card, &mut fake, FILE, PLANES, &[600, 0, 1]).unwrap()[2], 1);
+        assert_eq!(fake.user[600], PLANE as u8);
+        assert_eq!(call(&mut card, &mut fake, OTHER, PLANES, &[]).unwrap()[2], 0);
+
+        let (_, first) = picture(&mut card, &mut fake);
+        let (_, second) = picture(&mut card, &mut fake);
+        let screen = [PLANE, CRTC, second, 0, 0, 0, 100, 50, 0, 0, 50 << 16, 100 << 16];
+        assert_eq!(call(&mut card, &mut fake, FILE, SET_PLANE, &screen), Err(EINVAL));
+        show(&mut card, &mut fake, first).unwrap();
+        call(&mut card, &mut fake, FILE, SET_PLANE, &screen).unwrap();
+        let answer = call(&mut card, &mut fake, FILE, PLANE_INFO, &[PLANE, 0, 0, 0, 0, 2, 608, 0]).unwrap();
+        assert_eq!(answer[1..6], [CRTC, second, 1, 0, 2]);
+        assert_eq!(&fake.user[608..616], b"XR24AR24");
+        let mut half = screen;
+        half[6] = 50;
+        assert_eq!(call(&mut card, &mut fake, FILE, SET_PLANE, &half), Err(EINVAL));
+
+        call(&mut card, &mut fake, FILE, PROPERTIES, &[600, 0, 608, 0, 1, PLANE]).unwrap();
+        assert_eq!((fake.user[600], fake.user[608]), (PLANE_TYPE as u8, PRIMARY as u8));
+        let mut words = [0; 16];
+        [words[0], words[2], words[4], words[14], words[15]] = [600, 700, PLANE_TYPE, 3, 2];
+        let answer = call(&mut card, &mut fake, FILE, PROPERTY, &words).unwrap();
+        assert_eq!((answer[5], answer[6], answer[14], answer[15]), (12, u32::from_le_bytes(*b"type"), 3, 3));
+        assert_eq!((fake.user[608], fake.user[616]), (1, 2));
+        assert_eq!((fake.user[740], &fake.user[748..756]), (1, &b"Primary\0"[..]));
+        assert_eq!(fake.user[780], 0, "only two names were asked for");
+    }
+
+    #[test]
+    fn a_program_switches_the_screen_off_and_on() {
+        const SET_PROPERTY: u32 = 0xC010_64AB;
+        let (mut card, mut fake) = card();
+        let (_, frame) = picture(&mut card, &mut fake);
+        show(&mut card, &mut fake, frame).unwrap();
+        let off = [OFF as u32, 0, POWER, CONNECTOR];
+        assert_eq!(call(&mut card, &mut fake, OTHER, SET_PROPERTY, &off), Err(EACCES));
+        assert_eq!(call(&mut card, &mut fake, FILE, SET_PROPERTY, &[4, 0, POWER, CONNECTOR]), Err(EINVAL));
+        assert_eq!(call(&mut card, &mut fake, FILE, SET_PROPERTY, &[0, 0, PLANE_TYPE, PLANE]), Err(EINVAL));
+        call(&mut card, &mut fake, FILE, SET_PROPERTY, &off).unwrap();
+        call(&mut card, &mut fake, FILE, SET_PROPERTY, &off).unwrap();
+        call(&mut card, &mut fake, FILE, REDRAW, &[frame]).unwrap();
+        assert_eq!(call(&mut card, &mut fake, FILE, FLIP, &[CRTC, frame]), Err(EINVAL));
+        assert_eq!((fake.blanked, fake.shown.len()), (1, 1));
+        call(&mut card, &mut fake, FILE, SET_PROPERTY, &[ON as u32, 0, POWER, CONNECTOR]).unwrap();
+        assert_eq!(fake.shown.len(), 2);
+        call(&mut card, &mut fake, FILE, SET_PROPERTY, &off).unwrap();
+        show(&mut card, &mut fake, frame).unwrap();
+        assert_eq!((card.power, fake.shown.len()), (ON, 3));
     }
 
     #[test]
