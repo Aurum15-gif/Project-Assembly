@@ -321,8 +321,8 @@ from elf64_model import (
     ELF64_PAGE_MAP_WRITE,
     ELF64_PT_LOAD,
     ELF64_PT_TLS,
-    ELF64_DT_NULL, ELF64_DT_RELA, ELF64_DT_RELASZ, ELF64_DT_RELAENT, ELF64_DT_RELACOUNT, ELF64_DT_REL, ELF64_DT_RELR, ELF64_DT_JMPREL,
-    ELF64_R_X86_64_RELATIVE, ELF64_RELA_ENTRY_SIZE, parse_relative_relocations, apply_relative_relocations,
+    ELF64_DT_NULL, ELF64_DT_RELA, ELF64_DT_RELASZ, ELF64_DT_RELAENT, ELF64_DT_JMPREL,
+    ELF64_R_X86_64_RELATIVE, ELF64_RELA_ENTRY_SIZE,
     ELF64_OSABI_GNU,
     ELF64_STATUS_BOUNDS,
     ELF64_STATUS_CAPACITY,
@@ -451,7 +451,7 @@ def make_dynamic_pie(*, interpreter=b"/lib64/ld-linux-x86-64.so.2\x00", include_
     if main_jmprel:
         if not include_dynamic or not relative_relocation or interpreter is None:
             raise ValueError("JMPREL probe requires a dynamic main with RELA")
-        # Isolate tag rejection without introducing PLTRELSZ or PLTREL.
+        # A table the kernel must leave alone.
         struct.pack_into("<QQ", image, 0x2070, ELF64_DT_JMPREL, load_origin + 0x20E0)
     if include_dynamic and relative_relocation:
         struct.pack_into(
@@ -466,76 +466,6 @@ def make_dynamic_pie(*, interpreter=b"/lib64/ld-linux-x86-64.so.2\x00", include_
             load_origin + 0x2040, ELF64_R_X86_64_RELATIVE, addend,
         )
     return image
-
-
-class Elf64RelativeRelocationTests(unittest.TestCase):
-    def test_main_jmprel_rejected_after_load_planning(self) -> None:
-        image = make_dynamic_pie(main_jmprel=True)
-        plan = build_load_plan(image)
-        with self.assertRaisesRegex(ElfPlanError, "unsupported dynamic relocation"):
-            parse_relative_relocations(image, plan)
-
-    def test_parses_and_applies_main_and_rebased_interpreter_relative_relocations(self) -> None:
-        main_image = make_dynamic_pie(interpreter=b"/ld.so\x00")
-        interpreter_image = make_dynamic_pie(interpreter=None, addend=0x234)
-        main_plan = build_load_plan(main_image)
-        interpreter_plan = place_interpreter_plan(main_plan, build_load_plan(interpreter_image))
-        main_full, _layout = append_process_reserves(main_plan)
-        combined = combine_page_plans(build_page_plan(main_full), build_page_plan(interpreter_plan))
-        backing = materialize_page_backing_sources((main_image, interpreter_image), combined)
-
-        self.assertEqual(
-            parse_relative_relocations(main_image, main_plan),
-            ((ELF64_DYN_LOAD_BASE + 0x2040, ELF64_DYN_LOAD_BASE + 0x1234),),
-        )
-        self.assertEqual(
-            parse_relative_relocations(interpreter_image, interpreter_plan),
-            ((ELF64_INTERP_LOAD_BASE + 0x2040, ELF64_INTERP_LOAD_BASE + 0x234),),
-        )
-        backing = apply_relative_relocations(main_image, main_plan, combined, backing, source_index=0)
-        backing = apply_relative_relocations(interpreter_image, interpreter_plan, combined, backing, source_index=1)
-        main_index = next(i for i, segment in enumerate(combined.segments) if segment.source_index == 0 and segment.virtual_address == ELF64_DYN_LOAD_BASE + 0x2000)
-        interp_index = next(i for i, segment in enumerate(combined.segments) if segment.source_index == 1 and segment.virtual_address == ELF64_INTERP_LOAD_BASE + 0x2000)
-        self.assertEqual(struct.unpack_from("<Q", backing[main_index], 0x40)[0], ELF64_DYN_LOAD_BASE + 0x1234)
-        self.assertEqual(struct.unpack_from("<Q", backing[interp_index], 0x40)[0], ELF64_INTERP_LOAD_BASE + 0x234)
-
-    def test_rejects_unsupported_relocation_types_and_duplicate_dynamic_tags(self) -> None:
-        image = make_dynamic_pie(interpreter=None)
-        plan = build_load_plan(image)
-        bad_type = bytearray(image)
-        struct.pack_into("<Q", bad_type, 0x20C8, 1)
-        with self.assertRaisesRegex(ElfPlanError, "only symbol-free"):
-            parse_relative_relocations(bad_type, plan)
-        duplicate = bytearray(image)
-        struct.pack_into("<QQ", duplicate, 0x20A0, ELF64_DT_RELA, 0x20C0)
-        with self.assertRaisesRegex(ElfPlanError, "duplicate dynamic"):
-            parse_relative_relocations(duplicate, plan)
-
-    def test_rejects_relocation_targets_outside_writable_load_segments(self) -> None:
-        image = make_dynamic_pie(interpreter=None)
-        plan = build_load_plan(image)
-        bad_target = bytearray(image)
-        struct.pack_into("<Q", bad_target, 0x20C0, 0x1000)
-        with self.assertRaises(ElfPlanError):
-            parse_relative_relocations(bad_target, plan)
-
-    def test_rejects_relacount_without_a_rela_descriptor(self) -> None:
-        image = make_dynamic_pie(interpreter=None)
-        plan = build_load_plan(image)
-        bad = bytearray(image)
-        struct.pack_into("<QQ", bad, 0x2080, ELF64_DT_RELACOUNT, 1)
-        struct.pack_into("<QQ", bad, 0x2090, ELF64_DT_NULL, 0)
-        with self.assertRaisesRegex(ElfPlanError, "DT_RELACOUNT has no DT_RELA"):
-            parse_relative_relocations(bad, plan)
-
-    def test_rejects_rel_relr_and_plt_relocation_tables(self) -> None:
-        image = make_dynamic_pie(interpreter=None)
-        plan = build_load_plan(image)
-        for tag in (ELF64_DT_REL, ELF64_DT_RELR, ELF64_DT_JMPREL):
-            bad = bytearray(image)
-            struct.pack_into("<QQ", bad, 0x20B0, tag, 0)
-            with self.subTest(tag=tag), self.assertRaisesRegex(ElfPlanError, "unsupported dynamic relocation"):
-                parse_relative_relocations(bad, plan)
 
 
 class Elf64LoadPlanTests(unittest.TestCase):

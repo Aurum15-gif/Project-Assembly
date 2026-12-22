@@ -6,9 +6,9 @@ self-signaling, descriptor duplication and process_mrelease on a live target.
 It prints PA_INIT_PROBE_OK and exits with status 6 + argc. Cases cover
 a normal executable, permission failures, a shebang script with a symlinked
 interpreter, a missing script interpreter, missing/static/non-executable
-PT_INTERP targets, a valid dynamic interpreter that checks AT_BASE, AT_ENTRY
-and both images' relocated words, and rejection of unsupported PLT relocation
-metadata.
+PT_INTERP targets, and a valid dynamic interpreter that checks AT_BASE,
+AT_ENTRY and that both images arrive unrelocated, also for a main image with
+a PLT relocation table.
 """
 from __future__ import annotations
 
@@ -73,7 +73,7 @@ CASES = (
     InitCase("dynamic-interpreter-static", 0o100755, None, PT_INTERP_STATIC_STATUS, dynamic_image=True, static_interpreter=True),
     InitCase("dynamic-interpreter-not-executable", 0o100755, None, PT_INTERP_PERMISSION_STATUS, dynamic_image=True, interpreter_executable=False),
     InitCase("dynamic-interpreter-valid", 0o100755, 0, None, dynamic_image=True, success_marker=None),
-    InitCase("dynamic-main-jmprel", 0o100755, None, 0x58F, dynamic_image=True, main_jmprel=True),
+    InitCase("dynamic-main-jmprel", 0o100755, 0, None, dynamic_image=True, main_jmprel=True, success_marker=None),
 )
 
 

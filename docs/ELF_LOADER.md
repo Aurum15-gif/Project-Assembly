@@ -110,10 +110,9 @@ the test process image. User-stack setup and CPL3 entry remain later work.
 - A static `ET_EXEC` has no `PT_INTERP`. A dynamic main image must be
   `ET_DYN` with `PT_INTERP` and `PT_DYNAMIC`; the resolved interpreter
   must be a non-nested `ET_DYN` image with `PT_DYNAMIC`. A dynamic main
-  image without `PT_INTERP` is not started by this loader. The supported
-  relocation subset is symbol-free `R_X86_64_RELATIVE` in `RELA` tables.
-  Symbol lookup, `GLOB_DAT`, `JUMP_SLOT`, `IRELATIVE`, `RELR`, PLT
-  relocations and nested `PT_INTERP` are rejected. `PT_TLS`, `PT_NOTE`,
+  image without `PT_INTERP` is not started by this loader. The
+  kernel applies no relocations and does not read relocation tables; the
+  interpreter does that, as on Linux. A nested `PT_INTERP` is rejected. `PT_TLS`, `PT_NOTE`,
   `PT_GNU_STACK`, `PT_GNU_RELRO` and `PT_GNU_PROPERTY` are accepted and
   ignored; the thread pointer is configured separately with
   `arch_prctl(ARCH_SET_FS)`. Other non-loadable metadata headers are ignored
@@ -272,7 +271,7 @@ fatal.
 
 `kernel_first_programs_run` calls the loader and prints the result. The loader
 owns path lookup, script handling, static and dynamic image selection,
-backing materialization, relocation, stack construction, process-root
+backing materialization, stack construction, process-root
 mapping, sealing and entry. It returns its status in the low 32 bits and the
 exit status of the task in the high 32 bits.
 
@@ -286,14 +285,12 @@ exit status of the task in the high 32 bits.
 | `0x420`-`0x450` | resolve, check, materialize and parse `PT_INTERP` | lookup errno, `EACCES` or `ELF64_STATUS_*` |
 | `0x470`-`0x482` | place interpreter, append reserves, build and combine page plans | `ELF64_STATUS_*` |
 | `0x484`-`0x485` | materialize combined backing and verify allocator/access generations | backing status or invalid-plan status |
-| `0x48C`-`0x48D` | apply relative relocations to main and interpreter | additive relocation status |
 | `0x486`-`0x488` | prepare Linux stack, map the combined root and seal it | stack, process-map or paging status |
 | `0x500`-`0x700` | static image reserves, page plan and backing | `ELF64_STATUS_*` or backing status |
 | `0x800`-`0xA00` | static stack, process-root mapping and seal | stack, process-map or paging status |
 
-For ordinary loader stages, the reported status combines the stage with the
-low errno/status byte. Relative-relocation failures retain their additive
-diagnostic encoding so the failing relocation step remains distinguishable.
+The reported status combines the stage with the
+low errno/status byte.
 
 Before starting `/init`, `kernel_user_process_reset` releases every
 descriptor the smoke left open and zeroes the per-process syscall state
@@ -415,15 +412,15 @@ must be `ET_DYN` with `PT_DYNAMIC`, must not request a nested `PT_INTERP`,
 and the combined main/interpreter `PT_LOAD` count must leave room for the
 three process reserves. The interpreter is placed in a disjoint aligned user
 range. Both images are materialized into one combined backing plan, checked
-against the allocator generation and access registry, and processed for the
-supported symbol-free `R_X86_64_RELATIVE` relocations before stack creation.
+against the allocator generation and access registry, and otherwise left
+exactly as they are on disk.
 The main image and interpreter are then mapped into one inactive process root;
 the root is rewalked, sealed and entered at the interpreter entry. The stack's
 `AT_ENTRY` remains the main executable entry and `AT_BASE` is the interpreter
 load bias. QEMU covers missing, static and non-executable interpreter targets,
-a valid dynamic interpreter that checks `AT_BASE`, `AT_ENTRY`, relocated
-words and process identity, and rejection of unsupported PLT relocation
-metadata.
+a valid dynamic interpreter that checks `AT_BASE`, `AT_ENTRY`, both
+images' unrelocated words and process identity, and a main image with a PLT
+relocation table.
 
 `/init` receives argv `{"/init"}`, envp `{"HOME=/", "TERM=linux"}` and
 `AT_EXECFN` `"/init"`. A script receives argv
@@ -445,8 +442,7 @@ names a missing script interpreter and requires failure status `0xB02`.
 Limits: there is one process at a time. Whether `/init` exits or fails,
 startup continues to the ready state; nothing reaps it or starts it again.
 The smoke's root is unregistered, but its frames and page tables are not
-reclaimed, a bounded one-time leak. Nested `#!` interpreters, symbol-based
-dynamic relocations, the vDSO (`AT_SYSINFO_EHDR`) and `AT_MINSIGSTKSZ`
+reclaimed, a bounded one-time leak. Nested `#!` interpreters, the vDSO (`AT_SYSINFO_EHDR`) and `AT_MINSIGSTKSZ`
 are not supported yet.
 
 ## Remaining Stage 4 acceptance and later loader work
@@ -495,9 +491,7 @@ It checks each source's own image bound, copied file contents, BSS suffix,
 pre-segment prefix and trailing page padding.
 
 The dynamic-init path validates the completed backing plan against the page
-plan and current allocator/access generations. It applies the supported
-symbol-free `R_X86_64_RELATIVE` relocations to both images through the
-verified aliases, prepares the main image's Linux stack, maps both images
+plan and current allocator/access generations. It prepares the main image's Linux stack, maps both images
 and the process reserves into one inactive root, rewalks and seals that root,
 then enters the interpreter. The stack's `AT_ENTRY` remains the main image
 entry while `AT_BASE` contains the interpreter load bias. The synthetic

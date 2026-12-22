@@ -265,18 +265,6 @@ if _init_entry.count("prepare_and_enter(") != 2:
 _dynamic_start = _init_entry.index("if main_plan.image_type==ET_DYN&&main_plan.interpreter_size!=0")
 _dynamic_end = _init_entry.index("if main_plan.image_type!=ET_EXEC", _dynamic_start)
 _dynamic_body = _init_entry[_dynamic_start:_dynamic_end]
-_reloc_calls = []
-_cursor = 0
-while True:
-    _position = _dynamic_body.find("kernel_elf64_apply_relative_relocations(", _cursor)
-    if _position < 0:
-        break
-    _reloc_calls.append(_position)
-    _cursor = _position + 1
-if len(_reloc_calls) != 2 or not (
-    _reloc_calls[0] < _reloc_calls[1] < _dynamic_body.index("prepare_and_enter(")
-):
-    raise AssertionError("Dynamic /init must relocate both images before stack construction and mapping")
 for _token in ("DYN_ALIGNMENT", "kernel_elf64_combined_page_plan", "kernel_elf64_combined_backing_plan",
                "0x486", "0x487", "0x488"):
     if _token not in _dynamic_body:

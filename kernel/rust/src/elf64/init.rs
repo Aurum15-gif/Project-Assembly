@@ -4,10 +4,6 @@ pub const fn failure_status(stage: u32, status: u32) -> u32 {
     stage | (status & 0xff)
 }
 
-pub const fn relocation_failure_status(stage: u32, status: u32) -> u32 {
-    stage.wrapping_add(0x100).wrapping_add(status)
-}
-
 pub const fn packed_result(status: u32, exit_status: u32) -> u64 {
     ((exit_status as u64) << 32) | status as u64
 }
@@ -41,12 +37,6 @@ mod tests {
         assert_eq!(failure_status(0x200, 13), 0x20d);
         assert_eq!(failure_status(0x486, 0x101), 0x487);
         assert_eq!(failure_status(0x900, 0xff), 0x9ff);
-    }
-
-    #[test]
-    fn relocation_errors_keep_additive_encoding() {
-        assert_eq!(relocation_failure_status(0x48c, 1), 0x58d);
-        assert_eq!(relocation_failure_status(0x48d, 0x20), 0x5ad);
     }
 
     #[test]

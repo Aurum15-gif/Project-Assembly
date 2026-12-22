@@ -16,7 +16,7 @@ import time
 from ovmf_firmware import resolve_ovmf_pair
 from elf64_model import ELF64_STATUS_UNSUPPORTED
 from qemu_boot_test import (
-    INIT_FAILED_MARKER, NVME_IMAGE_SIGNATURE, build_qemu_command,
+    INIT_EXITED_MARKER, INIT_FAILED_MARKER, NVME_IMAGE_SIGNATURE, build_qemu_command,
     nvme_image_path, _stop_process, classify_serial_output,
 )
 
@@ -47,7 +47,20 @@ def classify_debian_output(output: str) -> str:
         return "KERNEL_FATAL"
     if classify_serial_output(output) == "FATAL":
         return "KERNEL_FATAL"
+    if re.search(re.escape(INIT_EXITED_MARKER) + r" [0-9A-F]{16}\r?\n", output):
+        return "INIT_EXITED"  # Debian's init never returns once it works.
     return "INCOMPLETE"
+
+
+def last_lines(log: Path, count: int = 40) -> str:
+    """The end of the serial log, readable in a CI step's own output."""
+    try:
+        text = log.read_bytes().decode("utf-8", "replace")
+    except OSError:
+        return "(no serial log)"
+    return "\n".join(text.replace("\r", "").split("\n")[-count:])
+
+
 # Deliberately split the expected marker so echoing the command is not proof.
 COMMAND = b"printf 'PA_DEBIAN_%s\\n' 'LOGIN_OK'\n"
 
@@ -143,7 +156,7 @@ def run(args: argparse.Namespace) -> str:
                         serial.flush()
                         transcript.extend(data)
                         status = classify_debian_output(transcript.decode("utf-8", "replace"))
-                        if status in ("KERNEL_FATAL", "DYNAMIC_EXECUTION_BLOCKED"):
+                        if status in ("KERNEL_FATAL", "DYNAMIC_EXECUTION_BLOCKED", "INIT_EXITED"):
                             return status
                         reply = session.feed(data)
                         if reply is not None:
@@ -172,6 +185,8 @@ def main() -> int:
     except (OSError, ValueError) as exc:
         print(f"Debian QEMU test: LAUNCH_ERROR: {exc}")
         status = "LAUNCH_ERROR"
+    if status != "READY":
+        print(f"--- end of serial log\n{last_lines(args.serial_log)}\n---")
     print(f"Debian QEMU test: {status}")
     print(f"Serial log: {args.serial_log}")
     print(f"QEMU stderr: {args.stderr_log}")

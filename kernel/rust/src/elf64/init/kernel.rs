@@ -1,6 +1,6 @@
 //! Boot-processor loader for `/init`.
 
-use super::{failure_status, packed_result, relocation_failure_status, script_argv};
+use super::{failure_status, packed_result, script_argv};
 use crate::elf64::plan::{
     BackingContext, BackingPlan, LoadPlan, ProcessLayout, ET_DYN, ET_EXEC,
     BACKING_PLAN_FLAG_VALID, STATUS_INVALID, STATUS_UNSUPPORTED,
@@ -93,7 +93,6 @@ extern "sysv64" {
     fn kernel_elf64_build_page_plan(plan:u64,output:u64)->u32;
     fn kernel_elf64_combine_page_plans(main:u64,interpreter:u64,output:u64)->u32;
     fn kernel_elf64_materialize_backing(image:u64,pages:u64,backing:u64,context:u64,sources:u64)->u32;
-    fn kernel_elf64_apply_relative_relocations(image:u64,plan:u64,pages:u64,backing:u64,context:u64,source_index:u32)->u32;
     fn kernel_elf64_phdr_address(image:u64,plan:u64,image_segments:u32)->u64;
     fn kernel_elf64_prepare_linux_stack(pages:u64,backing:u64,context:u64,args:u64)->u32;
     fn kernel_elf64_map_backing_smoke(pages:u64,backing:u64,context:u64)->u32;
@@ -384,15 +383,8 @@ pub extern "sysv64" fn kernel_elf64_run_init_packed()->u64{
             ||access.allocator_generation!=allocator.generation{
             return packed_result(failure_status(0x485,STATUS_INVALID),0);
         }
-        let rc=unsafe{kernel_elf64_apply_relative_relocations(
-            main_node.data,main_plan_addr,address!(kernel_elf64_combined_page_plan),
-            address!(kernel_elf64_combined_backing_plan),address!(kernel_elf64_backing_context),0)};
-        if rc!=0{return packed_result(relocation_failure_status(0x48c,rc),0);}
-        let rc=unsafe{kernel_elf64_apply_relative_relocations(
-            interpreter_node.data,interp_plan_addr,address!(kernel_elf64_combined_page_plan),
-            address!(kernel_elf64_combined_backing_plan),address!(kernel_elf64_backing_context),1)};
-        if rc!=0{return packed_result(relocation_failure_status(0x48d,rc),0);}
-
+        // Both images are mapped as they are on disk. Like Linux, the kernel
+        // leaves every relocation to the interpreter.
         let phdr=unsafe{kernel_elf64_phdr_address(main_node.data,main_plan_addr,layout.image_segment_count)};
         let phnum=unsafe{ptr::read_unaligned((main_node.data+56) as *const u16) as u64};
         let interp_plan=unsafe{ptr::read(interp_plan_addr as *const LoadPlan)};

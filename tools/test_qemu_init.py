@@ -74,10 +74,10 @@ class InitVerdictTests(unittest.TestCase):
         self.assertIsNone(check_case(MISSING_CASE, failed(0xB02), "FATAL"))
         self.assertIn("failure status", check_case(MISSING_CASE, failed(0x102), "FATAL"))
 
-    def test_main_jmprel_requires_exact_refusal(self) -> None:
-        self.assertIsNone(check_case(MAIN_JMPREL_CASE, failed(0x58F), "FATAL"))
-        self.assertIsNotNone(check_case(MAIN_JMPREL_CASE, failed(0x58E), "FATAL"))
-        self.assertIsNotNone(check_case(MAIN_JMPREL_CASE, exited(0), "READY"))
+    def test_a_main_image_with_plt_relocations_must_start(self) -> None:
+        self.assertIsNone(check_case(MAIN_JMPREL_CASE, exited(0), "READY"))
+        self.assertIsNotNone(check_case(MAIN_JMPREL_CASE, exited(43), "READY"))
+        self.assertIsNotNone(check_case(MAIN_JMPREL_CASE, failed(0x58F), "FATAL"))
 
     def test_dynamic_interpreter_resolution_verdicts_cover_missing_static_and_valid_targets(self) -> None:
         self.assertEqual(DYNAMIC_MISSING_CASE.failure_status, PT_INTERP_MISSING_STATUS)
