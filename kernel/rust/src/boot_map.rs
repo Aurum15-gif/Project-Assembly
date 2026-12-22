@@ -75,7 +75,7 @@ const BOOT_MAP_CR0_NOT_WRITE_THROUGH: u64 = 1 << 29;
 const EFI_LOADER_DATA_TYPE: u32 = 2;
 const EFI_ACPI_RECLAIM_MEMORY_TYPE: u32 = 9;
 const EFI_ACPI_MEMORY_NVS_TYPE: u32 = 10;
-const BOOT_MAP_CACHE_TYPE_UC: u32 = 0;
+const BOOT_MAP_CACHE_TYPE_WC: u32 = 1;
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -725,7 +725,8 @@ pub unsafe extern "sysv64" fn boot_map_emit_range(
         return BOOT_MAP_ERROR_INPUT;
     }
     let cache_flags = map_flags & PAGING_MAP_FLAG_CACHE_MASK;
-    if cache_flags != 0 && cache_flags != PAGING_MAP_FLAG_CACHE_MASK {
+    let framebuffer = owner_id == BOOT_MAP_OWNER_FRAMEBUFFER && cache_flags == PAGING_MAP_FLAG_PWT;
+    if cache_flags != 0 && cache_flags != PAGING_MAP_FLAG_CACHE_MASK && !framebuffer {
         return BOOT_MAP_ERROR_INPUT;
     }
 
@@ -1005,7 +1006,7 @@ pub unsafe extern "sysv64" fn boot_map_emit_acpi_ranges(context: u64) -> u32 {
 ///
 /// A matching EFI_MEMORY_MAPPED_IO descriptor is accepted. An undescribed GOP
 /// interval is accepted only when no valid inventory descriptor overlaps any
-/// part of its rounded physical extent. PAT index three must be UC.
+/// part of its rounded physical extent. PAT index one must be WC.
 ///
 /// # Safety
 /// context and undescribed_out must point to aligned, readable/writable
@@ -1097,19 +1098,19 @@ pub unsafe extern "sysv64" fn boot_map_emit_framebuffer(
     // SAFETY: The caller guarantees the aligned cache-policy snapshot is readable.
     let cache_policy = unsafe { &*(cache_address as *const CachePolicyInfo) };
     if cache_policy.flags & CACHE_POLICY_FLAGS_REQUIRED != CACHE_POLICY_FLAGS_REQUIRED
-        || ((cache_policy.pat_msr >> 24) & 0xFF) as u32 != BOOT_MAP_CACHE_TYPE_UC
+        || ((cache_policy.pat_msr >> 8) & 0xFF) as u32 != BOOT_MAP_CACHE_TYPE_WC
     {
         return BOOT_MAP_ERROR_CACHE;
     }
 
-    // PWT|PCD select PAT index three, which the captured policy proves is UC.
+    // PWT selects PAT index one, which the captured policy proves is WC.
     // SAFETY: The caller guarantees its plan and range storage remain writable.
     let status = unsafe {
         boot_map_emit_range(
             context,
             aligned_start,
             aligned_length,
-            PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX | PAGING_MAP_FLAG_PWT | PAGING_MAP_FLAG_PCD,
+            PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX | PAGING_MAP_FLAG_PWT,
             BOOT_MAP_OWNER_FRAMEBUFFER,
         )
     };
@@ -1643,8 +1644,8 @@ const PAGING_MAP_FLAG_CACHE_MASK: u32 = PAGING_MAP_FLAG_PWT | PAGING_MAP_FLAG_PC
 
 /// Validate that one requested identity-map page belongs to its approved range.
 ///
-/// The framebuffer is the only accepted UC mapping and must use exactly
-/// WRITE|NX|PWT|PCD. Other boot-continuity ranges use PAT index zero and may
+/// The framebuffer is the only accepted WC mapping and must use exactly
+/// WRITE|NX|PWT. Other boot-continuity ranges use PAT index zero and may
 /// carry only WRITE and NX.
 ///
 /// # Safety
@@ -1670,8 +1671,7 @@ pub unsafe extern "sysv64" fn boot_map_target_validate(
     if owner == BOOT_MAP_OWNER_FRAMEBUFFER {
         let framebuffer_flags = PAGING_MAP_FLAG_WRITE
             | PAGING_MAP_FLAG_NX
-            | PAGING_MAP_FLAG_PWT
-            | PAGING_MAP_FLAG_PCD;
+            | PAGING_MAP_FLAG_PWT;
         if map_flags != framebuffer_flags {
             return 0;
         }
@@ -3484,6 +3484,7 @@ mod tests {
         };
         let mut cache_policy = CachePolicyInfo {
             flags: CACHE_POLICY_FLAGS_REQUIRED,
+            pat_msr: 1 << 8,
             ..CachePolicyInfo::default()
         };
         let paging = PagingInfo {
@@ -3521,7 +3522,7 @@ mod tests {
         assert_eq!(output[0].length, 0x3000);
         assert_eq!(
             output[0].map_flags,
-            PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX | PAGING_MAP_FLAG_PWT | PAGING_MAP_FLAG_PCD
+            PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX | PAGING_MAP_FLAG_PWT
         );
         assert_eq!(output[0].owner_id, BOOT_MAP_OWNER_FRAMEBUFFER);
 
@@ -3593,7 +3594,7 @@ mod tests {
         );
 
         boot_info[7] = 0xE000_1234;
-        cache_policy.pat_msr = 6u64 << 24;
+        cache_policy.pat_msr = 4 << 8;
         assert_eq!(
             unsafe {
                 boot_map_emit_framebuffer(
@@ -4125,8 +4126,7 @@ mod tests {
 
         let framebuffer_flags = PAGING_MAP_FLAG_WRITE
             | PAGING_MAP_FLAG_NX
-            | PAGING_MAP_FLAG_PWT
-            | PAGING_MAP_FLAG_PCD;
+            | PAGING_MAP_FLAG_PWT;
         let framebuffer = BootMapRange {
             base: 0xE000_0000,
             length: 0x20_0000,
@@ -4146,7 +4146,7 @@ mod tests {
             1
         );
         let bad_framebuffer = BootMapRange {
-            map_flags: framebuffer_flags & !PAGING_MAP_FLAG_PCD,
+            map_flags: framebuffer_flags | PAGING_MAP_FLAG_PCD,
             ..framebuffer
         };
         assert_eq!(

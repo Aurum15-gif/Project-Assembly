@@ -730,6 +730,8 @@ pub mod kernel {
             unsafe {
                 set_root(screen.root);
                 operation(screen);
+                // Combined writes would otherwise wait for more of them.
+                asm!("sfence", options(nostack, preserves_flags));
                 set_root(own);
             }
         }

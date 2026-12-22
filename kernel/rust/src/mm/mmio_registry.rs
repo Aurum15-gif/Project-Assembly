@@ -293,7 +293,9 @@ pub unsafe extern "sysv64" fn mmio_registry_authorize_mapping(
     if flags & !MASK != 0 || cache == 0 {
         return POLICY;
     }
-    if (handle != 0 || mode != 0) && (mode != PAGING_MAP_FLAG_CACHE_MASK
+    // Without a handle, only the frame buffer has a mode: write combining.
+    let allowed = mode == PAGING_MAP_FLAG_CACHE_MASK || handle == 0 && mode == PAGING_MAP_FLAG_PWT;
+    if (handle != 0 || mode != 0) && (!allowed
         || flags & PAGING_MAP_FLAG_USER != 0 || flags & PAGING_MAP_FLAG_NX == 0)
     {
         return POLICY;
@@ -418,6 +420,9 @@ mod tests {
             assert_eq!(map(0, 4096, 0, c), CONFLICT);
             assert_eq!(map(0, 8192, 0, c), OK);
             assert_eq!(map(0, 8192, uc, c), OK);
+            let wc = PAGING_MAP_FLAG_NX | PAGING_MAP_FLAG_PWT;
+            assert_eq!((map(0, 8192, wc, c), map(0, 8192, PAGING_MAP_FLAG_PWT, c)), (OK, POLICY));
+            assert_eq!((map(h, 4096, wc, c), map(0, 4096, wc, c)), (POLICY, CONFLICT));
             for flags in [0, uc | PAGING_MAP_FLAG_USER, PAGING_MAP_FLAG_CACHE_MASK, uc | 64] {
                 assert_eq!(map(h, 4096, flags, c), POLICY);
             }

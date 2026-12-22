@@ -5,8 +5,8 @@
 //! MMIO registry: a claimed resource needs its matching live handle and is
 //! mapped supervisor/NX with PAT index 3 after a fresh PAT[3]=UC proof;
 //! ordinary memory is WB-only after a fresh effective-WB proof and may not
-//! overlap any claimed resource. The only UC mapping without a handle is the
-//! inherited GOP framebuffer validated by boot_map. No page-table store,
+//! overlap any claimed resource. The only other mapping is the inherited GOP
+//! framebuffer validated by boot_map, with PAT index 1 after a PAT[1]=WC proof. No page-table store,
 //! CR/MSR write, TLB invalidation or MMIO access happens here.
 
 use super::records::*;
@@ -18,7 +18,15 @@ use core::mem::size_of;
 /// Owner ID ("FRBF") of the inherited firmware framebuffer mapping.
 pub const BOOT_MAP_OWNER_FRAMEBUFFER: u32 = 0x4652_4246;
 const FRAMEBUFFER_FLAGS: u32 =
-    PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX | PAGING_MAP_FLAG_PWT | PAGING_MAP_FLAG_PCD;
+    PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX | PAGING_MAP_FLAG_PWT;
+
+/// How the processor caches a mapping.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Caching {
+    WriteBack,
+    WriteCombining,
+    Uncached,
+}
 
 /// The kernel state consulted by the mapping gate.
 pub trait PolicyPlatform {
@@ -32,8 +40,8 @@ pub trait PolicyPlatform {
     fn root_descriptors(&mut self) -> Option<&[PagingRootDescriptor]>;
     /// `mmio_registry_authorize_mapping` status (0 = authorized).
     fn authorize(&mut self, registry: u64, handle: u64, physical: u64, length: u64, flags: u32, cache: u64) -> u32;
-    /// `cache_policy_range_is_uc` / `_is_wb` status (0 = proven).
-    fn range_is(&mut self, uc: bool, cache: u64, physical: u64, length: u64) -> u32;
+    /// `cache_policy_range_is_uc` / `_is_wc` / `_is_wb` status (0 = proven).
+    fn range_is(&mut self, caching: Caching, cache: u64, physical: u64, length: u64) -> u32;
 }
 
 fn record_extent<T>(address: u64) -> Option<Extent> {
@@ -126,7 +134,7 @@ pub unsafe fn validate(platform: &mut impl PolicyPlatform, context: u64, plan: u
 
     // Which cache proof the mapping needs, after its records are checked.
     let cache = ctx.cache_policy;
-    let require_uc = if ctx.mmio_handle != 0 {
+    let caching = if ctx.mmio_handle != 0 {
         // A claimed MMIO mapping: a stable handle and a live UC snapshot.
         let Some(handle) = sized_extent(ctx.mmio_handle, MMIO_REGISTRY_HANDLE_SIZE) else { return CONTEXT };
         let Some(cache_extent) = record_extent::<CachePolicyInfo>(cache) else { return CONTEXT };
@@ -137,14 +145,13 @@ pub unsafe fn validate(platform: &mut impl PolicyPlatform, context: u64, plan: u
         if others.iter().any(|&other| !cache_extent.disjoint(other)) {
             return CONTEXT;
         }
-        true
+        Caching::Uncached
     } else {
         let cache_bits = plan.map_flags & PAGING_MAP_FLAG_CACHE_MASK;
         if cache_bits != 0 {
             // Only the inherited GOP framebuffer, tied to boot_map's target
-            // validator and owner, may be UC without a registry handle.
-            if cache_bits != PAGING_MAP_FLAG_CACHE_MASK
-                || plan.map_flags != FRAMEBUFFER_FLAGS
+            // validator and owner, may be WC, and nothing may be UC without a registry handle.
+            if plan.map_flags != FRAMEBUFFER_FLAGS
                 || plan.owner_id != BOOT_MAP_OWNER_FRAMEBUFFER
             {
                 return POLICY;
@@ -162,7 +169,7 @@ pub unsafe fn validate(platform: &mut impl PolicyPlatform, context: u64, plan: u
         if [context_extent, plan_extent, registry].iter().any(|&other| !cache_extent.disjoint(other)) {
             return CONTEXT;
         }
-        cache_bits != 0
+        if cache_bits != 0 { Caching::WriteCombining } else { Caching::WriteBack }
     };
 
     // The complete 4-KiB or 2-MiB leaf interval.
@@ -202,7 +209,7 @@ pub unsafe fn validate(platform: &mut impl PolicyPlatform, context: u64, plan: u
     if platform.authorize(ctx.mmio_registry, ctx.mmio_handle, physical, length, plan.map_flags, cache) != 0 {
         return POLICY;
     }
-    if platform.range_is(require_uc, cache, physical, length) != 0 {
+    if platform.range_is(caching, cache, physical, length) != 0 {
         return POLICY;
     }
     0
@@ -283,13 +290,19 @@ mod kernel {
             unsafe { crate::mm::mmio_registry::mmio_registry_authorize_mapping(registry, handle, physical, length, flags, cache) }
         }
 
-        fn range_is(&mut self, uc: bool, cache: u64, physical: u64, length: u64) -> u32 {
+        fn range_is(&mut self, caching: Caching, cache: u64, physical: u64, length: u64) -> u32 {
             // SAFETY: read-only proofs over the captured policy and live PAT.
             unsafe {
-                if uc {
-                    crate::cache_policy::cache_policy_range_is_uc(cache as *const _, physical, length)
-                } else {
-                    crate::cache_policy::cache_policy_range_is_wb(cache as *const _, physical, length)
+                match caching {
+                    Caching::Uncached => {
+                        crate::cache_policy::cache_policy_range_is_uc(cache as *const _, physical, length)
+                    }
+                    Caching::WriteCombining => {
+                        crate::cache_policy::cache_policy_range_is_wc(cache as *const _, physical, length)
+                    }
+                    Caching::WriteBack => {
+                        crate::cache_policy::cache_policy_range_is_wb(cache as *const _, physical, length)
+                    }
                 }
             }
         }
@@ -341,8 +354,12 @@ mod tests {
             self.calls.push(format!("authorize {handle:#x} {physical:#x} {length:#x} {flags:#x}"));
             self.authorize
         }
-        fn range_is(&mut self, uc: bool, _: u64, physical: u64, length: u64) -> u32 {
-            self.calls.push(format!("{} {physical:#x} {length:#x}", if uc { "uc" } else { "wb" }));
+        fn range_is(&mut self, caching: Caching, _: u64, physical: u64, length: u64) -> u32 {
+            self.calls.push(format!("{} {physical:#x} {length:#x}", match caching {
+                Caching::Uncached => "uc",
+                Caching::WriteCombining => "wc",
+                Caching::WriteBack => "wb",
+            }));
             self.proof
         }
     }
@@ -409,7 +426,7 @@ mod tests {
     fn claimed_mmio_requires_handle_and_uc_proof() {
         let mut w = World::new();
         w.context.mmio_handle = addr(&*w.handle);
-        w.plan.map_flags = FRAMEBUFFER_FLAGS;
+        w.plan.map_flags = PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX | PAGING_MAP_FLAG_CACHE_MASK;
         let mut fake = Fake::default();
         assert_eq!(w.run(&mut fake), 0);
         assert_eq!(fake.calls[1], "uc 0x100000 0x1000");
@@ -419,7 +436,7 @@ mod tests {
     }
 
     #[test]
-    fn framebuffer_is_the_only_unclaimed_uc_mapping() {
+    fn framebuffer_is_the_only_write_combining_mapping() {
         let mut w = World::new();
         w.plan.map_flags = FRAMEBUFFER_FLAGS;
         w.plan.owner_id = BOOT_MAP_OWNER_FRAMEBUFFER;
@@ -428,8 +445,9 @@ mod tests {
         w.edit.target_cookie = 1;
         let mut fake = Fake::default();
         assert_eq!(w.run(&mut fake), 0);
-        assert_eq!(fake.calls[1], "uc 0x100000 0x1000");
-        let mutations: [fn(&mut World); 6] = [
+        assert_eq!(fake.calls[1], "wc 0x100000 0x1000");
+        let mutations: [fn(&mut World); 7] = [
+            |w: &mut World| w.plan.map_flags |= PAGING_MAP_FLAG_PCD,
             |w: &mut World| w.plan.map_flags = PAGING_MAP_FLAG_PWT,
             |w: &mut World| w.plan.map_flags |= PAGING_MAP_FLAG_USER,
             |w: &mut World| w.plan.owner_id = 0,

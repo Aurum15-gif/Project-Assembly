@@ -27,7 +27,7 @@ and no post-switch recovery path if the new root is incomplete.
 | Boot information | One page containing the BootInfo v2 record, read-only/NX | Covered; pointer and page-alignment checks are part of planning |
 | Raw UEFI memory map | Rounded page range containing the raw descriptor buffer, read-only/NX | Covered only when the complete rounded range is contained in loader data |
 | ACPI tables and firmware structures | Complete ACPI Reclaim and ACPI NVS descriptor ranges, read-only/NX | Covered when the memory inventory is complete and WB policy checks pass |
-| GOP framebuffer | Full rounded framebuffer extent with writable/NX and PAT index 3 (PWT+PCD), verified UC | Covered by the special framebuffer path; this is the only planned device aperture |
+| GOP framebuffer | Full rounded framebuffer extent with writable/NX and PAT index 1 (PWT), verified WC | Covered by the special framebuffer path; this is the only planned device aperture |
 | COM1 diagnostics | x86 port I/O instructions (`in`/`out`), not an MMIO virtual address | No page mapping is required for the current ring-0 port-I/O path |
 
 The boot-map planner validates the kernel image against BootInfo and the linker
