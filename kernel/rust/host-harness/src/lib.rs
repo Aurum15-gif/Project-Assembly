@@ -55,7 +55,7 @@ mod input;
 mod reports;
 mod bus {
     pub mod xhci {
-        pub use crate::reports;
+        pub(crate) use crate::reports;
     }
 }
 #[path = "../../src/syscall/sockets.rs"]
