@@ -133,23 +133,23 @@ fi
 LOGIN
 chmod 0755 "$CONTENT/usr/local/sbin/pa-stage7-login"
 # Observe PAM identity and whether the unchanged common-auth stack succeeds.
-# Use stock ELF utilities directly: pam_exec starts its helper in a detached
-# session, and the kernel does not open shell-script paths from that child.
+# pam_exec runs its helper in a detached session. Use the shell's built-in echo
+# through -c for PAM items, avoiding helper scripts and external echo/printenv.
 LOGIN_PAM="$CONTENT/etc/pam.d/login"
 if [[ ! -f "$LOGIN_PAM" ]]; then
     echo 'Debian PAM login policy is missing.' >&2
     exit 1
 fi
-sed -i '/^auth[[:space:]].*pam_nologin\.so$/a auth optional pam_exec.so stdout /usr/bin/echo PA_DEBIAN_PAM_PRE' "$LOGIN_PAM"
-sed -i '/^auth[[:space:]].*pam_nologin\.so$/a auth optional pam_exec.so stdout /usr/bin/printenv PAM_USER' "$LOGIN_PAM"
-sed -i '/^auth[[:space:]].*pam_nologin\.so$/a auth optional pam_exec.so stdout /usr/bin/printenv PAM_TTY' "$LOGIN_PAM"
+sed -i '/^auth[[:space:]].*pam_nologin\.so$/a auth optional pam_exec.so stdout /bin/sh -c echo${IFS}PA_DEBIAN_PAM_PRE' "$LOGIN_PAM"
+sed -i '/^auth[[:space:]].*pam_nologin\.so$/a auth optional pam_exec.so stdout /bin/sh -c echo${IFS}PA_DEBIAN_PAM_USER=$PAM_USER' "$LOGIN_PAM"
+sed -i '/^auth[[:space:]].*pam_nologin\.so$/a auth optional pam_exec.so stdout /bin/sh -c echo${IFS}PA_DEBIAN_PAM_TTY=$PAM_TTY' "$LOGIN_PAM"
 sed -i '/^auth[[:space:]].*pam_nologin\.so$/a auth optional pam_exec.so stdout /usr/bin/getent passwd stage7' "$LOGIN_PAM"
-sed -i '/^@include common-auth$/a auth optional pam_exec.so stdout /usr/bin/echo PA_DEBIAN_COMMON_AUTH_OK' "$LOGIN_PAM"
-grep -Fxq 'auth optional pam_exec.so stdout /usr/bin/echo PA_DEBIAN_PAM_PRE' "$LOGIN_PAM"
-grep -Fxq 'auth optional pam_exec.so stdout /usr/bin/printenv PAM_USER' "$LOGIN_PAM"
-grep -Fxq 'auth optional pam_exec.so stdout /usr/bin/printenv PAM_TTY' "$LOGIN_PAM"
+sed -i '/^@include common-auth$/a auth optional pam_exec.so stdout /bin/sh -c echo${IFS}PA_DEBIAN_COMMON_AUTH_OK' "$LOGIN_PAM"
+grep -Fxq 'auth optional pam_exec.so stdout /bin/sh -c echo${IFS}PA_DEBIAN_PAM_PRE' "$LOGIN_PAM"
+grep -Fxq 'auth optional pam_exec.so stdout /bin/sh -c echo${IFS}PA_DEBIAN_PAM_USER=$PAM_USER' "$LOGIN_PAM"
+grep -Fxq 'auth optional pam_exec.so stdout /bin/sh -c echo${IFS}PA_DEBIAN_PAM_TTY=$PAM_TTY' "$LOGIN_PAM"
 grep -Fxq 'auth optional pam_exec.so stdout /usr/bin/getent passwd stage7' "$LOGIN_PAM"
-grep -Fxq 'auth optional pam_exec.so stdout /usr/bin/echo PA_DEBIAN_COMMON_AUTH_OK' "$LOGIN_PAM"
+grep -Fxq 'auth optional pam_exec.so stdout /bin/sh -c echo${IFS}PA_DEBIAN_COMMON_AUTH_OK' "$LOGIN_PAM"
 cat > "$CONTENT/etc/inittab" <<'INITTAB'
 id:2:initdefault:
 si::sysinit:/usr/local/sbin/pa-stage7-init

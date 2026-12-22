@@ -29,11 +29,11 @@ hook inherits the serial descriptor without a controlling session, it uses
 util-linux `setsid --ctty --wait` to establish a session and acquire that
 already-open terminal through the kernel before execing stock login. Optional
 `pam_exec` probes immediately before and after Debian's unchanged
-`common-auth` stack use existing ELF utilities through PAM's stdout
-conversation channel. They report PAM_USER, PAM_TTY, the passwd entry for the
-expected test account, and whether common-auth returned success. No password
-or shadow hash is exposed, and these optional probes cannot turn a failed
-authentication into success. `make clean` removes
+`common-auth` stack use `/bin/sh -c` with the shell's built-in `echo` to
+report PAM_USER and PAM_TTY, plus stock `getent` for the expected passwd entry.
+A final marker appears only if common-auth returns success. Output travels
+through PAM's stdout conversation channel; no password or shadow hash is
+exposed, and the optional probes cannot turn failed authentication into success. `make clean` removes
 build outputs, not this fixture; remove the cache separately when desired.
 If the cached image is stale, remove it before rebuilding.
 
