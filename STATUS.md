@@ -280,12 +280,14 @@ Rust dispatches flock to the descriptor validation and shared/exclusive/unlock
 operation handler, including nonblocking variants; the one-task model grants
 supported locks immediately.
 
-`mmap`, `munmap` and `mprotect` change the running process's page tables.
-Mappings can be anonymous or hold a regular file, at a chosen, hinted or free
-address, with enforced read, write and execute rights. Unmapping frees the
-memory. Every system call checks user pointers against the same page tables.
-Pages are filled when they are mapped, from a 64 MiB pool. A writable
-`MAP_SHARED` file mapping is refused, and a read-only one is a copy.
+`mmap`, `munmap`, `mprotect`, `mremap` and `MADV_DONTNEED` change the
+running process's mappings. Mappings can be anonymous or hold a regular file,
+at a chosen, hinted or free address, with enforced read, write and execute
+rights. Private file mappings keep their inode and offset across descriptor
+closure and fork; they can grow or move with `mremap`, and `MADV_DONTNEED`
+reloads the original file bytes. Their bookkeeping currently holds 32 VMAs per
+process. `MAP_SHARED` mappings alias ext4 snapshot frames for coherent I/O and
+writeback. Resizing a file with any live file mapping returns `EBUSY`.
 
 Rust dispatches `brk(2)`, derives the initial break from the validated ELF plan, grows the heap past its pre-mapped reserve page by page, zeroes newly exposed bytes, preserves the break on invalid requests, and resets per-process break state.
 
@@ -557,13 +559,9 @@ requires it for every change to the kernel.
 These parts of a Linux userland are still missing. Later items need most of
 them, so each is built with the first item that does:
 
-- **Memory:** `MAP_SHARED` aliases 4 KiB-block ext4 snapshot frames for
-  coherent shared I/O and writeback; resizing a
-  file that a process has shared-mapped returns `EBUSY`. File contents
-  share up to 64 MiB of memory; a changed file over 4 MiB cannot be written
-  back. Still missing:
-  growing a mapped file with `mremap`, and `MADV_DONTNEED` for
-  private file pages, which keep their contents.
+- **Memory:** file contents share up to 64 MiB of memory; a changed file
+  over 4 MiB cannot be written back. Shared `mremap` growth and page-fault
+  based lazy mapping remain unsupported.
 - **Processes:** `execve` of non-PIE dynamic programs and of set-user-ID
   files with their owner's rights; copy-on-write memory;
   user processes on the other processors. The whole system can
