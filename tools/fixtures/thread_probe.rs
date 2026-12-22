@@ -48,6 +48,7 @@ const PREAD: u64 = 17;
 const PAUSE: u64 = 34;
 const FTRUNCATE: u64 = 77;
 const UNLINK: u64 = 87;
+const MEMFD_CREATE: u64 = 319;
 const ALARM: u64 = 37;
 const SETITIMER: u64 = 38;
 const OPENAT: u64 = 257;
@@ -360,6 +361,16 @@ fn share_deleted_file() -> ! {
         words[3].store(8, SeqCst);
         exit(0);
     }
+    // A file that never had a name works the same way.
+    let unnamed = call(MEMFD_CREATE, [c"window".as_ptr() as u64, 3, 0, 0, 0, 0]);
+    require(unnamed > 2 && call(FTRUNCATE, [unnamed as u64, 4096, 0, 0, 0, 0]) == 0, 201);
+    let shared = call(MMAP, [0, 4096, 3, SHARED, unnamed as u64, 0]);
+    require(shared > 0, 202);
+    write_byte(unnamed as u64);
+    // SAFETY: the mapping has one page and stays until the end.
+    require(unsafe { &*(shared as *const AtomicU32) }.load(SeqCst) == 1, 203);
+    require(call(CLOSE, [unnamed as u64, 0, 0, 0, 0, 0]) == 0, 204);
+
     let mut status = 1u32;
     require(call(WAIT4, [child as u64, &raw mut status as u64, 0, 0, 0, 0]) == child, 198);
     require(status == 0 && words[3].load(SeqCst) == 8 && words[4].load(SeqCst) == 0, 199);

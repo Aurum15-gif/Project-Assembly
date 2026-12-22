@@ -213,6 +213,8 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         #[cfg(target_os = "none")]
         nr::ARCH_PRCTL => super::arch_prctl::current_arch_prctl(a, b),
         #[cfg(not(test))]
+        nr::MEMFD_CREATE => super::open::memfd_create(a, b as u32),
+        #[cfg(not(test))]
         nr::OPEN | nr::OPENAT | nr::CREAT => {
             // SAFETY: the dispatcher owns the live writable frame.
             unsafe { super::open::kernel_user_open_compat(frame) };

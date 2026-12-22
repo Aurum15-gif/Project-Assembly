@@ -117,6 +117,7 @@ pub const GETEGID: u64 = 108;
 pub const GETRESUID: u64 = 118;
 pub const GETRESGID: u64 = 120;
 pub const GETRANDOM: u64 = 318;
+pub const MEMFD_CREATE: u64 = 319;
 pub const GETTIMEOFDAY: u64 = 96;
 pub const TIMES: u64 = 100;
 pub const ADJTIMEX: u64 = 159;
