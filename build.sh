@@ -47,7 +47,6 @@ python3 "$ROOT/tools/check_build_manifest.py"
 python3 "$ROOT/tools/check_source.py"
 python3 "$ROOT/tools/check_environment.py" --require-build
 
-require_tool nasm
 require_tool lld-link
 require_tool ld.lld
 require_tool cargo

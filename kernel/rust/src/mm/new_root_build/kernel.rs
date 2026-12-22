@@ -23,18 +23,18 @@ use core::ffi::CStr;
 use core::ptr::{addr_of, addr_of_mut};
 
 const CONTEXT_VALID: u32 = 1;
-/// `PAGE_OWNER_PAGE_TABLE` (include/page_allocator.inc).
+/// `PAGE_OWNER_PAGE_TABLE`.
 const OWNER_PAGE_TABLE: u32 = 2;
 /// `PAGE_ALLOCATOR_MAPPING_MAX_TABLES`.
 const MAX_TABLES: u32 = 256;
-/// `BOOT_MAP_MAX_RANGES` (include/boot_map.inc).
+/// `BOOT_MAP_MAX_RANGES`.
 const MAX_BOOT_RANGES: u32 = 520;
-/// `ADDRESS_SPACE_BUILD_*` (include/address_space_build.inc).
+/// `ADDRESS_SPACE_BUILD_*`.
 const BUILD_FAILED: u32 = 1 << 4;
 const BUILD_SEALED: u32 = 1 << 5;
 const ERROR_ACTIVATION: u32 = 10;
 const ERROR_ACCESS_REGISTRY: u32 = 22;
-/// `PAGE_ACCESS_ERROR_LEDGER` (include/page_access.inc).
+/// `PAGE_ACCESS_ERROR_LEDGER`.
 const ACCESS_ERROR_LEDGER: u32 = 7;
 /// The build stage before the build has started.
 const STAGE_BEFORE_BUILD: u32 = 0x100;

@@ -105,7 +105,7 @@ installed by the current startup path.
 
 ## ABI
 
-`include/direct_map.inc` defines:
+`kernel/rust/src/mm/direct_map_resolver.rs` defines:
 
 | Record | Size | Purpose |
 |---|---:|---|

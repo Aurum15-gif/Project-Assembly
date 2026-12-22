@@ -34,7 +34,7 @@ const BG_INODE_TABLE_HI: usize = 0x28;
 pub const MAP_HOLE: i64 = 0;
 pub const MAP_INVALID: i64 = -1;
 
-/// `EXT4_INODE_READER` (56 bytes, include/ext4_info.inc).
+/// `EXT4_INODE_READER` (56 bytes).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct InodeReader {

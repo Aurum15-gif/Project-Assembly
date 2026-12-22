@@ -500,9 +500,10 @@ The Linux `getrandom` flags, zero-count handling, RDRAND feature gate, capped us
 The UEFI loader is a Rust program (`boot/uefi/`). Unit tests run it against a
 pretend firmware: loading, refusing bad files, and stopping the firmware.
 
-**Left before this is done:** remove the include files (`include/*.inc`) and the
-source checks that only served NASM, and confirm that `make busybox-test`
-passes.
+No NASM remains in the kernel or the loader, and the build does not need it. The
+only NASM programs are the user-space test programs under `tools/fixtures/`.
+
+**Left before this is done:** confirm that `make busybox-test` passes.
 
 The truncate and ftruncate syscall dispatch, signed-size checks, path
 resolution, write-permission checks, descriptor validation and snapshot resize

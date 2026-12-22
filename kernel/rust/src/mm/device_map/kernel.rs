@@ -28,7 +28,7 @@ const CONTEXT_VALID: u32 = 1;
 const LEDGER_FLAGS: u32 = PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX;
 const UNCACHED: u32 = PAGING_MAP_FLAG_PWT | PAGING_MAP_FLAG_PCD;
 
-/// Alias-guard operations (include/paging_alias_guard.inc).
+/// Alias-guard operations.
 const GUARD_BEGIN: u64 = 1;
 const GUARD_END: u64 = 2;
 const GUARD_REFRESH: u64 = 5;

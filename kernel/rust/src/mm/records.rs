@@ -1,6 +1,5 @@
-//! Paging records shared with the NASM memory-management modules. Mirrors
-//! include/paging.inc and include/paging_alias_guard.inc; compile-time
-//! assertions keep the layouts in step.
+//! Paging records shared by the memory-management modules. Compile-time
+//! assertions fix the layouts.
 
 use core::mem::{offset_of, size_of};
 

@@ -11,8 +11,7 @@ use core::arch::asm;
 use core::ffi::CStr;
 use core::ptr::addr_of;
 
-/// Capacities of the resident arrays (include/page_allocator.inc and
-/// include/page_access.inc).
+/// Capacities of the resident arrays.
 const MAX_FREE_RANGES: u32 = 1024;
 const MAX_OWNERS: u32 = 256;
 const MAX_ACCESSES: u32 = 256;

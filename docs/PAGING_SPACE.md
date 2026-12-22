@@ -44,7 +44,7 @@ prevents retired-root finalization.
 `PAGING_SPACE_CONTEXT` is 80 bytes. It references the target and active
 `PAGING_INFO` records, read-only table resolver, table-owner validator,
 target-page owner/policy validator, cookies, and one shared serialization
-lock. Callback contracts are documented in `include/paging.inc` and the module
+lock. Callback contracts are documented in `kernel/rust/src/mm/records.rs` and the module
 header. Callbacks must be trusted, bounded, and side-effect-free with respect
 to CR0/CR3/CR4/EFER and page-table publication.
 

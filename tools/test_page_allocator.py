@@ -345,8 +345,6 @@ def expect_failure_without_mutation(state: Allocator, base: int,
 
 def test_inactive_root_smoke_contract() -> None:
     """The Rust live smoke builds only a zeroed, owned, inactive root."""
-    abi = (ROOT / "include/page_allocator.inc").read_text(encoding="utf-8")
-    assert "%if PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT_size != 104" in abi
     for token in (
         "page_allocator_allocate(",
         "paging_walk_virtual(",
@@ -427,10 +425,6 @@ def test_checked_table_walk_call_abi() -> None:
 
 def test_inactive_mapping_smoke_contract() -> None:
     """The Rust mapping smoke keeps the two-range map/unmap lifecycle contract."""
-    abi = (ROOT / "include/page_allocator.inc").read_text(encoding="utf-8")
-    assert "%if PAGE_ALLOCATOR_ALIAS_CONTEXT_size != 32" in abi
-    assert "%if PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE_size != 32" in abi
-    assert "%if PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT_size != 32" in abi
     for token in (
         'pub unsafe extern "sysv64" fn page_allocator_inactive_mapping_smoke',
         "paging_plan_map_4k(",

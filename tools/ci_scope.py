@@ -16,7 +16,7 @@ import sys
 CHECKS = ("host", "boot")
 
 # Paths whose change can alter what the QEMU boot tests observe.
-BOOT_PREFIXES = ("kernel/", "boot/", "include/", ".github/workflows/")
+BOOT_PREFIXES = ("kernel/", "boot/", ".github/workflows/")
 # qemu_init_test builds fixture assembly and imports the ELF test
 # generators, which also load the Debian ELF inspection modules.
 BOOT_FILES = {

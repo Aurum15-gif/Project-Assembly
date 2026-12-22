@@ -26,8 +26,6 @@ GUARD_CANONICAL_RUST = (ROOT / "kernel/rust/src/mm/guard_canonical.rs").read_tex
 GUARD_LEDGER_RUST = (ROOT / "kernel/rust/src/mm/guard_ledger.rs").read_text(encoding="utf-8")
 GUARD_REGISTRY_RUST = (ROOT / "kernel/rust/src/mm/guard_registry.rs").read_text(encoding="utf-8")
 APERTURE_REGISTRY_RUST = (ROOT / "kernel/rust/src/mm/aperture_registry.rs").read_text(encoding="utf-8")
-PAGING_INC = (ROOT / "include/paging.inc").read_text(encoding="utf-8")
-AP_ABI = (ROOT / "include/ap_trampoline.inc").read_text(encoding="utf-8")
 MAKEFILE = (ROOT / "Makefile").read_text(encoding="utf-8")
 
 
@@ -2021,9 +2019,6 @@ class GuardSourceContractTests(unittest.TestCase):
             "paging_guard_registry_rows",
         ):
             self.assertIn(f"pub static mut {symbol}", GUARD_REGISTRY_RUST)
-        self.assertIn("PAGING_ERROR_GUARD_RESERVED 27", PAGING_INC)
-        self.assertIn("PAGING_ERROR_GUARD_REGISTRY 28", PAGING_INC)
-        self.assertIn("AP_TRAMPOLINE_RESOURCE_STATUS_GUARD       15", AP_ABI)
 
     def test_aperture_registry_operations_are_rust_exports(self) -> None:
         for symbol in (

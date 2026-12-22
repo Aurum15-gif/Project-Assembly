@@ -5,7 +5,7 @@
 
 use crate::mm::records::{PagingSpaceInfo, PagingSpaceMapping};
 
-/// `PAGING_SPACE_ERROR_ACTIVE_ROOT` (include/paging.inc).
+/// `PAGING_SPACE_ERROR_ACTIVE_ROOT`.
 const ERROR_ACTIVE_ROOT: u32 = 28;
 
 /// Values that a refused request must leave in place.

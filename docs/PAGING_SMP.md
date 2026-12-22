@@ -120,7 +120,7 @@ the target root. An offline CPU cannot hold the root in use.
 
 Rust entry point `paging_smp_set_ipi_sender` installs one write-once callback while exactly one
 CPU is online, and verifies that the caller is that online BSP. The callback
-ABI is documented in `include/paging_smp.inc`:
+ABI is documented in `kernel/rust/src/mm/smp_lookup.rs`:
 
 - RDI: destination APIC ID
 - RSI: vector `PAGING_SMP_VECTOR_TLB` (`0xF1`)

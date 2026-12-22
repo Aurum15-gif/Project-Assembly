@@ -20,7 +20,7 @@ const XAPIC: u32 = 1;
 /// "LAPI" and "NVME" as the registry spells its owners.
 const OWNER_LAPIC: u64 = 0x4C41_5049;
 const OWNER_NVME: u64 = 0x454D_564E;
-/// `MMIO_RESOURCE_KIND_*` (include/mmio_registry.inc).
+/// `MMIO_RESOURCE_KIND_*`.
 const KIND_LAPIC: u32 = 3;
 const KIND_OTHER: u32 = 6;
 const REGISTRY_READY: u32 = 1;
@@ -30,7 +30,7 @@ const CONTEXT_VALID: u32 = 1;
 const MAX_TABLES: u32 = 262_144;
 const MAP_FLAGS: u32 = PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX | PAGING_MAP_FLAG_PWT | PAGING_MAP_FLAG_PCD;
 
-/// Alias-guard operations (include/paging_alias_guard.inc).
+/// Alias-guard operations.
 const GUARD_BEGIN: u64 = 1;
 const GUARD_END: u64 = 2;
 const GUARD_CHECK_ALL: u64 = 3;

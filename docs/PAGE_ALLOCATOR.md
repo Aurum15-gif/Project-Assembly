@@ -10,7 +10,7 @@ each free or owned row describes a contiguous run of pages.
 The implementation is Rust in `kernel/rust/src/mm/allocator_init.rs`,
 `allocator_claim.rs`, `allocator_owner_validation.rs`,
 `allocator_mapping.rs` and `allocator_tables.rs`. The shared record and
-constant ABI remains in `include/page_allocator.inc`. The retired
+constant ABI remains in `kernel/rust/src/mm/allocator_claim.rs`. The retired
 `kernel/mm/page_allocator.asm` module is no longer assembled or linked.
 
 ## Bounded ABI
@@ -178,7 +178,7 @@ unmapped virtual hole, all four unmaps, table reclamation, allocator
 accounting, page-access generation refresh, and both pre-commit and
 post-commit failure ownership.
 
-`tools/check_source.py` checks record layouts, Rust ABI exports, startup
+`tools/check_source.py` checks Rust ABI exports, startup
 ordering, build integration and the absence of the retired NASM allocator
 object. GitHub Actions on the exact PR head is the authoritative build and
 QEMU validation gate.

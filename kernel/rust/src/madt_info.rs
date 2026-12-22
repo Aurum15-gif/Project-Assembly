@@ -1,6 +1,5 @@
-//! ACPI MADT summary filled by `madt_parse` (kernel/firmware/madt.asm, still
-//! NASM). Mirrors `MADT_INFO` in include/madt_info.inc; the record arrays are
-//! kept as raw bytes until the parser is ported.
+//! ACPI MADT summary filled by `madt_parse`. The record
+//! arrays are kept as raw bytes.
 
 use core::mem::{offset_of, size_of};
 

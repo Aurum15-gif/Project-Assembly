@@ -15,10 +15,10 @@ class AbiAuditTests(unittest.TestCase):
         errors, global_count, checked_calls = audit()
         self.assertEqual(errors, [])
         self.assertGreaterEqual(global_count, 50)
-        # Ensure the audit still checks live call sites as assembly moves to Rust.
+        # Ensure the audit checks live call sites.
         self.assertGreater(checked_calls, 0)
 
-    def test_rust_sysv_exports_resolve_nasm_externs(self) -> None:
+    def test_rust_sysv_exports_are_found(self) -> None:
         self.assertIn("pcie_ecam_validate_physical_address", rust_exports())
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / "lib.rs"
@@ -109,6 +109,5 @@ class AbiAuditTests(unittest.TestCase):
         self.assertIsNone(call)
 
 
-# The Rust ABI fixture reads carry directly after calling aml_parse_namestring.
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -47,7 +47,7 @@ remain untrusted data.
 
 ## Record layout
 
-`include/acpi_info.inc` defines a 336-byte `ACPI_INFO` record with flags,
+`kernel/rust/src/acpi_info.rs` defines a 336-byte `ACPI_INFO` record with flags,
 revision, root pointer, root length/count, number of checksum-valid child
 SDTs, optional pointers to MADT/MCFG/HPET/FADT, and a fixed 32-entry SSDT
 address array with count and truncation state. The record is an internal

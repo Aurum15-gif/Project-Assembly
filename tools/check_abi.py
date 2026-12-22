@@ -15,7 +15,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-LINKER_SCRIPT = ROOT / "kernel" / "linker.ld"
 
 _BINARY_OPS = {
     ast.Add: operator.add,
@@ -94,7 +93,7 @@ def rust_global_asm_blocks(
 
 
 def rust_exports(root: Path = RUST_SOURCES) -> dict[str, list[Path]]:
-    """Symbols the Rust kernel crate exports to NASM callers (System V ABI)."""
+    """Symbols the Rust kernel crate exports (System V ABI)."""
     exports: dict[str, list[Path]] = defaultdict(list)
     for source in sorted(root.rglob("*.rs")) if root.is_dir() else ():
         for name in _RUST_EXPORT.findall(source.read_text(encoding="utf-8")):
@@ -137,33 +136,6 @@ def _eval_integer(expression: str, defines: dict[str, int]) -> int:
     return visit(node)
 
 
-def _defines(lines: list[str]) -> dict[str, int]:
-    result: dict[str, int] = {}
-    for line in lines:
-        match = re.match(r"^%define\s+(\w+)\s+(.+?)\s*$", _code(line), re.IGNORECASE)
-        if not match:
-            continue
-        name, expression = match.groups()
-        try:
-            result[name.lower()] = _eval_integer(expression, result)
-        except (SyntaxError, ValueError, ZeroDivisionError):
-            continue
-    return result
-
-
-def _declarations(lines: list[str]) -> tuple[list[str], list[str]]:
-    globals_found: list[str] = []
-    externs_found: list[str] = []
-    for line in lines:
-        match = re.match(r"^(global|extern)\s+(.+)$", _code(line), re.IGNORECASE)
-        if not match:
-            continue
-        kind, value = match.groups()
-        symbols = [part.strip() for part in value.split(",") if part.strip()]
-        (globals_found if kind.lower() == "global" else externs_found).extend(symbols)
-    return globals_found, externs_found
-
-
 def _labels(lines: list[str]) -> tuple[dict[str, int], dict[str, int]]:
     top_level: dict[str, int] = {}
     local: dict[str, int] = {}
@@ -202,27 +174,6 @@ def _labels(lines: list[str]) -> tuple[dict[str, int], dict[str, int]]:
             parent = name
             top_level[name] = index
     return top_level, local
-
-
-def _macro_callers(lines: list[str]) -> dict[str, list[str]]:
-    """Return macros containing CALL and their names, case-insensitively."""
-    result: dict[str, list[str]] = {}
-    index = 0
-    while index < len(lines):
-        match = re.match(r"^%macro\s+(\w+)\b", _code(lines[index]), re.IGNORECASE)
-        if not match:
-            index += 1
-            continue
-        name = match.group(1)
-        body: list[str] = []
-        index += 1
-        while index < len(lines) and not re.match(r"^%endmacro\b", _code(lines[index]), re.IGNORECASE):
-            body.append(_code(lines[index]))
-            index += 1
-        if any(re.match(r"^call\s+", item, re.IGNORECASE) for item in body):
-            result[name.lower()] = body
-        index += 1
-    return result
 
 
 def _first_call_site(
@@ -327,24 +278,7 @@ def _first_call_site(
 
 def audit() -> tuple[list[str], int, int]:
     errors: list[str] = []
-    sources = sorted((ROOT / "kernel").rglob("*.asm"))
     all_globals: dict[str, list[Path]] = defaultdict(list)
-    all_externs: dict[str, list[Path]] = defaultdict(list)
-    source_details: dict[Path, tuple[list[str], dict[str, int], dict[str, int], dict[str, list[str]]]] = {}
-
-    for source in sources:
-        lines = source.read_text(encoding="utf-8").splitlines()
-        globals_found, externs_found = _declarations(lines)
-        top_level, local = _labels(lines)
-        macro_callers = _macro_callers(lines)
-        source_details[source] = (lines, _defines(lines), top_level, macro_callers)
-        for symbol in globals_found:
-            all_globals[symbol].append(source)
-            if symbol not in top_level:
-                errors.append(f"{source.relative_to(ROOT)}: GLOBAL {symbol} has no matching label")
-        for symbol in externs_found:
-            all_externs[symbol].append(source)
-
     for symbol, owners in sorted(rust_exports().items()):
         all_globals[symbol].extend(owners)
 
@@ -353,86 +287,9 @@ def audit() -> tuple[list[str], int, int]:
             names = ", ".join(str(item.relative_to(ROOT)) for item in owners)
             errors.append(f"duplicate GLOBAL symbol {symbol}: {names}")
 
-    linker_text = LINKER_SCRIPT.read_text(encoding="utf-8")
-    linker_symbols = set(re.findall(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)", linker_text, re.MULTILINE))
-    for symbol, owners in sorted(all_externs.items()):
-        if symbol not in all_globals and symbol not in linker_symbols:
-            names = ", ".join(str(item.relative_to(ROOT)) for item in owners)
-            errors.append(f"unresolved EXTERN symbol {symbol}, referenced by {names}")
-
     checked_calls = 0
-    checked_routines = 0
-    # Public entry points are the ABI boundary. Their first call exercises the
-    # complete prologue and catches stack-frame setup errors before runtime.
-    for source, (lines, defines, top_level, macro_callers) in source_details.items():
-        globals_found, _ = _declarations(lines)
-        for symbol in globals_found:
-            start = top_level.get(symbol)
-            if start is None:
-                continue
-            call = _first_call_site(source, lines, start, defines, macro_callers, "sysv", symbol)
-            if call is None:
-                continue
-            checked_calls += 1
-            checked_routines += 1
-            if call.rsp_mod16 is None:
-                errors.append(f"{source.relative_to(ROOT)}:{call.line}: cannot prove stack alignment in {symbol} before {call.instruction}")
-            elif call.rsp_mod16 != 0:
-                errors.append(f"{source.relative_to(ROOT)}:{call.line}: {symbol} has RSP % 16 = {call.rsp_mod16} before {call.instruction}")
-
-        # Validate callable, non-exported top-level helpers and local helpers
-        # too. This is especially important for helpers that themselves call
-        # another routine after establishing a private frame.
-        call_targets: set[str] = set()
-        for index, line in enumerate(lines):
-            raw = _code(line)
-            match = re.match(r"^call\s+([A-Za-z_.$?@][\w.$?@]*)$", raw, re.IGNORECASE)
-            if not match:
-                continue
-            target = match.group(1)
-            if target.startswith("."):
-                parent = ""
-                for prior in range(index - 1, -1, -1):
-                    label = re.match(r"^([A-Za-z_][\w.$?@]*):$", _code(lines[prior]))
-                    if label:
-                        parent = label.group(1)
-                        break
-                if parent:
-                    call_targets.add(parent + target)
-            else:
-                call_targets.add(target)
-        _, local_labels = _labels(lines)
-        for target in sorted(call_targets):
-            if target in all_globals:
-                continue
-            if target in top_level:
-                start = top_level[target]
-            elif target in local_labels:
-                start = local_labels[target]
-            else:
-                continue  # external symbol resolution is checked above
-            helper_abi = "sysv"
-            call = _first_call_site(
-                source,
-                lines,
-                start,
-                defines,
-                macro_callers,
-                helper_abi,
-                target,
-                stop_at_return=target in local_labels,
-            )
-            if call is None:
-                continue
-            checked_calls += 1
-            if call.rsp_mod16 is None:
-                errors.append(f"{source.relative_to(ROOT)}:{call.line}: cannot prove stack alignment in helper {target}")
-            elif call.rsp_mod16 != 0:
-                errors.append(f"{source.relative_to(ROOT)}:{call.line}: helper {target} has RSP % 16 = {call.rsp_mod16} before {call.instruction}")
-
-    # Rust's global_asm! blocks are real kernel entry points too. Check
-    # their exported labels and first call sites with the same stack-alignment
-    # analysis used for NASM-defined public routines.
+    # global_asm! blocks are kernel entry points. The first call in each one
+    # must be reached with an aligned stack.
     for source, lines, symbols in rust_global_asm_blocks():
         top_level, _local = _labels(lines)
         for symbol in symbols:
@@ -444,7 +301,6 @@ def audit() -> tuple[list[str], int, int]:
             if call is None:
                 continue
             checked_calls += 1
-            checked_routines += 1
             if call.rsp_mod16 is None:
                 errors.append(f"{source.relative_to(ROOT)}:global_asm!:{call.line}: cannot prove stack alignment in {symbol} before {call.instruction}")
             elif call.rsp_mod16 != 0:
@@ -460,7 +316,7 @@ def main() -> int:
             print(f"ABI/LINKAGE ERROR: {error}", file=sys.stderr)
         print(f"ABI/linkage audit failed: {len(errors)} error(s)", file=sys.stderr)
         return 1
-    print(f"ABI/linkage audit passed: {global_count} exported symbols, all EXTERNs resolved, {checked_calls} call-entry stack checks.")
+    print(f"ABI/linkage audit passed: {global_count} exported symbols, none defined twice, {checked_calls} call-entry stack checks.")
     return 0
 
 

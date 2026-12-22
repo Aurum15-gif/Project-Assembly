@@ -5,13 +5,13 @@
 use crate::cpu::ap_records::ResourceRecord;
 use crate::mm::direct_map_install::PageAllocatorInfo;
 
-/// `AP_TRAMPOLINE_RESOURCE_*` (include/ap_trampoline.inc).
+/// `AP_TRAMPOLINE_RESOURCE_*`.
 const STATE_READY: u32 = 2;
 const RECORD_VALID: u32 = 1;
 /// Four stacks for interrupts and system calls, then two for threads.
 const STACK_PAGES: u64 = 6;
 const LOCAL_PAGES: u64 = 1;
-/// `PAGE_OWNER_*` (include/page_allocator.inc).
+/// `PAGE_OWNER_*`.
 const OWNER_STACK: u32 = 6;
 const OWNER_LOCAL: u32 = 7;
 const OWNER_VALID: u32 = 1;

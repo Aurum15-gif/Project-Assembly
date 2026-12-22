@@ -1,5 +1,4 @@
-//! ACPI discovery summary shared with NASM callers. Mirrors `ACPI_INFO` in
-//! include/acpi_info.inc; compile-time assertions keep the layouts in step.
+//! ACPI discovery summary. Compile-time assertions fix the layout.
 
 use core::mem::{offset_of, size_of};
 

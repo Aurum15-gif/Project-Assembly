@@ -20,7 +20,7 @@ use core::mem::{offset_of, size_of, zeroed};
 use core::ptr::{addr_of, addr_of_mut};
 use core::sync::atomic::{AtomicU64, Ordering::SeqCst};
 
-/// `AP_TRAMPOLINE_RESOURCE_*` (include/ap_trampoline.inc).
+/// `AP_TRAMPOLINE_RESOURCE_*`.
 const STATE_READY: u32 = 2;
 const STATUS_INVALID: u32 = 1;
 const STATUS_LOCK: u32 = 3;
