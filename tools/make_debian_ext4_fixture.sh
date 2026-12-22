@@ -9,7 +9,7 @@ if [[ "$EUID" != 0 ]]; then
     echo 'Run sudo make debian-fixture (root is required to preserve Debian file ownership).' >&2
     exit 1
 fi
-for tool in mmdebstrap mkfs.ext4 debugfs chroot truncate openssl; do
+for tool in mmdebstrap mkfs.ext4 debugfs chroot truncate openssl mknod; do
     command -v "$tool" >/dev/null || { echo "Missing $tool" >&2; exit 1; }
 done
 if [[ -L "$CACHE" || ( -e "$CACHE" && ! -d "$CACHE" ) ]]; then
@@ -28,6 +28,19 @@ mmdebstrap --mode=root --architectures=amd64 --variant=minbase \
     --include=sysvinit-core,login,passwd,util-linux,libpam-modules \
     --aptopt='Acquire::Check-Valid-Until "false"' \
     bookworm "$CONTENT" "deb [check-valid-until=no signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] $SNAPSHOT bookworm main"
+# libc ttyname() enumerates /dev when procfs is not mounted. The
+# kernel virtualizes this device on open/stat, but getdents64 still needs the
+# matching character-device directory entry in the packed fixture.
+mkdir -p "$CONTENT/dev"
+if [[ -L "$CONTENT/dev/ttyS0" || ( -e "$CONTENT/dev/ttyS0" && ! -c "$CONTENT/dev/ttyS0" ) ]]; then
+    echo 'Debian /dev/ttyS0 exists but is not a character device.' >&2
+    exit 1
+fi
+if [[ ! -e "$CONTENT/dev/ttyS0" ]]; then
+    mknod "$CONTENT/dev/ttyS0" c 4 64
+fi
+chown 0:5 "$CONTENT/dev/ttyS0"
+chmod 0620 "$CONTENT/dev/ttyS0"
 # The kernel can read the tty policy at boot but cannot create this file in
 # Debian's large /etc directory yet. Prepare the serial entry before mkfs.
 if [[ -e "$CONTENT/etc/securetty" && ! -f "$CONTENT/etc/securetty" ]]; then
@@ -87,6 +100,16 @@ fi
 echo PA_DEBIAN_LOGIN_DIAGNOSTICS_BEGIN
 /usr/bin/id
 /usr/bin/tty
+if /usr/bin/tty -s; then
+    echo PA_DEBIAN_ISATTY_OK
+else
+    echo PA_DEBIAN_ISATTY_FAILED
+fi
+if /usr/bin/stty -a >/dev/null 2>&1; then
+    echo PA_DEBIAN_TCGETS_OK
+else
+    echo PA_DEBIAN_TCGETS_FAILED
+fi
 /usr/bin/stat -c 'PA_DEBIAN_STAT=%a %u:%g %n' /bin/login /dev/ttyS0 /dev/tty /dev/console 2>&1
 for policy in /etc/pam.d/login /etc/pam.d/common-auth /etc/pam.d/common-account; do
     echo "PA_DEBIAN_PAM_FILE=$policy"
@@ -186,11 +209,13 @@ expected_password_hash="$(openssl passwd -6 -salt stage7fixture 'assembly-test')
 securetty_entry="$(debugfs -R 'cat /etc/securetty' "$WORK/debian.img" 2>/dev/null \
     | grep -Fx 'ttyS0' || true)"
 shadow_stat="$(debugfs -R 'stat /etc/shadow' "$WORK/debian.img" 2>/dev/null)"
+tty_stat="$(debugfs -R 'stat /dev/ttyS0' "$WORK/debian.img" 2>/dev/null)"
 securetty_stat="$(debugfs -R 'stat /etc/securetty' "$WORK/debian.img" 2>/dev/null)"
-if [[ "$account_info" != "x:/bin/sh" || "$image_password_hash" != "$expected_password_hash" \
+if [[ -z "$tty_stat" || "$account_info" != "x:/bin/sh" || "$image_password_hash" != "$expected_password_hash" \
     || "$securetty_entry" != "ttyS0" || -z "$shadow_stat" || -z "$securetty_stat" ]] \
     || ! grep -q 'Type: regular' <<< "$shadow_stat" \
-    || ! grep -q 'Type: regular' <<< "$securetty_stat"; then
+    || ! grep -q 'Type: regular' <<< "$securetty_stat" \
+    || ! grep -q 'Type: character special' <<< "$tty_stat"; then
     echo 'The packaged Debian image has an unexpected stage7 password record.' >&2
     exit 1
 fi

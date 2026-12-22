@@ -42,6 +42,10 @@ and verifies the exact passwd and shadow records in the completed ext4 image.
 It also writes the `ttyS0` entry to `/etc/securetty` before creating the
 filesystem and verifies that entry in the packed image; creating a new file
 inside Debian's large `/etc` directory during boot is not supported yet.
+Because procfs is not mounted, the fixture creates the `/dev/ttyS0` character
+device directory entry (major 4, minor 64) so libc can resolve the serial
+terminal name by scanning `/dev`; kernel open/stat handling still supplies
+the virtual terminal implementation.
 The harness copies the disk and firmware variable store before booting; it never
 modifies the source image. After the login
 prompt, it queues the username and password as separate newline-terminated lines, allowing getty to hand off to login before the password is
