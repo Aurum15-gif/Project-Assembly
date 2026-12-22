@@ -183,18 +183,39 @@ pub unsafe extern "sysv64" fn ext4_user_mark_data_dirty(row: u64) -> i64 {
     0
 }
 
-/// One pin per ext4 row. This cannot be inferred from the current page-table
-/// root because forked processes may retain dormant roots with shared PTEs.
+/// One pin per ext4 row whose file was ever mapped for sharing.
 #[no_mangle]
 pub static mut EXT4_SHARED_MAPPING_PINS: [u8; MAX_NODES as usize] = [0; MAX_NODES as usize];
 
-/// Whether a process may still have this row's file mapped, even if it has
-/// neither a name nor a descriptor any more.
+/// Without page tables, every file that was mapped still counts as mapped.
+#[cfg(not(target_os = "none"))]
+fn maps_file(_start: u64, _end: u64) -> bool {
+    true
+}
+#[cfg(target_os = "none")]
+use crate::process::kernel::maps_file;
+
+/// Whether a process still has this row's file mapped. The file may have
+/// neither a name nor a descriptor any more. Only files with a pin, which
+/// were mapped at some time, need the slow look at all page tables.
+///
+/// # Safety
+/// The caller serializes the namespace, and the row is one of its table.
 #[cfg(not(test))]
-pub(super) fn is_mapped(index: usize) -> bool {
+pub(super) unsafe fn is_mapped(row: u64) -> bool {
+    let nodes = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64 + NAMESPACE_NODES;
+    let Some(index) = row_index(nodes, row) else { return false };
     let pins = kernel_symbol_pointer!(EXT4_SHARED_MAPPING_PINS, *const u8);
-    // SAFETY: the index is checked, and the BSP serializes the table.
-    index < MAX_NODES as usize && unsafe { pins.add(index).read_volatile() } != 0
+    // SAFETY: row_index bounds the index of both tables, and a mapped file
+    // keeps its size, so the row describes all the memory that was mapped.
+    unsafe {
+        if pins.add(index).read_volatile() == 0 {
+            return false;
+        }
+        let size = u64::from(r32(row + node::SIZE));
+        crate::mm::user_memory::kernel::physical(r64(row + node::DATA))
+            .map_or(true, |start| maps_file(start, start + size))
+    }
 }
 
 /// Pin an ext4 row for MAP_SHARED. Writable mappings also record that the
@@ -271,16 +292,8 @@ pub unsafe extern "sysv64" fn ext4_user_resize_file(row: u64, size: usize) -> i6
     // SAFETY: the BSP serializes access to the validated row, its shared-map
     // pin table, and the snapshot's allocation metadata.
     unsafe {
-        let namespace = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64;
-        let Some(nodes) = namespace.checked_add(NAMESPACE_NODES) else {
-            return -5;
-        };
-        let Some(index) = row_index(nodes, row) else {
-            return -5;
-        };
-        let shared = kernel_symbol_pointer!(EXT4_SHARED_MAPPING_PINS, *const u8);
-        if shared.add(index).read_volatile() != 0 {
-            return -16; // EBUSY: another (possibly dormant) process may map the row.
+        if is_mapped(row) {
+            return -16; // EBUSY: the mapping would lose its connection to the file.
         }
         let status = ext4_user_materialize_row(row);
         if status != 0 {

@@ -9,6 +9,7 @@ use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::SeqCst};
 const READ: u64 = 0;
 const WRITE: u64 = 1;
 const MMAP: u64 = 9;
+const MUNMAP: u64 = 11;
 const PIPE: u64 = 22;
 const RT_SIGACTION: u64 = 13;
 const RT_SIGRETURN: u64 = 15;
@@ -369,6 +370,10 @@ fn share_deleted_file() -> ! {
     write_byte(unnamed as u64);
     // SAFETY: the mapping has one page and stays until the end.
     require(unsafe { &*(shared as *const AtomicU32) }.load(SeqCst) == 1, 203);
+    // It can grow again as soon as nobody has it mapped.
+    let grow = || call(FTRUNCATE, [unnamed as u64, 8192, 0, 0, 0, 0]);
+    require(grow() == -16 && call(MUNMAP, [shared as u64, 4096, 0, 0, 0, 0]) == 0, 205);
+    require(grow() == 0, 206);
     require(call(CLOSE, [unnamed as u64, 0, 0, 0, 0, 0]) == 0, 204);
 
     let mut status = 1u32;
