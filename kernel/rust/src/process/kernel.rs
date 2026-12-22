@@ -414,6 +414,17 @@ pub fn send_signal(receivers: Selection, signal: u32, code: i32) -> i64 {
     })
 }
 
+/// Deliver the terminal hangup signals to its foreground process group.
+pub fn vhangup_group(group: u32) {
+    if group == 0 {
+        return;
+    }
+    let table = table();
+    for signal in [1, 18] { // SIGHUP, SIGCONT
+        table.send(Selection::Group(group), signal, Sender::KERNEL, |_| true);
+    }
+}
+
 /// The signals waiting for the running thread.
 pub fn pending_signals() -> u64 {
     table().pending_signals()

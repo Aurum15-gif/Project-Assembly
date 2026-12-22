@@ -91,12 +91,12 @@ where
 }
 
 #[inline]
-fn vhangup_result(effective: u64) -> i64 {
-    if has_capability(effective, CAP_SYS_TTY_CONFIG) {
-        0
-    } else {
-        ERRNO_EPERM
+fn vhangup_result(effective: u64, hangup: impl FnOnce()) -> i64 {
+    if !has_capability(effective, CAP_SYS_TTY_CONFIG) {
+        return ERRNO_EPERM;
     }
+    hangup();
+    0
 }
 
 /// umount2 validates flags before requiring CAP_SYS_ADMIN and scanning target.
@@ -224,7 +224,12 @@ pub extern "sysv64" fn kernel_user_acct(path: u64) -> i64 {
 #[cfg(not(test))]
 #[no_mangle]
 pub extern "sysv64" fn kernel_user_vhangup() -> i64 {
-    vhangup_result(current_effective_capabilities())
+    vhangup_result(current_effective_capabilities(), || {
+        #[cfg(target_os = "none")]
+        if let Some(group) = super::terminal::vhangup() {
+            crate::process::kernel::vhangup_group(group);
+        }
+    })
 }
 
 #[cfg(not(test))]
@@ -326,9 +331,12 @@ mod tests {
     }
 
     #[test]
-    fn vhangup_requires_sys_tty_config() {
-        assert_eq!(vhangup_result(0), ERRNO_EPERM);
-        assert_eq!(vhangup_result(1u64 << CAP_SYS_TTY_CONFIG), 0);
+    fn vhangup_requires_sys_tty_config_before_hanging_up() {
+        let mut calls = 0;
+        assert_eq!(vhangup_result(0, || calls += 1), ERRNO_EPERM);
+        assert_eq!(calls, 0);
+        assert_eq!(vhangup_result(1u64 << CAP_SYS_TTY_CONFIG, || calls += 1), 0);
+        assert_eq!(calls, 1);
     }
 
     #[test]

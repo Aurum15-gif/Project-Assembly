@@ -219,7 +219,7 @@ Rust handles utime, utimes, futimesat and utimensat. It validates both
 timestamps before updating a snapshot row, samples the clock once for
 current times and ctime, and tracks changes for writeback when supported.
 
-The Rust syscall dispatcher validates capability-gated chroot, pivot_root, umount2, swapon, swapoff and acct requests, plus vhangup and syslog action/buffer arguments. There is no mount backend or kernel log content yet.
+The Rust syscall dispatcher validates capability-gated chroot, pivot_root, umount2, swapon, swapoff and acct requests, plus syslog action/buffer arguments. The capability-gated vhangup syscall revokes the caller's controlling terminal and signals its foreground group. There is no mount backend or kernel log content yet.
 
 The user capability snapshot loader (effective, permitted and inheritable sets) and `capget(2)`/`capset(2)` dispatch are Rust. The v3 header and PID error ordering, version-only `capget` probe, capability 0–40 mask, and root capability drop-only rules are preserved.
 
@@ -312,8 +312,10 @@ capabilities and modes and fill the unsynchronized timex record in Rust.
 
 The terminal on the serial port (`syscall/terminal.rs`) reads what is typed,
 edits lines, echoes, converts output as the termios settings say, and controls
-one session with its foreground group. A read waits for input unless the
-descriptor is non-blocking. `poll`, `ppoll`, `select` and `pselect6` wait for
+one session with its foreground group. The capability-gated `vhangup` syscall
+sends SIGHUP and SIGCONT to that group's processes, flushes queued input and
+releases the terminal so its session leader can reopen it. A read waits for
+input unless the descriptor is non-blocking. `poll`, `ppoll`, `select` and `pselect6` wait for
 descriptors with a time limit. The built-in device files can change their owner
 and mode, which last until the next start.
 Pipe `FIONREAD` reports the buffered-byte count; all user buffers are validated
@@ -568,7 +570,7 @@ them, so each is built with the first item that does:
   have 252 regular files and 64 directories open at once, but no more than
   about 120 different ones, because it keeps 128 files' metadata in memory.
 - **Signals and terminals:** stopping and continuing processes (job control),
-  the timers of `setitimer` that count processor time, `int3` as `SIGTRAP`, `vhangup`.
+  the timers of `setitimer` that count processor time, `int3` as `SIGTRAP`.
 - **`/dev`, `/proc`, `/sys`:** `ptmx`, listing the built-in
   device files; `/proc/self`, per-PID directories, `mounts`, `cpuinfo`, `meminfo`
   and `stat`; a minimal `/sys`; `mount` for all three.
