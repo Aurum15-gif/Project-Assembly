@@ -287,7 +287,7 @@ memory. Every system call checks user pointers against the same page tables.
 Pages are filled when they are mapped, from a 64 MiB pool. A writable
 `MAP_SHARED` file mapping is refused, and a read-only one is a copy.
 
-Rust dispatches `brk(2)`, derives the initial break from the validated ELF plan, enforces the pre-mapped heap reserve, zeroes newly exposed bytes, preserves the break on invalid requests, and resets per-process break state.
+Rust dispatches `brk(2)`, derives the initial break from the validated ELF plan, grows the heap past its pre-mapped reserve page by page, zeroes newly exposed bytes, preserves the break on invalid requests, and resets per-process break state.
 
 Rust handles `arch_prctl` FS-base validation, MSR access and unaligned
 `ARCH_GET_FS` output. NASM restores the original FS base at exit.
@@ -543,8 +543,8 @@ them, so each is built with the first item that does:
 
 - **Memory:** `MAP_SHARED` aliases 4 KiB-block ext4 snapshot frames for
   coherent shared I/O and writeback; once a file is shared-mapped, resizing
-  it returns `EBUSY` until restart. Still missing: a heap
-  over 1 MiB, growing a mapped file with `mremap`, and `MADV_DONTNEED` for
+  it returns `EBUSY` until restart. Still missing:
+  growing a mapped file with `mremap`, and `MADV_DONTNEED` for
   private file pages, which keep their contents.
 - **Processes:** `execve` of non-PIE dynamic programs and of set-user-ID
   files with their owner's rights; copy-on-write memory;

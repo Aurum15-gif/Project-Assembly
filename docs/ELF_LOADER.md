@@ -354,7 +354,10 @@ segments to the executable's `PT_LOAD`s and describes them in an
 | brk heap | 256 (1 MiB) | starts on the first page after the highest image byte |
 
 A plan with more than 14 image segments has no room (`CAPACITY`), and an
-image whose heap would pass `0x7FFE00000000` is refused (`BOUNDS`). `brk`,
+image whose heap would pass `0x7FFE00000000` is refused (`BOUNDS`). The heap
+reserve is only its mapped start: `brk` maps zero pages beyond it as the break
+grows, unmaps them as it shrinks, and leaves the break unchanged if another
+mapping is in the way or no memory is left. `brk`,
 `mmap`, `munmap` and `RLIMIT_STACK` read the running process's reserves from
 `kernel_user_heap_base`/`limit`, `kernel_user_mmap_base`/`limit` and
 `kernel_user_stack_bytes`; the initial break is the page-aligned end of the

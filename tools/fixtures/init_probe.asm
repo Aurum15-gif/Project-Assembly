@@ -208,7 +208,7 @@ _start:
     jz fail
 
     ; The break starts on the first page after the image and moves within
-    ; the 1 MiB heap reserve; requests beyond it leave the break unchanged.
+    ; the 1 MiB heap reserve. Beyond it, pages come and go with the break.
     xor edi, edi
     mov eax, SYS_BRK
     syscall
@@ -229,6 +229,24 @@ _start:
     jne fail
     mov qword [r12 + 0x20FF8], -1
     lea rdi, [r12 + HEAP_BYTES + 0x1000]
+    mov eax, SYS_BRK
+    syscall
+    mov edi, 21
+    lea rcx, [r12 + HEAP_BYTES + 0x1000]
+    cmp rax, rcx
+    jne fail
+    cmp qword [r12 + HEAP_BYTES + 0xFF8], 0
+    jne fail
+    mov qword [r12 + HEAP_BYTES + 0xFF8], -1
+    ; The stack is in the way of this one, so the break stays.
+    mov rdi, 0x7FFFFFFFF000
+    mov eax, SYS_BRK
+    syscall
+    mov edi, 21
+    lea rcx, [r12 + HEAP_BYTES + 0x1000]
+    cmp rax, rcx
+    jne fail
+    lea rdi, [r12 + 0x21000]
     mov eax, SYS_BRK
     syscall
     mov edi, 21
