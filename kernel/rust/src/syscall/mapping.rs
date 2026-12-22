@@ -164,10 +164,26 @@ impl FileMappings {
 #[cfg_attr(target_os = "none", link_section = ".bss.process_state")]
 pub(crate) static mut kernel_user_file_mappings: FileMappings = FileMappings::EMPTY;
 
+/// Resolve the process-state table without introducing a GOT relocation.
+#[inline(always)]
+fn active_private_mappings_ptr() -> *mut FileMappings {
+    let address: u64;
+    // SAFETY: the table is a fixed kernel image symbol in the process-state section.
+    unsafe {
+        core::arch::asm!(
+            "lea {}, [rip + {}]",
+            out(reg) address,
+            sym kernel_user_file_mappings,
+            options(nomem, nostack, preserves_flags)
+        );
+    }
+    address as *mut FileMappings
+}
+
 /// Clear the active process's private VMA table when exec replaces its mm.
 pub(crate) fn reset_private_mappings() {
     // SAFETY: exec runs as the sole owner of this process's syscall state.
-    unsafe { core::ptr::addr_of_mut!(kernel_user_file_mappings).write(FileMappings::EMPTY) };
+    unsafe { active_private_mappings_ptr().write(FileMappings::EMPTY) };
 }
 
 #[cfg(target_os = "none")]
@@ -198,7 +214,7 @@ pub(crate) fn has_private_file_mapping_at(node: u64, state: u64) -> bool {
 #[cfg(target_os = "none")]
 pub(crate) fn has_private_file_mapping(node: u64) -> bool {
     // SAFETY: the BSP serializes syscalls and owns the current process state.
-    unsafe { (*core::ptr::addr_of!(kernel_user_file_mappings)).has_node(node) }
+    unsafe { (&*active_private_mappings_ptr()).has_node(node) }
 }
 
 const fn access(protection: u64) -> Access {
@@ -675,7 +691,7 @@ mod kernel {
         with_current(|space| {
             // SAFETY: syscalls are serialized on the BSP. This table is part
             // of the current process's saved state and is copied by fork.
-            let mappings = unsafe { &mut *core::ptr::addr_of_mut!(kernel_user_file_mappings) };
+            let mappings = unsafe { &mut *active_private_mappings_ptr() };
             match frame.rax {
                 nr::MMAP => {
                     let mut opened = (frame.r10 & MAP_ANONYMOUS == 0)
