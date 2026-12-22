@@ -2,13 +2,15 @@
 //! is mapped only under the kernel root. A user buffer may be touched only
 //! after the process root has been restored.
 
-use super::ext4_growth::{ext4_materialize_row, ext4_snapshot_resize, published_row, CACHE_BYTES};
+use super::ext4_growth::{
+    ext4_materialize_row, ext4_snapshot_resize, has_backing, published_row, CACHE_BYTES,
+};
 use super::ext4_lookup::{discover_missing_row, ext4_namespace_lookup, PRIVATE_DEMAND_FLAGS};
 use super::ext4_reference::ext4_namespace_inode_referenced;
 use super::ext4_rows::{
     ext4_namespace, ext4_namespace_sparse, ext4_read_original_range, ext4_snapshot_dirty_rows,
     ext4_writeback_failed, kernel_symbol_pointer, kernel_user_snapshot_dirty, namespace_find, node,
-    r32, r64, read_uses_disk, row_index, NAMESPACE_NODES, KIND_DIRECTORY,
+    r32, r64, read_uses_disk, row_index, NAMESPACE_BLOCK_SIZE, NAMESPACE_NODES, KIND_DIRECTORY,
 };
 #[cfg(target_os = "none")]
 use crate::{elf64::process_map::ProcessState, mm::records::{PagingRootSetInfo, PagingSpaceInfo}};
@@ -84,6 +86,64 @@ pub unsafe extern "sysv64" fn ext4_user_materialize_row(row: u64) -> i64 {
     unsafe { with_kernel_root(|| ext4_materialize_row(row)) }
 }
 
+/// Resolve a regular file's page-aligned snapshot range to its physical frames.
+/// A zero return indicates that the layout or backing cannot be shared.
+#[no_mangle]
+pub unsafe extern "sysv64" fn ext4_user_shared_mapping(
+    row: u64, offset: u64, length: u64,
+) -> u64 {
+    const PAGE: u64 = 4096;
+    const FRAME_END: u64 = 1u64 << 52;
+    if length == 0 || offset & (PAGE - 1) != 0 || length & (PAGE - 1) != 0 {
+        return 0;
+    }
+    // SAFETY: validate the published row before reading any row field.
+    if !unsafe { published_row(row) } {
+        return 0;
+    }
+    let namespace = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64;
+    // SAFETY: the live namespace header and published row are stable for this
+    // serialized syscall.
+    let (kind, size, data, block_size) = unsafe {
+        (
+            r32(row + node::KIND),
+            u64::from(r32(row + node::SIZE)),
+            r64(row + node::DATA),
+            r32(namespace + NAMESPACE_BLOCK_SIZE),
+        )
+    };
+    if kind != 1 || block_size != PAGE as u32 || data == 0
+        || data & (PAGE - 1) != 0 || offset >= size
+        || !unsafe { has_backing(row) }
+    {
+        return 0;
+    }
+    let Some(file_end) = size.checked_add(PAGE - 1).map(|end| end & !(PAGE - 1)) else {
+        return 0;
+    };
+    let Some(request_end) = offset.checked_add(length) else {
+        return 0;
+    };
+    if request_end > file_end {
+        return 0;
+    }
+    let Some(alias) = data.checked_add(offset) else {
+        return 0;
+    };
+    // This uses only the direct-map offset, not the currently borrowed
+    // AddressSpace or frame pool held by mmap while it installs the PTEs.
+    let Some(physical) = crate::mm::user_memory::kernel::physical(alias) else {
+        return 0;
+    };
+    let Some(physical_end) = physical.checked_add(length) else {
+        return 0;
+    };
+    if physical == 0 || physical & (PAGE - 1) != 0 || physical_end > FRAME_END {
+        return 0;
+    }
+    physical
+}
+
 /// Mark a successfully modified regular-file row in the volatile snapshot.
 ///
 /// The per-row dirty marker is omitted while the namespace is in its metadata
@@ -142,6 +202,23 @@ pub unsafe extern "sysv64" fn ext4_user_resize_file(row: u64, size: usize) -> i6
         let status = ext4_user_materialize_row(row);
         if status != 0 {
             return status;
+        }
+        let data = r64(row + node::DATA);
+        let old_size = u64::from(r32(row + node::SIZE));
+        if data != 0 && old_size != 0 {
+            const PAGE: u64 = 4096;
+            let Some(mapped_bytes) = old_size.checked_add(PAGE - 1).map(|end| end & !(PAGE - 1)) else {
+                return -5;
+            };
+            let Some(physical) = crate::mm::user_memory::kernel::physical(data) else {
+                return -5;
+            };
+            let Some(physical_end) = physical.checked_add(mapped_bytes) else {
+                return -5;
+            };
+            if crate::mm::user_memory::kernel::has_borrowed_mapping(physical, physical_end) {
+                return -16; // EBUSY: keep all mapped shared pages at a stable address.
+            }
         }
         ext4_snapshot_resize(row, size)
     }
