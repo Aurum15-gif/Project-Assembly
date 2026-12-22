@@ -40,16 +40,16 @@ Each area lists what works today and the test that shows it.
 | Storage | NVMe and PCI discovery; ext4 reading and in-place overwrite with on-demand inode, directory, extent and symlink reads | `make qemu-ext4-test` |
 | Linux syscalls | Files, directories, paths, symlinks, `stat` family, memory mapping, process identity, enough to run a BusyBox shell script | `make busybox-test` |
 | Dynamic executables (partial) | Loads a PIE main program and its `PT_INTERP` interpreter, builds the initial stack with `AT_BASE`/`AT_ENTRY`, applies `R_X86_64_RELATIVE` relocations | boot test (synthetic interpreter fixture) |
-| Rust | Kernel crate `kernel/rust` linked into the kernel image alongside the remaining assembly (see the Rust port below) | `cargo test` in `make check-boot`, boot test |
+| Rust | Kernel crate `kernel/rust` is the whole kernel, and the UEFI loader is a second Rust program (see the Rust port below) | `cargo test` in `make check-boot`, boot test |
 | CI | Path-selected host checks, native build and QEMU boot tests on every PR; the repository owner reviews and merges validated PRs | GitHub Actions |
 
-## Being built now: the Rust port
+## The Rust port
 
-All kernel code moves from NASM to Rust before other new work resumes (owner
-decision). The kernel must keep booting and every existing test must keep
-passing after each step.
+Finished. The kernel and the UEFI loader are Rust; no NASM remains in them and
+the build does not need it. The next work is the first item under
+"Still to build".
 
-**Done when:** no `.asm` file remains (the user-space test programs under
+**What finished means:** no `.asm` file remains (the user-space test programs under
 `tools/fixtures/` may stay), NASM is not needed to build the kernel, every
 existing test passes and `make busybox-test` passes. Instructions Rust cannot
 express (port I/O, control registers, interrupt and syscall entry, context
@@ -499,11 +499,6 @@ The Linux `getrandom` flags, zero-count handling, RDRAND feature gate, capped us
 
 The UEFI loader is a Rust program (`boot/uefi/`). Unit tests run it against a
 pretend firmware: loading, refusing bad files, and stopping the firmware.
-
-No NASM remains in the kernel or the loader, and the build does not need it. The
-only NASM programs are the user-space test programs under `tools/fixtures/`.
-
-**Left before this is done:** confirm that `make busybox-test` passes.
 
 The truncate and ftruncate syscall dispatch, signed-size checks, path
 resolution, write-permission checks, descriptor validation and snapshot resize

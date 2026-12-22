@@ -105,7 +105,7 @@ class NativeValidationWorkflowTests(unittest.TestCase):
         self.assertIn("if: always() && (steps.scope.outputs.host == 'true' || steps.scope.outputs.boot == 'true')", report_step)
         for step_id in ("bootstrap", "doctor", "native-build", "qemu-boot",
                          "qemu-user-write-return-test", "qemu-user-exit-status-test",
-                         "qemu-nmi-test", "qemu-mce-test", "qemu-double-fault-test", "debian-test"):
+                         "qemu-nmi-test", "qemu-mce-test", "qemu-double-fault-test", "qemu-busybox-test", "debian-test"):
             with self.subTest(step_id=step_id):
                 self.assertIn(f"steps.{step_id}.outcome", report_step)
         for output in ("audit", "boot_tests", "build_transaction", "memory"):
@@ -218,7 +218,7 @@ class NativeValidationWorkflowTests(unittest.TestCase):
         self.assertIn("run: python3 tools/check_ci_outcomes.py", gate)
         for step_id in ("bootstrap", "doctor", "native-build", "qemu-boot",
                          "qemu-user-write-return-test", "qemu-user-exit-status-test",
-                         "qemu-nmi-test", "qemu-mce-test"):
+                         "qemu-nmi-test", "qemu-mce-test", "qemu-busybox-test"):
             with self.subTest(step_id=step_id):
                 self.assertIn(f"steps.{step_id}.outcome", gate)
         for output in ("audit", "boot_tests", "build_transaction", "memory"):
