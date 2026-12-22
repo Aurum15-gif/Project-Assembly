@@ -39,6 +39,9 @@ CANDIDATE_PROOFS = {
         "duplicate_pr": 857,
         "covering_pr": 845,
     },
+    "xhci-pci-discovery": {
+        "kind": "merged_ancestor",
+    },
 }
 
 
@@ -78,6 +81,15 @@ def prove_redundancy(token: str, name: str, initial: dict) -> tuple[bool, str]:
     sha = initial.get("commit", {}).get("sha")
     if not sha:
         return False, "branch head SHA is unavailable"
+
+    if kind == "merged_ancestor":
+        comparison = request_json(
+            token,
+            f"/compare/{quote(MAIN_BRANCH, safe='')}...{quote(name, safe='')}",
+        )
+        if not isinstance(comparison, dict) or comparison.get("ahead_by") != 0:
+            return False, f"{name} contains commits that are not reachable from main"
+        return True, f"all commits on {name} are already reachable from main"
 
     if kind == "covered_by_open_pr":
         covering_ref = proof["ref"]

@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import unittest
+from unittest import mock
 
-from prune_redundant_branches import CANDIDATE_PROOFS, deletion_decision
+from prune_redundant_branches import CANDIDATE_PROOFS, deletion_decision, prove_redundancy
 
 
 def branch(sha: str, protected: bool = False) -> dict:
@@ -36,10 +37,31 @@ class RedundantBranchDecisionTests(unittest.TestCase):
                 "port-fstatat-syscalls",
                 "port-newfstatat-syscalls",
                 "port-syslog-syscall",
+                "xhci-pci-discovery",
             },
         )
         self.assertNotIn("port-uefi-bootloader", CANDIDATE_PROOFS)
         self.assertTrue(self.decide()[0])
+
+    @mock.patch("prune_redundant_branches.request_json")
+    def test_merged_ancestor_proof_accepts_only_a_branch_with_no_unique_commits(self, request) -> None:
+        request.return_value = {"ahead_by": 0, "behind_by": 1}
+        verified, reason = prove_redundancy(
+            "token", "xhci-pci-discovery", self.initial
+        )
+        self.assertTrue(verified)
+        self.assertIn("already reachable from main", reason)
+        request.assert_called_once_with(
+            "token", "/compare/main...xhci-pci-discovery"
+        )
+
+        request.reset_mock()
+        request.return_value = {"ahead_by": 1, "behind_by": 1}
+        verified, reason = prove_redundancy(
+            "token", "xhci-pci-discovery", self.initial
+        )
+        self.assertFalse(verified)
+        self.assertIn("not reachable from main", reason)
 
     def test_keeps_branch_without_a_verified_redundancy_proof(self) -> None:
         self.assertFalse(
