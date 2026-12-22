@@ -104,6 +104,7 @@ unsafe extern "sysv64" {
     fn ext4_user_materialize_row(row: u64) -> i64;
     fn ext4_user_shared_mapping(row: u64, offset: u64, length: u64) -> u64;
     fn ext4_user_mark_shared_mapping(row: u64, writable: u64) -> i64;
+    fn ext4_user_mark_private_mapping(row: u64) -> i64;
     fn ext4_snapshot_touch_atime(row: *mut u8);
     fn ext4_snapshot_touch_data_times(row: *mut u8);
 }
@@ -190,9 +191,11 @@ pub(super) fn mappable(fd: u64) -> Result<(u64, super::mapping::File), i64> {
     if size < 0 {
         return Err(size);
     }
+    let node_index = crate::syscall::ext4_user::mapping_index(node).ok_or(ERRNO_EIO)?;
     let mode = flags as u32 & O_ACCMODE;
     let file = super::mapping::File {
-        node, size: size as u64, readable: matches!(mode, 0 | 2), writable: matches!(mode, 1 | 2),
+        node, node_index, size: size as u64,
+        readable: matches!(mode, 0 | 2), writable: matches!(mode, 1 | 2),
     };
     Ok((node, file))
 }
@@ -209,6 +212,32 @@ pub(super) unsafe fn read_exact(node: u64, offset: u64, count: u64, destination:
         error if error < 0 => Err(error),
         _ => Err(ERRNO_EIO),
     }
+}
+
+/// Read the current size of the inode retained by a private VMA.
+///
+/// The VMA's private-mapping pin keeps the namespace row stable even after its
+/// original file descriptor closes.
+#[cfg(target_os = "none")]
+pub(super) fn private_file_size(node_index: u8) -> Result<u64, i64> {
+    let node = crate::syscall::ext4_user::mapping_row(node_index).ok_or(ERRNO_EIO)?;
+    // SAFETY: the VMA's inode pin keeps this validated row alive.
+    let size = unsafe { ext4_user_regular_file_size(node) };
+    if size < 0 { Err(size) } else { Ok(size as u64) }
+}
+
+/// Read from the inode retained by a private VMA, resolving its compact row index.
+///
+/// # Safety
+/// The current process owns a live private mapping record for node_index, and
+/// destination is writable for count bytes.
+#[cfg(target_os = "none")]
+pub(super) unsafe fn read_private_exact(
+    node_index: u8, offset: u64, count: u64, destination: u64,
+) -> Result<(), i64> {
+    let node = crate::syscall::ext4_user::mapping_row(node_index).ok_or(ERRNO_EIO)?;
+    // SAFETY: the VMA's inode pin keeps this validated row alive.
+    unsafe { read_exact(node, offset, count, destination) }
 }
 
 /// Resolve a pinned ext4 file to the physical frames used by its MAP_SHARED
@@ -239,6 +268,13 @@ pub(super) fn mark_shared_mapping(node: u64, writable: bool) -> i64 {
         unsafe { ext4_snapshot_touch_data_times(node as *mut u8) };
     }
     status
+}
+
+/// Pin a private mapping's inode until every process has unmapped its pages.
+#[cfg(target_os = "none")]
+pub(super) fn mark_private_mapping(node: u64) -> i64 {
+    // SAFETY: the open description pins the row for the mapping syscall.
+    unsafe { ext4_user_mark_private_mapping(node) }
 }
 
 /// Note that a pinned file's contents were read.

@@ -58,6 +58,8 @@ pub(super) const DIRTY_SHARED_MAPPING_DATA: u8 = 1 << 6;
 /// Bits in the separate per-row MAP_SHARED pin table.
 pub(super) const SHARED_MAPPING_PIN: u8 = 1;
 pub(super) const SHARED_MAPPING_WRITABLE: u8 = 2;
+/// Pins a private file while any process retains a private file VMA.
+pub(super) const PRIVATE_MAPPING_PIN: u8 = 4;
 
 /// Re-arm writable shared rows immediately before an explicit snapshot sync.
 /// Writable PTEs do not trap on stores, so their rows must be marked dirty
@@ -384,6 +386,7 @@ unsafe fn reclaim_metadata_rows_inner(
     namespace: u64,
     protected: u64,
     desired: u32,
+    mut is_mapped: impl FnMut(u64) -> bool,
 ) -> u32 {
     if namespace == 0 || namespace & 7 != 0 || protected == 0 {
         return 0;
@@ -450,7 +453,8 @@ unsafe fn reclaim_metadata_rows_inner(
             return 0;
         };
         // SAFETY: row and protected[index] are inside their validated arrays.
-        let pinned = unsafe { r8(protected + index) } != 0;
+        // A private mapping may outlive its descriptor and directory entry.
+        let pinned = unsafe { r8(protected + index) } != 0 || is_mapped(row);
         if !pinned {
             let (inode, kind, data, links, references) = unsafe {
                 (
@@ -560,8 +564,15 @@ pub unsafe extern "sysv64" fn ext4_reclaim_metadata_rows(
     protected: u64,
     desired: u32,
 ) -> u32 {
-    // SAFETY: forwarded namespace and pin-map contract.
-    unsafe { reclaim_metadata_rows_inner(namespace, protected, desired) }
+    // SAFETY: forwarded namespace and pin-map contract. The kernel's
+    // mapping predicate includes active and saved private-file VMAs.
+    #[cfg(target_os = "none")]
+    unsafe {
+        reclaim_metadata_rows_inner(namespace, protected, desired,
+            |row| unsafe { super::ext4_user::is_mapped(row) })
+    }
+    #[cfg(not(target_os = "none"))]
+    unsafe { reclaim_metadata_rows_inner(namespace, protected, desired, |_| false) }
 }
 
 /// Compatibility entry point for regular-row-only callers; the policy now
@@ -575,8 +586,15 @@ pub unsafe extern "sysv64" fn ext4_reclaim_regular_rows(
     protected: u64,
     desired: u32,
 ) -> u32 {
-    // SAFETY: forwarded namespace and pin-map contract.
-    unsafe { reclaim_metadata_rows_inner(namespace, protected, desired) }
+    // SAFETY: forwarded namespace and pin-map contract. The kernel's
+    // mapping predicate includes active and saved private-file VMAs.
+    #[cfg(target_os = "none")]
+    unsafe {
+        reclaim_metadata_rows_inner(namespace, protected, desired,
+            |row| unsafe { super::ext4_user::is_mapped(row) })
+    }
+    #[cfg(not(target_os = "none"))]
+    unsafe { reclaim_metadata_rows_inner(namespace, protected, desired, |_| false) }
 }
 
 
@@ -2669,6 +2687,27 @@ mod tests {
             put32(&mut namespace, row(index) + node::KIND as usize, 0);
         }
         (namespace, protected)
+    }
+
+    #[test]
+    fn reclaim_metadata_rows_keeps_unbacked_files_with_private_mappings() {
+        let (mut namespace, protected) = reclaim_fixture();
+        let ns = namespace.as_mut_ptr() as u64;
+        let pins = protected.as_ptr() as u64;
+        let mapped_row = ns + NAMESPACE_NODES + 2 * NODE_SIZE;
+        // The last name and open-description reference are gone. Only the
+        // private VMA still needs this unbacked row to resolve its file bytes.
+        put32(&mut namespace, (NAMESPACE_NODES + 2 * NODE_SIZE + node::NLINK) as usize, 0);
+        put32(&mut namespace, (NAMESPACE_NODES + 2 * NODE_SIZE + node::REFERENCES) as usize, 0);
+
+        // SAFETY: the fixture is a complete namespace and pin map. The injected
+        // predicate models the live process VMA table for this one row.
+        let free = unsafe {
+            reclaim_metadata_rows_inner(ns, pins, 1, |row| row == mapped_row)
+        };
+        assert_eq!(free, 0);
+        // SAFETY: row 2 remains a published file record while its VMA is live.
+        assert_eq!(unsafe { r32(mapped_row + node::INODE) }, 12);
     }
 
     #[test]

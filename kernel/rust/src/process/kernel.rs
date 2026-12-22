@@ -84,6 +84,7 @@ pub unsafe fn replace_memory(root: u64) {
         process.exit_signal = SIGCHLD;
     }
     table.return_memory();
+    crate::syscall::mapping::reset_private_mappings();
     // SAFETY: guaranteed by the caller.
     unsafe { memory::set_root(root) };
     if !table.memory_in_use(old) {
@@ -320,6 +321,22 @@ pub fn maps_file(start: u64, end: u64) -> bool {
         || table().parked().any(|process| maps(if process.root == 0 { first_root() } else { process.root }))
 }
 
+/// Whether any living process retains a private VMA for this ext4 row.
+/// The current process keeps its table in kernel BSS; parked processes keep
+/// the same table at the saved per-process-state offset in their variables frame.
+pub fn maps_private_file(node_index: u8) -> bool {
+    if crate::syscall::mapping::has_private_file_mapping(node_index) {
+        return true;
+    }
+    let offset = crate::syscall::mapping::private_mappings_offset();
+    table().parked().any(|process| {
+        process.variables != 0 && {
+            let state = memory::alias(process.variables).wrapping_add(offset);
+            crate::syscall::mapping::has_private_file_mapping_at(node_index, state)
+        }
+    })
+}
+
 /// The working directories of the processes that are not running.
 pub fn parked_directories() -> impl Iterator<Item = u64> {
     let table = table();
@@ -395,6 +412,17 @@ pub fn send_signal(receivers: Selection, signal: u32, code: i32) -> i64 {
             *user == process.real_user || *user == process.saved_user
         })
     })
+}
+
+/// Deliver the terminal hangup signals to its foreground process group.
+pub fn vhangup_group(group: u32) {
+    if group == 0 {
+        return;
+    }
+    let table = table();
+    for signal in [1, 18] { // SIGHUP, SIGCONT
+        table.send(Selection::Group(group), signal, Sender::KERNEL, |_| true);
+    }
 }
 
 /// The signals waiting for the running thread.

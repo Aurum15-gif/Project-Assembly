@@ -219,7 +219,7 @@ Rust handles utime, utimes, futimesat and utimensat. It validates both
 timestamps before updating a snapshot row, samples the clock once for
 current times and ctime, and tracks changes for writeback when supported.
 
-The Rust syscall dispatcher validates capability-gated chroot, pivot_root, umount2, swapon, swapoff and acct requests, plus vhangup and syslog action/buffer arguments. There is no mount backend or kernel log content yet.
+The Rust syscall dispatcher validates capability-gated chroot, pivot_root, umount2, swapon, swapoff and acct requests, plus syslog action/buffer arguments. The capability-gated vhangup syscall revokes the caller's controlling terminal and signals its foreground group. There is no mount backend or kernel log content yet.
 
 The user capability snapshot loader (effective, permitted and inheritable sets) and `capget(2)`/`capset(2)` dispatch are Rust. The v3 header and PID error ordering, version-only `capget` probe, capability 0–40 mask, and root capability drop-only rules are preserved.
 
@@ -280,12 +280,13 @@ Rust dispatches flock to the descriptor validation and shared/exclusive/unlock
 operation handler, including nonblocking variants; the one-task model grants
 supported locks immediately.
 
-`mmap`, `munmap` and `mprotect` change the running process's page tables.
-Mappings can be anonymous or hold a regular file, at a chosen, hinted or free
-address, with enforced read, write and execute rights. Unmapping frees the
-memory. Every system call checks user pointers against the same page tables.
-Pages are filled when they are mapped, from a 64 MiB pool. A writable
-`MAP_SHARED` file mapping is refused, and a read-only one is a copy.
+`mmap`, `munmap`, `mprotect`, `mremap` and `MADV_DONTNEED` change the
+running process's mappings. Mappings can be anonymous or hold a regular file,
+at a chosen, hinted or free address, with enforced read, write and execute
+rights. Private file mappings keep their inode and offset across descriptor
+closure and fork; they can grow or move with `mremap`, and `MADV_DONTNEED`
+reloads the original file bytes. `MAP_SHARED` mappings alias ext4 snapshot frames for coherent I/O and
+writeback. Resizing a file that a process has shared-mapped returns `EBUSY`.
 
 Rust dispatches `brk(2)`, derives the initial break from the validated ELF plan, grows the heap past its pre-mapped reserve page by page, zeroes newly exposed bytes, preserves the break on invalid requests, and resets per-process break state.
 
@@ -310,8 +311,10 @@ capabilities and modes and fill the unsynchronized timex record in Rust.
 
 The terminal on the serial port (`syscall/terminal.rs`) reads what is typed,
 edits lines, echoes, converts output as the termios settings say, and controls
-one session with its foreground group. A read waits for input unless the
-descriptor is non-blocking. `poll`, `ppoll`, `select` and `pselect6` wait for
+one session with its foreground group. The capability-gated `vhangup` syscall
+sends SIGHUP and SIGCONT to that group's processes, flushes queued input and
+releases the terminal so its session leader can reopen it. A read waits for
+input unless the descriptor is non-blocking. `poll`, `ppoll`, `select` and `pselect6` wait for
 descriptors with a time limit. The built-in device files can change their owner
 and mode, which last until the next start.
 Pipe `FIONREAD` reports the buffered-byte count; all user buffers are validated
@@ -562,15 +565,16 @@ them, so each is built with the first item that does:
   file that a process has shared-mapped returns `EBUSY`. File contents
   share up to 64 MiB of memory; a changed file over 4 MiB cannot be written
   back. Still missing:
-  growing a mapped file with `mremap`, and `MADV_DONTNEED` for
-  private file pages, which keep their contents.
+  growing a shared mapping with `mremap`, and reading file pages only when they
+  are used. A process that has more than 41 private file mappings cannot grow
+  the others, and `MADV_DONTNEED` keeps their contents.
 - **Processes:** `execve` of non-PIE dynamic programs and of set-user-ID
   files with their owner's rights; copy-on-write memory;
   user processes on the other processors. The whole system can
   have 252 regular files and 64 directories open at once, but no more than
   about 120 different ones, because it keeps 128 files' metadata in memory.
 - **Signals and terminals:** stopping and continuing processes (job control),
-  the timers of `setitimer` that count processor time, `int3` as `SIGTRAP`, `vhangup`.
+  the timers of `setitimer` that count processor time, `int3` as `SIGTRAP`.
 - **`/dev`, `/proc`, `/sys`:** `ptmx`, listing the built-in
   device files; `/proc/self`, per-PID directories, `mounts`, `cpuinfo`, `meminfo`
   and `stat`; a minimal `/sys`; `mount` for all three.

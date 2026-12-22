@@ -417,6 +417,18 @@ impl Terminal {
         self.session = session;
         self.group = group;
     }
+
+    /// Revoke the controlling terminal from the caller's session. The
+    /// foreground group is returned for SIGHUP/SIGCONT delivery.
+    fn hangup(&mut self, caller: Caller) -> Option<u32> {
+        if self.session == 0 || self.session != caller.session {
+            return None;
+        }
+        let group = self.group;
+        self.flush();
+        self.release();
+        Some(group)
+    }
 }
 
 /// The caller, as far as the terminal is concerned.
@@ -686,6 +698,12 @@ pub(super) fn opened() {
     }
 }
 
+/// Revoke the current process's controlling terminal, if it owns this one.
+#[cfg(target_os = "none")]
+pub(crate) fn vhangup() -> Option<u32> {
+    terminal().hangup(caller())
+}
+
 /// Whether the terminal controls the calling process.
 #[cfg(not(test))]
 pub(super) fn controls_caller() -> bool {
@@ -951,6 +969,28 @@ mod tests {
         assert_eq!(control(&mut terminal, leader, TIOCGSID, out), Err(ERRNO_ENOTTY));
         assert_eq!(control(&mut terminal, other, TIOCNOTTY, 0), Ok(()));
         assert_eq!(terminal.session, 0);
+    }
+
+    #[test]
+    fn vhangup_releases_only_the_callers_terminal_and_flushes_pending_input() {
+        let mut terminal = terminal();
+        let caller = Caller { pid: 5, group: 6, session: 5, administrator: true };
+        terminal.take_session(caller.session, caller.group);
+        type_in(&mut terminal, b"pending");
+        assert_eq!(terminal.length, 7);
+        assert_eq!(terminal.hangup(caller), Some(6));
+        assert_eq!((terminal.session, terminal.group, terminal.length, terminal.complete), (0, 0, 0, 0));
+        assert_eq!(terminal.settings, Settings::DEFAULT);
+    }
+
+    #[test]
+    fn vhangup_does_not_release_another_sessions_terminal() {
+        let mut terminal = terminal();
+        terminal.take_session(5, 6);
+        type_in(&mut terminal, b"pending");
+        let other = Caller { pid: 9, group: 9, session: 9, administrator: true };
+        assert_eq!(terminal.hangup(other), None);
+        assert_eq!((terminal.session, terminal.group, terminal.length), (5, 6, 7));
     }
 
     #[test]
