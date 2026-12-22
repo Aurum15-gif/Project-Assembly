@@ -214,6 +214,18 @@ pub(super) unsafe fn read_exact(node: u64, offset: u64, count: u64, destination:
     }
 }
 
+/// Read the current size of the inode retained by a private VMA.
+///
+/// The VMA's private-mapping pin keeps the namespace row stable even after its
+/// original file descriptor closes.
+#[cfg(target_os = "none")]
+pub(super) fn private_file_size(node_index: u8) -> Result<u64, i64> {
+    let node = crate::syscall::ext4_user::mapping_row(node_index).ok_or(ERRNO_EIO)?;
+    // SAFETY: the VMA's inode pin keeps this validated row alive.
+    let size = unsafe { ext4_user_regular_file_size(node) };
+    if size < 0 { Err(size) } else { Ok(size as u64) }
+}
+
 /// Read from the inode retained by a private VMA, resolving its compact row index.
 ///
 /// # Safety
