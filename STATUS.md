@@ -551,7 +551,7 @@ something from a later item, build that piece as part of the current item.
 
 ### 1. Debian userland boots to a login shell
 
-The login works. **Test:** `make debian-test` boots a pinned, unmodified Debian
+The serial login-shell acceptance test is not passing yet. **Test:** `make debian-test` boots a pinned, unmodified Debian
 root filesystem under QEMU, logs in on the serial console and checks a shell
 command's output ([docs/DEBIAN_TEST.md](docs/DEBIAN_TEST.md)). GitHub Actions
 requires it for every change to the kernel.
