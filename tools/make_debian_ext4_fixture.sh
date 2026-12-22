@@ -28,6 +28,16 @@ mmdebstrap --mode=root --architectures=amd64 --variant=minbase \
     --include=sysvinit-core,login,passwd,util-linux,libpam-modules \
     --aptopt='Acquire::Check-Valid-Until "false"' \
     bookworm "$CONTENT" "deb [check-valid-until=no signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] $SNAPSHOT bookworm main"
+# The kernel can read the tty policy at boot but cannot create this file in
+# Debian's large /etc directory yet. Prepare the serial entry before mkfs.
+if [[ -e "$CONTENT/etc/securetty" && ! -f "$CONTENT/etc/securetty" ]]; then
+    echo 'Debian /etc/securetty is not a regular file.' >&2
+    exit 1
+fi
+touch "$CONTENT/etc/securetty"
+grep -Fxq ttyS0 "$CONTENT/etc/securetty" || printf 'ttyS0\n' >> "$CONTENT/etc/securetty"
+chown root:root "$CONTENT/etc/securetty"
+chmod 0644 "$CONTENT/etc/securetty"
 # Record the actual ELF contract before packing the unmodified Debian init and linker.
 python3 "$ROOT/tools/inspect_debian_elf.py" "$CONTENT"
 # Configure stock init/getty/login; do not replace or patch Debian executables.
@@ -36,9 +46,9 @@ mkdir -p "$CONTENT/usr/local/sbin"
 cat > "$CONTENT/usr/local/sbin/pa-stage7-init" <<'INIT'
 #!/bin/sh
 # This fixture boots without mounting procfs/tmpfs. Remove any stale
-# maintenance-mode lock and allow the test serial terminal in PAM's tty list.
+# maintenance-mode lock. The serial tty record was prepared in the image
+# before boot because creating a new file in Debian's large /etc is unsupported.
 rm -f /etc/nologin /run/nologin /var/run/nologin
-grep -Fxq ttyS0 /etc/securetty || echo ttyS0 >> /etc/securetty
 # sysinit normally mounts tmpfs on /run. This kernel has no mount syscall yet,
 # so prepare the small set of writable runtime records that login needs.
 mkdir -p /run /var/log
@@ -133,9 +143,14 @@ account_info="$(debugfs -R 'cat /etc/passwd' "$WORK/debian.img" 2>/dev/null \
 image_password_hash="$(debugfs -R 'cat /etc/shadow' "$WORK/debian.img" 2>/dev/null \
     | awk -F: '$1 == "stage7" { print $2; exit }')"
 expected_password_hash="$(openssl passwd -6 -salt stage7fixture 'assembly-test')"
+securetty_entry="$(debugfs -R 'cat /etc/securetty' "$WORK/debian.img" 2>/dev/null \
+    | grep -Fx 'ttyS0' || true)"
 shadow_stat="$(debugfs -R 'stat /etc/shadow' "$WORK/debian.img" 2>/dev/null)"
+securetty_stat="$(debugfs -R 'stat /etc/securetty' "$WORK/debian.img" 2>/dev/null)"
 if [[ "$account_info" != "x:/bin/sh" || "$image_password_hash" != "$expected_password_hash" \
-    || -z "$shadow_stat" ]] || ! grep -q 'Type: regular' <<< "$shadow_stat"; then
+    || "$securetty_entry" != "ttyS0" || -z "$shadow_stat" || -z "$securetty_stat" ]] \
+    || ! grep -q 'Type: regular' <<< "$shadow_stat" \
+    || ! grep -q 'Type: regular' <<< "$securetty_stat"; then
     echo 'The packaged Debian image has an unexpected stage7 password record.' >&2
     exit 1
 fi
