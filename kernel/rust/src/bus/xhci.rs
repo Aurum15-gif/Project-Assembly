@@ -1,6 +1,7 @@
 //! Start-up of a USB controller (xHCI), its command and event rings, and the
 //! devices on its ports. The boot processor polls; no interrupts are used.
 
+pub mod device;
 #[cfg(target_os = "none")]
 pub(crate) mod kernel;
 #[cfg(test)]

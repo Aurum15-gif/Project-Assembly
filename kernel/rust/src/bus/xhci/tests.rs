@@ -178,3 +178,87 @@ fn ports_are_powered_reset_and_their_changes_cleared() {
     assert_eq!(enable_port(&mut io, &layout, 0, 3), None);
     assert_eq!(enable_port(&mut io, &layout, 5, 3), None);
 }
+
+mod device_records {
+    use super::super::device::*;
+    use super::super::Speed;
+
+    /// A keyboard whose second interface is a mouse, as wireless receivers have.
+    const CONFIGURATION: &[u8] = &[
+        9, 2, 59, 0, 2, 1, 0, 0xA0, 50,
+        9, 4, 0, 0, 1, 3, 1, 1, 0,
+        9, 0x21, 0x11, 1, 0, 1, 0x22, 63, 0,
+        7, 5, 0x81, 3, 8, 0, 10,
+        9, 4, 1, 0, 1, 3, 1, 2, 0,
+        9, 0x21, 0x11, 1, 0, 1, 0x22, 52, 0,
+        7, 5, 0x82, 3, 4, 0, 4,
+    ];
+
+    #[test]
+    fn keyboards_and_mice_are_found_in_a_configuration() {
+        let found: Vec<_> = inputs(CONFIGURATION).collect();
+        assert_eq!(found, [
+            Input {
+                kind: Kind::Keyboard, interface: 0,
+                endpoint: Endpoint { number: 1, packet: 8, interval: 10 },
+            },
+            Input {
+                kind: Kind::Mouse, interface: 1,
+                endpoint: Endpoint { number: 2, packet: 4, interval: 4 },
+            },
+        ]);
+        assert_eq!(configuration_value(CONFIGURATION), Some(1));
+    }
+
+    #[test]
+    fn broken_configurations_end_the_search() {
+        for length in 0..CONFIGURATION.len() {
+            assert!(inputs(&CONFIGURATION[..length]).count() <= 1, "{length}");
+        }
+        assert_eq!(inputs(&[0; 9]).count(), 0);
+        assert_eq!(inputs(&[1, 1, 1]).count(), 0);
+    }
+
+    #[test]
+    fn requests_become_two_or_three_entries() {
+        let [setup, data, status] = Request::descriptor(Request::DEVICE, 18).stages(0x1_0000_2000);
+        assert_eq!(setup, Some([0x0100_0680, 18 << 16, 8, 3 << 16 | 2 << 10 | 1 << 6]));
+        assert_eq!(data, Some([0x2000, 1, 18, 1 << 16 | 3 << 10]));
+        assert_eq!(status, Some([0, 0, 0, 4 << 10 | 1 << 5]));
+
+        let [setup, data, status] = Request::set_boot_protocol(1).stages(0);
+        assert_eq!(setup, Some([0x0000_0B21, 1, 8, 2 << 10 | 1 << 6]));
+        assert_eq!(data, None);
+        assert_eq!(status, Some([0, 0, 0, 1 << 16 | 4 << 10 | 1 << 5]));
+    }
+
+    #[test]
+    fn a_transfer_event_names_its_device_and_missing_bytes() {
+        let event = |code: u32| [0, 0, code << 24 | 5, 2 << 24 | 3 << 16 | 32 << 10 | 1];
+        assert_eq!(transfer_result(event(13)), Some(Transfer { slot: 2, endpoint: 3, result: Ok(5) }));
+        assert_eq!(transfer_result(event(6)).unwrap().result, Err(6));
+        assert_eq!(transfer_result([0, 0, 1 << 24, 33 << 10]), None);
+    }
+
+    #[test]
+    fn contexts_describe_the_device_and_its_endpoints() {
+        assert_eq!(slot_context(Speed::High, 5, 3)[..2], [3 << 27 | 3 << 20, 5 << 16]);
+        assert_eq!(control_context(64, 0x1_0000_3000)[1..5], [64 << 16 | 38, 0x3001, 1, 8]);
+        let endpoint = Endpoint { number: 1, packet: 8, interval: 10 };
+        assert_eq!(endpoint.context_index(), 3);
+        // Ten milliseconds are at least 2^6 units, and high speed means 2^9.
+        assert_eq!(interrupt_context(Speed::Low, &endpoint, 0x3000)[0], 6 << 16);
+        assert_eq!(interrupt_context(Speed::High, &endpoint, 0x3000), [
+            9 << 16, 8 << 16 | 62, 0x3001, 0, 8 << 16 | 8, 0, 0, 0,
+        ]);
+    }
+
+    #[test]
+    fn the_control_packet_size_is_one_the_speed_allows() {
+        let descriptor = |size| [18, 1, 0, 2, 0, 0, 0, size];
+        assert_eq!(control_packet(Speed::Full, &descriptor(64)), Some(64));
+        assert_eq!(control_packet(Speed::Full, &descriptor(9)), None);
+        assert_eq!(control_packet(Speed::Super, &descriptor(9)), Some(512));
+        assert_eq!(control_packet(Speed::High, &descriptor(64)[..7]), None);
+    }
+}
