@@ -22,6 +22,8 @@ const LARGE: u64 = 1 << 7;
 /// writable because its changes could not reach its file.
 const MAPPED: u64 = 1 << 9;
 const NO_WRITE: u64 = 1 << 10;
+/// The physical frame belongs to a file's ext4 arena, not the process pool.
+const BORROWED: u64 = 1 << 11;
 const NO_EXECUTE: u64 = 1 << 63;
 const FRAME: u64 = 0x000F_FFFF_FFFF_F000;
 
@@ -153,10 +155,13 @@ const fn entry_address(table: u64, address: u64, level: u32) -> u64 {
     table + ((address >> level_shift(level)) & 511) * 8
 }
 
-fn leaf(frame: u64, access: Access, no_write: bool) -> u64 {
+fn leaf(frame: u64, access: Access, no_write: bool, borrowed: bool) -> u64 {
     let mut entry = frame | MAPPED;
     if no_write {
         entry |= NO_WRITE;
+    }
+    if borrowed {
+        entry |= BORROWED;
     }
     if access.any() {
         entry |= PRESENT | USER;
@@ -269,6 +274,45 @@ impl<M: Memory, const WORDS: usize> AddressSpace<'_, M, WORDS> {
         None
     }
 
+    /// Map pages backed by an external, page-aligned physical range.
+    ///
+    /// These frames belong to their backing object, never the process pool.
+    pub fn map_borrowed(
+        &mut self, start: u64, end: u64, physical_start: u64, access: Access, no_write: bool,
+    ) -> Result<(), Error> {
+        if start & (PAGE - 1) != 0 || end & (PAGE - 1) != 0
+            || physical_start == 0 || physical_start & (PAGE - 1) != 0 || end <= start
+        {
+            return Err(Error::NotMapped);
+        }
+        let length = end.checked_sub(start).ok_or(Error::NotMapped)?;
+        let physical_end = physical_start.checked_add(length).ok_or(Error::NotMapped)?;
+        if physical_end > FRAME + PAGE {
+            return Err(Error::NotMapped);
+        }
+        let pages = length / PAGE;
+        if pages / 512 + SPARE_TABLES > self.pool.free {
+            return Err(Error::NoMemory);
+        }
+        for index in 0..pages {
+            let page = start + index * PAGE;
+            let slot = match self.slot_or_create(page) {
+                Ok(slot) => slot,
+                Err(error) => {
+                    self.unmap(start, page);
+                    return Err(error);
+                }
+            };
+            let old = self.memory.read(slot);
+            let physical = physical_start + index * PAGE;
+            self.replace(page, slot, leaf(physical, access, no_write, true));
+            if old & BORROWED == 0 {
+                self.pool.release(old & FRAME);
+            }
+        }
+        Ok(())
+    }
+
     /// Map zero pages; see `map`.
     pub fn map_zero(&mut self, start: u64, end: u64, access: Access) -> Result<(), Error> {
         self.map(start, end, access, false, None::<fn(u64, u64) -> Result<(), i64>>)
@@ -316,8 +360,10 @@ impl<M: Memory, const WORDS: usize> AddressSpace<'_, M, WORDS> {
             }
         }
         let old = self.memory.read(slot);
-        self.replace(page, slot, leaf(frame, access, no_write));
-        self.pool.release(old & FRAME);
+        self.replace(page, slot, leaf(frame, access, no_write, false));
+        if old & BORROWED == 0 {
+            self.pool.release(old & FRAME);
+        }
         Ok(())
     }
 
@@ -334,13 +380,41 @@ impl<M: Memory, const WORDS: usize> AddressSpace<'_, M, WORDS> {
                 Slot::Page(slot, entry) => {
                     if entry != 0 {
                         self.replace(page, slot, 0);
-                        self.pool.release(entry & FRAME);
+                        if entry & BORROWED == 0 {
+                            self.pool.release(entry & FRAME);
+                        }
                     }
                     page + PAGE
                 }
                 Slot::Hole(size) | Slot::Large(size) => (page & !(size - 1)) + size,
             };
         }
+    }
+
+    /// Whether a user PTE refers to borrowed backing in this physical range.
+    /// Non-present PROT_NONE entries are included.
+    pub fn has_borrowed_mapping(&self, physical_start: u64, physical_end: u64) -> bool {
+        physical_start < physical_end
+            && self.borrowed_in_table(self.root, self.levels, physical_start, physical_end)
+    }
+
+    fn borrowed_in_table(&self, table: u64, level: u32, start: u64, end: u64) -> bool {
+        for offset in (0..PAGE).step_by(8) {
+            let entry = self.memory.read(table + offset);
+            if level == 1 {
+                if entry & (MAPPED | BORROWED) == (MAPPED | BORROWED) {
+                    let frame = entry & FRAME;
+                    if frame < end && frame.checked_add(PAGE).is_some_and(|page_end| page_end > start) {
+                        return true;
+                    }
+                }
+            } else if entry & (PRESENT | USER) == (PRESENT | USER) && entry & LARGE == 0
+                && self.borrowed_in_table(entry & FRAME, level - 1, start, end)
+            {
+                return true;
+            }
+        }
+        false
     }
 
     /// Change the rights of the page-aligned range. As on Linux, pages before
@@ -363,8 +437,9 @@ impl<M: Memory, const WORDS: usize> AddressSpace<'_, M, WORDS> {
                 frame = self.pool.allocate().ok_or(Error::NoMemory)?;
                 self.memory.zero_frame(frame);
             }
+            let borrowed = entry & BORROWED != 0;
             let slot = self.slot_or_create(page)?;
-            self.replace(page, slot, leaf(frame, access, no_write));
+            self.replace(page, slot, leaf(frame, access, no_write, borrowed));
             page += PAGE;
         }
         Ok(())
@@ -407,6 +482,9 @@ impl<M: Memory, const WORDS: usize> AddressSpace<'_, M, WORDS> {
     fn copy_entry(&mut self, entry: u64, level: u32) -> Result<u64, Error> {
         let from = entry & FRAME;
         if !is_user(entry, level) || from == 0 {
+            return Ok(entry);
+        }
+        if level == 1 && entry & BORROWED != 0 {
             return Ok(entry);
         }
         let to = if level == 1 {
@@ -475,7 +553,9 @@ impl<M: Memory, const WORDS: usize> AddressSpace<'_, M, WORDS> {
             }
             if level == 1 {
                 self.memory.write(table + offset, 0);
-                self.pool.release(entry & FRAME);
+                if entry & BORROWED == 0 {
+                    self.pool.release(entry & FRAME);
+                }
             } else {
                 self.empty_table(entry & FRAME, level - 1);
             }
@@ -501,7 +581,9 @@ impl<M: Memory, const WORDS: usize> AddressSpace<'_, M, WORDS> {
             return;
         }
         if level == 1 {
-            self.pool.release(entry & FRAME);
+            if entry & BORROWED == 0 {
+                self.pool.release(entry & FRAME);
+            }
         } else {
             self.free_table(entry & FRAME, level - 1);
         }
@@ -564,6 +646,12 @@ pub mod kernel {
         /// Where the kernel sees `physical`.
         pub fn alias(&self, physical: u64) -> u64 {
             physical.wrapping_add(self.offset)
+        }
+
+        /// Recover a physical address from a verified direct-map alias.
+        pub fn physical(&self, alias: u64) -> Option<u64> {
+            let physical = alias.wrapping_sub(self.offset);
+            (physical.wrapping_add(self.offset) == alias).then_some(physical)
         }
     }
 
@@ -638,6 +726,20 @@ pub mod kernel {
     /// Where the kernel sees a frame of the pool.
     pub fn alias(physical: u64) -> u64 {
         with_current(|space| space.memory.alias(physical))
+    }
+
+    /// Convert a kernel direct-map alias to a physical address without
+    /// borrowing the current process's frame pool.
+    pub fn physical(alias: u64) -> Option<u64> {
+        let offset = unsafe { (address!(DIRECT_OFFSET) as *const u64).read_volatile() };
+        let physical = alias.wrapping_sub(offset);
+        (physical.wrapping_add(offset) == alias).then_some(physical)
+    }
+
+    /// Whether the current process maps any part of this physical range as
+    /// borrowed file backing, including pages protected PROT_NONE.
+    pub fn has_borrowed_mapping(physical_start: u64, physical_end: u64) -> bool {
+        with_current(|space| space.has_borrowed_mapping(physical_start, physical_end))
     }
 
     /// A zeroed frame of the pool, or zero when it is empty.
@@ -967,7 +1069,7 @@ pub(crate) mod tests {
         assert_eq!(entry(&space, AT) & (PRESENT | FRAME), frame);
         assert!(!space.is_free(AT, AT + PAGE));
         space.protect(AT, AT + PAGE, R).unwrap();
-        assert_eq!(entry(&space, AT), leaf(frame, R, false));
+        assert_eq!(entry(&space, AT), leaf(frame, R, false, false));
         // Reserved address space takes no frame until it gets rights.
         let free = space.pool.free;
         space.map_zero(AT + PAGE, AT + 3 * PAGE, NONE).unwrap();
@@ -991,6 +1093,54 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn borrowed_file_pages_keep_their_frames_across_protection_and_duplication() {
+        const FILE_DATA: u64 = 0x8000_0000;
+        let mut pool = pool();
+        let mut space = space(&mut pool);
+        let before = space.pool.free;
+
+        space.map_borrowed(AT, AT + 2 * PAGE, FILE_DATA, RW, false).unwrap();
+        let mapped_free = space.pool.free;
+        assert_eq!(mapped_free, before - 3);
+        assert_eq!(entry(&space, AT) & (FRAME | BORROWED), FILE_DATA | BORROWED);
+        assert_eq!(entry(&space, AT + PAGE) & (FRAME | BORROWED), FILE_DATA + PAGE | BORROWED);
+        assert!(space.has_borrowed_mapping(FILE_DATA + PAGE, FILE_DATA + 2 * PAGE));
+        assert!(!space.has_borrowed_mapping(FILE_DATA + 2 * PAGE, FILE_DATA + 3 * PAGE));
+
+        space.protect(AT, AT + 2 * PAGE, NONE).unwrap();
+        assert!(space.has_borrowed_mapping(FILE_DATA, FILE_DATA + PAGE));
+        assert_eq!(entry(&space, AT) & (FRAME | BORROWED), FILE_DATA | BORROWED);
+        space.protect(AT, AT + 2 * PAGE, R).unwrap();
+        space.protect(AT, AT + 2 * PAGE, RW).unwrap();
+
+        let child = space.duplicate().unwrap();
+        let original = core::mem::replace(&mut space.root, child);
+        assert_eq!(entry(&space, AT) & (FRAME | BORROWED), FILE_DATA | BORROWED);
+        assert_eq!(entry(&space, AT + PAGE) & (FRAME | BORROWED), FILE_DATA + PAGE | BORROWED);
+        space.root = original;
+        space.free(child);
+        assert_eq!(space.pool.free, mapped_free);
+
+        space.unmap(AT, AT + 2 * PAGE);
+        assert_eq!(space.pool.free, mapped_free);
+        assert!(!space.has_borrowed_mapping(FILE_DATA, FILE_DATA + 2 * PAGE));
+    }
+
+    #[test]
+    fn read_only_borrowed_file_pages_cannot_be_made_writable() {
+        const FILE_DATA: u64 = 0x9000_0000;
+        let mut pool = pool();
+        let mut space = space(&mut pool);
+        let before = space.pool.free;
+        space.map_borrowed(AT, AT + PAGE, FILE_DATA, R, true).unwrap();
+        assert_eq!(space.protect(AT, AT + PAGE, RW), Err(Error::Denied));
+        assert_eq!(entry(&space, AT) & (FRAME | BORROWED | NO_WRITE), FILE_DATA | BORROWED | NO_WRITE);
+        space.unmap(AT, AT + PAGE);
+        assert!(!space.has_borrowed_mapping(FILE_DATA, FILE_DATA + PAGE));
+        assert!(space.pool.free < before);
+    }
+
+    #[test]
     fn rights_open_tables_that_an_earlier_mapping_closed() {
         let mut pool = pool();
         let mut space = space(&mut pool);
@@ -1005,7 +1155,7 @@ pub(crate) mod tests {
             let entry = space.memory.read(entry_address(table, AT, level));
             assert_eq!(entry & (PRESENT | USER | WRITE | NO_EXECUTE), PRESENT | USER | WRITE);
         }
-        assert_eq!(entry(&space, AT), leaf(0xD000, RW, false));
+        assert_eq!(entry(&space, AT), leaf(0xD000, RW, false, false));
         // An image frame does not enter the pool.
         let free = space.pool.free;
         space.unmap(AT, AT + PAGE);
