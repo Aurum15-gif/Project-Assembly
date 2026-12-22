@@ -10,6 +10,7 @@ pub(crate) use crate::irq_frame::IrqFrame;
 
 pub mod access;
 pub mod brk;
+pub mod devices;
 pub mod mapping;
 pub mod mempolicy;
 pub mod numa_pages;

@@ -19,6 +19,14 @@ pub const FD_PIPE_WRITE: u32 = 0x20;
 pub const FD_PIPE_INDEX_MASK: u32 = 7;
 pub const FD_EXT4_DIR_INDEX_MASK: u32 = 3;
 pub const FD_EVENTFD: u32 = 0x40;
+/// A device without a description of its own; the low bits say which one.
+/// No pipe descriptor has both pipe bits, so this pattern is free.
+pub const FD_DEVICE: u32 = FD_PIPE_READ | FD_PIPE_WRITE;
+
+/// Which device a descriptor stands for. Check this before the pipe bits.
+pub const fn device_index(state: u32) -> Option<u32> {
+    if state & 0x78 == FD_DEVICE { Some(state & FD_PIPE_INDEX_MASK) } else { None }
+}
 
 pub const EXT4_FD_COUNT: usize = 8;
 pub const EXT4_FD_SIZE: usize = 32;
@@ -275,7 +283,7 @@ unsafe fn read_u8(base: *mut u8, offset: usize) -> u8 {
 
 /// Read the buffered-byte count for an open pipe descriptor.
 pub fn pipe_buffered_count(state: u32) -> Option<u32> {
-    if state & (FD_PIPE_READ | FD_PIPE_WRITE) == 0 {
+    if state & (FD_PIPE_READ | FD_PIPE_WRITE) == 0 || device_index(state).is_some() {
         return None;
     }
     let index = (state & FD_PIPE_INDEX_MASK) as usize;
@@ -308,6 +316,9 @@ unsafe fn write_u8(base: *mut u8, offset: usize, value: u8) {
 /// selection is encoded in the second argument, just as in the old helper.
 #[no_mangle]
 pub extern "sysv64" fn kernel_user_fd_acquire_impl(_fd: u64, state: u32) {
+    if device_index(state).is_some() {
+        return;
+    }
     // Classify resource kinds before interpreting index bits: the ext4
     // directory marker overlaps low index bits used by other descriptor kinds.
     if state & FD_EXT4_READ != 0 {
@@ -378,6 +389,9 @@ pub extern "sysv64" fn kernel_user_fd_release_impl(fd: u64) {
         return;
     }
     kernel_user_fd_store_impl(fd, 0);
+    if device_index(state).is_some() {
+        return;
+    }
 
     if state & FD_EXT4_READ != 0 {
         let index = (state & FD_PIPE_INDEX_MASK) as usize;
@@ -458,7 +472,7 @@ pub fn get_status_flags(fd: u64) -> i64 {
     }
 
     let kind = state & 0x7f;
-    if kind == u32::from(FD_CONSOLE) {
+    if kind == u32::from(FD_CONSOLE) || device_index(kind).is_some() {
         return O_RDWR;
     }
 
@@ -529,7 +543,7 @@ pub fn set_status_flags(fd: u64, flags: u64) -> i64 {
     let kind = state & 0x7f;
     let set_nonblock = (flags as u32) & O_NONBLOCK != 0;
 
-    if kind == u32::from(FD_CONSOLE) {
+    if kind == u32::from(FD_CONSOLE) || device_index(kind).is_some() {
         return 0;
     }
 

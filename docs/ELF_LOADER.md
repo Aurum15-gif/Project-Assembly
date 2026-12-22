@@ -444,7 +444,8 @@ relocation table.
 (`process_syscall_state`). `tools/qemu_init_test.py` (`make qemu-init-test`,
 also run by CI's boot step) stores the probe executable built from
 `tools/fixtures/init_probe.asm` as `/init`. The probe checks its entry stack,
-`brk`, `mmap` with and without a file, `mprotect`, `munmap`, `arch_prctl(ARCH_SET_FS)`, `RLIMIT_STACK` and
+`brk`, `mmap` with and without a file, `mprotect`, `munmap`, `/dev/zero`,
+`/dev/null`, `arch_prctl(ARCH_SET_FS)`, `RLIMIT_STACK` and
 `getpid` from CPL3 and exits with status 6 + argc, 7 as `/init`. A second boot
 stores it without execute permission and requires failure status `0x20D`.
 A script boot makes `/init` the script `#!/init-link -x  y`, where

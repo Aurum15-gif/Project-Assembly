@@ -244,6 +244,13 @@ pub fn current_effective_capabilities() -> u64 {
     0
 }
 
+/// Whether the process may use files as their owner could.
+#[cfg(not(test))]
+pub fn overrides_file_permissions() -> bool {
+    const CAP_DAC_OVERRIDE: u32 = 1;
+    current_effective_capabilities() & (1 << CAP_DAC_OVERRIDE) != 0
+}
+
 #[cfg(target_os = "none")]
 macro_rules! kernel_symbol_pointer {
     ($symbol:ident, $pointer:ty) => {{

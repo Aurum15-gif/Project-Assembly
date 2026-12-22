@@ -2,7 +2,7 @@
 
 use super::{
     ext4_path::{metadata_target, AT_FDCWD},
-    ext4_rows, fd_table, nr,
+    devices, ext4_rows, fd_table, nr,
     plan_query::{kernel_user_range_readable, kernel_user_range_writable},
     IrqFrame,
 };
@@ -19,7 +19,6 @@ const AT_EMPTY_PATH: u32 = 0x1000;
 const AT_STATX_SYNC_TYPE: u32 = 0x6000;
 const STATX_RESERVED: u32 = 0x8000_0000;
 const STATX_BASIC_STATS: u32 = 0x7ff;
-const TTY_MAJOR: u32 = 136;
 
 // Every byte, including ABI padding, is an initialized integer field. The
 // statx timestamp's upper nanosecond word is reserved and stays zero.
@@ -63,7 +62,8 @@ struct Statx {
     ctime: [u64; 2],
     mtime: [u64; 2],
     rdev_major: u32,
-    remaining: [u32; 31],
+    rdev_minor: u32,
+    remaining: [u32; 30],
 }
 
 const _: () = {
@@ -98,10 +98,15 @@ impl Stat {
         })
     }
 
+    fn device(node: &devices::Node) -> Self {
+        Self { mode: node.mode(), rdev: node.number(), block_size: 4096, nlink: 1, ..Self::default() }
+    }
+
     fn special(state: u32) -> Self {
-        let (mode, rdev, block_size) = if state & 0x7f == u32::from(fd_table::FD_CONSOLE) {
-            (0o020620, u64::from(TTY_MAJOR) << 8, 1024)
-        } else if state & fd_table::FD_EVENTFD != 0 {
+        if let Some(node) = devices::of_descriptor(state) {
+            return Self::device(node);
+        }
+        let (mode, rdev, block_size) = if state & fd_table::FD_EVENTFD != 0 {
             (0o600, 0, 4096)
         } else {
             (0o010600, 0, 4096)
@@ -124,6 +129,7 @@ impl Stat {
             mtime: self.mtime,
             ctime: self.ctime,
             rdev_major: (self.rdev >> 8) as u32,
+            rdev_minor: self.rdev as u32 & 0xff,
             ..Statx::default()
         }
     }
@@ -195,11 +201,16 @@ fn query(frame: &IrqFrame) -> Result<(), i64> {
             if path == 0 {
                 return Err(EFAULT);
             }
-            // SAFETY: resolve the entire user pathname before any output.
-            // The snapshot adapter restores the process root before returning.
-            let row = unsafe { metadata_target(dirfd, path, false, follow) }?.ok_or(EIO)?;
-            check_output(output, extended)?;
-            Stat::from_inode(row)?
+            if let Some(node) = devices::lookup(path) {
+                check_output(output, extended)?;
+                Stat::device(node)
+            } else {
+                // SAFETY: resolve the entire user pathname before any output.
+                // The snapshot adapter restores the process root before returning.
+                let row = unsafe { metadata_target(dirfd, path, false, follow) }?.ok_or(EIO)?;
+                check_output(output, extended)?;
+                Stat::from_inode(row)?
+            }
         }
         Target::Descriptor(fd) => {
             // Check the descriptor number before the buffer and the underlying

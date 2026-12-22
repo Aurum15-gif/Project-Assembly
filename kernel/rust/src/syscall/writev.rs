@@ -28,6 +28,7 @@ pub(super) struct IoVec {
 enum WritevKind {
     Console,
     Pipe,
+    Device(u32),
 }
 
 fn classify_writev_descriptor(state: u32) -> Result<WritevKind, i64> {
@@ -37,6 +38,9 @@ fn classify_writev_descriptor(state: u32) -> Result<WritevKind, i64> {
     let kind = state & FD_TYPE_MASK;
     if kind == u32::from(fd_table::FD_CONSOLE) {
         return Ok(WritevKind::Console);
+    }
+    if let Some(index) = fd_table::device_index(kind) {
+        return Ok(WritevKind::Device(index));
     }
     if kind & fd_table::FD_EVENTFD != 0 {
         return Err(ERRNO_EINVAL);
@@ -208,6 +212,10 @@ pub fn kernel_user_writev(frame: &mut IrqFrame) -> u32 {
     match kind {
         WritevKind::Console => {
             frame.rax = write_console_iovecs(frame.rsi, count, total) as u64;
+            COMPLETED
+        }
+        WritevKind::Device(index) => {
+            frame.rax = super::devices::write(index, total) as u64;
             COMPLETED
         }
         WritevKind::Pipe => {
