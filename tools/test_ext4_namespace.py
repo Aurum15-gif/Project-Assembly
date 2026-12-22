@@ -3842,7 +3842,10 @@ class SyscallBoundaryReclaimTests(unittest.TestCase):
     def inode_at(self, index):
         return c.c_uint32.from_address(self.nodes + index * 64).value
 
-    def test_clean_high_water_reclamation_pins_dirty_capacity_cwd_and_fd_rows(self):
+    def test_dirty_high_water_reclamation_pins_row_dirty_capacity_cwd_and_fd_rows(self):
+        # A dirty snapshot may still reclaim unbacked metadata rows. The
+        # per-row dirty/capacity map, not the global dirty bit, protects edits.
+        self.dirty.value = 1
         self.dirty_rows[1] = 1
         self.capacities[2] = 4096
         self.cwd.value = self.nodes + 3 * 64
@@ -3866,10 +3869,9 @@ class SyscallBoundaryReclaimTests(unittest.TestCase):
         self.assertEqual(self.inode_at(7), 0)
         self.assertNotEqual(self.inode_at(8), 0)
 
-    def test_reclamation_is_disabled_for_sparse_dirty_writeback_failed_or_low_water_state(self):
+    def test_reclamation_is_disabled_for_sparse_writeback_failed_or_low_water_state(self):
         gates = (
             ("sparse", 0),
-            ("dirty", 1),
             ("writeback_failed", 1),
         )
         for field, value in gates:
