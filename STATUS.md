@@ -581,8 +581,8 @@ them, so each is built with the first item that does:
 
 ### 2. Input and display
 
-The USB controller starts and its ports list their devices, but no device is
-used yet. Only the first controller is started. Missing: USB HID for the SK-8165 keyboard and AW720M mouse, `/dev/input`, DRM
+The USB controller starts, and the kernel finds and sets up keyboards and mice,
+but does not read their input yet. Only the first controller is started. Missing: USB HID for the SK-8165 keyboard and AW720M mouse, `/dev/input`, DRM
 dumb buffers. **Test:** a Wayland compositor (cage or weston) shows a window.
 
 ### 3. Networking

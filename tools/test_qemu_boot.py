@@ -396,6 +396,8 @@ class QemuBootHarnessTests(unittest.TestCase):
             "Project Assembly: NVMe wrote LBA 1 and read it back identical",
             EXT4_SUPERBLOCK_MARKER, EXT4_FILE_MARKER, EXT4_WRITE_MARKER,
             "Project Assembly: USB controller started and answered a command",
+            "Project Assembly: USB keyboard is set up",
+            "Project Assembly: USB mouse is set up",
             "Project Assembly: USB devices found (hex): 0000000000000002",
             EXT4_NAMESPACE_PREFIX, EXT4_DIRECTORIES_DEFERRED_MARKER,
         }

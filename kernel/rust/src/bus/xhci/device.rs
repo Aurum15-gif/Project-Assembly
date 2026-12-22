@@ -2,6 +2,9 @@
 
 use super::{Speed, Trb};
 
+/// Keyboards and mice that are used within one device.
+pub const MAX_INPUTS: usize = 2;
+
 /// Words in one context. Controllers with 64-byte contexts leave the second
 /// half of each one empty.
 pub type Context = [u32; 8];
