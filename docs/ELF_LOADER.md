@@ -370,12 +370,20 @@ space, and publishes the stack base and top from it.
 
 ### Process memory
 
-`mm/user_memory.rs` manages what the running process maps. The page tables are
-the only record: `mmap` places a mapping in the highest free range below
-`0x7FFF00000000`, and the kernel's checks of user pointers read the same
-entries. There is no page-fault path, so each page gets its frame and contents
-when it is mapped. A page without rights keeps a non-present entry with a
-software bit set, which holds its address and its frame.
+`mm/user_memory.rs` manages what the running process maps. The page tables
+hold the live extents, frames and rights: `mmap` places a mapping in the
+highest free range below `0x7FFF00000000`, and the kernel's checks of user
+pointers read the same entries. There is no page-fault path, so each page gets
+its frame and contents when it is mapped. A page without rights keeps a
+non-present entry with a software bit set, which holds its address and frame.
+
+A separate per-process table keeps the source inode, file offset and original
+size for up to 32 private-file VMAs. It survives descriptor closure, is copied
+with process state on `fork`, and is cleared when `exec` replaces the address
+space. Partial unmaps and fixed replacements split or remove these records.
+`mremap` can extend or move a private-file mapping by reading the additional
+pages from the recorded offset; `MADV_DONTNEED` reloads modified private pages
+from the file. Shared mappings still alias the ext4 snapshot frames directly.
 
 Frames and new page tables come from one contiguous range of up to 64 MiB,
 taken from the page allocator before the first process. A new process starts
