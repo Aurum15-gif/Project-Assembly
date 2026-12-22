@@ -7,6 +7,10 @@ the display until the graphics card has a driver.
 - There is one mode, the one that the firmware set, on one connector (3), one
   encoder (2) and one CRTC (1). Its 60 Hz are a guess, as the firmware does not
   tell the refresh rate.
+- One primary plane (4) shows the picture. It always covers the whole screen
+  and does not scale. Programs see it after they ask for all planes.
+- The `DPMS` property of the connector switches the screen off, which only makes
+  it black, and on again. The monitor itself stays on.
 - Dumb buffers have 32 bits per pixel. They come from memory that is set aside
   before the first program starts: room for four pictures of 1920 by 1080, or
   less if the machine has no free range that large. A buffer's memory is used
@@ -27,8 +31,8 @@ but it can tear, and a program that draws after each event is not paced.
 
 The copy is the cost. The frame buffer is mapped write-combining: the processor
 collects neighboring stores and sends them together, and a fence after each copy
-sends what is left, so nothing waits in the processor. `DIRTYFB` with rectangles copies only what changed. The
-cost on the target PC has not been measured.
+sends what is left, so nothing waits in the processor. `DIRTYFB` with rectangles
+copies only what changed. The cost on the target PC has not been measured.
 
-Planes, atomic mode setting, a hardware pointer and modifiers are not offered,
+More planes, atomic mode setting, a hardware pointer and modifiers are not offered,
 and programs that ask are told so.

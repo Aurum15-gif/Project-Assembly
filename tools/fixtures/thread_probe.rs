@@ -791,6 +791,11 @@ fn draw() -> ! {
     // SAFETY: a live array of this function.
     let event = unsafe { (&raw const event).read_volatile() };
     require((event[0], event[1], event[2]) == (2, 32, 77), 221);
+    find_plane(file, frames[1]);
+    // Switched off and on again, the screen has to show the same picture.
+    for state in [3, 0] {
+        card(file, 0xAB, &mut [state, 0, power_property(file, connector_id), connector_id], 224);
+    }
     let child = call(FORK, [0; 6]);
     require(child >= 0, 222);
     if child == 0 {
@@ -799,6 +804,35 @@ fn draw() -> ! {
         }
     }
     exit(0)
+}
+
+/// Compositors look for a plane this way. It has to show this picture.
+fn find_plane(file: u64, frame: u32) {
+    card(file, 0x0D, &mut [2, 0, 1, 0], 225);
+    let mut id = [0u32; 1];
+    let place = id.as_mut_ptr() as u64;
+    let mut planes = [place as u32, (place >> 32) as u32, 1, 0];
+    card(file, 0xB5, &mut planes, 226);
+    // SAFETY: a live word of this function.
+    let id = unsafe { id.as_ptr().read_volatile() };
+    let mut plane = [id, 0, 0, 0, 0, 0, 0, 0];
+    card(file, 0xB6, &mut plane, 227);
+    // SAFETY: a live array of this function.
+    let plane = unsafe { (&raw const plane).read_volatile() };
+    require(plane[2] == frame && plane[5] != 0, 228);
+}
+
+/// The id of the only property of the connector.
+fn power_property(file: u64, connector: u32) -> u32 {
+    let mut id = [0u32; 1];
+    let mut value = [0u64; 1];
+    let (place, values) = (id.as_mut_ptr() as u64, value.as_mut_ptr() as u64);
+    let mut properties = [
+        place as u32, (place >> 32) as u32, values as u32, (values >> 32) as u32, 1, connector, 0, 0,
+    ];
+    card(file, 0xB9, &mut properties, 229);
+    // SAFETY: a live word of this function.
+    unsafe { id.as_ptr().read_volatile() }
 }
 
 /// The id of the part of the card that reads pictures for the screen.
