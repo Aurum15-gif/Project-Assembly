@@ -16,7 +16,15 @@ fi
 
 mkdir -p "$CONTENT/bin" "$CONTENT/tests"
 cp "$BUSYBOX" "$CONTENT/bin/busybox"
-chmod 0755 "$CONTENT/bin" "$CONTENT/tests" "$CONTENT/bin/busybox"
+# Compile from kernel/rust, where rust-toolchain.toml pins the compiler.
+(
+    cd "$ROOT/kernel/rust"
+    rustc --edition=2021 --crate-type=bin --target=x86_64-unknown-none \
+        -Cpanic=abort -Copt-level=s -Ccodegen-units=1 -Cstrip=symbols \
+        -Crelocation-model=static -Clinker=ld.lld -Clink-arg=--image-base=0x400000 \
+        "$ROOT/tools/fixtures/fault_probe.rs" -o "$CONTENT/tests/fault"
+)
+chmod 0755 "$CONTENT/bin" "$CONTENT/tests" "$CONTENT/bin/busybox" "$CONTENT/tests/fault"
 ln -s busybox "$CONTENT/bin/sh"
 printf 'Hello from the Project Assembly ext4 test image.\n' > "$CONTENT/hello.txt"
 chmod 0644 "$CONTENT/hello.txt"
@@ -40,6 +48,21 @@ test "$caught" = yes || exit 46
 kill $!
 wait $!
 test $? -eq 143 || exit 47
+# Processor exceptions end only the program that caused them.
+/tests/fault null
+test $? -eq 139 || exit 48
+/tests/fault kernel
+test $? -eq 139 || exit 49
+/tests/fault protection
+test $? -eq 139 || exit 50
+/tests/fault divide
+test $? -eq 136 || exit 51
+/tests/fault instruction
+test $? -eq 132 || exit 52
+/tests/fault blocked
+test $? -eq 139 || exit 53
+# A handler can repair the cause and continue.
+/tests/fault handler || exit 54
 echo PA_BUSYBOX_SCRIPT_DONE
 SCRIPT
 cat > "$CONTENT/tests/child.sh" <<'SCRIPT'
@@ -53,7 +76,8 @@ chmod 0755 "$CONTENT/tests/busybox.sh" "$CONTENT/tests/child.sh"
 ln -s tests/busybox.sh "$CONTENT/init"
 touch -h -d @1700000000 "$CONTENT/init"
 touch -d @1700000000 "$CONTENT/hello.txt" "$CONTENT/bin/busybox" \
-    "$CONTENT/tests/busybox.sh" "$CONTENT/tests/child.sh" "$CONTENT/bin" "$CONTENT/tests" "$CONTENT"
+    "$CONTENT/tests/busybox.sh" "$CONTENT/tests/child.sh" "$CONTENT/tests/fault" \
+    "$CONTENT/bin" "$CONTENT/tests" "$CONTENT"
 
 mkdir -p "$(dirname "$IMAGE")"
 truncate -s 16M "$WORK/nvme-ext4-busybox.img"
@@ -65,7 +89,7 @@ mkfs.ext4 -q -F -b 4096 -L PA-STAGE5 \
 
 # mkfs.ext4 -d copies the build user's uid/gid and wall-clock ctime.
 # Set ownership inside the disposable image, including the symlink itself.
-for path in /hello.txt /bin/busybox /bin/sh /tests/busybox.sh /tests/child.sh /init /bin /tests; do
+for path in /hello.txt /bin/busybox /bin/sh /tests/busybox.sh /tests/child.sh /tests/fault /init /bin /tests; do
     for field in "uid 0" "gid 0" "ctime 20231114221320"; do
         debugfs -w -R "set_inode_field $path $field" \
             "$WORK/nvme-ext4-busybox.img" >/dev/null 2>&1

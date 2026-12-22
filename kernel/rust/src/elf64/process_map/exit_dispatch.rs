@@ -1,8 +1,10 @@
-//! CPL3 syscall preflight before dispatch to the Rust syscall table.
+//! CPL3 preflight before a system call is dispatched or a fault of the
+//! running program becomes a signal.
 
 use super::{ProcessState, PROCESS_STATE_RETAINED_FLAGS};
 use crate::cpu::user_descriptors::{USER_CS_SELECTOR, USER_DS_SELECTOR, USER_SYSCALL_VECTOR};
 use crate::irq_frame::IrqFrame;
+use crate::process::fault;
 #[cfg(target_os = "none")]
 use crate::process::kernel as process;
 use crate::mm::records::{
@@ -27,7 +29,7 @@ fn exit_preflight_valid(
     exit_count: u64,
     space_flags: Option<u32>,
 ) -> bool {
-    frame.vector == USER_SYSCALL_VECTOR as u64
+    (frame.vector == USER_SYSCALL_VECTOR as u64 || fault::signal(frame.vector).is_some())
         && frame.cs == u64::from(USER_CS_SELECTOR)
         && frame.ss == u64::from(USER_DS_SELECTOR)
         && exit_count == 0
@@ -45,14 +47,15 @@ unsafe extern "sysv64" {
     fn kernel_user_exit_return();
 }
 
-/// Validate the normalized CPL3 syscall frame and the active process root,
-/// reclaim ext4 rows at the syscall boundary, then run the system call. The
+/// Validate the normalized CPL3 frame and the active process root. A fault
+/// becomes a signal. For a system call, reclaim ext4 rows at the syscall
+/// boundary, then run it. The
 /// frame then belongs to whichever process continues. The end of the first
 /// process rewrites it to resume on the kernel-root trampoline.
 ///
 /// # Safety
 /// frame must be the writable, kernel-owned normalized IRQ frame passed by
-/// the vector-0x80 entry path. The entry path runs with IF clear on the BSP.
+/// the vector-0x80 or exception entry path. Both run with IF clear on the BSP.
 #[cfg(target_os = "none")]
 #[no_mangle]
 #[inline(never)]
@@ -94,10 +97,29 @@ pub unsafe extern "sysv64" fn kernel_user_exit_handler(frame: *mut IrqFrame) -> 
         return INVALID;
     }
 
+    let caused = if frame_ref.vector == USER_SYSCALL_VECTOR as u64 {
+        None
+    } else {
+        let Some(caused) = process::read_fault(frame_ref) else { return INVALID };
+        Some(caused)
+    };
+
     // SAFETY: the frame pointer was checked above and the entry stub
     // exclusively owns this normalized interrupt frame.
     let registers = unsafe { &mut *frame };
+    let mut next = match caused {
+        None => process::Next::Call,
+        Some(caused) => match process::take_fault(registers, &caused) {
+            Some(next) => next,
+            None => return INVALID,
+        },
+    };
     loop {
+        match next {
+            process::Next::Return => return HANDLED,
+            process::Next::Call => {}
+            process::Next::Stop => break,
+        }
         // SAFETY: the reclaimer operates only on the pinned kernel ext4
         // snapshot and descriptor rows at the serialized syscall boundary.
         unsafe { ext4_reclaim_at_syscall_boundary() };
@@ -105,11 +127,7 @@ pub unsafe extern "sysv64" fn kernel_user_exit_handler(frame: *mut IrqFrame) -> 
         let number = registers.rax;
         let result = crate::syscall::dispatch::kernel_user_dispatch(registers);
         let ended = result == crate::syscall::dispatch::EXIT;
-        match process::finish_call(registers, number, ended) {
-            process::Next::Return => return HANDLED,
-            process::Next::Call => {}
-            process::Next::Stop => break,
-        }
+        next = process::finish_call(registers, number, ended);
     }
 
     let trampoline: u64;
@@ -168,7 +186,20 @@ mod tests {
     }
 
     #[test]
-    fn rejects_non_syscall_frames_and_wrong_user_selectors() {
+    fn accepts_faults_of_the_program_but_not_of_the_machine() {
+        for (vector, accepted) in [(0, true), (6, true), (13, true), (14, true), (2, false), (8, false), (18, false)] {
+            let frame = IrqFrame { vector, ..valid_frame() };
+            assert_eq!(
+                exit_preflight_valid(
+                    &frame, &valid_state(), 0x2000, 0x2000, 0, Some(ACTIVE_SPACE_FLAGS),
+                ),
+                accepted,
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_unknown_frames_and_wrong_user_selectors() {
         let state = valid_state();
         let mut frame = valid_frame();
 

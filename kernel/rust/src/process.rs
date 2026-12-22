@@ -405,6 +405,7 @@ impl Table {
 
 #[cfg(target_os = "none")]
 pub mod kernel;
+pub mod fault;
 pub mod signal_frame;
 
 #[cfg(test)]

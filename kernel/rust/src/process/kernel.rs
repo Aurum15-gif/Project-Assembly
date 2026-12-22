@@ -1,5 +1,6 @@
 //! Processes on the real machine: their registers, memory and variables.
 
+use super::fault::{self, Fault, SIGSEGV};
 use super::signal_frame::{information, places, SignalFrame, FRAME_SIZE};
 use super::*;
 use crate::irq_frame::IrqFrame;
@@ -368,7 +369,7 @@ pub fn finish_call(frame: &mut IrqFrame, number: u64, ended: bool) -> Next {
     let wanted = take_request();
     let table = table();
     // How the process goes on, or the status it ends with.
-    let mut fate = if ended {
+    let fate = if ended {
         // An exit call gives a code. Anything else was a fatal signal, which
         // the call reported the way a shell does.
         Err(if matches!(number, nr::EXIT | nr::EXIT_GROUP) {
@@ -399,8 +400,75 @@ pub fn finish_call(frame: &mut IrqFrame, number: u64, ended: bool) -> Next {
     }
     // SAFETY: only this function uses the word.
     let started = unsafe { (address!(TURN_START) as *const u64).read() };
-    let mut may_go_on = matches!(wanted, Request::None) && time().wrapping_sub(started) < TURN;
+    let may_go_on = matches!(wanted, Request::None) && time().wrapping_sub(started) < TURN;
+    go_on(table, frame, fate, may_go_on)
+}
 
+/// Describe the exception that the running process caused, or return `None`
+/// if it is not the process's fault.
+pub fn read_fault(frame: &IrqFrame) -> Option<Fault> {
+    let cr2: u64;
+    // SAFETY: reads a control register at CPL0. No page fault has happened
+    // since the one in the frame.
+    unsafe { asm!("mov {}, cr2", out(reg) cr2, options(nomem, nostack, preserves_flags)) };
+    Fault::new(frame, cr2, raised_math_exceptions(frame.vector))
+}
+
+/// The floating-point exceptions behind this vector that are not masked.
+fn raised_math_exceptions(vector: u64) -> u32 {
+    // The masks are in the order of the status bits.
+    match vector {
+        fault::X87 => {
+            let (mut control, mut status) = (0u16, 0u16);
+            // SAFETY: these forms do not wait for the pending exception and
+            // write one word each.
+            unsafe {
+                asm!("fnstcw word ptr [{}]", "fnstsw word ptr [{}]", in(reg) &raw mut control,
+                    in(reg) &raw mut status, options(nostack, preserves_flags));
+            }
+            u32::from(status & !control & 0x3f)
+        }
+        fault::SIMD => {
+            let mut word = 0u32;
+            // SAFETY: writes one doubleword.
+            unsafe {
+                asm!("stmxcsr dword ptr [{}]", in(reg) &raw mut word,
+                    options(nostack, preserves_flags));
+            }
+            word & !(word >> 7) & 0x3f
+        }
+        _ => 0,
+    }
+}
+
+/// The running process cannot continue at its instruction: run its handler,
+/// or end it and choose who runs next. Without a handler the first process
+/// cannot be ended; then the frame is unchanged and the result is `None`.
+pub fn take_fault(frame: &mut IrqFrame, fault: &Fault) -> Option<Next> {
+    let table = table();
+    let mut ending = fault.signal;
+    // The signal cannot wait, so one that is blocked or ignored ends the process.
+    let blocked = signal_state::blocked() >> (fault.signal - 1) & 1 != 0;
+    if let (signal_state::Response::Run(action), false) = (signal_state::response(fault.signal), blocked) {
+        let sender = Sender { code: fault.code, ..Sender::KERNEL };
+        if prepare_to_switch(table)
+            && start_handler(&table.current(), frame, fault.signal, sender, action, Some(fault))
+        {
+            return Some(Next::Return);
+        }
+        ending = SIGSEGV;
+    }
+    if table.current().pid == INIT {
+        return None;
+    }
+    Some(go_on(table, frame, Err(ending), false))
+}
+
+/// Let the running process go on in this state, or end it with this status,
+/// and choose who runs next. `may_go_on` says that its turn is not over.
+fn go_on(
+    table: &mut Table, frame: &mut IrqFrame, mut fate: Result<State, u32>, mut may_go_on: bool,
+) -> Next {
     loop {
         send_terminal_signals(table);
         if let Ok(state) = &mut fate {
@@ -474,7 +542,6 @@ fn send_terminal_signals(table: &mut Table) {
 /// Act on the signals that wait for the running process, which would go on in
 /// this state. Returns the signal that ends it, if one does.
 fn act_on_signals(table: &mut Table, frame: &mut IrqFrame, state: &mut State) -> Option<u32> {
-    const SIGSEGV: u32 = 11;
     if matches!(state, State::Lent(_)) {
         return None; // It shares its memory until the child is done.
     }
@@ -491,7 +558,7 @@ fn act_on_signals(table: &mut Table, frame: &mut IrqFrame, state: &mut State) ->
         };
         interrupt(frame, *state, action.restarts_calls());
         *state = State::Ready;
-        if !prepare_to_switch(table) || !start_handler(&table.current(), frame, signal, sender, action) {
+        if !prepare_to_switch(table) || !start_handler(&table.current(), frame, signal, sender, action, None) {
             return Some(SIGSEGV);
         }
     }
@@ -558,7 +625,7 @@ fn enabled_parts() -> u64 {
 /// Build the stack of a signal handler and let the process continue there.
 fn start_handler(
     process: &Process, frame: &mut IrqFrame, signal: u32, sender: Sender,
-    action: signal_state::SignalAction,
+    action: signal_state::SignalAction, fault: Option<&Fault>,
 ) -> bool {
     /// Below the stack pointer a function may keep data of this size.
     const RED_ZONE: u64 = 128;
@@ -593,9 +660,12 @@ fn start_handler(
         core::ptr::copy_nonoverlapping(source, state as *mut u8, size as usize);
     }
     let mask = signal_state::enter_handler(signal, action);
-    let saved = SignalFrame::new(
+    let mut saved = SignalFrame::new(
         signal, sender, frame, restorer, mask, sigaltstack::record(frame.rsp), state,
     );
+    if let Some(fault) = fault {
+        saved.describe(fault);
+    }
     // SAFETY: inside the range that was checked.
     unsafe { (address as *mut SignalFrame).write_unaligned(saved) };
     SignalFrame::enter(frame, address, handler, signal);

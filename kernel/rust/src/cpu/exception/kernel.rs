@@ -170,9 +170,9 @@ pub unsafe extern "sysv64" fn kernel_exception_dispatch(frame: u64) {
     // SAFETY: the common entry and the timer fallback both run at CPL0.
     unsafe { asm!("cli", options(nostack)) };
     let ptr = frame as *const IrqFrame;
-    // SAFETY: the vector is part of every normalized frame.
-    let vector = unsafe { (*ptr).vector };
-    if !resume(vector, &mut Kernel { frame }) {
+    // SAFETY: the vector and CS are part of every normalized frame.
+    let (vector, from_user) = unsafe { ((*ptr).vector, (*ptr).cs & 3 == 3) };
+    if !resume(vector, from_user, &mut Kernel { frame }) {
         // SAFETY: no handler retains a reference to the interrupted stack.
         fatal(unsafe { &*ptr });
     }
