@@ -39,8 +39,7 @@ filesystem and verifies that entry in the packed image; creating a new file
 inside Debian's large `/etc` directory during boot is not supported yet.
 The harness copies the disk and firmware variable store before booting; it never
 modifies the source image. After the login
-prompt, it queues the username and password as separate carriage-return-
-terminated lines, allowing getty to hand off to login before the password is
+prompt, it queues the username and password as separate newline-terminated lines, allowing getty to hand off to login before the password is
 consumed. It then waits for a shell prompt and sends a printf command whose
 literal text does not contain the expected output marker. An explicit
 `Login incorrect` response is reported as authentication failure. Only a complete

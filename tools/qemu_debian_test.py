@@ -63,7 +63,7 @@ def last_lines(log: Path, count: int = 40) -> str:
 
 
 # Deliberately split the expected marker so echoing the command is not proof.
-COMMAND = b"printf 'PA_DEBIAN_%s\\n' 'LOGIN_OK'\r"
+COMMAND = b"printf 'PA_DEBIAN_%s\\n' 'LOGIN_OK'\n"
 
 
 class LoginSession:
@@ -76,13 +76,13 @@ class LoginSession:
     def feed(self, data: bytes) -> bytes | None:
         self.pending += data.replace(b"\r", b"")
         if self.state == "LOGIN_NOT_REACHED":
-            pattern, next_state, reply = LOGIN, "PASSWORD_NOT_REACHED", b"stage7\r"
+            pattern, next_state, reply = LOGIN, "PASSWORD_NOT_REACHED", b"stage7\n"
         elif self.state == "PASSWORD_NOT_REACHED":
             if LOGIN_INCORRECT.search(self.pending):
                 self.state = "AUTHENTICATION_FAILED"
                 self.pending = self.pending[-4096:]
                 return None
-            pattern, next_state, reply = PASSWORD, "SHELL_NOT_REACHED", b"assembly-test\r"
+            pattern, next_state, reply = PASSWORD, "SHELL_NOT_REACHED", b"assembly-test\n"
         elif self.state == "SHELL_NOT_REACHED":
             if LOGIN_INCORRECT.search(self.pending):
                 self.state = "AUTHENTICATION_FAILED"

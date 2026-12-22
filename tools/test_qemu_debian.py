@@ -66,14 +66,14 @@ class LoginSessionTest(unittest.TestCase):
     def test_fragmented_login_and_command(self):
         session = LoginSession()
         self.assertIsNone(session.feed(b"kernel READY\r\nassembly log"))
-        self.assertEqual(session.feed(b"in: "), b"stage7\r")
+        self.assertEqual(session.feed(b"in: "), b"stage7\n")
         self.assertIsNone(session.feed(b"stage7\r\nPass"))
-        self.assertEqual(session.feed(b"word: "), b"assembly-test\r")
+        self.assertEqual(session.feed(b"word: "), b"assembly-test\n")
         self.assertEqual(session.feed(b"\r\nWelcome\r\n$ "), COMMAND)
         self.assertNotIn(MARKER, COMMAND)
-        self.assertTrue(COMMAND.endswith(b"\r"))
+        self.assertTrue(COMMAND.endswith(b"\n"))
         # A serial TTY echoes the entered command and terminates that line.
-        self.assertIsNone(session.feed(COMMAND + b"\r\n"))
+        self.assertIsNone(session.feed(COMMAND[:-1] + b"\r\n"))
         self.assertEqual(session.state, "COMMAND_NOT_CONFIRMED")
         self.assertIsNone(session.feed(MARKER[:9]))
         self.assertIsNone(session.feed(MARKER[9:] + b"\r\n"))
@@ -87,7 +87,7 @@ class LoginSessionTest(unittest.TestCase):
 
     def test_login_incorrect_is_reported_before_password_prompt(self):
         session = LoginSession()
-        self.assertEqual(session.feed(b"assembly login: "), b"stage7\r")
+        self.assertEqual(session.feed(b"assembly login: "), b"stage7\n")
         self.assertIsNone(session.feed(b"\r\nLogin incorrect\r\nproject-assembly login: "))
         self.assertEqual(session.state, "AUTHENTICATION_FAILED")
 
