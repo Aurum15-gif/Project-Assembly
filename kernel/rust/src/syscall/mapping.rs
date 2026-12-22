@@ -399,20 +399,49 @@ fn mprotect<M: Memory, const WORDS: usize>(
     }
 }
 
-/// Resize a mapping, and move it if it may move and cannot grow in place. New
-/// pages are zero and have the rights of the last old one. A mapping of a file
-/// can move and shrink but not grow, as nothing remembers its file.
+/// Add pages to a mapping. Private file pages retain their original source
+/// and anonymous pages retain the zero-fill semantics.
+fn grow_mapping<M: Memory, const WORDS: usize>(
+    space: &mut AddressSpace<'_, M, WORDS>, start: u64, end: u64, access: Access,
+    backing: Option<FileMapping>, from_offset: u64,
+    read: &mut impl FnMut(u64, u64, u64) -> Result<(), i64>,
+) -> Result<(), Error> {
+    if let Some(backing) = backing {
+        let mut fill = |index: u64, frame: u64| {
+            let Some(from) = backing.offset
+                .checked_add(from_offset)
+                .and_then(|offset| index.checked_mul(PAGE).and_then(|delta| offset.checked_add(delta)))
+            else {
+                return Err(EOVERFLOW);
+            };
+            let count = backing.file_size.saturating_sub(from).min(PAGE);
+            if count == 0 { Ok(()) } else { read(backing.node, from, count, frame) }
+        };
+        space.map(start, end, access, false, Some(&mut fill))
+    } else {
+        space.map_zero(start, end, access)
+    }
+}
+
+/// Resize a mapping, preserving private file backing across growth and moves.
 fn mremap<M: Memory, const WORDS: usize>(
     space: &mut AddressSpace<'_, M, WORDS>, frame: &IrqFrame, arena: (u64, u64),
+) -> i64 {
+    let mut mappings = FileMappings::EMPTY;
+    mremap_tracked(space, &mut mappings, frame, arena, |_, _, _| Err(ENODEV))
+}
+
+fn mremap_tracked<M: Memory, const WORDS: usize>(
+    space: &mut AddressSpace<'_, M, WORDS>, mappings: &mut FileMappings,
+    frame: &IrqFrame, arena: (u64, u64),
+    mut read: impl FnMut(u64, u64, u64) -> Result<(), i64>,
 ) -> i64 {
     let (old, old_length, new_length, flags, target) =
         (frame.rdi, frame.rsi, frame.rdx, frame.r10, frame.r8);
     let fixed = flags & MREMAP_FIXED != 0;
     if flags & !(MREMAP_MAYMOVE | MREMAP_FIXED) != 0
         || (fixed && flags & MREMAP_MAYMOVE == 0)
-        || old & PAGE_MASK != 0
-        // Linux duplicates a shared mapping if the old length is zero.
-        || old_length == 0
+        || old & PAGE_MASK != 0 || old_length == 0
     {
         return EINVAL;
     }
@@ -437,30 +466,61 @@ fn mremap<M: Memory, const WORDS: usize>(
     if !space.is_mapped(old, old_end) {
         return EFAULT;
     }
-
+    let backing = mappings.exact(old, old_end);
+    if backing.is_none() && mappings.overlaps(old, old_end) {
+        return ENOMEM;
+    }
     let kept = old_size.min(new_size);
+
+    if !fixed && new_size <= old_size {
+        let mut next = *mappings;
+        next.remove_range(old, old_end);
+        if let Some(backing) = backing {
+            if !next.insert(FileMapping { start: old, end: old + new_size, ..backing }) {
+                return ENOMEM;
+            }
+        }
+        space.unmap(old + new_size, old_end);
+        *mappings = next;
+        return old as i64;
+    }
+
     let grown = if new_size > old_size {
-        let Some(access) = space.zero_page_access(old_end - PAGE) else { return ENOMEM };
+        let access = if backing.is_some() {
+            space.page_access(old_end - PAGE)
+        } else {
+            space.zero_page_access(old_end - PAGE)
+        };
+        let Some(access) = access else { return ENOMEM };
         Some(access)
     } else {
         None
     };
+
     if !fixed {
-        let Some(access) = grown else {
-            space.unmap(old + kept, old_end);
-            return old as i64;
-        };
+        let Some(access) = grown else { return old as i64 };
         let end = old.checked_add(new_size).filter(|&end| end <= USER_END);
         if let Some(end) = end.filter(|&end| space.is_free(old_end, end)) {
-            return match space.map_zero(old_end, end, access) {
-                Ok(()) => old as i64,
-                Err(error) => errno(error),
-            };
+            let mut next = *mappings;
+            next.remove_range(old, old_end);
+            if let Some(backing) = backing {
+                if !next.insert(FileMapping { start: old, end, ..backing }) {
+                    return ENOMEM;
+                }
+            }
+            if let Err(error) = grow_mapping(
+                space, old_end, end, access, backing, old_size, &mut read,
+            ) {
+                return errno(error);
+            }
+            *mappings = next;
+            return old as i64;
         }
         if flags & MREMAP_MAYMOVE == 0 {
             return ENOMEM;
         }
     }
+
     let start = if fixed {
         target
     } else {
@@ -469,25 +529,50 @@ fn mremap<M: Memory, const WORDS: usize>(
             Err(error) => return error,
         }
     };
-    // Everything that can fail comes before the old mapping changes.
+    let Some(end) = start.checked_add(new_size).filter(|&end| end <= USER_END) else {
+        return ENOMEM;
+    };
+    let mut next = *mappings;
+    next.remove_range(old, old_end);
+    if start != old {
+        next.remove_range(start, end);
+    }
+    if let Some(backing) = backing {
+        if !next.insert(FileMapping { start, end, ..backing }) {
+            return ENOMEM;
+        }
+    }
     if let Some(access) = grown {
-        if let Err(error) = space.map_zero(start + kept, start + new_size, access) {
+        if let Err(error) = grow_mapping(
+            space, start + kept, end, access, backing, kept, &mut read,
+        ) {
             return errno(error);
         }
     }
     if let Err(error) = space.relocate(old, start, kept) {
         if grown.is_some() {
-            space.unmap(start + kept, start + new_size);
+            space.unmap(start + kept, end);
         }
         return errno(error);
     }
     space.unmap(old + kept, old_end);
+    *mappings = next;
     start as i64
 }
 
-/// `MADV_DONTNEED`. Private file pages keep their contents.
+/// MADV_DONTNEED restores private file pages from their original file. Anonymous
+/// pages return to zero, and borrowed shared pages remain owned by the file.
 fn discard<M: Memory, const WORDS: usize>(
     space: &mut AddressSpace<'_, M, WORDS>, address: u64, length: u64,
+) -> i64 {
+    let mappings = FileMappings::EMPTY;
+    discard_tracked(space, &mappings, address, length, |_, _, _| Err(ENODEV))
+}
+
+fn discard_tracked<M: Memory, const WORDS: usize>(
+    space: &mut AddressSpace<'_, M, WORDS>, mappings: &FileMappings,
+    address: u64, length: u64,
+    mut read: impl FnMut(u64, u64, u64) -> Result<(), i64>,
 ) -> i64 {
     if address & PAGE_MASK != 0 {
         return EINVAL;
@@ -495,8 +580,37 @@ fn discard<M: Memory, const WORDS: usize>(
     let Some(end) = round_up(length).and_then(|size| address.checked_add(size)) else {
         return EINVAL;
     };
-    // As on Linux, the mapped pages are discarded even if there are holes.
-    let complete = space.discard(address.min(USER_END), end.min(USER_END));
+    let start = address.min(USER_END);
+    let stop = end.min(USER_END);
+    let mut complete = true;
+    let mut page = start;
+    while page < stop {
+        if let Some(backing) = mappings.at(page) {
+            if !space.is_mapped(page, page + PAGE) {
+                complete = false;
+                page += PAGE;
+                continue;
+            }
+            let Some(access) = space.page_access(page) else {
+                complete = false;
+                page += PAGE;
+                continue;
+            };
+            let Some(from) = backing.offset.checked_add(page - backing.start) else {
+                return EOVERFLOW;
+            };
+            let count = backing.file_size.saturating_sub(from).min(PAGE);
+            let mut fill = |_, frame| {
+                if count == 0 { Ok(()) } else { read(backing.node, from, count, frame) }
+            };
+            if let Err(error) = space.map(page, page + PAGE, access, false, Some(&mut fill)) {
+                return errno(error);
+            }
+        } else if !space.discard(page, page + PAGE) {
+            complete = false;
+        }
+        page += PAGE;
+    }
     if complete && end <= USER_END { 0 } else { ENOMEM }
 }
 
