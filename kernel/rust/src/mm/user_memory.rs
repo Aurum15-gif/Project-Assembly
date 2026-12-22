@@ -920,6 +920,23 @@ pub mod kernel {
         }
     }
 
+    /// Take the memory for a larger cache of disk blocks. Without it, the
+    /// small one in the kernel image stays in use.
+    ///
+    /// # Safety
+    /// As for `prepare`.
+    unsafe fn prepare_disk_cache(allocator: u64, alias_context: u64) {
+        use crate::bus::nvme::kernel::{give_cache_memory, CACHE_BLOCKS};
+        let Some(base) = reserve(allocator, CACHE_BLOCKS) else { return };
+        // SAFETY: checks the new range against the caller's records.
+        let alias = unsafe { page_allocator_mapping_resolve_direct_alias(base, CACHE_BLOCKS, alias_context) };
+        if alias != 0 {
+            // SAFETY: every root has the direct map, and the range is new. No
+            // process runs, so there is no read either.
+            unsafe { give_cache_memory(alias, CACHE_BLOCKS) };
+        }
+    }
+
     fn reserve(allocator: u64, frames: u64) -> Option<u64> {
         let mut base = 0u64;
         let flags: u64;
@@ -964,7 +981,10 @@ pub mod kernel {
                 unsafe { (address!(DIRECT_OFFSET) as *mut u64).write_volatile(alias.wrapping_sub(base)) };
                 pool.assign(base, frames);
                 // SAFETY: forwarded caller contract.
-                unsafe { prepare_screen(allocator, alias_context) };
+                unsafe {
+                    prepare_screen(allocator, alias_context);
+                    prepare_disk_cache(allocator, alias_context);
+                }
                 return true;
             }
             frames /= 2;

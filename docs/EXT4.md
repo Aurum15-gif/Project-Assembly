@@ -12,7 +12,7 @@ the four bootstrap commands, both indices start at slot 4 with phase 1
 and command ID 8. A completion transfers ownership when its phase matches.
 The driver checks the ID and status from that same DW3 snapshot, then
 advances the completion head even on a controller error. A timeout leaves
-the head and phase unchanged. Writes invalidate all four clean cache tags
+the head and phase unchanged. Writes invalidate every clean cache tag
 and the descriptor cache before the submission doorbell, including writes
 whose final status is unknown.
 
@@ -35,10 +35,12 @@ whose final status is unknown.
   a failed descriptor read invalidates its tag and inode location is
   published only after a successful inode transfer.
 
-## Demand block cache (M477)
+## Block cache
 
-A four-slot direct-mapped read cache keys blocks by the full physical
-filesystem block number; slot selection uses the low two bits. Only
+A direct-mapped read cache keys blocks by the full physical filesystem block
+number; slot selection uses its low bits. It has 2048 slots, 8 MiB taken from
+the page allocator before the first process starts. Until then, and on a machine
+without a free range that large, it has the four slots of the kernel image. Only
 positive blocks within the mounted volume are cached. Each slot has 4 KiB
 of private storage, but transfers copy only the mounted block size.
 Inode-table, extent-tree, streaming directory and snapshot data reads
