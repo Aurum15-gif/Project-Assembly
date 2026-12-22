@@ -134,6 +134,17 @@ test "$(/bin/busybox stat -f -c %t /hello.txt)" = ef53 || exit 91
 test "$(cd / && /bin/busybox cat sys/class/drm/card0/dev)" = 226:0 || exit 92
 (echo change > /sys/class/drm/card0/dev) 2>/dev/null && exit 93
 test "$(/bin/busybox cat /sys/class/input/event1/device/capabilities/rel)" = 103 || exit 94
+# Files get long although others grow between them, and keep what is in them.
+/bin/busybox seq 1 600000 > /part
+size=$(/bin/busybox stat -c %s /part)
+for number in 0 1 2 3 4 5 6 7 8 9; do
+    /bin/busybox cat /part >> /long && echo $number >> /short || exit 106
+done
+for number in 0 4 9; do
+    /bin/busybox dd if=/long of=/again bs=$size skip=$number count=1 2>/dev/null
+    /bin/busybox cmp /part /again || exit 107
+done
+/bin/busybox rm /part /long /short /again
 # The network gives an address and names its name server.
 for second in 1 2 3 4 5 6 7 8 9 10; do
     /bin/busybox grep -qx 'nameserver 10.0.2.3' /proc/net/pnp && break
