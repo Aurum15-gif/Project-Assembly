@@ -60,10 +60,36 @@ chmod 0664 /run/utmp /var/log/wtmp /var/log/btmp
 exec /usr/local/sbin/pa-stage7-nss-check
 INIT
 chmod 0755 "$CONTENT/usr/local/sbin/pa-stage7-init"
+cat > "$CONTENT/usr/local/sbin/pa-stage7-login" <<'LOGIN'
+#!/bin/sh
+# Record agetty's handoff arguments without changing the stock login binary
+# or exposing the password typed at the prompt.
+echo PA_DEBIAN_LOGIN_HANDOFF
+printf 'PA_DEBIAN_LOGIN_ARGC=%s\\n' "$#"
+stage7_argument=no
+for argument do
+    printf 'PA_DEBIAN_LOGIN_ARG=%s\\n' "$argument"
+    if [ "$argument" = stage7 ]; then
+        stage7_argument=yes
+    fi
+done
+if [ "$stage7_argument" = yes ]; then
+    echo PA_DEBIAN_LOGIN_ARG_STAGE7
+else
+    echo PA_DEBIAN_LOGIN_ARG_MISSING
+fi
+if /usr/bin/getent passwd stage7 >/dev/null 2>&1; then
+    echo PA_DEBIAN_LOGIN_NSS_STAGE7_OK
+else
+    echo PA_DEBIAN_LOGIN_NSS_STAGE7_FAILED
+fi
+exec /bin/login "$@"
+LOGIN
+chmod 0755 "$CONTENT/usr/local/sbin/pa-stage7-login"
 cat > "$CONTENT/etc/inittab" <<'INITTAB'
 id:2:initdefault:
 si::sysinit:/usr/local/sbin/pa-stage7-init
-s0:2345:respawn:/sbin/agetty -L 115200 ttyS0 vt100
+s0:2345:respawn:/sbin/agetty -L -l /usr/local/sbin/pa-stage7-login 115200 ttyS0 vt100
 INITTAB
 cat > "$CONTENT/usr/local/sbin/pa-stage7-nss-check" <<'CHECK'
 #!/bin/sh
