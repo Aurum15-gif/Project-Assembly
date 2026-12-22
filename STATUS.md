@@ -553,10 +553,13 @@ something from a later item, build that piece as part of the current item.
 
 ### 1. Debian userland boots to a login shell
 
-The serial login-shell acceptance test is not passing yet. **Test:** `make debian-test` boots a pinned, unmodified Debian
-root filesystem under QEMU, logs in on the serial console and checks a shell
-command's output ([docs/DEBIAN_TEST.md](docs/DEBIAN_TEST.md)). GitHub Actions
-requires it for every change to the kernel.
+The serial login-shell acceptance test is not passing yet. Fixture-only
+PAM probes trace the PAM user, tty and whether the unchanged common-auth stack
+succeeds, without exposing credentials. **Test:** `make debian-test` boots a
+pinned, unmodified Debian root filesystem under QEMU, logs in on the serial
+console and checks a shell command's output
+([docs/DEBIAN_TEST.md](docs/DEBIAN_TEST.md)). GitHub Actions requires it for
+every change to the kernel.
 
 These parts of a Linux userland are still missing. Later items need most of
 them, so each is built with the first item that does:
