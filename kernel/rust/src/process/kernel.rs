@@ -324,15 +324,15 @@ pub fn maps_file(start: u64, end: u64) -> bool {
 /// Whether any living process retains a private VMA for this ext4 row.
 /// The current process keeps its table in kernel BSS; parked processes keep
 /// the same table at the saved per-process-state offset in their variables frame.
-pub fn maps_private_file(node: u64) -> bool {
-    if crate::syscall::mapping::has_private_file_mapping(node) {
+pub fn maps_private_file(node_index: u8) -> bool {
+    if crate::syscall::mapping::has_private_file_mapping(node_index) {
         return true;
     }
     let offset = crate::syscall::mapping::private_mappings_offset();
     table().parked().any(|process| {
         process.variables != 0 && {
             let state = memory::alias(process.variables).wrapping_add(offset);
-            crate::syscall::mapping::has_private_file_mapping_at(node, state)
+            crate::syscall::mapping::has_private_file_mapping_at(node_index, state)
         }
     })
 }
