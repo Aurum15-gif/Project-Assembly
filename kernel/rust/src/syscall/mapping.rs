@@ -639,58 +639,87 @@ mod kernel {
     /// Handle `mmap`, `munmap`, `mprotect`, `pkey_mprotect`, `mremap` and the
     /// discarding `madvise`.
     pub fn mapping_dispatch(frame: &IrqFrame) -> i64 {
-        with_current(|space| match frame.rax {
-            nr::MMAP => {
-                let mut opened = (frame.r10 & MAP_ANONYMOUS == 0).then(|| read_ext4::mappable(frame.r8));
-                if let (Some(Ok((node, file))), MAP_SHARED) = (&mut opened, frame.r10 & MAP_TYPE) {
-                    use crate::syscall::seals::{FUTURE_WRITE, WRITE};
-                    // SAFETY: the descriptor pins the row for this call.
-                    if unsafe { crate::syscall::ext4_user::seals(*node) } & (WRITE | FUTURE_WRITE) != 0 {
-                        if frame.rdx & PROT_WRITE != 0 {
-                            return EPERM;
-                        }
-                        // Nor can `mprotect` make the mapping writable later.
-                        file.writable = false;
-                    }
-                }
-                let node = match opened {
-                    Some(Ok((node, _))) => node,
-                    _ => 0,
-                };
-                let writable = opened.as_ref().and_then(|result| result.as_ref().ok())
-                    .is_some_and(|(_, file)| file.writable);
-                let offset = space.memory.alias(0);
-                let result = mmap(
-                    space, frame, (word!(kernel_user_mmap_base), word!(kernel_user_mmap_limit)),
-                    opened.map(|result| result.map(|(_, file)| file)),
-                    // SAFETY: the descriptor pins its file for this call, and
-                    // the frame is a new one, seen through the direct map.
-                    |from, count, frame| unsafe {
-                        read_ext4::read_exact(node, from, count, frame.wrapping_add(offset))
-                    },
-                    |node, from, length| read_ext4::shared_mapping(node, from, length),
-                );
-                if node != 0 && result >= 0 {
-                    read_ext4::accessed(node);
-                    if frame.r10 & MAP_TYPE == MAP_SHARED {
-                        let status = read_ext4::mark_shared_mapping(node, writable);
-                        if status != 0 {
-                            if let Some(size) = round_up(frame.rsi) {
-                                space.unmap(result as u64, result as u64 + size);
+        with_current(|space| {
+            // SAFETY: syscalls are serialized on the BSP. This table is part
+            // of the current process's saved state and is copied by fork.
+            let mappings = unsafe { &mut *core::ptr::addr_of_mut!(kernel_user_file_mappings) };
+            match frame.rax {
+                nr::MMAP => {
+                    let mut opened = (frame.r10 & MAP_ANONYMOUS == 0)
+                        .then(|| read_ext4::mappable(frame.r8));
+                    if let (Some(Ok((node, file))), MAP_SHARED) = (&mut opened, frame.r10 & MAP_TYPE) {
+                        use crate::syscall::seals::{FUTURE_WRITE, WRITE};
+                        // SAFETY: the descriptor pins the row for this call.
+                        if unsafe { crate::syscall::ext4_user::seals(*node) } & (WRITE | FUTURE_WRITE) != 0 {
+                            if frame.rdx & PROT_WRITE != 0 {
+                                return EPERM;
                             }
-                            return status;
+                            file.writable = false;
                         }
                     }
+                    let node = match opened {
+                        Some(Ok((node, _))) => node,
+                        _ => 0,
+                    };
+                    let writable = opened.as_ref().and_then(|result| result.as_ref().ok())
+                        .is_some_and(|(_, file)| file.writable);
+                    let offset = space.memory.alias(0);
+                    let result = mmap_tracked(
+                        space, mappings, frame,
+                        (word!(kernel_user_mmap_base), word!(kernel_user_mmap_limit)),
+                        opened.map(|result| result.map(|(_, file)| file)),
+                        // SAFETY: the descriptor pins its file for this call,
+                        // and the frame is a new frame seen through the direct map.
+                        |from, count, frame| unsafe {
+                            read_ext4::read_exact(node, from, count, frame.wrapping_add(offset))
+                        },
+                        |node, from, length| read_ext4::shared_mapping(node, from, length),
+                    );
+                    if node != 0 && result >= 0 {
+                        if frame.r10 & MAP_TYPE == MAP_PRIVATE {
+                            let status = read_ext4::mark_private_mapping(node);
+                            if status != 0 {
+                                let size = round_up(frame.rsi).unwrap_or(0);
+                                if size != 0 {
+                                    munmap_tracked(space, mappings, result as u64, size);
+                                }
+                                return status;
+                            }
+                        }
+                        read_ext4::accessed(node);
+                        if frame.r10 & MAP_TYPE == MAP_SHARED {
+                            let status = read_ext4::mark_shared_mapping(node, writable);
+                            if status != 0 {
+                                if let Some(size) = round_up(frame.rsi) {
+                                    space.unmap(result as u64, result as u64 + size);
+                                }
+                                return status;
+                            }
+                        }
+                    }
+                    result
                 }
-                result
+                nr::MUNMAP => munmap_tracked(space, mappings, frame.rdi, frame.rsi),
+                nr::MREMAP => {
+                    let offset = space.memory.alias(0);
+                    mremap_tracked(
+                        space, mappings, frame,
+                        (word!(kernel_user_mmap_base), word!(kernel_user_mmap_limit)),
+                        |node, from, count, frame| unsafe {
+                            read_ext4::read_exact(node, from, count, frame.wrapping_add(offset))
+                        },
+                    )
+                }
+                nr::MADVISE => {
+                    let offset = space.memory.alias(0);
+                    discard_tracked(space, mappings, frame.rdi, frame.rsi,
+                        |node, from, count, frame| unsafe {
+                            read_ext4::read_exact(node, from, count, frame.wrapping_add(offset))
+                        })
+                }
+                nr::PKEY_MPROTECT if frame.r10 as u32 != u32::MAX => EINVAL,
+                _ => mprotect(space, frame.rdi, frame.rsi, frame.rdx),
             }
-            nr::MUNMAP => munmap(space, frame.rdi, frame.rsi),
-            nr::MREMAP => mremap(
-                space, frame, (word!(kernel_user_mmap_base), word!(kernel_user_mmap_limit)),
-            ),
-            nr::MADVISE => discard(space, frame.rdi, frame.rsi),
-            nr::PKEY_MPROTECT if frame.r10 as u32 != u32::MAX => EINVAL, // No key exists.
-            _ => mprotect(space, frame.rdi, frame.rsi, frame.rdx),
         })
     }
 }
