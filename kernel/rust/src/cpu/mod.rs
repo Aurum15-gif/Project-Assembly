@@ -31,6 +31,7 @@ mod pit;
 pub mod processors_launch;
 pub mod processors_memory;
 pub mod processors_online;
+pub mod processors_reserve;
 mod timekeeping;
 pub mod syscall_msr;
 pub mod timer_irq;

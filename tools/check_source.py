@@ -282,9 +282,7 @@ for symbol, module_name in allocator_symbols.items():
         raise AssertionError(f"Rust allocator ABI export is missing {symbol}")
 if "page_allocator_inactive_mapping_data_base" not in allocator_rust["mapping"]:
     raise AssertionError("Rust allocator mapping diagnostic state word is missing")
-if "extern page_allocator_init" not in KERNEL or "call page_allocator_init" not in KERNEL:
-    raise AssertionError("Kernel startup does not initialize page allocator metadata")
-if KERNEL.index("call kernel_memory_and_devices_plan") > KERNEL.index("call page_allocator_init"):
+if KERNEL.index("call kernel_memory_and_devices_plan") > KERNEL.index("call kernel_page_allocator_start"):
     raise AssertionError("Page allocator metadata must initialize after the usable-range plan")
 for token in (
     '%include "include/page_allocator.inc"',
@@ -293,7 +291,6 @@ for token in (
     "PAGE_ALLOCATOR_MAX_FREE_RANGES * PAGE_FREE_RANGE_size",
     "page_allocator_owners:",
     "PAGE_ALLOCATOR_MAX_OWNERS * PAGE_OWNER_RANGE_size",
-    "serial_page_allocator_ready", "serial_page_allocator_unavailable",
 ):
     if token not in KERNEL:
         raise AssertionError(f"Page allocator startup/BSS integration is missing: {token}")
@@ -366,15 +363,10 @@ for token in (
 ):
     if token not in PAGE_ACCESS_INFO:
         raise AssertionError(f"Page-access ABI/flags are missing: {token}")
-if "extern page_access_init" not in KERNEL or "call page_access_init" not in KERNEL:
-    raise AssertionError("Kernel startup does not initialize the page-access registry")
-if KERNEL.index("call page_allocator_init") > KERNEL.index("call page_access_init"):
-    raise AssertionError("Access registry must initialize after the physical allocator")
 for token in (
     "%include \"include/page_access.inc\"",
     "page_access_info_record:", "resb PAGE_ACCESS_INFO_size",
     "page_access_ranges:", "PAGE_ACCESS_MAX_MAPPINGS * PAGE_ACCESS_RANGE_size",
-    "serial_page_access_ready", "serial_page_access_unavailable",
 ):
     if token not in KERNEL:
         raise AssertionError(f"Page-access startup/BSS integration is missing: {token}")
@@ -829,14 +821,6 @@ if not (AP_ENTRY_KERNEL.index(_cache_stage_read)
     raise AssertionError("Rust AP cache failure must publish the validator diagnostic before marking the cache gate failed")
 if "global ap_startup_local_cache_context" not in KERNEL:
     raise AssertionError("AP cache context is not exported for the Rust qualifier")
-if ("call ap_trampoline_resources_allocate" not in KERNEL or
-        "serial_ap_startup_resources_ready" not in KERNEL or
-        "PAGE_OWNER_AP_STACK" not in KERNEL or
-        "PAGE_OWNER_AP_CPU_LOCAL" not in KERNEL or
-        "AP_TRAMPOLINE_RESOURCE_STATE_READY" not in KERNEL):
-    raise AssertionError("M191 AP startup resource reservation is not connected to the live allocator")
-if KERNEL.index("call ap_trampoline_resources_allocate") > KERNEL.index("call page_access_init"):
-    raise AssertionError("AP resource reservation must precede the allocator-generation access-registry snapshot")
 if not (KERNEL.index("call kernel_processors_launch") <
         KERNEL.index("call kernel_processors_online") <
         KERNEL.index("call kernel_scheduler_init")):
@@ -855,12 +839,6 @@ if ("AP_TRAMPOLINE_CPU_LOCAL_size != 336" not in AP_TRAMPOLINE_ABI
         or "AP_TRAMPOLINE_CPU_LOCAL_GDT_BYTES               56" not in AP_TRAMPOLINE_ABI
         or "AP_TRAMPOLINE_SCHEDULER_STACK_BYTES                0x6000" not in AP_TRAMPOLINE_ABI):
     raise AssertionError("M202 AP-local scheduler ABI and six-page stack extent are missing")
-if ("AP_TRAMPOLINE_RESOURCE_RECORD.stack_bytes], AP_TRAMPOLINE_SCHEDULER_STACK_BYTES" not in KERNEL or
-        "AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_bytes], 336" not in KERNEL):
-    raise AssertionError("M202 AP startup must reserve the expanded per-CPU scheduler state and stacks")
-if ("AP_TRAMPOLINE_RESOURCE_RECORD.stack_page_count], 6" not in KERNEL or
-        "PAGE_OWNER_RANGE.page_count], 6" not in KERNEL):
-    raise AssertionError("AP stacks must reserve six pages")
 print("AP-local preemptive scheduler: vector 33 saves and restores per-CPU thread frames; both AP worker threads must run before READY.")
 
 

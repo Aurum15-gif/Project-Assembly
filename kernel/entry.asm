@@ -51,6 +51,7 @@ EXTERN kernel_first_programs_run
 EXTERN kernel_interrupts_check
 EXTERN kernel_processors_launch
 EXTERN kernel_processors_online
+EXTERN kernel_page_allocator_start
 EXTERN kernel_memory_and_devices_plan
 EXTERN kernel_firmware_tables_report
 EXTERN kernel_root_start
@@ -99,6 +100,8 @@ global paging_uefi_resolver_context
 global apic_info_record
 global lapic_mapping_status
 global paging_smp_info_record
+global page_allocator_owners
+global page_allocator_free_ranges
 global pci_info_record
 global acpi_info_record
 global direct_map_ranges
@@ -216,17 +219,12 @@ extern address_space_build_seal
 extern address_space_build_prepare_activation
 extern direct_map_install_target_validate
 extern boot_map_plan_failure_stage
-extern page_allocator_init
-extern page_allocator_runtime_smoke
 extern page_allocator_inactive_root_smoke
 extern page_allocator_inactive_mapping_smoke
 extern page_allocator_validate_table_owner_claim
 extern page_allocator_mapping_resolve_writable_alias
 extern page_allocator_mapping_table_allocate
 extern page_allocator_mapping_table_release
-extern ap_trampoline_resources_runtime_smoke
-extern ap_trampoline_resources_allocate
-extern page_access_init
 extern paging_space_init
 extern paging_global_mutation_lock
 extern paging_validate_uefi_table_owner
@@ -243,8 +241,6 @@ extern paging_uefi_resolver_diag_descriptor_attributes
 extern paging_uefi_resolver_diag_cover_attributes
 extern paging_root_set_prepare_kernel_activation
 extern paging_validate_uefi_table_owner
-extern paging_global_lock_try_acquire
-extern paging_global_lock_release
 
 section .kernel_header progbits alloc noexec nowrite align=8
     dq KERNEL_IMAGE_MAGIC
@@ -475,308 +471,11 @@ kernel_entry:
     call kernel_memory_and_devices_plan
     test eax, eax
     jz .memory_map_done
-    ; Initialize the bounded metadata allocator from the validated plan. This
-    ; copies only numeric physical extents into kernel BSS and starts an empty
-    ; owner ledger; it does not access or map any candidate physical page.
-    lea rdi, [rel memory_usable_info_record]
-    lea rsi, [rel page_allocator_info_record]
-    lea rdx, [rel page_allocator_free_ranges]
-    mov ecx, PAGE_ALLOCATOR_MAX_FREE_RANGES
-    lea r8, [rel page_allocator_owners]
-    mov r9d, PAGE_ALLOCATOR_MAX_OWNERS
-    call page_allocator_init
+    ; Start the page allocator, reserve the other processors' memory, then
+    ; start the page-access registry.
+    call kernel_page_allocator_start
     test eax, eax
-    jz .page_allocator_unavailable
-    lea rdi, [rel serial_page_allocator_ready]
-    call arch_serial_write
-    ; Exercise the assembled allocation/release API after the SMP mutation lock
-    ; and root inventory are ready, but before page_access_init snapshots the
-    ; allocator generation. The smoke test never touches returned page contents.
-    lea rdi, [rel page_allocator_info_record]
-    call page_allocator_runtime_smoke
-    mov [rel page_allocator_runtime_smoke_status], eax
-    test eax, eax
-    jnz .page_allocator_runtime_smoke_failed
-    lea rdi, [rel serial_page_allocator_runtime_smoke_ready]
-    call arch_serial_write
-    jmp .page_allocator_runtime_smoke_done
-.page_allocator_runtime_smoke_failed:
-    lea rdi, [rel serial_page_allocator_runtime_smoke_failed]
-    call arch_serial_write
-    mov edi, [rel page_allocator_runtime_smoke_status]
-    call arch_serial_write_hex64
-.page_allocator_runtime_smoke_done:
-    ; Exercise the BSP AP resource reservation transaction against the same
-    ; live allocator before page_access_init snapshots its final generation.
-    ; This only reserves/releases numeric physical ownership; it does not map,
-    ; initialize, launch, or otherwise access an AP resource.
-    cmp dword [rel page_allocator_runtime_smoke_status], 0
-    jne .ap_resource_runtime_smoke_prerequisite_failed
-    lea rdi, [rel page_allocator_info_record]
-    lea rsi, [rel ap_resource_runtime_smoke_record]
-    lea rdx, [rel ap_resource_runtime_smoke_request]
-    lea rcx, [rel page_access_info_record]
-    lea r8, [rel page_access_ranges]
-    mov r9d, [rel paging_info_record + PAGING_INFO.virtual_address_bits]
-    call ap_trampoline_resources_runtime_smoke
-    mov [rel ap_resource_runtime_smoke_status], eax
-    test eax, eax
-    jnz .ap_resource_runtime_smoke_failed
-    lea rdi, [rel serial_ap_resource_runtime_smoke_ready]
-    call arch_serial_write
-    lea rdi, [rel serial_ap_resource_zero_gate_ready]
-    call arch_serial_write
-    jmp .ap_resource_runtime_smoke_done
-.ap_resource_runtime_smoke_prerequisite_failed:
-    mov dword [rel ap_resource_runtime_smoke_status], 0x100
-    jmp .ap_resource_runtime_smoke_failed
-.ap_resource_runtime_smoke_failed:
-    lea rdi, [rel serial_ap_resource_runtime_smoke_failed]
-    call arch_serial_write
-    mov edi, [rel ap_resource_runtime_smoke_status]
-    call arch_serial_write_hex64
-.ap_resource_runtime_smoke_done:
-    ; Reserve distinct long-lived stack and CPU-local extents for every
-    ; enabled non-BSP MADT processor before page_access_init snapshots the
-    ; allocator generation. These pages are not mapped or launched here.
-    cmp dword [rel apic_info_record + APIC_INFO.ap_candidate_count], 0
-    jne .ap_startup_resource_find
-    mov dword [rel ap_startup_resource_slot_count], 0
-    lea rdi, [rel serial_ap_startup_resources_skipped]
-    call arch_serial_write
-    lea rdi, [rel serial_ap_resource_batch_ready]
-    call arch_serial_write
-    xor edi, edi
-    call arch_serial_write_hex64
-    jmp .ap_startup_resource_gate
-
-.ap_startup_resource_find:
-    mov rbx, [rel apic_info_record + APIC_INFO.madt_info]
-    test rbx, rbx
-    jz .ap_startup_resource_invalid
-    mov r13d, [rbx + MADT_INFO.processor_count]
-    xor r14d, r14d                 ; MADT processor index
-    xor r15d, r15d                 ; retained AP resource slot count
-.ap_startup_resource_find_loop:
-    cmp r14d, r13d
-    jae .ap_startup_resource_all_reserved
-    mov rax, r14
-    shl rax, 4
-    lea rdx, [rbx + MADT_INFO_PROCESSORS_OFFSET + rax]
-    test dword [rdx + 8], 1
-    jz .ap_startup_resource_find_next
-    mov eax, [rdx + 4]
-    cmp eax, [rel apic_info_record + APIC_INFO.bsp_apic_id]
-    je .ap_startup_resource_find_next
-    cmp r15d, (PAGING_SMP_MAX_CPUS - 1)
-    jae .ap_startup_resource_invalid
-    jmp .ap_startup_resource_found
-.ap_startup_resource_find_next:
-    inc r14d
-    jmp .ap_startup_resource_find_loop
-
-.ap_startup_resource_found:
-    mov [rel apic_init_target_id], eax
-    ; The canonical placeholder contributes a nonzero 16-byte-aligned
-    ; object offset. The AP CPU-local ABI contains qword state and its
-    ; scheduler initializer requires a 16-byte-aligned object base.
-    mov dword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.state], AP_TRAMPOLINE_RESOURCE_STATE_EMPTY
-    mov dword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.flags], AP_TRAMPOLINE_RESOURCE_FLAG_VALID
-    mov [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.apic_id], eax
-    mov dword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.last_error], AP_TRAMPOLINE_RESOURCE_STATUS_OK
-    mov eax, r15d
-    inc eax
-    mov [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.launch_generation], rax
-    lea rax, [rel page_allocator_info_record]
-    mov [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.allocator_info], rax
-    mov qword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.allocator_generation], 0
-    mov qword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base], 0
-    mov qword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.stack_page_count], 0
-    mov qword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base], 0
-    mov qword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_page_count], 0
-    ; Four existing RSP0/IST pages remain at the top; two private AP
-    ; thread stacks occupy the two pages immediately below them.
-    mov qword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.stack_bytes], AP_TRAMPOLINE_SCHEDULER_STACK_BYTES
-    mov qword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_bytes], 336
-    mov dword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.rollback_error], 0
-    mov dword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.reserved], 0
-
-    mov rax, 0xFFFFC00000010120
-    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cpu_local], rax
-    mov eax, r15d
-    inc eax
-    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.launch_generation], rax
-    mov eax, [rel paging_info_record + PAGING_INFO.virtual_address_bits]
-    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.virtual_address_bits], eax
-    mov dword [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.flags], 0
-    mov qword [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.reserved], 0
-    mov qword [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.reserved2], 0
-
-    mov eax, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.owner_count]
-    mov [rel ap_startup_resource_owner_start], eax
-    call paging_global_lock_try_acquire
-    test eax, eax
-    jz .ap_startup_resource_lock_failed
-    lea rdi, [rel ap_startup_resource_record]
-    lea rsi, [rel ap_startup_resource_request]
-    call ap_trampoline_resources_allocate
-    mov [rel ap_startup_resource_status], eax
-    call paging_global_lock_release
-    cmp qword [rel paging_global_mutation_lock], 0
-    jne .ap_startup_resource_invalid
-    cmp dword [rel ap_startup_resource_status], AP_TRAMPOLINE_RESOURCE_STATUS_OK
-    jne .ap_startup_resource_failed
-
-    ; Independently check the complete allocation postcondition and the two
-    ; appended owner rows before publishing the runtime success marker.
-    cmp dword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.state], AP_TRAMPOLINE_RESOURCE_STATE_READY
-    jne .ap_startup_resource_invalid
-    cmp dword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.flags], AP_TRAMPOLINE_RESOURCE_FLAG_VALID
-    jne .ap_startup_resource_invalid
-    mov eax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.apic_id]
-    cmp eax, [rel apic_init_target_id]
-    jne .ap_startup_resource_invalid
-    cmp qword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.stack_page_count], 6
-    jne .ap_startup_resource_invalid
-    cmp qword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_page_count], 1
-    jne .ap_startup_resource_invalid
-    mov rax, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.generation]
-    cmp rax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.allocator_generation]
-    jne .ap_startup_resource_invalid
-    mov eax, [rel ap_startup_resource_owner_start]
-    add eax, 2
-    jc .ap_startup_resource_invalid
-    cmp eax, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.owner_count]
-    jne .ap_startup_resource_invalid
-    mov eax, [rel ap_startup_resource_owner_start]
-    imul rax, PAGE_OWNER_RANGE_size
-    mov rdi, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.owners_pointer]
-    add rdi, rax
-    jc .ap_startup_resource_invalid
-    mov rax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base]
-    cmp [rdi + PAGE_OWNER_RANGE.base], rax
-    jne .ap_startup_resource_invalid
-    cmp qword [rdi + PAGE_OWNER_RANGE.page_count], 6
-    jne .ap_startup_resource_invalid
-    cmp dword [rdi + PAGE_OWNER_RANGE.owner_id], PAGE_OWNER_AP_STACK
-    jne .ap_startup_resource_invalid
-    cmp dword [rdi + PAGE_OWNER_RANGE.flags], PAGE_OWNER_FLAG_VALID
-    jne .ap_startup_resource_invalid
-    add rdi, PAGE_OWNER_RANGE_size
-    jc .ap_startup_resource_invalid
-    mov rax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
-    cmp [rdi + PAGE_OWNER_RANGE.base], rax
-    jne .ap_startup_resource_invalid
-    cmp qword [rdi + PAGE_OWNER_RANGE.page_count], 1
-    jne .ap_startup_resource_invalid
-    cmp dword [rdi + PAGE_OWNER_RANGE.owner_id], PAGE_OWNER_AP_CPU_LOCAL
-    jne .ap_startup_resource_invalid
-    cmp dword [rdi + PAGE_OWNER_RANGE.flags], PAGE_OWNER_FLAG_VALID
-    jne .ap_startup_resource_invalid
-
-    lea rdi, [rel serial_ap_startup_resources_reserved]
-    call arch_serial_write
-    mov edi, [rel apic_init_target_id]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_ap_startup_resource_pages]
-    call arch_serial_write
-    mov rdi, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.stack_page_count]
-    call arch_serial_write_hex64
-    mov rdi, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_page_count]
-    call arch_serial_write_hex64
-
-    ; Preserve each AP's distinct allocation record and launch request. The
-    ; singleton work records are reused only while the BSP owns startup.
-    mov rax, r15
-    imul rax, AP_TRAMPOLINE_RESOURCE_RECORD_size
-    lea rdi, [rel ap_startup_resource_records]
-    add rdi, rax
-    lea rsi, [rel ap_startup_resource_record]
-    mov ecx, AP_TRAMPOLINE_RESOURCE_RECORD_size / 8
-    rep movsq
-    mov rax, r15
-    imul rax, AP_TRAMPOLINE_REQUEST_size
-    lea rdi, [rel ap_startup_resource_requests]
-    add rdi, rax
-    lea rsi, [rel ap_startup_resource_request]
-    mov ecx, AP_TRAMPOLINE_REQUEST_size / 8
-    rep movsq
-    inc r15d
-    inc r14d
-    jmp .ap_startup_resource_find_loop
-
-.ap_startup_resource_all_reserved:
-    cmp r15d, [rel apic_info_record + APIC_INFO.ap_candidate_count]
-    jne .ap_startup_resource_invalid
-    mov [rel ap_startup_resource_slot_count], r15d
-    test r15d, r15d
-    jz .ap_startup_resource_gate
-    ; Restore slot zero for the existing single-AP mapping and launch stages.
-    lea rsi, [rel ap_startup_resource_records]
-    lea rdi, [rel ap_startup_resource_record]
-    mov ecx, AP_TRAMPOLINE_RESOURCE_RECORD_size / 8
-    rep movsq
-    lea rsi, [rel ap_startup_resource_requests]
-    lea rdi, [rel ap_startup_resource_request]
-    mov ecx, AP_TRAMPOLINE_REQUEST_size / 8
-    rep movsq
-    mov eax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.apic_id]
-    mov [rel apic_init_target_id], eax
-    lea rdi, [rel serial_ap_resource_batch_ready]
-    call arch_serial_write
-    mov edi, [rel ap_startup_resource_slot_count]
-    call arch_serial_write_hex64
-    jmp .ap_startup_resource_gate
-
-.ap_startup_resource_lock_failed:
-    mov dword [rel ap_startup_resource_status], AP_TRAMPOLINE_RESOURCE_STATUS_LOCK
-    jmp .ap_startup_resource_failed
-.ap_startup_resource_invalid:
-    mov dword [rel ap_startup_resource_status], AP_TRAMPOLINE_RESOURCE_STATUS_INVALID
-.ap_startup_resource_failed:
-    lea rdi, [rel serial_ap_startup_resources_failed]
-    call arch_serial_write
-    mov edi, [rel ap_startup_resource_status]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_ap_resource_diag]
-    call arch_serial_write
-    mov edi, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.state]
-    call arch_serial_write_hex64
-    mov edi, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.last_error]
-    call arch_serial_write_hex64
-    mov rdi, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.stack_bytes]
-    call arch_serial_write_hex64
-    mov rdi, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_bytes]
-    call arch_serial_write_hex64
-    mov rdi, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.stack_page_count]
-    call arch_serial_write_hex64
-    mov rdi, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_page_count]
-    call arch_serial_write_hex64
-    mov edi, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.last_error]
-    call arch_serial_write_hex64
-    mov rdi, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.free_pages]
-    call arch_serial_write_hex64
-    mov edi, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.free_range_count]
-    call arch_serial_write_hex64
-    jmp kernel_halt
-.ap_startup_resource_gate:
-    lea rdi, [rel serial_ap_startup_resources_ready]
-    call arch_serial_write
-
-    ; Initialize an empty verified-access registry tied to the allocator epoch.
-    ; The opt-in AP resource initializer may add entries only after its own
-    ; active-root PTE, permissions, ownership, and WB cache-policy proof.
-    ; Startup itself does not register aliases or zero AP resources.
-    lea rdi, [rel page_access_info_record]
-    lea rsi, [rel page_access_ranges]
-    mov edx, PAGE_ACCESS_MAX_MAPPINGS
-    lea rcx, [rel page_allocator_info_record]
-    mov r8d, [rel paging_info_record + PAGING_INFO.virtual_address_bits]
-    call page_access_init
-    test eax, eax
-    jz .page_access_unavailable
-    lea rdi, [rel serial_page_access_ready]
-    call arch_serial_write
+    jz .memory_map_done
 
     ; Exercise the real inactive-space initializer's active-root rejection.
     ; Both root pointers intentionally name the currently active firmware CR3.
@@ -1364,14 +1063,6 @@ kernel_entry:
     mov edi, [rel address_space_ledger_return_seen]
     call arch_serial_write_hex64
     jmp .memory_map_done
-.page_access_unavailable:
-    lea rdi, [rel serial_page_access_unavailable]
-    call arch_serial_write
-    jmp .memory_map_done
-.page_allocator_unavailable:
-    lea rdi, [rel serial_page_allocator_unavailable]
-    call arch_serial_write
-    jmp .memory_map_done
 .memory_map_done:
 
 
@@ -1441,38 +1132,6 @@ serial_cpu_discovery:
     db 'Project Assembly: CPU capability discovery complete', 13, 10, 0
 serial_syscall_ready:
     db 'Project Assembly: SYSCALL entry enabled (EFER.SCE, STAR, LSTAR, SFMASK)', 13, 10, 0
-serial_page_allocator_ready:
-    db 'Project Assembly: physical page allocator metadata initialized', 13, 10, 0
-serial_page_allocator_runtime_smoke_ready:
-    db 'Project Assembly: physical page allocator allocate/release runtime smoke passed', 13, 10, 0
-serial_page_allocator_runtime_smoke_failed:
-    db 'Project Assembly: physical page allocator runtime smoke failed; stage (hex): ', 0
-serial_ap_resource_runtime_smoke_ready:
-    db 'Project Assembly: AP stack/CPU-local physical resource reservation runtime smoke passed', 13, 10, 0
-serial_ap_resource_zero_gate_ready:
-    db 'Project Assembly: AP resource zeroing rejected without a verified writable-WB access alias', 13, 10, 0
-serial_ap_resource_runtime_smoke_failed:
-    db 'Project Assembly: AP physical resource reservation runtime smoke failed; stage (hex): ', 0
-serial_ap_startup_resources_reserved:
-    db 'Project Assembly: AP startup resources reserved for APIC ID: ', 0
-serial_ap_resource_batch_ready:
-    db 'Project Assembly: AP startup resource reservations completed for enabled AP count: ', 0
-serial_ap_startup_resource_pages:
-    db 'Project Assembly: AP startup resource pages (stack, CPU-local): ', 13, 10, 0
-serial_ap_startup_resources_skipped:
-    db 'Project Assembly: no enabled AP candidate; AP startup resources skipped', 13, 10, 0
-serial_ap_startup_resources_ready:
-    db 'Project Assembly: AP startup resource reservation gate complete', 13, 10, 0
-serial_ap_startup_resources_failed:
-    db 'Project Assembly: AP startup resource reservation failed; stage (hex): ', 0
-serial_ap_resource_diag:
-    db 'AP resource state/error/stack-bytes/local-bytes/stack-pages/local-pages/allocator-error/free-pages/free-ranges: ', 0
-serial_page_allocator_unavailable:
-    db 'Project Assembly: physical page allocator metadata unavailable', 13, 10, 0
-serial_page_access_ready:
-    db 'Project Assembly: verified page-access registry initialized; no mappings yet', 13, 10, 0
-serial_page_access_unavailable:
-    db 'Project Assembly: verified page-access registry unavailable', 13, 10, 0
 serial_paging_space_active_root_rejected:
     db 'Project Assembly: inactive address-space initialization rejected the active CR3 root without touching mapping storage', 13, 10, 0
 serial_paging_space_active_root_failed:
@@ -1768,8 +1427,6 @@ mmio_registry_entries:
     resb MMIO_REGISTRY_MAX_ENTRIES * MMIO_REGISTRY_ENTRY_size
 alignb 16
 alignb 16
-page_allocator_runtime_smoke_status:
-    resd 1
 alignb 16
 global page_allocator_info_record
 page_allocator_info_record:
@@ -1781,19 +1438,9 @@ alignb 16
 page_allocator_owners:
     resb PAGE_ALLOCATOR_MAX_OWNERS * PAGE_OWNER_RANGE_size
 alignb 16
-ap_resource_runtime_smoke_status:
-    resd 1
 alignb 16
-ap_resource_runtime_smoke_record:
-    resb AP_TRAMPOLINE_RESOURCE_RECORD_size
 alignb 16
-ap_resource_runtime_smoke_request:
-    resb AP_TRAMPOLINE_REQUEST_size
 alignb 16
-ap_startup_resource_status:
-    resd 1
-ap_startup_resource_owner_start:
-    resd 1
 alignb 16
 ap_startup_resource_record:
     resb AP_TRAMPOLINE_RESOURCE_RECORD_size
