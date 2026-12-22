@@ -440,7 +440,7 @@ mod tests {
     fn shared_file_mappings_cannot_extend_past_the_final_file_page() {
         let mut pool = pool();
         let mut space = space(&mut pool);
-        let (result, reads) = with_file(&mut space, call(0, PAGE, 1, MAP_SHARED, 2 * PAGE), Ok(LIBRARY));
+        let (result, reads) = with_file(&mut space, call(0, 2 * PAGE, 1, MAP_SHARED, PAGE), Ok(LIBRARY));
         assert_eq!(result, ENODEV);
         assert!(reads.is_empty());
         assert!(space.is_free(TOP - PAGE, TOP));
