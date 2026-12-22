@@ -66,9 +66,9 @@ class LoginSessionTest(unittest.TestCase):
     def test_fragmented_login_and_command(self):
         session = LoginSession()
         self.assertIsNone(session.feed(b"kernel READY\r\nassembly log"))
-        credentials = session.feed(b"in: ")
-        self.assertEqual(credentials, b"stage7\rassembly-test\r")
-        self.assertEqual(credentials.split(b"\r"), [b"stage7", b"assembly-test", b""])
+        self.assertEqual(session.feed(b"in: "), b"stage7\r")
+        self.assertIsNone(session.feed(b"stage7\r\nPass"))
+        self.assertEqual(session.feed(b"word: "), b"assembly-test\r")
         self.assertEqual(session.feed(b"\r\nWelcome\r\n$ "), COMMAND)
         self.assertNotIn(MARKER, COMMAND)
         self.assertTrue(COMMAND.endswith(b"\r"))
@@ -84,9 +84,9 @@ class LoginSessionTest(unittest.TestCase):
             self.assertIsNone(session.feed(data))
         self.assertEqual(session.state, "LOGIN_NOT_REACHED")
 
-    def test_login_incorrect_is_reported_as_authentication_failure(self):
+    def test_login_incorrect_is_reported_before_password_prompt(self):
         session = LoginSession()
-        self.assertEqual(session.feed(b"assembly login: "), b"stage7\rassembly-test\r")
+        self.assertEqual(session.feed(b"assembly login: "), b"stage7\r")
         self.assertIsNone(session.feed(b"\r\nLogin incorrect\r\nproject-assembly login: "))
         self.assertEqual(session.state, "AUTHENTICATION_FAILED")
 
