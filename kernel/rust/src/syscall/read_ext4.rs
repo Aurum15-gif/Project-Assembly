@@ -12,8 +12,7 @@ const ERRNO_ESPIPE: i64 = -29;
 const FD_TYPE_MASK: u32 = super::fd_table::FD_TYPE_MASK;
 const O_ACCMODE: u32 = 3;
 
-const FILE_FD_BASE: usize = 4;
-const FILE_FD_COUNT: usize = 4;
+use fd_table::{FILE_FD_BASE, FILE_FD_END};
 const FILE_OFFSET_OFFSET: usize = 0;
 const FILE_NODE_OFFSET: usize = 24;
 
@@ -27,7 +26,7 @@ fn regular_file_index(state: u32) -> Result<usize, i64> {
         return Err(ERRNO_EBADF);
     }
     let index = fd_table::object_index(kind);
-    if index < FILE_FD_BASE || index >= FILE_FD_BASE + FILE_FD_COUNT {
+    if index < FILE_FD_BASE || index >= FILE_FD_END {
         return Err(ERRNO_EBADF);
     }
     Ok(index)
@@ -156,13 +155,13 @@ unsafe fn write_record_u64(record: *mut u8, offset: usize, value: u64) {
 
 #[cfg(not(test))]
 fn descriptor_record(index: usize) -> Result<*mut u8, i64> {
-    if !(FILE_FD_BASE..FILE_FD_BASE + FILE_FD_COUNT).contains(&index) {
+    if !(FILE_FD_BASE..FILE_FD_END).contains(&index) {
         return Err(ERRNO_EBADF);
     }
     let Some(offset) = index.checked_mul(fd_table::EXT4_FD_SIZE) else {
         return Err(ERRNO_EIO);
     };
-    // SAFETY: the index is bounded to the last four rows of the descriptor table.
+    // SAFETY: the index is bounded to the regular files' rows of the descriptor table.
     Ok(unsafe { ext4_files_pointer().add(offset) })
 }
 

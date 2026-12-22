@@ -53,9 +53,6 @@ const ERRNO_ENXIO: i64 = -6;
 const NODE_KIND_DIRECTORY: u32 = 2;
 const NODE_KIND_SYMLINK: u32 = 7;
 
-const DIRECTORY_FD_COUNT: usize = 4;
-const FILE_FD_BASE: usize = 4;
-const FILE_FD_COUNT: usize = 4;
 const EXT4_FD_DIR_NODE_OFFSET: usize = 0;
 const EXT4_FD_DIR_POS_OFFSET: usize = 24;
 const EXT4_FD_FILE_OFFSET_OFFSET: usize = 0;
@@ -209,10 +206,10 @@ const fn directory_record_flags(flags: u32) -> u32 {
 #[inline]
 const fn descriptor_state(index: usize, directory: bool, flags: u32) -> u32 {
     (if directory {
-        fd_table::FD_EXT4_DIR
+        fd_table::FD_EXT4_DIR | fd_table::directory_bits(index)
     } else {
-        fd_table::FD_EXT4_READ
-    }) | index as u32
+        fd_table::FD_EXT4_READ | fd_table::object_bits(index)
+    })
         | if flags & O_CLOEXEC != 0 {
             FD_CLOEXEC_STATE
         } else {
@@ -323,22 +320,32 @@ unsafe fn write_record_u64(record: *mut u8, offset: usize, value: u64) {
 }
 
 #[cfg(not(test))]
-fn first_unused_record(start: usize, end: usize) -> Option<usize> {
-    first_free_slot(start, end, |index| {
-        let Some(record) = descriptor_record(index) else {
-            return true;
-        };
-        // SAFETY: descriptor_record checked the index and returned its fixed row.
-        unsafe { read_record_u32(record, fd_table::EXT4_FD_IN_USE_OFFSET) != 0 }
+fn first_unused_file() -> Option<usize> {
+    first_free_slot(fd_table::FILE_FD_BASE, fd_table::FILE_FD_END, record_in_use)
+}
+
+#[cfg(not(test))]
+fn first_unused_directory() -> Option<usize> {
+    first_free_slot(0, fd_table::DIRECTORY_FD_COUNT, |number| {
+        record_in_use(fd_table::directory_row_of(number))
     })
 }
 
 #[cfg(not(test))]
-fn initialize_directory_record(index: usize, node: u64, flags: u32) -> Result<(), i64> {
+fn record_in_use(index: usize) -> bool {
     let Some(record) = descriptor_record(index) else {
+        return true;
+    };
+    // SAFETY: descriptor_record checked the index and returned its fixed row.
+    unsafe { read_record_u32(record, fd_table::EXT4_FD_IN_USE_OFFSET) != 0 }
+}
+
+#[cfg(not(test))]
+fn initialize_directory_record(number: usize, node: u64, flags: u32) -> Result<(), i64> {
+    let Some(record) = descriptor_record(fd_table::directory_row_of(number)) else {
         return Err(ERRNO_EIO);
     };
-    // SAFETY: index is within the first four fixed descriptor rows. All
+    // SAFETY: the directory's row is inside the descriptor table. All
     // fields written below are part of the 32-byte directory description.
     unsafe {
         write_record_u64(record, EXT4_FD_DIR_NODE_OFFSET, node);
@@ -394,7 +401,7 @@ fn open_directory(row: u64, flags: u32) -> i64 {
     if fd == u64::MAX {
         return ERRNO_EMFILE;
     }
-    let Some(index) = first_unused_record(0, DIRECTORY_FD_COUNT) else {
+    let Some(index) = first_unused_directory() else {
         return ERRNO_EMFILE;
     };
     if let Err(error) = initialize_directory_record(index, row, flags) {
@@ -423,7 +430,7 @@ fn open_regular(row_or_parent: u64, flags: u32, mode: u32, creating: bool) -> i6
     if fd == u64::MAX {
         return ERRNO_EMFILE;
     }
-    let Some(index) = first_unused_record(FILE_FD_BASE, FILE_FD_BASE + FILE_FD_COUNT) else {
+    let Some(index) = first_unused_file() else {
         return ERRNO_EMFILE;
     };
 
@@ -801,18 +808,18 @@ mod tests {
     }
 
     #[test]
-    fn file_and_directory_rows_are_allocated_from_disjoint_ranges() {
+    fn the_first_free_row_of_a_range_is_taken() {
         let used = [true, true, false, true, true, false, false, false];
         assert_eq!(
-            first_free_slot(0, DIRECTORY_FD_COUNT, |index| used[index]),
+            first_free_slot(0, 4, |index| used[index]),
             Some(2)
         );
         assert_eq!(
-            first_free_slot(FILE_FD_BASE, FILE_FD_BASE + FILE_FD_COUNT, |index| used[index]),
+            first_free_slot(4, 8, |index| used[index]),
             Some(5)
         );
         assert_eq!(
-            first_free_slot(0, DIRECTORY_FD_COUNT, |_| true),
+            first_free_slot(0, 4, |_| true),
             None
         );
     }
@@ -820,6 +827,8 @@ mod tests {
     #[test]
     fn descriptor_bits_keep_directory_file_and_cloexec_kinds_separate() {
         assert_eq!(descriptor_state(2, true, 0), fd_table::FD_EXT4_DIR | 2);
+        assert_eq!(fd_table::directory_row(descriptor_state(63, true, O_CLOEXEC)), 315);
+        assert_eq!(fd_table::object_index(descriptor_state(255, false, O_CLOEXEC)), 255);
         assert_eq!(
             descriptor_state(6, false, O_CLOEXEC),
             fd_table::FD_EXT4_READ | 6 | FD_CLOEXEC_STATE

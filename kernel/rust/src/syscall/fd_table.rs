@@ -21,7 +21,6 @@ pub const FD_EXT4_DIR: u32 = 0x04;
 pub const FD_PIPE_READ: u32 = 0x10;
 pub const FD_PIPE_WRITE: u32 = 0x20;
 pub const FD_PIPE_INDEX_MASK: u32 = 7;
-pub const FD_EXT4_DIR_INDEX_MASK: u32 = 3;
 /// An `epoll` instance. It also has the eventfd bit, because most calls treat
 /// both alike: as files without a name, a size or a position.
 pub const FD_EPOLL: u32 = 0x8000;
@@ -45,7 +44,25 @@ pub const fn object_bits(index: usize) -> u32 {
     index & FD_PIPE_INDEX_MASK | index << 5 & HIGH_INDEX_MASK
 }
 
-const _: () = assert!(PIPE_COUNT <= 256 && EVENTFD_COUNT <= 256 && EXT4_FD_COUNT <= 256);
+/// The row of an open directory. The directory bit takes one of the three low
+/// index bits, so directories have a numbering of their own: the first four
+/// have the first rows, and the others follow the regular files.
+pub const fn directory_row(state: u32) -> usize {
+    directory_row_of((state & 3 | (state & HIGH_INDEX_MASK) >> 6) as usize)
+}
+
+pub const fn directory_row_of(number: usize) -> usize {
+    if number < FILE_FD_BASE { number } else { number - FILE_FD_BASE + FILE_FD_END }
+}
+
+/// The bits of a descriptor state that hold a directory's number.
+pub const fn directory_bits(number: usize) -> u32 {
+    let number = number as u32;
+    number & 3 | number << 6 & HIGH_INDEX_MASK
+}
+
+const _: () = assert!(PIPE_COUNT <= 256 && EVENTFD_COUNT <= 256 && FILE_FD_END <= 256);
+const _: () = assert!(DIRECTORY_FD_COUNT >= FILE_FD_BASE && DIRECTORY_FD_COUNT <= 128);
 pub const FD_EVENTFD: u32 = 0x40;
 /// A device without a description of its own; the low bits say which one.
 /// No pipe descriptor has both pipe bits, so this pattern is free.
@@ -68,7 +85,12 @@ pub const fn is_terminal(state: u32) -> bool {
     matches!(state & 0x7f, 1 | FD_CONSOLE_NONBLOCK)
 }
 
-pub const EXT4_FD_COUNT: usize = 8;
+/// How many directories may be open at once in the whole system.
+pub const DIRECTORY_FD_COUNT: usize = 64;
+/// The rows of the regular files.
+pub const FILE_FD_BASE: usize = 4;
+pub const FILE_FD_END: usize = 256;
+pub const EXT4_FD_COUNT: usize = FILE_FD_END + DIRECTORY_FD_COUNT - FILE_FD_BASE;
 pub const EXT4_FD_SIZE: usize = 32;
 pub const EXT4_FD_REFS_OFFSET: usize = 8;
 pub const EXT4_FD_IN_USE_OFFSET: usize = 12;
@@ -265,7 +287,7 @@ pub(crate) fn directory_description(fd: u32) -> Result<*mut u8, i64> {
     if state & other != 0 || state & FD_EXT4_DIR == 0 {
         return Err(ENOTDIR);
     }
-    let row = ext4_descriptor_row((state & FD_EXT4_DIR_INDEX_MASK) as usize).ok_or(EBADF)?;
+    let row = ext4_descriptor_row(directory_row(state)).ok_or(EBADF)?;
     // SAFETY: row is a bounded, aligned description in the serialized table.
     if unsafe { read_u32(row, EXT4_FD_IN_USE_OFFSET) } != 1 {
         return Err(EBADF);
@@ -440,9 +462,9 @@ pub extern "sysv64" fn kernel_user_fd_acquire_impl(_fd: u64, state: u32) {
     }
 
     if state & FD_EXT4_DIR != 0 {
-        let index = (state & FD_EXT4_DIR_INDEX_MASK) as usize;
+        let index = directory_row(state);
         let offset = index * EXT4_FD_SIZE;
-        // SAFETY: the masked index is in 0..4, within the eight ext4 records.
+        // SAFETY: the number of an open directory is inside the ext4 records.
         unsafe {
             let base = ext4_files_pointer();
             let refs = read_u32(base, offset + EXT4_FD_REFS_OFFSET);
@@ -543,9 +565,9 @@ pub(super) fn release_state(state: u32) {
     }
 
     if state & FD_EXT4_DIR != 0 {
-        let index = (state & FD_EXT4_DIR_INDEX_MASK) as usize;
+        let index = directory_row(state);
         let offset = index * EXT4_FD_SIZE;
-        // SAFETY: the masked index selects one of the four directory records.
+        // SAFETY: the number of an open directory selects its record.
         unsafe {
             let base = ext4_files_pointer();
             let refs = read_u32(base, offset + EXT4_FD_REFS_OFFSET).wrapping_sub(1);
@@ -627,9 +649,9 @@ pub fn get_status_flags(fd: u64) -> i64 {
     }
 
     if kind & u32::from(FD_EXT4_DIR) != 0 {
-        let index = (kind & FD_EXT4_DIR_INDEX_MASK) as usize;
+        let index = directory_row(kind);
         let offset = index * EXT4_FD_SIZE + EXT4_FD_FLAGS_OFFSET;
-        // SAFETY: FD_EXT4_DIR encodes an index in 0..4 and the flags word is
+        // SAFETY: the number of an open directory selects its row; the flags word is
         // aligned and contained in the selected ext4 descriptor row.
         return unsafe { read_u32(ext4_files_pointer(), offset) } as i64;
     }
@@ -736,9 +758,9 @@ pub fn set_status_flags(fd: u64, flags: u64) -> i64 {
     }
 
     if kind & u32::from(FD_EXT4_DIR) != 0 {
-        let index = (kind & FD_EXT4_DIR_INDEX_MASK) as usize;
+        let index = directory_row(kind);
         let offset = index * EXT4_FD_SIZE + EXT4_FD_FLAGS_OFFSET;
-        // SAFETY: FD_EXT4_DIR encodes an index in 0..4 and the flags word is
+        // SAFETY: the number of an open directory selects its row; the flags word is
         // aligned and contained in the selected ext4 descriptor row.
         unsafe {
             let base = ext4_files_pointer();
@@ -925,6 +947,20 @@ mod tests {
                 assert_eq!(state & !FD_TYPE_MASK, 0x80);
             }
         }
+    }
+
+    #[test]
+    fn directories_have_rows_apart_from_the_regular_files() {
+        let mut taken = [false; EXT4_FD_COUNT];
+        for number in 0..DIRECTORY_FD_COUNT {
+            let state = FD_EXT4_DIR | directory_bits(number) | 0x80;
+            assert_eq!(state & 0x7c, FD_EXT4_DIR);
+            let row = directory_row(state);
+            assert_eq!(row, directory_row_of(number));
+            assert!(!(FILE_FD_BASE..FILE_FD_END).contains(&row));
+            assert!(!core::mem::replace(&mut taken[row], true));
+        }
+        assert_eq!(directory_row(FD_EXT4_DIR | 3), 3);
     }
 
     #[test]

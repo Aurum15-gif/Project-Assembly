@@ -41,7 +41,12 @@ const EPOLL_CTL: u64 = 233;
 const TGKILL: u64 = 234;
 const SET_ROBUST_LIST: u64 = 273;
 const EPOLL_CREATE1: u64 = 291;
+const OPEN: u64 = 2;
 const CLOSE: u64 = 3;
+const LSEEK: u64 = 8;
+const PREAD: u64 = 17;
+const OPENAT: u64 = 257;
+const O_DIRECTORY: u64 = 0x1_0000;
 
 const WAIT: u64 = 0;
 const WAKE: u64 = 1;
@@ -320,6 +325,41 @@ fn use_many_pipes() -> ! {
     exit(0)
 }
 
+/// Many files and directories open at once, each with its own position.
+fn open_many_files() -> ! {
+    let mut files = [0u64; 100];
+    let mut directories = [0u64; 40];
+    for (index, file) in files.iter_mut().enumerate() {
+        let fd = call(OPEN, [c"/tests/thread".as_ptr() as u64, 0, 0, 0, 0, 0]);
+        require(fd > 2, 169);
+        *file = fd as u64;
+        require(call(LSEEK, [*file, index as u64, 0, 0, 0, 0]) == index as i64, 170);
+    }
+    for (index, directory) in directories.iter_mut().enumerate() {
+        let path = if index % 2 == 0 { c"/tests" } else { c"/bin" };
+        let fd = call(OPEN, [path.as_ptr() as u64, O_DIRECTORY, 0, 0, 0, 0]);
+        require(fd > 2, 171);
+        *directory = fd as u64;
+    }
+    for (index, file) in files.iter().enumerate() {
+        require(call(LSEEK, [*file, 0, 1, 0, 0, 0]) == index as i64, 172);
+        let (mut read, mut expected) = (0u8, 0u8);
+        require(call(PREAD, [files[0], &raw mut expected as u64, 1, index as u64, 0, 0]) == 1, 173);
+        require(call(READ, [*file, &raw mut read as u64, 1, 0, 0, 0]) == 1, 174);
+        require(read == expected, 175);
+    }
+    for (index, directory) in directories.iter().enumerate() {
+        // Only /tests has a file of this name.
+        let fd = call(OPENAT, [*directory, c"thread".as_ptr() as u64, 0, 0, 0, 0]);
+        require(if index % 2 == 0 { fd > 2 } else { fd == -2 }, 176);
+        require(fd < 0 || call(CLOSE, [fd as u64, 0, 0, 0, 0, 0]) == 0, 177);
+    }
+    for fd in files.iter().chain(&directories) {
+        require(call(CLOSE, [*fd, 0, 0, 0, 0, 0]) == 0, 178);
+    }
+    exit(0)
+}
+
 fn write_byte(fd: u64) {
     let byte = 1u8;
     require(call(WRITE, [fd, &raw const byte as u64, 1, 0, 0, 0]) == 1, 100);
@@ -564,6 +604,7 @@ extern "sysv64" fn run(stack: *const u64) -> ! {
         b'w' => check_epoll(),
         b'n' => check_event_files(),
         b's' => check_sockets(),
+        b'o' => open_many_files(),
         b'f' => loop {
             core::hint::spin_loop();
         },

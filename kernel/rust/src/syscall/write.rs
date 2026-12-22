@@ -82,7 +82,7 @@ fn regular_file_index(state: u32) -> Result<usize, i64> {
         return Err(ERRNO_EBADF);
     }
     let index = fd_table::object_index(state);
-    if index < 4 || index >= fd_table::EXT4_FD_COUNT {
+    if index < fd_table::FILE_FD_BASE || index >= fd_table::FILE_FD_END {
         return Err(ERRNO_EBADF);
     }
     Ok(index)
@@ -194,7 +194,7 @@ fn descriptor_record(state: u32) -> Result<*mut u8, i64> {
         return Err(ERRNO_EBADF);
     };
     // SAFETY: regular_file_index restricts the slot to one of the final four
-    // records in the fixed eight-entry ext4 descriptor table.
+    // records in the ext4 descriptor table.
     Ok(unsafe { ext4_files_pointer().add(offset) })
 }
 

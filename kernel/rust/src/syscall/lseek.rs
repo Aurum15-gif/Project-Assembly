@@ -135,7 +135,7 @@ where
             return ERRNO_EBADF;
         };
         // SAFETY: the descriptor state masks the row index to the fixed
-        // eight-entry ext4 open-description table.
+        // ext4 open-description table.
         let row = unsafe { files.add(row_offset) };
         // SAFETY: row is a selected entry in the fixed descriptor table.
         if unsafe { read_u32(row, FD_IN_USE_OFFSET) } != 1 {
@@ -181,11 +181,11 @@ where
         return ERRNO_ESPIPE;
     }
 
-    let index = (kind & fd_table::FD_EXT4_DIR_INDEX_MASK) as usize;
+    let index = fd_table::directory_row(kind);
     let Some(row_offset) = index.checked_mul(fd_table::EXT4_FD_SIZE) else {
         return ERRNO_EBADF;
     };
-    // SAFETY: the directory descriptor reserves exactly the first four rows.
+    // SAFETY: the number of an open directory selects a row in the table.
     let row = unsafe { files.add(row_offset) };
     // SAFETY: row is a selected entry in the fixed descriptor table.
     if unsafe { read_u32(row, FD_IN_USE_OFFSET) } != 1 {

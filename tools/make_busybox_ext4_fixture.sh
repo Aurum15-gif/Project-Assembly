@@ -78,6 +78,9 @@ test $? -eq 8 || exit 58
 /tests/thread leader
 test $? -eq 6 || exit 59
 /tests/thread many-pipes || exit 62
+/tests/thread open-files
+code=$?
+test $code -eq 0 || { echo "open file check $code failed"; exit 67; }
 /tests/thread watch
 code=$?
 test $code -eq 0 || { echo "epoll check $code failed"; exit 63; }

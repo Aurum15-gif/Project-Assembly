@@ -564,8 +564,9 @@ them, so each is built with the first item that does:
   private file pages, which keep their contents.
 - **Processes:** `execve` of non-PIE dynamic programs and of set-user-ID
   files with their owner's rights; copy-on-write memory;
-  user processes on the other processors; more than four regular
-  files open at once in the whole system.
+  user processes on the other processors. The whole system can
+  have 252 regular files and 64 directories open at once, but no more than
+  about 120 different ones, because it keeps 128 files' metadata in memory.
 - **Signals and terminals:** stopping and continuing processes (job control),
   `alarm` and `setitimer`, `int3` as `SIGTRAP`, `vhangup`.
 - **`/dev`, `/proc`, `/sys`:** `ptmx`, listing the built-in
