@@ -24,9 +24,11 @@ pub mod irq_frame;
 pub mod cpu_ap_entry;
 pub use irq_frame::IrqFrame;
 
+#[path = "../../src/mm/user_memory.rs"]
+pub mod user_memory;
+
 pub mod mm {
-    #[path = "../../../src/mm/user_memory.rs"]
-    pub mod user_memory;
+    pub use crate::user_memory;
 }
 
 #[path = "../../src/syscall/brk.rs"]
