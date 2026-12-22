@@ -24,6 +24,10 @@ const MAPPED: u64 = 1 << 9;
 const NO_WRITE: u64 = 1 << 10;
 /// The physical frame belongs to a file's ext4 arena, not the process pool.
 const BORROWED: u64 = 1 << 11;
+/// The page started as a copy of file contents. The file is not remembered,
+/// so the page can neither be dropped nor continued with zeros.
+const FROM_FILE: u64 = 1 << 52;
+const MARKS: u64 = NO_WRITE | BORROWED | FROM_FILE;
 const NO_EXECUTE: u64 = 1 << 63;
 const FRAME: u64 = 0x000F_FFFF_FFFF_F000;
 
@@ -160,14 +164,9 @@ const fn entry_address(table: u64, address: u64, level: u32) -> u64 {
     table + ((address >> level_shift(level)) & 511) * 8
 }
 
-fn leaf(frame: u64, access: Access, no_write: bool, borrowed: bool) -> u64 {
-    let mut entry = frame | MAPPED;
-    if no_write {
-        entry |= NO_WRITE;
-    }
-    if borrowed {
-        entry |= BORROWED;
-    }
+/// `marks` are the software bits from `MARKS`.
+fn leaf(frame: u64, access: Access, marks: u64) -> u64 {
+    let mut entry = frame | MAPPED | marks;
     if access.any() {
         entry |= PRESENT | USER;
         if access.write {
@@ -178,6 +177,12 @@ fn leaf(frame: u64, access: Access, no_write: bool, borrowed: bool) -> u64 {
         }
     }
     entry
+}
+
+/// The software bits of a mapped page. The loader's own entries have none;
+/// they hold the program image.
+const fn marks(entry: u64) -> u64 {
+    if entry & MAPPED == 0 { FROM_FILE } else { entry & MARKS }
 }
 
 impl<M: Memory, const WORDS: usize> AddressSpace<'_, M, WORDS> {
@@ -295,6 +300,7 @@ impl<M: Memory, const WORDS: usize> AddressSpace<'_, M, WORDS> {
         if physical_end > FRAME + PAGE {
             return Err(Error::NotMapped);
         }
+        let marks = BORROWED | if no_write { NO_WRITE } else { 0 };
         let pages = length / PAGE;
         if pages / 512 + SPARE_TABLES > self.pool.free {
             return Err(Error::NoMemory);
@@ -310,7 +316,7 @@ impl<M: Memory, const WORDS: usize> AddressSpace<'_, M, WORDS> {
             };
             let old = self.memory.read(slot);
             let physical = physical_start + index * PAGE;
-            self.replace(page, slot, leaf(physical, access, no_write, true));
+            self.replace(page, slot, leaf(physical, access, marks));
             if old & BORROWED == 0 {
                 self.pool.release(old & FRAME);
             }
@@ -364,8 +370,9 @@ impl<M: Memory, const WORDS: usize> AddressSpace<'_, M, WORDS> {
                 }
             }
         }
+        let marks = if no_write { NO_WRITE } else { 0 } | if fill.is_some() { FROM_FILE } else { 0 };
         let old = self.memory.read(slot);
-        self.replace(page, slot, leaf(frame, access, no_write, false));
+        self.replace(page, slot, leaf(frame, access, marks));
         if old & BORROWED == 0 {
             self.pool.release(old & FRAME);
         }
@@ -433,8 +440,7 @@ impl<M: Memory, const WORDS: usize> AddressSpace<'_, M, WORDS> {
             if entry == 0 {
                 return Err(Error::NotMapped);
             }
-            let no_write = entry & NO_WRITE != 0;
-            if no_write && access.write {
+            if entry & NO_WRITE != 0 && access.write {
                 return Err(Error::Denied);
             }
             let mut frame = entry & FRAME;
@@ -442,12 +448,75 @@ impl<M: Memory, const WORDS: usize> AddressSpace<'_, M, WORDS> {
                 frame = self.pool.allocate().ok_or(Error::NoMemory)?;
                 self.memory.zero_frame(frame);
             }
-            let borrowed = entry & BORROWED != 0;
             let slot = self.slot_or_create(page)?;
-            self.replace(page, slot, leaf(frame, access, no_write, borrowed));
+            self.replace(page, slot, leaf(frame, access, marks(entry)));
             page += PAGE;
         }
         Ok(())
+    }
+
+    /// Whether every page of the page-aligned range is mapped, with any rights.
+    pub fn is_mapped(&self, start: u64, end: u64) -> bool {
+        (start..end).step_by(PAGE as usize)
+            .all(|page| matches!(self.slot(page), Slot::Page(_, entry) if entry != 0))
+    }
+
+    /// The rights of a mapped page that started as zeros.
+    pub fn zero_page_access(&self, page: u64) -> Option<Access> {
+        let Slot::Page(_, entry) = self.slot(page) else { return None };
+        let present = entry & PRESENT != 0;
+        (entry != 0 && marks(entry) == 0).then_some(Access {
+            read: present, write: entry & WRITE != 0, execute: present && entry & NO_EXECUTE == 0,
+        })
+    }
+
+    /// Move `size` bytes of mappings, contents and rights included, to a range
+    /// that does not overlap and whose old mappings go. On failure nothing has
+    /// moved.
+    pub fn relocate(&mut self, from: u64, to: u64, size: u64) -> Result<(), Error> {
+        for offset in (0..size).step_by(PAGE as usize) {
+            self.slot_or_create(to + offset)?;
+        }
+        self.unmap(to, to + size);
+        for offset in (0..size).step_by(PAGE as usize) {
+            let Slot::Page(old, entry) = self.slot(from + offset) else { continue };
+            let new = self.slot_or_create(to + offset)?;
+            self.replace(from + offset, old, 0);
+            self.replace(to + offset, new, entry);
+        }
+        Ok(())
+    }
+
+    /// Forget the contents of the pages that started as zeros, so that they
+    /// are zero again. Other pages keep theirs. Returns whether the whole range
+    /// is mapped.
+    pub fn discard(&mut self, start: u64, end: u64) -> bool {
+        let mut complete = true;
+        let mut page = start;
+        while page < end {
+            page = match self.slot(page) {
+                Slot::Page(slot, entry) => {
+                    let frame = entry & FRAME;
+                    if entry == 0 {
+                        complete = false;
+                    } else if marks(entry) == 0 && frame != 0 {
+                        if entry & PRESENT != 0 {
+                            self.memory.zero_frame(frame);
+                        } else {
+                            // It needs no frame until it gets rights.
+                            self.replace(page, slot, entry & !FRAME);
+                            self.pool.release(frame);
+                        }
+                    }
+                    page + PAGE
+                }
+                Slot::Hole(size) | Slot::Large(size) => {
+                    complete = false;
+                    (page & !(size - 1)) + size
+                }
+            };
+        }
+        complete
     }
 }
 
@@ -1087,7 +1156,7 @@ pub(crate) mod tests {
         assert_eq!(entry(&space, AT) & (PRESENT | FRAME), frame);
         assert!(!space.is_free(AT, AT + PAGE));
         space.protect(AT, AT + PAGE, R).unwrap();
-        assert_eq!(entry(&space, AT), leaf(frame, R, false, false));
+        assert_eq!(entry(&space, AT), leaf(frame, R, 0));
         // Reserved address space takes no frame until it gets rights.
         let free = space.pool.free;
         space.map_zero(AT + PAGE, AT + 3 * PAGE, NONE).unwrap();
@@ -1097,6 +1166,64 @@ pub(crate) mod tests {
         assert!(space.accessible(AT + PAGE, PAGE, true));
         assert_eq!(space.protect(AT + 2 * PAGE, AT + 4 * PAGE, R), Err(Error::NotMapped));
         assert!(space.accessible(AT + 2 * PAGE, PAGE, false));
+    }
+
+    #[test]
+    fn moved_pages_keep_frames_and_rights() {
+        let mut pool = pool();
+        let mut space = space(&mut pool);
+        let to = AT + (1 << 30);
+        space.map_zero(AT, AT + PAGE, RW).unwrap();
+        space.map_zero(AT + PAGE, AT + 2 * PAGE, NONE).unwrap();
+        space.map_zero(to, to + PAGE, R).unwrap();
+        let before = [entry(&space, AT), entry(&space, AT + PAGE)];
+        let free = space.pool.free;
+        space.memory.flushed.clear();
+        space.relocate(AT, to, 2 * PAGE).unwrap();
+        assert_eq!([entry(&space, to), entry(&space, to + PAGE)], before);
+        assert!(space.is_free(AT, AT + 2 * PAGE) && space.is_mapped(to, to + 2 * PAGE));
+        assert!(!space.is_mapped(to, to + 3 * PAGE));
+        // The page that was there is free again.
+        assert_eq!(space.pool.free, free + 1);
+        assert!([AT, to].iter().all(|page| space.memory.flushed.contains(page)));
+    }
+
+    #[test]
+    fn a_failed_move_changes_nothing() {
+        let mut pool = pool();
+        let mut space = space(&mut pool);
+        space.map_zero(AT, AT + PAGE, RW).unwrap();
+        let before = entry(&space, AT);
+        while space.pool.allocate().is_some() {}
+        assert_eq!(space.relocate(AT, AT + (1 << 40), PAGE), Err(Error::NoMemory));
+        assert_eq!(entry(&space, AT), before);
+    }
+
+    #[test]
+    fn discarded_pages_are_zero_unless_they_came_from_a_file() {
+        let mut pool = pool();
+        let mut space = space(&mut pool);
+        space.map_zero(AT, AT + 2 * PAGE, RW).unwrap();
+        space.map(AT + 2 * PAGE, AT + 3 * PAGE, RW, false, Some(|_, _| Ok(()))).unwrap();
+        let frames = [0, 1, 2].map(|index| entry(&space, AT + index * PAGE) & FRAME);
+        for frame in frames {
+            space.memory.write(frame + 8, 5);
+        }
+        space.protect(AT + PAGE, AT + 2 * PAGE, NONE).unwrap();
+        // Changing rights does not forget where a page came from.
+        space.protect(AT + 2 * PAGE, AT + 3 * PAGE, R).unwrap();
+        let free = space.pool.free;
+        assert!(space.discard(AT, AT + 3 * PAGE));
+        assert_eq!(space.memory.read(frames[0] + 8), 0);
+        assert_eq!(space.memory.read(frames[2] + 8), 5);
+        assert_eq!(space.pool.free, free + 1);
+        assert!(space.is_mapped(AT + PAGE, AT + 2 * PAGE));
+        space.protect(AT + PAGE, AT + 2 * PAGE, R).unwrap();
+        let frame = entry(&space, AT + PAGE) & FRAME;
+        assert_eq!(space.memory.read(frame + 8), 0);
+        assert!(!space.discard(AT, AT + 4 * PAGE));
+        assert_eq!(space.zero_page_access(AT), Some(RW));
+        assert_eq!(space.zero_page_access(AT + 2 * PAGE), None);
     }
 
     #[test]
@@ -1173,7 +1300,7 @@ pub(crate) mod tests {
             let entry = space.memory.read(entry_address(table, AT, level));
             assert_eq!(entry & (PRESENT | USER | WRITE | NO_EXECUTE), PRESENT | USER | WRITE);
         }
-        assert_eq!(entry(&space, AT), leaf(0xD000, RW, false, false));
+        assert_eq!(entry(&space, AT), leaf(0xD000, RW, FROM_FILE));
         // An image frame does not enter the pool.
         let free = space.pool.free;
         space.unmap(AT, AT + PAGE);

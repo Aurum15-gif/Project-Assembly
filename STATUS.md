@@ -38,7 +38,7 @@ Each area lists what works today and the test that shows it.
 | Multicore | AP startup through the real-mode trampoline, per-CPU state, TLB shootdown | boot test (all QEMU vCPUs come online) |
 | User mode | Ring 3 entry, `syscall`/`sysret`, static ELF loading | `make qemu-user-write-return-test`, `make qemu-user-exit-status-test` |
 | Storage | NVMe and PCI discovery; ext4 reading and in-place overwrite with on-demand inode, directory, extent and symlink reads | `make qemu-ext4-test` |
-| Linux syscalls | Files, directories, paths, symlinks, `stat` family, memory mapping, process identity, enough to run a BusyBox shell script | `make busybox-test` |
+| Linux syscalls | Files, directories, paths, symlinks, `stat` family, memory mapping with `mremap` and `MADV_DONTNEED`, process identity, enough to run a BusyBox shell script | `make busybox-test` |
 | Terminal | Serial input and output with line editing, echo, termios settings, a controlled session, and waiting `read`, `poll` and `select` | Rust `cargo test`, boot test (`/init` probe) |
 | Signals | Sending, handlers, masks, interrupted waits, `SIGCHLD` and terminal signals; page faults and other processor exceptions of a program run its handler or end it, not the kernel | Rust `cargo test`, `make busybox-test` (`trap`, `kill`, `wait` and a program that faults) |
 | Debian | An unmodified Debian starts its own `init`, asks for name and password on the serial console and runs commands in the login shell | `make debian-test` |
@@ -543,8 +543,9 @@ them, so each is built with the first item that does:
 
 - **Memory:** `MAP_SHARED` aliases 4 KiB-block ext4 snapshot frames for
   coherent shared I/O and writeback; once a file is shared-mapped, resizing
-  it returns `EBUSY` until restart. Still missing: `mremap`,
-  `MADV_DONTNEED` and a heap over 1 MiB.
+  it returns `EBUSY` until restart. Still missing: a heap
+  over 1 MiB, growing a mapped file with `mremap`, and `MADV_DONTNEED` for
+  private file pages, which keep their contents.
 - **Processes:** `execve` of non-PIE dynamic programs and of set-user-ID
   files with their owner's rights; copy-on-write memory;
   interrupting a process that makes no system calls; user processes on the

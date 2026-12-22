@@ -68,7 +68,11 @@ pub(super) fn msync(address: u64, length: u64, flags: u32) -> i64 {
     check_pages(address, length, ENOMEM)
 }
 
-/// Every hint is accepted and ignored.
+/// The one advice that programs rely on: the pages must read as zeros.
+#[cfg(target_os = "none")]
+pub(super) const MADV_DONTNEED: u32 = 4;
+
+/// Every other advice is only a hint; it is accepted and ignored.
 pub(super) fn advise(address: u64) -> i64 {
     if address & PAGE_MASK != 0 { EINVAL } else { 0 }
 }
