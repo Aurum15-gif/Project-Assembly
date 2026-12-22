@@ -72,7 +72,8 @@ class LoginSessionTest(unittest.TestCase):
         self.assertEqual(session.feed(b"\r\nWelcome\r\n$ "), COMMAND)
         self.assertNotIn(MARKER, COMMAND)
         self.assertTrue(COMMAND.endswith(b"\r"))
-        self.assertIsNone(session.feed(COMMAND))
+        # A serial TTY echoes the entered command and terminates that line.
+        self.assertIsNone(session.feed(COMMAND + b"\r\n"))
         self.assertEqual(session.state, "COMMAND_NOT_CONFIRMED")
         self.assertIsNone(session.feed(MARKER[:9]))
         self.assertIsNone(session.feed(MARKER[9:] + b"\r\n"))
