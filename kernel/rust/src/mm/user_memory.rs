@@ -461,13 +461,22 @@ impl<M: Memory, const WORDS: usize> AddressSpace<'_, M, WORDS> {
             .all(|page| matches!(self.slot(page), Slot::Page(_, entry) if entry != 0))
     }
 
+    /// The rights of any mapped page, including a file-backed page.
+    pub fn page_access(&self, page: u64) -> Option<Access> {
+        let Slot::Page(_, entry) = self.slot(page) else { return None };
+        if entry == 0 {
+            return None;
+        }
+        let present = entry & PRESENT != 0;
+        Some(Access {
+            read: present, write: entry & WRITE != 0, execute: present && entry & NO_EXECUTE == 0,
+        })
+    }
+
     /// The rights of a mapped page that started as zeros.
     pub fn zero_page_access(&self, page: u64) -> Option<Access> {
         let Slot::Page(_, entry) = self.slot(page) else { return None };
-        let present = entry & PRESENT != 0;
-        (entry != 0 && marks(entry) == 0).then_some(Access {
-            read: present, write: entry & WRITE != 0, execute: present && entry & NO_EXECUTE == 0,
-        })
+        (entry != 0 && marks(entry) == 0).then(|| self.page_access(page)).flatten()
     }
 
     /// Move `size` bytes of mappings, contents and rights included, to a range
