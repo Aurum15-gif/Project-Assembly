@@ -64,8 +64,8 @@ pub(crate) struct FileMapping {
     start: u64,
     end: u64,
     node: u64,
-    offset: u64,
-    file_size: u64,
+    offset: u32,
+    file_size: u32,
 }
 
 impl FileMapping {
@@ -115,7 +115,8 @@ impl FileMappings {
             if mapping.end > end {
                 let mut right = mapping;
                 right.start = end;
-                right.offset = right.offset.saturating_add(end.saturating_sub(mapping.start));
+                right.offset = (u64::from(mapping.offset).saturating_add(end.saturating_sub(mapping.start)))
+                    .min(u64::from(u32::MAX)) as u32;
                 if !Self::push(&mut next, right) {
                     return false;
                 }
@@ -321,7 +322,9 @@ fn mmap_tracked<M: Memory, const WORDS: usize>(
     if !shared {
         if let Some(file) = file {
             if !next.insert(FileMapping {
-                start, end, node: file.node, offset, file_size: file.size,
+                start, end, node: file.node,
+                offset: offset.min(u64::from(u32::MAX)) as u32,
+                file_size: file.size.min(u64::from(u32::MAX)) as u32,
             }) {
                 return ENOMEM;
             }
@@ -422,13 +425,13 @@ fn grow_mapping<M: Memory, const WORDS: usize>(
 ) -> Result<(), Error> {
     if let Some(backing) = backing {
         let mut fill = |index: u64, frame: u64| {
-            let Some(from) = backing.offset
+            let Some(from) = u64::from(backing.offset)
                 .checked_add(from_offset)
                 .and_then(|offset| index.checked_mul(PAGE).and_then(|delta| offset.checked_add(delta)))
             else {
                 return Err(EOVERFLOW);
             };
-            let count = backing.file_size.saturating_sub(from).min(PAGE);
+            let count = u64::from(backing.file_size).saturating_sub(from).min(PAGE);
             if count == 0 { Ok(()) } else { read(backing.node, from, count, frame) }
         };
         space.map(start, end, access, false, Some(&mut fill))
@@ -616,10 +619,10 @@ fn discard_tracked<M: Memory, const WORDS: usize>(
                 page += PAGE;
                 continue;
             };
-            let Some(from) = backing.offset.checked_add(page - backing.start) else {
+            let Some(from) = u64::from(backing.offset).checked_add(page - backing.start) else {
                 return EOVERFLOW;
             };
-            let count = backing.file_size.saturating_sub(from).min(PAGE);
+            let count = u64::from(backing.file_size).saturating_sub(from).min(PAGE);
             let mut fill = |_, frame| {
                 if count == 0 { Ok(()) } else { read(backing.node, from, count, frame) }
             };
@@ -999,7 +1002,7 @@ mod tests {
         assert!(mappings.at(at).is_some());
         assert!(mappings.at(at + PAGE).is_none());
         let right = mappings.at(at + 2 * PAGE).unwrap();
-        assert_eq!((right.start, right.offset), (at + 2 * PAGE, 2 * PAGE));
+        assert_eq!((right.start, u64::from(right.offset)), (at + 2 * PAGE, 2 * PAGE));
         assert!(space.is_mapped(at, at + PAGE));
         assert!(space.is_free(at + PAGE, at + 2 * PAGE));
         assert!(space.is_mapped(at + 2 * PAGE, at + 3 * PAGE));
