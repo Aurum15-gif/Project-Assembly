@@ -10,7 +10,7 @@ import struct
 import unittest
 
 from elf64_model import ext4_directory_records, linux_ext4_root_lookup, LINUX_EIO
-from ext4_model import ext4_stream_directory_lookup
+from ext4_model import EXT4_CACHE_BYTES, ext4_stream_directory_lookup
 import rust_harness
 
 
@@ -193,8 +193,8 @@ class DirectoryTests(unittest.TestCase):
                 self.check(broken, block, 0, 1, flag)
                 # Arena-sized directories are permitted; an oversized buffer
                 # is rejected before any record is inspected.
-                self.check(data * (4194304 // block), block, 4194304, 0, flag)
-                self.check(data * (4194304 // block + 1), block, 0, 1, flag)
+                self.check(data * (EXT4_CACHE_BYTES // block), block, EXT4_CACHE_BYTES, 0, flag)
+                self.check(data * (EXT4_CACHE_BYTES // block + 1), block, 0, 1, flag)
             self.check(data, 512, 0, 1)
             self.check(data, 1536, 0, 1)
             self.check(data, 8192, 0, 1)

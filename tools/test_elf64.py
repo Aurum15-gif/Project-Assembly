@@ -11,6 +11,7 @@ import rust_harness
 from rust_harness import SyscallFrame as _SyscallFrame
 
 from elf64_model import ELF64_ET_DYN, inspect_elf64_metadata
+from ext4_model import EXT4_CACHE_BYTES
 from inspect_debian_elf import inspect_debian_root
 from elf64_model import (
     ELF64_DYN_LOAD_BASE, ELF64_INTERP_LOAD_BASE, ELF64_PROCESS_HEAP_PAGE_COUNT, ELF64_MAX_USER_PAGES,
@@ -4304,7 +4305,7 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(tell(duplicate), 2)
         self.assertEqual(write(writer, b"12345"), 5)
         self.assertEqual(tell(duplicate), 7)
-        self.assertEqual(write(writer, b"!", 1 << 22), -LINUX_ENOSPC)
+        self.assertEqual(write(writer, b"!", EXT4_CACHE_BYTES), -LINUX_ENOSPC)
         self.assertEqual(write(writer, b""), 0)
         self.assertEqual(write(writer, b"!", (1 << 64) - 1), -LINUX_EINVAL)
         self.assertEqual(pread(reader, 0, 9), (7, b"ab12345"))

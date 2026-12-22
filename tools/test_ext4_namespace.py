@@ -10,9 +10,10 @@ import struct
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 import rust_harness
-from ext4_model import (Ext4MountError, ext4_build_namespace, ext4_read_file_range,
+from ext4_model import (EXT4_CACHE_BYTES, Ext4MountError, ext4_build_namespace, ext4_read_file_range,
                         ext4_read_original_range, ext4_read_uses_disk,
                         ext4_materialize_original, ext4_namespace_inode_referenced,
                         ext4_discover_regular_row, ext4_namespace_lookup, ext4_reclaim_metadata_rows,
@@ -1524,7 +1525,7 @@ class NamespaceTests(unittest.TestCase):
         self.mount(records, blocks, 4)
         self.mount(records, {(2, 0): None}, 4)
         self.mount(records, blocks, 1, size=8192)
-        self.mount(records, blocks, 1, capacity=4194305)
+        self.mount(records, blocks, 1, capacity=EXT4_CACHE_BYTES + 1)
         self.mount(records, blocks, 3, capacity=4096)
         self.mount({**records, 7: inode(0o040755, 4096)}, blocks, 2)
 
@@ -1796,7 +1797,7 @@ class SnapshotIOFixture(unittest.TestCase):
 
     def setUp(self):
         self.ns = self.record(c.c_ubyte * CONTEXT_SIZE, "ext4_namespace")
-        self.free = self.record(c.c_ubyte * 4096, "ext4_snapshot_free_blocks")
+        self.free = self.record(c.c_ubyte * (EXT4_CACHE_BYTES // 1024), "ext4_snapshot_free_blocks")
         self.saved = self.record(c.c_uint32 * 128, "ext4_snapshot_capacities")
         self.state = self.record(c.c_uint8, "kernel_user_snapshot_dirty")
         self.dirty = self.record(c.c_uint8 * 128, "ext4_snapshot_dirty_rows")
@@ -3485,6 +3486,10 @@ class SnapshotGrowthTests(SnapshotIOFixture):
 
     def setUp(self):
         super().setUp()
+        # The kernel uses an arena of this size if it finds no larger one.
+        limit = mock.patch("elf64_model.EXT4_CACHE_BYTES", len(self.arena))
+        limit.start()
+        self.addCleanup(limit.stop)
         self.layout()
 
     def layout(self, block=4096, used=4096, capacity=4 * 1024 * 1024, size=5, kind=1):
