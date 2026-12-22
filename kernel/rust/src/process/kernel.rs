@@ -5,7 +5,7 @@ use super::signal_frame::{information, places, SignalFrame, FRAME_SIZE};
 use super::*;
 use crate::irq_frame::IrqFrame;
 use crate::mm::user_memory::{kernel as memory, PAGE};
-use crate::syscall::{credentials, fd_table, nr, robust_list, rseq, sigaltstack, signal_state, terminal, plan_query::{kernel_user_range_readable, kernel_user_range_writable}, set_tid_address};
+use crate::syscall::{credentials, event_files, fd_table, nr, robust_list, rseq, sigaltstack, signal_state, terminal, plan_query::{kernel_user_range_readable, kernel_user_range_writable}, set_tid_address};
 use core::arch::asm;
 use core::mem::size_of;
 
@@ -394,6 +394,11 @@ pub fn pending_signals() -> u64 {
     table().pending_signals()
 }
 
+/// How many signals were ever sent.
+pub fn sent_signals() -> u32 {
+    table().sent
+}
+
 /// Take a waiting signal that is in `wanted`, with its `siginfo_t`.
 pub fn take_signal(wanted: u64) -> Option<(u32, [u32; 32])> {
     let (signal, sender) = table().take_signal(wanted)?;
@@ -580,7 +585,7 @@ fn go_on(
         }
 
         let before = loop {
-            if terminal::poll() {
+            if terminal::poll() | event_files::poll() {
                 table.changes = table.changes.wrapping_add(1);
             }
             send_terminal_signals(table);

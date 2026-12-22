@@ -25,6 +25,8 @@ pub const FD_EXT4_DIR_INDEX_MASK: u32 = 3;
 /// An `epoll` instance. It also has the eventfd bit, because most calls treat
 /// both alike: as files without a name, a size or a position.
 pub const FD_EPOLL: u32 = 0x8000;
+/// A `timerfd` or `signalfd`, which has the eventfd bit for the same reason.
+pub const FD_EVENT_FILE: u32 = 0x4000;
 /// Everything but the close-on-exec flag.
 pub const FD_TYPE_MASK: u32 = 0xff7f;
 const HIGH_INDEX_MASK: u32 = 0x1f00;
@@ -381,6 +383,10 @@ pub extern "sysv64" fn kernel_user_fd_acquire_impl(_fd: u64, state: u32) {
         super::epoll::acquire(state);
         return;
     }
+    if state & FD_EVENT_FILE != 0 {
+        super::event_files::acquire(state);
+        return;
+    }
     // Classify resource kinds before interpreting index bits: the ext4
     // directory marker overlaps low index bits used by other descriptor kinds.
     if state & FD_EXT4_READ != 0 {
@@ -456,6 +462,10 @@ pub extern "sysv64" fn kernel_user_fd_release_impl(fd: u64) {
     }
     if state & FD_EPOLL != 0 {
         super::epoll::release(state);
+        return;
+    }
+    if state & FD_EVENT_FILE != 0 {
+        super::event_files::release(state);
         return;
     }
 
@@ -548,6 +558,10 @@ pub fn get_status_flags(fd: u64) -> i64 {
     if is_terminal(kind) || device_index(kind).is_some() || kind & FD_EPOLL != 0 {
         return O_RDWR;
     }
+    if kind & FD_EVENT_FILE != 0 {
+        let nonblocking = super::event_files::is_nonblocking(kind);
+        return O_RDWR | if nonblocking { i64::from(O_NONBLOCK) } else { 0 };
+    }
 
     if kind & u32::from(FD_EXT4_READ) != 0 {
         let index = object_index(kind);
@@ -635,6 +649,10 @@ pub fn set_status_flags(fd: u64, flags: u64) -> i64 {
         return 0;
     }
     if device_index(kind).is_some() || kind & FD_EPOLL != 0 {
+        return 0;
+    }
+    if kind & FD_EVENT_FILE != 0 {
+        super::event_files::set_nonblocking(kind, set_nonblock);
         return 0;
     }
 

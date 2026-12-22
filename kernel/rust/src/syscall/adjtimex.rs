@@ -23,6 +23,11 @@ fn read_tsc() -> u64 {
     (u64::from(high) << 32) | u64::from(low)
 }
 
+/// Nanoseconds since the kernel started.
+pub(super) fn elapsed_nanoseconds(tsc_base: u64, tsc_hz: u64) -> u64 {
+    elapsed_nanoseconds_at(read_tsc(), tsc_base, tsc_hz)
+}
+
 fn elapsed_nanoseconds_at(tsc_now: u64, tsc_base: u64, tsc_hz: u64) -> u64 {
     if tsc_hz == 0 {
         return 0;

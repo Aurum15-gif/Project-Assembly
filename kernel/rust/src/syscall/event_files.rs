@@ -1,0 +1,490 @@
+//! Linux `timerfd` and `signalfd`: timers and waiting signals that a program
+//! reads from a descriptor and can wait for together with other descriptors.
+
+#[cfg(not(test))]
+use super::fd_table::{self, FD_EVENTFD, FD_EVENT_FILE};
+#[cfg(not(test))]
+use super::plan_query::{kernel_user_range_readable, kernel_user_range_writable};
+
+const FILES: usize = 32;
+const SECOND: u64 = 1_000_000_000;
+/// Later times count as this one, about 290 years after 1970.
+const LAST_SECOND: u64 = i64::MAX as u64 / SECOND;
+
+#[cfg(not(test))]
+const EBADF: i64 = -9;
+#[cfg(not(test))]
+const EAGAIN: i64 = -11;
+#[cfg(not(test))]
+const EFAULT: i64 = -14;
+const EINVAL: i64 = -22;
+#[cfg(not(test))]
+const ENFILE: i64 = -23;
+#[cfg(not(test))]
+const EMFILE: i64 = -24;
+const ECANCELED: i64 = -125;
+
+/// Nanoseconds since the start, and the second of the wall clock then.
+#[derive(Clone, Copy)]
+struct Now {
+    elapsed: u64,
+    epoch: u64,
+}
+
+#[derive(Clone, Copy)]
+struct Timer {
+    /// Whether it follows the wall clock when someone sets that.
+    wall: bool,
+    /// Whether setting the wall clock is reported to the reader.
+    cancel: bool,
+    /// The second of the wall clock at the start, when it was last looked at.
+    epoch: u64,
+    /// The next expiry on the timer's clock, or zero, and the time between
+    /// expiries, or zero.
+    next: u64,
+    interval: u64,
+    /// The expiries that waiting programs were woken for.
+    noticed: u64,
+}
+
+impl Timer {
+    const STOPPED: Self =
+        Self { wall: false, cancel: false, epoch: 0, next: 0, interval: 0, noticed: 0 };
+
+    fn time(&self, now: Now) -> u64 {
+        let start = if self.wall { now.epoch.saturating_mul(SECOND) } else { 0 };
+        now.elapsed.saturating_add(start)
+    }
+
+    /// The expiries that nobody has read yet.
+    fn expiries(&self, now: Now) -> u64 {
+        let time = self.time(now);
+        if self.next == 0 || time < self.next {
+            return 0;
+        }
+        (time - self.next).checked_div(self.interval).map_or(1, |more| more + 1)
+    }
+
+    /// The expiry after `count` more of them.
+    fn after(&self, count: u64) -> u64 {
+        self.next.saturating_add(count.saturating_mul(self.interval))
+    }
+
+    fn is_canceled(&self, now: Now) -> bool {
+        self.cancel && self.epoch != now.epoch
+    }
+
+    fn read(&mut self, now: Now) -> Result<u64, i64> {
+        if self.is_canceled(now) {
+            self.epoch = now.epoch;
+            return Err(ECANCELED);
+        }
+        let count = self.expiries(now);
+        if count != 0 {
+            self.next = if self.interval == 0 { 0 } else { self.after(count) };
+            self.noticed = 0;
+        }
+        Ok(count)
+    }
+
+    /// The interval and the time that is left.
+    fn left(&self, now: Now) -> [u64; 2] {
+        let next = match (self.expiries(now), self.interval) {
+            (0, _) => self.next,
+            (_, 0) => 0,
+            (count, _) => self.after(count),
+        };
+        [self.interval, if next == 0 { 0 } else { next - self.time(now) }]
+    }
+
+    /// Set it to expire at or after `first`, which is zero to stop it.
+    fn set(first: u64, interval: u64, absolute: bool, wall_clock: bool, cancel: bool, now: Now) -> Self {
+        let wall = absolute && wall_clock;
+        let mut timer =
+            Self { wall, cancel: cancel && wall, epoch: now.epoch, interval, ..Self::STOPPED };
+        timer.next = match (first, absolute) {
+            (0, _) => 0,
+            (_, true) => first,
+            (_, false) => timer.time(now).saturating_add(first),
+        };
+        timer
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Kind {
+    Free,
+    /// A timer, and whether it was made for the wall clock.
+    Timer(Timer, bool),
+    /// Waits for these signals.
+    Signals(u64),
+}
+
+#[derive(Clone, Copy)]
+struct File {
+    users: u32,
+    nonblocking: bool,
+    /// Grows with everything that happens to a timer.
+    changes: u32,
+    kind: Kind,
+}
+
+static mut TABLE: [File; FILES] =
+    [File { users: 0, nonblocking: false, changes: 0, kind: Kind::Free }; FILES];
+
+fn table() -> &'static mut [File; FILES] {
+    // SAFETY: system calls run one at a time, and no caller keeps this
+    // reference while it calls something that takes another one.
+    unsafe { &mut *core::ptr::addr_of_mut!(TABLE) }
+}
+
+fn file(state: u32) -> Option<&'static mut File> {
+    table().get_mut(super::fd_table::object_index(state))
+}
+
+fn now() -> Now {
+    let (base, hz, epoch) = super::clock_entry::clock_snapshot();
+    Now { elapsed: super::adjtimex::elapsed_nanoseconds(base, hz), epoch }
+}
+
+/// The signals that wait for the running thread.
+fn waiting_signals() -> u64 {
+    #[cfg(target_os = "none")]
+    return crate::process::kernel::pending_signals();
+    #[cfg(not(target_os = "none"))]
+    0
+}
+
+/// How many signals were ever sent.
+fn sent_signals() -> u32 {
+    #[cfg(target_os = "none")]
+    return crate::process::kernel::sent_signals();
+    #[cfg(not(target_os = "none"))]
+    0
+}
+
+/// Whether there is something to read.
+pub(super) fn is_ready(state: u32) -> bool {
+    match file(state).map(|file| file.kind) {
+        Some(Kind::Timer(timer, _)) => {
+            let now = now();
+            timer.is_canceled(now) || timer.expiries(now) != 0
+        }
+        Some(Kind::Signals(wanted)) => waiting_signals() & wanted != 0,
+        _ => false,
+    }
+}
+
+/// A number that changes whenever something new arrives.
+pub(super) fn activity(state: u32) -> u32 {
+    let Some(file) = file(state) else { return 0 };
+    match file.kind {
+        Kind::Timer(timer, _) => file.changes.wrapping_add(timer.expiries(now()) as u32),
+        _ => file.changes.wrapping_add(sent_signals()),
+    }
+}
+
+/// Whether a timer has expired since the last look, so that programs that
+/// wait have to look again.
+#[cfg(target_os = "none")]
+pub(crate) fn poll() -> bool {
+    let now = now();
+    let mut any = false;
+    for file in table() {
+        if let Kind::Timer(timer, _) = &mut file.kind {
+            let count = timer.expiries(now);
+            any |= count > timer.noticed;
+            timer.noticed = count;
+        }
+    }
+    any
+}
+
+pub(super) fn acquire(state: u32) {
+    if let Some(file) = file(state) {
+        file.users += 1;
+    }
+}
+
+pub(super) fn release(state: u32) {
+    let Some(file) = file(state) else { return };
+    file.users = file.users.saturating_sub(1);
+    if file.users == 0 {
+        file.kind = Kind::Free;
+        super::epoll::forget(state);
+    }
+}
+
+pub(super) fn is_nonblocking(state: u32) -> bool {
+    file(state).is_some_and(|file| file.nonblocking)
+}
+
+pub(super) fn set_nonblocking(state: u32, nonblocking: bool) {
+    if let Some(file) = file(state) {
+        file.nonblocking = nonblocking;
+    }
+}
+
+#[cfg(not(test))]
+fn create(kind: Kind, flags: u32) -> i64 {
+    const O_NONBLOCK: u32 = 0x800;
+    const O_CLOEXEC: u32 = 0x80000;
+    if flags & !(O_NONBLOCK | O_CLOEXEC) != 0 {
+        return EINVAL;
+    }
+    let fd = fd_table::kernel_user_fd_lowest_free_impl(0);
+    if fd >= fd_table::NOFILE_LIMIT as u64 {
+        return EMFILE;
+    }
+    let Some(index) = table().iter().position(|file| file.users == 0) else { return ENFILE };
+    let state = FD_EVENT_FILE | FD_EVENTFD | fd_table::object_bits(index);
+    if let Some(file) = file(state) {
+        *file = File { users: 1, nonblocking: flags & O_NONBLOCK != 0, changes: 0, kind };
+    }
+    let close = if flags & O_CLOEXEC != 0 { !fd_table::FD_TYPE_MASK & 0xff } else { 0 };
+    fd_table::kernel_user_fd_store_impl(fd, state | close);
+    fd as i64
+}
+
+/// The file behind a descriptor.
+#[cfg(not(test))]
+fn open_file(fd: u64) -> Result<&'static mut File, i64> {
+    match fd_table::kernel_user_fd_state_impl(u64::from(fd as u32)) {
+        0 => Err(EBADF),
+        state if state & FD_EVENT_FILE != 0 => file(state).ok_or(EBADF),
+        _ => Err(EINVAL),
+    }
+}
+
+/// `timerfd_create`. The clocks that wake a sleeping computer are missing.
+#[cfg(not(test))]
+pub(super) fn create_timer(clock: u32, flags: u32) -> i64 {
+    const REALTIME: u32 = 0;
+    const MONOTONIC: u32 = 1;
+    const BOOTTIME: u32 = 7;
+    if !matches!(clock, REALTIME | MONOTONIC | BOOTTIME) {
+        return EINVAL;
+    }
+    create(Kind::Timer(Timer::STOPPED, clock == REALTIME), flags)
+}
+
+/// The nanoseconds of a `timespec`.
+fn nanoseconds([seconds, fraction]: [i64; 2]) -> Result<u64, i64> {
+    match (u64::try_from(seconds), u64::try_from(fraction)) {
+        (Ok(seconds), Ok(fraction)) if fraction < SECOND => {
+            Ok(seconds.min(LAST_SECOND - 1) * SECOND + fraction)
+        }
+        _ => Err(EINVAL),
+    }
+}
+
+/// Store an `itimerspec` for `timerfd_gettime`.
+#[cfg(not(test))]
+fn store_left(address: u64, [interval, left]: [u64; 2]) -> i64 {
+    if kernel_user_range_writable(address, 32) == 0 {
+        return EFAULT;
+    }
+    let words = [interval / SECOND, interval % SECOND, left / SECOND, left % SECOND];
+    // SAFETY: the whole record was just checked; it may be unaligned.
+    unsafe { (address as *mut [u64; 4]).write_unaligned(words) };
+    0
+}
+
+/// `timerfd_settime(fd, flags, new, old)`.
+#[cfg(not(test))]
+pub(super) fn set_timer(fd: u64, flags: u32, new: u64, old: u64) -> i64 {
+    const ABSOLUTE: u32 = 1;
+    const CANCEL_ON_SET: u32 = 2;
+    if kernel_user_range_readable(new, 32) == 0 {
+        return EFAULT;
+    }
+    // SAFETY: the whole record was just checked; it may be unaligned.
+    let [interval, first] = unsafe { (new as *const [[i64; 2]; 2]).read_unaligned() };
+    let result = nanoseconds(interval).and_then(|interval| {
+        let first = nanoseconds(first)?;
+        if flags & !(ABSOLUTE | CANCEL_ON_SET) != 0 {
+            return Err(EINVAL);
+        }
+        let file = open_file(fd)?;
+        let Kind::Timer(timer, wall_clock) = &mut file.kind else { return Err(EINVAL) };
+        let now = now();
+        let left = timer.left(now);
+        file.changes = file.changes.wrapping_add(timer.expiries(now) as u32).wrapping_add(1);
+        let (absolute, cancel) = (flags & ABSOLUTE != 0, flags & CANCEL_ON_SET != 0);
+        *timer = Timer::set(first, interval, absolute, *wall_clock, cancel, now);
+        Ok(left)
+    });
+    match result {
+        Ok(left) if old != 0 => store_left(old, left),
+        Ok(_) => 0,
+        Err(error) => error,
+    }
+}
+
+/// `timerfd_gettime`.
+#[cfg(not(test))]
+pub(super) fn get_timer(fd: u64, current: u64) -> i64 {
+    match open_file(fd).map(|file| file.kind) {
+        Ok(Kind::Timer(timer, _)) => store_left(current, timer.left(now())),
+        Ok(_) => EINVAL,
+        Err(error) => error,
+    }
+}
+
+/// `signalfd4(fd, mask, size, flags)`, where -1 asks for a new descriptor.
+#[cfg(not(test))]
+pub(super) fn signals(fd: u64, mask: u64, size: u64, flags: u32) -> i64 {
+    /// `SIGKILL` and `SIGSTOP` cannot be waited for.
+    const NEVER: u64 = 1 << 8 | 1 << 18;
+    if size != 8 {
+        return EINVAL;
+    }
+    if kernel_user_range_readable(mask, 8) == 0 {
+        return EFAULT;
+    }
+    // SAFETY: the whole word was just checked; it may be unaligned.
+    let wanted = unsafe { (mask as *const u64).read_unaligned() } & !NEVER;
+    if fd as i32 == -1 {
+        return create(Kind::Signals(wanted), flags);
+    }
+    if flags & !0x80800 != 0 {
+        return EINVAL;
+    }
+    match open_file(fd) {
+        Ok(File { kind: Kind::Signals(old), changes, .. }) => {
+            *old = wanted;
+            *changes = changes.wrapping_add(1);
+            i64::from(fd as i32)
+        }
+        Ok(_) => EINVAL,
+        Err(error) => error,
+    }
+}
+
+/// The size of `struct signalfd_siginfo`.
+#[cfg(not(test))]
+const SIGNAL_BYTES: u64 = 128;
+
+/// Take waiting signals until the buffer is full.
+#[cfg(not(test))]
+fn read_signals(wanted: u64, buffer: u64, length: u64) -> i64 {
+    if length < SIGNAL_BYTES {
+        return EINVAL;
+    }
+    let mut stored = 0;
+    while length - stored >= SIGNAL_BYTES && waiting_signals() & wanted != 0 {
+        let address = buffer.wrapping_add(stored);
+        if kernel_user_range_writable(address, SIGNAL_BYTES) == 0 {
+            return if stored == 0 { EFAULT } else { stored as i64 };
+        }
+        #[cfg(target_os = "none")]
+        if let Some((_, info)) = crate::process::kernel::take_signal(wanted) {
+            // SAFETY: the whole record was just checked; it may be unaligned.
+            unsafe { (address as *mut [u32; 32]).write_unaligned(signal_record(info)) };
+        }
+        stored += SIGNAL_BYTES;
+    }
+    if stored == 0 { EAGAIN } else { stored as i64 }
+}
+
+/// A `siginfo_t` as a `struct signalfd_siginfo`.
+#[cfg(any(test, target_os = "none"))]
+fn signal_record(info: [u32; 32]) -> [u32; 32] {
+    let [signal, errno, code, _, pid, user, status, ..] = info;
+    let mut record = [0; 32];
+    let first = [signal, errno, code, pid, user, 0, 0, 0, 0, 0, status];
+    for (slot, word) in record.iter_mut().zip(first) {
+        *slot = word;
+    }
+    record
+}
+
+/// `read`.
+#[cfg(not(test))]
+pub(super) fn read(fd: u64, buffer: u64, length: u64) -> i64 {
+    let file = match open_file(fd) {
+        Ok(file) => file,
+        Err(error) => return error,
+    };
+    let result = match &mut file.kind {
+        Kind::Signals(wanted) => read_signals(*wanted, buffer, length),
+        Kind::Timer(..) if length < 8 => EINVAL,
+        Kind::Timer(timer, _) => match timer.read(now()) {
+            Ok(0) => EAGAIN,
+            Ok(_) if kernel_user_range_writable(buffer, 8) == 0 => EFAULT,
+            Ok(count) => {
+                file.changes = file.changes.wrapping_add(count as u32);
+                // SAFETY: the whole word was just checked; it may be unaligned.
+                unsafe { (buffer as *mut u64).write_unaligned(count) };
+                8
+            }
+            Err(error) => error,
+        },
+        Kind::Free => EBADF,
+    };
+    fd_table::wait_if_blocking(fd, result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(elapsed: u64) -> Now {
+        Now { elapsed, epoch: 1000 }
+    }
+
+    #[test]
+    fn a_timer_expires_once_or_again_and_again() {
+        let mut once = Timer::set(50, 0, false, false, false, at(100));
+        assert_eq!((once.expiries(at(149)), once.left(at(149))), (0, [0, 1]));
+        assert_eq!((once.expiries(at(150)), once.left(at(150))), (1, [0, 0]));
+        assert_eq!(once.read(at(900)), Ok(1));
+        assert_eq!(once.read(at(900)), Ok(0));
+
+        let mut again = Timer::set(50, 20, false, false, false, at(100));
+        assert_eq!(again.read(at(149)), Ok(0));
+        assert_eq!(again.left(at(195)), [20, 15]);
+        assert_eq!(again.read(at(195)), Ok(3));
+        assert_eq!(again.read(at(209)), Ok(0));
+        assert_eq!(again.read(at(210)), Ok(1));
+
+        let stopped = Timer::set(0, 20, true, false, false, at(100));
+        assert_eq!((stopped.expiries(at(900)), stopped.left(at(900))), (0, [20, 0]));
+    }
+
+    #[test]
+    fn only_times_of_the_wall_clock_follow_it() {
+        let first = 1010 * SECOND;
+        let mut timer = Timer::set(first, 0, true, true, true, at(0));
+        assert_eq!(timer.left(at(0)), [0, 10 * SECOND]);
+        let set = Now { elapsed: 0, epoch: 1010 };
+        assert_eq!(timer.read(set), Err(ECANCELED));
+        assert_eq!(timer.read(set), Ok(1));
+        let relative = Timer::set(5, 0, false, true, true, at(0));
+        assert!(!relative.is_canceled(set));
+        assert_eq!(relative.expiries(set), 0);
+        // A time that has passed counts at once.
+        assert_eq!(Timer::set(1, 0, true, false, false, at(7)).expiries(at(7)), 1);
+    }
+
+    #[test]
+    fn times_are_checked_and_do_not_overflow() {
+        assert_eq!(nanoseconds([2, 5]), Ok(2 * SECOND + 5));
+        for wrong in [[-1, 0], [0, -1], [0, SECOND as i64]] {
+            assert_eq!(nanoseconds(wrong), Err(EINVAL));
+        }
+        let longest = nanoseconds([i64::MAX, 999_999_999]).unwrap();
+        let mut timer = Timer::set(longest, longest, false, true, false, at(u64::MAX / 4));
+        assert_eq!(timer.read(at(u64::MAX / 4)), Ok(0));
+        assert_eq!(timer.read(at(u64::MAX)), Ok(1));
+    }
+
+    #[test]
+    fn signal_records_have_the_layout_of_linux() {
+        let mut info = [0; 32];
+        info[..7].copy_from_slice(&[17, 0, 1, 0, 42, 1000, 3]);
+        let record = signal_record(info);
+        assert_eq!(record[..5], [17, 0, 1, 42, 1000]);
+        assert_eq!(record[10], 3);
+    }
+}

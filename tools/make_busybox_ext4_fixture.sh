@@ -81,6 +81,9 @@ test $? -eq 6 || exit 59
 /tests/thread watch
 code=$?
 test $code -eq 0 || { echo "epoll check $code failed"; exit 63; }
+/tests/thread notices
+code=$?
+test $code -eq 0 || { echo "timer and signal check $code failed"; exit 64; }
 # The timer interrupts programs that make no system calls.
 /tests/thread turns || exit 60
 /tests/thread forever &

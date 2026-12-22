@@ -200,12 +200,14 @@ pub struct Table {
     last_pid: u32,
     /// Counts completed system calls. Nothing else can end a wait.
     pub changes: u64,
+    /// Counts the signals that were sent.
+    pub sent: u32,
 }
 
 impl Table {
     /// Unused until `reset`; all zero, so that it takes no room in the image.
     pub const EMPTY: Self =
-        Self { processes: [Process::NONE; PROCESSES], current: 0, last_pid: 0, changes: 0 };
+        Self { processes: [Process::NONE; PROCESSES], current: 0, last_pid: 0, changes: 0, sent: 0 };
 
     /// Only the first process exists, and it is running.
     pub fn reset(&mut self) {
@@ -430,6 +432,7 @@ impl Table {
         let Some(&child) = self.processes.get(index) else { return };
         let State::Zombie(status) = child.state else { return };
         let mut forget = false;
+        self.sent = self.sent.wrapping_add(1);
         for parent in self.processes.iter_mut().filter(|process| process.leads_living()) {
             if parent.pid == child.parent {
                 forget = parent.forgets_children && child.exit_signal == SIGCHLD;
@@ -473,6 +476,7 @@ impl Table {
             }
         }
         self.changes = self.changes.wrapping_add(1);
+        self.sent = self.sent.wrapping_add(1);
         result
     }
 

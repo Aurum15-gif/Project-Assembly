@@ -234,6 +234,16 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
             return COMPLETED;
         }
         #[cfg(not(test))]
+        nr::TIMERFD_CREATE => super::event_files::create_timer(a as u32, b as u32),
+        #[cfg(not(test))]
+        nr::TIMERFD_SETTIME => super::event_files::set_timer(a, b as u32, c, frame.r10),
+        #[cfg(not(test))]
+        nr::TIMERFD_GETTIME => super::event_files::get_timer(a, b),
+        #[cfg(not(test))]
+        nr::SIGNALFD => super::event_files::signals(a, b, c, 0),
+        #[cfg(not(test))]
+        nr::SIGNALFD4 => super::event_files::signals(a, b, c, frame.r10 as u32),
+        #[cfg(not(test))]
         nr::EPOLL_CREATE => super::epoll::create_sized(a),
         #[cfg(not(test))]
         nr::EPOLL_CREATE1 => super::epoll::create(a as u32),

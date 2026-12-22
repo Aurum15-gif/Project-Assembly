@@ -73,6 +73,7 @@ pub mod arch_prctl;
 pub mod personality;
 pub mod pipe_io;
 mod epoll;
+pub(crate) mod event_files;
 pub mod eventfd;
 pub mod readv;
 pub mod positional_io;
