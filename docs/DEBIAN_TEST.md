@@ -153,3 +153,6 @@ be file-backed. Targets may include zero-filled `PT_LOAD` memory. The bounded
 inspection profile requires complete descriptors, eight-byte entries, and
 aligned unique targets; it limits both encoded entries and expanded targets
 to 4,096 per image. The kernel does not apply `RELR` entries.
+
+
+The fixture-only PAM client also checks the dynamic loader's ability to open each stock authentication module and resolve its `pam_sm_authenticate` function before calling the same `login` service directly.
