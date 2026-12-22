@@ -257,7 +257,7 @@ The robust-futex list head registration, current-task PID validation and
 24-byte get_robust_list output are Rust.
 
 The set_tid_address clear-child-TID pointer storage and current-TID return are
-Rust; thread-exit clearing remains future work.
+Rust.
 
 Rust handles `prctl` name and integer buffers, parent-death signal, dumpability,
 keep-caps, bounding set and seccomp queries, timer slack, subreaper,
@@ -433,10 +433,19 @@ status collection. Resource usage is reported as zero.
 
 `rt_sigpending` reports the blocked signals that wait for the caller.
 
-The futex WAIT/WAKE, futex_waitv and futex2_wait command, alignment, flag,
-clock, mask, readable-range and value checks are Rust. The one-task model has
-no waiters: wake succeeds, mismatched values return EAGAIN and matching waits
-time out.
+`clone` also creates threads, with the flags that `pthread_create` uses. They
+share the memory, open files, working directory, ids and signal handlers of
+their process, and each has its own number, registers, thread pointer, signal
+mask, alternate stack and name. `exit` ends one thread, clears the word that
+`set_tid_address` or `clone` named, wakes a waiter and marks the robust futexes
+it holds; `exit_group`, a fatal signal and `execve` end all others
+(`process/threads.rs`).
+
+Futexes wait, wake, requeue and wake with an operation, with time limits and
+bit sets, also across processes that share the memory. `futex_wait` and
+`futex_wake` work alike. `futex_waitv` and `futex_requeue` only check their
+arguments: nobody waits, so matching values time out. The thread probe on the
+BusyBox disk checks all of this from user mode.
 
 Rust routes signal calls and exit requests. It validates kill, tkill and
 tgkill targets and permissions and sends signals to processes and groups. A
@@ -556,9 +565,8 @@ them, so each is built with the first item that does:
 - **`/dev`, `/proc`, `/sys`:** `ptmx`, listing the built-in
   device files; `/proc/self`, per-PID directories, `mounts`, `cpuinfo`, `meminfo`
   and `stat`; a minimal `/sys`; `mount` for all three.
-- **Threads and futex:** `clone` with `CLONE_VM`/`CLONE_THREAD`/
-  `CLONE_SETTLS`, real futex wait and wake, `set_tid_address` clearing on
-  exit.
+- **Threads and futex:** `clone3`, futexes with priority inheritance, wake-ups
+  for `futex_waitv` and `futex_requeue`, user and group ids of a single thread.
 - **ext4 writes that change size:** create, extend and truncate files on disk
   (only in-place overwrite exists).
 

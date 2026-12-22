@@ -28,10 +28,10 @@ const DISABLED: AltStackState = AltStackState {
     enabled: false,
 };
 
-#[cfg_attr(target_os = "none", link_section = ".bss.process_state")]
+#[cfg_attr(target_os = "none", link_section = ".bss.thread_state")]
 static mut ALTSTACK_STATE: AltStackState = DISABLED;
 
-pub(super) fn reset() {
+pub(crate) fn reset() {
     // SAFETY: process setup has exclusive access to the single task's stack record.
     unsafe { core::ptr::write(core::ptr::addr_of_mut!(ALTSTACK_STATE), DISABLED) };
 }

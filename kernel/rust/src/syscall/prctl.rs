@@ -126,7 +126,7 @@ fn put_int(ptr: u64, value: u32) -> i64 {
     0
 }
 
-#[cfg_attr(target_os = "none", link_section = ".bss.process_state")]
+#[cfg_attr(target_os = "none", link_section = ".bss.thread_state")]
 static mut CONTROLS: Controls =
     if cfg!(target_os = "none") { Controls::UNSET } else { Controls::INITIAL };
 

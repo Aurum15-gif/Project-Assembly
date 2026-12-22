@@ -5,13 +5,14 @@ use super::signal_frame::{information, places, SignalFrame, FRAME_SIZE};
 use super::*;
 use crate::irq_frame::IrqFrame;
 use crate::mm::user_memory::{kernel as memory, PAGE};
-use crate::syscall::{credentials, fd_table, nr, sigaltstack, signal_state, terminal, plan_query::{kernel_user_range_readable, kernel_user_range_writable}, set_tid_address};
+use crate::syscall::{credentials, fd_table, nr, robust_list, rseq, sigaltstack, signal_state, terminal, plan_query::{kernel_user_range_readable, kernel_user_range_writable}, set_tid_address};
 use core::arch::asm;
 use core::mem::size_of;
 
 const EAGAIN: i64 = -11;
 const EFAULT: i64 = -14;
 const EINTR: i64 = -4;
+const ETIMEDOUT: i64 = -110;
 const FS_BASE: u32 = 0xC000_0100;
 
 /// About ten milliseconds on the target. A process that keeps making system
@@ -20,11 +21,13 @@ const TURN: u64 = 1 << 25;
 
 /// What the current system call wants to happen when it returns.
 #[derive(Clone, Copy)]
-enum Request {
+pub(super) enum Request {
     None,
     /// Make the call again after something has changed, or at this time.
     Again(u64),
     Sleep(u64),
+    /// Wait for a wake-up of this futex with one of these bits.
+    Futex(u64, u32, u64),
     Yield,
     Lend(u32),
 }
@@ -33,7 +36,7 @@ static mut TABLE: Table = Table::EMPTY;
 static mut REQUEST: Request = Request::None;
 static mut TURN_START: u64 = 0;
 /// When the wait of the call in progress ends; zero if it has not waited.
-#[link_section = ".bss.process_state"]
+#[link_section = ".bss.thread_state"]
 static mut WAIT_END: u64 = 0;
 
 macro_rules! address {
@@ -70,15 +73,21 @@ fn first_root() -> u64 {
 /// finished with the process's old memory.
 pub unsafe fn replace_memory(root: u64) {
     let table = table();
-    let Some(process) = table.current_mut() else { return };
-    let old = Process { root: if process.root == 0 { first_root() } else { process.root }, ..*process };
-    process.root = root;
-    process.exit_signal = SIGCHLD;
+    threads::end_others(table);
+    table.lead_process();
+    let old = match table.current().root {
+        0 => first_root(),
+        old => old,
+    };
+    if let Some(process) = table.current_mut() {
+        process.root = root;
+        process.exit_signal = SIGCHLD;
+    }
     table.return_memory();
     // SAFETY: guaranteed by the caller.
     unsafe { memory::set_root(root) };
-    if !old.borrowed {
-        release_memory(old.root);
+    if !table.memory_in_use(old) {
+        release_memory(old);
     }
 }
 
@@ -106,18 +115,24 @@ pub unsafe fn reset_floating_point(area: u64) {
 
 extern "C" {
     static mut kernel_user_process_state_start: u8;
+    static mut kernel_user_thread_state_end: u8;
     static mut kernel_user_process_state_end: u8;
     static mut kernel_user_cwd_node: u64;
 }
 
-/// The saved registers of a process that is not running, in one frame. The
+/// The saved registers and variables of a thread that is not running, in one
+/// frame. The variables of its process are in another one. The
 /// floating-point area starts at a multiple of 64, as `xsave` needs.
 #[repr(C, align(64))]
 struct Registers {
     frame: IrqFrame,
     fs_base: u64,
     floating_point: FloatingPoint,
+    variables: [u8; THREAD_VARIABLES],
 }
+
+/// The linker script checks that the variables of a thread fit.
+const THREAD_VARIABLES: usize = 1024;
 
 /// Room for x87, SSE, AVX and AVX-512 state.
 #[repr(C, align(64))]
@@ -128,7 +143,7 @@ const STATE_PARTS: u32 = 0xE7;
 
 const _: () = assert!(size_of::<Registers>() <= PAGE as usize);
 
-fn table() -> &'static mut Table {
+pub(super) fn table() -> &'static mut Table {
     // SAFETY: system calls run one at a time with interrupts off. Every
     // caller finishes with this reference before another one is taken.
     let table = unsafe { &mut *(address!(TABLE) as *mut Table) };
@@ -138,7 +153,7 @@ fn table() -> &'static mut Table {
     table
 }
 
-fn request(value: Request) {
+pub(super) fn request(value: Request) {
     // SAFETY: only the system call in progress uses this word.
     unsafe { (address!(REQUEST) as *mut Request).write(value) }
 }
@@ -155,9 +170,16 @@ fn time() -> u64 {
     unsafe { core::arch::x86_64::_rdtsc() }
 }
 
+/// The variables that belong to the running thread.
+fn thread_variables() -> (*mut u8, usize) {
+    let start = address!(kernel_user_process_state_start);
+    let end = address!(kernel_user_thread_state_end);
+    (start as *mut u8, (end.saturating_sub(start) as usize).min(THREAD_VARIABLES))
+}
+
 /// The variables that belong to the running process.
 fn variables() -> (*mut u8, usize) {
-    let start = address!(kernel_user_process_state_start);
+    let start = address!(kernel_user_thread_state_end);
     let end = address!(kernel_user_process_state_end);
     // The linker script keeps this range no longer than a page.
     (start as *mut u8, end.saturating_sub(start).min(PAGE) as usize)
@@ -214,21 +236,28 @@ fn write_fs_base(value: u64) {
     }
 }
 
-/// Save the running process as it will continue: with `frame`, and with its
+/// Save the variables of the running process.
+fn save_variables(process: &Process) {
+    let copy = memory::alias(process.variables) as *mut u8;
+    let (start, length) = variables();
+    // SAFETY: the resident range fits into the frame, which belongs to this
+    // process alone, and does not overlap it.
+    unsafe { core::ptr::copy_nonoverlapping(start, copy, length) };
+}
+
+/// Save the running thread as it will continue: with `frame`, and with its
 /// variables and floating-point registers as they are now.
 fn save(process: &Process, frame: &IrqFrame, fs_base: u64) {
-    // SAFETY: both are whole frames that belong to this process alone, seen
-    // through the direct map.
-    let (registers, copy) = unsafe {
-        (&mut *(memory::alias(process.registers) as *mut Registers),
-            memory::alias(process.variables) as *mut u8)
-    };
+    // SAFETY: a whole frame that belongs to this thread alone, seen through
+    // the direct map.
+    let registers = unsafe { &mut *(memory::alias(process.registers) as *mut Registers) };
     registers.frame = *frame;
     registers.fs_base = fs_base;
     save_floating_point(&mut registers.floating_point);
-    let (start, length) = variables();
-    // SAFETY: the resident range fits into the frame and does not overlap it.
-    unsafe { core::ptr::copy_nonoverlapping(start, copy, length) };
+    save_variables(process);
+    let (own, length) = thread_variables();
+    // SAFETY: as in `save_variables`.
+    unsafe { core::ptr::copy_nonoverlapping(own, registers.variables.as_mut_ptr(), length) };
 }
 
 fn load(process: &Process, frame: &mut IrqFrame) {
@@ -241,8 +270,12 @@ fn load(process: &Process, frame: &mut IrqFrame) {
     write_fs_base(registers.fs_base);
     load_floating_point(&registers.floating_point);
     let (start, length) = variables();
-    // SAFETY: the same range and length as in `save`.
-    unsafe { core::ptr::copy_nonoverlapping(copy, start, length) };
+    let (own, own_length) = thread_variables();
+    // SAFETY: the same ranges and lengths as in `save`.
+    unsafe {
+        core::ptr::copy_nonoverlapping(copy, start, length);
+        core::ptr::copy_nonoverlapping(registers.variables.as_ptr(), own, own_length);
+    }
     // SAFETY: a live process's root, which maps the kernel like every other.
     unsafe { memory::set_root(process.root) };
 }
@@ -258,6 +291,11 @@ pub fn find(pid: u32) -> Option<Process> {
     table().find(pid)
 }
 
+/// The living thread with this number.
+pub fn find_thread(thread: u32) -> Option<Process> {
+    table().find_thread(thread)
+}
+
 /// The page-table root the running process should be on. The first process
 /// uses the root its loader made until another process exists.
 pub fn current_root(first: u64) -> u64 {
@@ -269,7 +307,9 @@ pub fn current_root(first: u64) -> u64 {
 
 /// The working directories of the processes that are not running.
 pub fn parked_directories() -> impl Iterator<Item = u64> {
-    table().parked().map(|process| process.directory)
+    let table = table();
+    let own = table.current().pid;
+    table.parked().filter(move |process| process.pid != own).map(|process| process.directory)
 }
 
 pub fn set_group(pid: u32, group: i32) -> i64 {
@@ -342,14 +382,14 @@ pub fn send_signal(receivers: Selection, signal: u32, code: i32) -> i64 {
     })
 }
 
-/// The signals waiting for the running process.
+/// The signals waiting for the running thread.
 pub fn pending_signals() -> u64 {
-    table().current().pending
+    table().pending_signals()
 }
 
 /// Take a waiting signal that is in `wanted`, with its `siginfo_t`.
 pub fn take_signal(wanted: u64) -> Option<(u32, [u32; 32])> {
-    let (signal, sender) = table().current_mut()?.take_signal(wanted)?;
+    let (signal, sender) = table().take_signal(wanted)?;
     Some((signal, information(signal, sender)))
 }
 
@@ -363,6 +403,13 @@ pub enum Next {
     Stop,
 }
 
+/// How a thread ends: its status for `wait4`, and whether the rest of its
+/// process goes on.
+struct End {
+    status: u32,
+    alone: bool,
+}
+
 /// Finish the system call `number` and choose who runs next. `ended` says
 /// that the call ended its process; the frame then holds the reason.
 pub fn finish_call(frame: &mut IrqFrame, number: u64, ended: bool) -> Next {
@@ -372,10 +419,13 @@ pub fn finish_call(frame: &mut IrqFrame, number: u64, ended: bool) -> Next {
     let fate = if ended {
         // An exit call gives a code. Anything else was a fatal signal, which
         // the call reported the way a shell does.
-        Err(if matches!(number, nr::EXIT | nr::EXIT_GROUP) {
-            (frame.rdi as u32 & 0xff) << 8
-        } else {
-            frame.rdi as u32 & 0x7f
+        Err(End {
+            status: if matches!(number, nr::EXIT | nr::EXIT_GROUP) {
+                (frame.rdi as u32 & 0xff) << 8
+            } else {
+                frame.rdi as u32 & 0x7f
+            },
+            alone: number == nr::EXIT,
         })
     } else {
         Ok(match wanted {
@@ -388,6 +438,11 @@ pub fn finish_call(frame: &mut IrqFrame, number: u64, ended: bool) -> Next {
                 nr::CLOCK_NANOSLEEP if frame.rsi == 0 => frame.r10,
                 _ => 0,
             }),
+            Request::Futex(futex, bits, until) => {
+                // The result is known when the wait ends.
+                frame.rax = number;
+                State::Futex(futex, bits, until)
+            }
             Request::Lend(child) => State::Lent(child),
             Request::None | Request::Yield => State::Ready,
         })
@@ -461,35 +516,50 @@ pub fn take_fault(frame: &mut IrqFrame, fault: &Fault) -> Option<Next> {
     if table.current().pid == INIT {
         return None;
     }
-    Some(go_on(table, frame, Err(ending), false))
+    Some(go_on(table, frame, Err(End { status: ending, alone: false }), false))
 }
 
 /// Let the running process go on in this state, or end it with this status,
 /// and choose who runs next. `may_go_on` says that its turn is not over.
 fn go_on(
-    table: &mut Table, frame: &mut IrqFrame, mut fate: Result<State, u32>, mut may_go_on: bool,
+    table: &mut Table, frame: &mut IrqFrame, mut fate: Result<State, End>, mut may_go_on: bool,
 ) -> Next {
     loop {
         send_terminal_signals(table);
         if let Ok(state) = &mut fate {
             if let Some(signal) = act_on_signals(table, frame, state) {
                 frame.rdi = 128 + u64::from(signal);
-                fate = Err(signal);
+                fate = Err(End { status: signal, alone: false });
             }
         }
         let running = table.current();
+        let parked = fate.is_ok();
         match fate {
+            Err(End { status, alone: true }) if table.has_other_threads() => {
+                // The other threads find what this one has changed.
+                if let Some(process) = table.current_mut() {
+                    publish(process);
+                }
+                table.publish();
+                save_variables(&running);
+                threads::end_one(table, &running, status);
+            }
             Err(_) if running.pid == INIT => {
                 end_all(table);
                 return Next::Stop;
             }
-            Err(status) => end(table, &running, status),
+            Err(End { status, alone }) => {
+                // A leader that ended earlier has left the status.
+                let status = table.leader_status().filter(|_| alone).unwrap_or(status);
+                end(table, &running, status);
+            }
             Ok(State::Ready) if may_go_on => return Next::Return,
             Ok(state) => {
                 if let Some(process) = table.current_mut() {
                     process.state = state;
                     publish(process);
                 }
+                table.publish();
             }
         }
 
@@ -507,8 +577,8 @@ fn go_on(
         unsafe { (address!(TURN_START) as *mut u64).write(time()) };
         may_go_on = true;
         let next = table.current();
-        if next.pid != running.pid {
-            if fate.is_ok() {
+        if next.thread != running.thread || !parked {
+            if parked {
                 save(&running, frame, read_fs_base());
             }
             load(&next, frame);
@@ -516,7 +586,17 @@ fn go_on(
         if matches!(before, State::Retry(..)) {
             return Next::Call;
         }
-        fate = Ok(before);
+        fate = Ok(match before {
+            State::Woken => {
+                frame.rax = 0;
+                State::Ready
+            }
+            State::Futex(_, _, until) if time() >= until => {
+                frame.rax = ETIMEDOUT as u64;
+                State::Ready
+            }
+            before => before,
+        });
     }
 }
 
@@ -546,9 +626,8 @@ fn act_on_signals(table: &mut Table, frame: &mut IrqFrame, state: &mut State) ->
         return None; // It shares its memory until the child is done.
     }
     loop {
-        let process = table.current_mut()?;
-        let first = process.pid == INIT;
-        let (signal, sender) = process.take_signal(!signal_state::blocked())?;
+        let first = table.current().pid == INIT;
+        let (signal, sender) = table.take_signal(!signal_state::blocked())?;
         let action = match signal_state::response(signal) {
             signal_state::Response::Ignore => continue,
             // Nothing ends the first process but itself.
@@ -582,6 +661,8 @@ fn interrupt(frame: &mut IrqFrame, state: State, restart: bool) {
                 frame.rax = EINTR as u64;
             }
         }
+        State::Futex(_, _, u64::MAX) if restart => frame.rip = frame.rip.wrapping_sub(2),
+        State::Futex(..) => frame.rax = EINTR as u64,
         State::Sleeping(until, rest) => {
             frame.rax = EINTR as u64;
             if rest != 0 && kernel_user_range_writable(rest, 16) != 0 {
@@ -738,27 +819,26 @@ fn restore_floating_point(area: &mut FloatingPoint, source: u64) -> bool {
 /// The first process has ended: free the memory of all processes. Its own
 /// address space and the shared files are cleared before the next one starts.
 fn end_all(table: &mut Table) {
-    let first = table.current();
     // SAFETY: the first root is live until the next program is loaded, and
     // the way back to the loader needs it.
     unsafe { memory::set_root(first_root()) };
-    if first.root != 0 && first.root != first_root() {
-        memory::free_space(first.root);
-    }
-    for process in table.parked() {
-        if !process.borrowed {
-            memory::free_space(process.root);
+    while let Some((thread, memory_in_use, process_goes_on)) = table.take_any() {
+        if !memory_in_use && thread.root != 0 && thread.root != first_root() {
+            memory::free_space(thread.root);
         }
-        memory::free_frame(process.registers);
-        memory::free_frame(process.variables);
+        if !process_goes_on {
+            memory::free_frame(thread.variables);
+        }
+        memory::free_frame(thread.registers);
     }
-    memory::free_frame(first.registers);
-    memory::free_frame(first.variables);
     table.reset();
 }
 
 /// Close what the running process holds and leave a zombie.
 fn end(table: &mut Table, running: &Process, status: u32) {
+    threads::end_others(table);
+    // Other processes may share the memory of these locks.
+    threads::give_up_locks(table, running.thread);
     for fd in 0..fd_table::NOFILE_LIMIT as u64 {
         fd_table::kernel_user_fd_release_impl(fd);
     }
@@ -768,8 +848,8 @@ fn end(table: &mut Table, running: &Process, status: u32) {
         // SAFETY: a live process's root.
         unsafe { memory::set_root(first.root) };
     }
-    if !running.borrowed {
-        memory::free_space(running.root);
+    if !table.memory_in_use(running.root) {
+        release_memory(running.root);
     }
     memory::free_frame(running.registers);
     memory::free_frame(running.variables);
@@ -789,6 +869,11 @@ fn end(table: &mut Table, running: &Process, status: u32) {
 const CLONE_SIGNAL: u64 = 0xff;
 const CLONE_VM: u64 = 0x100;
 const CLONE_VFORK: u64 = 0x4000;
+const CLONE_THREAD: u64 = 0x1_0000;
+/// Threads share the working directory, the open files and signal handlers,
+/// whose flags therefore come together. The last two flags change nothing.
+const CLONE_THREAD_SHARES: u64 = CLONE_VM | 0x200 | 0x400 | 0x800;
+const CLONE_THREAD_ACCEPTED: u64 = CLONE_THREAD | CLONE_THREAD_SHARES | 0x4_0000 | 0x40_0000;
 const CLONE_SETTLS: u64 = 0x8_0000;
 const CLONE_PARENT_SETTID: u64 = 0x10_0000;
 const CLONE_CHILD_CLEARTID: u64 = 0x20_0000;
@@ -798,15 +883,22 @@ const CLONE_CHILD_SETTID: u64 = 0x100_0000;
 const CLONE_ACCEPTED: u64 = CLONE_SIGNAL | CLONE_VM | CLONE_VFORK | CLONE_SETTLS | CLONE_PARENT_SETTID
     | CLONE_CHILD_CLEARTID | CLONE_CHILD_SETTID;
 
-/// `fork`, `vfork` and the forms of `clone` that make a process.
+/// `fork`, `vfork` and `clone`.
 pub fn create(frame: &IrqFrame) -> i64 {
     let (flags, stack, parent_tid, child_tid, tls) = match frame.rax {
         nr::FORK => (u64::from(SIGCHLD), 0, 0, 0, 0),
         nr::VFORK => (CLONE_VM | CLONE_VFORK | u64::from(SIGCHLD), 0, 0, 0, 0),
         _ => (frame.rdi & 0xffff_ffff, frame.rsi, frame.rdx, frame.r10, frame.r8),
     };
-    // Shared memory is possible only while the parent waits for the child.
-    if flags & !CLONE_ACCEPTED != 0 || flags & (CLONE_VM | CLONE_VFORK) == CLONE_VM {
+    let thread = flags & CLONE_THREAD != 0;
+    // Processes can share memory only while the parent waits for the child.
+    let possible = if thread {
+        flags & !(CLONE_ACCEPTED | CLONE_THREAD_ACCEPTED) == 0
+            && flags & (CLONE_THREAD_SHARES | CLONE_VFORK) == CLONE_THREAD_SHARES
+    } else {
+        flags & !CLONE_ACCEPTED == 0 && flags & (CLONE_VM | CLONE_VFORK) != CLONE_VM
+    };
+    if !possible {
         return EAGAIN;
     }
     if flags & CLONE_SETTLS != 0 && tls >= crate::mm::user_memory::USER_END {
@@ -824,13 +916,15 @@ pub fn create(frame: &IrqFrame) -> i64 {
     }
 
     let borrowed = flags & CLONE_VM != 0;
-    let mut child = Process { borrowed, ..Process::NONE };
-    (child.registers, child.variables) = (memory::zero_frame(), memory::zero_frame());
-    let root = if borrowed { Some(table.current().root) } else { memory::copy_space() };
+    let own = table.current();
+    let mut child = Process { pid: if thread { own.pid } else { 0 }, ..Process::NONE };
+    child.registers = memory::zero_frame();
+    child.variables = if thread { own.variables } else { memory::zero_frame() };
+    let root = if borrowed { Some(own.root) } else { memory::copy_space() };
     let pid = match root {
         Some(root) if child.registers != 0 && child.variables != 0 => {
             child.root = root;
-            child.exit_signal = if flags & CLONE_SIGNAL <= 64 { (flags & CLONE_SIGNAL) as u32 } else { 0 };
+            child.exit_signal = if !thread && flags & CLONE_SIGNAL <= 64 { (flags & CLONE_SIGNAL) as u32 } else { 0 };
             publish(&mut child);
             table.add_child(child)
         }
@@ -841,7 +935,9 @@ pub fn create(frame: &IrqFrame) -> i64 {
             memory::free_space(root);
         }
         memory::free_frame(child.registers);
-        memory::free_frame(child.variables);
+        if !thread {
+            memory::free_frame(child.variables);
+        }
         return ENOMEM;
     };
 
@@ -851,12 +947,25 @@ pub fn create(frame: &IrqFrame) -> i64 {
         start.rsp = stack;
     }
     let fs_base = if flags & CLONE_SETTLS != 0 { tls } else { read_fs_base() };
-    let own = set_tid_address::replace(if flags & CLONE_CHILD_CLEARTID != 0 { child_tid } else { 0 });
-    save(&child, &start, fs_base);
-    set_tid_address::replace(own);
+    let clear_tid = if flags & CLONE_CHILD_CLEARTID != 0 { child_tid } else { 0 };
+    let (variables, length) = thread_variables();
+    let mut kept = [0u8; THREAD_VARIABLES];
+    // SAFETY: the running thread's own variables, which fit. They are changed
+    // to what the child starts with and then restored.
+    unsafe {
+        core::ptr::copy_nonoverlapping(variables, kept.as_mut_ptr(), length);
+        set_tid_address::replace(clear_tid);
+        robust_list::kernel_user_set_robust_list(0, robust_list::ROBUST_LIST_HEAD_SIZE);
+        if thread {
+            sigaltstack::reset();
+            rseq::reset();
+        }
+        save(&child, &start, fs_base);
+        core::ptr::copy_nonoverlapping(kept.as_ptr(), variables, length);
+    }
     for fd in 0..fd_table::NOFILE_LIMIT as u64 {
         let state = fd_table::kernel_user_fd_state_impl(fd);
-        if state != 0 {
+        if state != 0 && !thread {
             fd_table::kernel_user_fd_acquire_impl(fd, state);
         }
     }

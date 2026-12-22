@@ -1,4 +1,6 @@
-//! Linux futex WAIT/WAKE behavior for the current single-task model.
+//! Linux futex calls. The checks of each call come first; in the kernel the
+//! process table then lets threads wait and wakes them. Outside it there is one
+//! thread, so nobody waits and every wait times out.
 
 pub const FUTEX_WAIT: u64 = 0;
 pub const FUTEX_WAKE: u64 = 1;
@@ -18,8 +20,9 @@ extern "sysv64" {
 
 /// Execute WAIT/WAKE with an injectable user-range validator.
 ///
-/// The one-task model has no futex waiters: WAKE always returns zero, while
+/// Here there are no futex waiters: WAKE always returns zero, while
 /// WAIT returns EAGAIN for a value mismatch and ETIMEDOUT when it matches.
+#[cfg(not(target_os = "none"))]
 unsafe fn futex_with_validator<F>(
     address: u64,
     operation: u64,
@@ -64,6 +67,7 @@ where
 ///
 /// # Safety
 /// User addresses are validated by the kernel range checker before dereference.
+#[cfg(not(target_os = "none"))]
 #[no_mangle]
 pub extern "sysv64" fn kernel_user_futex_syscall(
     address: u64,
@@ -91,9 +95,146 @@ pub extern "sysv64" fn kernel_user_futex_host(
     unsafe { futex_with_validator(address, operation, expected, |_, _| true) }
 }
 
+/// The arithmetic of FUTEX_WAKE_OP: the new value of the second word, and
+/// whether its old value also wakes threads that wait for it.
+#[cfg(any(test, target_os = "none"))]
+fn wake_operation(encoded: u32, old: u32) -> Option<(u32, bool)> {
+    // Both operands are signed numbers of twelve bits.
+    let operand = ((encoded << 8) as i32 >> 20) as u32;
+    let compared = (encoded << 20) as i32 >> 20;
+    let operand = if encoded >> 31 != 0 { 1u32.wrapping_shl(operand) } else { operand };
+    let new = match encoded >> 28 & 7 {
+        0 => operand,
+        1 => old.wrapping_add(operand),
+        2 => old | operand,
+        3 => old & !operand,
+        4 => old ^ operand,
+        _ => return None,
+    };
+    let value = old as i32;
+    let wakes = match encoded >> 24 & 15 {
+        0 => value == compared,
+        1 => value != compared,
+        2 => value < compared,
+        3 => value <= compared,
+        4 => value > compared,
+        5 => value >= compared,
+        _ => return None,
+    };
+    Some((new, wakes))
+}
+
+#[cfg(target_os = "none")]
+pub(super) use kernel::{futex, futex2_wait, futex2_wake};
+
+#[cfg(target_os = "none")]
+mod kernel {
+    use super::*;
+    use crate::process::threads;
+    use crate::syscall::{clock_entry, plan_query, sleep, IrqFrame};
+
+    const REQUEUE: u64 = 3;
+    const CMP_REQUEUE: u64 = 4;
+    const WAKE_OP: u64 = 5;
+    const WAIT_BITSET: u64 = 9;
+    const WAKE_BITSET: u64 = 10;
+    const CLOCK_REALTIME_FLAG: u64 = 256;
+    const ALL: u32 = u32::MAX;
+    const NEVER: u64 = u64::MAX;
+
+    /// The processor time at which a timeout ends.
+    fn deadline(address: u64, absolute: bool, realtime: bool) -> Result<u64, i64> {
+        const SECOND: u64 = 1_000_000_000;
+        if address == 0 {
+            return Ok(NEVER);
+        }
+        if plan_query::kernel_user_range_readable(address, 16) == 0 {
+            return Err(ERRNO_EFAULT);
+        }
+        // SAFETY: both words were just checked; they may be unaligned.
+        let [seconds, nanoseconds] = unsafe { (address as *const [i64; 2]).read_unaligned() };
+        if seconds < 0 || !(0..SECOND as i64).contains(&nanoseconds) {
+            return Err(ERRNO_EINVAL);
+        }
+        let (base, hz, epoch) = clock_entry::clock_snapshot();
+        let mut seconds = seconds as u64;
+        if absolute && realtime {
+            let Some(rest) = seconds.checked_sub(epoch) else { return Ok(0) };
+            seconds = rest;
+        }
+        // Nobody waits for more than thirty years.
+        let time = seconds.min(SECOND) * SECOND + nanoseconds as u64;
+        // SAFETY: RDTSC only reads the processor's counter.
+        let start = if absolute { base } else { unsafe { core::arch::x86_64::_rdtsc() } };
+        Ok(start.saturating_add(sleep::ticks_for_nanoseconds(time, hz)))
+    }
+
+    /// futex(address, operation, value, timeout or second count, second
+    /// address, third value).
+    pub(in crate::syscall) fn futex(frame: &IrqFrame) -> i64 {
+        let (address, operation, value) = (frame.rdi, frame.rsi & 0xffff_ffff, frame.rdx as u32);
+        let (second_count, second, third) = (frame.r10 as u32, frame.r8, frame.r9 as u32);
+        let command = operation & FUTEX_CMD_MASK;
+        let realtime = operation & CLOCK_REALTIME_FLAG != 0;
+        if operation & !(FUTEX_CMD_MASK | FUTEX_PRIVATE_FLAG | CLOCK_REALTIME_FLAG) != 0
+            || realtime && !matches!(command, FUTEX_WAIT | WAIT_BITSET)
+        {
+            return ERRNO_ENOSYS;
+        }
+        let result = match command {
+            FUTEX_WAIT => deadline(frame.r10, false, false)
+                .and_then(|until| threads::futex_wait(address, value, ALL, until)),
+            WAIT_BITSET => deadline(frame.r10, true, realtime)
+                .and_then(|until| threads::futex_wait(address, value, third, until)),
+            FUTEX_WAKE => threads::futex_wake(address, ALL, value),
+            WAKE_BITSET => threads::futex_wake(address, third, value),
+            REQUEUE => threads::futex_requeue(address, second, value, second_count, None),
+            CMP_REQUEUE => threads::futex_requeue(address, second, value, second_count, Some(third)),
+            WAKE_OP => threads::futex_wake_and_change(
+                address, second, value, second_count, |old| wake_operation(third, old),
+            ),
+            _ => Err(ERRNO_ENOSYS),
+        };
+        result.unwrap_or_else(|error| error)
+    }
+
+    /// futex_wait(address, value, mask, flags, timeout, clock).
+    pub(in crate::syscall) fn futex2_wait(frame: &IrqFrame) -> i64 {
+        let (address, value, mask) = (frame.rdi, frame.rsi, frame.rdx);
+        match kernel_user_futex2_wait_compat(address, value, mask, frame.r10, frame.r8, frame.r9) {
+            // The value is the expected one.
+            ERRNO_ETIMEDOUT => deadline(frame.r8, true, frame.r9 == 0)
+                .and_then(|until| threads::futex_wait(address, value as u32, mask as u32, until))
+                .unwrap_or_else(|error| error),
+            result => result,
+        }
+    }
+
+    /// futex_wake(address, mask, count, flags), after its checks.
+    pub(in crate::syscall) fn futex2_wake(address: u64, mask: u32, count: u32) -> Result<i64, i64> {
+        // Unlike the old call, this one can wake nobody.
+        if count == 0 { Ok(0) } else { threads::futex_wake(address, mask, count) }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wake_operations_change_and_compare_the_old_value() {
+        let encode = |shift: u32, change: u32, compare: u32, operand: i32, compared: i32| {
+            shift << 31 | change << 28 | compare << 24
+                | (operand as u32 & 0xfff) << 12 | compared as u32 & 0xfff
+        };
+        assert_eq!(wake_operation(encode(0, 0, 0, 7, 1), 1), Some((7, true)));
+        assert_eq!(wake_operation(encode(0, 1, 4, -1, 1), 1), Some((0, false)));
+        assert_eq!(wake_operation(encode(1, 2, 1, 5, 0), 1), Some((33, true)));
+        assert_eq!(wake_operation(encode(0, 3, 2, 3, 0), u32::MAX), Some((u32::MAX - 3, true)));
+        assert_eq!(wake_operation(encode(0, 4, 5, 3, 3), 2), Some((1, false)));
+        assert_eq!(wake_operation(encode(0, 5, 0, 0, 0), 0), None);
+        assert_eq!(wake_operation(encode(0, 0, 6, 0, 0), 0), None);
+    }
 
     fn run<F>(address: u64, operation: u64, expected: u64, validator: F) -> i64
     where

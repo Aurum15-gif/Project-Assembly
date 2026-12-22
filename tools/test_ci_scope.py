@@ -52,7 +52,8 @@ class CiScopeTests(unittest.TestCase):
 
     def test_init_boot_inputs_select_qemu(self):
         for path in ("tools/test_elf64.py", "tools/elf64_model.py",
-                     "tools/fixtures/fault_probe.rs", "tools/fixtures/init_probe.asm",
+                     "tools/fixtures/fault_probe.rs", "tools/fixtures/thread_probe.rs",
+                     "tools/fixtures/init_probe.asm",
                      "tools/fixtures/dynamic_interpreter_entry.asm"):
             self.assertTrue(classify([path])["boot"], path)
 
