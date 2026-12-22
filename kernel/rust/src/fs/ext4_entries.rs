@@ -11,7 +11,9 @@ use super::ext4_mutation::{
     basename, check_directory, directory, ext4_create_trailing, ext4_snapshot_rmdir,
     ext4_snapshot_unlink, find_record, lookup, mark_volatile,
 };
-use super::ext4_path::{copy_user_path, metadata_target, resolve, PARENT, TRIM_TRAILING};
+use super::ext4_path::{
+    copy_user_path, metadata_target, resolve, resolve_name, AT_FDCWD, PARENT, TRIM_TRAILING,
+};
 use super::ext4_permissions::{
     effective_capability, ext4_mutation_permission, ext4_node_permission, filesystem_ids,
     LINUX_CAP_DAC_READ_SEARCH,
@@ -49,6 +51,8 @@ const ROOT_INODE: u32 = 2;
 const FIRST_INODE: u32 = 11;
 const LINK_MAX: u32 = 65000;
 const KIND_REGULAR: u32 = 1;
+const KIND_SOCKET: u32 = 6;
+const S_IFSOCK: u32 = 0o140000;
 const S_IFDIR: u32 = 0o040000;
 const S_IFREG: u32 = 0o100000;
 const S_IFLNK: u32 = 0o120000;
@@ -301,6 +305,7 @@ unsafe fn create(parent: u64, mode: u32, kind: u32, target: &[u8]) -> Result<u64
         let mut mode = match kind {
             KIND_DIRECTORY => S_IFDIR | permissions,
             KIND_SYMLINK => S_IFLNK | 0o777,
+            KIND_SOCKET => S_IFSOCK | permissions,
             _ => S_IFREG | permissions,
         };
         // A set-group-ID parent passes on its group, and to a directory
@@ -352,6 +357,40 @@ unsafe fn create(parent: u64, mode: u32, kind: u32, target: &[u8]) -> Result<u64
 pub(crate) unsafe fn create_file(parent: u64, mode: u32) -> Result<u64, i64> {
     // SAFETY: forwarded caller contract.
     unsafe { create(parent, mode, KIND_REGULAR, &[]) }
+}
+
+/// Create the file of a Unix socket and return its inode number. Like other
+/// new files it lasts until the restart.
+///
+/// # Safety
+/// As for the operations below. The name is in kernel memory.
+pub(crate) unsafe fn create_socket(name: &[u8]) -> Result<u32, i64> {
+    // SAFETY: the walk pins the parent and fills the private basename.
+    unsafe {
+        let parent = resolve_name(name, AT_FDCWD, NEW_NAME)?;
+        if trailing_slash() {
+            return Err(ENOENT);
+        }
+        Ok(r32(create(parent, 0o777, KIND_SOCKET, &[])? + node::INODE))
+    }
+}
+
+/// The inode number of a socket's file, if the caller may write to it.
+///
+/// # Safety
+/// As for `create_socket`.
+pub(crate) unsafe fn find_socket(name: &[u8]) -> Result<u32, i64> {
+    const ECONNREFUSED: i64 = -111;
+    const WRITE: u32 = 2;
+    // SAFETY: a resolved row stays complete and pinned during the call.
+    unsafe {
+        let row = resolve_name(name, AT_FDCWD, FLAG_FOLLOW_FINAL)?;
+        check(ext4_node_permission(row as *const u8, WRITE, 0))?;
+        if r32(row + node::KIND) != KIND_SOCKET {
+            return Err(ECONNREFUSED);
+        }
+        Ok(r32(row + node::INODE))
+    }
 }
 
 // SAFETY contract for the operations below: the serialized syscall owns the

@@ -48,6 +48,8 @@ const PATH_PARENT: u32 = 3;
 
 const NODE_KIND_OFFSET: u64 = 56;
 const NODE_KIND_REGULAR: u32 = 1;
+const NODE_KIND_SOCKET: u32 = 6;
+const ERRNO_ENXIO: i64 = -6;
 const NODE_KIND_DIRECTORY: u32 = 2;
 const NODE_KIND_SYMLINK: u32 = 7;
 
@@ -138,6 +140,7 @@ fn classify_existing_node(kind: u32, flags: u32) -> Result<ExistingNode, i64> {
     match kind {
         NODE_KIND_REGULAR => Ok(ExistingNode::Regular),
         NODE_KIND_DIRECTORY => Ok(ExistingNode::Directory),
+        NODE_KIND_SOCKET => Err(if flags & O_DIRECTORY != 0 { ERRNO_ENOTDIR } else { ERRNO_ENXIO }),
         NODE_KIND_SYMLINK => {
             if flags & O_DIRECTORY != 0 {
                 Err(ERRNO_ENOTDIR)

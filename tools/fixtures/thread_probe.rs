@@ -24,6 +24,14 @@ const ARCH_PRCTL: u64 = 158;
 const GETTID: u64 = 186;
 const FUTEX: u64 = 202;
 const EXIT_GROUP: u64 = 231;
+const SOCKET: u64 = 41;
+const CONNECT: u64 = 42;
+const ACCEPT: u64 = 43;
+const SENDMSG: u64 = 46;
+const RECVMSG: u64 = 47;
+const BIND: u64 = 49;
+const LISTEN: u64 = 50;
+const SOCKETPAIR: u64 = 53;
 const SIGNALFD: u64 = 282;
 const TIMERFD_CREATE: u64 = 283;
 const TIMERFD_SETTIME: u64 = 286;
@@ -337,6 +345,97 @@ extern "sysv64" fn write_later() -> ! {
     end_thread()
 }
 
+/// The abstract name "check" with its family.
+static SOCKET_NAME: [u8; 8] = [1, 0, 0, b'c', b'h', b'e', b'c', b'k'];
+
+fn new_socket() -> u64 {
+    let fd = call(SOCKET, [1, 1, 0, 0, 0, 0]);
+    require(fd > 2, 140);
+    fd as u64
+}
+
+/// Send or receive one byte together with an open file.
+fn pass(number: u64, socket: u64, file: u32) -> (u8, u32) {
+    let mut byte = b'!';
+    let vector = [&raw mut byte as u64, 1];
+    let mut control = [20, 1 | 1 << 32, u64::from(file)];
+    let mut message = [0, 0, vector.as_ptr() as u64, 1, control.as_mut_ptr() as u64, 24, 0u64];
+    if number == RECVMSG {
+        (byte, control) = (0, [0; 3]);
+    }
+    // The kernel sees these through their addresses.
+    core::hint::black_box((&mut byte, &mut control));
+    require(call(number, [socket, message.as_mut_ptr() as u64, 0, 0, 0, 0]) == 1, 141);
+    core::hint::black_box((&mut byte, &mut control));
+    (byte, control[2] as u32)
+}
+
+/// Connect to the server and give it the write end of a pipe.
+extern "sysv64" fn visit_server() -> ! {
+    let socket = new_socket();
+    let name = SOCKET_NAME.as_ptr() as u64;
+    require(call(CONNECT, [socket, name, 8, 0, 0, 0]) == 0, 142);
+    pass(SENDMSG, socket, COUNT.load(SeqCst) as u32);
+    require(call(CLOSE, [socket, 0, 0, 0, 0, 0]) == 0, 143);
+    end_thread()
+}
+
+fn check_sockets() -> ! {
+    const IN: u32 = 1;
+    const HANG_UP: u32 = 0x10;
+    let server = new_socket();
+    let name = SOCKET_NAME.as_ptr() as u64;
+    require(call(CONNECT, [server, name, 8, 0, 0, 0]) == -111, 144);
+    require(call(BIND, [server, name, 8, 0, 0, 0]) == 0, 145);
+    require(call(LISTEN, [server, 4, 0, 0, 0, 0]) == 0, 146);
+    let mut pipe = [0u32; 2];
+    require(call(PIPE, [pipe.as_mut_ptr() as u64, 0, 0, 0, 0, 0]) == 0, 147);
+    COUNT.store(u64::from(pipe[1]), SeqCst);
+    let epoll = call(EPOLL_CREATE1, [0; 6]) as u64;
+    let event = [IN, 9, 0];
+    require(call(EPOLL_CTL, [epoll, 1, server, event.as_ptr() as u64, 0, 0]) == 0, 148);
+    require(look(epoll, 0).is_none(), 149);
+    start(0, visit_server);
+    require(look(epoll, -1) == Some((IN, 9)), 150);
+    let socket = call(ACCEPT, [server, 0, 0, 0, 0, 0]);
+    require(socket > 2, 151);
+    let (byte, writer) = pass(RECVMSG, socket as u64, 0);
+    require(byte == b'!' && writer > 2 && writer != pipe[1], 152);
+    write_byte(u64::from(writer));
+    let mut buffer = [0u8; 8];
+    let place = buffer.as_mut_ptr() as u64;
+    require(call(READ, [u64::from(pipe[0]), place, 8, 0, 0, 0]) == 1, 153);
+    join(0);
+    require(call(READ, [socket as u64, place, 8, 0, 0, 0]) == 0, 154);
+
+    // A name in the filesystem. The script looks at the file.
+    let file = b"\x01\0/check.sock\0";
+    let (name, length) = (file.as_ptr() as u64, file.len() as u64);
+    let (server, client) = (new_socket(), new_socket());
+    require(call(CONNECT, [client, name, length, 0, 0, 0]) == -2, 161);
+    require(call(BIND, [server, name, length, 0, 0, 0]) == 0, 162);
+    require(call(CONNECT, [client, name, length, 0, 0, 0]) == -111, 163);
+    require(call(BIND, [client, name, length, 0, 0, 0]) == -98, 164);
+    require(call(LISTEN, [server, 1, 0, 0, 0, 0]) == 0, 165);
+    require(call(CONNECT, [client, name, length, 0, 0, 0]) == 0, 166);
+    write_byte(client);
+    let accepted = call(ACCEPT, [server, 0, 0, 0, 0, 0]);
+    require(accepted > 2, 167);
+    require(call(READ, [accepted as u64, place, 8, 0, 0, 0]) == 1, 168);
+
+    let mut pair = [0u32; 2];
+    require(call(SOCKETPAIR, [1, 1, 0, pair.as_mut_ptr() as u64, 0, 0]) == 0, 155);
+    let [one, other] = pair.map(u64::from);
+    let event = [IN, 10, 0];
+    require(call(EPOLL_CTL, [epoll, 1, other, event.as_ptr() as u64, 0, 0]) == 0, 156);
+    write_byte(one);
+    require(look(epoll, 0) == Some((IN, 10)), 157);
+    require(call(READ, [other, place, 8, 0, 0, 0]) == 1, 158);
+    require(call(CLOSE, [one, 0, 0, 0, 0, 0]) == 0, 159);
+    require(look(epoll, 0) == Some((IN | HANG_UP, 10)), 160);
+    exit(0)
+}
+
 /// A timer and a signal wake a program that waits for both.
 fn check_event_files() -> ! {
     const IN: u32 = 1;
@@ -464,6 +563,7 @@ extern "sysv64" fn run(stack: *const u64) -> ! {
         b'm' => use_many_pipes(),
         b'w' => check_epoll(),
         b'n' => check_event_files(),
+        b's' => check_sockets(),
         b'f' => loop {
             core::hint::spin_loop();
         },

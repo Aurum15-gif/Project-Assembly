@@ -27,6 +27,8 @@ pub const FD_EXT4_DIR_INDEX_MASK: u32 = 3;
 pub const FD_EPOLL: u32 = 0x8000;
 /// A `timerfd` or `signalfd`, which has the eventfd bit for the same reason.
 pub const FD_EVENT_FILE: u32 = 0x4000;
+/// A Unix socket, which also has the eventfd bit.
+pub const FD_SOCKET: u32 = 0x2000;
 /// Everything but the close-on-exec flag.
 pub const FD_TYPE_MASK: u32 = 0xff7f;
 const HIGH_INDEX_MASK: u32 = 0x1f00;
@@ -387,6 +389,10 @@ pub extern "sysv64" fn kernel_user_fd_acquire_impl(_fd: u64, state: u32) {
         super::event_files::acquire(state);
         return;
     }
+    if state & FD_SOCKET != 0 {
+        super::sockets::acquire(state);
+        return;
+    }
     // Classify resource kinds before interpreting index bits: the ext4
     // directory marker overlaps low index bits used by other descriptor kinds.
     if state & FD_EXT4_READ != 0 {
@@ -457,6 +463,11 @@ pub extern "sysv64" fn kernel_user_fd_release_impl(fd: u64) {
         return;
     }
     kernel_user_fd_store_impl(fd, 0);
+    release_state(state);
+}
+
+/// Drop one reference on the resource described by a descriptor state.
+pub(super) fn release_state(state: u32) {
     if device_index(state).is_some() || is_terminal(state) {
         return;
     }
@@ -466,6 +477,10 @@ pub extern "sysv64" fn kernel_user_fd_release_impl(fd: u64) {
     }
     if state & FD_EVENT_FILE != 0 {
         super::event_files::release(state);
+        return;
+    }
+    if state & FD_SOCKET != 0 {
+        super::sockets::release(state);
         return;
     }
 
@@ -558,6 +573,10 @@ pub fn get_status_flags(fd: u64) -> i64 {
     if is_terminal(kind) || device_index(kind).is_some() || kind & FD_EPOLL != 0 {
         return O_RDWR;
     }
+    if kind & FD_SOCKET != 0 {
+        let nonblocking = super::sockets::is_nonblocking(kind);
+        return O_RDWR | if nonblocking { i64::from(O_NONBLOCK) } else { 0 };
+    }
     if kind & FD_EVENT_FILE != 0 {
         let nonblocking = super::event_files::is_nonblocking(kind);
         return O_RDWR | if nonblocking { i64::from(O_NONBLOCK) } else { 0 };
@@ -649,6 +668,10 @@ pub fn set_status_flags(fd: u64, flags: u64) -> i64 {
         return 0;
     }
     if device_index(kind).is_some() || kind & FD_EPOLL != 0 {
+        return 0;
+    }
+    if kind & FD_SOCKET != 0 {
+        super::sockets::set_nonblocking(kind, set_nonblock);
         return 0;
     }
     if kind & FD_EVENT_FILE != 0 {

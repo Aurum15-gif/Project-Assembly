@@ -268,6 +268,15 @@ macro_rules! kernel_symbol_pointer {
     }};
 }
 
+/// The effective user and group of the running process.
+#[cfg(target_os = "none")]
+pub(super) fn effective() -> [u32; 2] {
+    let ids = kernel_symbol_pointer!(kernel_user_ids, *const [u32; 6]);
+    // SAFETY: six words that belong to the running process.
+    let [_, user, _, _, group, _] = unsafe { ids.read() };
+    [user, group]
+}
+
 /// The real, effective and saved user of the running process.
 #[cfg(target_os = "none")]
 pub(crate) fn users() -> [u32; 3] {

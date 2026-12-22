@@ -181,7 +181,15 @@ pub(super) unsafe fn resolve(address: u64, dirfd: i32, flags: u32) -> Result<u64
 /// As for `resolve`.
 #[cfg(target_os = "none")]
 pub(crate) unsafe fn resolve_kernel(name: &[u8], dirfd: i32, follow: bool) -> Result<u64, i64> {
-    let flags = if follow { FLAG_FOLLOW_FINAL } else { 0 };
+    // SAFETY: forwarded caller contract.
+    unsafe { resolve_name(name, dirfd, if follow { FLAG_FOLLOW_FINAL } else { 0 }) }
+}
+
+/// Resolve a path in kernel memory with the flags of a lookup.
+///
+/// # Safety
+/// As for `resolve`.
+pub(super) unsafe fn resolve_name(name: &[u8], dirfd: i32, flags: u32) -> Result<u64, i64> {
     let copy = |path: &mut [u8; PATH_MAX]| {
         if name.is_empty() {
             return Err(ENOENT);

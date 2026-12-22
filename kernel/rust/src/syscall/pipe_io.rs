@@ -380,6 +380,16 @@ fn read_pipe(fd: u64, buffer: u64, count: u64) -> i64 {
     i64::from(length)
 }
 
+/// A program wrote although nobody can read it any more.
+#[cfg(not(test))]
+pub(super) fn broken_pipe() -> PipeDisposition {
+    // SAFETY: the signal helper reads the current process's SIGPIPE action.
+    let handler = unsafe { kernel_user_signal_handler(SIGPIPE) };
+    #[cfg(target_os = "none")]
+    super::signal_state::raise_handled(SIGPIPE);
+    sigpipe_disposition(handler)
+}
+
 fn sigpipe_disposition(handler: u64) -> PipeDisposition {
     if handler == 0 {
         PipeDisposition::Exit(SIGNAL_EXIT_BASE + SIGPIPE)
@@ -421,11 +431,7 @@ pub(super) unsafe fn write_pipe_vectored(
         )
     };
     if readers == 0 {
-        // SAFETY: the signal helper reads the current process's SIGPIPE action.
-        let handler = unsafe { kernel_user_signal_handler(SIGPIPE) };
-        #[cfg(target_os = "none")]
-        super::signal_state::raise_handled(SIGPIPE);
-        return sigpipe_disposition(handler);
+        return broken_pipe();
     }
     if head >= PIPE_CAPACITY {
         return PipeDisposition::Return(ERRNO_EIO);
@@ -493,11 +499,7 @@ fn write_pipe(fd: u64, buffer: u64, count: u64) -> PipeDisposition {
         )
     };
     if readers == 0 {
-        // SAFETY: the signal helper reads the current process's SIGPIPE action.
-        let handler = unsafe { kernel_user_signal_handler(SIGPIPE) };
-        #[cfg(target_os = "none")]
-        super::signal_state::raise_handled(SIGPIPE);
-        return sigpipe_disposition(handler);
+        return broken_pipe();
     }
     if head >= PIPE_CAPACITY {
         return PipeDisposition::Return(ERRNO_EIO);

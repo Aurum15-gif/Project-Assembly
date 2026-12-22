@@ -304,6 +304,9 @@ impl Files for Open {
     }
 
     fn activity(&self, file: u32) -> u32 {
+        if file & fd_table::FD_SOCKET != 0 {
+            return super::sockets::activity(file);
+        }
         if file & fd_table::FD_EVENT_FILE != 0 {
             return super::event_files::activity(file);
         }

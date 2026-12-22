@@ -394,6 +394,11 @@ pub fn pending_signals() -> u64 {
     table().pending_signals()
 }
 
+/// The number of the running process.
+pub fn current_pid() -> u32 {
+    table().current().pid
+}
+
 /// How many signals were ever sent.
 pub fn sent_signals() -> u32 {
     table().sent
