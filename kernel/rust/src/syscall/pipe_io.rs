@@ -422,6 +422,8 @@ pub(super) unsafe fn write_pipe_vectored(
     if readers == 0 {
         // SAFETY: the signal helper reads the current process's SIGPIPE action.
         let handler = unsafe { kernel_user_signal_handler(SIGPIPE) };
+        #[cfg(target_os = "none")]
+        super::signal_state::raise_handled(SIGPIPE);
         return sigpipe_disposition(handler);
     }
     if head >= PIPE_CAPACITY {
@@ -491,6 +493,8 @@ fn write_pipe(fd: u64, buffer: u64, count: u64) -> PipeDisposition {
     if readers == 0 {
         // SAFETY: the signal helper reads the current process's SIGPIPE action.
         let handler = unsafe { kernel_user_signal_handler(SIGPIPE) };
+        #[cfg(target_os = "none")]
+        super::signal_state::raise_handled(SIGPIPE);
         return sigpipe_disposition(handler);
     }
     if head >= PIPE_CAPACITY {

@@ -62,6 +62,18 @@ pub(super) fn ticks_for_nanoseconds(nanoseconds: u64, tsc_hz: u64) -> u64 {
     ticks
 }
 
+/// The seconds and nanoseconds until this processor time.
+#[cfg(target_os = "none")]
+pub(crate) fn time_until(deadline: u64) -> [u64; 2] {
+    let (_, hz, _) = super::clock_entry::clock_snapshot();
+    let ticks = deadline.saturating_sub(read_tsc());
+    match (ticks.checked_div(hz), ticks.checked_rem(hz)) {
+        // The rest is below the frequency, so its product fits.
+        (Some(seconds), Some(rest)) => [seconds, rest.saturating_mul(NSEC_PER_SEC) / hz.max(1)],
+        _ => [0; 2],
+    }
+}
+
 #[inline]
 fn read_tsc() -> u64 {
     let low: u32;

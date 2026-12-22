@@ -212,9 +212,21 @@ pub(super) fn wait(limit: Option<u64>) -> bool {
     false
 }
 
+/// Block other signals during this call.
+#[cfg(not(test))]
+fn use_mask(address: u64, size: u64) -> Result<(), i64> {
+    #[cfg(target_os = "none")]
+    return super::signal_state::use_mask(address, size);
+    #[cfg(not(target_os = "none"))]
+    {
+        let _ = (address, size);
+        Ok(())
+    }
+}
+
 /// Read a time limit made of seconds and a fraction of `unit` nanoseconds.
 #[cfg(not(test))]
-fn time_limit(address: u64, unit: u64) -> Result<Option<u64>, i64> {
+pub(super) fn time_limit(address: u64, unit: u64) -> Result<Option<u64>, i64> {
     const SECOND: u64 = 1_000_000_000;
     if address == 0 {
         return Ok(None);
@@ -237,11 +249,14 @@ pub extern "sysv64" fn kernel_user_poll(fds: u64, nfds: u64, timeout: i32) -> i6
     poll(fds, nfds, u64::try_from(timeout).ok().map(|limit| limit * 1_000_000))
 }
 
-/// `ppoll`. The signal mask has no effect, as no signal can arrive yet.
+/// `ppoll`.
 #[cfg(not(test))]
-pub(super) fn ppoll(fds: u64, nfds: u64, timeout: u64) -> i64 {
-    match time_limit(timeout, 1) {
-        Ok(limit) => poll(fds, nfds, limit),
+pub(super) fn ppoll(frame: &super::IrqFrame) -> i64 {
+    match time_limit(frame.rdx, 1).and_then(|limit| {
+        use_mask(frame.r10, frame.r8)?;
+        Ok(limit)
+    }) {
+        Ok(limit) => poll(frame.rdi, frame.rsi, limit),
         Err(error) => error,
     }
 }
@@ -292,6 +307,16 @@ pub(super) fn select(frame: &super::IrqFrame, unit: u64) -> i64 {
     let count = frame.rdi as i32;
     if count < 0 {
         return ERRNO_EINVAL;
+    }
+    if frame.rax == super::nr::PSELECT6 && frame.r9 != 0 {
+        if super::plan_query::kernel_user_range_readable(frame.r9, 16) == 0 {
+            return ERRNO_EFAULT;
+        }
+        // SAFETY: just checked: the address and the size of the signal mask.
+        let [mask, size] = unsafe { (frame.r9 as *const [u64; 2]).read_unaligned() };
+        if let Err(error) = use_mask(mask, size) {
+            return error;
+        }
     }
     let count = (count as usize).min(MAX_POLL_FDS as usize);
     let sets = [frame.rsi, frame.rdx, frame.r10];

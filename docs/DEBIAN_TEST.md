@@ -50,7 +50,7 @@ dynamic init, authentication or a shell can run.
 The hosted native workflow runs this test after every successful QEMU boot. It
 builds the fixture once with `mmdebstrap` and caches the image; the repository
 variable `PA_DEBIAN_IMAGE` can name a prebuilt image on the runner instead.
-The step uses `continue-on-error` until Debian reaches a login shell. On any
+A change passes only if this test does. On any
 other result it prints the end of the serial log, and the outcome is recorded
 in the native validation report. `INIT_EXITED` means `/sbin/init` or its
 dynamic linker ended. Only

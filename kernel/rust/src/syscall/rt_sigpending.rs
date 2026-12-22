@@ -1,4 +1,4 @@
-//! The current one-task model has no pending signals; clear rt_sigpending output.
+//! `rt_sigpending`: the blocked signals that wait for the caller.
 
 pub const SIGSET_BYTES: u64 = 8;
 
@@ -18,7 +18,16 @@ pub(super) fn pending(output: u64, size: u64) -> i64 {
         return ERRNO_EFAULT;
     }
     // SAFETY: every nonempty output has been checked in full.
-    unsafe { kernel_user_rt_sigpending_zero(output as *mut u8, size) }
+    let result = unsafe { kernel_user_rt_sigpending_zero(output as *mut u8, size) };
+    #[cfg(target_os = "none")]
+    {
+        let waiting = crate::process::kernel::pending_signals() & super::signal_state::blocked();
+        for (offset, byte) in waiting.to_le_bytes().iter().take(size as usize).enumerate() {
+            // SAFETY: inside the checked output.
+            unsafe { (output as *mut u8).add(offset).write(*byte) };
+        }
+    }
+    result
 }
 
 /// Clear the caller's pending-signal set output.

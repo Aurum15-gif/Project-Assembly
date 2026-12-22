@@ -397,8 +397,8 @@ change group or create a new session.
 
 Signal probes check the signal number and target before consulting the
 disposition. The kernel discards ignored signals, default job
-control stops and default-ignore signals. Installed user handlers still
-return `ENOSYS`. Before a fresh task starts, process reset clears the
+control stops and default-ignore signals. Handlers run when the system call
+returns. Before a fresh task starts, process reset clears the
 dispositions and blocked mask and disables the alternate signal stack.
 
 ### Several processes

@@ -12923,7 +12923,7 @@ class RustSignalDispatchTests(_RustDispatchCase):
             self.check_exit(nr, 0x1234, 0, 0, 0x1234)
         self.assertEqual(self.syscall(62, 0, 0), 0)
         self.assertEqual(self.syscall(62, -1, 0), -3)
-        self.assertEqual(self.syscall(200, 0, 0), -3)
+        self.assertEqual(self.syscall(200, 0, 0), -22)
         self.assertEqual(self.syscall(200, 1, 0), 0)
         self.assertEqual(self.syscall(234, 1, 1, 0), 0)
         self.assertEqual(self.syscall(234, 1, 2, 0), -3)

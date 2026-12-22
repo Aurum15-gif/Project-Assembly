@@ -36,6 +36,35 @@ pub(super) fn reset() {
     unsafe { core::ptr::write(core::ptr::addr_of_mut!(ALTSTACK_STATE), DISABLED) };
 }
 
+/// The end of the alternate stack, if there is one and `rsp` is not on it.
+#[cfg(target_os = "none")]
+pub(crate) fn top(rsp: u64) -> Option<u64> {
+    // SAFETY: the running process's own record.
+    let state = unsafe { core::ptr::addr_of!(ALTSTACK_STATE).read() };
+    let on_it = rsp.wrapping_sub(state.sp).wrapping_sub(1) < state.size;
+    (state.enabled && !on_it).then(|| state.sp.wrapping_add(state.size))
+}
+
+/// The `stack_t` words a signal frame keeps.
+#[cfg(target_os = "none")]
+pub(crate) fn record(rsp: u64) -> [u64; 3] {
+    // SAFETY: as above.
+    let state = unsafe { core::ptr::addr_of!(ALTSTACK_STATE).read() };
+    if state.enabled {
+        [state.sp, u64::from(top(rsp).is_none()), state.size]
+    } else {
+        [0, u64::from(SS_DISABLE), 0]
+    }
+}
+
+/// Take back such words after a handler, which may have changed them.
+#[cfg(target_os = "none")]
+pub(crate) fn set([sp, flags, size]: [u64; 3]) {
+    let enabled = flags as u32 & SS_DISABLE == 0 && size >= MINSIGSTKSZ;
+    // SAFETY: as above.
+    unsafe { core::ptr::addr_of_mut!(ALTSTACK_STATE).write(AltStackState { sp, size, enabled }) };
+}
+
 extern "sysv64" {
     fn kernel_user_range_readable(address: u64, length: u64) -> u32;
     fn kernel_user_range_writable(address: u64, length: u64) -> u32;

@@ -4,7 +4,7 @@ Rust performs pipe and pipe2 creation plus reads and writes against the fixed
 ring buffers. Creation preserves lowest-free descriptor selection, resource
 slot allocation, close-on-exec and nonblocking flags. I/O includes EOF/EAGAIN,
 wrapped copies, PIPE_BUF atomicity, large-write short results, SIGPIPE process
-exit and EPIPE when the signal is handled or ignored.
+exit, and EPIPE when the signal is handled or ignored; a handler runs.
 
 This file is the single list of what exists in Project Assembly, what is
 being built now, and what still has to be made. Work items have names, not
@@ -40,6 +40,8 @@ Each area lists what works today and the test that shows it.
 | Storage | NVMe and PCI discovery; ext4 reading and in-place overwrite with on-demand inode, directory, extent and symlink reads | `make qemu-ext4-test` |
 | Linux syscalls | Files, directories, paths, symlinks, `stat` family, memory mapping, process identity, enough to run a BusyBox shell script | `make busybox-test` |
 | Terminal | Serial input and output with line editing, echo, termios settings, a controlled session, and waiting `read`, `poll` and `select` | Rust `cargo test`, boot test (`/init` probe) |
+| Signals | Sending, handlers, masks, interrupted waits, `SIGCHLD` and terminal signals | Rust `cargo test`, boot test (BusyBox `trap`, `kill` and `wait`) |
+| Debian | An unmodified Debian starts its own `init`, asks for name and password on the serial console and runs commands in the login shell | `make debian-test` |
 | Starting programs | `execve` and `execveat` replace the running program: static and PIE ELF files, `PT_INTERP`, nested `#!` scripts, arguments and environment | boot test (`/init` probe), `make busybox-test` |
 | Dynamic executables (partial) | Loads a PIE main program and its `PT_INTERP` interpreter, builds the initial stack with `AT_BASE`/`AT_ENTRY` and enters the interpreter, which applies the relocations | boot test (synthetic interpreter fixture) |
 | Rust | Kernel crate `kernel/rust` is the whole kernel, and the UEFI loader is a second Rust program (see the Rust port below) | `cargo test` in `make check-boot`, boot test |
@@ -234,8 +236,8 @@ implements self-process `pidfd_open`, `pidfd_send_signal`, `pidfd_getfd` and
 calling process; signal delivery uses the existing process signal policy and
 `pidfd_getfd` returns a close-on-exec duplicate. A live self-target for
 `process_mrelease` correctly returns `EINVAL` because it is not exiting.
-Cross-process pidfds, custom siginfo payloads, process-exit readiness and
-signal frames are not implemented. The CPL3 `/init` probe checks pidfd creation,
+Cross-process pidfds, custom siginfo payloads and process-exit readiness are
+not implemented. The CPL3 `/init` probe checks pidfd creation,
 close-on-exec, self-signal zero, self-`getfd`, live-target `process_mrelease`
 and invalid pidfd arguments.
 
@@ -300,8 +302,8 @@ are Rust-owned; clock selection, TSC conversions, user ranges and capability
 checks remain in the Rust clock module.
 
 Rust dispatches nanosleep and clock_nanosleep to the Rust timespec validation,
-TSC deadline routines. Other processes run during a sleep; signals cannot
-interrupt one yet.
+TSC deadline routines. Other processes run during a sleep. A signal handler ends
+it with EINTR and the time that was left.
 
 The read-only `adjtimex` and `clock_adjtime` paths validate clock IDs,
 capabilities and modes and fill the unsynchronized timex record in Rust.
@@ -429,8 +431,7 @@ blocking reads and writes of pipes and eventfds wait for the other side. The
 CPL3 `/init` probe checks separate and shared memory, a pipe wait and exit
 status collection. Resource usage is reported as zero.
 
-Rust validates and clears the complete rt_sigpending output set. The one-task
-model has no pending signals.
+`rt_sigpending` reports the blocked signals that wait for the caller.
 
 The futex WAIT/WAKE, futex_waitv and futex2_wait command, alignment, flag,
 clock, mask, readable-range and value checks are Rust. The one-task model has
@@ -438,12 +439,19 @@ no waiters: wake succeeds, mismatched values return EAGAIN and matching waits
 time out.
 
 Rust routes signal calls and exit requests. It validates kill, tkill and
-tgkill targets, sends signals only to the caller itself, handles probes and ignored signals, and passes terminating
-signals to the kernel exit path. Process reset clears the action table, mask
+tgkill targets and permissions and sends signals to processes and groups. A
+signal is acted on when its receiver leaves a system call or waits in one: it
+is ignored, ends the process or runs a handler on the normal or alternate stack
+(`process/signal_frame.rs`), which `rt_sigreturn` leaves with all registers
+restored. Waiting calls end with EINTR or start again (`SA_RESTART`).
+`rt_sigsuspend`, `ppoll` and `pselect6` use their own mask, and
+`rt_sigtimedwait` takes a signal without a handler. An ended child sends
+`SIGCHLD`; Ctrl-C, Ctrl-\ and window changes signal the foreground group and
+the end of a session leader sends `SIGHUP`. A process that makes no system
+calls is not interrupted, real-time signals do not queue, and nothing stops. Process reset clears the action table, mask
 and alternate stack. The exit adapter restores a saved FS base, truncates the
 exit status to eight bits, and prepares the CPL0 IRET frame in Rust; the
-kernel-root exit trampoline performs the retained-root switch. User handler
-frames and job control are still missing.
+kernel-root exit trampoline performs the retained-root switch.
 
 The sched_getaffinity PID/length validation, writable mask check and CPU-0
 mask output are Rust.
@@ -476,7 +484,7 @@ The getitimer selector validation and zero-initialized 32-byte itimerval output
 are Rust; no interval timer is armed in the current task model.
 
 The sigaltstack stack_t validation, alias-safe old-stack snapshot and
-alternate-stack state transitions are Rust; signal delivery remains future work.
+alternate-stack state transitions are Rust.
 
 The sched_get_priority_min/max policy validation and static Linux priority
 bounds are Rust.
@@ -525,20 +533,13 @@ something from a later item, build that piece as part of the current item.
 
 ### 1. Debian userland boots to a login shell
 
-**Test:** `make debian-test` boots a pinned, unmodified Debian root filesystem
-under QEMU, logs in on the serial console and checks a shell command's output
-([docs/DEBIAN_TEST.md](docs/DEBIAN_TEST.md)). GitHub Actions runs it
-on every change to the kernel and shows how far it gets, without blocking the
-change. The kernel hands `/sbin/init` to Debian's own dynamic linker; there is
-no login prompt yet.
+The login works. **Test:** `make debian-test` boots a pinned, unmodified Debian
+root filesystem under QEMU, logs in on the serial console and checks a shell
+command's output ([docs/DEBIAN_TEST.md](docs/DEBIAN_TEST.md)). GitHub Actions
+requires it for every change to the kernel.
 
-Already in place: the test and its pinned image; on-demand ext4 metadata and
-data reads at Debian scale; PIE and interpreter loading with `AT_BASE`;
-file-backed `mmap`, `mprotect` and `munmap` for the dynamic linker; the device
-files `/dev/console`, `tty`, `ttyS0`, `null`, `zero`, `full`, `random` and
-`urandom`; `fork`, `vfork`, process `clone`, `wait4`, `waitid` and `execve`.
-
-Still missing:
+These parts of a Linux userland are still missing. Later items need most of
+them, so each is built with the first item that does:
 
 - **Memory:** writable `MAP_SHARED` files, `mremap`, `MADV_DONTNEED`, a heap
   over 1 MiB, and page faults that end the program instead of the kernel.
@@ -547,8 +548,8 @@ Still missing:
   interrupting a process that makes no system calls; user processes on the
   scheduler and the other processors; `epoll`; more than
   four regular files open at once in the whole system.
-- **Signals and terminals:** signals to other processes, signal frames and `rt_sigreturn`, `SIGCHLD`,
-  `SIGINT`/`SIGTSTP` from the console, `SIGHUP` and `vhangup`, job control.
+- **Signals and terminals:** stopping and continuing processes (job control),
+  `alarm` and `setitimer`, faults as `SIGSEGV`, `vhangup`.
 - **`/dev`, `/proc`, `/sys`:** `ptmx`, listing the built-in
   device files; `/proc/self`, per-PID directories, `mounts`, `cpuinfo`, `meminfo`
   and `stat`; a minimal `/sys`; `mount` for all three.

@@ -1,9 +1,6 @@
 //! The terminal on the serial port: line editing, echo, output conversion,
 //! settings and the session it controls. It backs `/dev/ttyS0`, `/dev/tty`
 //! and `/dev/console`.
-//!
-//! Characters that ask for a signal are taken from the input, but no signal is
-//! sent yet.
 
 use super::{fd_table, task_identity, IrqFrame};
 
@@ -95,6 +92,11 @@ impl Settings {
     }
 }
 
+const SIGINT: u32 = 2;
+const SIGQUIT: u32 = 3;
+const SIGTSTP: u32 = 20;
+const SIGWINCH: u32 = 28;
+
 const CAPACITY: usize = 4096;
 /// Marks of an entry in the input: it ends a line; it is the end of the file
 /// and no character.
@@ -116,13 +118,15 @@ pub(super) struct Terminal {
     /// The session this terminal controls and its foreground group, or zero.
     session: u32,
     group: u32,
+    /// Signals for the foreground group that were not sent yet.
+    signals: u64,
 }
 
 impl Terminal {
     /// Raw until the first program starts: the boot checks write whole lines.
     const EMPTY: Self = Self {
         settings: Settings::RAW, window: 0, input: [0; CAPACITY], start: 0, length: 0, complete: 0,
-        column: 0, literal: false, session: 0, group: 0,
+        column: 0, literal: false, session: 0, group: 0, signals: 0,
     };
 
     fn reset(&mut self) {
@@ -136,6 +140,7 @@ impl Terminal {
     fn release(&mut self) {
         self.session = 0;
         self.group = 0;
+        self.signals = 0;
     }
 
     fn flush(&mut self) {
@@ -277,7 +282,10 @@ impl Terminal {
         if settings.input & IXON != 0 && (settings.is(VSTART, byte) || settings.is(VSTOP, byte)) {
             return; // Output never waits.
         }
-        if self.local(ISIG) && [VINTR, VQUIT, VSUSP].iter().any(|&index| settings.is(index, byte)) {
+        let signal = [(VINTR, SIGINT), (VQUIT, SIGQUIT), (VSUSP, SIGTSTP)].iter()
+            .find(|(index, _)| self.local(ISIG) && settings.is(*index, byte));
+        if let Some((_, signal)) = signal {
+            self.signals |= 1 << (signal - 1);
             if !self.local(NOFLSH) {
                 self.flush();
             }
@@ -500,7 +508,13 @@ impl Terminal {
             TCXONC | TCFLSH => return Err(ERRNO_EINVAL),
             TIOCOUTQ => user.put(argument, 0u32)?,
             TIOCGWINSZ => user.put(argument, self.window)?,
-            TIOCSWINSZ => self.window = user.get(argument)?,
+            TIOCSWINSZ => {
+                let window = user.get(argument)?;
+                if window != self.window {
+                    self.window = window;
+                    self.signals |= 1 << (SIGWINCH - 1);
+                }
+            }
             TIOCMGET => user.put(argument, MODEM_LINES)?,
             TIOCMGET..=TIOCMSET => {
                 user.get::<u32>(argument)?;
@@ -638,12 +652,25 @@ pub extern "sysv64" fn kernel_user_terminal_reset() {
     reset();
 }
 
-/// A process that led the terminal's session has ended.
+/// A process has ended. If it led the terminal's session, the terminal is free
+/// and its foreground group is returned.
 #[cfg(target_os = "none")]
-pub(crate) fn leader_ended(pid: u32) {
-    if terminal().session == pid {
-        terminal().release();
+pub(crate) fn leader_ended(pid: u32) -> Option<u32> {
+    let terminal = terminal();
+    let group = terminal.group;
+    if terminal.session != pid {
+        return None;
     }
+    terminal.release();
+    Some(group)
+}
+
+/// The foreground group and the signals it should get now.
+#[cfg(target_os = "none")]
+pub(crate) fn take_signals() -> (u32, u64) {
+    let terminal = terminal();
+    let signals = core::mem::take(&mut terminal.signals);
+    (terminal.group, if terminal.session == 0 { 0 } else { signals })
 }
 
 /// Opening the terminal gives it to a session leader without one.
@@ -849,6 +876,7 @@ mod tests {
     fn an_interrupt_drops_the_line() {
         let mut terminal = terminal();
         assert_eq!(type_in(&mut terminal, b"rm\x03"), b"rm^C");
+        assert_eq!(terminal.signals, 1 << 1);
         type_in(&mut terminal, b"ls\n");
         assert_eq!(read(&mut terminal, 100).unwrap(), b"ls\n");
     }

@@ -18,7 +18,7 @@ const ERRNO_EFAULT: i64 = -14;
 const ERRNO_EINVAL: i64 = -22;
 
 #[derive(Clone, Copy)]
-struct SignalAction {
+pub struct SignalAction {
     handler: u64,
     flags: u64,
     restorer: u64,
@@ -233,45 +233,67 @@ pub(super) enum Delivery {
     Terminate(u64),
 }
 
-/// kill, tkill and tgkill. Only the calling process can be sent a signal yet;
-/// signal zero finds any process.
+/// Signals about children, urgent data, the window size and job control. No
+/// process can be stopped yet.
+fn ignored_by_default(signal: u64) -> bool {
+    matches!(signal, 17..=23 | 28)
+}
+
+/// `kill`, `tkill` and `tgkill`. A signal that ends the caller does so at
+/// once; the others are acted on when the call returns.
 pub(super) fn send(frame: &IrqFrame) -> Delivery {
     const ESRCH: i64 = -3;
-    const ENOSYS: i64 = -38;
     const SIG_IGN: u64 = 1;
-    let own = super::task_identity::own_pid();
-    let exists = |pid: u64| {
-        super::task_identity::current(super::task_identity::PID_OFFSET, pid as u32) == pid as i64
-    };
-
-    let (signal, pid) = match frame.rax {
-        nr::KILL => (frame.rsi, if frame.rdi == 0 { own } else { frame.rdi }),
-        nr::TKILL => (frame.rsi, frame.rdi),
-        nr::TGKILL if frame.rdi != frame.rsi => (frame.rdx, 0),
-        nr::TGKILL => (frame.rdx, frame.rdi),
+    const SI_TKILL: i32 = -6;
+    let own = super::task_identity::own_pid() as i32;
+    let (signal, pid, code) = match frame.rax {
+        nr::KILL => (frame.rsi, frame.rdi as i32, 0),
+        nr::TKILL => (frame.rsi, frame.rdi as i32, SI_TKILL),
+        nr::TGKILL => (frame.rdx, frame.rsi as i32, SI_TKILL),
         _ => return Delivery::Return(ERRNO_EINVAL),
     };
-    if signal > SIGNAL_COUNT_U64 {
+    // Every thread is a process of its own.
+    let one = frame.rax != nr::KILL;
+    if signal > SIGNAL_COUNT_U64 || (one && pid <= 0) {
         return Delivery::Return(ERRNO_EINVAL);
     }
-    if pid == 0 || !exists(pid) {
+    if frame.rax == nr::TGKILL && frame.rdi as i32 != pid {
         return Delivery::Return(ESRCH);
     }
-    if signal == 0 {
-        return Delivery::Return(0);
-    }
 
-    if pid != own {
-        return Delivery::Return(ENOSYS);
+    // Outside the kernel the caller is alone in its group.
+    let alone = cfg!(not(target_os = "none")) && pid == 0;
+    if (pid == own || alone) && signal != 0 {
+        // SAFETY: the running process's own word.
+        let blocked = unsafe { core::ptr::addr_of!(SIGNAL_MASK).read() } >> (signal - 1) & 1 != 0;
+        match kernel_user_signal_handler(signal) {
+            SIG_IGN => return Delivery::Return(0),
+            0 if ignored_by_default(signal) => return Delivery::Return(0),
+            0 if !blocked => return Delivery::Terminate(128 + signal),
+            _ => {}
+        }
     }
+    #[cfg(target_os = "none")]
+    return Delivery::Return({
+        use crate::process::{kernel, Selection};
+        let group = super::task_identity::current(super::task_identity::PGID_OFFSET, 0) as u32;
+        kernel::send_signal(Selection::from_argument(pid, group), signal as u32, code)
+    });
+    // Outside the kernel there is one process and nothing is delivered.
+    #[cfg(not(target_os = "none"))]
+    {
+        let _ = code;
+        Delivery::Return(if !matches!(pid, 0 | 1) { ESRCH } else if signal == 0 { 0 } else { -38 })
+    }
+}
 
-    match kernel_user_signal_handler(signal) {
-        SIG_IGN => Delivery::Return(0),
-        // Default-ignore signals and job-control stops in the single-task model.
-        0 if matches!(signal, 17..=23 | 28) => Delivery::Return(0),
-        0 => Delivery::Terminate(128 + signal),
-        // User handler frames are not implemented yet.
-        _ => Delivery::Return(ENOSYS),
+/// Send the caller a signal about its own system call, if it handles it.
+#[cfg(target_os = "none")]
+pub(super) fn raise_handled(signal: u64) {
+    if kernel_user_signal_handler(signal) > 1 {
+        use crate::process::{kernel, Selection};
+        let own = super::task_identity::own_pid() as u32;
+        kernel::send_signal(Selection::Pid(own), signal as u32, 0);
     }
 }
 
@@ -327,6 +349,168 @@ pub(super) fn forget_handlers() {
         let handler = if action.handler == 1 { 1 } else { 0 };
         *action = SignalAction { handler, ..SignalAction::DEFAULT };
     }
+}
+
+/// The mask to return to when a call that brought its own one ends.
+#[cfg(target_os = "none")]
+#[link_section = ".bss.process_state"]
+static mut SAVED_MASK: Option<u64> = None;
+
+/// What a signal does.
+#[cfg(target_os = "none")]
+pub(crate) enum Response {
+    Ignore,
+    End,
+    Run(SignalAction),
+}
+
+#[cfg(target_os = "none")]
+impl SignalAction {
+    pub(crate) fn restarts_calls(&self) -> bool {
+        self.flags & 0x1000_0000 != 0
+    }
+
+    pub(crate) fn uses_own_stack(&self) -> bool {
+        self.flags & 0x0800_0000 != 0
+    }
+
+    /// The handler and the code it returns to, if they can be started.
+    pub(crate) fn entry(&self, end: u64) -> Option<(u64, u64)> {
+        const SA_RESTORER: u64 = 0x0400_0000;
+        (self.flags & SA_RESTORER != 0 && self.handler < end).then_some((self.handler, self.restorer))
+    }
+}
+
+#[cfg(target_os = "none")]
+pub(crate) fn response(signal: u32) -> Response {
+    // SAFETY: the running process owns its table.
+    let action = action_from_table(unsafe { &*core::ptr::addr_of!(SIGNAL_ACTIONS) }, u64::from(signal));
+    match action.handler {
+        1 => Response::Ignore,
+        0 if ignored_by_default(u64::from(signal)) => Response::Ignore,
+        0 => Response::End,
+        _ => Response::Run(action),
+    }
+}
+
+/// Block what the action asks for while its handler runs. Returns the mask to
+/// restore afterwards.
+#[cfg(target_os = "none")]
+pub(crate) fn enter_handler(signal: u32, action: SignalAction) -> u64 {
+    const SA_NODEFER: u64 = 0x4000_0000;
+    const SA_RESETHAND: u64 = 0x8000_0000;
+    let own = 1u64.checked_shl(signal.wrapping_sub(1)).unwrap_or(0);
+    let blocked = blocked();
+    // SAFETY: the running process's own state.
+    unsafe {
+        if action.flags & SA_RESETHAND != 0 {
+            let actions = &mut *core::ptr::addr_of_mut!(SIGNAL_ACTIONS);
+            if let Some(slot) = actions.get_mut(signal.wrapping_sub(1) as usize) {
+                slot.handler = 0;
+            }
+        }
+        let saved = (*core::ptr::addr_of_mut!(SAVED_MASK)).take();
+        set_blocked(blocked | action.mask | if action.flags & SA_NODEFER != 0 { 0 } else { own });
+        saved.unwrap_or(blocked)
+    }
+}
+
+#[cfg(target_os = "none")]
+pub(crate) fn blocked() -> u64 {
+    // SAFETY: the running process's own word.
+    unsafe { core::ptr::addr_of!(SIGNAL_MASK).read() }
+}
+
+#[cfg(target_os = "none")]
+pub(crate) fn set_blocked(mask: u64) {
+    // SAFETY: as above.
+    unsafe { core::ptr::addr_of_mut!(SIGNAL_MASK).write(mask & !UNBLOCKABLE_MASK) }
+}
+
+/// Whether ended children leave no trace.
+#[cfg(target_os = "none")]
+pub(crate) fn forgets_children() -> bool {
+    const SA_NOCLDWAIT: u64 = 2;
+    // SAFETY: the running process owns its table.
+    let action = action_from_table(unsafe { &*core::ptr::addr_of!(SIGNAL_ACTIONS) }, 17);
+    action.handler == 1 || action.flags & SA_NOCLDWAIT != 0
+}
+
+/// Read a signal set of the caller.
+#[cfg(target_os = "none")]
+fn read_set(address: u64, size: u64) -> Result<u64, i64> {
+    if size != SIGSET_SIZE {
+        return Err(ERRNO_EINVAL);
+    }
+    // SAFETY: the read follows the check of all eight bytes.
+    unsafe {
+        if kernel_user_range_readable(address, SIGSET_SIZE) == 0 {
+            return Err(ERRNO_EFAULT);
+        }
+        Ok((address as *const u64).read_unaligned())
+    }
+}
+
+/// Block these signals instead, until the system call in progress completes.
+/// A null address changes nothing.
+#[cfg(target_os = "none")]
+pub(super) fn use_mask(address: u64, size: u64) -> Result<(), i64> {
+    if address == 0 {
+        return Ok(());
+    }
+    let mask = read_set(address, size)?;
+    // SAFETY: the running process's own word.
+    unsafe { (*core::ptr::addr_of_mut!(SAVED_MASK)).get_or_insert(blocked()) };
+    set_blocked(mask);
+    Ok(())
+}
+
+/// The system call in progress completes.
+#[cfg(target_os = "none")]
+pub(crate) fn restore_mask() {
+    // SAFETY: the running process's own word.
+    if let Some(mask) = unsafe { (*core::ptr::addr_of_mut!(SAVED_MASK)).take() } {
+        set_blocked(mask);
+    }
+}
+
+#[cfg(target_os = "none")]
+pub(super) fn suspend(set: u64, size: u64) -> i64 {
+    if set == 0 {
+        return ERRNO_EFAULT;
+    }
+    match use_mask(set, size) {
+        Ok(()) => crate::process::kernel::pause(),
+        Err(error) => error,
+    }
+}
+
+/// `rt_sigtimedwait`: take a blocked signal without a handler.
+#[cfg(target_os = "none")]
+pub(super) fn timed_wait(set: u64, info: u64, timeout: u64, size: u64) -> i64 {
+    const ERRNO_EAGAIN: i64 = -11;
+    const INFO_SIZE: u64 = 128;
+    let wanted = match read_set(set, size) {
+        Ok(wanted) => wanted & !UNBLOCKABLE_MASK,
+        Err(error) => return error,
+    };
+    let limit = match super::poll::time_limit(timeout, 1) {
+        Ok(limit) => limit,
+        Err(error) => return error,
+    };
+    // SAFETY: the checker only looks at the range.
+    if info != 0 && unsafe { kernel_user_range_writable(info, INFO_SIZE) } == 0 {
+        return ERRNO_EFAULT;
+    }
+    let Some((signal, record)) = crate::process::kernel::take_signal(wanted) else {
+        super::poll::wait(limit);
+        return ERRNO_EAGAIN;
+    };
+    if info != 0 {
+        // SAFETY: checked above.
+        unsafe { (info as *mut [u32; 32]).write_unaligned(record) };
+    }
+    i64::from(signal)
 }
 
 /// Clear all dispositions and the blocked mask before entering a fresh task.
