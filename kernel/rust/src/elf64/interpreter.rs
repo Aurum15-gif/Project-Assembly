@@ -10,7 +10,7 @@
 
 use super::plan::{
     page_round_up, LoadPlan, DYN_MAX_ALIGNMENT, ET_DYN, INTERP_LOAD_BASE, MAX_LOAD_SEGMENTS,
-    PAGE_MASK, PAGE_SIZE, PLAN_FLAG_VALID, PROCESS_HEAP_PAGE_COUNT, PROCESS_MMAP_BASE,
+    PAGE_MASK, PAGE_SIZE, PLAN_FLAG_VALID, PROCESS_HEAP_PAGE_COUNT, PROCESS_IMAGE_LIMIT,
     PROCESS_RESERVE_COUNT, USER_ADDRESS_LIMIT, USER_MIN_ADDRESS,
 };
 
@@ -83,7 +83,7 @@ pub fn placement_delta(main: &LoadPlan, interpreter: &LoadPlan) -> Option<u64> {
             return None;
         }
         let end = start.checked_add(segment.memory_size)?;
-        if end > USER_ADDRESS_LIMIT || page_round_up(end)? > PROCESS_MMAP_BASE {
+        if end > USER_ADDRESS_LIMIT || page_round_up(end)? > PROCESS_IMAGE_LIMIT {
             return None;
         }
     }
@@ -201,11 +201,11 @@ mod tests {
 
         // The main image's brk heap would reach the arena.
         check(plan(28, &[(INTERP_LOAD_BASE - 0x10_0000, 0x1000, 0x1000)]), interpreter);
-        // Too many image segments to leave the three process reserves.
+        // Too many image segments to leave the process reserves.
         let mut crowded = main_plan();
-        crowded.segment_count = 12;
+        crowded.segment_count = 13;
         let first = crowded.segments[0];
-        for slot in crowded.segments.iter_mut().take(12) {
+        for slot in crowded.segments.iter_mut().take(13) {
             *slot = first;
         }
         check(crowded, interpreter);
@@ -225,7 +225,7 @@ mod tests {
         check(main_plan(), plan(0, &[(INTERP_LOAD_BASE, 0x1000, 0x1000)]));
         // Rebased into the mmap arena.
         let mut long = interpreter;
-        long.segments[1].memory_size = PROCESS_MMAP_BASE - INTERP_LOAD_BASE;
+        long.segments[1].memory_size = PROCESS_IMAGE_LIMIT - INTERP_LOAD_BASE;
         check(main_plan(), long);
         // A rebased entry or PT_DYNAMIC outside user space.
         let mut entry = interpreter;

@@ -3,7 +3,7 @@
 use super::*;
 use crate::elf64::fixture::{kernel_elf64_test_image, SIZE};
 use crate::elf64::init::kernel::{
-    kernel_elf64_run_init_packed, process_state, seal_root, set_process_globals, PageAccessInfo,
+    kernel_elf64_run_init_packed, prepare_user_memory, process_state, seal_root, set_process_globals, PageAccessInfo,
 };
 use crate::elf64::initial_stack::{
     kernel_elf64_initial_stack_argv0, kernel_elf64_initial_stack_diag_stage,
@@ -213,6 +213,9 @@ fn run_built_in() -> Result<(), Failure> {
     publish_contexts();
     // SAFETY: the disk was started, and the allocator and direct map are live.
     unsafe { kernel_storage_mount() };
+    if !prepare_user_memory() {
+        return Err(Failure::Backing(MISMATCH));
+    }
 
     // SAFETY: all records are live, aligned and filled in above.
     let status = unsafe { kernel_elf64_materialize_backing(image, pages, backing, context, null()) };

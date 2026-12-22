@@ -128,6 +128,13 @@ pub extern "sysv64" fn kernel_user_brk_syscall(requested: u64) -> i64 {
             ptr::read_volatile(heap_limit_pointer()),
         )
     };
+    // The process may have unmapped part of its heap or made it read-only.
+    #[cfg(target_os = "none")]
+    if requested > current && (base..=limit).contains(&requested)
+        && !crate::mm::user_memory::kernel::accessible(current, requested - current, true)
+    {
+        return current as i64;
+    }
     // SAFETY: bounds and exclusivity are established by the active process layout.
     let result = unsafe { update_break(current, requested, base, limit) };
     // SAFETY: syscall entry owns this single-process state word.

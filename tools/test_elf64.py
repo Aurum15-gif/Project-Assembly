@@ -14,7 +14,7 @@ from elf64_model import ELF64_ET_DYN, inspect_elf64_metadata
 from inspect_debian_elf import inspect_debian_root
 from elf64_model import (
     ELF64_DYN_LOAD_BASE, ELF64_INTERP_LOAD_BASE, ELF64_PROCESS_HEAP_PAGE_COUNT, ELF64_MAX_USER_PAGES,
-    ELF64_PROCESS_MMAP_BASE, ELF64_PAGE_SIZE, ELF64_EHDR_SIZE, ELF64_PHDR_SIZE,
+    ELF64_PROCESS_IMAGE_LIMIT, ELF64_PAGE_SIZE, ELF64_EHDR_SIZE, ELF64_PHDR_SIZE,
     ELF64_PT_DYNAMIC, ELF64_PT_INTERP,
     copy_interpreter_path, combine_page_plans, place_interpreter_plan, validate_interpreter_pair,
     materialize_page_backing_sources,
@@ -231,7 +231,6 @@ from elf64_model import (
     LINUX_ENOSPC,
     LINUX_SYS_PKEY_ALLOC,
     LINUX_SYS_PKEY_FREE,
-    LINUX_SYS_PKEY_MPROTECT,
     ELF64_EM_X86_64,
     ELF64_ET_EXEC,
     ELF64_EV_CURRENT,
@@ -354,7 +353,6 @@ from elf64_model import (
     ELF64_AT_SECURE,
     ELF64_AT_UID,
     ELF64_BOOTSTRAP_HEAP_BASE,
-    ELF64_BOOTSTRAP_MMAP_BASE,
     ELF64_EXEC_AUXV_PAIRS,
     ELF64_EXEC_MAX_STRING_BYTES,
     ELF64_STACK_STATUS_BACKING,
@@ -566,7 +564,7 @@ class Elf64LoadPlanTests(unittest.TestCase):
         )
         self.assertLess(
             max(s.virtual_page_base + s.page_count * ELF64_PAGE_SIZE for s in interpreter_pages.segments),
-            ELF64_PROCESS_MMAP_BASE,
+            ELF64_PROCESS_IMAGE_LIMIT,
         )
 
     def test_interpreter_placement_rejects_main_heap_collision_without_mutation(self) -> None:
@@ -586,7 +584,7 @@ class Elf64LoadPlanTests(unittest.TestCase):
         interpreter = build_load_plan(make_dynamic_pie(interpreter=None))
         too_large = replace(
             interpreter.segments[0],
-            memory_size=ELF64_PROCESS_MMAP_BASE - ELF64_INTERP_LOAD_BASE + ELF64_PAGE_SIZE,
+            memory_size=ELF64_PROCESS_IMAGE_LIMIT - ELF64_INTERP_LOAD_BASE + ELF64_PAGE_SIZE,
         )
         with self.assertRaisesRegex(ElfPlanError, "mmap"):
             place_interpreter_plan(main, replace(interpreter, segments=(too_large,)))
@@ -1495,40 +1493,39 @@ class ProcessStartTests(unittest.TestCase):
             stack_top=0x00007FFFFFFFF000,
             heap_base=0x404000,
             heap_limit=0x504000,
-            mmap_base=0x00007FFEFFF00000,
+            mmap_base=0x504000,
             mmap_limit=0x00007FFF00000000,
         ))
-        self.assertEqual(len(plan.segments), 5)
+        self.assertEqual(len(plan.segments), 4)
         rw_nx = ELF64_PAGE_MAP_USER | ELF64_PAGE_MAP_WRITE | ELF64_PAGE_MAP_NX
-        stack, heap, mmap = pages.segments[2:]
+        stack, heap = pages.segments[2:]
         self.assertEqual((stack.virtual_page_base, stack.page_count, stack.map_flags), (layout.stack_base, 64, rw_nx))
         self.assertEqual((heap.virtual_page_base, heap.page_count, heap.map_flags), (layout.heap_base, 256, rw_nx))
-        self.assertEqual((mmap.virtual_page_base, mmap.page_count, mmap.map_flags), (layout.mmap_base, 256, rw_nx))
-        self.assertEqual(pages.total_page_count, 2 + 2 + 64 + 256 + 256)
+        self.assertEqual(pages.total_page_count, 2 + 2 + 64 + 256)
         backing = materialize_page_backing(make_elf(loads=TWO_LOADS), pages)
-        self.assertEqual(backing[2:], (bytes(64 * 4096), bytes(256 * 4096), bytes(256 * 4096)))
-        mapped = {page.virtual_address for page in map_page_backing(pages, tuple(0x1000000 * (i + 1) for i in range(5)))}
+        self.assertEqual(backing[2:], (bytes(64 * 4096), bytes(256 * 4096)))
+        mapped = {page.virtual_address for page in map_page_backing(pages, tuple(0x1000000 * (i + 1) for i in range(4)))}
         self.assertIn(layout.stack_top - ELF64_PAGE_SIZE, mapped)
         self.assertNotIn(layout.stack_base - ELF64_PAGE_SIZE, mapped)
         self.assertNotIn(layout.stack_top, mapped)
         self.assertLess(layout.mmap_limit, layout.stack_base - ELF64_PAGE_SIZE)
 
-    def test_reserves_need_plan_room_and_a_heap_below_the_mmap_arena(self) -> None:
+    def test_reserves_need_plan_room_and_a_heap_below_the_image_limit(self) -> None:
         text = LoadSegment(0, 0x400000, 0x100, 0x100, ELF64_PF_R | ELF64_PF_X, 0x1000)
 
         def plan(*extra):
             return LoadPlan(0x1000, 0x400000, (text, *extra))
 
-        full = tuple(LoadSegment(0, 0x1000000 + i * 0x1000, 0, 0x10, ELF64_PF_R, 0x1000) for i in range(12))
+        full = tuple(LoadSegment(0, 0x1000000 + i * 0x1000, 0, 0x10, ELF64_PF_R, 0x1000) for i in range(13))
         self.assertEqual(len(append_process_reserves(plan(*full))[0].segments), 16)
         with self.assertRaises(ElfPlanError) as caught:
             append_process_reserves(plan(*full, LoadSegment(0, 0x2000000, 0, 0x10, ELF64_PF_R, 0x1000)))
         self.assertEqual(caught.exception.status, ELF64_STATUS_CAPACITY)
 
-        mmap_base = ELF64_PROCESS_MMAP_BASE
-        highest = LoadSegment(0, mmap_base - 0x101000, 0, 0x1000, ELF64_PF_R | ELF64_PF_W, 0x1000)
+        limit = ELF64_PROCESS_IMAGE_LIMIT
+        highest = LoadSegment(0, limit - 0x101000, 0, 0x1000, ELF64_PF_R | ELF64_PF_W, 0x1000)
         _plan, layout = append_process_reserves(plan(highest))
-        self.assertEqual(layout.heap_limit, mmap_base)
+        self.assertEqual(layout.heap_limit, limit)
         too_high = replace(highest, memory_size=0x1001)
         with self.assertRaises(ElfPlanError) as caught:
             append_process_reserves(plan(too_high))
@@ -1663,7 +1660,7 @@ class ProcessStartTests(unittest.TestCase):
         image, _plan, layout, pages = self._process()
         backing = materialize_page_backing(image, pages)
         _prepared, initial = build_linux_initial_stack(pages, backing, layout.stack_segment_index, self._args())
-        mapped = map_page_backing(pages, tuple(0x1000000 * (i + 1) for i in range(5)))
+        mapped = map_page_backing(pages, tuple(0x1000000 * (i + 1) for i in range(4)))
         proof = dict(
             root_physical=0x800000, root_set_generation=3,
             active_root_physical=0x900000, kernel_root_physical=0x900000,
@@ -1701,15 +1698,6 @@ class ProcessStartTests(unittest.TestCase):
         self.assertEqual(call(12, layout.heap_limit + 1), layout.heap_base + 0x21000)
         self.assertEqual(call(12, layout.heap_limit), layout.heap_limit)
         self.assertEqual(call(12, ELF64_BOOTSTRAP_HEAP_BASE), layout.heap_limit)
-        self.assertEqual(call(9, 0, 0x2000, 3, 0x22, 2**64 - 1, 0), layout.mmap_base)
-        self.assertEqual(call(9, 0, 0x1000, 3, 0x22, 2**64 - 1, 0), layout.mmap_base + 0x2000)
-        self.assertEqual(call(9, 0, layout.mmap_limit - layout.mmap_base + 1, 3, 0x22, 2**64 - 1, 0), -12)
-        self.assertEqual(call(9, 0, layout.mmap_limit - layout.mmap_base - 0x3000, 3, 0x22, 2**64 - 1, 0),
-                         layout.mmap_base + 0x3000)
-        self.assertEqual(call(9, 0, 1, 3, 0x22, 2**64 - 1, 0), -12)
-        self.assertEqual(call(11, layout.mmap_base, 0x2000), 0)
-        self.assertEqual(call(11, ELF64_BOOTSTRAP_MMAP_BASE, 0x1000), -22)
-        self.assertEqual(call(11, layout.mmap_limit - 0x1000, 0x2000), -22)
         rlimit = dispatch(302, 0, 3, 0, layout.stack_top - 16, writable_ranges=stack)
         self.assertEqual(rlimit.output, (64 * ELF64_PAGE_SIZE).to_bytes(8, "little") * 2)
 
@@ -2581,9 +2569,6 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_PKEY_ALLOC, arg0=1, arg1=0).return_value, -LINUX_EINVAL)
         self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_PKEY_ALLOC, arg0=0, arg1=4).return_value, -LINUX_EINVAL)
         self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_PKEY_FREE, arg0=0).return_value, -LINUX_EINVAL)
-        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_PKEY_MPROTECT, arg0=0x1000, arg3=-1).return_value, 0)
-        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_PKEY_MPROTECT, arg0=0x1001, arg3=-1).return_value, -LINUX_EINVAL)
-        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_PKEY_MPROTECT, arg0=0x1000, arg3=1).return_value, -LINUX_EINVAL)
 
     def test_sethostname_changes_uname(self) -> None:
         state = BootstrapSyscallState()
@@ -7470,26 +7455,6 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(brk(0x402800), 0x402800)
         self.assertEqual(brk(2**64 - 1), 0x402800)
 
-    def test_anonymous_mmap_bump_allocates_from_the_reserve(self) -> None:
-        state = BootstrapSyscallState()
-        mmap = lambda length, prot=3, flags=0x22, offset=0: self._dispatch(
-            state, syscall_number=9, arg0=0, arg1=length, arg2=prot, arg3=flags, arg5=offset).return_value
-        self.assertEqual(mmap(1), 0x10000000)
-        self.assertEqual(mmap(0x2000), 0x10001000)
-        self.assertEqual(mmap(0x1000, prot=7), -22)
-        self.assertEqual(mmap(0x1000, flags=0x02), -22)
-        self.assertEqual(mmap(0x1000, flags=0x32), -22)
-        self.assertEqual(mmap(0x1000, offset=0x1000), -22)
-        self.assertEqual(mmap(0), -22)
-        self.assertEqual(mmap(0x40000), -12)
-        self.assertEqual(mmap(0x40000 - 0x3000), 0x10003000)
-        self.assertEqual(mmap(1), -12)
-        munmap = lambda address, length: self._dispatch(state, syscall_number=11, arg0=address, arg1=length).return_value
-        self.assertEqual(munmap(0x10001000, 0x2000), 0)
-        self.assertEqual(munmap(0x10001001, 0x1000), -22)
-        self.assertEqual(munmap(0x400000, 0x1000), -22)
-        self.assertEqual(munmap(0x1003F000, 0x2000), -22)
-
     def test_writev_gathers_validated_iovecs(self) -> None:
         import struct
         hello = ELF64_BOOTSTRAP_TEST_HELLO_VA
@@ -7796,7 +7761,7 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=0, arg0=0, arg1=0x10, arg2=64, writable_ranges=stack).return_value, -LINUX_EFAULT)
         self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=0, arg0=0, arg1=0x10, arg2=0).return_value, 0)
         self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=0, arg0=4, arg1=0x70003000, arg2=1).return_value, -9)
-        for number in (10, 28):
+        for number in (28,):
             with self.subTest(number=number):
                 self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=number, arg0=0x10000000, arg1=0x1000).return_value, 0)
                 self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=number, arg0=0x10000001, arg1=0x1000).return_value, -22)
@@ -10454,94 +10419,6 @@ class _UserBreakPlan(ctypes.Structure):
     ]
 
 
-class RustMappingTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.library = rust_harness.load()
-        if cls.library is None:
-            raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
-        cls.mmap = cls.library.kernel_user_mmap
-        cls.mmap.argtypes = [
-            ctypes.POINTER(_SyscallFrame), ctypes.c_uint64, ctypes.c_uint64,
-            ctypes.POINTER(ctypes.c_uint64),
-        ]
-        cls.mmap.restype = ctypes.c_int64
-        cls.munmap = cls.library.kernel_user_munmap
-        cls.munmap.argtypes = [ctypes.c_uint64] * 4
-        cls.munmap.restype = ctypes.c_int64
-
-    def setUp(self):
-        self.arena = ctypes.create_string_buffer(0x4002)
-        ctypes.memset(ctypes.addressof(self.arena), 0xA5, len(self.arena))
-        self.base = (ctypes.addressof(self.arena) + 0x1000) & ~0xFFF
-        self.limit = self.base + 0x3000
-        self.cursor = ctypes.c_uint64()
-
-    def allocate(self, length, prot=3, flags=0x22, offset=0):
-        # Nonzero hint and fd have no effect for the anonymous allocator.
-        frame = _SyscallFrame(rax=9, rdi=0xDEAD, rsi=length, rdx=prot,
-                              r10=flags, r8=0xFFFFFFFFFFFFFFFF, r9=offset)
-        return self.mmap(frame, self.base, self.limit, self.cursor)
-
-    def test_new_process_allocates_from_its_own_arena_base(self):
-        reset = self.library.kernel_user_process_reset
-        reset.argtypes = []
-        reset.restype = None
-        dispatch = self.library.kernel_user_mapping_dispatch
-        dispatch.argtypes = [ctypes.POINTER(_SyscallFrame)]
-        dispatch.restype = ctypes.c_int64
-        base = ctypes.c_uint64.in_dll(self.library, "kernel_user_mmap_base")
-        limit = ctypes.c_uint64.in_dll(self.library, "kernel_user_mmap_limit")
-        self.addCleanup(setattr, base, "value", base.value)
-        self.addCleanup(setattr, limit, "value", limit.value)
-        self.addCleanup(reset)
-        frame = _SyscallFrame(rax=9, rsi=4096, rdx=3, r10=0x22, r8=-1)
-        for start in (self.base, self.base + 0x2000):
-            reset()
-            base.value, limit.value = start, start + 4096
-            self.assertEqual(dispatch(frame), start)
-            self.assertEqual(dispatch(frame), -12)
-
-    def test_page_rounding_zeroes_only_new_pages_and_preserves_guards(self):
-        self.assertEqual(self.allocate(1, prot=0), self.base)
-        self.assertEqual(self.cursor.value, self.base + 0x1000)
-        self.assertEqual(ctypes.string_at(self.base - 1, 0x1002),
-                         b"\xa5" + bytes(0x1000) + b"\xa5")
-        ctypes.c_ubyte.from_address(self.base).value = 42
-        self.assertEqual(self.allocate(0x1001, prot=1), self.base + 0x1000)
-        self.assertEqual(self.cursor.value, self.limit)
-        self.assertEqual(ctypes.string_at(self.base - 1, 0x3002),
-                         b"\xa5*" + bytes(0x2FFF) + b"\xa5")
-        self.assertEqual(self.munmap(self.base, 0x3000, self.base, self.limit), 0)
-        self.assertEqual(self.allocate(1), -12)
-        self.assertEqual(self.cursor.value, self.limit)
-
-    def test_rejected_mappings_do_not_consume_or_clear_pages(self):
-        before = bytes(self.arena)
-        for args, error in (
-            ((0,), -22), ((1, 7), -22), ((1, 1 << 32), -22),
-            ((1, 3, 2), -22), ((1, 3, 0x32), -22),
-            ((1, 3, (1 << 32) | 0x22), -22), ((1, 3, 0x22, 1), -22),
-            ((0x3001,), -12), ((2**64 - 1,), -12), ((2**64 - 4096,), -12),
-        ):
-            with self.subTest(args=args):
-                self.assertEqual(self.allocate(*args), error)
-                self.assertEqual(self.cursor.value, 0)
-                self.assertEqual(bytes(self.arena), before)
-        self.assertEqual(self.allocate(0x3000, prot=2), self.base)
-        self.assertEqual(self.cursor.value, self.limit)
-
-    def test_unmap_checks_alignment_overflow_and_the_whole_reserve(self):
-        for address, length, expected in (
-            (self.base, 1, 0), (self.limit - 4096, 4096, 0),
-            (self.base, 0, -22), (self.base + 1, 1, -22),
-            (self.base - 4096, 1, -22), (self.limit, 1, -22),
-            (self.limit - 4096, 4097, -22), (self.base, 2**64 - 1, -22),
-        ):
-            with self.subTest(address=address, length=length):
-                self.assertEqual(self.munmap(address, length, self.base, self.limit), expected)
-
-
 class RustBrkSyscallTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -11978,10 +11855,8 @@ class RustMemoryControlTests(_RustDispatchCase):
         self.assertEqual(self.syscall(152, -1), 0)
 
     def test_alignment_and_unavailable_protection_keys(self):
-        for nr in (10, 28, 329):
-            self.assertEqual(self.syscall(nr, 4096, 123, 1, -1), 0)
-            self.assertEqual(self.syscall(nr, 4095, 123, 1, -1), -22)
-        self.assertEqual(self.syscall(329, 4096, 0, 0, 0xFFFFFFFF), -22)
+        self.assertEqual(self.syscall(28, 4096, 123, 1), 0)
+        self.assertEqual(self.syscall(28, 4095, 123, 1), -22)
         self.assertEqual(self.syscall(330, 0, 3), -28)
         self.assertEqual(self.syscall(330, 0, 4), -22)
         self.assertEqual(self.syscall(330, 1, 0), -22)

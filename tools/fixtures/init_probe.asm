@@ -19,7 +19,11 @@ org 0x400000
 %define FD_CLOEXEC        1
 %define PIDFD_NONBLOCK    0x800
 %define PIDFD_THREAD      0x80
+%define SYS_READ         0
+%define SYS_OPEN         2
+%define SYS_CLOSE        3
 %define SYS_MMAP         9
+%define SYS_MPROTECT     10
 %define SYS_MUNMAP       11
 %define SYS_BRK          12
 %define SYS_GETPID       39
@@ -210,7 +214,7 @@ _start:
     cmp rax, rcx
     jne fail
 
-    ; Anonymous private memory comes zeroed from the arena below the stack.
+    ; Anonymous private memory comes zeroed, below the stack.
     xor edi, edi
     mov esi, 0x2000
     mov edx, 3
@@ -241,6 +245,103 @@ _start:
     mov edi, 24
     test rax, rax
     jnz fail
+
+    ; A file mapping holds the file. r13 = mapping, rbp = descriptor.
+    lea rdi, [str_init]
+    xor esi, esi
+    mov eax, SYS_OPEN
+    syscall
+    mov edi, 53
+    test rax, rax
+    js fail
+    mov rbp, rax
+    xor edi, edi
+    mov esi, 0x2000
+    mov edx, 1                        ; PROT_READ
+    mov r10d, 2                       ; MAP_PRIVATE
+    mov r8, rbp
+    xor r9d, r9d
+    mov eax, SYS_MMAP
+    syscall
+    mov edi, 54
+    cmp rax, -4096
+    ja fail
+    mov r13, rax
+    ; Its pages are read-only: read(2) into them fails with EFAULT.
+    mov rdi, rbp
+    mov rsi, r13
+    mov edx, 8
+    mov eax, SYS_READ
+    syscall
+    mov edi, 55
+    cmp rax, -14
+    jne fail
+    mov rdi, rbp
+    lea rsi, [rlimit]
+    mov edx, 8
+    mov eax, SYS_READ
+    syscall
+    mov edi, 56
+    cmp rax, 8
+    jne fail
+    mov rax, [rlimit]
+    cmp rax, [r13]
+    jne fail
+    mov rdi, rbp
+    mov eax, SYS_CLOSE
+    syscall
+    ; /init is this program unless a script started it. Compare page two.
+    mov edi, 57
+    cmp qword [r15], 1
+    jne .second_page_done
+    mov rax, [tls]
+    cmp rax, [r13 + 0x1000 + tls - data]
+    jne fail
+.second_page_done:
+    ; mprotect makes the private copy writable without touching the rest.
+    lea rdi, [r13 + 0x1000]
+    mov esi, 0x1000
+    mov edx, 3
+    mov eax, SYS_MPROTECT
+    syscall
+    mov edi, 58
+    test rax, rax
+    jnz fail
+    mov qword [r13 + 0x1000], -1
+    mov rax, [rlimit]
+    cmp rax, [r13]
+    jne fail
+    ; MAP_FIXED puts zero pages over the second one.
+    lea rdi, [r13 + 0x1000]
+    mov esi, 0x1000
+    mov edx, 3
+    mov r10d, 0x32
+    mov r8, -1
+    xor r9d, r9d
+    mov eax, SYS_MMAP
+    syscall
+    mov edi, 59
+    lea rcx, [r13 + 0x1000]
+    cmp rax, rcx
+    jne fail
+    cmp qword [rcx], 0
+    jne fail
+    ; Unmapped memory is gone, so mprotect fails with ENOMEM.
+    mov rdi, r13
+    mov esi, 0x2000
+    mov eax, SYS_MUNMAP
+    syscall
+    mov edi, 60
+    test rax, rax
+    jnz fail
+    mov rdi, r13
+    mov esi, 0x1000
+    mov edx, 1
+    mov eax, SYS_MPROTECT
+    syscall
+    mov edi, 61
+    cmp rax, -12
+    jne fail
 
     ; The thread pointer is the process's own: %fs:0 reads the TCB.
     lea rax, [tcb]

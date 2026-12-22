@@ -222,7 +222,6 @@ pub extern "sysv64" fn kernel_user_process_reset() {
     }
 
     super::membarrier::reset();
-    super::mapping::reset();
     super::brk::reset();
     if let Some((start, length)) = process_state_range() {
         // SAFETY: the process-state linker symbols (or host backing block)

@@ -16,6 +16,7 @@ use core::ptr;
 
 const ENOENT: u32 = 2;
 const ENOEXEC: u32 = 8;
+const ENOMEM: u32 = 12;
 const EACCES: u32 = 13;
 const ENAMETOOLONG: u32 = 36;
 const PATH_MAX: usize = 4096;
@@ -75,6 +76,7 @@ extern "C" {
     static mut kernel_user_image_segments: u32;
     static mut page_access_info_record: PageAccessInfo;
     static mut page_allocator_info_record: PageAllocatorInfo;
+    static kernel_elf64_direct_alias_context: u8;
     static cpu_info_record: CpuInfo;
 }
 
@@ -192,6 +194,13 @@ pub(in crate::elf64) fn set_process_globals(layout:&ProcessLayout){
         ptr::write_volatile(address!(kernel_user_mmap_limit) as *mut u64,layout.mmap_limit);
         ptr::write_volatile(address!(kernel_user_stack_bytes) as *mut u64,layout.stack_top-layout.stack_base);
     }
+}
+/// Take the frames for a new process's own mappings.
+pub(in crate::elf64) fn prepare_user_memory()->bool{
+    // SAFETY: the loader calls this before it takes any frame for a process;
+    // both records are the kernel's own, and the last process has ended.
+    unsafe{crate::mm::user_memory::kernel::prepare(
+        address!(page_allocator_info_record),address!(kernel_elf64_direct_alias_context))}
 }
 pub(in crate::elf64) fn seal_root()->Result<(),u32>{
     let s=process_state();
@@ -313,6 +322,7 @@ pub extern "sysv64" fn kernel_elf64_run_init_packed()->u64{
     }
 
     if let Err(rc)=unregister_smoke_root(){return packed_result(failure_status(0x300,rc),0);}
+    if !prepare_user_memory(){return packed_result(failure_status(0x310,ENOMEM),0);}
     let main_plan_addr=address!(kernel_elf64_test_plan);
     // SAFETY: main file bytes are resident in the ext4 snapshot.
     let rc=unsafe{kernel_elf64_build_plan(main_node.data,u64::from(main_node.size),main_plan_addr)};
