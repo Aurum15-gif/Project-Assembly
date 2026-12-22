@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage 7 gate: boot stock Debian, authenticate over COM1, and run a shell command."""
+"""Stage 7 gate: boot stock Debian, authenticate over COM1, run a shell command and look at a window."""
 from __future__ import annotations
 
 import argparse
@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import selectors
 import shutil
+import socket
 import subprocess
 import tempfile
 import time
@@ -21,7 +22,7 @@ from qemu_boot_test import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
-IMAGE_SIZE = 512 * 1024 * 1024
+IMAGE_SIZE = 1024 * 1024 * 1024
 LOGIN = re.compile(rb"(?:^|\n)(?:[^\r\n]* )?login: *$", re.M)
 PASSWORD = re.compile(rb"(?:^|\n)Password: *$", re.M)
 SHELL = re.compile(rb"(?:^|\n)[^\r\n]*\$ *$", re.M)
@@ -52,7 +53,7 @@ def classify_debian_output(output: str) -> str:
     return "INCOMPLETE"
 
 
-def last_lines(log: Path, count: int = 40) -> str:
+def last_lines(log: Path, count: int = 80) -> str:
     """The end of the serial log, readable in a CI step's own output."""
     try:
         text = log.read_bytes().decode("utf-8", "replace")
@@ -72,6 +73,45 @@ COMMAND = (
     b" && sh /etc/device-check"
     b" && printf 'PA_DEBIAN_%s\\n' 'LOGIN_OK'\n"
 )
+
+
+def window_fault(first: bytes, second: bytes) -> str | None:
+    """Why two pictures (PPM) of the screen do not show the window, which changes all the time."""
+    middles = []
+    for picture in (first, second):
+        fields = picture.split(maxsplit=4)[:4]
+        if len(fields) < 4 or fields[0] != b"P6" or fields[3] != b"255":
+            return "there is no picture"
+        width, height = int(fields[1]), int(fields[2])
+        pixels = picture[-width * height * 3:]
+        if width < 100 or height < 100 or len(pixels) != width * height * 3:
+            return "the picture is not complete"
+        middle = b""
+        for line in range(height // 2 - 50, height // 2 + 50):
+            start = (line * width + width // 2 - 50) * 3
+            middle += pixels[start:start + 300]
+        middles.append(middle)
+    colors = {middles[0][at:at + 3] for at in range(0, len(middles[0]), 3)}
+    if len(colors) < 50:
+        return f"the middle of the screen has only {len(colors)} colors"
+    return "the window does not change" if middles[0] == middles[1] else None
+
+
+def take_picture(monitor: Path, picture: Path) -> bytes:
+    """What QEMU's screen shows, or nothing if it does not answer."""
+    picture.unlink(missing_ok=True)
+    with socket.socket(socket.AF_UNIX) as connection:
+        connection.settimeout(10)
+        connection.connect(str(monitor))
+        connection.sendall(f"screendump {picture}\n".encode())
+        # The prompt comes back when the picture is complete.
+        answer = b""
+        while answer.count(b"(qemu)") < 2:
+            data = connection.recv(4096)
+            if not data:
+                break
+            answer += data
+    return picture.read_bytes() if picture.exists() else b""
 
 
 class LoginSession:
@@ -140,6 +180,8 @@ def run(args: argparse.Namespace) -> str:
         command[command.index("-serial") + 1] = "stdio"
         # No guest network device; the account is intentionally fixture-only.
         command += ["-nic", "none"]
+        monitor = directory / "monitor"
+        command[command.index("-monitor") + 1] = f"unix:{monitor},server=on,wait=off"
         session = LoginSession()
         with args.serial_log.open("wb") as serial, args.stderr_log.open("wb") as stderr:
             process = subprocess.Popen(
@@ -172,8 +214,28 @@ def run(args: argparse.Namespace) -> str:
                             process.stdin.write(reply)
                             process.stdin.flush()
                         if session.state == "READY":
+                            break
+                    if session.state != "READY":
+                        return session.state
+                    fault = "there was no time to look"
+                    while time.monotonic() < deadline:
+                        pictures = []
+                        for _ in range(2):
+                            time.sleep(1)
+                            pictures.append(take_picture(monitor, directory / "screen.ppm"))
+                        fault = window_fault(*pictures)
+                        if fault is None:
                             return "READY"
-                return session.state
+                    print(f"No window: {fault}")
+                    # The shell shows what the compositor and the program said.
+                    process.stdin.write(b"tail -n 60 /run/window-log\n")
+                    process.stdin.flush()
+                    end = time.monotonic() + 10
+                    while time.monotonic() < end:
+                        if selector.select(1):
+                            serial.write(os.read(process.stdout.fileno(), 65536))
+                    serial.flush()
+                return "NO_WINDOW"
             finally:
                 _stop_process(process)
 

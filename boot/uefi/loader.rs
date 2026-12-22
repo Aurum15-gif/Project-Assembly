@@ -298,7 +298,7 @@ unsafe fn load_kernel(services: &BootServices, root: *mut File) -> Result<(u64, 
         let base = pages(services, ALLOCATE_ANY_PAGES, IMAGE_LIMIT, 0, "ERROR: Cannot allocate kernel memory.")?;
         let bytes = read(file, base, IMAGE_LIMIT, "ERROR: Cannot read kernel image.")?;
         if bytes == IMAGE_LIMIT {
-            return Err(Failure::Report("ERROR: KERNEL.BIN exceeds 4 MiB."));
+            return Err(Failure::Report("ERROR: KERNEL.BIN exceeds 8 MiB."));
         }
         if bytes == 0 {
             return Err(Failure::Report("ERROR: KERNEL.BIN is empty."));

@@ -237,7 +237,7 @@ pub(super) unsafe fn is_mapped(row: u64) -> bool {
         let pins = kernel_symbol_pointer!(EXT4_SHARED_MAPPING_PINS, *const u8);
         // SAFETY: row_index bounds the index of the per-row pin table.
         return unsafe { pins.add(index).read_volatile() } & PRIVATE_MAPPING_PIN != 0
-            && crate::process::kernel::maps_private_file(index as u8);
+            && crate::process::kernel::maps_private_file(index as u16);
     }
     #[cfg(not(target_os = "none"))]
     false
@@ -319,7 +319,7 @@ pub unsafe extern "sysv64" fn ext4_user_mark_private_mapping(row: u64) -> i64 {
 
 /// Stable compact identifier for a pinned ext4 row while a private VMA exists.
 #[cfg(target_os = "none")]
-pub(crate) fn mapping_index(row: u64) -> Option<u8> {
+pub(crate) fn mapping_index(row: u64) -> Option<u16> {
     // SAFETY: the descriptor pins the row for mmap, and the namespace is serialized.
     if !unsafe { published_row(row) } {
         return None;
@@ -327,12 +327,12 @@ pub(crate) fn mapping_index(row: u64) -> Option<u8> {
     let namespace = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64;
     let nodes = namespace.checked_add(NAMESPACE_NODES)?;
     let index = row_index(nodes, row)?;
-    u8::try_from(index).ok().filter(|index| *index < 128)
+    u16::try_from(index).ok()
 }
 
 /// Reconstitute a row pointer from a private VMA's stable namespace index.
 #[cfg(target_os = "none")]
-pub(crate) fn mapping_row(index: u8) -> Option<u64> {
+pub(crate) fn mapping_row(index: u16) -> Option<u64> {
     if u32::from(index) >= MAX_NODES {
         return None;
     }

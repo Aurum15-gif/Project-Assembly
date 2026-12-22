@@ -150,8 +150,8 @@ SECTIONS
            "kernel BSS must begin on a page boundary")
     ASSERT(__image_file_end <= __bss_start,
            "file-backed kernel bytes must end before BSS")
-    ASSERT(__kernel_memory_size <= 4 * 1024 * 1024,
-           "kernel runtime image exceeds the bootloader's 4 MiB allocation")
+    ASSERT(__kernel_memory_size <= 8 * 1024 * 1024,
+           "kernel runtime image exceeds the bootloader's 8 MiB allocation")
 
     /DISCARD/ : { *(.comment) *(.note*) *(.eh_frame*) }
 }

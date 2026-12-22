@@ -18,7 +18,7 @@ sensitive absolute relocations in allocated kernel sections.
   linker symbols.
 - The ELF entry point must equal `kernel_entry`; the flat image file end and
   BSS/runtime footprint must agree with the linked output sections and fit the
-  bootloader's 4 MiB allocation.
+  bootloader's 8 MiB allocation.
 - Output section permissions and page boundaries enforce the expected W^X
   layout: read-only header/rodata, read-only executable text, writable NX data
   and BSS.

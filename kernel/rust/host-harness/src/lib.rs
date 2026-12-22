@@ -389,7 +389,7 @@ pub static mut ext4_namespace: fd_table::AlignedBytes<{ ext4_times::NAMESPACE_BY
     fd_table::AlignedBytes([0; ext4_times::NAMESPACE_BYTES]);
 #[allow(non_upper_case_globals)]
 #[no_mangle]
-pub static mut ext4_snapshot_dirty_rows: [u8; 128] = [0; 128];
+pub static mut ext4_snapshot_dirty_rows: [u8; 512] = [0; 512];
 #[allow(non_upper_case_globals)]
 #[no_mangle]
 pub static mut kernel_user_snapshot_dirty: u8 = 2;
@@ -401,10 +401,10 @@ pub static mut ext4_namespace_sparse: u8 = 1;
 pub static mut ext4_writeback_failed: u8 = 0;
 #[allow(non_upper_case_globals)]
 #[no_mangle]
-pub static mut ext4_snapshot_capacities: [u32; 128] = [0; 128];
+pub static mut ext4_snapshot_capacities: [u32; 512] = [0; 512];
 #[allow(non_upper_case_globals)]
 #[no_mangle]
-pub static mut ext4_reclaim_protected: [u8; 128] = [0; 128];
+pub static mut ext4_reclaim_protected: [u8; 512] = [0; 512];
 #[allow(non_upper_case_globals)]
 #[no_mangle]
 pub static mut kernel_user_cwd_node: u64 = 0;

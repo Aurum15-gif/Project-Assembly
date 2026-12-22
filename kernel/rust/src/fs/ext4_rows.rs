@@ -18,7 +18,9 @@ use crate::fd_table;
 
 pub const KIND_DIRECTORY: u32 = 2;
 pub const KIND_SYMLINK: u32 = 7;
-pub const MAX_NODES: u32 = 128;
+/// Files and directories whose metadata is in memory at once. A desktop has
+/// some hundred libraries in use.
+pub const MAX_NODES: u32 = 512;
 pub const NODE_SIZE: u64 = 64;
 const SYMLINK_MAX: u32 = 4096;
 
@@ -557,7 +559,7 @@ unsafe fn reclaim_metadata_rows_inner(
 ///
 /// # Safety
 /// namespace is a live writable EXT4_NAMESPACE; protected is a readable
-/// 128-byte pin map. The caller serializes namespace mutation.
+/// `MAX_NODES`-byte pin map. The caller serializes namespace mutation.
 #[no_mangle]
 pub unsafe extern "sysv64" fn ext4_reclaim_metadata_rows(
     namespace: u64,
@@ -632,6 +634,25 @@ pub(super) use kernel_symbol_pointer;
 /// to two directories on Debian.
 #[cfg(not(test))]
 const ROWS_PER_CALL: u32 = 16;
+/// The rows that one search for unused ones frees, so that it is seldom.
+#[cfg(not(test))]
+const ROWS_PER_SEARCH: u32 = 64;
+
+/// At least this many rows are free. The search looks at every row, so a system
+/// call does it only when this gets low.
+#[cfg(not(test))]
+#[no_mangle]
+pub static mut EXT4_FREE_ROWS: u32 = 0;
+
+/// A free row got a file.
+#[cfg(not(test))]
+pub(super) fn row_taken() {
+    // SAFETY: only system calls use the namespace, one at a time.
+    unsafe {
+        let free = kernel_symbol_pointer!(EXT4_FREE_ROWS, *mut u32);
+        free.write(free.read().saturating_sub(1));
+    }
+}
 const RECLAIM_FD_IN_USE: u64 = 12;
 const RECLAIM_FD_DIR_NODE: u64 = 0;
 const RECLAIM_FD_NODE: u64 = 24;
@@ -757,7 +778,7 @@ unsafe fn pin_reclamation_pointer(nodes: u64, protected: *mut u8, pointer: u64) 
     if index >= MAX_NODES as usize {
         return;
     }
-    // SAFETY: the checked index is inside the fixed 128-byte protected map.
+    // SAFETY: the checked index is inside the fixed protected map.
     unsafe { protected.add(index).write_volatile(1) };
 }
 
@@ -923,7 +944,9 @@ pub unsafe extern "sysv64" fn ext4_reclaim_at_syscall_boundary() {
     let namespace = namespace_pointer as u64;
     // SAFETY: the count word lies in the fixed namespace header.
     let count = unsafe { r32(namespace + NAMESPACE_COUNT) };
-    if count <= MAX_NODES - ROWS_PER_CALL {
+    let free = kernel_symbol_pointer!(EXT4_FREE_ROWS, *mut u32);
+    // SAFETY: system calls run one at a time.
+    if count <= MAX_NODES - ROWS_PER_CALL || unsafe { free.read() } >= ROWS_PER_CALL {
         return;
     }
 
@@ -943,12 +966,12 @@ pub unsafe extern "sysv64" fn ext4_reclaim_at_syscall_boundary() {
     while index < MAX_NODES as usize {
         // SAFETY: index is bounded by the two fixed-size metadata arrays.
         let row_dirty = unsafe { dirty_rows.add(index).read_volatile() };
-        // SAFETY: index is bounded by the fixed 128-word capacity table.
+        // SAFETY: index is bounded by the fixed capacity table.
         let row_capacity = unsafe { capacities.add(index).read_volatile() };
         // SAFETY: index is bounded by the namespace's fixed row table.
         let changed = dirty != 0 && !unsafe { is_as_read(namespace, index) };
         let is_protected = u8::from(row_dirty != 0 || row_capacity != 0 || changed);
-        // SAFETY: index is bounded by the fixed 128-byte pin map.
+        // SAFETY: index is bounded by the fixed pin map.
         unsafe { protected.add(index).write_volatile(is_protected) };
         index += 1;
     }
@@ -971,11 +994,11 @@ pub unsafe extern "sysv64" fn ext4_reclaim_at_syscall_boundary() {
         unsafe { pin_reclamation_pointer(nodes, protected, row) };
     }
 
-    // SAFETY: the namespace, 128-byte pin map and desired free-row count
+    // SAFETY: the namespace, pin map and desired free-row count
     // satisfy the established ext4_reclaim_metadata_rows ABI.
-    let _free_rows = unsafe {
-        ext4_reclaim_metadata_rows(namespace, protected as u64, ROWS_PER_CALL)
-    };
+    unsafe {
+        free.write(ext4_reclaim_metadata_rows(namespace, protected as u64, ROWS_PER_SEARCH));
+    }
 }
 
 /// Reconcile sparse/deferred directory entries against the currently published
@@ -2294,6 +2317,7 @@ unsafe fn discover_row_impl(namespace: u64, requested_parent: u64, inode: u32, k
         // SAFETY: count is inside the checked namespace header.
         unsafe { w32(namespace + NAMESPACE_COUNT, next_count) };
     }
+    row_taken();
     // SAFETY: the slot is one of the complete table and now holds the row.
     unsafe {
         kernel_symbol_pointer!(EXT4_ROWS_AS_READ, *mut [u64; 12])
@@ -2778,7 +2802,7 @@ mod tests {
         let pins = protected.as_mut_ptr() as u64;
         // Only the regular file is reclaimed: its directory parent remains
         // because the protected symlink and backed child still point to it.
-        // SAFETY: fixture contains a full namespace and 128-byte pin map.
+        // SAFETY: fixture contains a full namespace and pin map.
         assert_eq!(unsafe { ext4_reclaim_metadata_rows(ns, pins, 2) }, 1);
         // SAFETY: inspect rows after the successful bounded reclaim call.
         unsafe {
@@ -2818,7 +2842,7 @@ mod tests {
             assert_eq!(namespace_find(ns, 99), 0);
             assert_eq!(namespace_find(ns, 0), 0);
         }
-        namespace[(NAMESPACE_COUNT / 8) as usize] = 129;
+        namespace[(NAMESPACE_COUNT / 8) as usize] = u64::from(MAX_NODES) + 1;
         // SAFETY: rejected before scanning.
         assert_eq!(unsafe { namespace_find(ns, 11) }, 0);
     }

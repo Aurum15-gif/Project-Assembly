@@ -44,7 +44,7 @@ def audit(root: Path = ROOT) -> list[str]:
         (r"ASSERT\s*\(\s*__kernel_rodata_start\s*%\s*4096\s*==\s*0", "page-aligned rodata link assertion"),
         (r"ASSERT\s*\(\s*__kernel_data_start\s*%\s*4096\s*==\s*0", "page-aligned data link assertion"),
         (r"ASSERT\s*\(\s*__bss_start\s*%\s*4096\s*==\s*0", "page-aligned BSS link assertion"),
-        (r"ASSERT\s*\(\s*__kernel_memory_size\s*<=\s*4\s*\*\s*1024\s*\*\s*1024", "4-MiB runtime image link assertion"),
+        (r"ASSERT\s*\(\s*__kernel_memory_size\s*<=\s*8\s*\*\s*1024\s*\*\s*1024", "8-MiB runtime image link assertion"),
         (r"ASSERT\s*\(\s*__image_file_end\s*<=\s*__bss_start", "file-before-BSS link assertion"),
     )
     for pattern, description in required_linker:

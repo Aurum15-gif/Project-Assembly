@@ -302,6 +302,7 @@ unsafe fn create(parent: u64, mode: u32, kind: u32, target: &[u8]) -> Result<u64
         if reused == 0 {
             w32(ns + NAMESPACE_COUNT, count + 1);
         }
+        super::ext4_rows::row_taken();
         capacities.add(index).write(retained.max(backing) as u32);
         let times = ns + NAMESPACE_TIMES + index as u64 * NODE_TIMES_BYTES;
         core::ptr::write_bytes(times as *mut u8, 0, NODE_TIMES_BYTES as usize);
@@ -401,6 +402,7 @@ pub(crate) unsafe fn create_unnamed(seals: u8, executable: bool) -> Result<u64, 
         if reused == 0 {
             w32(ns + NAMESPACE_COUNT, count + 1);
         }
+        super::ext4_rows::row_taken();
         capacities.add(index).write(retained as u32);
         let times = ns + NAMESPACE_TIMES + index as u64 * NODE_TIMES_BYTES;
         core::ptr::write_bytes(times as *mut u8, 0, NODE_TIMES_BYTES as usize);

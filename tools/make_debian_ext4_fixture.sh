@@ -25,7 +25,7 @@ trap 'rm -rf "$WORK"' EXIT
 CONTENT="$WORK/root"
 export SOURCE_DATE_EPOCH=1736899200
 mmdebstrap --mode=root --architectures=amd64 --variant=minbase \
-    --include=sysvinit-core,login,passwd,util-linux,libpam-modules,udev \
+    --include=sysvinit-core,login,passwd,util-linux,libpam-modules,udev,weston \
     --aptopt='Acquire::Check-Valid-Until "false"' \
     bookworm "$CONTENT" "deb [check-valid-until=no signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] $SNAPSHOT bookworm main"
 # Record the actual ELF contract before packing the unmodified Debian init and linker.
@@ -35,6 +35,7 @@ printf 'assembly\n' > "$CONTENT/etc/hostname"
 cat > "$CONTENT/etc/inittab" <<'INITTAB'
 id:2:initdefault:
 nw:2:wait:/bin/sh /etc/device-news
+wl:2:once:/bin/sh /etc/window
 s0:2345:respawn:/sbin/agetty -L 115200 ttyS0 vt100
 INITTAB
 # Debian's own programs announce the devices and listen, as root. The login test
@@ -73,6 +74,22 @@ for input in event0:KEYBOARD event1:MOUSE; do
     exit 1
 done
 CHECK
+# A Wayland compositor shows the window of a program that keeps drawing. There
+# is no login manager and there are no virtual terminals, so it takes the devices
+# itself.
+cat > "$CONTENT/etc/window" <<'WINDOW'
+exec > /run/window-log 2>&1
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root
+export XDG_RUNTIME_DIR=/run/window WAYLAND_DISPLAY=wayland-1 LIBSEAT_BACKEND=builtin SEATD_VTBOUND=0
+mkdir -m 700 $XDG_RUNTIME_DIR
+weston --backend=drm-backend.so --use-pixman --shell=kiosk-shell.so --socket=$WAYLAND_DISPLAY &
+for second in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    test -S $XDG_RUNTIME_DIR/$WAYLAND_DISPLAY && break
+    sleep 1
+done
+weston-simple-shm
+echo "the program ended with $?"
+WINDOW
 chroot "$CONTENT" /usr/sbin/useradd -m -s /bin/sh stage7
 # Disposable local QEMU-only account; no network or host credentials.
 printf 'stage7:assembly-test\n' | chroot "$CONTENT" /usr/sbin/chpasswd
@@ -80,7 +97,7 @@ ln -s sbin/init "$CONTENT/init"
 printf 'Hello from the Project Assembly ext4 test image.\n' > "$CONTENT/hello.txt"
 chmod 0644 "$CONTENT/hello.txt"
 # Fixed package archive, geometry, UUID and hash seed; not a byte-identical image.
-truncate -s 512M "$WORK/debian.img"
+truncate -s 1G "$WORK/debian.img"
 E2FSPROGS_FAKE_TIME="$SOURCE_DATE_EPOCH" mkfs.ext4 -q -F -b 4096 \
     -L PA-STAGE7 -U 5041534d-0000-4000-8000-000000000007 \
     -E hash_seed=5041534d-0000-4000-8000-000000000008,root_owner=0:0 \

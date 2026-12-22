@@ -80,7 +80,7 @@ unsafe extern "efiapi" fn write(_: *mut Console, text: *const u16) -> Status {
 unsafe extern "efiapi" fn allocate_pages(kind: u32, memory: u32, count: usize, address: *mut u64) -> Status {
     assert_eq!(memory, LOADER_DATA);
     let name = match (kind, count) {
-        (ALLOCATE_ANY_PAGES, 1024) => "kernel pages",
+        (ALLOCATE_ANY_PAGES, 2048) => "kernel pages",
         (ALLOCATE_ANY_PAGES, 1) => "boot info page",
         (ALLOCATE_MAX_ADDRESS, 1) => "low page",
         other => panic!("unexpected allocation {other:?}"),
@@ -401,7 +401,7 @@ fn a_bad_kernel_file_is_refused() {
         assert_eq!(result, Err(Failure::Report(message)));
     };
     refused("ERROR: KERNEL.BIN is empty.", &|file| file.clear());
-    refused("ERROR: KERNEL.BIN exceeds 4 MiB.", &|file| *file = kernel_file(4 << 20));
+    refused("ERROR: KERNEL.BIN exceeds 8 MiB.", &|file| *file = kernel_file(8 << 20));
     let invalid = "ERROR: KERNEL.BIN header is invalid.";
     for (offset, value) in [(0, 0), (8, 2), (12, 40)] {
         refused(invalid, &|file| file[offset] = value);
@@ -411,7 +411,7 @@ fn a_bad_kernel_file_is_refused() {
         refused(invalid, &|file| file[16..24].copy_from_slice(&entry.to_le_bytes()));
     }
     // The memory must hold the whole file and stay within the limit.
-    for memory in [9_999u64, (4 << 20) + 1] {
+    for memory in [9_999u64, (8 << 20) + 1] {
         refused(invalid, &|file| file[24..32].copy_from_slice(&memory.to_le_bytes()));
     }
     let (result, _) = run(|firmware| firmware.overlong_read = true);

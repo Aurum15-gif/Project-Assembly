@@ -14,13 +14,15 @@ The fixture is cached at `.debian-fixture/nvme-ext4-debian.img` outside
 build outputs, not this fixture; remove the cache separately when desired.
 If an image was generated before M474, move it out of build before rebuilding.
 
-The 512 MiB ext4 fixture uses Debian bookworm amd64 minbase at archive snapshot
-20250115T000000Z, with stock sysvinit, getty, login, shell and udev binaries. Only
+The 1 GiB ext4 fixture uses Debian bookworm amd64 minbase at archive snapshot
+20250115T000000Z, with stock sysvinit, getty, login, shell, udev and weston binaries. Only
 the fixture configuration is changed: /init points to /sbin/init, inittab
 runs `/etc/device-news` and starts a serial getty, and a disposable non-root
 account is provisioned. `device-news` lets `udevadm monitor` listen for news about
 the screen while `udevadm trigger` announces all devices. Then it starts
-Debian's udev service and lets it look at the screen, the keyboard and the mouse.
+Debian's udev service and lets it look at the screen, the keyboard and the mouse. `/etc/window` starts
+the Wayland compositor weston as root, with software drawing, and a program that
+draws in a window all the time.
 The image pins the package source and filesystem geometry/IDs, but password
 salt and host-tool-generated metadata are not byte-reproducible. Do not
 deploy this fixture as a real system. QEMU has no network device.
@@ -33,7 +35,10 @@ the start must be about the screen and not about input devices. Debian's udev
 service must have marked the keyboard and the mouse as such; if not, the end of
 its log is shown. Then follows a printf command whose literal
 text does not contain the expected output marker. Only a complete
-PA_DEBIAN_LOGIN_OK output line following those transitions passes.
+PA_DEBIAN_LOGIN_OK output line following those transitions passes. After that the
+harness looks at QEMU's screen twice: the middle must have many colors and must
+have changed. If not, the test ends with NO_WINDOW and shows what the compositor
+said.
 Kernel READY alone, a timeout, a failed login, or a missing fixture fails.
 Serial and QEMU stderr are retained in build/debian-test.*.log.
 

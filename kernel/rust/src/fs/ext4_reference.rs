@@ -19,7 +19,7 @@ const NODE_SIZE_BYTES: u64 = 64;
 const NODE_KIND_DIRECTORY: u32 = 2;
 
 const INODE_LINKS: u64 = 0x1A;
-const MAX_NODES: u32 = 128;
+const MAX_NODES: u32 = super::ext4_rows::MAX_NODES;
 const DIRECTORY_VALID: u32 = 0;
 const DIRECTORY_BLOCK_VALID: u32 = 0;
 

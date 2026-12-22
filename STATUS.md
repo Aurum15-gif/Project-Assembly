@@ -578,7 +578,7 @@ them, so each is built with the first item that does:
   files with their owner's rights; copy-on-write memory;
   user processes on the other processors. The whole system can
   have 252 regular files and 64 directories open at once, but no more than
-  about 120 different ones, because it keeps 128 files' metadata in memory.
+  about 500 different ones, because it keeps 512 files' metadata in memory.
 - **Signals and terminals:** stopping and continuing processes (job control),
   the timers of `setitimer` that count processor time, `int3` as `SIGTRAP`.
 - **`/dev`, `/proc`, `/sys`:** `ptmx`, changing the working directory to
@@ -612,9 +612,15 @@ Programs look up the screen, keyboards and mice in `/sys`
 filters. Debian's udev service runs and marks input devices as keyboards and mice
 for compositors (`make debian-test`). A device file can be opened with `O_PATH`,
 and `/proc/self/fd/N` leads to an open file; the rest of `/proc` is missing, and
-so is `O_PATH` for ordinary files. No compositor has been tried yet.
+so is `O_PATH` for ordinary files.
 
-**Test:** a Wayland compositor (cage or weston) shows a window.
+The Wayland compositor weston runs with software drawing, as root, and shows the
+window of a program that keeps drawing (`make debian-test` looks at the screen).
+Missing: taking an opened keyboard or mouse away from a program
+(`EVIOCREVOKE`), and virtual terminals.
+
+**Test:** a Wayland compositor (cage or weston) shows a window. This passes in
+QEMU; on the target PC it has not been tried.
 
 ### 3. Networking
 

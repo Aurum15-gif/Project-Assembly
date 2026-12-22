@@ -37,7 +37,7 @@ R_X86_64_64 = 1
 R_X86_64_PC32 = 2
 R_X86_64_PLT32 = 4
 R_X86_64_PC64 = 24
-MAX_KERNEL_BYTES = 4 * 1024 * 1024
+MAX_KERNEL_BYTES = 8 * 1024 * 1024
 PAGE_SIZE = 4096
 EXPECTED_HEADER_ABSOLUTE = {
     (".kernel_header", 0x10, "kernel_entry"),
@@ -263,7 +263,7 @@ def audit_elf(data: bytes) -> RelocationSummary:
         )
     bss_end = bss_section.address + bss_section.size
     if not (file_end <= bss_section.address and bss_end <= memory_size <= MAX_KERNEL_BYTES):
-        raise RelocationAuditError("image file end/BSS extent is inconsistent with the 4 MiB boot allocation")
+        raise RelocationAuditError("image file end/BSS extent is inconsistent with the 8 MiB boot allocation")
 
     found_absolute: set[tuple[str, int, str]] = set()
     pc_relative_count = 0

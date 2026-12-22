@@ -11,7 +11,7 @@ from check_relocations import RelocationAuditError, audit_elf
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_BUILD_DIR = ROOT / "build"
-MAX_KERNEL_BYTES = 4 * 1024 * 1024
+MAX_KERNEL_BYTES = 8 * 1024 * 1024
 PAGE_SIZE = 4096
 KERNEL_MAGIC = 0x314E52454B534150
 
@@ -161,7 +161,7 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     if entry_offset < PAGE_SIZE or entry_offset % PAGE_SIZE or entry_offset >= len(kernel):
         fail("kernel entry offset is not in the page-aligned executable payload")
     if not (len(kernel) <= memory_size <= MAX_KERNEL_BYTES):
-        fail("kernel in-memory footprint is smaller than the file or exceeds 4 MiB")
+        fail("kernel in-memory footprint is smaller than the file or exceeds 8 MiB")
 
     map_entry = _map_value(map_text, "kernel_entry")
     map_header_start = _map_value(map_text, "__kernel_header_start")
