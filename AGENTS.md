@@ -105,39 +105,6 @@ Read this file at the start of every task. Follow the owner's decisions in
   that piece as part of the current item instead of opening an unrelated
   side project.
 
-## Rust port rules
-
-- The kernel crate lives in `kernel/rust/`: `#![no_std]`, target
-  `x86_64-unknown-none`, toolchain pinned in `rust-toolchain.toml`. It builds
-  as a static library that `build.sh` links into the same flat kernel image
-  as the remaining NASM objects.
-- Port one module (or one coherent group of functions) per PR. The Rust
-  replacement exports the same symbols with `extern "sysv64"` and the same
-  behavior, so remaining NASM callers keep working; delete the NASM source in
-  the same PR. Never leave two live implementations of one function.
-- **No regressions.** Every existing behavior test and QEMU test must keep
-  passing unchanged unless it only inspected NASM source text. Tests that drive a NASM object through a native harness
-  are retargeted at the Rust implementation, not deleted: add the module to
-  `kernel/rust/host-harness` (self-contained modules only) and load it with
-  `tools/rust_harness.py`.
-- Keep `unsafe` to the smallest blocks that need it (MMIO, port I/O, page
-  tables, raw firmware data) and give each one a `// SAFETY:` comment.
-  Firmware and user data remain untrusted: no panics on malformed input;
-  return the existing status codes.
-- Kernel Rust must be panic-free: use `get()`, `checked_*` and early returns
-  instead of indexing or slicing that can panic. A panic path pulls in
-  `core::panicking` and absolute-relocated location data, which the flat
-  image's relocation audit rejects.
-- Remaining NASM routines are declared in `extern "sysv64"` blocks and
-  called directly; `-C relro-level=off` (kernel/rust/.cargo/config.toml)
-  keeps those calls and LLVM's memset/memcpy calls PC-relative instead of
-  GOT-indirect. Do not remove it.
-- The goal is 100% Rust source: no `.asm` files remain, including `boot/`.
-  Instructions Rust cannot express go in `core::arch::asm!`, `global_asm!`
-  or naked functions inside Rust files, kept as small as possible.
-- No heap allocator until a ported module truly needs one; no external crates
-  unless they are `no_std`, small, and pinned in `Cargo.lock`.
-
 ## How to make changes
 
 - For code work, make a real behavior change or add a test of real behavior.
