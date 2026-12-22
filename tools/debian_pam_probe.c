@@ -75,7 +75,10 @@ static void inspect_auth_module(const char *name) {
         fprintf(stderr, "PA_PAM_PROBE_SYMBOL_OK=%s\n", name);
     }
 
-    dlclose(handle);
+    /* Keep the module reference live until process exit. The same PAM
+       modules are opened again by pam_authenticate() immediately below;
+       unloading and reloading them in this probe would exercise an extra
+       dlclose/dlopen cycle that stock login does not perform. */
 }
 
 static void inspect_auth_modules(void) {
