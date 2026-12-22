@@ -154,7 +154,7 @@ impl Node {
             b"" => path,
             own => path.strip_prefix(own)?.strip_prefix(b"/")?,
         };
-        (!name.is_empty() && !name.contains(&b'/')).then_some(name)
+        (!name.is_empty() && !has(name, b'/')).then_some(name)
     }
 
     /// Whether the computer has this device.
@@ -257,6 +257,12 @@ pub fn root() -> Option<&'static Node> {
     NODES.iter().find(|node| node.state == DIRECTORY)
 }
 
+/// Whether this byte is in a name. `contains` would call a function of the
+/// core library with a relocation that the kernel image cannot have.
+fn has(name: &[u8], wanted: u8) -> bool {
+    name.iter().any(|&byte| byte == wanted)
+}
+
 /// The device or directory that a path names, relative to `base`.
 fn find(path: &[u8], base: Option<&Node>) -> Option<&'static Node> {
     let mut parts = path.split(|&byte| byte == b'/').filter(|part| !matches!(*part, b"" | b"."));
@@ -270,7 +276,7 @@ fn find(path: &[u8], base: Option<&Node>) -> Option<&'static Node> {
         length = start.len();
     }
     for part in parts {
-        if part == b".." || part.contains(&0) {
+        if part == b".." || has(part, 0) {
             return None;
         }
         if length != 0 {
