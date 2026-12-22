@@ -5,7 +5,7 @@
 //!   `PT_INTERP` path into a kernel-owned buffer.
 //! * `kernel_elf64_interpreter_plan_is_acceptable(RDI=main plan,
 //!   RSI=interpreter plan) -> EAX=1|0` accepts a non-nested `ET_DYN`
-//!   interpreter that leaves three segment slots for stack, heap and mmap.
+//!   interpreter that leaves segment slots for the stack and heap.
 //! * `kernel_elf64_phdr_address(RDI=image, RSI=plan, EDX=image segments)
 //!   -> RAX` gives `AT_PHDR`: the user address of the program-header table
 //!   when one image `PT_LOAD` maps all of its file bytes, else 0.
@@ -13,7 +13,7 @@
 use super::plan::{
     LoadPlan, LoadSegment, EHDR_PHNUM, EHDR_PHOFF, ET_DYN, MAX_LOAD_SEGMENTS,
     PAGE_MASK, PF_R, PF_W, PHDR_SIZE,
-    PLAN_FLAG_VALID, STATUS_BOUNDS, STATUS_CAPACITY, STATUS_INVALID, STATUS_OK,
+    PLAN_FLAG_VALID, PROCESS_RESERVE_COUNT, STATUS_BOUNDS, STATUS_CAPACITY, STATUS_INVALID, STATUS_OK,
     STATUS_UNSUPPORTED,
 };
 
@@ -67,7 +67,7 @@ pub fn interpreter_plan_is_acceptable(main: &LoadPlan, interpreter: &LoadPlan) -
         && main
             .segment_count
             .checked_add(interpreter.segment_count)
-            .is_some_and(|total| total <= MAX_LOAD_SEGMENTS as u32 - 3)
+            .is_some_and(|total| total <= MAX_LOAD_SEGMENTS as u32 - PROCESS_RESERVE_COUNT)
 }
 
 /// `AT_PHDR` for an image whose ELF header gives `phoff` and `phnum`.
@@ -191,63 +191,88 @@ pub extern "sysv64" fn kernel_user_initial_break() -> u64 {
     initial_break_for_plan(&plan, image_segments)
 }
 
-/// Check that one user range is wholly contained in a single PT_LOAD
-/// carrying the requested ELF permission bits.
-fn user_range_has_permission(
-    plan: &LoadPlan,
-    address: u64,
-    length: u64,
-    permission: u32,
-) -> bool {
-    permitted_segment_end(plan, address, length, permission).is_some()
-}
-
-/// End of the first eligible segment covering the complete requested range.
-fn permitted_segment_end(
-    plan: &LoadPlan, address: u64, length: u64, permission: u32,
-) -> Option<u64> {
-    let range_end = address.checked_add(length)?;
-    if plan.flags != PLAN_FLAG_VALID || plan.segment_count as usize > MAX_LOAD_SEGMENTS {
-        return None;
-    }
-    for segment in plan.segments.get(..plan.segment_count as usize)? {
-        if segment.flags & permission == 0 || address < segment.virtual_address {
-            continue;
-        }
-        let segment_end = segment.virtual_address.checked_add(segment.memory_size)?;
-        if range_end <= segment_end {
-            return Some(segment_end);
-        }
-    }
-    None
-}
-
-/// Consecutive readable bytes starting at this address in one segment.
-/// String scans can recheck at each boundary without reading past a NUL.
-#[cfg(not(test))]
-pub(crate) fn user_readable_span(address: u64) -> u64 {
-    // SAFETY: the BSP holds the validated process plan stable for the syscall.
-    let plan = unsafe { &*shared_plan_pointer() };
-    permitted_segment_end(plan, address, 1, PF_R).map_or(0, |end| end - address)
-}
-
-/// Preserve the RDI=user VA, RSI=length, EAX=boolean System V ABI.
+/// Kernel ABI: RDI = user address, RSI = length, EAX = 1 or 0.
 #[no_mangle]
 pub extern "sysv64" fn kernel_user_range_readable(address: u64, length: u64) -> u32 {
-    // SAFETY: the BSP-owned load plan is initialized before user entry and
-    // remains immutable while the syscall path validates user buffers.
-    let plan = unsafe { &*shared_plan_pointer() };
-    u32::from(user_range_has_permission(plan, address, length, PF_R))
+    u32::from(ranges::accessible(address, length, false))
 }
 
-/// Preserve the RDI=user VA, RSI=length, EAX=boolean System V ABI.
+/// Kernel ABI: RDI = user address, RSI = length, EAX = 1 or 0.
 #[no_mangle]
 pub extern "sysv64" fn kernel_user_range_writable(address: u64, length: u64) -> u32 {
-    // SAFETY: the BSP-owned load plan is initialized before user entry and
-    // remains immutable while the syscall path validates user buffers.
-    let plan = unsafe { &*shared_plan_pointer() };
-    u32::from(user_range_has_permission(plan, address, length, PF_W))
+    u32::from(ranges::accessible(address, length, true))
 }
+
+/// Consecutive readable bytes from this address, up to some boundary.
+/// String scans can recheck there without reading past a NUL.
+#[cfg(not(test))]
+pub(crate) fn user_readable_span(address: u64) -> u64 {
+    ranges::readable_span(address)
+}
+
+/// What the running process may access, by its page tables.
+#[cfg(target_os = "none")]
+mod ranges {
+    use crate::mm::user_memory::PAGE;
+    pub(super) use crate::mm::user_memory::kernel::accessible;
+
+    pub(super) fn readable_span(address: u64) -> u64 {
+        if accessible(address, 1, false) { PAGE - address % PAGE } else { 0 }
+    }
+}
+
+/// Host tests have no page tables; there the load plan says what is mapped.
+#[cfg(not(target_os = "none"))]
+mod ranges {
+    use super::*;
+
+    /// Check that one user range is wholly contained in a single PT_LOAD
+    /// carrying the requested ELF permission bits.
+    pub(super) fn user_range_has_permission(
+        plan: &LoadPlan,
+        address: u64,
+        length: u64,
+        permission: u32,
+    ) -> bool {
+        permitted_segment_end(plan, address, length, permission).is_some()
+    }
+
+    /// End of the first eligible segment covering the complete requested range.
+    pub(super) fn permitted_segment_end(
+        plan: &LoadPlan, address: u64, length: u64, permission: u32,
+    ) -> Option<u64> {
+        let range_end = address.checked_add(length)?;
+        if plan.flags != PLAN_FLAG_VALID || plan.segment_count as usize > MAX_LOAD_SEGMENTS {
+            return None;
+        }
+        for segment in plan.segments.get(..plan.segment_count as usize)? {
+            if segment.flags & permission == 0 || address < segment.virtual_address {
+                continue;
+            }
+            let segment_end = segment.virtual_address.checked_add(segment.memory_size)?;
+            if range_end <= segment_end {
+                return Some(segment_end);
+            }
+        }
+        None
+    }
+
+    pub(super) fn accessible(address: u64, length: u64, write: bool) -> bool {
+        // SAFETY: the test keeps its plan stable during the call.
+        let plan = unsafe { &*shared_plan_pointer() };
+        user_range_has_permission(plan, address, length, if write { PF_W } else { PF_R })
+    }
+
+    #[cfg(not(test))]
+    pub(super) fn readable_span(address: u64) -> u64 {
+        // SAFETY: as for `accessible`.
+        let plan = unsafe { &*shared_plan_pointer() };
+        permitted_segment_end(plan, address, 1, PF_R).map_or(0, |end| end - address)
+    }
+}
+
+#[cfg(test)]
+use ranges::*;
 
 /// See [`copy_interpreter_path`].
 ///
@@ -372,11 +397,11 @@ mod tests {
     }
 
     #[test]
-    fn interpreter_pairs_need_a_flat_et_dyn_and_three_spare_slots() {
+    fn interpreter_pairs_need_a_flat_et_dyn_and_spare_slots() {
         let main = LoadPlan { segment_count: 4, ..LoadPlan::default() };
-        let mut interpreter = LoadPlan { image_type: ET_DYN, segment_count: 9, ..LoadPlan::default() };
+        let mut interpreter = LoadPlan { image_type: ET_DYN, segment_count: 10, ..LoadPlan::default() };
         assert!(interpreter_plan_is_acceptable(&main, &interpreter));
-        interpreter.segment_count = 10;
+        interpreter.segment_count = 11;
         assert!(!interpreter_plan_is_acceptable(&main, &interpreter));
         interpreter.segment_count = u32::MAX;
         assert!(!interpreter_plan_is_acceptable(&main, &interpreter), "count overflow");

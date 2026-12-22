@@ -148,14 +148,16 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         nr::DUP => fd_dup::dup(a),
         nr::DUP2 => fd_dup::dup2(a, b),
         nr::DUP3 => fd_dup::dup3(a, b, c),
-        nr::MMAP | nr::MUNMAP => super::mapping::kernel_user_mapping_dispatch(frame),
+        #[cfg(target_os = "none")]
+        nr::MMAP | nr::MUNMAP | nr::MPROTECT | nr::PKEY_MPROTECT => {
+            super::mapping::mapping_dispatch(frame)
+        }
         nr::MLOCK | nr::MUNLOCK => memory::lock_pages(a, b, 0),
         nr::MLOCK2 => memory::lock_pages(a, b, c as u32),
         nr::MLOCKALL => memory::lock_all(a as u32),
         nr::MUNLOCKALL => 0,
         nr::MSYNC => memory::msync(a, b, c as u32),
-        nr::MADVISE | nr::MPROTECT => memory::memory_hint(a, u64::MAX),
-        nr::PKEY_MPROTECT => memory::memory_hint(a, frame.r10),
+        nr::MADVISE => memory::advise(a),
         nr::PKEY_ALLOC => memory::pkey_alloc(a, b),
         nr::PKEY_FREE => memory::EINVAL, // No key can have been allocated.
         nr::MBIND | nr::SET_MEMPOLICY | nr::GET_MEMPOLICY | nr::SET_MEMPOLICY_HOME_NODE => {

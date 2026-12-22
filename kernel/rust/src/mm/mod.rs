@@ -1,6 +1,7 @@
 //! Memory management.
 
 pub mod new_root_build;
+pub mod user_memory;
 pub mod new_root_check;
 pub mod page_access;
 pub mod allocator_init;

@@ -162,6 +162,59 @@ fn descriptor_record(index: usize) -> Result<*mut u8, i64> {
     Ok(unsafe { ext4_files_pointer().add(offset) })
 }
 
+/// The open regular file behind `fd` for mmap(2): its pinned row, size and
+/// access mode. Nothing else can be mapped yet.
+#[cfg(target_os = "none")]
+pub(super) fn mappable(fd: u64) -> Result<(u64, super::mapping::File), i64> {
+    const ERRNO_ENODEV: i64 = -19;
+    let fd = u64::from(fd as u32);
+    let state = fd_table::kernel_user_fd_state_impl(fd);
+    if state == 0 {
+        return Err(ERRNO_EBADF);
+    }
+    let record = descriptor_record(regular_file_index(state).map_err(|_| ERRNO_ENODEV)?)?;
+    let flags = fd_table::get_status_flags(fd);
+    if flags < 0 {
+        return Err(flags);
+    }
+    // SAFETY: the row of a live descriptor, which pins its file.
+    let node = unsafe { read_record_u64(record, FILE_NODE_OFFSET) };
+    if node == 0 {
+        return Err(ERRNO_EIO);
+    }
+    // SAFETY: as above.
+    let size = unsafe { ext4_user_regular_file_size(node) };
+    if size < 0 {
+        return Err(size);
+    }
+    let mode = flags as u32 & O_ACCMODE;
+    let file = super::mapping::File {
+        size: size as u64, readable: matches!(mode, 0 | 2), writable: matches!(mode, 1 | 2),
+    };
+    Ok((node, file))
+}
+
+/// Copy `count` bytes of a file to kernel memory, or fail.
+///
+/// # Safety
+/// `node` is pinned and `destination` is writable for `count` bytes.
+#[cfg(target_os = "none")]
+pub(super) unsafe fn read_exact(node: u64, offset: u64, count: u64, destination: u64) -> Result<(), i64> {
+    // SAFETY: forwarded caller contract.
+    match unsafe { ext4_user_read_range(node, offset, count, destination) } {
+        read if read == count as i64 => Ok(()),
+        error if error < 0 => Err(error),
+        _ => Err(ERRNO_EIO),
+    }
+}
+
+/// Note that a pinned file's contents were read.
+#[cfg(target_os = "none")]
+pub(super) fn accessed(node: u64) {
+    // SAFETY: the caller's descriptor pins the row.
+    unsafe { ext4_snapshot_touch_atime(node as *mut u8) };
+}
+
 #[cfg(not(test))]
 fn read_regular_file(fd: u64, buffer: u64, count: u64) -> i64 {
     read_regular_file_at(fd, buffer, count, None)

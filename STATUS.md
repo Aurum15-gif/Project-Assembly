@@ -84,7 +84,7 @@ and first-block helper; the ELF64 image parser and load-plan builder,
 interpreter-path copy, interpreter-line script parsing, interpreter-plan
 acceptance and placement, kernel-root restoration after CPL3 exit, fresh-
 process descriptor and syscall-state reset, process
-stack, heap and mmap reserves, page-plan building and combination, the
+stack and heap reserves, page-plan building and combination, the
 bootstrap and Linux process-entry stacks,
 image backing materialization, private process-root mapping and
 verification, retention and teardown, the Rust adapter that adds verified
@@ -278,9 +278,12 @@ Rust dispatches flock to the descriptor validation and shared/exclusive/unlock
 operation handler, including nonblocking variants; the one-task model grants
 supported locks immediately.
 
-Rust dispatches `mmap` and `munmap`, allocates and zeroes whole pages for
-private anonymous mappings in the pre-mapped RW+NX arena, resets the allocation
-cursor between processes, and validates unmap ranges without reclaiming space.
+`mmap`, `munmap` and `mprotect` change the running process's page tables.
+Mappings can be anonymous or hold a regular file, at a chosen, hinted or free
+address, with enforced read, write and execute rights. Unmapping frees the
+memory. Every system call checks user pointers against the same page tables.
+Pages are filled when they are mapped, from a 64 MiB pool. A writable
+`MAP_SHARED` file mapping is refused, and a read-only one is a copy.
 
 Rust dispatches `brk(2)`, derives the initial break from the validated ELF plan, enforces the pre-mapped heap reserve, zeroes newly exposed bytes, preserves the break on invalid requests, and resets per-process break state.
 
@@ -403,8 +406,8 @@ close-on-exec marking and resource-aware descriptor release are Rust.
 
 Rust validates and rounds ranges for msync, mlock, munlock, mlock2 and
 mincore. It handles mlockall and munlockall in the resident memory model,
-mprotect and madvise alignment checks and protection-key validation. Page
-permissions still do not change and no protection keys are available.
+madvise alignment checks and protection-key validation. `madvise` hints have
+no effect, including `MADV_DONTNEED`, and no protection keys are available.
 
 Rust owns membarrier validation, supported-command queries and reset of the
 private-expedited registration flag for each process.
@@ -520,14 +523,13 @@ no login prompt yet.
 
 Already in place: the test and its pinned image; on-demand ext4 metadata and
 data reads at Debian scale; PIE and interpreter loading with `AT_BASE`;
-a single init-task identity record.
+file-backed `mmap`, `mprotect` and `munmap` for the dynamic linker; a single
+init-task identity record.
 
 Still missing:
 
-- **Shared libraries:** Debian's dynamic linker does the linking itself, but
-  needs the kernel to map library files (Debian's init needs `libselinux.so.1`
-  and `libc.so.6`): file-backed `mmap` (`MAP_PRIVATE`, `MAP_SHARED`,
-  `PROT_EXEC`), `mprotect`, and `munmap` that frees pages.
+- **Memory:** writable `MAP_SHARED` files, `mremap`, `MADV_DONTNEED`, a heap
+  over 1 MiB, and page faults that end the program instead of the kernel.
 - **Processes:** `fork`/`vfork`/`clone` with copied or copy-on-write address
   spaces and descriptor tables; `execve` from a running process; `wait4`,
   `waitid` and `exit_group` reaping; real PIDs and `getppid`; user processes

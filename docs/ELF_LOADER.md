@@ -94,8 +94,8 @@ the test process image. User-stack setup and CPL3 entry remain later work.
   present in the supplied image, use the 56-byte ELF64 entry layout, and
   contain no more than 32 entries.
 - At most 16 `PT_LOAD` segments are retained in each fixed-size plan. The
-  combined main/interpreter plan must leave three slots for the process stack,
-  heap and mmap reserves. Zero-file-size BSS-only load segments are valid
+  combined main/interpreter plan must leave two slots for the process stack
+  and heap reserves. Zero-file-size BSS-only load segments are valid
   when their nonzero memory extent is in range.
 - Every load segment must be readable, have a nonzero memory extent, and
   satisfy `p_filesz <= p_memsz`. File bytes and the entire virtual-memory
@@ -281,6 +281,7 @@ exit status of the task in the high 32 bits.
 | `0x200` | regular file with an execute bit | `EACCES` (13) |
 | `0xB00` | `#!` interpreter lookup and validation | `ENOEXEC` (8), lookup errno or `EACCES` |
 | `0x300` | unregister the smoke's retained root | paging status, `0xFF` when absent |
+| `0x310` | take the memory pool for process mappings | `ENOMEM` (12) |
 | `0x400` | main image load-plan parse | `ELF64_STATUS_*` |
 | `0x420`-`0x450` | resolve, check, materialize and parse `PT_INTERP` | lookup errno, `EACCES` or `ELF64_STATUS_*` |
 | `0x470`-`0x482` | place interpreter, append reserves, build and combine page plans | `ELF64_STATUS_*` |
@@ -331,10 +332,9 @@ segments to the executable's `PT_LOAD`s and describes them in an
 | --- | --- | --- |
 | stack | 64 (256 KiB) | ends at `0x7FFFFFFFF000`; the guard page below it stays unmapped |
 | brk heap | 256 (1 MiB) | starts on the first page after the highest image byte |
-| mmap arena | 256 (1 MiB) | ends at `0x7FFF00000000` |
 
-A plan with more than 13 image segments has no room (`CAPACITY`), and an
-image whose heap would reach the mmap arena is refused (`BOUNDS`). `brk`,
+A plan with more than 14 image segments has no room (`CAPACITY`), and an
+image whose heap would pass `0x7FFE00000000` is refused (`BOUNDS`). `brk`,
 `mmap`, `munmap` and `RLIMIT_STACK` read the running process's reserves from
 `kernel_user_heap_base`/`limit`, `kernel_user_mmap_base`/`limit` and
 `kernel_user_stack_bytes`; the initial break is the page-aligned end of the
@@ -343,6 +343,19 @@ bootstrap reserves. `ELF64_PROCESS_MAP_CONTEXT.stack_segment_index` names the
 stack segment for the mapper, which requires it to be a nonempty user RW+NX
 extent with a non-present guard page and a 16-byte-aligned top inside user
 space, and publishes the stack base and top from it.
+
+### Process memory
+
+`mm/user_memory.rs` manages what the running process maps. The page tables are
+the only record: `mmap` places a mapping in the highest free range below
+`0x7FFF00000000`, and the kernel's checks of user pointers read the same
+entries. There is no page-fault path, so each page gets its frame and contents
+when it is mapped. A page without rights keeps a non-present entry with a
+software bit set, which holds its address and its frame.
+
+Frames and new page tables come from one contiguous range of up to 64 MiB,
+taken from the page allocator before the first process. A new process starts
+with the whole pool free. Frames of the loaded image are not part of it.
 
 ### System call dispatch
 
@@ -431,7 +444,7 @@ relocation table.
 (`process_syscall_state`). `tools/qemu_init_test.py` (`make qemu-init-test`,
 also run by CI's boot step) stores the probe executable built from
 `tools/fixtures/init_probe.asm` as `/init`. The probe checks its entry stack,
-`brk`, `mmap`, `munmap`, `arch_prctl(ARCH_SET_FS)`, `RLIMIT_STACK` and
+`brk`, `mmap` with and without a file, `mprotect`, `munmap`, `arch_prctl(ARCH_SET_FS)`, `RLIMIT_STACK` and
 `getpid` from CPL3 and exits with status 6 + argc, 7 as `/init`. A second boot
 stores it without execute permission and requires failure status `0x20D`.
 A script boot makes `/init` the script `#!/init-link -x  y`, where
@@ -474,7 +487,7 @@ interpreter plan, the kernel checks that the page-rounded main-image end plus
 the fixed 256-page brk heap ends below this arena. It then checks that the
 rebased interpreter entry, `PT_DYNAMIC` extent and every `PT_LOAD` remain
 in canonical user space and that the highest page-rounded interpreter extent
-ends below the process mmap arena. This establishes disjoint main-image,
+ends below `0x7FFE00000000`. This establishes disjoint main-image,
 heap, interpreter, mmap and stack ranges. The interpreter page planner also
 rejects internal same-page `PT_LOAD` overlap.
 

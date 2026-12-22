@@ -1,18 +1,18 @@
 //! `kernel_elf64_append_process_reserves(RDI=load plan, RSI=layout)
 //! -> EAX=ELF64_STATUS_*`.
 //!
-//! Appends the stack, brk heap and anonymous-mmap reserves to a validated
+//! Appends the stack and brk heap reserves to a validated
 //! plan that holds only an executable's `PT_LOAD`s, and describes them in an
 //! `ELF64_PROCESS_LAYOUT`. The stack ends at `PROCESS_STACK_TOP`, the heap
-//! starts on the first page after the highest image byte and the mmap arena
-//! ends at `PROCESS_MMAP_LIMIT`. `CAPACITY` means the plan has no room for
-//! the reserves and `BOUNDS` that the image and heap reach the mmap arena.
+//! starts on the first page after the highest image byte and `mmap`
+//! gets the addresses from there to `PROCESS_MMAP_LIMIT`. `CAPACITY` means the plan has no room for
+//! the reserves and `BOUNDS` that the image and heap pass `PROCESS_IMAGE_LIMIT`.
 //! The layout is always cleared first; on failure the plan is unchanged.
 
 use super::plan::{
     page_round_up, LoadPlan, LoadSegment, ProcessLayout, MAX_LOAD_SEGMENTS, PAGE_SIZE, PF_R,
-    PF_W, PLAN_FLAG_VALID, PROCESS_HEAP_PAGE_COUNT, PROCESS_MMAP_BASE, PROCESS_MMAP_LIMIT,
-    PROCESS_MMAP_PAGE_COUNT, PROCESS_RESERVE_COUNT, PROCESS_STACK_BASE, PROCESS_STACK_PAGE_COUNT,
+    PF_W, PLAN_FLAG_VALID, PROCESS_HEAP_PAGE_COUNT, PROCESS_IMAGE_LIMIT, PROCESS_MMAP_LIMIT,
+    PROCESS_RESERVE_COUNT, PROCESS_STACK_BASE, PROCESS_STACK_PAGE_COUNT,
     PROCESS_STACK_TOP, STATUS_BOUNDS, STATUS_CAPACITY, STATUS_INVALID, STATUS_OK,
 };
 
@@ -40,7 +40,7 @@ pub fn append_process_reserves(plan: &mut LoadPlan, layout: &mut ProcessLayout) 
         return STATUS_BOUNDS;
     };
     let heap_limit = match heap_base.checked_add(PROCESS_HEAP_PAGE_COUNT * PAGE_SIZE) {
-        Some(limit) if limit <= PROCESS_MMAP_BASE => limit,
+        Some(limit) if limit <= PROCESS_IMAGE_LIMIT => limit,
         _ => return STATUS_BOUNDS,
     };
 
@@ -51,7 +51,7 @@ pub fn append_process_reserves(plan: &mut LoadPlan, layout: &mut ProcessLayout) 
         stack_top: PROCESS_STACK_TOP,
         heap_base,
         heap_limit,
-        mmap_base: PROCESS_MMAP_BASE,
+        mmap_base: heap_limit,
         mmap_limit: PROCESS_MMAP_LIMIT,
     };
     // Zero-fill RW reserves; file offset 0 keeps them congruent with their
@@ -59,7 +59,6 @@ pub fn append_process_reserves(plan: &mut LoadPlan, layout: &mut ProcessLayout) 
     let reserves = [
         (PROCESS_STACK_BASE, PROCESS_STACK_PAGE_COUNT),
         (heap_base, PROCESS_HEAP_PAGE_COUNT),
-        (PROCESS_MMAP_BASE, PROCESS_MMAP_PAGE_COUNT),
     ];
     let slots = plan.segments.iter_mut().skip(count as usize);
     for (slot, (virtual_address, pages)) in slots.zip(reserves) {
@@ -118,7 +117,7 @@ mod tests {
     }
 
     #[test]
-    fn appends_stack_heap_and_mmap_after_the_image() {
+    fn appends_stack_and_heap_after_the_image() {
         let mut loaded = plan(&[(0x40_0000, 0x1234), (0x40_3000, 0x2001)]);
         let mut layout = dirty_layout();
         assert_eq!(append_process_reserves(&mut loaded, &mut layout), STATUS_OK);
@@ -130,19 +129,17 @@ mod tests {
             stack_top: PROCESS_STACK_TOP,
             heap_base: heap,
             heap_limit: heap + PROCESS_HEAP_PAGE_COUNT * PAGE_SIZE,
-            mmap_base: PROCESS_MMAP_BASE,
+            mmap_base: heap + PROCESS_HEAP_PAGE_COUNT * PAGE_SIZE,
             mmap_limit: PROCESS_MMAP_LIMIT,
         });
-        assert_eq!(loaded.segment_count, 5);
+        assert_eq!(loaded.segment_count, 4);
         let reserve = |virtual_address, pages: u64| LoadSegment {
             virtual_address, memory_size: pages * PAGE_SIZE, flags: PF_R | PF_W, alignment: PAGE_SIZE,
             ..LoadSegment::default()
         };
         assert_eq!(loaded.segments[2], reserve(PROCESS_STACK_BASE, PROCESS_STACK_PAGE_COUNT));
         assert_eq!(loaded.segments[3], reserve(heap, PROCESS_HEAP_PAGE_COUNT));
-        assert_eq!(loaded.segments[4], reserve(PROCESS_MMAP_BASE, PROCESS_MMAP_PAGE_COUNT));
         assert_eq!(PROCESS_STACK_TOP - PROCESS_STACK_BASE, PROCESS_STACK_PAGE_COUNT * PAGE_SIZE);
-        assert_eq!(PROCESS_MMAP_LIMIT - PROCESS_MMAP_BASE, PROCESS_MMAP_PAGE_COUNT * PAGE_SIZE);
     }
 
     #[test]
@@ -158,21 +155,21 @@ mod tests {
         let mut unvalidated = plan(&[(0x40_0000, 0x1000)]);
         unvalidated.flags = 0;
         check(unvalidated, STATUS_INVALID);
-        check(plan(&[(0x40_0000, 0x1000); 14]), STATUS_CAPACITY);
+        check(plan(&[(0x40_0000, 0x1000); 15]), STATUS_CAPACITY);
         check(plan(&[(u64::MAX - 10, 0x1000)]), STATUS_BOUNDS);
         check(plan(&[(u64::MAX - 0xFFE, 0x10)]), STATUS_BOUNDS);
-        // The heap would end one page into the mmap arena.
-        let reach = PROCESS_MMAP_BASE - PROCESS_HEAP_PAGE_COUNT * PAGE_SIZE + 1;
+        // The heap would end one page past the limit.
+        let reach = PROCESS_IMAGE_LIMIT - PROCESS_HEAP_PAGE_COUNT * PAGE_SIZE + 1;
         check(plan(&[(0x40_0000, 0x1000), (reach - 1, 1)]), STATUS_BOUNDS);
     }
 
     #[test]
-    fn thirteen_image_segments_and_a_heap_ending_at_mmap_fit() {
-        let edge = PROCESS_MMAP_BASE - PROCESS_HEAP_PAGE_COUNT * PAGE_SIZE;
-        let mut loaded = plan(&[(edge - PAGE_SIZE, PAGE_SIZE); 13]);
+    fn fourteen_image_segments_and_a_heap_ending_at_the_limit_fit() {
+        let edge = PROCESS_IMAGE_LIMIT - PROCESS_HEAP_PAGE_COUNT * PAGE_SIZE;
+        let mut loaded = plan(&[(edge - PAGE_SIZE, PAGE_SIZE); 14]);
         let mut layout = ProcessLayout::default();
         assert_eq!(append_process_reserves(&mut loaded, &mut layout), STATUS_OK);
-        assert_eq!(layout.heap_limit, PROCESS_MMAP_BASE);
+        assert_eq!(layout.heap_limit, PROCESS_IMAGE_LIMIT);
         assert_eq!(loaded.segment_count, 16);
     }
 

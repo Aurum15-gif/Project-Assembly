@@ -1,15 +1,39 @@
-//! Anonymous private mappings in the current process's pre-mapped RW+NX arena.
-//! Hints and the file descriptor are ignored. The arena does not yet enforce
-//! read-only or PROT_NONE permissions, or reclaim pages at munmap time.
+//! Linux `mmap`, `munmap` and `mprotect` for the running process.
+//!
+//! A private file mapping is a copy of the file taken when it is made. A
+//! shared one is too, so it cannot be writable until file pages are shared
+//! with `read` and `write` and written back.
 
-use super::plan::{page_round_up, PAGE_MASK};
-use super::{nr, IrqFrame};
+use crate::mm::user_memory::{Access, AddressSpace, Error, Memory, PAGE, USER_END};
+use super::IrqFrame;
 
-const PROT_READ_WRITE: u64 = 3;
+const PROT_READ: u64 = 1;
+const PROT_WRITE: u64 = 2;
+const PROT_EXEC: u64 = 4;
+const PROT_SEM: u64 = 8;
+
+const MAP_TYPE: u64 = 0x0f;
+const MAP_SHARED: u64 = 0x01;
 const MAP_PRIVATE: u64 = 0x02;
+const MAP_FIXED: u64 = 0x10;
 const MAP_ANONYMOUS: u64 = 0x20;
-const EINVAL: i64 = -22;
+const MAP_32BIT: u64 = 0x40;
+const MAP_HUGETLB: u64 = 0x4_0000;
+const MAP_FIXED_NOREPLACE: u64 = 0x10_0000;
+
+const EPERM: i64 = -1;
 const ENOMEM: i64 = -12;
+const EACCES: i64 = -13;
+const EEXIST: i64 = -17;
+const ENODEV: i64 = -19;
+const EINVAL: i64 = -22;
+const EOVERFLOW: i64 = -75;
+
+const PAGE_MASK: u64 = PAGE - 1;
+/// Linux's `vm.mmap_min_addr`: null pointers must keep faulting.
+const LOWEST: u64 = 0x1_0000;
+/// The end of the addresses `MAP_32BIT` allows.
+const LOW_END: u64 = 0x8000_0000;
 
 #[allow(non_upper_case_globals)]
 #[no_mangle]
@@ -17,186 +41,369 @@ pub static mut kernel_user_mmap_base: u64 = 0;
 #[allow(non_upper_case_globals)]
 #[no_mangle]
 pub static mut kernel_user_mmap_limit: u64 = 0;
-#[allow(non_upper_case_globals)]
-#[no_mangle]
-pub static mut kernel_user_mmap_next: u64 = 0;
 
-#[cfg(target_os = "none")]
-macro_rules! mmap_state_pointer {
-    ($symbol:ident) => {{
-        let address: u64;
-        // SAFETY: RIP-relative LEA forms the address of the BSS state without
-        // introducing a GOT relocation into the flat kernel image.
-        unsafe {
-            core::arch::asm!(
-                "lea {}, [rip + {}]",
-                out(reg) address,
-                sym $symbol,
-                options(nomem, nostack, preserves_flags)
-            );
-        }
-        address as *mut u64
-    }};
+/// An open regular file: its size and how it was opened.
+#[derive(Clone, Copy)]
+pub(super) struct File {
+    pub size: u64,
+    pub readable: bool,
+    pub writable: bool,
 }
 
-#[cfg(target_os = "none")]
-#[inline]
-fn mmap_base_pointer() -> *mut u64 { mmap_state_pointer!(kernel_user_mmap_base) }
-#[cfg(not(target_os = "none"))]
-#[inline]
-fn mmap_base_pointer() -> *mut u64 { core::ptr::addr_of_mut!(kernel_user_mmap_base) }
-
-#[cfg(target_os = "none")]
-#[inline]
-fn mmap_limit_pointer() -> *mut u64 { mmap_state_pointer!(kernel_user_mmap_limit) }
-#[cfg(not(target_os = "none"))]
-#[inline]
-fn mmap_limit_pointer() -> *mut u64 { core::ptr::addr_of_mut!(kernel_user_mmap_limit) }
-
-#[cfg(target_os = "none")]
-#[inline]
-fn mmap_next_pointer() -> *mut u64 { mmap_state_pointer!(kernel_user_mmap_next) }
-#[cfg(not(target_os = "none"))]
-#[inline]
-fn mmap_next_pointer() -> *mut u64 { core::ptr::addr_of_mut!(kernel_user_mmap_next) }
-
-/// The loader publishes new arena bounds before entry. Restart at that base.
-pub(super) fn reset() {
-    // SAFETY: process replacement has exclusive access to the Rust-owned cursor.
-    unsafe { core::ptr::write_volatile(mmap_next_pointer(), 0) };
-}
-
-fn mapping_dispatch_with_state(
-    frame: &IrqFrame,
-    base: u64,
-    limit: u64,
-    next: &mut u64,
-) -> i64 {
-    match frame.rax {
-        nr::MMAP => {
-            // SAFETY: the active process owns this mapped writable arena;
-            // the allocator validates bounds before zeroing the selected range.
-            unsafe { kernel_user_mmap(frame, base, limit, next) }
-        }
-        nr::MUNMAP => kernel_user_munmap(frame.rdi, frame.rsi, base, limit),
-        _ => EINVAL,
+const fn access(protection: u64) -> Access {
+    // The processor cannot make a page writable or executable but not readable.
+    Access {
+        read: protection & (PROT_READ | PROT_WRITE | PROT_EXEC) != 0,
+        write: protection & PROT_WRITE != 0,
+        execute: protection & PROT_EXEC != 0,
     }
 }
 
-/// Rust entry for mmap/munmap using the current process's published mapping arena.
-#[no_mangle]
-pub extern "sysv64" fn kernel_user_mapping_dispatch(frame: &IrqFrame) -> i64 {
-    // SAFETY: the BSP publishes these kernel-owned bounds before user mode.
-    let (base, limit) = unsafe {
-        (
-            core::ptr::read_volatile(mmap_base_pointer()),
-            core::ptr::read_volatile(mmap_limit_pointer()),
-        )
-    };
-    // SAFETY: the syscall path is serialized and this cursor belongs to the
-    // single current process.
-    let next = unsafe { &mut *mmap_next_pointer() };
-    mapping_dispatch_with_state(frame, base, limit, next)
+fn round_up(length: u64) -> Option<u64> {
+    length.checked_add(PAGE_MASK).map(|end| end & !PAGE_MASK)
 }
 
-/// Allocate a whole number of zeroed pages. Publish the cursor only on success.
-///
-/// # Safety
-/// The caller owns the mapped, writable user arena [base, limit) for the
-/// duration of the call. The register frame and cursor are separate kernel
-/// objects outside that arena.
-#[no_mangle]
-pub unsafe extern "sysv64" fn kernel_user_mmap(
-    frame: &IrqFrame,
-    base: u64,
-    limit: u64,
-    next: &mut u64,
+fn errno(error: Error) -> i64 {
+    match error {
+        Error::NoMemory | Error::NotMapped => ENOMEM,
+        Error::Denied => EACCES,
+        Error::Fill(error) => error,
+    }
+}
+
+/// Choose the address of a mapping of `size` bytes.
+fn place<M: Memory, const WORDS: usize>(
+    space: &AddressSpace<'_, M, WORDS>, hint: u64, size: u64, flags: u64, arena: (u64, u64),
+) -> Result<u64, i64> {
+    if size > USER_END {
+        return Err(ENOMEM);
+    }
+    let fits = |start: u64| start.checked_add(size).is_some_and(|end| end <= USER_END);
+    if flags & (MAP_FIXED | MAP_FIXED_NOREPLACE) != 0 {
+        if hint > USER_END - size {
+            return Err(ENOMEM);
+        }
+        if hint & PAGE_MASK != 0 {
+            return Err(EINVAL);
+        }
+        if hint < LOWEST {
+            return Err(EPERM);
+        }
+        if flags & MAP_FIXED_NOREPLACE != 0 && !space.is_free(hint, hint + size) {
+            return Err(EEXIST);
+        }
+        return Ok(hint);
+    }
+    let low = flags & MAP_32BIT != 0;
+    let hint = hint & !PAGE_MASK;
+    if !low && hint >= LOWEST && fits(hint) && space.is_free(hint, hint + size) {
+        return Ok(hint);
+    }
+    let (start, end) = arena;
+    let found = if low {
+        space.find_free(size, LOWEST, LOW_END)
+    } else {
+        // Below the usual range only if that is full.
+        space.find_free(size, start, end).or_else(|| space.find_free(size, LOWEST, end))
+    };
+    found.ok_or(ENOMEM)
+}
+
+/// `file` is the descriptor's file or the error of looking it up, and `None`
+/// for an anonymous mapping. `read(offset, count, frame)` copies file bytes
+/// to the start of a frame.
+fn mmap<M: Memory, const WORDS: usize>(
+    space: &mut AddressSpace<'_, M, WORDS>, frame: &IrqFrame, arena: (u64, u64),
+    file: Option<Result<File, i64>>,
+    mut read: impl FnMut(u64, u64, u64) -> Result<(), i64>,
 ) -> i64 {
-    let length = frame.rsi;
-    let protection = frame.rdx;
-    let flags = frame.r10;
-    let offset = frame.r9;
-    if length == 0
-        || protection & !PROT_READ_WRITE != 0
-        || flags != (MAP_PRIVATE | MAP_ANONYMOUS)
-        || offset != 0
-    {
+    let (hint, length, protection, flags, offset) =
+        (frame.rdi, frame.rsi, frame.rdx, frame.r10, frame.r9);
+    if offset & PAGE_MASK != 0 {
         return EINVAL;
     }
-
-    let start = if *next == 0 { base } else { *next };
-    let Some(size) = page_round_up(length) else {
-        return ENOMEM;
+    let file = match file.transpose() {
+        Ok(file) => file,
+        Err(error) => return error,
     };
-    let Some(end) = start.checked_add(size) else {
-        return ENOMEM;
-    };
-    if start < base || start & PAGE_MASK != 0 || end > limit {
-        return ENOMEM;
-    }
-
-    // SAFETY: the checked interval is contained in the caller's user arena.
-    unsafe { core::ptr::write_bytes(start as *mut u8, 0, size as usize) };
-    *next = end;
-    start as i64
-}
-
-/// As in the existing bump allocator, unmapping validates the range only.
-#[no_mangle]
-pub extern "sysv64" fn kernel_user_munmap(
-    address: u64,
-    length: u64,
-    base: u64,
-    limit: u64,
-) -> i64 {
-    if address & PAGE_MASK != 0 || address < base || length == 0 {
+    if length == 0 {
         return EINVAL;
     }
-    match address.checked_add(length) {
-        Some(end) if end <= limit => 0,
-        _ => EINVAL,
+    let Some(size) = round_up(length) else { return ENOMEM };
+    if offset.checked_add(size).is_none() {
+        return EOVERFLOW;
+    }
+    // Reserved huge pages do not exist, as on a Linux system without any.
+    if flags & MAP_HUGETLB != 0 {
+        return ENOMEM;
+    }
+    let start = match place(space, hint, size, flags, arena) {
+        Ok(start) => start,
+        Err(error) => return error,
+    };
+    let shared = match flags & MAP_TYPE {
+        MAP_PRIVATE => false,
+        MAP_SHARED => true,
+        _ => return EINVAL,
+    };
+    let mut no_write = false;
+    if let Some(file) = file {
+        if !file.readable || (shared && protection & PROT_WRITE != 0 && !file.writable) {
+            return EACCES;
+        }
+        if shared && protection & PROT_WRITE != 0 {
+            return ENODEV;
+        }
+        no_write = shared;
+    }
+    let mut fill = |index: u64, frame: u64| {
+        let Some(file) = file else { return Ok(()) };
+        let from = offset + index * PAGE;
+        let count = file.size.saturating_sub(from).min(PAGE);
+        if count == 0 { Ok(()) } else { read(from, count, frame) }
+    };
+    let fill = file.is_some().then_some(&mut fill);
+    match space.map(start, start + size, access(protection), no_write, fill) {
+        Ok(()) => start as i64,
+        Err(error) => errno(error),
     }
 }
+
+fn munmap<M: Memory, const WORDS: usize>(
+    space: &mut AddressSpace<'_, M, WORDS>, address: u64, length: u64,
+) -> i64 {
+    if address & PAGE_MASK != 0 || address > USER_END || length > USER_END - address {
+        return EINVAL;
+    }
+    match round_up(length) {
+        None | Some(0) => EINVAL,
+        Some(size) => {
+            space.unmap(address, address + size);
+            0
+        }
+    }
+}
+
+fn mprotect<M: Memory, const WORDS: usize>(
+    space: &mut AddressSpace<'_, M, WORDS>, address: u64, length: u64, protection: u64,
+) -> i64 {
+    if address & PAGE_MASK != 0 {
+        return EINVAL;
+    }
+    if length == 0 {
+        return 0;
+    }
+    let Some(end) = round_up(length).and_then(|size| address.checked_add(size)) else {
+        return ENOMEM;
+    };
+    if protection & !(PROT_READ | PROT_WRITE | PROT_EXEC | PROT_SEM) != 0 {
+        return EINVAL;
+    }
+    if end > USER_END {
+        return ENOMEM;
+    }
+    match space.protect(address, end, access(protection)) {
+        Ok(()) => 0,
+        Err(error) => errno(error),
+    }
+}
+
+#[cfg(target_os = "none")]
+pub(super) use kernel::mapping_dispatch;
+
+#[cfg(target_os = "none")]
+mod kernel {
+    use super::*;
+    use crate::mm::user_memory::kernel::with_current;
+    use crate::syscall::{nr, read_ext4};
+
+    macro_rules! word {
+        ($symbol:ident) => {{
+            let address: u64;
+            // SAFETY: LEA only computes a resident symbol's address.
+            unsafe {
+                core::arch::asm!("lea {}, [rip + {}]", out(reg) address, sym $symbol,
+                    options(nomem, nostack, preserves_flags));
+            }
+            // SAFETY: the loader set this word before the process started.
+            unsafe { (address as *const u64).read_volatile() }
+        }};
+    }
+
+    /// Handle `mmap`, `munmap`, `mprotect` and `pkey_mprotect`.
+    pub fn mapping_dispatch(frame: &IrqFrame) -> i64 {
+        with_current(|space| match frame.rax {
+            nr::MMAP => {
+                let opened = (frame.r10 & MAP_ANONYMOUS == 0).then(|| read_ext4::mappable(frame.r8));
+                let node = match opened {
+                    Some(Ok((node, _))) => node,
+                    _ => 0,
+                };
+                let offset = space.memory.alias(0);
+                let result = mmap(
+                    space, frame, (word!(kernel_user_mmap_base), word!(kernel_user_mmap_limit)),
+                    opened.map(|result| result.map(|(_, file)| file)),
+                    // SAFETY: the descriptor pins its file for this call, and
+                    // the frame is a new one, seen through the direct map.
+                    |from, count, frame| unsafe {
+                        read_ext4::read_exact(node, from, count, frame.wrapping_add(offset))
+                    },
+                );
+                if node != 0 && result >= 0 {
+                    read_ext4::accessed(node);
+                }
+                result
+            }
+            nr::MUNMAP => munmap(space, frame.rdi, frame.rsi),
+            nr::PKEY_MPROTECT if frame.r10 as u32 != u32::MAX => EINVAL, // No key exists.
+            _ => mprotect(space, frame.rdi, frame.rsi, frame.rdx),
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mm::user_memory::tests::{pool, space, Space, RW};
+    use std::vec::Vec;
 
-    #[repr(align(4096))]
-    struct Arena([u8; 8192]);
+    const ANONYMOUS: u64 = MAP_PRIVATE | MAP_ANONYMOUS;
+    const ARENA: (u64, u64) = (0x5000_0000_0000, 0x7000_0000_0000);
+    const TOP: u64 = ARENA.1;
+    const LIBRARY: File = File { size: 0x1804, readable: true, writable: false };
 
-    #[test]
-    fn mmap_dispatch_zeroes_rounded_pages_and_advances_cursor() {
-        let mut arena = Arena([0xa5; 8192]);
-        let base = arena.0.as_mut_ptr() as u64;
-        let limit = base + arena.0.len() as u64;
-        let mut next = 0;
-        let mut frame = IrqFrame::default();
-        frame.rax = nr::MMAP;
-        frame.rsi = 1;
-        frame.rdx = PROT_READ_WRITE;
-        frame.r10 = MAP_PRIVATE | MAP_ANONYMOUS;
+    fn call(hint: u64, length: u64, protection: u64, flags: u64, offset: u64) -> IrqFrame {
+        IrqFrame { rdi: hint, rsi: length, rdx: protection, r10: flags, r9: offset, ..IrqFrame::default() }
+    }
 
-        assert_eq!(mapping_dispatch_with_state(&frame, base, limit, &mut next), base as i64);
-        assert_eq!(next, base + 4096);
-        assert!(arena.0[..4096].iter().all(|byte| *byte == 0));
-        assert!(arena.0[4096..].iter().all(|byte| *byte == 0xa5));
+    fn anonymous(space: &mut Space<'_>, frame: IrqFrame) -> i64 {
+        mmap(space, &frame, ARENA, None, |_, _, _| Err(-5))
+    }
+
+    fn with_file(space: &mut Space<'_>, frame: IrqFrame, file: Result<File, i64>) -> (i64, Vec<(u64, u64)>) {
+        let mut reads = Vec::new();
+        let result = mmap(space, &frame, ARENA, Some(file), |from, count, _| {
+            reads.push((from, count));
+            Ok(())
+        });
+        (result, reads)
     }
 
     #[test]
-    fn munmap_dispatch_checks_page_alignment_and_arena_bounds() {
-        let base = 0x1000_0000;
-        let limit = base + 0x4000;
-        let mut next = 0;
-        let mut frame = IrqFrame::default();
-        frame.rax = nr::MUNMAP;
-        frame.rdi = base;
-        frame.rsi = 0x1000;
-        assert_eq!(mapping_dispatch_with_state(&frame, base, limit, &mut next), 0);
+    fn anonymous_mappings_go_below_each_other_and_reuse_unmapped_space() {
+        let mut pool = pool();
+        let mut space = space(&mut pool);
+        let first = anonymous(&mut space, call(0, 1, 3, ANONYMOUS, 0));
+        let second = anonymous(&mut space, call(0, 0x1001, 3, ANONYMOUS, 0));
+        assert_eq!((first as u64, second as u64), (TOP - PAGE, TOP - 3 * PAGE));
+        assert!(space.accessible(TOP - 3 * PAGE, 3 * PAGE, true));
+        assert_eq!(munmap(&mut space, TOP - PAGE, 1), 0);
+        assert!(!space.accessible(TOP - PAGE, 1, false));
+        assert_eq!(anonymous(&mut space, call(0, 1, 1, ANONYMOUS, 0)) as u64, TOP - PAGE);
+        assert!(!space.accessible(TOP - PAGE, 1, true));
+    }
 
-        frame.rdi = base + 1;
-        assert_eq!(mapping_dispatch_with_state(&frame, base, limit, &mut next), EINVAL);
-        frame.rdi = limit;
-        assert_eq!(mapping_dispatch_with_state(&frame, base, limit, &mut next), EINVAL);
+    #[test]
+    fn hints_are_used_when_free_and_fixed_mappings_replace() {
+        let mut pool = pool();
+        let mut space = space(&mut pool);
+        let at = 0x2000_0000;
+        assert_eq!(anonymous(&mut space, call(at + 5, 1, 3, ANONYMOUS, 0)) as u64, at);
+        assert_eq!(anonymous(&mut space, call(at, 1, 3, ANONYMOUS, 0)) as u64, TOP - PAGE);
+        assert_eq!(anonymous(&mut space, call(at, 1, 3, ANONYMOUS | MAP_FIXED_NOREPLACE, 0)), EEXIST);
+        assert_eq!(anonymous(&mut space, call(at, 1, 1, ANONYMOUS | MAP_FIXED, 0)) as u64, at);
+        assert!(!space.accessible(at, 1, true));
+        let low = anonymous(&mut space, call(0, 1, 3, ANONYMOUS | MAP_32BIT, 0)) as u64;
+        assert_eq!(low, LOW_END - PAGE);
+    }
+
+    #[test]
+    fn bad_mappings_report_the_linux_error() {
+        let mut pool = pool();
+        let mut space = space(&mut pool);
+        let fixed = ANONYMOUS | MAP_FIXED;
+        for (frame, error) in [
+            (call(0, 1, 3, ANONYMOUS, 1), EINVAL),
+            (call(0, 0, 3, ANONYMOUS, 0), EINVAL),
+            (call(0, 1, 3, MAP_ANONYMOUS, 0), EINVAL),
+            (call(0, u64::MAX, 3, ANONYMOUS, 0), ENOMEM),
+            (call(0, 1 << 47, 3, ANONYMOUS, 0), ENOMEM),
+            (call(0, PAGE, 3, ANONYMOUS, !PAGE_MASK), EOVERFLOW),
+            (call(0, 200 * PAGE, 3, ANONYMOUS, 0), ENOMEM),
+            (call(0, 1, 3, ANONYMOUS | MAP_HUGETLB, 0), ENOMEM),
+            (call(LOWEST + 1, 1, 3, fixed, 0), EINVAL),
+            (call(0, 1, 3, fixed, 0), EPERM),
+            (call(USER_END, 1, 3, fixed, 0), ENOMEM),
+        ] {
+            assert_eq!(anonymous(&mut space, frame), error, "{frame:?}");
+        }
+        assert_eq!(space.find_free(PAGE, ARENA.0, TOP), Some(TOP - PAGE));
+    }
+
+    #[test]
+    fn file_mappings_read_the_file_up_to_its_end() {
+        let mut pool = pool();
+        let mut space = space(&mut pool);
+        let (at, reads) = with_file(&mut space, call(0, 0x3000, 5, MAP_PRIVATE, 0), Ok(LIBRARY));
+        assert_eq!((at as u64, reads), (TOP - 0x3000, [(0, 0x1000), (0x1000, 0x804)].to_vec()));
+        assert!(space.accessible(at as u64, 0x3000, false));
+        // A loader maps the data segment over it, then the zero-filled rest.
+        let data = at as u64 + 0x1000;
+        let (at, reads) = with_file(&mut space, call(data, 0x1000, 3, MAP_PRIVATE | MAP_FIXED, 0x1000), Ok(LIBRARY));
+        assert_eq!((at as u64, reads), (data, [(0x1000, 0x804)].to_vec()));
+        assert!(space.accessible(data, 0x1000, true) && !space.accessible(data + 0x1000, 1, true));
+    }
+
+    #[test]
+    fn file_mappings_follow_the_rights_of_the_descriptor() {
+        let mut pool = pool();
+        let mut space = space(&mut pool);
+        let write_only = File { readable: false, writable: true, ..LIBRARY };
+        let both = File { writable: true, ..LIBRARY };
+        for (file, protection, flags, error) in [
+            (Err(-9), 1, MAP_PRIVATE, -9),
+            (Err(ENODEV), 1, MAP_PRIVATE, ENODEV),
+            (Ok(write_only), 1, MAP_PRIVATE, EACCES),
+            (Ok(LIBRARY), 3, MAP_SHARED, EACCES),
+            (Ok(both), 3, MAP_SHARED, ENODEV),
+        ] {
+            assert_eq!(with_file(&mut space, call(0, 1, protection, flags, 0), file).0, error);
+        }
+        let (at, _) = with_file(&mut space, call(0, 1, 1, MAP_SHARED, 0), Ok(LIBRARY));
+        assert_eq!(mprotect(&mut space, at as u64, PAGE, PROT_READ | PROT_WRITE), EACCES);
+        let (at, _) = with_file(&mut space, call(0, 1, 1, MAP_PRIVATE, 0), Ok(LIBRARY));
+        assert_eq!(mprotect(&mut space, at as u64, PAGE, PROT_READ | PROT_WRITE), 0);
+        assert!(space.accessible(at as u64, PAGE, true));
+    }
+
+    #[test]
+    fn a_read_error_is_returned_and_unmaps_the_range() {
+        let mut pool = pool();
+        let mut space = space(&mut pool);
+        let frame = call(0, 0x2000, 1, MAP_PRIVATE, 0);
+        let result = mmap(&mut space, &frame, ARENA, Some(Ok(LIBRARY)), |from, _, _| {
+            if from == 0 { Ok(()) } else { Err(-5) }
+        });
+        assert_eq!(result, -5);
+        assert!(space.is_free(TOP - 0x2000, TOP));
+    }
+
+    #[test]
+    fn unmap_and_protect_check_their_range() {
+        let mut pool = pool();
+        let mut space = space(&mut pool);
+        for (address, length) in [(1, 1), (PAGE, 0), (USER_END, 1), (PAGE, USER_END), (PAGE, u64::MAX)] {
+            assert_eq!(munmap(&mut space, address, length), EINVAL);
+        }
+        assert_eq!(munmap(&mut space, LOWEST, PAGE), 0);
+        space.map_zero(LOWEST, LOWEST + PAGE, RW).unwrap();
+        for (address, length, protection, expected) in [
+            (LOWEST + 1, 1, 1, EINVAL), (LOWEST, 0, 1, 0), (LOWEST, 1, 1 << 24, EINVAL),
+            (LOWEST, u64::MAX, 1, ENOMEM), (LOWEST, PAGE + 1, 1, ENOMEM), (USER_END, 1, 1, ENOMEM),
+            (LOWEST, PAGE, 0, 0),
+        ] {
+            assert_eq!(mprotect(&mut space, address, length, protection), expected, "{address:#x} {length:#x}");
+        }
+        assert!(!space.accessible(LOWEST, 1, false));
     }
 }
-

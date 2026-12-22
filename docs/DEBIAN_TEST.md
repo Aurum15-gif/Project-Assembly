@@ -107,7 +107,7 @@ has not been rerun for M603.
 M605 advances the synthetic dynamic-interpreter init case to status 0x48B.
 The kernel now prepares the main executable's Linux entry stack over the
 combined multi-source backing and maps the main image, interpreter, heap,
-stack and mmap reserve into one verified inactive process root. The root's
+stack into one verified inactive process root. The root's
 mapping ledger is sealed, but the process is not entered: relocations,
 interpreter entry and nonzero AT_BASE remain later work. This synthetic
 QEMU boundary is not a Debian login-shell result; the optional real-Debian

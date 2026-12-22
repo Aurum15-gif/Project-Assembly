@@ -453,8 +453,8 @@ def place_interpreter_plan(main_plan: LoadPlan, interpreter_plan: LoadPlan) -> L
         ):
             raise ElfPlanError(ELF64_STATUS_INVALID, "rebased interpreter PT_LOAD exceeds user space")
         page_end = (end + page_mask) & ~page_mask
-        if page_end >= (1 << 64) or page_end > ELF64_PROCESS_MMAP_BASE:
-            raise ElfPlanError(ELF64_STATUS_INVALID, "interpreter image collides with mmap arena")
+        if page_end >= (1 << 64) or page_end > ELF64_PROCESS_IMAGE_LIMIT:
+            raise ElfPlanError(ELF64_STATUS_INVALID, "interpreter image reaches the mmap area")
         rebased_segments.append(replace(segment, virtual_address=address))
 
     return replace(
@@ -661,18 +661,17 @@ def build_initial_stack(
     return tuple(prepared), InitialStack(rsp, argv0, 1, plan.entry_point, auxv)
 
 
-# M470: the layout of a process started from an executable file. The stack
+# The layout of a process started from an executable file. The stack
 # ends one page below the top of user space, the brk heap starts on the first
-# page after the image, and the anonymous-mmap arena ends 4 GiB lower, so the
+# page after the image, and mmap starts 4 GiB lower, so the
 # guard page below the stack stays unmapped.
 ELF64_PROCESS_STACK_TOP = 0x00007FFFFFFFF000
 ELF64_PROCESS_STACK_PAGE_COUNT = 64
 ELF64_PROCESS_HEAP_PAGE_COUNT = 256
 ELF64_PROCESS_MMAP_LIMIT = 0x00007FFF00000000
-ELF64_PROCESS_MMAP_PAGE_COUNT = 256
-ELF64_PROCESS_RESERVE_COUNT = 3
+ELF64_PROCESS_IMAGE_LIMIT = 0x00007FFE00000000
+ELF64_PROCESS_RESERVE_COUNT = 2
 ELF64_PROCESS_STACK_BASE = ELF64_PROCESS_STACK_TOP - ELF64_PROCESS_STACK_PAGE_COUNT * ELF64_PAGE_SIZE
-ELF64_PROCESS_MMAP_BASE = ELF64_PROCESS_MMAP_LIMIT - ELF64_PROCESS_MMAP_PAGE_COUNT * ELF64_PAGE_SIZE
 ELF64_EXEC_MAX_STRINGS = 64
 ELF64_EXEC_MAX_STRING_BYTES = ELF64_PROCESS_STACK_PAGE_COUNT * ELF64_PAGE_SIZE // 4
 ELF64_EXEC_AUXV_PAIRS = 19
@@ -735,7 +734,7 @@ def append_process_reserves(plan: LoadPlan) -> tuple[LoadPlan, ProcessLayout]:
     image_end = max(segment.virtual_address + segment.memory_size for segment in plan.segments)
     heap_base = (image_end + ELF64_PAGE_SIZE - 1) & ~(ELF64_PAGE_SIZE - 1)
     heap_limit = heap_base + ELF64_PROCESS_HEAP_PAGE_COUNT * ELF64_PAGE_SIZE
-    if heap_limit > ELF64_PROCESS_MMAP_BASE:
+    if heap_limit > ELF64_PROCESS_IMAGE_LIMIT:
         raise ElfPlanError(ELF64_STATUS_BOUNDS, "the image reaches the mmap arena")
 
     def reserve(address: int, pages: int) -> LoadSegment:
@@ -744,7 +743,6 @@ def append_process_reserves(plan: LoadPlan) -> tuple[LoadPlan, ProcessLayout]:
     reserves = (
         reserve(ELF64_PROCESS_STACK_BASE, ELF64_PROCESS_STACK_PAGE_COUNT),
         reserve(heap_base, ELF64_PROCESS_HEAP_PAGE_COUNT),
-        reserve(ELF64_PROCESS_MMAP_BASE, ELF64_PROCESS_MMAP_PAGE_COUNT),
     )
     layout = ProcessLayout(
         image_segment_count=count,
@@ -753,7 +751,7 @@ def append_process_reserves(plan: LoadPlan) -> tuple[LoadPlan, ProcessLayout]:
         stack_top=ELF64_PROCESS_STACK_TOP,
         heap_base=heap_base,
         heap_limit=heap_limit,
-        mmap_base=ELF64_PROCESS_MMAP_BASE,
+        mmap_base=heap_limit,
         mmap_limit=ELF64_PROCESS_MMAP_LIMIT,
     )
     return LoadPlan(plan.image_size, plan.entry_point, plan.segments + reserves), layout
@@ -1297,9 +1295,6 @@ LINUX_SYS_EXIT_GROUP = 231
 LINUX_SYS_BRK = 12
 ELF64_BOOTSTRAP_HEAP_BASE = 0x402000
 ELF64_BOOTSTRAP_HEAP_LIMIT = ELF64_BOOTSTRAP_HEAP_BASE + 16 * 0x1000
-ELF64_BOOTSTRAP_MMAP_BASE = 0x10000000
-ELF64_BOOTSTRAP_MMAP_LIMIT = ELF64_BOOTSTRAP_MMAP_BASE + 64 * 0x1000
-LINUX_SYS_MMAP = 9
 LINUX_SYS_SCHED_YIELD = 24
 LINUX_SYS_NANOSLEEP = 35
 LINUX_SYS_RT_SIGACTION = 13
@@ -1308,7 +1303,6 @@ LINUX_UNBLOCKABLE_MASK = (1 << 8) | (1 << 18)
 LINUX_SYS_IOCTL = 16
 LINUX_SYS_WRITEV = 20
 LINUX_ENOTTY = 25
-LINUX_SYS_MUNMAP = 11
 LINUX_ENOMEM = 12
 LINUX_SYS_UNAME = 63
 LINUX_UTSNAME_FIELDS = (b"Linux", b"project-assembly", b"6.1.0-project-assembly", b"#1 Project Assembly", b"x86_64", b"(none)")
@@ -1555,7 +1549,6 @@ LINUX_SYS_SETFSUID = 122
 LINUX_SYS_SETFSGID = 123
 LINUX_SYS_RSEQ = 334
 LINUX_SYS_CLOSE_RANGE = 436
-LINUX_SYS_PKEY_MPROTECT = 329
 LINUX_SYS_PKEY_ALLOC = 330
 LINUX_SYS_PKEY_FREE = 331
 LINUX_CLOSE_RANGE_UNSHARE = 2
@@ -2459,7 +2452,6 @@ LINUX_FUTEX_WAIT = 0
 LINUX_FUTEX_WAKE = 1
 LINUX_FUTEX_CMD_MASK = 0x7F  # strips FUTEX_PRIVATE_FLAG and FUTEX_CLOCK_REALTIME
 LINUX_ETIMEDOUT = 110
-LINUX_SYS_MPROTECT = 10
 LINUX_SYS_MADVISE = 28
 LINUX_SYS_FSTAT = 5
 LINUX_SYS_LSEEK = 8
@@ -2531,12 +2523,8 @@ class BootstrapSyscallState:
     exit_status: int | None = None
     initial_break: int = 0
     current_break: int = 0
-    # M470: the running process's reserves; 0 means "start at mmap_base".
-    mmap_next: int = 0
     heap_base: int = ELF64_BOOTSTRAP_HEAP_BASE
     heap_limit: int = ELF64_BOOTSTRAP_HEAP_LIMIT
-    mmap_base: int = ELF64_BOOTSTRAP_MMAP_BASE
-    mmap_limit: int = ELF64_BOOTSTRAP_MMAP_LIMIT
     stack_bytes: int = ELF64_BOOTSTRAP_STACK_BYTES
     sigmask: int = 0
     sigactions: dict = field(default_factory=dict)
@@ -5545,19 +5533,6 @@ class BootstrapSyscallState:
             if output:
                 self.write_count += 1
             return BootstrapSyscallResult(True, return_value=len(output), output=output)
-        if syscall_number == LINUX_SYS_MMAP:
-            if arg2 & ~3 or arg3 != 0x22 or arg5 != 0 or arg1 == 0:
-                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
-            length = (arg1 + 0xFFF) & ~0xFFF
-            address = self.mmap_next or self.mmap_base
-            if arg1 > self.mmap_limit - self.mmap_base or length > self.mmap_limit - address:
-                return BootstrapSyscallResult(True, return_value=-LINUX_ENOMEM)
-            self.mmap_next = address + length
-            return BootstrapSyscallResult(True, return_value=address)
-        if syscall_number == LINUX_SYS_MUNMAP:
-            if arg0 & 0xFFF or arg1 == 0 or arg0 < self.mmap_base or arg0 + arg1 > self.mmap_limit:
-                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
-            return BootstrapSyscallResult(True, return_value=0)
         if syscall_number == LINUX_SYS_BRK:
             # The break moves inside the pre-mapped heap reserve; anything
             # else leaves it unchanged, Linux's failure convention.
@@ -5911,11 +5886,7 @@ class BootstrapSyscallState:
             return BootstrapSyscallResult(True, return_value=-LINUX_ENOSPC)
         if syscall_number == LINUX_SYS_PKEY_FREE:
             return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
-        if syscall_number == LINUX_SYS_PKEY_MPROTECT:
-            if arg3 != 0xFFFFFFFFFFFFFFFF and arg3 != -1:
-                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
-            syscall_number = LINUX_SYS_MPROTECT
-        if syscall_number in (LINUX_SYS_MPROTECT, LINUX_SYS_MADVISE):
+        if syscall_number == LINUX_SYS_MADVISE:
             if arg0 & 0xFFF:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
             return BootstrapSyscallResult(True, return_value=0)
@@ -7111,8 +7082,6 @@ def process_syscall_state(layout: ProcessLayout) -> BootstrapSyscallState:
         initial_break=layout.heap_base,
         heap_base=layout.heap_base,
         heap_limit=layout.heap_limit,
-        mmap_base=layout.mmap_base,
-        mmap_limit=layout.mmap_limit,
         stack_bytes=layout.stack_top - layout.stack_base,
     )
 

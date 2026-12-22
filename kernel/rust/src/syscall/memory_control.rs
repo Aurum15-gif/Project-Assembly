@@ -68,12 +68,9 @@ pub(super) fn msync(address: u64, length: u64, flags: u32) -> i64 {
     check_pages(address, length, ENOMEM)
 }
 
-/// Preserve the current alignment-only behavior until permission changes are enforced.
-pub(super) fn memory_hint(address: u64, key: u64) -> i64 {
-    if address & PAGE_MASK != 0 || key != u64::MAX {
-        return EINVAL;
-    }
-    0
+/// Every hint is accepted and ignored.
+pub(super) fn advise(address: u64) -> i64 {
+    if address & PAGE_MASK != 0 { EINVAL } else { 0 }
 }
 
 pub(super) fn pkey_alloc(flags: u64, rights: u64) -> i64 {

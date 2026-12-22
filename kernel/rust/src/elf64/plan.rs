@@ -58,15 +58,16 @@ pub const USER_ADDRESS_LIMIT: u64 = 0x0000_8000_0000_0000;
 /// Fixed arena for a dynamic program's interpreter.
 pub const INTERP_LOAD_BASE: u64 = 0x0000_0010_0000_0000;
 pub const DYN_MAX_ALIGNMENT: u64 = 0x4000_0000;
-/// Stack, brk heap and mmap arena follow the image segments in a plan.
-pub const PROCESS_RESERVE_COUNT: u32 = 3;
+/// Stack and brk heap follow the image segments in a plan.
+pub const PROCESS_RESERVE_COUNT: u32 = 2;
 pub const PROCESS_HEAP_PAGE_COUNT: u64 = 256;
+/// Images and the heap stay below this address.
+pub const PROCESS_IMAGE_LIMIT: u64 = 0x0000_7FFE_0000_0000;
+/// `mmap` places mappings downwards from here.
 pub const PROCESS_MMAP_LIMIT: u64 = 0x0000_7FFF_0000_0000;
-pub const PROCESS_MMAP_PAGE_COUNT: u64 = 256;
-pub const PROCESS_MMAP_BASE: u64 = PROCESS_MMAP_LIMIT - PROCESS_MMAP_PAGE_COUNT * PAGE_SIZE;
 
 const _: () = assert!(INTERP_LOAD_BASE & (DYN_MAX_ALIGNMENT - 1) == 0);
-const _: () = assert!(INTERP_LOAD_BASE + PROCESS_HEAP_PAGE_COUNT * PAGE_SIZE < PROCESS_MMAP_BASE);
+const _: () = assert!(INTERP_LOAD_BASE + PROCESS_HEAP_PAGE_COUNT * PAGE_SIZE < PROCESS_IMAGE_LIMIT);
 
 /// Round `value` up to a page, or `None` on overflow.
 pub fn page_round_up(value: u64) -> Option<u64> {
@@ -89,6 +90,7 @@ pub struct ProcessLayout {
     pub stack_top: u64,
     pub heap_base: u64,
     pub heap_limit: u64,
+    /// Where `mmap` looks for free addresses; nothing is mapped there yet.
     pub mmap_base: u64,
     pub mmap_limit: u64,
 }
