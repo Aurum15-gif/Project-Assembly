@@ -192,12 +192,14 @@ fn socket(frame: &IrqFrame) -> Result<i64, i64> {
     let kind = frame.rsi as u32;
     require(kind & !(O_CLOEXEC | O_NONBLOCK | 0xf) == 0, EINVAL)?;
     require(matches!(kind & 0xf, 1 | 2 | 3 | 5 | 6), EINVAL)?;
+    const AF_INET: u32 = 2;
     const AF_NETLINK: u32 = 16;
     let protocol = frame.rdx as u32;
     match frame.rdi as u32 {
         AF_UNIX => {}
         AF_NETLINK if frame.rax == nr::SOCKET => return super::sockets::create_netlink(kind, protocol),
-        AF_NETLINK => return Err(EOPNOTSUPP),
+        AF_INET if frame.rax == nr::SOCKET => return super::sockets::create_internet(kind, protocol),
+        AF_NETLINK | AF_INET => return Err(EOPNOTSUPP),
         _ => return Err(EAFNOSUPPORT),
     }
     if frame.rax == nr::SOCKET {
@@ -361,8 +363,8 @@ fn answer(frame: &IrqFrame) -> Option<Result<i64, i64>> {
         nr::KCMP => kcmp(a as u32, b as u32, c as u32, d, e),
 
         nr::SOCKET | nr::SOCKETPAIR => socket(frame),
-        // Programs then send or receive the messages one by one.
-        nr::RECVMMSG | nr::SENDMMSG => {
+        // Programs then receive the messages one by one.
+        nr::RECVMMSG => {
             open_fd(a).and(Err(if super::sockets::is_socket(a) { ENOSYS } else { ENOTSOCK }))
         }
 

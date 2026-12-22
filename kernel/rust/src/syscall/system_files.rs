@@ -1,4 +1,5 @@
-//! `/sys`: what programs can learn about the screen, keyboards and mice.
+//! `/sys`: what programs can learn about the screen, keyboards and mice. And
+//! `/proc/net`, which tells what the network lets this computer use.
 //!
 //! Every directory, file and link is a row of one table. A link holds the row
 //! that it leads to, and its text is made from that, so the two always agree.
@@ -37,6 +38,8 @@ const FILE_BYTES: u64 = 4096;
 /// What a file tells. The number is that of a keyboard or mouse.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Text {
+    /// The settings from the network, as Linux writes them.
+    Network,
     FrameBuffer,
     Card,
     CardNumber,
@@ -112,7 +115,9 @@ const FRAME_BUFFER: usize = 13;
 const DRM: usize = 14;
 const CARD: usize = 15;
 /// The first row of the first keyboard or mouse.
-const INPUTS: usize = 25;
+const INPUTS: usize = 27;
+/// `/proc/net`, which `/sys` does not show.
+const PROC_NET: usize = 25;
 const PER_INPUT: usize = 14 + ABILITIES.len();
 /// The kinds of events that Linux tells about, by their numbers.
 const ABILITIES: [(&[u8], u8); 9] = [
@@ -150,6 +155,10 @@ const fn table() -> [Item; ITEMS] {
     items[22] = item(BUS_PLATFORM_DEVICES, b"simple-framebuffer.0", link(FRAME_BUFFER));
     items[23] = item(CLASS_DRM, b"card0", link(CARD));
     items[24] = item(DEV_CHAR, b"226:0", link(CARD));
+
+    // No directory has itself for a parent, except these two tops.
+    items[PROC_NET] = item(PROC_NET, b"net", Directory);
+    items[26] = item(PROC_NET, b"pnp", File(Text::Network));
 
     let mut number = 0;
     while number < DEVICES {
@@ -251,6 +260,7 @@ fn file_text(text: Text, keyboard: bool) -> Line {
     let name = input::name(keyboard);
     let name = name.strip_suffix(b"\0").unwrap_or(name);
     match text {
+        Text::Network => push_network(&mut line),
         Text::FrameBuffer => {
             line.push(b"DRIVER=simple-framebuffer\nMODALIAS=platform:simple-framebuffer\n");
         }
@@ -293,6 +303,23 @@ fn file_text(text: Text, keyboard: bool) -> Line {
         }
     }
     line
+}
+
+fn push_network(line: &mut Line) {
+    #[cfg(target_os = "none")]
+    let names = crate::net::kernel::lease().map(|lease| lease.name_servers);
+    #[cfg(not(target_os = "none"))]
+    let names = Some([0x0A00_0203u32, 0]);
+    let Some(names) = names else { return };
+    line.push(b"#PROTO: DHCP\n");
+    for name in names.into_iter().filter(|&name| name != 0) {
+        line.push(b"nameserver ");
+        for (place, part) in name.to_be_bytes().into_iter().enumerate() {
+            line.push(if place == 0 { b"" } else { b"." });
+            line.push_number(part.into(), 10);
+        }
+        line.push(b"\n");
+    }
 }
 
 /// Event devices count from 64.
@@ -435,14 +462,14 @@ fn walk(
             return Some(Err(ENOTDIR));
         }
         if part == b".." {
-            if row == ROOT {
+            if row == ROOT || row == PROC_NET {
                 return None;
             }
             row = parent(row);
             continue;
         }
         let is_child = |&child: &usize| {
-            child != ROOT && parent(child) == row && name(child) == part && there(child)
+            child != ROOT && child != PROC_NET && parent(child) == row && name(child) == part && there(child)
         };
         let Some(child) = (0..ITEMS).find(is_child) else { return Some(Err(ENOENT)) };
         row = match body(child) {
@@ -456,9 +483,10 @@ fn walk(
     Some(Ok(row))
 }
 
-/// The rest of a path that starts with `sys`.
-#[cfg(not(test))]
-fn after_sys(mut path: &[u8]) -> Option<&[u8]> {
+/// The row where a path starts that begins with `sys` or `proc/net`, and the
+/// rest of the path.
+fn start(mut path: &[u8]) -> Option<(usize, &[u8])> {
+    let mut in_proc = false;
     loop {
         while let [b'/', rest @ ..] = path {
             path = rest;
@@ -467,21 +495,25 @@ fn after_sys(mut path: &[u8]) -> Option<&[u8]> {
         let rest = path.get(end..)?;
         match path.get(..end)? {
             b"." => path = rest,
-            b"sys" => return Some(rest),
+            b"sys" if !in_proc => return Some((ROOT, rest)),
+            b"net" if in_proc => return Some((PROC_NET, rest)),
+            b"proc" if !in_proc => (path, in_proc) = (rest, true),
             _ => return None,
         }
     }
 }
 
-/// Whether a path with this byte here can still lead to `/sys`. Repeated
+/// Whether a path with this byte here can still lead to such a row. Repeated
 /// slashes and dots move the letters of absolute paths.
 #[cfg(not(test))]
 fn may_lead_here(absolute: bool, offset: usize, byte: u8) -> bool {
     match (absolute, offset) {
-        (true, 0) | (false, 3) => byte == b'/',
-        (true, 1..=3) => matches!(byte, b's' | b'y' | b'/' | b'.'),
-        (false, 0 | 2) => byte == b's',
-        (false, 1) => byte == b'y',
+        (true, 0) => byte == b'/',
+        (true, 1..=3) => matches!(byte, b's' | b'y' | b'p' | b'r' | b'o' | b'/' | b'.'),
+        (false, 0) => matches!(byte, b's' | b'p'),
+        (false, 1) => matches!(byte, b'y' | b'r'),
+        (false, 2) => matches!(byte, b's' | b'o'),
+        (false, 3) => matches!(byte, b'/' | b'c'),
         _ => true,
     }
 }
@@ -491,7 +523,7 @@ fn may_lead_here(absolute: bool, offset: usize, byte: u8) -> bool {
 fn is_there(row: usize) -> bool {
     match row.checked_sub(INPUTS) {
         Some(place) => event_files::is_keyboard(place / PER_INPUT).is_some(),
-        None => row < FRAME_BUFFER || event_files::has_screen(),
+        None => row < FRAME_BUFFER || row >= PROC_NET || event_files::has_screen(),
     }
 }
 
@@ -508,7 +540,7 @@ fn is_disk_root(dirfd: i32) -> bool {
 }
 
 /// The row that a path of the caller names. `None` if the path does not lead to
-/// `/sys`, so that the disk has to look for it.
+/// `/sys` or `/proc/net`, so that the disk has to look for it.
 #[cfg(not(test))]
 pub fn lookup(dirfd: i32, path: u64, follow: bool) -> Option<Result<usize, i64>> {
     let mut bytes = [0u8; LONGEST];
@@ -531,11 +563,11 @@ pub fn lookup(dirfd: i32, path: u64, follow: bool) -> Option<Result<usize, i64>>
             if start.is_some() {
                 return walk(start?, path, follow, is_there);
             }
-            let rest = after_sys(path)?;
+            let (top, rest) = self::start(path)?;
             if !absolute && !is_disk_root(dirfd) {
                 return None;
             }
-            return walk(ROOT, rest, follow, is_there);
+            return walk(top, rest, follow, is_there);
         }
         if offset == 0 {
             absolute = *slot == b'/';
@@ -724,7 +756,7 @@ pub fn entry(directory: usize, position: u64) -> Option<Option<(usize, &'static 
         1 => Some(Some((parent(directory), &b".."[..]))),
         _ => {
             let row = usize::try_from(position - 2).ok().filter(|&row| row < ITEMS)?;
-            let shown = row != ROOT && parent(row) == directory && is_there(row);
+            let shown = row != ROOT && row != PROC_NET && parent(row) == directory && is_there(row);
             Some(shown.then(|| (row, name(row))))
         }
     }
@@ -752,6 +784,21 @@ mod tests {
         assert_eq!(all(b"/class/input/event0/device", true), Some(Ok(INPUTS)));
         assert_eq!(all(b"/dev/char/13:71/../../input7", true), Some(Ok(INPUTS + 7 * PER_INPUT)));
         assert_eq!(all(b"", true), Some(Ok(ROOT)));
+    }
+
+    #[test]
+    fn the_network_is_told_in_proc() {
+        for path in [&b"/proc/net/pnp"[..], b"proc//./net/pnp"] {
+            let (top, rest) = start(path).unwrap();
+            let row = walk(top, rest, true, |_| true).unwrap().unwrap();
+            assert_eq!(body(row), Some(Body::File(Text::Network)));
+        }
+        for path in [&b"/proc"[..], b"/proc/self/fd", b"/net/pnp", b"/proc/sys", b"/proc/proc/net"] {
+            assert_eq!(start(path), None);
+        }
+        assert_eq!(start(b"/sys/class"), Some((ROOT, &b"/class"[..])));
+        assert_eq!(all(b"/net", true), Some(Err(ENOENT)));
+        assert_eq!(file_text(Text::Network, false).text(), b"#PROTO: DHCP\nnameserver 10.0.2.3\n");
     }
 
     #[test]

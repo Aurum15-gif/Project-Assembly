@@ -25,7 +25,8 @@ the Wayland compositor weston as root, with software drawing, and a program that
 draws in a window all the time.
 The image pins the package source and filesystem geometry/IDs, but password
 salt and host-tool-generated metadata are not byte-reproducible. Do not
-deploy this fixture as a real system. QEMU has no network device.
+deploy this fixture as a real system. QEMU's network card is connected to QEMU's
+own small network; nothing can reach the guest from outside.
 
 The harness copies the disk and firmware variable store before booting;
 it never modifies the source image. It responds to login and password
@@ -40,7 +41,9 @@ harness looks at QEMU's screen twice: the middle must have many colors and must
 have changed. If not, the test ends with NO_WINDOW and shows what the compositor
 said. Then QEMU plugs in a second mouse and pulls it out again. The udev service
 and the compositor must notice both; if not, the test ends with NOT_PLUGGED_IN or
-NOT_PULLED_OUT.
+NOT_PULLED_OUT. Last, `/proc/net/pnp` must name QEMU's name server, and a program
+sends a UDP datagram to the harness and prints the answer; if that fails, the test
+ends with NO_NETWORK.
 Kernel READY alone, a timeout, a failed login, or a missing fixture fails.
 Serial and QEMU stderr are retained in build/debian-test.*.log.
 

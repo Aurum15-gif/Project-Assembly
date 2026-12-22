@@ -11408,8 +11408,12 @@ class RustUnavailableFacilityTests(_RustDispatchCase):
 
     def test_socket_and_ipc_creation(self):
         for nr in (41, 53):
-            self.expect(*((-97, nr, 2, kind | 0x80800) for kind in (1, 2, 3, 5, 6)),
+            # IPv6 does not exist.
+            self.expect(*((-97, nr, 10, kind | 0x80800) for kind in (1, 2, 3, 5, 6)),
                         *((-22, nr, 2, kind) for kind in (0, 4, 7, 15, 0x11)))
+        # IPv4 has single datagram sockets, for UDP only.
+        self.expect(*((-94, 41, 2, kind | 0x80800) for kind in (1, 3, 5, 6)), (-93, 41, 2, 2, 6),
+                    (3, 41, 2, 0x80802), (4, 41, 2, 2, 17), (-95, 53, 2, 2))
         self.expect((-28, 29, 0), (-28, 29, 5, 1, 0x200), (-2, 29, 5, 1),
                     (-22, 64, 0, 32001), (-28, 64, 0, 32000), (-2, 64, 5, 1),
                     (-28, 68, 5, 0x200), (-2, 68, 5, 0, 0x200))
