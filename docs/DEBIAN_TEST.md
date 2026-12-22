@@ -22,11 +22,14 @@ shell is executable and listed in `/etc/shells`, and tests `runuser`. It prints
 `PA_DEBIAN_NSS_OK` or a specific account-validation failure marker. A small fixture-only login handoff tracer records the arguments passed
 by agetty, confirms whether `stage7` was passed and remains in NSS, and prints
 the terminal name, device metadata, login mode and active PAM login/auth/
-account policy before execing the unmodified `/bin/login` with the exact
-agetty arguments. It verifies both that stdin is a tty and that the
-controlling-terminal path `/dev/tty` opens read/write and accepts
-`TCGETS`/`TCSETS` operations through that descriptor, briefly disabling and
-restoring terminal echo. It then execs stock login. If the custom getty login hook inherits the serial
+account policy before execing the unmodified `/bin/login`. It verifies
+both that stdin is a tty and that the controlling-terminal path `/dev/tty`
+opens read/write and accepts `TCGETS`/`TCSETS` operations through that
+descriptor, briefly disabling and restoring terminal echo. The handoff
+removes agetty's `--` argument separator and forwards its single username
+argument to stock login. It verifies that the stock `pam_unix`, `pam_deny`,
+and `pam_permit` modules exist and captures dynamic-loader diagnostics while
+login loads PAM; the PAM policy itself remains unchanged. If the custom getty login hook inherits the serial
 descriptor without a controlling session, it uses util-linux
 `setsid --ctty --wait` to establish a session and acquire that already-open
 terminal through the kernel before execing stock login. The fixture leaves
