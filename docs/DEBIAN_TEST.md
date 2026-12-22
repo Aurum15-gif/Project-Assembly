@@ -12,7 +12,7 @@ make debian-test
 The fixture is cached at `.debian-fixture/nvme-ext4-debian.img` outside
 `build/`, which native builds replace transactionally. `make clean` removes
 build outputs, not this fixture; remove the cache separately when desired.
-If an image was generated before M474, move it out of build before rebuilding.
+If the cached image is stale, remove it before rebuilding.
 
 The 512 MiB ext4 fixture uses Debian bookworm amd64 minbase at archive snapshot
 20250115T000000Z, with stock sysvinit, getty, login and shell binaries. Only
@@ -35,7 +35,7 @@ Serial and QEMU stderr are retained in build/debian-test.*.log.
 ## First measured baseline
 
 On 2026-12-18, `make debian-test` returned **KERNEL_FATAL** with the
-M589 kernel (unchanged in M588), QEMU 10.0.13, OVMF 2025.02 and the
+kernel revision used at that time, QEMU 10.0.13, OVMF 2025.02 and the
 pinned bookworm image. The kernel mounted `PA-STAGE7`, read and rewrote
 `/hello.txt`, loaded two inodes and entered the CPL3 smoke test. It printed
 `hello` and halted before starting `/init`.
@@ -62,7 +62,7 @@ The host protocol tests continue to exercise fragmented prompts, missing
 login, failed authentication and rejection of echoed or partial markers.
 
 
-## M590 — root link-count cross-check
+## Root link-count cross-check
 
 The original CPL3 probe accepted only root link counts 3 and 5, matching
 small earlier fixtures. The pinned Debian image's root reports 18. The
@@ -81,87 +81,41 @@ is preserved by using a same-length pair of range branches and local failure
 label. The exact Debian count is checked when the fixture is built, not by
 adding code to the fixed-size CPL3 image.
 
-The owner-run make debian-fixture step must pass its debugfs cross-check
-before make debian-test is run. The M595 hosted baseline now provisions the fixture with the Debian
-archive keyring. The fixture build succeeds, but the unmodified Debian
-`/init` currently fails in the kernel's static-only ELF loader with
-`ELF64_STATUS_UNSUPPORTED` (serial status `0x403`) before a login prompt.
-M596 records the exact `PT_INTERP` and `PT_DYNAMIC` metadata of `/sbin/init`
-and its `ET_DYN` interpreter. M597 adds bounded ET_DYN load-bias planning and linked parser/page-plan QEMU
-coverage. M600 copies the validated PT_INTERP path; M601 resolves the path
-through ext4, checks executable-file permissions, materializes and validates
-the non-nested ET_DYN/PT_DYNAMIC interpreter image. The M601 optional Debian measurement reached status `0x463` after validating
-the actual Debian interpreter. M602 adds a synthetic PT_INTERP QEMU case that
-exercises disjoint placement and interpreter page-plan construction, expecting
-status `0x473`; the optional real-Debian measurement has not been rerun on
-M602. The loader does not yet allocate/populate or map either image as one
-process, apply relocations, enter the interpreter, or publish `AT_BASE`.
-Those dynamic-execution steps remain open Stage 7 work.
+The `make debian-fixture` step must pass its debugfs cross-check before
+`make debian-test` runs. The hosted fixture builder uses Debian's archive
+keyring and validates the disposable account's password state before packing
+the image.
 
+## Dynamic executable boundary
 
-M603 advances the synthetic dynamic-interpreter init case to status `0x483`:
-the main process reserves and page plan are built and combined with the
-separately placed interpreter page plan. This is a page-planning boundary,
-not a Debian login-shell result; physical backing, mapping, relocations and
-interpreter entry remain unimplemented. The optional real-Debian measurement
-has not been rerun for M603.
+The inspector records the `PT_INTERP` and `PT_DYNAMIC` metadata of the
+unmodified Debian `/sbin/init` and its `ET_DYN` interpreter. The kernel has
+bounded load-bias planning for both images, resolves the interpreter path
+through ext4, validates executable permissions and the non-nested interpreter,
+combines disjoint page plans, creates the Linux entry stack, maps both images
+into one inactive process root, and applies supported symbol-free
+`R_X86_64_RELATIVE` relocations from `DT_RELA`.
 
-M605 advances the synthetic dynamic-interpreter init case to status 0x48B.
-The kernel now prepares the main executable's Linux entry stack over the
-combined multi-source backing and maps the main image, interpreter, heap,
-stack into one verified inactive process root. The root's
-mapping ledger is sealed, but the process is not entered: relocations,
-interpreter entry and nonzero AT_BASE remain later work. This synthetic
-QEMU boundary is not a Debian login-shell result; the optional real-Debian
-measurement has not been rerun for M605.
+The synthetic QEMU fixture exercises the interpreter handoff with nonzero
+`AT_BASE` and the main executable's `AT_ENTRY`. It is not a real Debian
+login-shell result. Symbol resolution, `GLOB_DAT`/`JUMP_SLOT`, loading
+`DT_NEEDED` shared objects, and full TLS setup remain unsupported.
 
-M606 advances the synthetic dynamic-interpreter init case to status 0x48E.
-Both source images now parse a bounded DT_RELA table, accept only
-symbol-free R_X86_64_RELATIVE entries, reject duplicate targets and
-unsupported REL/RELR/PLT formats, and apply the rebased qword through a
-writable owner-verified page-access alias. The relocation table and all
-targets are preflighted while allocator mutations are locked, before any
-backing is changed. This synthetic case exercises the actual linked caller
-and relocation routine for both main and interpreter images; it still stops
-before interpreter entry and nonzero AT_BASE. The optional Debian login-shell
-measurement has not been rerun for M606.
+The ELF inspector parses each image's bounded `PT_DYNAMIC` array and
+reports `DT_NEEDED` names, `DT_RELA` and `DT_JMPREL` relocation-type
+counts, the largest referenced dynamic-symbol index, `DT_SYMTAB`/
+`DT_SYMENT`, SysV/GNU hash metadata, `REL`/`RELR`/`TEXTREL` presence
+and `PT_TLS`. Dynamic strings and relocation tables must resolve through
+exactly one file-backed `PT_LOAD`; duplicate tags, unterminated strings,
+malformed table sizes and out-of-range pointers fail inspection. This is
+diagnostic inventory, not symbol-resolution or shared-library loading
+support.
 
-
-## M607 — Synthetic interpreter handoff
-
-The dynamic `/init` fixture now enters a separately validated and relocated
-ET_DYN interpreter. Its initial stack carries the interpreter load bias as
-nonzero `AT_BASE` while retaining the main executable's entry in `AT_ENTRY`.
-The interpreter checks both auxiliary-vector values and exits with status
-zero only when they match. This is a synthetic handoff test, not a real
-ld-linux or Debian login-shell test. Symbol relocations and shared-library
-loading remain unsupported.
-
-## M608 — Dynamic relocation and dependency inventory
-
-The Debian ELF inspector now parses each image's bounded PT_DYNAMIC array and
-reports DT_NEEDED names, DT_RELA and DT_JMPREL relocation-type counts, the
-largest referenced dynamic-symbol index, DT_SYMTAB/DT_SYMENT, SysV/GNU hash
-metadata, REL/RELR/TEXTREL presence and PT_TLS. Dynamic strings and relocation
-tables must resolve through exactly one file-backed PT_LOAD; duplicate tags,
-unterminated strings, malformed table sizes, and out-of-range pointers fail
-the inspection. The report covers both the unmodified /sbin/init and its
-resolved ld-linux interpreter.
-
-This is diagnostic inventory, not loader support. The inspector does not
-resolve symbols, apply GLOB_DAT/JUMP_SLOT, load DT_NEEDED objects or claim
-that the Debian login-shell test passes. The pinned fixture build prints the
-actual metadata when run; ordinary CI unit tests use bounded synthetic ELF
-images and do not substitute synthetic counts for the Debian binaries.
-
-## Packed relative relocation inventory (M614)
-
-The inspector reports RELR presence and RELR_targets, the expanded
-count. An address entry selects one word and starts a cursor eight
-bytes later. Bitmap bits 1 through 63 select the next 63 words, then
-the cursor advances 504 bytes even for an empty bitmap. The table
-must be file-backed. Targets may include zero-filled PT_LOAD memory.
-The bounded inspection profile requires complete descriptors, eight-byte
-entries and aligned, unique targets. It limits both encoded entries and
-expanded targets to 4,096 per image. The kernel does not read these tables;
-Debian's dynamic linker applies them.
+The inspector also reports packed relative relocation (`RELR`) presence and
+the expanded target count. An address entry selects one word and starts a
+cursor eight bytes later. Bitmap bits 1 through 63 select the next 63 words,
+then the cursor advances 504 bytes even for an empty bitmap. The table must
+be file-backed. Targets may include zero-filled `PT_LOAD` memory. The bounded
+inspection profile requires complete descriptors, eight-byte entries, and
+aligned unique targets; it limits both encoded entries and expanded targets
+to 4,096 per image. The kernel does not apply `RELR` entries.
