@@ -30,9 +30,12 @@ removes agetty's `--` argument separator and forwards its single username
 argument to stock login. It verifies that the stock `pam_unix`, `pam_deny`,
 and `pam_permit` modules can be opened and export
 `pam_sm_authenticate`. The diagnostic client keeps those module references
-loaded while it exercises the same PAM service, avoiding an unnecessary
-unload/reload cycle before stock login; the PAM policy itself remains
-unchanged. If the custom getty login hook inherits the serial
+loaded while it exercises the same PAM service; this confirms the disposable
+password through the stock PAM policy. Before starting stock `/bin/login`,
+the fixture sets `LD_PRELOAD` to the same unmodified `pam_unix.so` module so
+the ELF loader places it and its `libcrypt` dependency in the global link
+namespace before libpam dispatches the authentication stack. Stock login,
+the PAM configuration, and credential verification remain unchanged. If the custom getty login hook inherits the serial
 descriptor without a controlling session, it uses util-linux
 `setsid --ctty --wait` to establish a session and acquire that already-open
 terminal through the kernel before execing stock login. The fixture leaves
