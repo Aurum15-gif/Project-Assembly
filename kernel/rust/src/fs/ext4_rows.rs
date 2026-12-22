@@ -847,21 +847,21 @@ pub(super) unsafe fn release_unused_files() {
     }
 }
 
-/// Reclaim clean, unbacked metadata rows at a syscall boundary.
+/// Reclaim unbacked metadata rows at a syscall boundary.
 ///
-/// The namespace is left untouched while sparse metadata is unavailable,
-/// snapshot state is dirty, or writeback has failed. Existing cwd and ext4
-/// descriptor row pointers are pinned before the Rust row reclaimer runs.
+/// Global snapshot dirtiness does not stop metadata reclamation: the pin map
+/// protects rows with per-inode edits or reserved backing, while the reclaimer
+/// only evicts unbacked rows whose references and ancestry permit it. Sparse
+/// metadata and failed writeback still disable reclamation. Existing cwd and
+/// ext4 descriptor row pointers are pinned before the Rust reclaimer runs.
 #[cfg(not(test))]
 #[no_mangle]
 pub unsafe extern "sysv64" fn ext4_reclaim_at_syscall_boundary() {
     // SAFETY: these are fixed, kernel-owned BSS gate bytes.
     let sparse = unsafe { kernel_symbol_pointer!(ext4_namespace_sparse, *const u8).read_volatile() };
-    // SAFETY: the snapshot dirty-state byte is a fixed kernel BSS symbol.
-    let dirty = unsafe { kernel_symbol_pointer!(kernel_user_snapshot_dirty, *const u8).read_volatile() };
     // SAFETY: writeback status is a fixed kernel BSS symbol.
     let writeback_failed = unsafe { kernel_symbol_pointer!(ext4_writeback_failed, *const u8).read_volatile() };
-    if sparse != 1 || dirty != 0 || writeback_failed != 0 {
+    if sparse != 1 || writeback_failed != 0 {
         return;
     }
 
