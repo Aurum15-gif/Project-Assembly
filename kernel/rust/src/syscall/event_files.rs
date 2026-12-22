@@ -1,5 +1,5 @@
-//! Linux `timerfd`, `signalfd` and input devices: timers, waiting signals and
-//! key presses that a program reads from a descriptor and can wait for together
+//! Linux `timerfd`, `signalfd`, input devices and the screen: timers, waiting
+//! signals, key presses and finished page flips that a program reads from a descriptor and can wait for together
 //! with other descriptors.
 
 #[cfg(not(test))]
@@ -125,6 +125,8 @@ enum Kind {
     Signals(u64),
     /// The keyboard or mouse with this number.
     Input(usize),
+    /// The screen, which reports finished page flips.
+    Screen,
 }
 
 #[derive(Clone, Copy)]
@@ -181,6 +183,82 @@ pub(super) fn input_device(state: u32) -> Option<usize> {
     match file(state)?.kind {
         Kind::Input(device) => Some(device),
         _ => None,
+    }
+}
+
+/// Whether a descriptor stands for the screen.
+pub(super) fn is_screen(state: u32) -> bool {
+    state & super::fd_table::FD_EVENT_FILE != 0
+        && file(state).is_some_and(|file| matches!(file.kind, Kind::Screen))
+}
+
+/// Whether the computer has a screen that programs can use.
+pub(super) fn has_screen() -> bool {
+    #[cfg(target_os = "none")]
+    return super::screen::kernel::card().is_there();
+    #[cfg(not(target_os = "none"))]
+    false
+}
+
+/// Open the screen.
+#[cfg(not(test))]
+pub(super) fn open_screen(flags: u32) -> i64 {
+    let fd = create(Kind::Screen, flags);
+    #[cfg(target_os = "none")]
+    if fd >= 0 {
+        let row = fd_table::object_index(fd_table::kernel_user_fd_state_impl(fd as u64));
+        super::screen::kernel::card().open(row);
+    }
+    fd
+}
+
+/// An ioctl on the screen.
+#[cfg(not(test))]
+pub(super) fn control_screen(state: u32, request: u32, argument: u64) -> i64 {
+    #[cfg(target_os = "none")]
+    {
+        use super::screen::kernel::{card, Hardware};
+        let row = fd_table::object_index(state);
+        let result = card().control(row, request, argument, &mut Hardware);
+        if let Some(file) = file(state).filter(|_| card().has_event(row)) {
+            file.changes = file.changes.wrapping_add(1);
+        }
+        return result.err().unwrap_or(0);
+    }
+    #[cfg(not(target_os = "none"))]
+    {
+        let _ = (state, request, argument);
+        ENODEV
+    }
+}
+
+/// Read whole events of the screen until the buffer is full.
+#[cfg(not(test))]
+fn read_screen(row: usize, buffer: u64, length: u64) -> i64 {
+    #[cfg(target_os = "none")]
+    {
+        use super::screen::{kernel::card, EVENT_BYTES};
+        let size = EVENT_BYTES as u64;
+        if !card().has_event(row) {
+            return EAGAIN;
+        }
+        let mut stored = 0;
+        while length - stored >= size && card().has_event(row) {
+            let address = buffer.wrapping_add(stored);
+            if kernel_user_range_writable(address, size) == 0 {
+                return if stored == 0 { EFAULT } else { stored as i64 };
+            }
+            let Some(event) = card().take_event(row) else { break };
+            // SAFETY: the whole record was just checked; it may be unaligned.
+            unsafe { (address as *mut [u8; EVENT_BYTES]).write_unaligned(event) };
+            stored += size;
+        }
+        return stored as i64;
+    }
+    #[cfg(not(target_os = "none"))]
+    {
+        let _ = (row, buffer, length);
+        ENODEV
     }
 }
 
@@ -327,6 +405,10 @@ pub(super) fn is_ready(state: u32) -> bool {
             let row = super::fd_table::object_index(state);
             is_keyboard(device).is_none() || inputs().queues.get(row).is_some_and(Queue::is_ready)
         }
+        #[cfg(target_os = "none")]
+        Some(Kind::Screen) => {
+            super::screen::kernel::card().has_event(super::fd_table::object_index(state))
+        }
         _ => false,
     }
 }
@@ -336,7 +418,7 @@ pub(super) fn activity(state: u32) -> u32 {
     let Some(file) = file(state) else { return 0 };
     match file.kind {
         Kind::Timer(timer, _) => file.changes.wrapping_add(timer.expiries(now()) as u32),
-        Kind::Input(_) => file.changes,
+        Kind::Input(_) | Kind::Screen => file.changes,
         _ => file.changes.wrapping_add(sent_signals()),
     }
 }
@@ -372,6 +454,11 @@ pub(super) fn release(state: u32) {
             if let Some(device) = inputs().devices.get_mut(device) {
                 device.owner = device.owner.filter(|&owner| owner != row);
             }
+        }
+        #[cfg(target_os = "none")]
+        if matches!(file.kind, Kind::Screen) {
+            use super::screen::kernel::{card, Hardware};
+            card().close(super::fd_table::object_index(state), &mut Hardware);
         }
         file.kind = Kind::Free;
         super::epoll::forget(state);
@@ -586,6 +673,10 @@ pub(super) fn read(fd: u64, buffer: u64, length: u64) -> i64 {
         Kind::Input(device) => {
             let row = fd_table::object_index(fd_table::kernel_user_fd_state_impl(u64::from(fd as u32)));
             read_input(row, *device, buffer, length)
+        }
+        Kind::Screen => {
+            let row = fd_table::object_index(fd_table::kernel_user_fd_state_impl(u64::from(fd as u32)));
+            read_screen(row, buffer, length)
         }
         Kind::Free => EBADF,
     };

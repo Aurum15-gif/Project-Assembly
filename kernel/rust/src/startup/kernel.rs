@@ -278,6 +278,7 @@ unsafe extern "sysv64" fn kernel_start(boot: *const BootInfo) -> ! {
     if drawn != 0 {
         halt();
     }
+    crate::syscall::screen::kernel::found(info);
     // The probe finished while the devices were listed.
     let probe = word!(apic_probe_status, u32);
     // SAFETY: from here only memory in the kernel's own page tables is used.

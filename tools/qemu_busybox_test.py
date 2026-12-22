@@ -51,6 +51,24 @@ def validate_busybox_output(output: str) -> tuple[bool, str]:
     return True, "BusyBox read and completed the scripted ext4 shell test"
 
 
+def picture_fault(ppm: bytes) -> str | None:
+    """What is wrong with the screen: its left half is red, the right one blue."""
+    fields = ppm.split(maxsplit=4)
+    if len(fields) < 4 or fields[0] != b"P6" or fields[3] != b"255":
+        return "QEMU saved no picture of the screen"
+    width, height = int(fields[1]), int(fields[2])
+    pixels = ppm[-width * height * 3:]
+    for name, first, last, color in (
+        ("left", 0, width // 2 - 1, b"\xff\0\0"), ("right", width // 2, width - 1, b"\0\0\xff"),
+    ):
+        for x in (first, last):
+            for y in (0, height // 2, height - 1):
+                place = (y * width + x) * 3
+                if pixels[place:place + 3] != color:
+                    return f"wrong color {pixels[place:place + 3].hex()} at {x},{y} in the {name} half"
+    return None
+
+
 def program_output(output: str, lines: int = 20) -> str:
     """The last lines that programs wrote, or the kernel wrote about init."""
     _, begin, rest = output.partition(BUSYBOX_SCRIPT_BEGIN)
@@ -104,6 +122,8 @@ def run_busybox_test(
             False, "MISSING_FIRMWARE", firmware_detail, serial_log, stderr_log
         )
 
+    screenshot = serial_log.with_suffix(".ppm")
+    screenshot.unlink(missing_ok=True)
     boot: BootTestResult = run_boot_test(
         qemu=qemu,
         ovmf_code=code,
@@ -116,6 +136,7 @@ def run_busybox_test(
         required_followup_markers=BUSYBOX_SCRIPT_MARKERS,
         followup_timeout_seconds=10.0,
         key_press=BUSYBOX_KEY_PRESS,
+        screenshot=screenshot,
     )
     if not boot.success:
         return BusyBoxTestResult(
@@ -124,6 +145,9 @@ def run_busybox_test(
 
     passed, detail = validate_busybox_output(_read_log(boot.serial_log))
     if passed:
+        fault = picture_fault(screenshot.read_bytes() if screenshot.is_file() else b"")
+        if fault is not None:
+            return BusyBoxTestResult(False, "WRONG_PICTURE", fault, boot.serial_log, boot.stderr_log)
         return BusyBoxTestResult(
             True, "READY", detail, boot.serial_log, boot.stderr_log
         )

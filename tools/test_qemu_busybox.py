@@ -13,6 +13,7 @@ from qemu_busybox_test import (
     BUSYBOX_SCRIPT_DONE,
     BUSYBOX_SCRIPT_EXEC_OK,
     BUSYBOX_SCRIPT_TEST_OK,
+    picture_fault,
     program_output,
     run_busybox_test,
     validate_busybox_output,
@@ -39,6 +40,15 @@ class BusyBoxQemuTests(unittest.TestCase):
         self.assertIn(BUSYBOX_SCRIPT_TEST_OK, detail)
         self.assertIn(BUSYBOX_SCRIPT_EXEC_OK, detail)
         self.assertIn(BUSYBOX_SCRIPT_DONE, detail)
+
+    def test_the_picture_must_be_red_and_blue(self) -> None:
+        row = b"\xff\0\0" * 2 + b"\0\0\xff" * 2
+        header = b"P6\n4 3\n255\n"
+        self.assertIsNone(picture_fault(header + row * 3))
+        self.assertIn("left", picture_fault(header + b"\0" * 36))
+        self.assertIn("right", picture_fault(header + b"\xff\0\0" * 12))
+        self.assertIsNotNone(picture_fault(header + row))
+        self.assertIsNotNone(picture_fault(b""))
 
     def test_a_failure_shows_what_the_programs_said(self) -> None:
         output = (
@@ -107,9 +117,13 @@ class BusyBoxQemuTests(unittest.TestCase):
             )), encoding="utf-8")
             boot = BootTestResult(True, "READY", "kernel reached its idle loop", serial, stderr)
 
+            def boot_with_picture(**arguments: object) -> BootTestResult:
+                arguments["screenshot"].write_bytes(b"P6\n2 1\n255\n\xff\0\0\0\0\xff")
+                return boot
+
             with mock.patch("qemu_busybox_test.resolve_ovmf_pair", return_value=(
                 root / "CODE.fd", root / "VARS.fd", "found test pair"
-            )), mock.patch("qemu_busybox_test.run_boot_test", return_value=boot):
+            )), mock.patch("qemu_busybox_test.run_boot_test", side_effect=boot_with_picture):
                 result = run_busybox_test(
                     nvme_image=image,
                     ovmf_code=root / "CODE.fd",

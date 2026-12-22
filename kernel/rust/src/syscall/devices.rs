@@ -5,7 +5,7 @@
 
 use super::fd_table::{FD_CONSOLE, FD_DEVICE};
 use super::fd_table;
-use super::{event_files, input::DEVICES};
+use super::{event_files, input::DEVICES, screen};
 #[cfg(not(test))]
 use super::ext4_permissions;
 
@@ -56,7 +56,7 @@ const fn input(number: u32) -> Node {
 }
 
 /// The first `FD_DEVICE` rows are in the order of their descriptor index.
-static NODES: [Node; 8 + DEVICES] = [
+static NODES: [Node; 9 + DEVICES] = [
     Node { name: name(b"null"), state: FD_DEVICE | NULL, major: 1, minor: 3, permissions: 0o666 },
     Node { name: name(b"zero"), state: FD_DEVICE | ZERO, major: 1, minor: 5, permissions: 0o666 },
     Node { name: name(b"full"), state: FD_DEVICE | FULL, major: 1, minor: 7, permissions: 0o666 },
@@ -67,6 +67,7 @@ static NODES: [Node; 8 + DEVICES] = [
     Node { name: name(b"tty"), state: TERMINAL, major: 5, minor: 0, permissions: 0o666 },
     Node { name: name(b"console"), state: TERMINAL, major: 5, minor: 1, permissions: 0o600 },
     input(0), input(1), input(2), input(3), input(4), input(5), input(6), input(7),
+    Node { name: name(b"dri/card0"), state: screen::NODE, major: 226, minor: 0, permissions: 0o660 },
 ];
 
 /// Who owns a device file, and its permission bits.
@@ -107,9 +108,13 @@ impl Node {
         self.major == 5 && self.minor == 1
     }
 
+    pub const fn is_screen(&self) -> bool {
+        self.state == screen::NODE
+    }
+
     /// The number of a keyboard or mouse.
     pub const fn input(&self) -> Option<usize> {
-        if self.state & INPUT != 0 { Some((self.state & !INPUT) as usize) } else { None }
+        if self.state & INPUT != 0 && !self.is_screen() { Some((self.state & !INPUT) as usize) } else { None }
     }
 
     pub fn attributes(&self) -> Attributes {
@@ -189,6 +194,7 @@ fn find(path: &[u8]) -> Option<&'static Node> {
 pub fn of_descriptor(state: u32) -> Option<&'static Node> {
     let kind = match event_files::input_device(state) {
         Some(device) => INPUT | device as u32,
+        None if event_files::is_screen(state) => screen::NODE,
         None if fd_table::is_terminal(state) => TERMINAL,
         None => state & 0x7f,
     };
@@ -210,6 +216,7 @@ pub fn lookup(path: u64) -> Option<&'static Node> {
         if *slot == 0 {
             return bytes.get(..offset).and_then(find).filter(|node| {
                 node.input().is_none_or(|device| event_files::is_keyboard(device).is_some())
+                    && (!node.is_screen() || event_files::has_screen())
             });
         }
         if PREFIX.get(offset).is_some_and(|expected| expected != slot) {
@@ -276,6 +283,9 @@ mod tests {
         let mouse = find(b"/dev/input/event1").unwrap();
         assert_eq!((mouse.number(), mouse.mode(), mouse.input()), (0xD41, 0o020660, Some(1)));
         assert_eq!(find(b"/dev/null").unwrap().input(), None);
+        let screen = find(b"/dev/dri/card0").unwrap();
+        assert_eq!((screen.number(), screen.is_screen(), screen.input()), (0xE200, true, None));
+        assert!(!mouse.is_screen());
         for path in [&b"/dev/"[..], b"/dev/input", b"/dev/input/event8", b"/dev/nul", b"/dev/nulls", b"dev/null", b"/etc/null", b""] {
             assert_eq!(find(path), None);
         }

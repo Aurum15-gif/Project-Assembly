@@ -104,6 +104,10 @@ test -S /check.sock && /bin/busybox rm /check.sock && test ! -e /check.sock || e
 kill $!
 wait $!
 test $? -eq 143 || exit 61
+# The screen: the test looks at the picture before it presses the key.
+/tests/thread draw
+code=$?
+test $code -eq 0 || { echo "screen check $code failed"; exit 73; }
 # Input: the test presses the A key, whose number is 30.
 test -c /dev/input/event1 && test ! -e /dev/input/event2 || exit 70
 exec 3</dev/input/event0 || exit 71

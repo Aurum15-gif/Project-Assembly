@@ -1,0 +1,33 @@
+# The screen
+
+`kernel/rust/src/syscall/screen.rs` offers the frame buffer of the UEFI firmware
+to programs as `/dev/dri/card0`, with the ioctls of Linux's DRM interface. It is
+the display until the graphics card has a driver.
+
+- There is one mode, the one that the firmware set, on one connector (3), one
+  encoder (2) and one CRTC (1). Its 60 Hz are a guess, as the firmware does not
+  tell the refresh rate.
+- Dumb buffers have 32 bits per pixel. They come from memory that is set aside
+  before the first program starts: room for four pictures of 1920 by 1080, or
+  less if the machine has no free range that large. A buffer's memory is used
+  again only when it has no handle, no frame description and no mapping in any
+  process.
+- `MAP_SHARED` mappings of a buffer are its own memory, cached like all other.
+- The first open file is the master. Only the master changes the screen; when
+  it is closed, another one can become the master.
+- Removing the picture that is shown, or closing its file, makes the screen
+  black.
+
+## Latency
+
+`SETCRTC`, `PAGE_FLIP` and `DIRTYFB` copy the picture to the frame buffer before
+they return, and the event of a flip is there at once. Nothing waits for a
+refresh, because nothing reports one. So a picture is never held back or queued,
+but it can tear, and a program that draws after each event is not paced.
+
+The copy is the cost. The frame buffer is mapped uncached, so each store goes to
+the device on its own. `DIRTYFB` with rectangles copies only what changed. The
+cost on the target PC has not been measured.
+
+Planes, atomic mode setting, a hardware pointer and modifiers are not offered,
+and programs that ask are told so.

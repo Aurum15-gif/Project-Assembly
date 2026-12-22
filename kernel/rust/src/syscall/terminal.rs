@@ -649,6 +649,9 @@ pub fn ioctl(frame: &IrqFrame) -> i64 {
     if let (Some(device), true) = (super::event_files::input_device(state), frame.rsi as u32 != FIONBIO as u32) {
         return super::event_files::control_input(state, device, frame.rsi as u32, frame.rdx);
     }
+    if super::event_files::is_screen(state) && frame.rsi as u32 != FIONBIO as u32 {
+        return super::event_files::control_screen(state, frame.rsi as u32, frame.rdx);
+    }
     let mut user = User {
         readable: |address, length| kernel_user_range_readable(address, length) != 0,
         writable: |address, length| kernel_user_range_writable(address, length) != 0,

@@ -895,6 +895,31 @@ pub mod kernel {
         }
     }
 
+    /// Room for four pictures of 1920 by 1080 pixels, halved until the machine
+    /// has a free range that large.
+    const SCREEN_FRAMES: u64 = 4 * 2025;
+    const SMALLEST_SCREEN: u64 = 1000;
+
+    /// Take the memory for pictures from the page allocator. Without it,
+    /// programs find no screen.
+    ///
+    /// # Safety
+    /// As for `prepare`.
+    unsafe fn prepare_screen(allocator: u64, alias_context: u64) {
+        let mut frames = SCREEN_FRAMES;
+        while frames >= SMALLEST_SCREEN {
+            if let Some(base) = reserve(allocator, frames) {
+                // SAFETY: checks the new range against the caller's records.
+                let alias = unsafe { page_allocator_mapping_resolve_direct_alias(base, frames, alias_context) };
+                if alias != 0 {
+                    crate::syscall::screen::kernel::give_memory(base, alias, frames * PAGE);
+                }
+                return;
+            }
+            frames /= 2;
+        }
+    }
+
     fn reserve(allocator: u64, frames: u64) -> Option<u64> {
         let mut base = 0u64;
         let flags: u64;
@@ -938,6 +963,8 @@ pub mod kernel {
                 // SAFETY: as for `pool`.
                 unsafe { (address!(DIRECT_OFFSET) as *mut u64).write_volatile(alias.wrapping_sub(base)) };
                 pool.assign(base, frames);
+                // SAFETY: forwarded caller contract.
+                unsafe { prepare_screen(allocator, alias_context) };
                 return true;
             }
             frames /= 2;

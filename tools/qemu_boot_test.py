@@ -827,11 +827,12 @@ def run_boot_test(
     required_followup_markers: tuple[str, ...] = (),
     followup_timeout_seconds: float = 10.0,
     key_press: tuple[str, str] | None = None,
+    screenshot: Path | None = None,
 ) -> BootTestResult:
     """Run QEMU until kernel READY and any requested post-READY output appears.
 
     `key_press` names a line of output and the key to press once when it
-    appears.
+    appears. The picture on the screen goes to `screenshot` just before that.
     """
     serial_log = serial_log.resolve()
     stderr_log = stderr_log.resolve()
@@ -897,6 +898,8 @@ def run_boot_test(
                     while True:
                         output = _read_log(serial_log)
                         if key_press is not None and key_press[0] in output:
+                            if screenshot is not None:
+                                process.stdin.write(f"screendump {screenshot.resolve()}\n".encode())
                             process.stdin.write(f"sendkey {key_press[1]}\n".encode())
                             process.stdin.flush()
                             key_press = None

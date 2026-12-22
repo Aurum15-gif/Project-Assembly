@@ -43,6 +43,7 @@ const TGKILL: u64 = 234;
 const SET_ROBUST_LIST: u64 = 273;
 const EPOLL_CREATE1: u64 = 291;
 const OPEN: u64 = 2;
+const IOCTL: u64 = 16;
 const CLOSE: u64 = 3;
 const LSEEK: u64 = 8;
 const PREAD: u64 = 17;
@@ -718,6 +719,99 @@ extern "sysv64" fn go_on() -> ! {
     end_thread()
 }
 
+/// An ioctl of `/dev/dri/card0` on a record of words.
+fn card<const WORDS: usize>(file: u64, number: u64, words: &mut [u32; WORDS], code: u64) {
+    let request = 0xC000_6400 | (WORDS as u64 * 4) << 16 | number;
+    require(call(IOCTL, [file, request, words.as_mut_ptr() as u64, 0, 0, 0]) == 0, code);
+}
+
+/// Show a green picture, then flip to one with a red left and a blue right
+/// half, which a child keeps on the screen.
+fn draw() -> ! {
+    const SHARED: u64 = 1;
+    let file = call(OPEN, [c"/dev/dri/card0".as_ptr() as u64, 2, 0, 0, 0, 0]);
+    require(file > 2, 210);
+    let file = file as u64;
+    let mut connector = [0u32; 1];
+    let mut resources = [0u32; 16];
+    let place = connector.as_mut_ptr() as u64;
+    [resources[4], resources[5], resources[10]] = [place as u32, (place >> 32) as u32, 1];
+    card(file, 0xA0, &mut resources, 211);
+    // The kernel wrote behind the compiler's back.
+    // SAFETY: a live word of this function.
+    let connector_id = unsafe { connector.as_ptr().read_volatile() };
+    let mut mode = [0u32; 17];
+    let mut information = [0u32; 20];
+    let place = mode.as_mut_ptr() as u64;
+    [information[2], information[3], information[8]] = [place as u32, (place >> 32) as u32, 1];
+    information[12] = connector_id;
+    card(file, 0xA7, &mut information, 212);
+    // SAFETY: a live array of this function.
+    let mode = unsafe { (&raw const mode).read_volatile() };
+    let (width, height) = (mode[1] & 0xFFFF, mode[3] >> 16);
+    require(width >= 640 && height >= 480, 213);
+    let mut frames = [0u32; 2];
+    for (index, frame) in frames.iter_mut().enumerate() {
+        let mut buffer = [height, width, 32, 0, 0, 0, 0, 0];
+        card(file, 0xB2, &mut buffer, 214);
+        let [.., handle, pitch, bytes, _] = buffer;
+        let mut offset = [handle, 0, 0, 0];
+        card(file, 0xB3, &mut offset, 215);
+        let offset = u64::from(offset[2]) | u64::from(offset[3]) << 32;
+        let address = call(MMAP, [0, u64::from(bytes), 3, SHARED, file, offset]);
+        require(address > 0, 216);
+        for y in 0..height {
+            for x in 0..width {
+                let color = match (index, x < width / 2) {
+                    (0, _) => 0x00FF00,
+                    (_, true) => 0xFF0000,
+                    _ => 0x0000FF,
+                };
+                let place = address as u64 + u64::from(y) * u64::from(pitch) + u64::from(x) * 4;
+                // SAFETY: a pixel of the buffer that was just mapped.
+                unsafe { (place as *mut u32).write_volatile(color) };
+            }
+        }
+        let mut description = [0, width, height, pitch, 32, 24, handle];
+        card(file, 0xAE, &mut description, 217);
+        *frame = description[0];
+    }
+    let mut screen = [0u32; 26];
+    let place = (&raw const connector_id) as u64;
+    [screen[0], screen[1], screen[2]] = [place as u32, (place >> 32) as u32, 1];
+    [screen[3], screen[4], screen[8]] = [resources_crtc(file), frames[0], 1];
+    for (slot, word) in screen.iter_mut().skip(9).zip(mode) {
+        *slot = word;
+    }
+    card(file, 0xA2, &mut screen, 218);
+    let mut flip = [screen[3], frames[1], 1, 0, 77, 0];
+    card(file, 0xB0, &mut flip, 219);
+    let mut event = [0u32; 8];
+    require(call(READ, [file, event.as_mut_ptr() as u64, 32, 0, 0, 0]) == 32, 220);
+    // SAFETY: a live array of this function.
+    let event = unsafe { (&raw const event).read_volatile() };
+    require((event[0], event[1], event[2]) == (2, 32, 77), 221);
+    let child = call(FORK, [0; 6]);
+    require(child >= 0, 222);
+    if child == 0 {
+        loop {
+            call(PAUSE, [0; 6]);
+        }
+    }
+    exit(0)
+}
+
+/// The id of the part of the card that reads pictures for the screen.
+fn resources_crtc(file: u64) -> u32 {
+    let mut id = [0u32; 1];
+    let mut resources = [0u32; 16];
+    let place = id.as_mut_ptr() as u64;
+    [resources[2], resources[3], resources[9]] = [place as u32, (place >> 32) as u32, 1];
+    card(file, 0xA0, &mut resources, 223);
+    // SAFETY: a live word of this function.
+    unsafe { id.as_ptr().read_volatile() }
+}
+
 fn wait_forever() -> ! {
     futex(&GATE, WAIT, 0, [0; 3]);
     exit(86)
@@ -739,6 +833,7 @@ extern "sysv64" fn run(stack: *const u64) -> ! {
         b'o' => open_many_files(),
         b'c' => check_alarm(),
         b'g' => share_deleted_file(),
+        b'd' => draw(),
         b'f' => loop {
             core::hint::spin_loop();
         },

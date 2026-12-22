@@ -268,6 +268,7 @@ jobs:
             build/init-test-dynamic-interpreter-valid.qemu.stderr.log
             build/busybox-test.serial.log
             build/busybox-test.qemu.stderr.log
+            build/busybox-test.serial.ppm
             build/debian-test.serial.log
             build/debian-test.qemu.stderr.log
             build/native-validation-report.json

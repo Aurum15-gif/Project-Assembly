@@ -775,6 +775,19 @@ mod kernel {
         }};
     }
 
+    /// If the descriptor of an `mmap` stands for the screen, its open file and
+    /// what can be mapped of it: only shared, and the backing decides where.
+    fn screen_file(frame: &IrqFrame) -> Option<(usize, Result<File, i64>)> {
+        use crate::syscall::{event_files, fd_table};
+        let state = fd_table::kernel_user_fd_state_impl(u64::from(frame.r8 as u32));
+        if !event_files::is_screen(state) {
+            return None;
+        }
+        let file = File { node: 0, node_index: 0, size: u64::MAX & !PAGE_MASK, readable: true, writable: true };
+        let shared = frame.r10 & MAP_TYPE == MAP_SHARED;
+        Some((fd_table::object_index(state), if shared { Ok(file) } else { Err(EINVAL) }))
+    }
+
     /// Handle `mmap`, `munmap`, `mprotect`, `pkey_mprotect`, `mremap` and the
     /// discarding `madvise`.
     pub fn mapping_dispatch(frame: &IrqFrame) -> i64 {
@@ -784,7 +797,8 @@ mod kernel {
             let mappings = unsafe { &mut *active_private_mappings_ptr() };
             match frame.rax {
                 nr::MMAP => {
-                    let mut opened = (frame.r10 & MAP_ANONYMOUS == 0)
+                    let screen = (frame.r10 & MAP_ANONYMOUS == 0).then(|| screen_file(frame)).flatten();
+                    let mut opened = (frame.r10 & MAP_ANONYMOUS == 0 && screen.is_none())
                         .then(|| read_ext4::mappable(frame.r8));
                     if let (Some(Ok((node, file))), MAP_SHARED) = (&mut opened, frame.r10 & MAP_TYPE) {
                         use crate::syscall::seals::{FUTURE_WRITE, WRITE};
@@ -806,13 +820,19 @@ mod kernel {
                     let result = mmap_tracked(
                         space, mappings, frame,
                         (word!(kernel_user_mmap_base), word!(kernel_user_mmap_limit)),
-                        opened.map(|result| result.map(|(_, file)| file)),
+                        screen.map(|(_, file)| file)
+                            .or(opened.map(|result| result.map(|(_, file)| file))),
                         // SAFETY: the descriptor pins its file for this call,
                         // and the frame is a new frame seen through the direct map.
                         |node, from, count, frame| unsafe {
                             read_ext4::read_exact(node, from, count, frame.wrapping_add(offset))
                         },
-                        |node, from, length| read_ext4::shared_mapping(node, from, length),
+                        |node, from, length| match screen {
+                            Some((row, _)) => {
+                                crate::syscall::screen::kernel::mapping(row, from, length).ok_or(EINVAL)
+                            }
+                            None => read_ext4::shared_mapping(node, from, length),
+                        },
                     );
                     if node != 0 && result >= 0 {
                         if frame.r10 & MAP_TYPE == MAP_PRIVATE {

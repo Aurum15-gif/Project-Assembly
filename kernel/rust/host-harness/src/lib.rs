@@ -51,6 +51,8 @@ mod seals;
 mod event_files;
 #[path = "../../src/syscall/input.rs"]
 mod input;
+#[path = "../../src/syscall/screen.rs"]
+mod screen;
 #[path = "../../src/bus/xhci/reports.rs"]
 mod reports;
 mod bus {
