@@ -27,9 +27,11 @@ agetty arguments. It verifies both that stdin is a tty and that the
 controlling-terminal path `/dev/tty` can be opened. If the custom getty login
 hook inherits the serial descriptor without a controlling session, it uses
 util-linux `setsid --ctty --wait` to establish a session and acquire that
-already-open terminal through the kernel before execing stock login. It never
-records password input; these diagnostics distinguish terminal/session
-setup failures from authentication. `make clean` removes
+already-open terminal through the kernel before execing stock login. Optional
+`pam_exec` probes immediately before and after Debian's unchanged
+`common-auth` stack record only PAM_USER, PAM_TTY and passwd/shadow lookup
+status. They emit no password data and cannot bypass or turn a failed
+authentication into success. `make clean` removes
 build outputs, not this fixture; remove the cache separately when desired.
 If the cached image is stale, remove it before rebuilding.
 
