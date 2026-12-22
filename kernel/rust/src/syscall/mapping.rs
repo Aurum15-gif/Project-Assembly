@@ -249,6 +249,16 @@ fn place<M: Memory, const WORDS: usize>(
 fn mmap<M: Memory, const WORDS: usize>(
     space: &mut AddressSpace<'_, M, WORDS>, frame: &IrqFrame, arena: (u64, u64),
     file: Option<Result<File, i64>>,
+    read: impl FnMut(u64, u64, u64) -> Result<(), i64>,
+    shared_backing: impl FnMut(u64, u64, u64) -> Result<u64, i64>,
+) -> i64 {
+    let mut mappings = FileMappings::EMPTY;
+    mmap_tracked(space, &mut mappings, frame, arena, file, read, shared_backing)
+}
+
+fn mmap_tracked<M: Memory, const WORDS: usize>(
+    space: &mut AddressSpace<'_, M, WORDS>, mappings: &mut FileMappings,
+    frame: &IrqFrame, arena: (u64, u64), file: Option<Result<File, i64>>,
     mut read: impl FnMut(u64, u64, u64) -> Result<(), i64>,
     mut shared_backing: impl FnMut(u64, u64, u64) -> Result<u64, i64>,
 ) -> i64 {
@@ -268,7 +278,6 @@ fn mmap<M: Memory, const WORDS: usize>(
     if offset.checked_add(size).is_none() {
         return EOVERFLOW;
     }
-    // Reserved huge pages do not exist, as on a Linux system without any.
     if flags & MAP_HUGETLB != 0 {
         return ENOMEM;
     }
@@ -286,22 +295,39 @@ fn mmap<M: Memory, const WORDS: usize>(
             return EACCES;
         }
         if shared {
-            // Page faults are not implemented yet. Restrict shared mappings to
-            // pages belonging to the file's final, rounded-up data page.
             let Some(file_end) = round_up(file.size) else { return ENODEV };
             if offset >= file.size
                 || offset.checked_add(size).map_or(true, |end| end > file_end)
             {
                 return ENODEV;
             }
+        }
+    }
+    let Some(end) = start.checked_add(size) else { return ENOMEM };
+    let mut next = *mappings;
+    next.remove_range(start, end);
+    if !shared {
+        if let Some(file) = file {
+            if !next.insert(FileMapping {
+                start, end, node: file.node, offset, file_size: file.size,
+            }) {
+                return ENOMEM;
+            }
+        }
+    }
+    if let Some(file) = file {
+        if shared {
             let physical = match shared_backing(file.node, offset, size) {
                 Ok(physical) => physical,
                 Err(error) => return error,
             };
             return match space.map_borrowed(
-                start, start + size, physical, access(protection), !file.writable,
+                start, end, physical, access(protection), !file.writable,
             ) {
-                Ok(()) => start as i64,
+                Ok(()) => {
+                    *mappings = next;
+                    start as i64
+                }
                 Err(error) => errno(error),
             };
         }
@@ -310,11 +336,14 @@ fn mmap<M: Memory, const WORDS: usize>(
         let Some(file) = file else { return Ok(()) };
         let from = offset + index * PAGE;
         let count = file.size.saturating_sub(from).min(PAGE);
-        if count == 0 { Ok(()) } else { read(from, count, frame) }
+        if count == 0 { Ok(()) } else { read(file.node, from, count, frame) }
     };
     let fill = file.is_some().then_some(&mut fill);
-    match space.map(start, start + size, access(protection), false, fill) {
-        Ok(()) => start as i64,
+    match space.map(start, end, access(protection), false, fill) {
+        Ok(()) => {
+            *mappings = next;
+            start as i64
+        }
         Err(error) => errno(error),
     }
 }
@@ -322,13 +351,25 @@ fn mmap<M: Memory, const WORDS: usize>(
 fn munmap<M: Memory, const WORDS: usize>(
     space: &mut AddressSpace<'_, M, WORDS>, address: u64, length: u64,
 ) -> i64 {
+    let mut mappings = FileMappings::EMPTY;
+    munmap_tracked(space, &mut mappings, address, length)
+}
+
+fn munmap_tracked<M: Memory, const WORDS: usize>(
+    space: &mut AddressSpace<'_, M, WORDS>, mappings: &mut FileMappings,
+    address: u64, length: u64,
+) -> i64 {
     if address & PAGE_MASK != 0 || address > USER_END || length > USER_END - address {
         return EINVAL;
     }
     match round_up(length) {
         None | Some(0) => EINVAL,
         Some(size) => {
-            space.unmap(address, address + size);
+            let end = address + size;
+            let mut next = *mappings;
+            next.remove_range(address, end);
+            space.unmap(address, end);
+            *mappings = next;
             0
         }
     }
