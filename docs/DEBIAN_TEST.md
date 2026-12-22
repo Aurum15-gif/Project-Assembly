@@ -28,8 +28,11 @@ opens read/write and accepts `TCGETS`/`TCSETS` operations through that
 descriptor, briefly disabling and restoring terminal echo. The handoff
 removes agetty's `--` argument separator and forwards its single username
 argument to stock login. It verifies that the stock `pam_unix`, `pam_deny`,
-and `pam_permit` modules exist and captures dynamic-loader diagnostics while
-login loads PAM; the PAM policy itself remains unchanged. If the custom getty login hook inherits the serial
+and `pam_permit` modules can be opened and export
+`pam_sm_authenticate`. The diagnostic client keeps those module references
+loaded while it exercises the same PAM service, avoiding an unnecessary
+unload/reload cycle before stock login; the PAM policy itself remains
+unchanged. If the custom getty login hook inherits the serial
 descriptor without a controlling session, it uses util-linux
 `setsid --ctty --wait` to establish a session and acquire that already-open
 terminal through the kernel before execing stock login. The fixture leaves
