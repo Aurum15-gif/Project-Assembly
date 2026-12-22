@@ -1,3 +1,4 @@
+#define _POSIX_C_SOURCE 200809L
 /*
  * Run the stock Debian "login" PAM service with a diagnostic conversation.
  *
