@@ -156,8 +156,8 @@ fi
 # stage7 when pam_unix is already loaded. Preload that same unmodified module
 # into stock login's ELF namespace so libpam reuses it instead of triggering
 # the failing nested dlopen path for pam_unix and libcrypt.
-export LD_PRELOAD=/lib/x86_64-linux-gnu/security/pam_unix.so
-echo PA_DEBIAN_PAM_UNIX_PRELOAD_SET
+export LD_PRELOAD=/usr/local/lib/pa-pam-status-trace.so:/lib/x86_64-linux-gnu/security/pam_unix.so
+echo PA_DEBIAN_PAM_STATUS_TRACE_PRELOAD_SET
 # PAM conversation opens /dev/tty, not merely stdin. If getty left the
 # terminal attached to a different/no session, create a session leader and
 # acquire the already-open serial terminal before starting stock login.
@@ -254,6 +254,13 @@ cc -std=c11 -O2 -Wall -Wextra -Werror \
     -o "$CONTENT/usr/local/sbin/pa-stage7-pam-probe" \
     -l:libpam.so.0 -ldl
 chmod 0755 "$CONTENT/usr/local/sbin/pa-stage7-pam-probe"
+# Interpose only the public PAM call boundaries in stock login. Every call is
+# forwarded unchanged; the helper records numeric return codes, never secrets.
+mkdir -p "$CONTENT/usr/local/lib"
+cc -std=c11 -O2 -Wall -Wextra -Werror -fPIC -shared \
+    "$ROOT/tools/debian_pam_status_trace.c" \
+    -o "$CONTENT/usr/local/lib/pa-pam-status-trace.so" -ldl
+chmod 0755 "$CONTENT/usr/local/lib/pa-pam-status-trace.so"
 ln -s sbin/init "$CONTENT/init"
 printf 'Hello from the Project Assembly ext4 test image.\n' > "$CONTENT/hello.txt"
 chmod 0644 "$CONTENT/hello.txt"
