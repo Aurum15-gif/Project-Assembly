@@ -83,6 +83,20 @@ if /usr/bin/getent passwd stage7 >/dev/null 2>&1; then
 else
     echo PA_DEBIAN_LOGIN_NSS_STAGE7_FAILED
 fi
+# Capture the context used by shadow login and PAM without recording secrets.
+echo PA_DEBIAN_LOGIN_DIAGNOSTICS_BEGIN
+/usr/bin/id
+/usr/bin/tty
+/usr/bin/stat -c 'PA_DEBIAN_STAT=%a %u:%g %n' /bin/login /dev/ttyS0 /dev/tty /dev/console 2>&1
+for policy in /etc/pam.d/login /etc/pam.d/common-auth /etc/pam.d/common-account; do
+    echo "PA_DEBIAN_PAM_FILE=$policy"
+    if [ -f "$policy" ]; then
+        /bin/cat "$policy"
+    else
+        echo PA_DEBIAN_PAM_FILE_MISSING
+    fi
+done
+echo PA_DEBIAN_LOGIN_DIAGNOSTICS_END
 exec /bin/login "$@"
 LOGIN
 chmod 0755 "$CONTENT/usr/local/sbin/pa-stage7-login"

@@ -19,11 +19,12 @@ after the focused preparation and account probe. The probe prints
 `PA_DEBIAN_NSS_PROBE_STARTED`, verifies the account's passwd and shadow lookups,
 reports the resolved UID/home/shell and shadow aging fields, checks that the
 shell is executable and listed in `/etc/shells`, and tests `runuser`. It prints
-`PA_DEBIAN_NSS_OK` or a specific account-validation failure marker. A small
-fixture-only login handoff tracer records the arguments passed by agetty,
-confirms whether `stage7` was passed and remains in NSS, then execs the
-unmodified `/bin/login` with those exact arguments. It never records password
-input; these markers distinguish a getty handoff problem from authentication. `make clean` removes
+`PA_DEBIAN_NSS_OK` or a specific account-validation failure marker. A small fixture-only login handoff tracer records the arguments passed
+by agetty, confirms whether `stage7` was passed and remains in NSS, and prints
+the terminal name, device metadata, login mode and active PAM login/auth/
+account policy before execing the unmodified `/bin/login` with the exact
+agetty arguments. It never records password input; these diagnostics
+distinguish terminal discovery and PAM policy failures from authentication. `make clean` removes
 build outputs, not this fixture; remove the cache separately when desired.
 If the cached image is stale, remove it before rebuilding.
 
