@@ -309,7 +309,8 @@ unsafe fn create(parent: u64, mode: u32, kind: u32, target: &[u8]) -> Result<u64
             data = address;
         }
 
-        // Nothing below can fail.
+        // Nothing below can fail. The deleted file may have been a long one.
+        let retained = if fresh != 0 { 0 } else { keep(data, retained, backing.max(block)) };
         inotify::gone(inode); // Nobody may take this for the file that had the number.
         let offset = claim_slot(parent, slot);
         write_record(parent, offset, inode, kind, name);
@@ -373,6 +374,19 @@ unsafe fn create(parent: u64, mode: u32, kind: u32, target: &[u8]) -> Result<u64
     }
 }
 
+/// Give back all but the first `most` bytes of a reservation, and return how
+/// long it is now.
+///
+/// # Safety
+/// The caller owns the reservation and records its new length.
+unsafe fn keep(data: u64, reserved: usize, most: usize) -> usize {
+    if reserved > most {
+        // SAFETY: forwarded caller contract.
+        unsafe { release_backing(data + most as u64, reserved - most) };
+    }
+    reserved.min(most)
+}
+
 /// Create an empty regular file without a name for `memfd_create`. Its row is
 /// free again after the last close, like that of a deleted file.
 ///
@@ -412,6 +426,7 @@ pub(crate) unsafe fn create_unnamed(seals: u8, executable: bool) -> Result<u64, 
         };
 
         // Nothing below can fail.
+        let retained = keep(data, retained, block);
         inotify::gone(inode);
         if reused == 0 {
             w32(ns + NAMESPACE_COUNT, count + 1);

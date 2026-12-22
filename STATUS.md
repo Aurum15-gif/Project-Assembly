@@ -569,7 +569,7 @@ them, so each is built with the first item that does:
 - **Memory:** All programs together get up to 1 GiB. `MAP_SHARED` aliases 4 KiB-block ext4 snapshot frames for
   coherent shared I/O and writeback; resizing a
   file that a process has shared-mapped returns `EBUSY`. File contents
-  share up to 64 MiB of memory; a changed file over 4 MiB cannot be written
+  share up to 256 MiB of memory; a changed file over 4 MiB cannot be written
   back. Still missing:
   growing a shared mapping with `mremap`, and reading file pages only when they
   are used. A process that has more than 41 private file mappings cannot grow
@@ -672,9 +672,10 @@ HP Pavilion TG01-2260xt.
 
 ## Known problems
 
-- A file cannot grow beyond 20 MiB, and each write that makes a file longer takes
-  longer the bigger the file is: in QEMU 500 writes of 4 KiB take 0.3 s at the
-  start of a file and 1.4 s after 4 MiB. Larger downloads fail.
+- A file that grows cannot get longer than the largest free range of the 256 MiB
+  that all files share, and new files are only in memory. Larger downloads fail.
+- Pipes are slow: in QEMU 8 MB/s, because they hold only 4 KiB and the kernel
+  changes between the programs each time.
 - ext4 metadata reservation does not account for path depth. Syscall-entry
   reclamation keeps only a small fixed reserve, so a deep path or a
   multi-path operation can fill the 128-row table before the next clean

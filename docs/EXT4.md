@@ -160,8 +160,8 @@ is already in the unsupported metadata-dirty state fails with `EOPNOTSUPP`.
 
 ## Read-only namespace
 
-After the write/readback check, the BSP claims 16,384 contiguous driver
-pages (64 MiB) under the paging lock. Without a free range that large it
+After the write/readback check, the BSP claims 65,536 contiguous driver
+pages (256 MiB) under the paging lock. Without a free range that large it
 halves the number, down to 1,024. It verifies their ownership and supervisor
 direct aliases. It releases the lock before issuing any NVMe commands.
 DMA still uses the page-aligned identity buffer. The reader copies each
@@ -685,9 +685,8 @@ without changing size, data or offset (no partial capacity-bound write).
 length without moving open-description offsets. O_TRUNC is applied only
 after an fd and description slot are found; read-only O_TRUNC is rejected.
 The initial capacity is the block-rounded mount allocation; a separate
-per-node table remembers capacity after shrinking. A larger reservation
-comes from the unused portion of the existing 4 MiB arena. Old ranges are
-not reclaimed yet, so repeated relocations can exhaust the arena. Zero-fill
+per-node table remembers the capacity. A larger reservation
+is described in "Relocation and directory allocation". Zero-fill
 on regrowth prevents exposure of truncated bytes. Resized nodes report
 block-rounded logical RAM allocation in st_blocks, not on-disk allocation.
 Dirty state still rejects durability operations; no on-disk writes, inode
@@ -724,7 +723,7 @@ permission enforcement is introduced.
 
 When no existing directory record has enough room, regular-file creation
 appends one filesystem block. M481 removes the original 16-block limit;
-growth is bounded by the shared 4 MiB arena. The resize path reserves the entire enlarged
+growth is bounded by the shared arena. The resize path reserves the entire enlarged
 backing before modifying state, copies old blocks unchanged and initializes
 the new block as a single valid dirent. If allocation fails, no inode or
 directory changes. The directory node remains stable, and all canonical
@@ -811,22 +810,29 @@ new arena space for each cycle. Reuse keeps the arena high-water mark unchanged.
 
 ## Relocation and directory allocation
 
-The Rust snapshot allocator searches a byte per filesystem block (1024,
-2048 or 4096 bytes) for the first contiguous abandoned range. If no such run
-fits, it tries the unused tail of the 4 MiB arena. Mount clears the map.
-Growth reserves the whole replacement before releasing the old reservation.
-Adjacent free blocks coalesce naturally. A failed reservation leaves the map,
-high-water mark, row and contents unchanged.
+The contents of all files share up to 256 MiB of memory, with a byte per
+filesystem block (1024, 2048 or 4096 bytes) that tells whether an abandoned block
+can be used again. A file's contents are one range of blocks. New ranges go to the
+first free place that is long enough.
 
-A resize copies the old contents on relocation and zeroes every newly exposed
-byte, including regrowth within a retained reservation. Row addresses,
+A file or directory that grows stays where it is if the blocks behind it are free.
+Otherwise it moves. A regular file that moves then gets half as much again, if there
+is room, so that appending in small steps copies a file only now and then: the time
+for a write does not depend on how long the file is, except for the few writes that
+move it. If nothing else fits, contents of files that no one uses any more are
+dropped, and the new place may overlap the old one. A file that has another one
+behind it can therefore only grow while there is a free range for all of it. A
+failed reservation leaves the map, high-water mark, row and contents unchanged.
+
+A file that gets shorter gives back its blocks, except for one. So does a deleted
+file when its row is used again. Every newly exposed byte is zeroed. Row addresses,
 parent-relative entry cookies and open descriptors remain stable. Eligible
 regular files keep their disk block count and acquire the data dirty bit.
 Volatile mutations use the block-rounded RAM size in 512-byte units. A real
 regular-file size change also updates mtime and ctime when the clock is ready.
 
-Directory creation first checks parent relocation, release of the old parent
-backing and child allocation in that order. The child scan treats the proposed
+Directory creation first checks growth of the parent, release of the old parent
+backing if it moves, and child allocation in that order. The child scan treats the proposed
 destination as occupied and the released range as available. It never mutates
 the live map or the high-water mark. The serialized bootstrap caller applies
 that same order only after both reservations fit. Retained capacity is reused

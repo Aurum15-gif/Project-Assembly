@@ -27,7 +27,7 @@ use super::ext4_rows::{
 const KIND_REGULAR: u32 = 1;
 const ROOT_INODE: u32 = 2;
 const NODE_TIMES_BYTES: u64 = 48;
-const CACHE_BYTES: u32 = super::ext4_directory::EXT4_CACHE_BYTES as u32;
+const CACHE_BYTES: u32 = super::ext4_growth::CACHE_BYTES as u32;
 
 const NAMESPACE_ARENA: u64 = 0;
 const NAMESPACE_CAPACITY: u64 = 8;

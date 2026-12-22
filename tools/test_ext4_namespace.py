@@ -13,7 +13,7 @@ import unittest
 from unittest import mock
 
 import rust_harness
-from ext4_model import (EXT4_CACHE_BYTES, Ext4MountError, ext4_build_namespace, ext4_read_file_range,
+from ext4_model import (SNAPSHOT_BYTES, Ext4MountError, ext4_build_namespace, ext4_read_file_range,
                         ext4_read_original_range, ext4_read_uses_disk,
                         ext4_materialize_original, ext4_namespace_inode_referenced,
                         ext4_discover_regular_row, ext4_namespace_lookup, ext4_reclaim_metadata_rows,
@@ -1539,7 +1539,7 @@ class NamespaceTests(unittest.TestCase):
         self.mount(records, blocks, 4)
         self.mount(records, {(2, 0): None}, 4)
         self.mount(records, blocks, 1, size=8192)
-        self.mount(records, blocks, 1, capacity=EXT4_CACHE_BYTES + 1)
+        self.mount(records, blocks, 1, capacity=SNAPSHOT_BYTES + 1)
         self.mount(records, blocks, 3, capacity=4096)
         self.mount({**records, 7: inode(0o040755, 4096)}, blocks, 2)
 
@@ -1811,7 +1811,7 @@ class SnapshotIOFixture(unittest.TestCase):
 
     def setUp(self):
         self.ns = self.record(c.c_ubyte * CONTEXT_SIZE, "ext4_namespace")
-        self.free = self.record(c.c_ubyte * (EXT4_CACHE_BYTES // 1024), "ext4_snapshot_free_blocks")
+        self.free = self.record(c.c_ubyte * (SNAPSHOT_BYTES // 1024), "ext4_snapshot_free_blocks")
         self.saved = self.record(c.c_uint32 * NODES, "ext4_snapshot_capacities")
         self.state = self.record(c.c_uint8, "kernel_user_snapshot_dirty")
         self.dirty = self.record(c.c_uint8 * NODES, "ext4_snapshot_dirty_rows")
@@ -2552,9 +2552,9 @@ class SnapshotEntrySyscallTests(SnapshotPathFixture):
         capacity.value = 3072
         self.assertEqual(self.syscall(self.MKDIR, new, 0o755), 0)
         root, child = self.node(0), self.node(2)
-        self.assertEqual((root[5], root[7]), (2048, self.base + 1024))
-        # The child fits only in the block that the parent moved out of.
-        self.assertEqual((child[7], child[9]), (self.base, 1025))
+        # The parent grows where it is, and the child goes behind it.
+        self.assertEqual((root[5], root[7]), (2048, self.base))
+        self.assertEqual((child[7], child[9]), (self.base + 2048, 1025))
         self.assertEqual((self.used.value, self.free[0]), (3072, 0))
         self.assertEqual(self.names(0), [(b"child", 11, 1)]
                          + [(name, 11, 1) for _, name, _ in fill] + [(b"newdir", 12, 2)])
@@ -3416,7 +3416,7 @@ class SnapshotMaterializationTests(SnapshotIOFixture):
         self.assert_root_pairs(1)
         self.missing.clear()
         self.assertEqual(self.user_resize(self.row, 5), 0)
-        self.assertEqual((self.size.value, self.saved[1]), (5, 2048))
+        self.assertEqual((self.size.value, self.saved[1]), (5, 1024))
         self.assertEqual(c.string_at(self.data.value, 5), b"AAAAA")
         self.assertEqual((self.state.value, self.dirty[1]), (2, 1))
         self.assert_root_pairs(2)
@@ -3560,17 +3560,18 @@ class SnapshotGrowthTests(SnapshotIOFixture):
                     self.assertEqual(self.snapshot(), before)
 
     def test_directory_commit_reuses_old_parent_and_keeps_cookies(self):
-        self.layout(used=4096, capacity=12288, size=4096, kind=2)
+        # Something else is behind the directory, so it has to move.
+        self.layout(used=8192, capacity=16384, size=4096, kind=2)
         self.assertEqual(self.plan(self.row, 8192, 4096), 1)
         self.assertEqual(self.resize(self.row, 8192), 0)
         self.assertEqual(self.state.value, 1)
         self.assertEqual(self.saved[1], 8192)
         self.assertEqual(self.dirty[1], 0)
-        self.assertEqual(self.used.value, 12288)
+        self.assertEqual(self.used.value, 16384)
         self.assertEqual(self.free[0], 1)
         self.assertEqual(self.reserve(4096), self.base)
         row = ROW.unpack_from(self.ns, HEADER.size + ROW.size)
-        self.assertEqual(row[5:10], (8192, 16, self.base + 4096, self.row, 21))
+        self.assertEqual(row[5:10], (8192, 16, self.base + 8192, self.row, 21))
         self.assertEqual(c.string_at(row[7], 5), b"abcde")
 
     def test_relocation_truncation_regrowth_and_dirty_policy(self):
@@ -3586,13 +3587,29 @@ class SnapshotGrowthTests(SnapshotIOFixture):
         self.assertEqual((self.state.value, self.dirty[1]), (2, 9))
         self.assertEqual(ROW.unpack_from(self.ns, HEADER.size + ROW.size)[6:8], (37, dst))
         self.assertEqual(self.resize(self.row, 2), 0)
+        # The rest is free, and is taken again.
+        self.assertEqual((self.saved[1], self.free[3], self.free[4]), (4096, 0, 1))
         self.assertEqual(self.resize(self.row, 8192), 0)
         self.assertEqual(c.string_at(dst, 8192), b"ab" + bytes(8190))
+        self.assertEqual(self.free[4], 0)
         self.assertEqual(self.saved[1], 8192)
         self.state.value = 1
         self.assertEqual(self.resize(self.row, 0), 0)
         self.assertEqual(ROW.unpack_from(self.ns, HEADER.size + ROW.size)[5:8], (0, 0, dst))
         self.assertEqual((self.state.value, self.dirty[1]), (1, 9))
+
+    def test_a_file_that_moves_can_overlap_its_old_place(self):
+        self.layout(used=4096, capacity=4 * 4096)
+        self.free[0] = 1
+        ROW.pack_into(self.ns, HEADER.size + ROW.size, 11, 0, 0, 0, 1, 8192, 37, self.base + 4096,
+                      self.row, 21, 1, 1)
+        self.used.value = 4 * 4096
+        text = bytes(range(256)) * 32
+        c.memmove(self.base + 4096, text, 8192)
+        self.assertEqual(self.resize(self.row, 3 * 4096), 0)
+        self.assertEqual(ROW.unpack_from(self.ns, HEADER.size + ROW.size)[7], self.base)
+        self.assertEqual(c.string_at(self.base, 3 * 4096), text + bytes(4096))
+        self.assertEqual((self.free[:4], self.saved[1]), ([0, 0, 0, 0], 3 * 4096))
 
     def test_regular_resize_calls_the_timestamp_entry_only_on_change(self):
         self.hz.value = 1 << 40
@@ -3608,7 +3625,7 @@ class SnapshotGrowthTests(SnapshotIOFixture):
         self.assertGreaterEqual(times[2], 100)
 
     def test_failed_or_malformed_requests_change_nothing(self):
-        self.layout(used=4096, capacity=8192)
+        self.layout(used=4096, capacity=4096)
         before = self.snapshot()
         for row in (None, self.row - 1, self.row + ROW.size):
             self.assertEqual(self.resize(row, 1), -28)

@@ -8,6 +8,8 @@ import struct
 
 
 EXT4_CACHE_BYTES = 64 * 1024 * 1024
+# The most memory that the kernel uses for the contents of files.
+SNAPSHOT_BYTES = 256 * 1024 * 1024
 
 
 def ext4_directory_records(
