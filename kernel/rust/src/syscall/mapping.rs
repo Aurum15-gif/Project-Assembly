@@ -57,6 +57,133 @@ pub(super) struct File {
     pub writable: bool,
 }
 
+const FILE_MAPPING_LIMIT: usize = 32;
+
+#[derive(Clone, Copy)]
+struct FileMapping {
+    start: u64,
+    end: u64,
+    node: u64,
+    offset: u64,
+    file_size: u64,
+}
+
+impl FileMapping {
+    const EMPTY: Self = Self { start: 0, end: 0, node: 0, offset: 0, file_size: 0 };
+}
+
+#[derive(Clone, Copy)]
+struct FileMappings {
+    entries: [FileMapping; FILE_MAPPING_LIMIT],
+}
+
+impl FileMappings {
+    const EMPTY: Self = Self { entries: [FileMapping::EMPTY; FILE_MAPPING_LIMIT] };
+
+    fn push(entries: &mut [FileMapping; FILE_MAPPING_LIMIT], mapping: FileMapping) {
+        if let Some(slot) = entries.iter_mut().find(|slot| slot.node == 0) {
+            *slot = mapping;
+        }
+    }
+
+    fn remove_range(&mut self, start: u64, end: u64) {
+        if start >= end {
+            return;
+        }
+        let old = self.entries;
+        let mut next = [FileMapping::EMPTY; FILE_MAPPING_LIMIT];
+        for mapping in old {
+            if mapping.node == 0 {
+                continue;
+            }
+            if mapping.end <= start || end <= mapping.start {
+                Self::push(&mut next, mapping);
+                continue;
+            }
+            if mapping.start < start {
+                let mut left = mapping;
+                left.end = start;
+                Self::push(&mut next, left);
+            }
+            if mapping.end > end {
+                let mut right = mapping;
+                right.start = end;
+                right.offset = right.offset.saturating_add(end.saturating_sub(mapping.start));
+                Self::push(&mut next, right);
+            }
+        }
+        self.entries = next;
+    }
+
+    fn insert(&mut self, mapping: FileMapping) -> bool {
+        if mapping.node == 0 || mapping.start >= mapping.end {
+            return false;
+        }
+        if let Some(slot) = self.entries.iter_mut().find(|slot| slot.node == 0) {
+            *slot = mapping;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn exact(&self, start: u64, end: u64) -> Option<FileMapping> {
+        self.entries.iter().copied()
+            .find(|mapping| mapping.node != 0 && mapping.start == start && mapping.end == end)
+    }
+
+    fn overlaps(&self, start: u64, end: u64) -> bool {
+        self.entries.iter().any(|mapping| {
+            mapping.node != 0 && mapping.start < end && start < mapping.end
+        })
+    }
+
+    fn at(&self, page: u64) -> Option<FileMapping> {
+        self.entries.iter().copied()
+            .find(|mapping| mapping.node != 0 && mapping.start <= page && page < mapping.end)
+    }
+
+    fn has_node(&self, node: u64) -> bool {
+        node != 0 && self.entries.iter().any(|mapping| mapping.node == node)
+    }
+}
+
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+#[cfg_attr(target_os = "none", link_section = ".bss.process_state")]
+pub(crate) static mut kernel_user_file_mappings: FileMappings = FileMappings::EMPTY;
+
+#[cfg(target_os = "none")]
+pub(crate) fn private_mappings_offset() -> u64 {
+    extern "C" {
+        static mut kernel_user_thread_state_end: u8;
+    }
+    let (base, mappings): (u64, u64);
+    // SAFETY: LEA computes fixed image-symbol addresses without a GOT load.
+    unsafe {
+        core::arch::asm!("lea {}, [rip + {}]", out(reg) base, sym kernel_user_thread_state_end,
+            options(nomem, nostack, preserves_flags));
+        core::arch::asm!("lea {}, [rip + {}]", out(reg) mappings,
+            sym kernel_user_file_mappings, options(nomem, nostack, preserves_flags));
+    }
+    mappings.saturating_sub(base)
+}
+
+#[cfg(target_os = "none")]
+pub(crate) fn has_private_file_mapping_at(node: u64, state: u64) -> bool {
+    if state == 0 {
+        return false;
+    }
+    // SAFETY: state points into the aligned process-state copy of a live process.
+    unsafe { (*(state as *const FileMappings)).has_node(node) }
+}
+
+#[cfg(target_os = "none")]
+pub(crate) fn has_private_file_mapping(node: u64) -> bool {
+    // SAFETY: the BSP serializes syscalls and owns the current process state.
+    unsafe { (*core::ptr::addr_of!(kernel_user_file_mappings)).has_node(node) }
+}
+
 const fn access(protection: u64) -> Access {
     // The processor cannot make a page writable or executable but not readable.
     Access {
