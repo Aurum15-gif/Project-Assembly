@@ -365,7 +365,7 @@ fn read_pipe(fd: u64, buffer: u64, count: u64) -> i64 {
     if kernel_user_range_writable(buffer, u64::from(length)) == 0 {
         return ERRNO_EFAULT;
     }
-    // The one-task model cannot mutate the ring while this syscall runs.
+    // No other process can change the ring while this syscall runs.
     // SAFETY: row remains pinned by the open descriptor and the entire
     // destination span was validated before copying or advancing the head.
     let Some(next_head) = (unsafe { copy_from_ring(row, head, buffer, length) }) else {
@@ -537,7 +537,8 @@ pub unsafe extern "sysv64" fn kernel_user_pipe_read_compat(frame: *mut IrqFrame)
     }
     // SAFETY: the caller passes the current writable IRQ frame.
     let frame = unsafe { &mut *frame };
-    frame.rax = read_pipe(frame.rdi, frame.rsi, frame.rdx) as u64;
+    let result = read_pipe(frame.rdi, frame.rsi, frame.rdx);
+    frame.rax = fd_table::wait_if_blocking(frame.rdi, result) as u64;
     0
 }
 
@@ -552,7 +553,7 @@ pub unsafe extern "sysv64" fn kernel_user_pipe_write_compat(frame: *mut IrqFrame
     let frame = unsafe { &mut *frame };
     match write_pipe(frame.rdi, frame.rsi, frame.rdx) {
         PipeDisposition::Return(value) => {
-            frame.rax = value as u64;
+            frame.rax = fd_table::wait_if_blocking(frame.rdi, value) as u64;
             0
         }
         PipeDisposition::Exit(status) => {

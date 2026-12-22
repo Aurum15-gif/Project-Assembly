@@ -225,7 +225,7 @@ pub fn kernel_user_writev(frame: &mut IrqFrame) -> u32 {
                 super::pipe_io::write_pipe_vectored(frame.rdi, frame.rsi, count, total)
             } {
                 super::pipe_io::PipeDisposition::Return(value) => {
-                    frame.rax = value as u64;
+                    frame.rax = super::fd_table::wait_if_blocking(frame.rdi, value) as u64;
                     COMPLETED
                 }
                 super::pipe_io::PipeDisposition::Exit(status) => {

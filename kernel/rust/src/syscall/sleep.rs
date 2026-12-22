@@ -89,6 +89,13 @@ where
     R: FnMut() -> u64,
     P: FnMut(),
 {
+    // The kernel lets other processes run until then.
+    #[cfg(target_os = "none")]
+    {
+        let _ = (read_clock, pause);
+        crate::process::kernel::sleep_until(deadline);
+    }
+    #[cfg(not(target_os = "none"))]
     while read_clock() < deadline {
         pause();
     }
@@ -196,8 +203,7 @@ extern "sysv64" {
 
 /// Linux nanosleep(request, rem) implementation.
 ///
-/// The current kernel has no scheduler wait queue or signal interruption path,
-/// so the remainder pointer is intentionally left untouched.
+/// Signals cannot interrupt a sleep yet, so the remainder pointer is intentionally left untouched.
 #[no_mangle]
 pub unsafe extern "sysv64" fn kernel_user_nanosleep(
     request: u64,
@@ -220,8 +226,7 @@ pub unsafe extern "sysv64" fn kernel_user_nanosleep(
 
 /// Linux clock_nanosleep(clock, flags, request, remainder) implementation.
 ///
-/// Remainder is unused because sleeps are not yet interruptible in the
-/// single-task model.
+/// The remainder is unused because signals cannot interrupt a sleep yet.
 #[no_mangle]
 pub unsafe extern "sysv64" fn kernel_user_clock_nanosleep(
     clock: u64,

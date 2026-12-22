@@ -13,6 +13,7 @@ extern "sysv64" {
 
 /// The registered robust-futex list head for the current task.
 #[allow(non_upper_case_globals)]
+#[cfg_attr(target_os = "none", link_section = ".bss.process_state")]
 static mut KERNEL_USER_ROBUST_LIST_HEAD: u64 = 0;
 
 #[inline]

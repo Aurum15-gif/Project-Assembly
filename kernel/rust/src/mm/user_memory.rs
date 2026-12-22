@@ -58,6 +58,7 @@ pub trait Memory {
     fn read(&self, physical: u64) -> u64;
     fn write(&mut self, physical: u64, value: u64);
     fn zero_frame(&mut self, frame: u64);
+    fn copy_frame(&mut self, from: u64, to: u64);
     fn flush(&mut self, virtual_address: u64);
 }
 
@@ -370,6 +371,87 @@ impl<M: Memory, const WORDS: usize> AddressSpace<'_, M, WORDS> {
     }
 }
 
+/// Whether an entry belongs to the process. The other entries are the
+/// kernel's own mappings, which every process root holds.
+const fn is_user(entry: u64, level: u32) -> bool {
+    if level == 1 {
+        entry & USER != 0 || (entry & PRESENT == 0 && entry & MAPPED != 0)
+    } else {
+        entry & (PRESENT | USER) == PRESENT | USER && !(entry & LARGE != 0 && level < 4)
+    }
+}
+
+impl<M: Memory, const WORDS: usize> AddressSpace<'_, M, WORDS> {
+    /// Copy the whole address space, contents included, and return the new
+    /// root. Kernel mappings are shared, not copied.
+    pub fn duplicate(&mut self) -> Result<u64, Error> {
+        self.copy_table(self.root, self.levels)
+    }
+
+    fn copy_table(&mut self, table: u64, level: u32) -> Result<u64, Error> {
+        let copy = self.new_frame()?;
+        for offset in (0..PAGE).step_by(8) {
+            let entry = self.memory.read(table + offset);
+            match self.copy_entry(entry, level) {
+                Ok(0) => {}
+                Ok(entry) => self.memory.write(copy + offset, entry),
+                Err(error) => {
+                    self.free_table(copy, level);
+                    return Err(error);
+                }
+            }
+        }
+        Ok(copy)
+    }
+
+    fn copy_entry(&mut self, entry: u64, level: u32) -> Result<u64, Error> {
+        let from = entry & FRAME;
+        if !is_user(entry, level) || from == 0 {
+            return Ok(entry);
+        }
+        let to = if level == 1 {
+            let frame = self.pool.allocate().ok_or(Error::NoMemory)?;
+            self.memory.copy_frame(from, frame);
+            frame
+        } else {
+            self.copy_table(from, level - 1)?
+        };
+        Ok(entry & !FRAME | to)
+    }
+
+    /// Free an address space that no processor uses any more, with its root.
+    pub fn free(&mut self, root: u64) {
+        self.free_table(root, self.levels);
+    }
+
+    fn free_table(&mut self, table: u64, level: u32) {
+        for offset in (0..PAGE).step_by(8) {
+            let entry = self.memory.read(table + offset);
+            if !is_user(entry, level) {
+                continue;
+            }
+            if level == 1 {
+                self.pool.release(entry & FRAME);
+            } else {
+                self.free_table(entry & FRAME, level - 1);
+            }
+        }
+        self.pool.release(table);
+    }
+
+    fn new_frame(&mut self) -> Result<u64, Error> {
+        let frame = self.pool.allocate().ok_or(Error::NoMemory)?;
+        self.memory.zero_frame(frame);
+        Ok(frame)
+    }
+
+    /// The physical address behind a writable user address.
+    fn writable_physical(&self, address: u64) -> Option<u64> {
+        let Slot::Page(_, entry) = self.slot(address) else { return None };
+        self.accessible(address, 1, true).then_some((entry & FRAME) + address % PAGE)
+    }
+}
+
 #[cfg(target_os = "none")]
 pub mod kernel {
     //! The live process root, reached through the direct map.
@@ -431,6 +513,15 @@ pub mod kernel {
             // SAFETY: a frame of the pool that nothing else uses yet.
             unsafe { (self.alias(frame) as *mut u8).write_bytes(0, PAGE as usize) }
         }
+        fn copy_frame(&mut self, from: u64, to: u64) {
+            // SAFETY: `from` is mapped by the running process, `to` is a new
+            // frame of the pool, and the direct map covers both.
+            unsafe {
+                core::ptr::copy_nonoverlapping(
+                    self.alias(from) as *const u8, self.alias(to) as *mut u8, PAGE as usize,
+                );
+            }
+        }
         fn flush(&mut self, virtual_address: u64) {
             // SAFETY: drops one translation. Only this processor runs
             // processes, so no other one can hold it.
@@ -474,6 +565,61 @@ pub mod kernel {
     /// Whether the process may read, or write, the whole range.
     pub fn accessible(address: u64, length: u64, write: bool) -> bool {
         with_current(|space| space.accessible(address, length, write))
+    }
+
+    /// Where the kernel sees a frame of the pool.
+    pub fn alias(physical: u64) -> u64 {
+        with_current(|space| space.memory.alias(physical))
+    }
+
+    /// A zeroed frame of the pool, or zero when it is empty.
+    pub fn zero_frame() -> u64 {
+        with_current(|space| space.new_frame()).unwrap_or(0)
+    }
+
+    pub fn free_frame(frame: u64) {
+        with_current(|space| space.pool.release(frame));
+    }
+
+    /// Copy the running process's address space; the result is its root.
+    pub fn copy_space() -> Option<u64> {
+        with_current(|space| space.duplicate()).ok()
+    }
+
+    /// Free an address space that is not the current one.
+    pub fn free_space(root: u64) {
+        with_current(|space| space.free(root));
+    }
+
+    /// Store a word in another process's memory if the process could.
+    pub fn write_word(root: u64, address: u64, value: u32) {
+        with_current(|space| {
+            space.root = root;
+            if address % 4 != 0 {
+                return;
+            }
+            if let Some(physical) = space.writable_physical(address) {
+                // SAFETY: an aligned word in a page of that process, which
+                // is not running. The direct map covers it.
+                unsafe { (space.memory.alias(physical) as *mut u32).write_volatile(value) };
+            }
+        });
+    }
+
+    pub fn current_root() -> u64 {
+        with_current(|space| space.root)
+    }
+
+    /// Switch to another page-table root.
+    ///
+    /// # Safety
+    /// The root maps the kernel, its stack and its data like the current one.
+    pub unsafe fn set_root(root: u64) {
+        if root != current_root() {
+            // SAFETY: guaranteed by the caller. This also drops the old
+            // root's translations.
+            unsafe { asm!("mov cr3, {}", in(reg) root, options(nostack, preserves_flags)) };
+        }
     }
 
     fn reserve(allocator: u64, frames: u64) -> Option<u64> {
@@ -550,6 +696,15 @@ pub(crate) mod tests {
         fn zero_frame(&mut self, frame: u64) {
             self.words.retain(|&at, _| at & !(PAGE - 1) != frame);
         }
+        fn copy_frame(&mut self, from: u64, to: u64) {
+            self.zero_frame(to);
+            for offset in (0..PAGE).step_by(8) {
+                let value = self.read(from + offset);
+                if value != 0 {
+                    self.write(to + offset, value);
+                }
+            }
+        }
         fn flush(&mut self, virtual_address: u64) {
             self.flushed.push(virtual_address);
         }
@@ -579,6 +734,50 @@ pub(crate) mod tests {
             Slot::Page(_, entry) => entry,
             _ => 0,
         }
+    }
+
+    #[test]
+    fn a_copied_address_space_has_its_own_frames_and_shares_kernel_mappings() {
+        let mut pool = pool();
+        let mut space = space(&mut pool);
+        // A kernel table at the top level, and a kernel page next to a user one.
+        space.memory.write(ROOT + 511 * 8, 0x5000 | PRESENT | WRITE);
+        space.map_zero(AT, AT + 2 * PAGE, RW).unwrap();
+        space.protect(AT + PAGE, AT + 2 * PAGE, NONE).unwrap();
+        let Slot::Page(slot, _) = space.slot(AT) else { panic!() };
+        let kernel_page = 0x6000 | PRESENT | WRITE | MAPPED;
+        space.memory.write(slot + 16, kernel_page);
+        let (first, second) = (entry(&space, AT), entry(&space, AT + PAGE));
+        space.memory.write((first & FRAME) + 8, 77);
+        let free = space.pool.free;
+
+        let root = space.duplicate().unwrap();
+        let original = core::mem::replace(&mut space.root, root);
+        for (old, address) in [(first, AT), (second, AT + PAGE)] {
+            let new = entry(&space, address);
+            assert_eq!(new & !FRAME, old & !FRAME);
+            assert_ne!(new & FRAME, old & FRAME);
+        }
+        assert_eq!(space.memory.read((entry(&space, AT) & FRAME) + 8), 77);
+        assert_eq!(entry(&space, AT + 2 * PAGE), kernel_page);
+        assert_eq!(space.memory.read(root + 511 * 8), 0x5000 | PRESENT | WRITE);
+        assert_eq!(space.writable_physical(AT + 9), Some((entry(&space, AT) & FRAME) + 9));
+        assert_eq!(space.writable_physical(AT + PAGE), None);
+
+        space.root = original;
+        space.free(root);
+        assert_eq!(space.pool.free, free);
+        assert_eq!(entry(&space, AT), first);
+    }
+
+    #[test]
+    fn a_failed_copy_gives_everything_back() {
+        let mut pool = pool();
+        let mut space = space(&mut pool);
+        space.map_zero(AT, AT + 60 * PAGE, RW).unwrap();
+        let free = space.pool.free;
+        assert_eq!(space.duplicate(), Err(Error::NoMemory));
+        assert_eq!(space.pool.free, free);
     }
 
     #[test]

@@ -18,6 +18,11 @@ extern "C" {
     static mut kernel_user_write_count: u64;
 
     #[cfg(target_os = "none")]
+    static mut kernel_user_saved_fs_base: u64;
+    #[cfg(target_os = "none")]
+    static mut kernel_user_fs_saved: u8;
+
+    #[cfg(target_os = "none")]
     static mut kernel_user_process_state_start: u8;
     #[cfg(target_os = "none")]
     static mut kernel_user_process_state_end: u8;
@@ -39,8 +44,9 @@ static mut kernel_user_write_count: u64 = 0;
 static mut kernel_user_process_state_host: [u8; HOST_PROCESS_STATE_BYTES] =
     [0; HOST_PROCESS_STATE_BYTES];
 
-#[cfg(all(not(target_os = "none"), not(test)))]
+#[cfg(not(test))]
 extern "C" {
+    #[cfg(not(target_os = "none"))]
     static mut kernel_user_fd_xor: [u8; NOFILE_LIMIT];
     static mut kernel_user_pipes: [u8; super::fd_table::PIPE_COUNT * super::fd_table::PIPE_SIZE];
     static mut kernel_user_eventfds:
@@ -228,6 +234,19 @@ pub extern "sysv64" fn kernel_user_process_reset() {
         // delimit a writable byte range whose lifetime spans this call.
         unsafe { clear_bytes(start, length) };
     }
+    #[cfg(target_os = "none")]
+    {
+        fn clear<T>(table: usize) {
+            // SAFETY: each caller names a resident table of plain bytes.
+            unsafe { clear_bytes(table as *mut u8, core::mem::size_of::<T>()) };
+        }
+        use super::fd_table::*;
+        clear::<[u8; PIPE_COUNT * PIPE_SIZE]>(kernel_symbol_pointer!(kernel_user_pipes));
+        clear::<[u8; EVENTFD_COUNT * EVENTFD_SIZE]>(kernel_symbol_pointer!(kernel_user_eventfds));
+        clear::<[u8; EXT4_FD_COUNT * EXT4_FD_SIZE]>(kernel_symbol_pointer!(kernel_user_ext4_files));
+        crate::process::kernel::reset();
+    }
+
     // Capability storage is Rust-owned and lives beyond the process-state
     // range; restore root credentials explicitly before the next image runs.
     crate::user_capabilities::reset();
@@ -314,26 +333,22 @@ pub unsafe extern "sysv64" fn kernel_user_process_exit_prepare(
     if frame.is_null() || return_ip == 0 {
         return 1;
     }
-    let Some((state_start, state_length)) = process_state_range() else {
-        return 1;
+    #[cfg(target_os = "none")]
+    let (base, fs_saved_ptr) = (
+        kernel_symbol_pointer!(kernel_user_saved_fs_base) as *const u64,
+        kernel_symbol_pointer!(kernel_user_fs_saved) as *mut u8,
+    );
+    // The host harness keeps both at the start of its state block.
+    #[cfg(not(target_os = "none"))]
+    let (base, fs_saved_ptr) = {
+        let Some((start, _)) = process_state_range() else {
+            return 1;
+        };
+        (start.cast::<u64>().cast_const(), start.wrapping_add(core::mem::size_of::<u64>()))
     };
-    let Some(fs_saved_end) = core::mem::size_of::<u64>().checked_add(1) else {
-        return 1;
-    };
-    if state_length < fs_saved_end {
-        return 1;
-    }
-    // The process-state range starts at kernel_user_saved_fs_base; the
-    // single-byte kernel_user_fs_saved flag immediately follows that qword.
-    // SAFETY: the range bounds above cover both fixed state words.
-    let (saved_base, fs_saved_ptr, fs_saved) = unsafe {
-        let flag = state_start.add(core::mem::size_of::<u64>());
-        (
-            core::ptr::read_unaligned(state_start.cast::<u64>()),
-            flag,
-            core::ptr::read_volatile(flag),
-        )
-    };
+    // SAFETY: both name live, kernel-owned variables.
+    let (saved_base, fs_saved) =
+        unsafe { (core::ptr::read_unaligned(base), core::ptr::read_volatile(fs_saved_ptr)) };
     if let Some(value) = saved_fs_base(fs_saved, saved_base) {
         // SAFETY: the saved value came from this process's IA32_FS_BASE state.
         unsafe { write_fs_base(value) };

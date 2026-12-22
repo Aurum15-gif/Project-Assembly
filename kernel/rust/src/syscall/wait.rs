@@ -1,4 +1,4 @@
-//! Linux wait4(2) and waitid(2) argument validation for the one-task model.
+//! Linux wait4(2) and waitid(2) argument validation, then the search for a child.
 
 const ECHILD: i64 = -10;
 const EINVAL: i64 = -22;
@@ -7,17 +7,31 @@ const WAITID_VALID_OPTIONS: u32 = 0xe100_000f;
 const WAITID_EVENT_OPTIONS: u32 = 0x0000_000e;
 const P_PIDFD: u32 = 3;
 
-/// Validate wait4 options, then report that this task has no children.
-pub fn wait4(options: u64) -> i64 {
+#[cfg(target_os = "none")]
+use crate::process::kernel as children;
+
+/// Tests outside the kernel have no children.
+#[cfg(not(target_os = "none"))]
+mod children {
+    pub fn wait4(_pid: i32, _status: u64, _options: u32, _usage: u64) -> i64 {
+        super::ECHILD
+    }
+    pub fn waitid(_kind: u32, _id: u32, _info: u64, _options: u32, _usage: u64) -> i64 {
+        super::ECHILD
+    }
+}
+
+/// wait4(pid, status, options, usage)
+pub fn wait4(pid: u64, status: u64, options: u64, usage: u64) -> i64 {
     let options = options as u32;
     if options & !WAIT4_VALID_OPTIONS != 0 {
         return EINVAL;
     }
-    ECHILD
+    children::wait4(pid as i32, status, options, usage)
 }
 
-/// Validate waitid's id type/options, then report that no child can be waited on.
-pub fn waitid(id_type: u64, options: u64) -> i64 {
+/// waitid(id_type, id, info, options, usage)
+pub fn waitid(id_type: u64, id: u64, info: u64, options: u64, usage: u64) -> i64 {
     let id_type = id_type as u32;
     let options = options as u32;
     if id_type > P_PIDFD
@@ -26,12 +40,23 @@ pub fn waitid(id_type: u64, options: u64) -> i64 {
     {
         return EINVAL;
     }
-    ECHILD
+    if id_type == P_PIDFD {
+        return ECHILD; // A pidfd names its owner, which is not its own child.
+    }
+    children::waitid(id_type, id as u32, info, options, usage)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn wait4(options: u64) -> i64 {
+        super::wait4(u64::MAX, 0, options, 0)
+    }
+
+    fn waitid(id_type: u64, options: u64) -> i64 {
+        super::waitid(id_type, 0, 0, options, 0)
+    }
 
     #[test]
     fn wait4_validates_option_bits_before_reporting_no_children() {

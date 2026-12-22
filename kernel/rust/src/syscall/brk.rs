@@ -4,6 +4,7 @@ use core::ptr;
 
 #[allow(non_upper_case_globals)]
 #[no_mangle]
+#[cfg_attr(target_os = "none", link_section = ".bss.process_state")]
 pub static mut kernel_user_current_break: u64 = 0;
 
 #[cfg(not(test))]

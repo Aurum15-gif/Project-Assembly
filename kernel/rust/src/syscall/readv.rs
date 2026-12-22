@@ -529,7 +529,7 @@ pub extern "sysv64" fn kernel_user_readv(fd: u64, iov: u64, iovcnt: u64) -> i64 
     match target {
         // The console has no input source yet, so validated iovecs observe EOF.
         ReadvTarget::Console => 0,
-        ReadvTarget::Pipe(index) => readv_pipe(index, iov, iovcnt),
+        ReadvTarget::Pipe(index) => fd_table::wait_if_blocking(fd, readv_pipe(index, iov, iovcnt)),
         ReadvTarget::Device(index) => readv_device(index, iov, iovcnt),
         ReadvTarget::Ext4(index) => readv_regular_file(index, iov, iovcnt),
     }

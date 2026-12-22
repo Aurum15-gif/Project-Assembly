@@ -76,7 +76,7 @@ SECTIONS
         KEEP(*(.bss.fault_armed))
         KEEP(*(.bss.fault_record))
         fault_diagnostics_end = .;
-        /* Cleared as a whole when a program ends. */
+        /* One copy per process, saved in a page while another one runs. */
         . = ALIGN(16);
         kernel_user_process_state_start = .;
         KEEP(*(.bss.process_state))
@@ -116,6 +116,8 @@ SECTIONS
            "fault storage must cover the armed byte and ten aligned words")
     ASSERT(arch_serial_write_end > arch_serial_write,
            "fatal UART routine must have a nonempty verified extent")
+    ASSERT(kernel_user_process_state_end - kernel_user_process_state_start <= 4096,
+           "the state of one process must fit into a page")
     ASSERT(serial_ready_end - serial_ready == 1,
            "serial readiness must occupy one BSS byte")
     ASSERT(__kernel_header_start == 0,

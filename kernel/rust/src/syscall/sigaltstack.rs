@@ -28,6 +28,7 @@ const DISABLED: AltStackState = AltStackState {
     enabled: false,
 };
 
+#[cfg_attr(target_os = "none", link_section = ".bss.process_state")]
 static mut ALTSTACK_STATE: AltStackState = DISABLED;
 
 pub(super) fn reset() {

@@ -51,7 +51,7 @@ fn validate_header(address: u64, operation: CapabilityOperation) -> Result<(), i
     if pid < 0 {
         return Err(ERRNO_EINVAL);
     }
-    if pid != 0 && pid != 1 {
+    if pid != 0 && pid as u64 != super::task_identity::own_pid() {
         return Err(match operation {
             CapabilityOperation::Get => ERRNO_ESRCH,
             CapabilityOperation::Set => ERRNO_EPERM,

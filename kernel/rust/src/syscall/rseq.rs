@@ -26,6 +26,7 @@ impl RseqRegistration {
     };
 }
 
+#[cfg_attr(target_os = "none", link_section = ".bss.process_state")]
 static mut RSEQ_STATE: RseqRegistration = RseqRegistration::EMPTY;
 
 fn rseq_with_validator<F>(

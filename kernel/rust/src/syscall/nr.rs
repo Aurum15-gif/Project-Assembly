@@ -191,6 +191,7 @@ pub const GETSOCKOPT: u64 = 55;
 pub const CLONE: u64 = 56;
 pub const FORK: u64 = 57;
 pub const VFORK: u64 = 58;
+pub const PAUSE: u64 = 34;
 pub const SEMGET: u64 = 64;
 pub const SEMOP: u64 = 65;
 pub const SEMCTL: u64 = 66;

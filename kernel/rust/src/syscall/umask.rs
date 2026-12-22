@@ -5,6 +5,7 @@ const PERMISSION_MASK: u32 = 0o777;
 
 #[allow(non_upper_case_globals)]
 #[no_mangle]
+#[cfg_attr(target_os = "none", link_section = ".bss.process_state")]
 pub static mut kernel_user_umask_xor: u32 = 0;
 
 #[cfg(target_os = "none")]

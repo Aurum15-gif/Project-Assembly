@@ -1,0 +1,544 @@
+//! Processes on the real machine: their registers, memory and variables.
+
+use super::*;
+use crate::irq_frame::IrqFrame;
+use crate::mm::user_memory::{kernel as memory, PAGE};
+use crate::syscall::{fd_table, nr, plan_query::kernel_user_range_writable, set_tid_address};
+use core::arch::asm;
+use core::mem::size_of;
+
+const EAGAIN: i64 = -11;
+const EFAULT: i64 = -14;
+const EINTR: i64 = -4;
+const FS_BASE: u32 = 0xC000_0100;
+
+/// About ten milliseconds on the target. A process that keeps making system
+/// calls gives way to others after this long.
+const TURN: u64 = 1 << 25;
+
+/// What the current system call wants to happen when it returns.
+#[derive(Clone, Copy)]
+enum Request {
+    None,
+    Again,
+    Sleep(u64),
+    Yield,
+    Lend(u32),
+}
+
+static mut TABLE: Table = Table::EMPTY;
+static mut REQUEST: Request = Request::None;
+static mut TURN_START: u64 = 0;
+
+extern "C" {
+    static mut kernel_user_process_state_start: u8;
+    static mut kernel_user_process_state_end: u8;
+    static mut kernel_user_cwd_node: u64;
+}
+
+macro_rules! address {
+    ($symbol:path) => {{
+        let value: u64;
+        // SAFETY: LEA only computes a resident symbol's address.
+        unsafe {
+            asm!("lea {}, [rip + {}]", out(reg) value, sym $symbol,
+                options(nomem, nostack, preserves_flags));
+        }
+        value
+    }};
+}
+
+/// The saved registers of a process that is not running, in one frame. The
+/// floating-point area starts at a multiple of 64, as `xsave` needs.
+#[repr(C, align(64))]
+struct Registers {
+    frame: IrqFrame,
+    fs_base: u64,
+    floating_point: FloatingPoint,
+}
+
+/// Room for x87, SSE, AVX and AVX-512 state.
+#[repr(C, align(64))]
+struct FloatingPoint([u8; 2752]);
+
+/// The parts of the extended state that fit into `FloatingPoint`.
+const STATE_PARTS: u32 = 0xE7;
+
+const _: () = assert!(size_of::<Registers>() <= PAGE as usize);
+
+fn table() -> &'static mut Table {
+    // SAFETY: system calls run one at a time with interrupts off. Every
+    // caller finishes with this reference before another one is taken.
+    let table = unsafe { &mut *(address!(TABLE) as *mut Table) };
+    if !table.is_ready() {
+        table.reset();
+    }
+    table
+}
+
+fn request(value: Request) {
+    // SAFETY: only the system call in progress uses this word.
+    unsafe { (address!(REQUEST) as *mut Request).write(value) }
+}
+
+fn take_request() -> Request {
+    // SAFETY: as for `request`.
+    let value = unsafe { (address!(REQUEST) as *const Request).read() };
+    request(Request::None);
+    value
+}
+
+fn time() -> u64 {
+    // SAFETY: RDTSC only reads the processor's counter.
+    unsafe { core::arch::x86_64::_rdtsc() }
+}
+
+/// The variables that belong to the running process.
+fn variables() -> (*mut u8, usize) {
+    let start = address!(kernel_user_process_state_start);
+    let end = address!(kernel_user_process_state_end);
+    // The linker script keeps this range no longer than a page.
+    (start as *mut u8, end.saturating_sub(start).min(PAGE) as usize)
+}
+
+fn extended_state() -> bool {
+    let cr4: u64;
+    // SAFETY: reads a control register at CPL0.
+    unsafe { asm!("mov {}, cr4", out(reg) cr4, options(nomem, nostack, preserves_flags)) };
+    cr4 & (1 << 18) != 0
+}
+
+fn save_floating_point(area: &mut FloatingPoint) {
+    let area = core::ptr::addr_of_mut!(area.0);
+    // SAFETY: the area is aligned and large enough for the selected parts.
+    // The kernel uses no floating point, so the registers are the process's.
+    unsafe {
+        if extended_state() {
+            asm!("xsave64 [{}]", in(reg) area, in("eax") STATE_PARTS, in("edx") 0, options(nostack));
+        } else {
+            asm!("fxsave64 [{}]", in(reg) area, options(nostack));
+        }
+    }
+}
+
+fn load_floating_point(area: &FloatingPoint) {
+    let area = core::ptr::addr_of!(area.0);
+    // SAFETY: `save_floating_point` wrote this area on this machine.
+    unsafe {
+        if extended_state() {
+            asm!("xrstor64 [{}]", in(reg) area, in("eax") STATE_PARTS, in("edx") 0, options(nostack));
+        } else {
+            asm!("fxrstor64 [{}]", in(reg) area, options(nostack));
+        }
+    }
+}
+
+fn read_fs_base() -> u64 {
+    let (low, high): (u32, u32);
+    // SAFETY: this register exists on every x86-64 processor.
+    unsafe {
+        asm!("rdmsr", in("ecx") FS_BASE, out("eax") low, out("edx") high,
+            options(nomem, nostack, preserves_flags));
+    }
+    u64::from(high) << 32 | u64::from(low)
+}
+
+fn write_fs_base(value: u64) {
+    // SAFETY: the value was read from this register or checked by the caller
+    // to be a user address, so it is canonical. The kernel does not use FS.
+    unsafe {
+        asm!("wrmsr", in("ecx") FS_BASE, in("eax") value as u32, in("edx") (value >> 32) as u32,
+            options(nostack, preserves_flags));
+    }
+}
+
+/// Save the running process as it will continue: with `frame`, and with its
+/// variables and floating-point registers as they are now.
+fn save(process: &Process, frame: &IrqFrame, fs_base: u64) {
+    // SAFETY: both are whole frames that belong to this process alone, seen
+    // through the direct map.
+    let (registers, copy) = unsafe {
+        (&mut *(memory::alias(process.registers) as *mut Registers),
+            memory::alias(process.variables) as *mut u8)
+    };
+    registers.frame = *frame;
+    registers.fs_base = fs_base;
+    save_floating_point(&mut registers.floating_point);
+    let (start, length) = variables();
+    // SAFETY: the resident range fits into the frame and does not overlap it.
+    unsafe { core::ptr::copy_nonoverlapping(start, copy, length) };
+}
+
+fn load(process: &Process, frame: &mut IrqFrame) {
+    // SAFETY: as for `save`, which filled both frames.
+    let (registers, copy) = unsafe {
+        (&*(memory::alias(process.registers) as *const Registers),
+            memory::alias(process.variables) as *const u8)
+    };
+    *frame = registers.frame;
+    write_fs_base(registers.fs_base);
+    load_floating_point(&registers.floating_point);
+    let (start, length) = variables();
+    // SAFETY: the same range and length as in `save`.
+    unsafe { core::ptr::copy_nonoverlapping(copy, start, length) };
+    // SAFETY: a live process's root, which maps the kernel like every other.
+    unsafe { memory::set_root(process.root) };
+}
+
+/// Forget all processes but the first, before a new program starts.
+pub fn reset() {
+    table().reset();
+    request(Request::None);
+}
+
+/// The running process, or the one with this pid.
+pub fn find(pid: u32) -> Option<Process> {
+    table().find(pid)
+}
+
+/// The page-table root the running process should be on. The first process
+/// uses the root its loader made until another process exists.
+pub fn current_root(first: u64) -> u64 {
+    match table().current().root {
+        0 => first,
+        root => root,
+    }
+}
+
+/// The working directories of the processes that are not running.
+pub fn parked_directories() -> impl Iterator<Item = u64> {
+    table().parked().map(|process| process.directory)
+}
+
+pub fn set_group(pid: u32, group: i32) -> i64 {
+    table().set_group(pid, group)
+}
+
+pub fn new_session() -> i64 {
+    table().new_session()
+}
+
+/// Make this system call again after another process has done something. The
+/// call must not have changed anything yet; what it returns now counts only
+/// if no other process is alive, as then nothing could ever end the wait.
+pub fn wait_for_others() {
+    if table().parked().next().is_some() {
+        request(Request::Again);
+    }
+}
+
+/// Let this system call return no earlier than this processor time.
+pub fn sleep_until(deadline: u64) {
+    request(Request::Sleep(deadline));
+}
+
+pub fn give_way() -> i64 {
+    request(Request::Yield);
+    0
+}
+
+/// `pause`: signals cannot interrupt it yet.
+pub fn pause() -> i64 {
+    wait_for_others();
+    EINTR
+}
+
+/// What to do after a system call.
+pub enum Next {
+    /// Return to user mode with the frame.
+    Return,
+    /// Run the system call in the frame.
+    Call,
+    /// The first process has ended.
+    Stop,
+}
+
+/// Finish the system call `number` and choose who runs next. `ended` says
+/// that the call ended its process; the frame then holds the reason.
+pub fn finish_call(frame: &mut IrqFrame, number: u64, ended: bool) -> Next {
+    let wanted = take_request();
+    let table = table();
+    let running = table.current();
+    if ended {
+        if running.pid == INIT {
+            end_all(table);
+            return Next::Stop;
+        }
+        end(table, &running, frame, number);
+    } else {
+        let state = match wanted {
+            Request::Again => {
+                frame.rax = number;
+                State::Retry(table.changes)
+            }
+            Request::Sleep(deadline) => State::Sleeping(deadline),
+            Request::Lend(child) => State::Lent(child),
+            Request::None | Request::Yield => State::Ready,
+        };
+        if !matches!(wanted, Request::Again) {
+            table.changes = table.changes.wrapping_add(1);
+        }
+        // SAFETY: only this function uses the word.
+        let started = unsafe { (address!(TURN_START) as *const u64).read() };
+        if matches!(wanted, Request::None) && time().wrapping_sub(started) < TURN {
+            return Next::Return;
+        }
+        if let Some(process) = table.current_mut() {
+            process.state = state;
+            // SAFETY: the running process's own word.
+            process.directory = unsafe { (address!(kernel_user_cwd_node) as *const u64).read() };
+        }
+    }
+
+    let again = loop {
+        if let Some(again) = table.switch(time()) {
+            break again;
+        }
+        core::hint::spin_loop();
+    };
+    // SAFETY: as above.
+    unsafe { (address!(TURN_START) as *mut u64).write(time()) };
+    let next = table.current();
+    if next.pid != running.pid {
+        if !ended {
+            save(&running, frame, read_fs_base());
+        }
+        load(&next, frame);
+    }
+    if again { Next::Call } else { Next::Return }
+}
+
+/// The first process has ended: free the memory of all processes. Its own
+/// address space and the shared files are cleared before the next one starts.
+fn end_all(table: &mut Table) {
+    let first = table.current();
+    for process in table.parked() {
+        if !process.borrowed {
+            memory::free_space(process.root);
+        }
+        memory::free_frame(process.registers);
+        memory::free_frame(process.variables);
+    }
+    memory::free_frame(first.registers);
+    memory::free_frame(first.variables);
+    table.reset();
+}
+
+/// Close what the running process holds and leave a zombie.
+fn end(table: &mut Table, running: &Process, frame: &IrqFrame, number: u64) {
+    for fd in 0..fd_table::NOFILE_LIMIT as u64 {
+        fd_table::kernel_user_fd_release_impl(fd);
+    }
+    // An exit call gives a code. Anything else was a fatal signal, which the
+    // call reported the way a shell does.
+    let status = if matches!(number, nr::EXIT | nr::EXIT_GROUP) {
+        (frame.rdi as u32 & 0xff) << 8
+    } else {
+        frame.rdi as u32 & 0x7f
+    };
+    // Leave the page tables before their frames are freed. The first process
+    // is always there.
+    if let Some(first) = table.find(INIT) {
+        // SAFETY: a live process's root.
+        unsafe { memory::set_root(first.root) };
+    }
+    if !running.borrowed {
+        memory::free_space(running.root);
+    }
+    memory::free_frame(running.registers);
+    memory::free_frame(running.variables);
+    table.end_current(status);
+}
+
+const CLONE_VM: u64 = 0x100;
+const CLONE_VFORK: u64 = 0x4000;
+const CLONE_SETTLS: u64 = 0x8_0000;
+const CLONE_PARENT_SETTID: u64 = 0x10_0000;
+const CLONE_CHILD_CLEARTID: u64 = 0x20_0000;
+const CLONE_CHILD_SETTID: u64 = 0x100_0000;
+/// The low byte is the signal for the parent; the others change nothing for
+/// a new process or are hints.
+const CLONE_ACCEPTED: u64 = 0xff | CLONE_VM | CLONE_VFORK | CLONE_SETTLS | CLONE_PARENT_SETTID
+    | CLONE_CHILD_CLEARTID | CLONE_CHILD_SETTID;
+
+/// `fork`, `vfork` and the forms of `clone` that make a process.
+pub fn create(frame: &IrqFrame) -> i64 {
+    let (flags, stack, parent_tid, child_tid, tls) = match frame.rax {
+        nr::FORK => (0, 0, 0, 0, 0),
+        nr::VFORK => (CLONE_VM | CLONE_VFORK, 0, 0, 0, 0),
+        _ => (frame.rdi & 0xffff_ffff, frame.rsi, frame.rdx, frame.r10, frame.r8),
+    };
+    // Shared memory is possible only while the parent waits for the child.
+    if flags & !CLONE_ACCEPTED != 0 || flags & (CLONE_VM | CLONE_VFORK) == CLONE_VM {
+        return EAGAIN;
+    }
+    if flags & CLONE_SETTLS != 0 && tls >= crate::mm::user_memory::USER_END {
+        return EPERM;
+    }
+    if flags & CLONE_PARENT_SETTID != 0 && kernel_user_range_writable(parent_tid, 4) == 0 {
+        return EFAULT;
+    }
+    let table = table();
+    if !table.has_room() {
+        return EAGAIN;
+    }
+    if !prepare_to_switch(table) {
+        return ENOMEM;
+    }
+
+    let borrowed = flags & CLONE_VM != 0;
+    let mut child = Process { borrowed, ..Process::NONE };
+    (child.registers, child.variables) = (memory::zero_frame(), memory::zero_frame());
+    let root = if borrowed { Some(table.current().root) } else { memory::copy_space() };
+    let pid = match root {
+        Some(root) if child.registers != 0 && child.variables != 0 => {
+            child.root = root;
+            // SAFETY: the running process's own word.
+            child.directory = unsafe { (address!(kernel_user_cwd_node) as *const u64).read() };
+            table.add_child(child)
+        }
+        _ => None,
+    };
+    let Some(pid) = pid else {
+        if let (Some(root), false) = (root, borrowed) {
+            memory::free_space(root);
+        }
+        memory::free_frame(child.registers);
+        memory::free_frame(child.variables);
+        return ENOMEM;
+    };
+
+    let mut start = *frame;
+    start.rax = 0;
+    if stack != 0 {
+        start.rsp = stack;
+    }
+    let fs_base = if flags & CLONE_SETTLS != 0 { tls } else { read_fs_base() };
+    let own = set_tid_address::replace(if flags & CLONE_CHILD_CLEARTID != 0 { child_tid } else { 0 });
+    save(&child, &start, fs_base);
+    set_tid_address::replace(own);
+    for fd in 0..fd_table::NOFILE_LIMIT as u64 {
+        let state = fd_table::kernel_user_fd_state_impl(fd);
+        if state != 0 {
+            fd_table::kernel_user_fd_acquire_impl(fd, state);
+        }
+    }
+
+    if flags & CLONE_CHILD_SETTID != 0 {
+        // As on Linux, a bad address is ignored.
+        memory::write_word(child.root, child_tid, pid);
+    }
+    if flags & CLONE_PARENT_SETTID != 0 {
+        // SAFETY: this range was checked above and is still mapped.
+        unsafe { (parent_tid as *mut u32).write_unaligned(pid) };
+    }
+    if flags & CLONE_VFORK != 0 {
+        request(Request::Lend(pid));
+    }
+    i64::from(pid)
+}
+
+const ENOMEM: i64 = -12;
+
+/// Give the running process what it needs to be switched away from. Only the
+/// first process can lack it.
+fn prepare_to_switch(table: &mut Table) -> bool {
+    let Some(process) = table.current_mut() else { return false };
+    if process.root == 0 {
+        process.root = memory::current_root();
+    }
+    if process.registers == 0 {
+        process.registers = memory::zero_frame();
+    }
+    if process.variables == 0 {
+        process.variables = memory::zero_frame();
+    }
+    process.registers != 0 && process.variables != 0
+}
+
+const WNOHANG: u32 = 1;
+const WEXITED: u32 = 4;
+const WNOWAIT: u32 = 0x0100_0000;
+const RUSAGE_BYTES: u64 = 144;
+const SIGINFO_BYTES: u64 = 128;
+
+fn clear(address: u64, length: u64) {
+    // SAFETY: the caller has checked that the process may write the range.
+    unsafe { core::ptr::write_bytes(address as *mut u8, 0, length as usize) };
+}
+
+/// `wait4`, after its options were checked. No resource use is measured.
+pub fn wait4(pid: i32, status: u64, options: u32, usage: u64) -> i64 {
+    let table = table();
+    let children = Children::from_wait4(pid, table.current().group);
+    let found = match table.wait(children, false) {
+        Ok(Some(found)) => found,
+        Ok(None) if options & WNOHANG != 0 => return 0,
+        Ok(None) => {
+            wait_for_others();
+            return EINTR;
+        }
+        Err(error) => return error,
+    };
+    if (status != 0 && kernel_user_range_writable(status, 4) == 0)
+        || (usage != 0 && kernel_user_range_writable(usage, RUSAGE_BYTES) == 0)
+    {
+        return EFAULT;
+    }
+    if status != 0 {
+        // SAFETY: checked above; user memory may be unaligned.
+        unsafe { (status as *mut u32).write_unaligned(found.1) };
+    }
+    if usage != 0 {
+        clear(usage, RUSAGE_BYTES);
+    }
+    let _ = table.wait(Children::Pid(found.0), true);
+    i64::from(found.0)
+}
+
+/// `waitid`, after its options were checked. `info` receives a `siginfo_t`.
+pub fn waitid(kind: u32, id: u32, info: u64, options: u32, usage: u64) -> i64 {
+    const SIGCHLD: u32 = 17;
+    const CLD_EXITED: u32 = 1;
+    const CLD_KILLED: u32 = 2;
+    let table = table();
+    let children = match kind {
+        0 => Children::Any,
+        1 => Children::Pid(id),
+        2 => Children::Group(if id == 0 { table.current().group } else { id }),
+        _ => return EINVAL,
+    };
+    let found = match table.wait(children, false) {
+        Ok(found) if options & WEXITED != 0 => found,
+        Ok(_) => None,
+        Err(error) => return error,
+    };
+    if found.is_none() && options & WNOHANG == 0 {
+        wait_for_others();
+        return EINTR;
+    }
+    if (info != 0 && kernel_user_range_writable(info, SIGINFO_BYTES) == 0)
+        || (usage != 0 && kernel_user_range_writable(usage, RUSAGE_BYTES) == 0)
+    {
+        return EFAULT;
+    }
+    if usage != 0 {
+        clear(usage, RUSAGE_BYTES);
+    }
+    if info != 0 {
+        clear(info, SIGINFO_BYTES);
+        if let Some((pid, status)) = found {
+            let signal = status & 0x7f;
+            let (code, value) =
+                if signal == 0 { (CLD_EXITED, status >> 8) } else { (CLD_KILLED, signal) };
+            for (offset, word) in [(0, SIGCHLD), (8, code), (16, pid), (24, value)] {
+                // SAFETY: inside the record checked above.
+                unsafe { (info.wrapping_add(offset) as *mut u32).write_unaligned(word) };
+            }
+        }
+    }
+    if let Some((pid, _)) = found.filter(|_| options & WNOWAIT == 0) {
+        let _ = table.wait(Children::Pid(pid), true);
+    }
+    0
+}

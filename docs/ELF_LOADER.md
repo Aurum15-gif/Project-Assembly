@@ -371,15 +371,30 @@ low eight status bits, restores the kernel FS base if necessary and sets
 up the return to the kernel stack.
 
 The initial task is PID and TID 1 with parent 0, process group 1 and session
-1. Group and session queries accept PID 0 or 1. A negative destination group
+1. Group and session queries accept PID 0 or any existing process. A negative destination group
 takes precedence over PID lookup in `setpgid`. The session leader cannot
 change group or create a new session.
 
 Signal probes check the signal number and target before consulting the
-disposition. The single-task model discards ignored signals, default job
+disposition. The kernel discards ignored signals, default job
 control stops and default-ignore signals. Installed user handlers still
 return `ENOSYS`. Before a fresh task starts, process reset clears the
 dispositions and blocked mask and disables the alternate signal stack.
+
+### Several processes
+
+`process.rs` holds the table of processes and decides who runs;
+`process/kernel.rs` does the work on the machine. There is one kernel stack
+and no switch inside a system call. After each call `finish_call` either
+returns to the same process or saves its registers, floating-point state, FS
+base and per-process variables (the `.bss.process_state` section) in two
+frames, and loads those of the next process with its page-table root.
+
+A call that must wait returns before it has changed anything and is made again
+once another call has completed. `fork` copies every user page; the entries
+for kernel mappings are shared, so the kernel runs on any process's root. Only
+the first process's root is registered with the paging code, so ext4 disk
+access passes through it. When the first process ends, all others end with it.
 
 ### Single-node page queries
 
@@ -445,15 +460,15 @@ relocation table.
 also run by CI's boot step) stores the probe executable built from
 `tools/fixtures/init_probe.asm` as `/init`. The probe checks its entry stack,
 `brk`, `mmap` with and without a file, `mprotect`, `munmap`, `/dev/zero`,
-`/dev/null`, `arch_prctl(ARCH_SET_FS)`, `RLIMIT_STACK` and
-`getpid` from CPL3 and exits with status 6 + argc, 7 as `/init`. A second boot
+`/dev/null`, `arch_prctl(ARCH_SET_FS)`, `RLIMIT_STACK`,
+`getpid`, `fork`, `vfork`, `wait4` and a pipe between processes from CPL3 and exits with status 6 + argc, 7 as `/init`. A second boot
 stores it without execute permission and requires failure status `0x20D`.
 A script boot makes `/init` the script `#!/init-link -x  y`, where
 `/init-link` is a symbolic link to the probe; the probe checks argv
 `{"/init-link", "-x  y", "/init"}` and exits with status 9. Another boot
 names a missing script interpreter and requires failure status `0xB02`.
 
-Limits: there is one process at a time. Whether `/init` exits or fails,
+Limits: whether `/init` exits or fails,
 startup continues to the ready state; nothing reaps it or starts it again.
 The smoke's root is unregistered, but its frames and page tables are not
 reclaimed, a bounded one-time leak. Nested `#!` interpreters, the vDSO (`AT_SYSINFO_EHDR`) and `AT_MINSIGSTKSZ`

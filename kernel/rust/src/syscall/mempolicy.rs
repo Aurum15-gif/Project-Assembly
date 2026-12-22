@@ -7,6 +7,7 @@ use super::IrqFrame;
 
 #[allow(non_upper_case_globals)]
 #[no_mangle]
+#[cfg_attr(target_os = "none", link_section = ".bss.process_state")]
 pub static mut kernel_user_mempolicy: u8 = 0;
 
 #[cfg(target_os = "none")]

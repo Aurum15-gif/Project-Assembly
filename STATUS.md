@@ -225,26 +225,24 @@ Rust implements fallocate(2) mode-zero allocation for writable regular files, ma
 The Rust syscall dispatcher reads the validated interrupt frame and routes
 task identity, CPU affinity, priority bounds, round-robin interval, yield,
 resource usage, interval timer queries, personality and thread registration
-and futex calls. Rust owns the initial task identity and enforces the PID
-and session leader rules for getpgid, getsid, setpgid and setsid. Rust
+and futex calls. The process table answers and enforces the PID and session
+leader rules for getpgid, getsid, setpgid and setsid. Rust
 implements self-process `pidfd_open`, `pidfd_send_signal`, `pidfd_getfd` and
-`process_mrelease`. Pidfds are real descriptor-table entries for the one
-initial process; signal delivery uses the existing process signal policy and
+`process_mrelease`. Pidfds are real descriptor-table entries for the
+calling process; signal delivery uses the existing process signal policy and
 `pidfd_getfd` returns a close-on-exec duplicate. A live self-target for
 `process_mrelease` correctly returns `EINVAL` because it is not exiting.
 Cross-process pidfds, custom siginfo payloads, process-exit readiness and
-child reaping remain unavailable until general process objects and signal
-frames are implemented. The CPL3 `/init` probe checks pidfd creation,
+signal frames are not implemented. The CPL3 `/init` probe checks pidfd creation,
 close-on-exec, self-signal zero, self-`getfd`, live-target `process_mrelease`
 and invalid pidfd arguments.
 
 Rust implements `process_vm_readv` and `process_vm_writev` within the
-single initial task. It imports both iovec arrays before copying, checks the
+calling process. It imports both iovec arrays before copying, checks the
 correct read/write permissions for every nonempty range, supports overlapping
 self-copies and returns the shorter stream length. Flags, oversized iovec
 counts and aggregate lengths return `EINVAL`; non-current PIDs return
-`ESRCH`. Cross-process transfers remain unsupported until process objects
-and cross-address-space access are implemented.
+`ESRCH`; transfers between processes are not supported yet.
 
 The rseq registration/unregistration state, 32-byte alignment and length checks,
 and initial cpu_id_start/cpu_id clearing are Rust. The unshare no-op flag mask and setns descriptor validation are also handled
@@ -300,9 +298,8 @@ are Rust-owned; clock selection, TSC conversions, user ranges and capability
 checks remain in the Rust clock module.
 
 Rust dispatches nanosleep and clock_nanosleep to the Rust timespec validation,
-TSC deadline and calibrated spin-wait routines; scheduler wait queues and
-interrupted remainder handling are not implemented in the current single-task
-model.
+TSC deadline routines. Other processes run during a sleep; signals cannot
+interrupt one yet.
 
 The read-only `adjtimex` and `clock_adjtime` paths validate clock IDs,
 capabilities and modes and fill the unsynchronized timex record in Rust.
@@ -415,8 +412,16 @@ private-expedited registration flag for each process.
 The sched_rr_get_interval PID validation and zeroed 16-byte timespec copy-out
 are Rust; the scheduler quantum remains zero in the current task model.
 
-The wait4 and waitid option/id-type validation and no-child ECHILD result are
-Rust; child status and resource-usage collection remain unimplemented.
+`fork`, `vfork` and the process forms of `clone` create processes
+(`kernel/rust/src/process.rs`, [docs/ELF_LOADER.md](docs/ELF_LOADER.md)). A
+child gets a complete copy of its parent's memory, or borrows it until it ends
+after `vfork`, and shares the open files. Up to 64 processes take turns on the
+boot processor whenever a system call waits, yields, or has used up its turn;
+a program that makes no system calls is not interrupted. `wait4` and `waitid`
+collect ended children, children of an ended process go to the first one, and
+blocking reads and writes of pipes and eventfds wait for the other side. The
+CPL3 `/init` probe checks separate and shared memory, a pipe wait and exit
+status collection. Resource usage is reported as zero.
 
 Rust validates and clears the complete rt_sigpending output set. The one-task
 model has no pending signals.
@@ -427,7 +432,7 @@ no waiters: wake succeeds, mismatched values return EAGAIN and matching waits
 time out.
 
 Rust routes signal calls and exit requests. It validates kill, tkill and
-tgkill targets, handles probes and ignored signals, and passes terminating
+tgkill targets, sends signals only to the caller itself, handles probes and ignored signals, and passes terminating
 signals to the kernel exit path. Process reset clears the action table, mask
 and alternate stack. The exit adapter restores a saved FS base, truncates the
 exit status to eight bits, and prepares the CPL0 IRET frame in Rust; the
@@ -438,8 +443,8 @@ The sched_getaffinity PID/length validation, writable mask check and CPU-0
 mask output are Rust.
 
 The poll descriptor-array validation and readiness reporting for console,
-ext4, eventfd and pipe descriptors are Rust. The one-task model does not wait
-for poll timeouts.
+ext4, eventfd and pipe descriptors are Rust. poll does not wait for its
+timeout yet.
 
 Rust dispatches the single-node `mbind`, `set_mempolicy`,
 `get_mempolicy`, `set_mempolicy_home_node`, `migrate_pages` and
@@ -525,17 +530,17 @@ Already in place: the test and its pinned image; on-demand ext4 metadata and
 data reads at Debian scale; PIE and interpreter loading with `AT_BASE`;
 file-backed `mmap`, `mprotect` and `munmap` for the dynamic linker; the device
 files `/dev/console`, `tty`, `ttyS0`, `null`, `zero`, `full`, `random` and
-`urandom`; a single init-task identity record.
+`urandom`; `fork`, `vfork`, process `clone`, `wait4` and `waitid`.
 
 Still missing:
 
 - **Memory:** writable `MAP_SHARED` files, `mremap`, `MADV_DONTNEED`, a heap
   over 1 MiB, and page faults that end the program instead of the kernel.
-- **Processes:** `fork`/`vfork`/`clone` with copied or copy-on-write address
-  spaces and descriptor tables; `execve` from a running process; `wait4`,
-  `waitid` and `exit_group` reaping; real PIDs and `getppid`; user processes
-  on the scheduler.
-- **Signals and terminals:** signal frames and `rt_sigreturn`, `SIGCHLD`,
+- **Processes:** `execve` from a running process; copy-on-write memory;
+  interrupting a process that makes no system calls; user processes on the
+  scheduler and the other processors; `poll` and `select` that wait; more than
+  four regular files open at once in the whole system.
+- **Signals and terminals:** signals to other processes, signal frames and `rt_sigreturn`, `SIGCHLD`,
   `SIGINT`/`SIGTSTP` from the console, process groups, sessions and a
   controlling terminal.
 - **`/dev`, `/proc`, `/sys`:** console input, `ptmx`, listing the built-in
