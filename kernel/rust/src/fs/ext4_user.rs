@@ -10,8 +10,7 @@ use super::ext4_reference::ext4_namespace_inode_referenced;
 use super::ext4_rows::{
     ext4_namespace, ext4_namespace_sparse, ext4_read_original_range, ext4_snapshot_dirty_rows,
     ext4_writeback_failed, kernel_symbol_pointer, kernel_user_snapshot_dirty, namespace_find, node,
-    r32, r64, read_uses_disk, row_index, DIRTY_DATA,
-    DIRTY_SHARED_MAPPING_DATA, DIRTY_SHARED_MAPPING_PIN,
+    r32, r64, read_uses_disk, row_index, DIRTY_DATA, DIRTY_SHARED_MAPPING_DATA,
     NAMESPACE_BLOCK_SIZE, NAMESPACE_NODES, KIND_DIRECTORY,
 };
 #[cfg(target_os = "none")]
@@ -149,13 +148,14 @@ pub unsafe extern "sysv64" fn ext4_user_shared_mapping(
 /// Mark a successfully modified regular-file row in the volatile snapshot.
 ///
 /// The per-row dirty marker is omitted while the namespace is in its metadata
-/// publication state, matching the previous write path's dirty-state rules.
+/// publication state, matching the regular write path's existing dirty-state
+/// rules.
 ///
 /// # Safety
 /// The caller holds the published regular-file row pinned and serializes
 /// snapshot mutation for the duration of this update.
 #[no_mangle]
-pub unsafe extern "sysv64" fn ext4_user_mark_shared_mapping(row: u64, writable: u64) -> i64 {
+pub unsafe extern "sysv64" fn ext4_user_mark_data_dirty(row: u64) -> i64 {
     // SAFETY: reject stale or out-of-table pointers before deriving the slot.
     if !unsafe { published_row(row) } {
         return -5;
@@ -172,22 +172,63 @@ pub unsafe extern "sysv64" fn ext4_user_mark_shared_mapping(row: u64, writable: 
     // SAFETY: index is bounded by row_index to the fixed MAX_NODES table.
     // Both dirty-state globals are resident kernel-owned BSS.
     unsafe {
-        if writable != 0 {
-            match state.read_volatile() {
-                0 | 2 => {}
-                1 => return -95, // EOPNOTSUPP: the snapshot already has unsupported metadata.
-                _ => return -5,
-            }
-        }
-        let dirty = kernel_symbol_pointer!(ext4_snapshot_dirty_rows, *mut u8);
-        let slot = dirty.add(index);
-        let mut flags = slot.read_volatile() | DIRTY_SHARED_MAPPING_PIN;
-        if writable != 0 {
-            flags |= DIRTY_DATA | DIRTY_SHARED_MAPPING_DATA;
+        if state.read_volatile() != 1 {
+            let dirty = kernel_symbol_pointer!(ext4_snapshot_dirty_rows, *mut u8);
+            let slot = dirty.add(index);
+            slot.write_volatile(slot.read_volatile() | DIRTY_DATA);
             state.write_volatile(2);
         }
-        slot.write_volatile(flags);
     }
+    0
+}
+
+/// One pin per ext4 row. This cannot be inferred from the current page-table
+/// root because forked processes may retain dormant roots with shared PTEs.
+#[no_mangle]
+pub static mut EXT4_SHARED_MAPPING_PINS: [u8; MAX_NODES as usize] = [0; MAX_NODES as usize];
+
+/// Pin an ext4 row for MAP_SHARED. Writable mappings also set a sticky
+/// writeback bit so stores after fsync are included in every later sync.
+#[no_mangle]
+pub unsafe extern "sysv64" fn ext4_user_mark_shared_mapping(
+    row: u64, writable: u64,
+) -> i64 {
+    // SAFETY: reject stale or out-of-table pointers before deriving the slot.
+    if !unsafe { published_row(row) } {
+        return -5;
+    }
+    let namespace = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64;
+    let Some(nodes) = namespace.checked_add(NAMESPACE_NODES) else {
+        return -5;
+    };
+    let Some(index) = row_index(nodes, row) else {
+        return -5;
+    };
+
+    if writable != 0 {
+        let state = kernel_symbol_pointer!(kernel_user_snapshot_dirty, *const u8);
+        // SAFETY: the state byte is resident BSS and row is already validated.
+        match unsafe { state.read_volatile() } {
+            0 | 2 => {}
+            1 => return -95, // EOPNOTSUPP: the snapshot already has unsupported metadata.
+            _ => return -5,
+        }
+        // Reuse the normal write path's dirty-state transition.
+        let status = unsafe { ext4_user_mark_data_dirty(row) };
+        if status != 0 {
+            return status;
+        }
+        let dirty = kernel_symbol_pointer!(ext4_snapshot_dirty_rows, *mut u8);
+        // SAFETY: index is bounded by row_index to the fixed dirty-row table.
+        unsafe {
+            let slot = dirty.add(index);
+            slot.write_volatile(slot.read_volatile() | DIRTY_SHARED_MAPPING_DATA);
+        }
+    }
+
+    let pins = kernel_symbol_pointer!(EXT4_SHARED_MAPPING_PINS, *mut u8);
+    // SAFETY: index is bounded by row_index to the fixed shared-map pin table.
+    unsafe { pins.add(index).write_volatile(1) };
     0
 }
 
@@ -217,15 +258,14 @@ pub unsafe extern "sysv64" fn ext4_user_resize_file(row: u64, size: usize) -> i6
         let Some(index) = row_index(nodes, row) else {
             return -5;
         };
-        let shared = kernel_symbol_pointer!(ext4_snapshot_dirty_rows, *const u8);
-        if shared.add(index).read_volatile() & DIRTY_SHARED_MAPPING_PIN != 0 {
+        let shared = kernel_symbol_pointer!(EXT4_SHARED_MAPPING_PINS, *const u8);
+        if shared.add(index).read_volatile() != 0 {
             return -16; // EBUSY: another (possibly dormant) process may map the row.
         }
         let status = ext4_user_materialize_row(row);
         if status != 0 {
             return status;
         }
-        ext4_snapshot_resize(row, size)
         ext4_snapshot_resize(row, size)
     }
 }

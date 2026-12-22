@@ -141,9 +141,10 @@ The PTE records that these frames belong to the ext4 arena, not the process
 frame pool. Address-space duplication retains the same file frames, while
 unmap/free never returns them to the process pool. Extending or truncating a
 file after any `MAP_SHARED` mapping has been created returns `EBUSY`.
-The mapping pin is conservatively retained until restart: process page-table
-roots can be dormant after fork, so this avoids resizing or reusing pages
-that another process may still map, even after the current process unmaps.
+The mapping pin is stored separately from the writeback-dirty table and is
+conservatively retained until restart: process page-table roots can be
+dormant after fork, so this avoids resizing or reusing pages that another
+process may still map, even after the current process unmaps.
 
 Writable shared rows remain scheduled for data writeback after a successful
 sync. User stores through an already-writable mapping do not trap, so the
@@ -153,13 +154,7 @@ again until the system is restarted; other rows have their dirty flags cleared
 normally. Creating a writable shared mapping while the snapshot is already in
 the unsupported metadata-dirty state fails with `EOPNOTSUPP`.
 
-Writable shared rows remain scheduled for data writeback after a successful
-sync. User stores through an already-writable mapping do not trap, so the
-kernel cannot observe a later store to re-arm the dirty bit after `fsync`.
-As a correctness-first policy, each later sync writes those mapped file rows
-again until the system is restarted; other rows have their dirty flags cleared
-normally. Creating a writable shared mapping while the snapshot is already in
-the unsupported metadata-dirty state fails with `EOPNOTSUPP`.
+
 
 ## Read-only namespace
 
