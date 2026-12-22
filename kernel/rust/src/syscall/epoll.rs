@@ -304,6 +304,9 @@ impl Files for Open {
     }
 
     fn activity(&self, file: u32) -> u32 {
+        if file & fd_table::FD_EVENT_FILE != 0 {
+            return super::event_files::activity(file);
+        }
         counter(file, file & FD_PIPE_READ != 0).map_or(0, |count| *count)
     }
 }

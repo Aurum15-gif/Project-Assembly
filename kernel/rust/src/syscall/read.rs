@@ -13,6 +13,7 @@ enum ReadKind {
     Console,
     Ext4,
     EventFd,
+    EventFile,
     PipeRead,
     PipeWrite,
     Directory,
@@ -34,6 +35,9 @@ fn classify_descriptor(state: u32) -> Result<ReadKind, i64> {
     if kind & fd_table::FD_EPOLL != 0 {
         const ERRNO_EINVAL: i64 = -22;
         return Err(ERRNO_EINVAL);
+    }
+    if kind & fd_table::FD_EVENT_FILE != 0 {
+        return Ok(ReadKind::EventFile);
     }
     if kind & fd_table::FD_EXT4_READ != 0 {
         return Ok(ReadKind::Ext4);
@@ -91,6 +95,7 @@ pub fn kernel_user_read(frame: &mut IrqFrame) -> i64 {
             }
             frame.rax as i64
         }
+        ReadKind::EventFile => super::event_files::read(descriptor, frame.rsi, frame.rdx),
         ReadKind::PipeRead => {
             // SAFETY: frame is the current mutable syscall frame and the
             // adapter validates the destination before advancing the pipe.

@@ -431,7 +431,8 @@ collect ended children, children of an ended process go to the first one, and
 blocking reads and writes of pipes and eventfds wait for the other side. Up to
 32 pipes and 64 eventfds can exist at once in the whole system. `epoll`
 (`kernel/rust/src/syscall/epoll.rs`) watches them, the terminal and other
-`epoll` instances, with level, edge and one-shot reports. The
+`epoll` instances, with level, edge and one-shot reports, and also `timerfd`
+and `signalfd` (`kernel/rust/src/syscall/event_files.rs`, 32 in all). The
 CPL3 `/init` probe checks separate and shared memory, a pipe wait and exit
 status collection. Resource usage is reported as zero.
 
@@ -561,8 +562,8 @@ them, so each is built with the first item that does:
   private file pages, which keep their contents.
 - **Processes:** `execve` of non-PIE dynamic programs and of set-user-ID
   files with their owner's rights; copy-on-write memory;
-  user processes on the other processors; `timerfd`, `signalfd` and Unix
-  sockets; more than four regular files open at once in the whole system.
+  user processes on the other processors; Unix sockets; more than four
+  regular files open at once in the whole system.
 - **Signals and terminals:** stopping and continuing processes (job control),
   `alarm` and `setitimer`, `int3` as `SIGTRAP`, `vhangup`.
 - **`/dev`, `/proc`, `/sys`:** `ptmx`, listing the built-in

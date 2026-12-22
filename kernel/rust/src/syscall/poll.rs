@@ -196,6 +196,9 @@ pub(super) fn file_readiness(state: u32, events: u16) -> u16 {
     if state & fd_table::FD_EPOLL != 0 {
         return if super::epoll::is_ready(state) { events & POLLIN } else { 0 };
     }
+    if state & fd_table::FD_EVENT_FILE != 0 {
+        return if super::event_files::is_ready(state) { events & POLLIN } else { 0 };
+    }
     let kind = state & fd_table::FD_TYPE_MASK;
     let index = fd_table::object_index(kind);
     let plain = state == 0 || fd_table::is_terminal(kind) || fd_table::device_index(kind).is_some();

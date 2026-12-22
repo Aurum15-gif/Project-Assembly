@@ -24,6 +24,10 @@ const ARCH_PRCTL: u64 = 158;
 const GETTID: u64 = 186;
 const FUTEX: u64 = 202;
 const EXIT_GROUP: u64 = 231;
+const SIGNALFD: u64 = 282;
+const TIMERFD_CREATE: u64 = 283;
+const TIMERFD_SETTIME: u64 = 286;
+const RT_SIGPROCMASK: u64 = 14;
 const EPOLL_WAIT: u64 = 232;
 const EPOLL_CTL: u64 = 233;
 const TGKILL: u64 = 234;
@@ -333,6 +337,41 @@ extern "sysv64" fn write_later() -> ! {
     end_thread()
 }
 
+/// A timer and a signal wake a program that waits for both.
+fn check_event_files() -> ! {
+    const IN: u32 = 1;
+    const MILLISECOND: u64 = 1_000_000;
+    let epoll = call(EPOLL_CREATE1, [0; 6]) as u64;
+    let timer = call(TIMERFD_CREATE, [1, 0, 0, 0, 0, 0]) as u64;
+    let mask = 1u64 << (SIGUSR1 - 1);
+    let address = &raw const mask as u64;
+    require(call(RT_SIGPROCMASK, [0, address, 0, 8, 0, 0]) == 0, 120);
+    let signals = call(SIGNALFD, [u64::MAX, address, 8, 0, 0, 0]) as u64;
+    for (fd, data) in [(timer, 1), (signals, 2)] {
+        let event = [IN, data, 0];
+        require(call(EPOLL_CTL, [epoll, 1, fd, event.as_ptr() as u64, 0, 0]) == 0, 121);
+    }
+    require(look(epoll, 0).is_none(), 122);
+    let times = [0, 20 * MILLISECOND, 0, 20 * MILLISECOND];
+    require(call(TIMERFD_SETTIME, [timer, 0, times.as_ptr() as u64, 0, 0, 0]) == 0, 123);
+    require(look(epoll, -1) == Some((IN, 1)), 124);
+    let mut count = 0u64;
+    let place = &raw mut count as u64;
+    require(call(READ, [timer, place, 8, 0, 0, 0]) == 8 && count >= 1, 125);
+    // This read has to wait for the timer.
+    require(call(READ, [timer, place, 8, 0, 0, 0]) == 8 && count >= 1, 126);
+    let stop = [0u64; 4];
+    require(call(TIMERFD_SETTIME, [timer, 0, stop.as_ptr() as u64, 0, 0, 0]) == 0, 127);
+    let own = number(GETPID);
+    require(call(TGKILL, [own, own, SIGUSR1, 0, 0, 0]) == 0, 128);
+    require(look(epoll, -1) == Some((IN, 2)), 129);
+    let mut record = [0u32; 32];
+    require(call(READ, [signals, record.as_mut_ptr() as u64, 128, 0, 0, 0]) == 128, 130);
+    require(u64::from(record[0]) == SIGUSR1 && u64::from(record[3]) == own, 131);
+    require(look(epoll, 0).is_none(), 132);
+    exit(0)
+}
+
 fn check_epoll() -> ! {
     const ADD: u64 = 1;
     const MODIFY: u64 = 3;
@@ -424,6 +463,7 @@ extern "sysv64" fn run(stack: *const u64) -> ! {
         b't' => take_turns(),
         b'm' => use_many_pipes(),
         b'w' => check_epoll(),
+        b'n' => check_event_files(),
         b'f' => loop {
             core::hint::spin_loop();
         },
