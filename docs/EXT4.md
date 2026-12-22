@@ -134,8 +134,8 @@ before it is returned, so `fsync`/sync writes the changed frames.
 
 Shared mappings are supported only with a 4 KiB ext4 block size and when
 the page-rounded requested range lies within the file's page-rounded EOF.
-This keeps the mapping inside allocated backing while page-fault handling
-is not yet available. The final partial page uses the zero-filled tail of
+This keeps the mapping inside allocated backing, because its frames are mapped
+at once. The final partial page uses the zero-filled tail of
 the ext4 allocation. A read-only descriptor cannot create a writable shared
 mapping or make one writable later with `mprotect`.
 

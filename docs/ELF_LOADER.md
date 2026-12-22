@@ -373,15 +373,33 @@ space, and publishes the stack base and top from it.
 `mm/user_memory.rs` manages what the running process maps. The page tables
 hold every page, its frame and its rights: `mmap` places a mapping in the highest free range below
 `0x7FFF00000000`, and the kernel's checks of user pointers read the same
-entries. There is no page-fault path, so each page gets its frame and contents
-when it is mapped. A page without rights keeps a non-present entry with a
+entries. A page without rights keeps a non-present entry with a
 software bit set, which holds its address and its frame.
+
+A page gets its frame when it is first used. Until then its entry is not
+present but holds the rights, and for a private file mapping or a segment of a
+program started by `execve` also the row of the file and the page in it. The
+page fault (`AddressSpace::provide`) then takes a zeroed frame or reads the
+page from the file. Pages of the same file next to it, up to 16 in an aligned
+group, are read at the same time. The first and last page of a segment, which
+hold file bytes and zeros, are filled at once, as is the first process's
+program. A count for each file of its unread pages keeps the file's row.
+
+The kernel never causes such a fault: `accessible`, which every system call
+asks before it touches user memory, gives all pages of the range their frames
+first, and for writing also breaks up shared ones. If there is no memory left or
+the file cannot be read, the system call returns `EFAULT` and a program that
+touches the page gets `SIGBUS`. `mmap` succeeds without enough free memory, but not for a writable
+mapping larger than all memory.
+
+The price is one page fault for each page or group on its first use. A program
+that must not wait then can call `mlock`, which loads the range at once.
 
 A table per process keeps the file and offset of its private file mappings, up
 to 41 after joining neighbours. `fork` copies it and `exec` clears it, and it
 keeps the file's row while any process has the file mapped, even without a name
 or descriptor. With it `mremap` grows such a mapping with the file's next
-bytes, and `MADV_DONTNEED` reads the pages from the file again. When the table
+bytes, and after `MADV_DONTNEED` the pages come from the file again. When the table
 is full, further mappings work but cannot grow, and `MADV_DONTNEED` keeps their
 contents.
 
@@ -423,8 +441,11 @@ base and per-process variables (the `.bss.process_state` section) in two
 frames, and loads those of the next process with its page-table root.
 
 A call that must wait returns before it has changed anything and is made again
-once another call has completed. `fork` copies every user page; the entries
-for kernel mappings are shared, so the kernel runs on any process's root. Only
+once another call has completed. `fork` copies the page tables, and both
+processes use the same frames, read-only. A count for each frame tells how many
+more users it has. The first write to a shared frame faults and gets a copy;
+the last user writes to the frame itself. The entries
+for kernel mappings are shared too, so the kernel runs on any process's root. Only
 the first process's root is registered with the paging code, so ext4 disk
 access passes through it. When the first process ends, all others end with it.
 

@@ -282,7 +282,8 @@ running process's mappings. Mappings can be anonymous or hold a regular file,
 at a chosen, hinted or free address, with enforced read, write and execute
 rights. Private file mappings keep their inode and offset across descriptor
 closure and fork; they can grow or move with `mremap`, and `MADV_DONTNEED`
-reloads the original file bytes. `MAP_SHARED` mappings alias ext4 snapshot frames for coherent I/O and
+reloads the original file bytes. A page gets its memory when it is first used, and private file pages are
+read then. `MAP_SHARED` mappings alias ext4 snapshot frames for coherent I/O and
 writeback. Resizing a file that a process has shared-mapped returns `EBUSY`.
 
 Rust dispatches `brk(2)`, derives the initial break from the validated ELF plan, grows the heap past its pre-mapped reserve page by page, zeroes newly exposed bytes, preserves the break on invalid requests, and resets per-process break state.
@@ -410,15 +411,16 @@ checks, including real-ID versus filesystem-ID selection, final-symlink policy
 and AT_EMPTY_PATH descriptor/current-directory handling.
 
 The mincore address alignment, overflow-safe page rounding, range validation
-and resident-vector copy-out are Rust; the no-paging model reports every mapped page resident.
+and resident-vector copy-out are Rust; it reports which pages have a frame.
 
 The close_range descriptor bounds and flag validation, range clamping,
 close-on-exec marking and resource-aware descriptor release are Rust.
 
 Rust validates and rounds ranges for msync, mlock, munlock, mlock2 and
-mincore. It handles mlockall and munlockall in the resident memory model,
-madvise alignment checks and protection-key validation. `madvise` hints have
-no effect, including `MADV_DONTNEED`, and no protection keys are available.
+mincore. Pages never lose their frames, so `mlock` only loads the range, and
+munlock has no effect. mlockall only checks its flags and loads nothing. Rust
+also handles madvise alignment checks and protection-key validation. Other
+`madvise` hints than `MADV_DONTNEED` have no effect, and no protection keys are available.
 
 Rust owns membarrier validation, supported-command queries and reset of the
 private-expedited registration flag for each process.
@@ -428,7 +430,7 @@ are Rust; the scheduler quantum remains zero in the current task model.
 
 `fork`, `vfork` and the process forms of `clone` create processes
 (`kernel/rust/src/process.rs`, [docs/ELF_LOADER.md](docs/ELF_LOADER.md)). A
-child gets a complete copy of its parent's memory, or borrows it until it ends
+child gets its parent's memory, of which a page is copied when one of them writes to it, or borrows it until it ends
 after `vfork`, and shares the open files. Up to 64 processes take turns on the
 boot processor whenever a system call waits or yields, or a turn of about ten
 milliseconds is over; the local APIC timer interrupts programs that make no
@@ -571,11 +573,12 @@ them, so each is built with the first item that does:
   file that a process has shared-mapped returns `EBUSY`. File contents
   share up to 256 MiB of memory; a changed file over 4 MiB cannot be written
   back. Still missing:
-  growing a shared mapping with `mremap`, and reading file pages only when they
-  are used. A process that has more than 41 private file mappings cannot grow
+  growing a shared mapping with `mremap`; processes that use the same program or
+  library each have their own copy of the pages they use; a program's file can be
+  overwritten while it runs, and pages not read yet then have the new contents. A process that has more than 41 private file mappings cannot grow
   the others, and `MADV_DONTNEED` keeps their contents.
 - **Processes:** `execve` of non-PIE dynamic programs and of set-user-ID
-  files with their owner's rights; copy-on-write memory;
+  files with their owner's rights;
   user processes on the other processors. The whole system can
   have 252 regular files and 64 directories open at once, but no more than
   about 500 different ones, because it keeps 512 files' metadata in memory.

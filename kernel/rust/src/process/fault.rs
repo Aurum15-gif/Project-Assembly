@@ -1,7 +1,6 @@
 //! Processor exceptions a program causes, and the signals they turn into.
 
 use crate::irq_frame::IrqFrame;
-use crate::mm::user_memory::USER_END;
 
 const SIGILL: u32 = 4;
 const SIGTRAP: u32 = 5;
@@ -16,7 +15,7 @@ const INVALID_OPCODE: u64 = 6;
 const NO_SEGMENT: u64 = 11;
 const STACK: u64 = 12;
 const PROTECTION: u64 = 13;
-const PAGE_FAULT: u64 = 14;
+pub const PAGE_FAULT: u64 = 14;
 pub const X87: u64 = 16;
 const ALIGNMENT: u64 = 17;
 pub const SIMD: u64 = 19;
@@ -49,9 +48,9 @@ pub fn signal(vector: u64) -> Option<u32> {
 
 impl Fault {
     /// Describe the exception in this user-mode frame. `cr2` counts only for
-    /// a page fault, and `math` has the unmasked floating-point exceptions.
-    pub fn new(frame: &IrqFrame, cr2: u64, math: u32) -> Option<Self> {
-        const PRESENT: u64 = 1;
+    /// a page fault, and `mapped` tells whether the program has a page there, with
+    /// any rights. `math` has the unmasked floating-point exceptions.
+    pub fn new(frame: &IrqFrame, cr2: u64, mapped: bool, math: u32) -> Option<Self> {
         const USER: u64 = 4;
         const RESERVED_BIT: u64 = 8;
         const SI_KERNEL: i32 = 0x80;
@@ -68,7 +67,7 @@ impl Fault {
             X87 | SIMD => (math_code(math), frame.rip),
             ALIGNMENT => (1, 0),
             // Not mapped, or mapped without this right.
-            PAGE_FAULT if frame.error & PRESENT != 0 && cr2 < USER_END => (2, cr2),
+            PAGE_FAULT if mapped => (2, cr2),
             PAGE_FAULT => (1, cr2),
             _ => (SI_KERNEL, 0),
         };
@@ -76,6 +75,13 @@ impl Fault {
             signal, code, address, trap: frame.vector, error: frame.error,
             page_address: if page_fault { cr2 } else { 0 },
         })
+    }
+}
+
+impl Fault {
+    /// The page exists, but it could not be filled.
+    pub fn without_memory(self) -> Self {
+        Self { signal: SIGBUS, code: 2, ..self }
     }
 }
 
@@ -91,26 +97,33 @@ fn math_code(raised: u32) -> i32 {
 mod tests {
     use super::*;
 
-    fn fault(vector: u64, error: u64, cr2: u64, math: u32) -> Option<Fault> {
-        Fault::new(&IrqFrame { vector, error, rip: 0x40_1000, ..IrqFrame::default() }, cr2, math)
+    fn fault(vector: u64, error: u64, cr2: u64, mapped: bool) -> Option<Fault> {
+        with_math(vector, error, cr2, mapped, 0)
+    }
+
+    fn with_math(vector: u64, error: u64, cr2: u64, mapped: bool, math: u32) -> Option<Fault> {
+        Fault::new(&IrqFrame { vector, error, rip: 0x40_1000, ..IrqFrame::default() }, cr2, mapped, math)
     }
 
     #[test]
     fn page_faults_tell_a_missing_page_from_a_missing_right() {
-        let missing = fault(14, 6, 0x10, 0).unwrap();
+        let missing = fault(14, 6, 0x10, false).unwrap();
         assert_eq!((missing.signal, missing.code, missing.address), (SIGSEGV, 1, 0x10));
         assert_eq!((missing.trap, missing.error, missing.page_address), (14, 6, 0x10));
-        assert_eq!(fault(14, 7, 0x5000, 0).unwrap().code, 2);
+        // The page may not have a frame yet.
+        for error in [6, 7] {
+            assert_eq!(fault(14, error, 0x5000, true).unwrap().code, 2);
+        }
         // Whether the kernel has a page there is not the program's business.
-        assert_eq!(fault(14, 5, USER_END, 0).unwrap().code, 1);
+        assert_eq!(fault(14, 5, 1 << 47, false).unwrap().code, 1);
     }
 
     #[test]
     fn faults_of_the_kernel_or_the_machine_are_not_signals() {
-        assert_eq!(fault(14, 2, 0x10, 0), None); // Not a user access.
-        assert_eq!(fault(14, 0xd, 0x10, 0), None); // A reserved bit was set.
+        assert_eq!(fault(14, 2, 0x10, false), None); // Not a user access.
+        assert_eq!(fault(14, 0xd, 0x10, false), None); // A reserved bit was set.
         for vector in [2, 3, 7, 8, 10, 18, 0x80, 255] {
-            assert_eq!(fault(vector, 0, 0, 0), None);
+            assert_eq!(fault(vector, 0, 0, false), None);
         }
     }
 
@@ -121,7 +134,7 @@ mod tests {
             (0, SIGFPE, 1, at), (1, SIGTRAP, 2, at), (6, SIGILL, 2, at), (12, SIGBUS, 0x80, 0),
             (13, SIGSEGV, 0x80, 0), (17, SIGBUS, 1, 0),
         ] {
-            let fault = fault(vector, 0, 0xdead, 0).unwrap();
+            let fault = fault(vector, 0, 0xdead, false).unwrap();
             assert_eq!((fault.signal, fault.code, fault.address), (signal, code, address));
             assert_eq!(fault.page_address, 0);
         }
@@ -130,8 +143,8 @@ mod tests {
     #[test]
     fn floating_point_faults_name_their_cause() {
         for (raised, code) in [(1, 7), (4, 3), (8, 4), (0x10, 5), (2, 5), (0x20, 6), (0, 0)] {
-            assert_eq!(fault(19, 0, 0, raised).unwrap().code, code);
+            assert_eq!(with_math(19, 0, 0, false, raised).unwrap().code, code);
         }
-        assert_eq!(fault(16, 0, 0, 0x24).unwrap().code, 3);
+        assert_eq!(with_math(16, 0, 0, false, 0x24).unwrap().code, 3);
     }
 }

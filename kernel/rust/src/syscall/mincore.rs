@@ -7,6 +7,7 @@ const ERRNO_ENOMEM: i64 = -12;
 const ERRNO_EINVAL: i64 = -22;
 
 extern "sysv64" {
+    #[cfg(not(target_os = "none"))]
     fn kernel_user_range_readable(address: u64, length: u64) -> u32;
     fn kernel_user_range_writable(address: u64, length: u64) -> u32;
 }
@@ -17,16 +18,18 @@ extern "sysv64" {
 /// The validators must prove the requested user ranges are readable/writable
 /// for the duration of this call. A successful vector check covers all
 /// ceil(length / PAGE_SIZE) bytes written below.
-unsafe fn mincore_with_validators<F, G>(
+unsafe fn mincore_with_validators<F, G, H>(
     address: u64,
     length: u64,
     vector: u64,
     mut is_writable: F,
-    mut is_readable: G,
+    mut is_mapped: G,
+    mut is_present: H,
 ) -> i64
 where
     F: FnMut(u64, u64) -> bool,
     G: FnMut(u64, u64) -> bool,
+    H: FnMut(u64) -> bool,
 {
     if address & PAGE_MASK != 0 {
         return ERRNO_EINVAL;
@@ -43,13 +46,14 @@ where
     if !is_writable(vector, vector_length) {
         return ERRNO_EFAULT;
     }
-    if !is_readable(address, rounded_length) {
+    if !is_mapped(address, rounded_length) {
         return ERRNO_ENOMEM;
     }
 
-    // SAFETY: both validators accepted the complete user ranges above.
-    unsafe {
-        core::ptr::write_bytes(vector as *mut u8, 1, vector_length as usize);
+    for index in 0..vector_length {
+        let present = is_present(address + index * PAGE_SIZE);
+        // SAFETY: the validator accepted the complete vector above.
+        unsafe { ((vector + index) as *mut u8).write(present.into()) };
     }
     0
 }
@@ -61,12 +65,17 @@ pub extern "sysv64" fn kernel_user_mincore(address: u64, length: u64, vector: u6
         // SAFETY: the process load plan is stable throughout the syscall.
         unsafe { kernel_user_range_writable(pointer, size) != 0 }
     };
-    let readable = |pointer, size| {
-        // SAFETY: the same plan covers the source range.
-        unsafe { kernel_user_range_readable(pointer, size) != 0 }
-    };
+    #[cfg(target_os = "none")]
+    use crate::mm::user_memory::kernel::{is_mapped, is_present};
+    // Host tests have no page tables.
+    #[cfg(not(target_os = "none"))]
+    let (is_mapped, is_present) = (
+        // SAFETY: the test's function only looks at the numbers.
+        |pointer, size| unsafe { kernel_user_range_readable(pointer, size) != 0 },
+        |_| true,
+    );
     // SAFETY: the kernel range checkers validate the complete user ranges.
-    unsafe { mincore_with_validators(address, length, vector, writable, readable) }
+    unsafe { mincore_with_validators(address, length, vector, writable, is_mapped, is_present) }
 }
 
 #[cfg(test)]
@@ -81,7 +90,7 @@ mod tests {
             false
         };
         // SAFETY: both validators reject every range, preventing any write.
-        let result = unsafe { mincore_with_validators(0x400001, 1, 0, reject, reject) };
+        let result = unsafe { mincore_with_validators(0x400001, 1, 0, reject, reject, |_| true) };
         assert_eq!(result, ERRNO_EINVAL);
         assert_eq!(calls.get(), 0);
     }
@@ -94,13 +103,13 @@ mod tests {
             false
         };
         // SAFETY: both validators reject every range, preventing any write.
-        let result = unsafe { mincore_with_validators(0x400000, 0, 0, reject, reject) };
+        let result = unsafe { mincore_with_validators(0x400000, 0, 0, reject, reject, |_| true) };
         assert_eq!(result, 0);
         assert_eq!(calls.get(), 0);
     }
 
     #[test]
-    fn rounds_length_and_marks_each_covered_page_resident() {
+    fn rounds_length_and_tells_which_covered_pages_are_present() {
         let mut vector = [0xa5u8; 4];
         let pointer = vector.as_mut_ptr() as u64;
         let mut writable_calls = 0;
@@ -119,12 +128,13 @@ mod tests {
                     readable_calls += 1;
                     address == 0x400000 && length == 0x3000
                 },
+                |page| page != 0x401000,
             )
         };
         assert_eq!(result, 0);
         assert_eq!(writable_calls, 1);
         assert_eq!(readable_calls, 1);
-        assert_eq!(vector, [1, 1, 1, 0xa5]);
+        assert_eq!(vector, [1, 0, 1, 0xa5]);
     }
 
     #[test]
@@ -137,7 +147,7 @@ mod tests {
             mincore_with_validators(0x400000, PAGE_SIZE, pointer, |_, _| false, |_, _| {
                 readable_calls += 1;
                 true
-            })
+            }, |_| true)
         };
         assert_eq!(result, ERRNO_EFAULT);
         assert_eq!(readable_calls, 0);
@@ -145,7 +155,7 @@ mod tests {
 
         // SAFETY: this time the vector is valid but the source mapping is not.
         let result = unsafe {
-            mincore_with_validators(0x400000, PAGE_SIZE, pointer, |_, _| true, |_, _| false)
+            mincore_with_validators(0x400000, PAGE_SIZE, pointer, |_, _| true, |_, _| false, |_| true)
         };
         assert_eq!(result, ERRNO_ENOMEM);
         assert_eq!(vector, [0xa5]);
@@ -159,7 +169,7 @@ mod tests {
             mincore_with_validators(0x1000, u64::MAX, 0, |_, _| {
                 calls += 1;
                 false
-            }, |_, _| false)
+            }, |_, _| false, |_| true)
         };
         assert_eq!(sum_overflow, ERRNO_ENOMEM);
 
@@ -168,7 +178,7 @@ mod tests {
             mincore_with_validators(0x1000, u64::MAX - 0x1000, 0, |_, _| {
                 calls += 1;
                 false
-            }, |_, _| false)
+            }, |_, _| false, |_| true)
         };
         assert_eq!(rounding_overflow, ERRNO_ENOMEM);
         assert_eq!(calls, 0);
