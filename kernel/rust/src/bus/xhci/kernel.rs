@@ -3,6 +3,7 @@
 use super::device::{self, Context, Input, Kind, Request, MAX_INPUTS};
 use super::reports::{Event, Keyboard, Mouse};
 use super::*;
+use crate::mm::user_memory::kernel::{current_root, set_root};
 use crate::pci_info::PciXhciInfo;
 use crate::serial::hardware::{arch_serial_write, arch_serial_write_hex64};
 use core::arch::asm;
@@ -142,6 +143,9 @@ struct Controller {
     commands: Producer,
     events: Consumer,
     sources: [Option<Source>; MAX_SOURCES],
+    /// The kernel's own page tables. Those of programs do not map the
+    /// registers.
+    root: u64,
 }
 
 /// Keyboards and mice in use at once.
@@ -238,6 +242,14 @@ impl Controller {
                 _ => *slot = None,
             }
         }
+    }
+
+    /// Whether an event waits. This reads only memory.
+    fn has_event(&self) -> bool {
+        let entry = (self.memory.events as *const Trb).wrapping_add(self.events.index());
+        // SAFETY: the index stays within the ring, and the last of the four
+        // words exists.
+        self.events.is_filled(unsafe { entry.cast::<u32>().add(3).read_volatile() })
     }
 
     /// The next event, if the controller has written one.
@@ -490,7 +502,7 @@ fn start_controller(info: &PciXhciInfo) -> Option<Controller> {
     }
     let mut controller = Controller {
         io, layout, memory, commands: Producer::NEW, events: Consumer::NEW,
-        sources: [const { None }; MAX_SOURCES],
+        sources: [const { None }; MAX_SOURCES], root: current_root(),
     };
     // Both rings work if the controller answers.
     controller.run(command(TYPE_NO_OP))?.ok()?;
@@ -552,13 +564,23 @@ pub unsafe fn kernel_usb_start() {
 static mut RUNNING: Option<Controller> = None;
 
 /// Pass on the input that has arrived since the last call, with the number of
-/// the keyboard or mouse that it came from.
+/// the keyboard or mouse that it came from. `emit` may not touch the memory of
+/// programs.
 pub fn poll(emit: impl FnMut(usize, Event)) {
     // SAFETY: only the boot processor polls, between system calls, and the
-    // reference ends with this call. Every address space has the kernel's
-    // mappings of the registers and these pages.
-    if let Some(controller) = unsafe { &mut *(address!(RUNNING) as *mut Option<Controller>) } {
+    // reference ends with this call.
+    let running = unsafe { &mut *(address!(RUNNING) as *mut Option<Controller>) };
+    let Some(controller) = running.as_mut().filter(|controller| controller.has_event()) else {
+        return;
+    };
+    let own = current_root();
+    // SAFETY: the kernel's root maps this code, its stack and its data at the
+    // same addresses, and `emit` uses only the kernel's data. The program's
+    // root is put back unchanged.
+    unsafe {
+        set_root(controller.root);
         controller.collect(emit);
+        set_root(own);
     }
 }
 
