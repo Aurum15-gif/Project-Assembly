@@ -348,11 +348,18 @@ impl super::ext4_original::Platform for NamespacePlatform {
     }
 }
 
+pub(super) const FIRST_INODE: u32 = 11;
+
+/// Every inode number that a new file can have, starting after `last`.
+pub(super) fn inodes_after(last: u32, count: u32) -> impl Iterator<Item = u32> {
+    let last = last.clamp(FIRST_INODE - 1, count.max(FIRST_INODE - 1));
+    (last + 1..=count).chain(FIRST_INODE..=last)
+}
+
 /// Return EAX=1 when an inode is referenced or its status is uncertain, else 0.
 ///
-/// RAM-backed directories are scanned first. When no cached directory mentions
-/// the inode, on-disk i_links_count remains authoritative for references in
-/// directories whose rows have been evicted from the snapshot.
+/// The on-disk i_links_count is read first. Only an inode without links there is
+/// looked for in every directory that has a row.
 ///
 /// # Safety
 /// namespace is a live EXT4_NAMESPACE; its node rows and inode callback remain
@@ -379,6 +386,27 @@ pub unsafe extern "sysv64" fn ext4_namespace_inode_referenced(
         return 1;
     }
 
+    // The disk's own link count comes first: it is quick to read, and nearly all
+    // inodes in use have one. It also covers directories without a row.
+    // SAFETY: inode-reader callback belongs to the live namespace.
+    let read_callback = unsafe { read_u64(namespace + NAMESPACE_READ_INODE) };
+    if read_callback == 0 {
+        return 1;
+    }
+    let mut platform = NamespacePlatform;
+    let record = super::ext4_original::Platform::read_inode(
+        &mut platform,
+        read_callback,
+        inode,
+    );
+    if record == 0 || record.checked_add(INODE_LINKS + 2).is_none() {
+        return 1;
+    }
+    // SAFETY: reader returned a complete inode record for this bounded inode.
+    if unsafe { read_u16(record + INODE_LINKS) } != 0 {
+        return 1;
+    }
+
     for index in 0..u64::from(count) {
         let Some(displacement) = index.checked_mul(NODE_SIZE_BYTES) else {
             return 1;
@@ -400,30 +428,21 @@ pub unsafe extern "sysv64" fn ext4_namespace_inode_referenced(
             Ok((_, _)) | Err(()) => return 1,
         }
     }
-
-    // Directory rows may have been evicted. Global i_links_count is the
-    // conservative fallback for references not represented in RAM.
-    // SAFETY: inode-reader callback belongs to the live namespace.
-    let read_callback = unsafe { read_u64(namespace + NAMESPACE_READ_INODE) };
-    if read_callback == 0 {
-        return 1;
-    }
-    let mut platform = NamespacePlatform;
-    let record = super::ext4_original::Platform::read_inode(
-        &mut platform,
-        read_callback,
-        inode,
-    );
-    if record == 0 || record.checked_add(INODE_LINKS + 2).is_none() {
-        return 1;
-    }
-    // SAFETY: reader returned a complete inode record for this bounded inode.
-    if unsafe { read_u16(record + INODE_LINKS) } != 0 { 1 } else { 0 }
+    0
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_search_for_an_inode_goes_on_after_the_last_one_and_covers_all() {
+        assert!(inodes_after(0, 13).eq([11, 12, 13]));
+        assert!(inodes_after(12, 14).eq([13, 14, 11, 12]));
+        assert!(inodes_after(14, 14).eq([11, 12, 13, 14]));
+        assert!(inodes_after(99, 12).eq([11, 12]));
+        assert_eq!(inodes_after(5, 10).count(), 0);
+    }
 
     #[test]
     fn directory_reference_scan_preserves_type_dot_and_first_cookie_rules() {

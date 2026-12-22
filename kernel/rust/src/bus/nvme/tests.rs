@@ -2,7 +2,7 @@ use super::*;
 
 #[derive(Debug, PartialEq, Eq)]
 enum Event {
-    Invalidate, Stage(u32, Command), Submit(u32, u32), Poll(u32), Pause, Consume(u32),
+    Invalidate(u64, u32), Stage(u32, Command), Submit(u32, u32), Poll(u32), Pause, Consume(u32),
 }
 use Event::*;
 
@@ -13,7 +13,7 @@ struct Device {
 }
 
 impl Transport for Device {
-    fn invalidate(&mut self) { self.events.push(Invalidate); }
+    fn invalidate(&mut self, lba: u64, nlb: u32) { self.events.push(Invalidate(lba, nlb)); }
     fn stage(&mut self, index: u32, command: Command) { self.events.push(Stage(index, command)); }
     fn submit(&mut self, offset: u32, tail: u32) { self.events.push(Submit(offset, tail)); }
     fn completion(&mut self, index: u32) -> u32 {
@@ -41,7 +41,7 @@ fn formats_whole_submission_and_invalidates_before_either_kind_of_write() {
         assert_eq!(queue.transfer(&mut device, request(op), 1), 0);
         let mut expected = Vec::new();
         if op != Operation::Read {
-            expected.push(Invalidate);
+            expected.push(Invalidate(0xabcd_ef01_2345_6780, 7));
         }
         let first = if op == Operation::Read { 0x80002 } else { 0x80001 };
         let flags = if op == Operation::WriteFua { 0x4000_0007 } else { 7 };
@@ -80,9 +80,25 @@ fn write_timeout_keeps_cq_and_invalidates_even_with_no_confirmation() {
     let mut device = Device::default();
     device.replies.extend([0, 0, 0]);
     assert_eq!(queue.transfer(&mut device, request(Operation::WriteFua), 3), 1);
-    assert_eq!(device.events.first(), Some(&Invalidate));
+    assert_eq!(device.events.first(), Some(&Invalidate(0xabcd_ef01_2345_6780, 7)));
     assert_eq!(device.events[3..], [Poll(4), Pause, Poll(4), Pause, Poll(4), Pause]);
     assert_eq!(queue, Queue { tail: 5, head: 4, phase: 1, next_cid: 9 });
+}
+
+#[test]
+fn a_write_forgets_only_the_blocks_it_changes() {
+    let mut tags = [8, 9, 18, 11];
+    forget_written(&mut tags, 4096, 9 * 8, 7);
+    assert_eq!(tags, [8, 0, 18, 11]);
+    // Block 10 is not the one in its slot.
+    forget_written(&mut tags, 4096, 10 * 8, 7);
+    assert_eq!(tags, [8, 0, 18, 11]);
+    // Small blocks, of which one write covers several.
+    let mut tags = [8, 9, 10, 11];
+    forget_written(&mut tags, 1024, 9 * 2, 3);
+    assert_eq!(tags, [8, 0, 0, 11]);
+    forget_written(&mut tags, 0, 1, 0);
+    assert_eq!(tags, [0; 4]);
 }
 
 #[test]

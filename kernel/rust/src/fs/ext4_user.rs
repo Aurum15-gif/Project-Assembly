@@ -6,7 +6,6 @@ use super::ext4_growth::{
     ext4_materialize_row, ext4_snapshot_resize, has_backing, published_row, CACHE_BYTES,
 };
 use super::ext4_lookup::{discover_missing_row, ext4_namespace_lookup, PRIVATE_DEMAND_FLAGS};
-use super::ext4_reference::ext4_namespace_inode_referenced;
 use super::ext4_rows::{
     ext4_namespace, ext4_namespace_sparse, ext4_read_original_range, ext4_snapshot_dirty_rows,
     ext4_writeback_failed, kernel_symbol_pointer, kernel_user_snapshot_dirty, namespace_find, node,
@@ -634,16 +633,6 @@ pub unsafe extern "sysv64" fn ext4_user_find_row(parent: u64, inode: u32) -> u64
         }
         with_kernel_root(|| discover_missing_row(ns, parent, inode, true))
     }
-}
-
-/// # Safety
-/// The caller supplies a live namespace and pins the process and mount
-/// for the duration of the reference scan, including disk callbacks.
-#[no_mangle]
-pub unsafe extern "sysv64" fn ext4_user_inode_referenced(namespace: u64, inode: u32) -> u32 {
-    // SAFETY: the scanner uses only supervisor storage and conservatively
-    // treats unavailable directory or inode records as occupied.
-    unsafe { with_kernel_root(|| ext4_namespace_inode_referenced(namespace, inode)) }
 }
 
 /// Resolve a kernel-owned basename for creation or removal without

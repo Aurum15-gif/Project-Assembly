@@ -926,6 +926,8 @@ pub mod kernel {
         }
     }
 
+    const SMALLEST_CACHE: u64 = 256;
+
     /// Take the memory for a larger cache of disk blocks. Without it, the
     /// small one in the kernel image stays in use.
     ///
@@ -933,13 +935,19 @@ pub mod kernel {
     /// As for `prepare`.
     unsafe fn prepare_disk_cache(allocator: u64, alias_context: u64) {
         use crate::bus::nvme::kernel::{give_cache_memory, CACHE_BLOCKS};
-        let Some(base) = reserve(allocator, CACHE_BLOCKS) else { return };
-        // SAFETY: checks the new range against the caller's records.
-        let alias = unsafe { page_allocator_mapping_resolve_direct_alias(base, CACHE_BLOCKS, alias_context) };
-        if alias != 0 {
-            // SAFETY: every root has the direct map, and the range is new. No
-            // process runs, so there is no read either.
-            unsafe { give_cache_memory(alias, CACHE_BLOCKS) };
+        let mut blocks = CACHE_BLOCKS;
+        while blocks >= SMALLEST_CACHE {
+            if let Some(base) = reserve(allocator, blocks) {
+                // SAFETY: checks the new range against the caller's records.
+                let alias = unsafe { page_allocator_mapping_resolve_direct_alias(base, blocks, alias_context) };
+                if alias != 0 {
+                    // SAFETY: every root has the direct map, and the range is new.
+                    // No process runs, so there is no read either.
+                    unsafe { give_cache_memory(alias, blocks) };
+                }
+                return;
+            }
+            blocks /= 2;
         }
     }
 

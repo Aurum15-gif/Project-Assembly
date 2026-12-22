@@ -2269,7 +2269,7 @@ class SnapshotPrivateLookupTests(SnapshotNamesFixture):
         cls.find = cls.lib.ext4_user_find_row
         cls.find.argtypes = [c.c_void_p, c.c_uint32]
         cls.find.restype = c.c_uint64
-        cls.referenced = cls.lib.ext4_user_inode_referenced
+        cls.referenced = cls.lib.ext4_namespace_inode_referenced
         cls.referenced.argtypes = [c.c_void_p, c.c_uint32]
         cls.referenced.restype = c.c_uint32
         cls.lookup = cls.lib.ext4_user_private_lookup
@@ -2342,16 +2342,20 @@ class SnapshotPrivateLookupTests(SnapshotNamesFixture):
 
     def test_references_fail_closed_including_read_and_directory_errors(self):
         self.assertEqual(self.referenced(self.ns, 11), 1)
-        self.assertEqual(self.reads, [])
         self.entries()
         self.assertEqual(self.referenced(self.ns, 12), 1)
         self.assertEqual(self.referenced(self.ns, 11), 1)
         self.disk_inode = c.create_string_buffer(inode(0o100644, 0, nlink=0))
         self.assertEqual(self.referenced(self.ns, 11), 0)
+        self.entries((11, b"child", 1))
+        self.assertEqual(self.referenced(self.ns, 11), 1)
+        self.entries()
+        self.assertEqual(self.referenced(self.ns, 11), 0)
         c.c_uint16.from_address(self.base + 4).value = 0
         self.assertEqual(self.referenced(self.ns, 11), 1)
-        self.assertEqual([entry[2] for entry in self.reads], [3, 5, 7])
-        self.assert_root_pairs(5)
+        # The link count on the disk decides first, with one read each time.
+        self.assertEqual([entry[:2] for entry in self.reads],
+                         [("inode", number) for number in (11, 12, 11, 11, 11, 11, 11)])
 
 
 class SnapshotDirectoryStreamTests(SnapshotIOFixture):

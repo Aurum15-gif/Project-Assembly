@@ -14,8 +14,8 @@ use core::sync::atomic::{fence, Ordering};
 // the superblock read has completed and been consumed.
 static mut IO: Queue = Queue::after_superblock();
 
-/// The most blocks that the read cache holds, 8 MiB of them.
-pub const CACHE_BLOCKS: u64 = 2048;
+/// The most blocks that the read cache holds, 64 MiB of them.
+pub const CACHE_BLOCKS: u64 = 16384;
 static mut CACHE_TAGS: [u64; CACHE_BLOCKS as usize] = [0; CACHE_BLOCKS as usize];
 
 /// The cache until there is memory for a larger one.
@@ -57,6 +57,14 @@ macro_rules! field {
 fn forget_blocks() {
     // SAFETY: the serialized BSP reader and writer owns the tags.
     unsafe { core::ptr::write_bytes(address!(CACHE_TAGS) as *mut u64, 0, CACHE_BLOCKS as usize) };
+}
+
+/// Where the read cache is and how many blocks it holds.
+fn cache_memory() -> (u64, u64) {
+    match field!(CACHE_MEMORY, (u64, u64)) {
+        (0, _) => (address!(CACHE), FIRST_BLOCKS),
+        memory => memory,
+    }
 }
 
 /// Keep the read cache in this memory from now on.
@@ -117,8 +125,12 @@ impl Device {
 }
 
 impl Transport for Device {
-    fn invalidate(&mut self) {
-        forget_blocks();
+    fn invalidate(&mut self, lba: u64, nlb: u32) {
+        let (_, count) = cache_memory();
+        // SAFETY: the serialized BSP writer owns the tags, and there are at
+        // least `count` of them.
+        let tags = unsafe { core::slice::from_raw_parts_mut(address!(CACHE_TAGS) as *mut u64, count as usize) };
+        super::forget_written(tags, field!(ext4_block_size, u32), lba, nlb);
         let reader = address!(ext4_inode_reader) as *mut InodeReader;
         // SAFETY: the serialized BSP writer owns the reader. Zero also marks
         // its descriptor page as invalid.
@@ -247,10 +259,7 @@ unsafe extern "sysv64" fn cached(page: *mut u8, block: u64, bar: u64) -> u32 {
         return 1;
     }
     let tags = address!(CACHE_TAGS) as *mut u64;
-    let (slots, count) = match field!(CACHE_MEMORY, (u64, u64)) {
-        (0, _) => (address!(CACHE), FIRST_BLOCKS),
-        memory => memory,
-    };
+    let (slots, count) = cache_memory();
     let size = field!(ext4_block_size, u32);
     let raw: ReadFn;
     // SAFETY: the callback has the reader's exact ABI. Its trampoline
