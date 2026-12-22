@@ -649,6 +649,42 @@ extern "C" {
     pub(super) static mut kernel_user_ext4_files: [u8; fd_table::EXT4_FD_COUNT * fd_table::EXT4_FD_SIZE];
 }
 
+/// Each row as it was first read from the disk: the row itself, then its
+/// modification and change times. Zero for rows that began in memory.
+#[cfg(not(test))]
+#[no_mangle]
+pub static mut EXT4_ROWS_AS_READ: [[u64; 12]; MAX_NODES as usize] = [[0; 12]; MAX_NODES as usize];
+
+/// # Safety
+/// The caller serializes the namespace, and the index is below `MAX_NODES`.
+#[cfg(not(test))]
+unsafe fn row_now(namespace: u64, index: usize) -> [u64; 12] {
+    let row = namespace + NAMESPACE_NODES + index as u64 * NODE_SIZE;
+    // Reading a file changes its access time only in memory, so leave it out.
+    let times = namespace + NAMESPACE_TIMES + index as u64 * NODE_TIMES_BYTES + 16;
+    let mut words = [0; 12];
+    for (place, word) in (0u64..).zip(&mut words) {
+        let address = if place < 8 { row + place * 8 } else { times + (place - 8) * 8 };
+        // SAFETY: the index bounds both the 64-byte row and its 48-byte times.
+        *word = unsafe { r64(address) };
+    }
+    words
+}
+
+/// Whether the disk still describes this row, so that it can be read again.
+///
+/// # Safety
+/// As for `row_now`.
+#[cfg(not(test))]
+unsafe fn is_as_read(namespace: u64, index: usize) -> bool {
+    let rows = kernel_symbol_pointer!(EXT4_ROWS_AS_READ, *const [u64; 12]);
+    // SAFETY: the caller bounds the index of both tables.
+    unsafe {
+        let (now, read) = (row_now(namespace, index), rows.add(index).read());
+        now.iter().zip(&read).all(|(now, read)| now == read)
+    }
+}
+
 pub(super) fn row_index(nodes: u64, pointer: u64) -> Option<usize> {
     if pointer < nodes {
         return None;
@@ -854,8 +890,9 @@ pub(super) unsafe fn release_unused_files() {
 
 /// Reclaim clean, unbacked metadata rows at a syscall boundary.
 ///
-/// The namespace is left untouched while sparse metadata is unavailable,
-/// snapshot state is dirty, or writeback has failed. Existing cwd and ext4
+/// The namespace is left untouched while sparse metadata is unavailable or
+/// writeback has failed. While the snapshot has changes that are not on the
+/// disk, only rows that are still as they were read can go. Existing cwd and ext4
 /// descriptor row pointers are pinned before the Rust row reclaimer runs.
 #[cfg(not(test))]
 #[no_mangle]
@@ -866,7 +903,7 @@ pub unsafe extern "sysv64" fn ext4_reclaim_at_syscall_boundary() {
     let dirty = unsafe { kernel_symbol_pointer!(kernel_user_snapshot_dirty, *const u8).read_volatile() };
     // SAFETY: writeback status is a fixed kernel BSS symbol.
     let writeback_failed = unsafe { kernel_symbol_pointer!(ext4_writeback_failed, *const u8).read_volatile() };
-    if sparse != 1 || dirty != 0 || writeback_failed != 0 {
+    if sparse != 1 || writeback_failed != 0 {
         return;
     }
 
@@ -897,7 +934,9 @@ pub unsafe extern "sysv64" fn ext4_reclaim_at_syscall_boundary() {
         let row_dirty = unsafe { dirty_rows.add(index).read_volatile() };
         // SAFETY: index is bounded by the fixed 128-word capacity table.
         let row_capacity = unsafe { capacities.add(index).read_volatile() };
-        let is_protected = u8::from(row_dirty != 0 || row_capacity != 0);
+        // SAFETY: index is bounded by the namespace's fixed row table.
+        let changed = dirty != 0 && !unsafe { is_as_read(namespace, index) };
+        let is_protected = u8::from(row_dirty != 0 || row_capacity != 0 || changed);
         // SAFETY: index is bounded by the fixed 128-byte pin map.
         unsafe { protected.add(index).write_volatile(is_protected) };
         index += 1;
@@ -2243,6 +2282,12 @@ unsafe fn discover_row_impl(namespace: u64, requested_parent: u64, inode: u32, k
         };
         // SAFETY: count is inside the checked namespace header.
         unsafe { w32(namespace + NAMESPACE_COUNT, next_count) };
+    }
+    // SAFETY: the slot is one of the complete table and now holds the row.
+    unsafe {
+        kernel_symbol_pointer!(EXT4_ROWS_AS_READ, *mut [u64; 12])
+            .add(slot as usize)
+            .write(row_now(namespace, slot as usize));
     }
     new_row
 }
