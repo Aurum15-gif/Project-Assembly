@@ -5,7 +5,7 @@
 
 use core::ffi::CStr;
 
-/// `MEMORY_MAP_FLAG_PARTIAL` (include/memory_info.inc).
+/// `MEMORY_MAP_FLAG_PARTIAL`.
 const PARTIAL: u32 = 1 << 1;
 
 /// The report on the memory list, and whether the kernel may use the list.

@@ -4,7 +4,7 @@
 
 Milestone 75 adds a standalone, position-independent 4 KiB SIPI image at
 `boot/ap_trampoline.rs`, the fixed mailbox/request ABI in
-`include/ap_trampoline.inc`, and `ap_trampoline_prepare` in
+`kernel/rust/src/cpu/ap_records.rs`, and `ap_trampoline_prepare` in
 `kernel/rust/src/cpu/ap_trampoline_prepare.rs`.
 
 The native build builds the image as `$BUILD/obj/ap-trampoline.bin`, requires

@@ -28,7 +28,7 @@ const WAIT_SPINS: u32 = 0x0400_0000;
 const BOOT_TRAMPOLINE_BASE: usize = 160;
 const MAILBOX_OFFSET: usize = 64;
 
-/// The mailbox fields that this driver reads (include/ap_trampoline.inc).
+/// The mailbox fields that this driver reads.
 #[allow(dead_code)]
 #[repr(C)]
 struct MailboxRecord {

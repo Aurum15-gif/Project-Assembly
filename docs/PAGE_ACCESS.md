@@ -26,7 +26,7 @@ initializer is the current trusted caller; startup does not invoke it.
 
 ## Bounded ABI
 
-`include/page_access.inc` defines a 40-byte `PAGE_ACCESS_INFO` and 32-byte
+`kernel/rust/src/mm/page_access.rs` defines a 40-byte `PAGE_ACCESS_INFO` and 32-byte
 `PAGE_ACCESS_RANGE`, with a maximum of 256 mapping records. The information
 record stores the active virtual-address width (48 or 57 bits) so canonical
 checks are mode-correct. Each range record contains

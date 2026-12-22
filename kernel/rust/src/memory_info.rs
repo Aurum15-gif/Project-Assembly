@@ -1,9 +1,7 @@
 //! Physical-memory inventory filled by `memory_map_inventory`
 //! (kernel/rust/src/firmware/inventory.rs).
 //!
-//! Mirrors `MEMORY_RANGE`, `MEMORY_RESERVATION` and `MEMORY_MAP_INFO` in
-//! include/memory_info.inc; the compile-time assertions fail the build if the
-//! layouts diverge.
+//! Compile-time assertions fix the layouts.
 
 use core::mem::{offset_of, size_of};
 

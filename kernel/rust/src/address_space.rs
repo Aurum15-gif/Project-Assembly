@@ -1,5 +1,4 @@
-//! Address-space build records shared with kernel/mm/address_space_build.asm
-//! and its Rust owner callback. Mirrors include/address_space_build.inc.
+//! Address-space build records shared by the builder and its owner callback.
 
 mod owner;
 

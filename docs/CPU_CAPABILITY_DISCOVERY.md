@@ -22,7 +22,7 @@ UEFI boot-information ABI.
   APIC/x2APIC, SSE2, XSAVE, AVX/AVX2, SYSCALL, NX, 1 GiB pages, RDTSCP,
   long mode, invariant TSC, MTRR support, and PAT support.
 
-The exact record offsets are defined in `include/cpu_info.inc`. Its size is
+The exact record offsets are defined in `kernel/rust/src/cpu_info.rs`. Its size is
 compile-time constrained to 64 bytes.
 
 ## Safety and interpretation

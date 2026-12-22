@@ -15,7 +15,7 @@ const LEDGER_FLAGS: u32 = DEVICE_FLAGS | PAGING_MAP_FLAG_USER;
 const PLAN_ONLY_VALID: u32 = 1 | 2;
 const UNDESCRIBED_FRAMEBUFFER: u32 = 1 << 5;
 
-// Read-only layouts from include/boot_map.inc.
+// Read-only layouts of the boot map records.
 #[repr(C)]
 #[derive(Default)]
 struct BootContext {

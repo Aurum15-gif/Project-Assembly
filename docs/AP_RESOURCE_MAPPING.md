@@ -87,7 +87,7 @@ The Python reference contract models `ALLOCATED`, `MAPPING_STACK`,
 `MAPPING_LOCAL`, `MAPPINGS_COMMITTED`, `LEDGER_PARTIAL`,
 `COMMITTED_UNLEDGERED`, `LEDGERED`, `ROLLBACK_REQUIRED`, and
 `MAPPING_RECOVERY`. The runtime journal uses the fixed state constants in
-`include/ap_trampoline.inc`. The separate map and ledger recovery modes are
+`kernel/rust/src/cpu/ap_records.rs`. The separate map and ledger recovery modes are
 intentional: an uncertain PTE commit must first be independently reconciled,
 whereas a committed-but-unledgered page must never be remapped.
 

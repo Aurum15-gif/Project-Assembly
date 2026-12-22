@@ -46,7 +46,7 @@ fields are retained exactly for every stored descriptor.
 
 ## Bounded ABI
 
-`include/memory_info.inc` defines three fixed records:
+`kernel/rust/src/memory_info.rs` defines three fixed records:
 
 | Record | Size | Purpose |
 |---|---:|---|

@@ -1,5 +1,4 @@
-//! Early PCI inventory records shared with NASM callers. Mirrors
-//! include/pci_info.inc; compile-time assertions keep the layouts in step.
+//! Early PCI inventory records. Compile-time assertions fix the layouts.
 
 use core::mem::{offset_of, size_of};
 

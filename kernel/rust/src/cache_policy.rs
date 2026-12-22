@@ -1,7 +1,6 @@
 //! Read-only PAT and MTRR capture, snapshot verification and range checks.
 //!
-//! Mirrors `CACHE_POLICY_INFO` in include/cache_policy.inc; the compile-time
-//! assertions fail the build if the layouts diverge.
+//! Compile-time assertions fix the layout.
 
 use crate::cpu_info::CpuInfo;
 use crate::mm::records::PagingInfo;
@@ -123,7 +122,7 @@ pub unsafe extern "sysv64" fn cache_policy_type_at_segment(
     kind
 }
 
-// Error values and policy flags from include/cache_policy.inc.
+// Error values and policy flags.
 const INPUT: u32 = 1;
 const OVERFLOW: u32 = 5;
 const MTRR: u32 = 8;

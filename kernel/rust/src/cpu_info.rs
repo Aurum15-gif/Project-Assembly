@@ -1,7 +1,6 @@
-//! CPU capability record filled by `cpu_detect` (kernel/cpu/cpuid.asm).
+//! CPU capability record filled by `cpu_detect`.
 //!
-//! Mirrors `struc CPU_INFO` in include/cpu_info.inc byte for byte; the
-//! compile-time assertions below fail the build if the layouts diverge.
+//! The compile-time assertions below fix the layout.
 
 use core::mem::{offset_of, size_of};
 

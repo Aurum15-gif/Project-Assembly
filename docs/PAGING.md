@@ -137,7 +137,7 @@ page-table modification must remain disabled.
 
 ## ABI
 
-`include/paging.inc` defines:
+`kernel/rust/src/mm/records.rs` defines:
 
 - `PAGING_INFO` (64 bytes): captured paging state, CR3 root, address widths,
   level count, capability flags, and last error.

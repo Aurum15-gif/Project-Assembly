@@ -13,7 +13,7 @@ use core::mem::zeroed;
 use core::ptr::{addr_of, addr_of_mut};
 
 const CONTEXT_VALID: u32 = 1;
-/// `PAGING_SPACE_MAX_MAPPINGS` (include/paging.inc).
+/// `PAGING_SPACE_MAX_MAPPINGS`.
 const MAX_MAPPINGS: u32 = 256;
 /// Where the check maps its pages, 1 GiB from the start.
 const CHECK_ADDRESS: u64 = 0x4000_0000;

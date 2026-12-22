@@ -9,12 +9,12 @@ import sys
 from ovmf_firmware import resolve_ovmf_pair
 
 BUILD_TOOLS = {
-    "nasm": "nasm",
     "lld-link": "lld",
     "ld.lld": "lld",
     "python3": "python3",
 }
-VM_TOOLS = {"qemu-system-x86_64": "qemu-system-x86"}
+# The /init probe used by the QEMU tests is the only NASM program.
+VM_TOOLS = {"nasm": "nasm", "qemu-system-x86_64": "qemu-system-x86"}
 
 def inspect_environment(
     environ: dict[str, str] | None = None,

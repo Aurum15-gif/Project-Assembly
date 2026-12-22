@@ -1,4 +1,4 @@
-//! Read-only SMP inventory and shootdown address checks (include/paging_smp.inc).
+//! Read-only SMP inventory and shootdown address checks.
 
 use core::sync::atomic::{AtomicU32, Ordering};
 
@@ -6,7 +6,7 @@ const VALID_READY: u32 = 3;
 const MAX_CPUS: u32 = 64;
 const CPU_BYTES: u64 = 128;
 
-/// PAGING_SMP_INFO from include/paging_smp.inc.
+/// `PAGING_SMP_INFO`.
 #[repr(C)]
 #[derive(Default)]
 pub(crate) struct Info {

@@ -7,8 +7,7 @@ use crate::mm::records::{
     PagingSpaceInfo, PAGING_SPACE_FLAG_SEALED, PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED, PAGING_SPACE_FLAG_VALID,
 };
 
-/// Every `ADDRESS_SPACE_ACTIVATION_REPORT_*` flag
-/// (include/address_space_build.inc).
+/// Every `ADDRESS_SPACE_ACTIVATION_REPORT_*` flag.
 const REPORT_READY: u32 = 0x7F;
 /// `ADDRESS_SPACE_ACTIVATION_CR3_FLUSH_PCID0`.
 const FLUSH_ALL: u32 = 1;

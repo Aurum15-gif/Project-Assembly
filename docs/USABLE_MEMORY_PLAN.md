@@ -60,7 +60,7 @@ ranges are coalesced, and total candidate bytes and pages are recorded.
 
 ## ABI and integration
 
-`include/memory_info.inc` defines:
+`kernel/rust/src/memory_info.rs` defines:
 
 | Record | Size | Purpose |
 |---|---:|---|

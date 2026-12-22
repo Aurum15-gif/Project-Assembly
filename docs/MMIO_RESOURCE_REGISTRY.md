@@ -30,7 +30,7 @@ MMIO directly.
 
 - `mmio_registry_claim` accepts only nonzero, page-aligned, non-wrapping
   half-open physical intervals and resource kinds defined in
-  `include/mmio_registry.inc`.
+  `kernel/rust/src/mm/mmio_registry.rs`.
 - Every claim is serialized by an atomic compare-exchange spin lock. The full
   ledger is revalidated while locked before a new claim is considered.
 - Any intersection with an existing claim is rejected, including claims by

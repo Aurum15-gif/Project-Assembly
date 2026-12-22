@@ -57,7 +57,7 @@ paging depth, and a conservative count of intermediate table pages for 4-KiB
 identity leaves. The table count excludes the already-existing root page.
 
 `BOOT_MAP_PLAN_INFO` is 88 bytes. `BOOT_MAP_RANGE` is 24 bytes. ABI layouts are
-checked by `tools/check_source.py`.
+checked by compile-time assertions.
 
 ## Inactive-root installation and startup integration
 

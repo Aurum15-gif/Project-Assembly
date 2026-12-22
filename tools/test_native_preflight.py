@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class NativePreflightTests(unittest.TestCase):
-    def test_missing_nasm_preserves_existing_build_and_creates_no_staging_state(self) -> None:
+    def test_missing_linker_preserves_existing_build_and_creates_no_staging_state(self) -> None:
         with tempfile.TemporaryDirectory(prefix="project-assembly-preflight-") as temporary:
             workspace = Path(temporary)
             repo = workspace / "repo"
@@ -33,13 +33,12 @@ class NativePreflightTests(unittest.TestCase):
             shutil.copytree(ROOT, repo, ignore=ignored)
 
             # Supply only the interpreter and tools needed to reach the native
-            # prerequisite check. NASM, QEMU, and OVMF intentionally remain absent.
+            # prerequisite check. The kernel linker, QEMU and OVMF intentionally remain absent.
             required_links = {
                 "bash": shutil.which("bash"),
                 "dirname": shutil.which("dirname"),
                 "python3": sys.executable,
                 "lld-link": shutil.which("lld-link"),
-                "ld.lld": shutil.which("ld.lld"),
             }
             for name, target in required_links.items():
                 self.assertIsNotNone(target, f"test prerequisite missing: {name}")
@@ -69,7 +68,7 @@ class NativePreflightTests(unittest.TestCase):
             output = result.stdout + result.stderr
             self.assertNotEqual(result.returncode, 0, output)
             self.assertIn("Native build readiness: BLOCKED", output)
-            self.assertIn("[MISSING] nasm", output)
+            self.assertIn("[MISSING] ld.lld", output)
             self.assertEqual(sentinel.read_bytes(), sentinel_bytes)
             self.assertFalse((repo / ".build.lock").exists())
             self.assertFalse(any(repo.glob(".build-staging.*")))
@@ -79,7 +78,7 @@ class NativePreflightTests(unittest.TestCase):
     def test_preflight_failure_does_not_report_assembly_or_link_success(self) -> None:
         with tempfile.TemporaryDirectory(prefix="project-assembly-doctor-") as temporary:
             fake_bin = Path(temporary)
-            for name in ("bash", "dirname", "python3", "lld-link", "ld.lld"):
+            for name in ("bash", "dirname", "python3", "lld-link"):
                 target = sys.executable if name == "python3" else shutil.which(name)
                 self.assertIsNotNone(target, f"test prerequisite missing: {name}")
                 (fake_bin / name).symlink_to(target)

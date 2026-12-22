@@ -24,15 +24,14 @@ use crate::serial::hardware::{arch_serial_write, arch_serial_write_hex64};
 use core::arch::asm;
 use core::ptr::addr_of;
 
-/// Capacities of the resident arrays (include/memory_info.inc,
-/// include/cache_policy.inc and include/boot_map.inc).
+/// Capacities of the resident arrays.
 const MAX_RANGES: u32 = 512;
 const MAX_RESERVATIONS: u32 = 5;
 const MAX_USABLE_RANGES: u32 = 1024;
 const MAX_CACHE_RANGES: u32 = 32;
 const MAX_BOOT_RANGES: u32 = MAX_RANGES + 8;
 const BOOT_CONTEXT_VALID: u32 = 1;
-/// `1 << ACPI_FLAG_ROOT_VALID` (include/acpi_info.inc).
+/// `1 << ACPI_FLAG_ROOT_VALID`.
 const ROOT_VALID: u32 = 1 << 1;
 /// The boot-map planner stopped at the screen's memory.
 const STAGE_FRAMEBUFFER: u32 = 8;

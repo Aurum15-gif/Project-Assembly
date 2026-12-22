@@ -1,4 +1,4 @@
-//! Generic mapping flags from include/paging.inc (subset used by Rust code).
+//! Generic mapping flags.
 
 pub const PAGING_MAP_FLAG_WRITE: u32 = 1 << 0;
 pub const PAGING_MAP_FLAG_USER: u32 = 1 << 1;

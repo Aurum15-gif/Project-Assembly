@@ -1,4 +1,4 @@
-//! Shared BSP resource and launch records from include/ap_trampoline.inc.
+//! Shared BSP resource and launch records.
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]

@@ -12,7 +12,6 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 import rust_harness  # noqa: E402
 LOCK_RUST = (ROOT / "kernel/rust/src/mm/paging_smp_lock.rs").read_text(encoding="utf-8")
-ABI = (ROOT / "include/paging_smp.inc").read_text()
 ALLOCATOR_CLAIM = (ROOT / "kernel/rust/src/mm/allocator_claim.rs").read_text(encoding="utf-8")
 MAKE = (ROOT / "Makefile").read_text()
 
@@ -769,13 +768,6 @@ class SourceContractTests(unittest.TestCase):
                 "paging_global_lock_try_acquire" in text,
                 rel,
             )
-        nasm_lock_writers = []
-        for path in (ROOT / "kernel/mm").glob("*.asm"):
-            source = path.read_text()
-            for line in source.splitlines():
-                if "lock cmpxchg qword [rel paging_global_mutation_lock]" in line:
-                    nasm_lock_writers.append(path.name)
-        self.assertEqual(nasm_lock_writers, [])
         rust_lock_writers = [
             path.relative_to(ROOT).as_posix()
             for path in (ROOT / "kernel/rust/src/mm").glob("*.rs")
@@ -796,10 +788,6 @@ class SourceContractTests(unittest.TestCase):
         self.assertIn("tools/test_paging_smp.py", MAKE)
         self.assertIn("tools/test_paging_smp.py", MAKE.split("py_compile", 1)[1])
 
-    def test_interface_documents_callback_and_unavailable_ap_lifecycle(self):
-        self.assertIn("PAGING_SMP_VECTOR_TLB", ABI)
-        self.assertIn("send_ipi", ABI)
-        self.assertIn("Other CPUs remain PRESENT but OFFLINE", ABI)
 
 
 class RustOwnerAwareLockTests(unittest.TestCase):

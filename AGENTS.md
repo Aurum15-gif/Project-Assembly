@@ -164,9 +164,8 @@ Read this file at the start of every task. Follow the owner's decisions in
 
 - `boot/` — UEFI bootloader and boot information block.
 - `kernel/` — kernel entry, memory management, firmware discovery, bus,
-  processor, syscall, and other kernel subsystems (NASM being ported).
-- `kernel/rust/` — the Rust kernel crate that replaces the NASM modules.
-- `include/` — shared assembly structures and constants.
+  processor, syscall, and other kernel subsystems (Rust, in `kernel/rust/`).
+- `kernel/rust/` — the Rust kernel crate.
 - `tools/` — build and source audits, native harness tests, ELF/ext4 fixture
   models, and QEMU tests.
 - `docs/` — subsystem contracts and design records.
@@ -174,8 +173,8 @@ Read this file at the start of every task. Follow the owner's decisions in
 
 ## When changing one area, update its contract and tests
 
-- A `struc` in `include/` → update its size assertion and every assembly
-  consumer.
+- A record shared between modules → update its compile-time size and offset
+  assertions.
 - A kernel algorithm → add or update a test that runs the real code
   (`cargo test` or the native harness) for the new behavior.
 - A new or reordered boot serial message → update the markers in the QEMU boot
@@ -196,7 +195,7 @@ Read this file at the start of every task. Follow the owner's decisions in
   return it from an allocator, even if firmware reports it as usable.
 - UEFI/QEMU memory maps vary. Treat firmware data as untrusted; do not assume a
   fixed memory layout.
-- Exported assembly code must live in `.text`; `make check-audit` checks this.
+- Assembly in Rust files must live in an executable section (`.text`).
 - Preserve the SysV ABI, including callee-saved registers and 16-byte stack
   alignment before every `call`.
 - When a QEMU test fails, inspect its serial log and distinguish expected
@@ -253,7 +252,7 @@ Read this file at the start of every task. Follow the owner's decisions in
 
 Almost every port edits the same shared files (`syscall/dispatch.rs`,
 `syscall/nr.rs`, `syscall/mod.rs`, `host-harness/src/lib.rs`,
-`kernel/entry.asm`, `include/elf64.inc`, `Makefile`, `STATUS.md`). Parallel
+`Makefile`, `STATUS.md`). Parallel
 PRs therefore always conflict: as soon as one merges, the others become
 "behind" or conflicted, and auto-merge cannot merge them. Opening one PR
 after another without finishing them is what left dozens of stranded PRs

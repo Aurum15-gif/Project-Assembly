@@ -27,20 +27,20 @@ class EnvironmentReportTests(unittest.TestCase):
         self.assertTrue(vm_ready)
         self.assertTrue(all(row[1] for row in rows))
 
-    def test_missing_nasm_blocks_build_but_is_reported(self) -> None:
+    def test_a_missing_linker_blocks_only_the_build(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             code = Path(temporary) / "OVMF_CODE.fd"
             variables = Path(temporary) / "OVMF_VARS.fd"
             code.write_bytes(b"code")
             variables.write_bytes(b"vars")
             env = {"OVMF_CODE": str(code), "OVMF_VARS": str(variables)}
-            with patch("check_environment.shutil.which", side_effect=lambda name: None if name == "nasm" else f"/tools/{name}"):
+            with patch("check_environment.shutil.which", side_effect=lambda name: None if name == "ld.lld" else f"/tools/{name}"):
                 rows, build_ready, vm_ready = inspect_environment(env)
         self.assertFalse(build_ready)
         self.assertTrue(vm_ready)
-        nasm = next(row for row in rows if row[0] == "nasm")
-        self.assertFalse(nasm[1])
-        self.assertIn("Debian package: nasm", nasm[2])
+        linker = next(row for row in rows if row[0] == "ld.lld")
+        self.assertFalse(linker[1])
+        self.assertIn("Debian package: lld", linker[2])
 
     def test_missing_ovmf_blocks_vm_only(self) -> None:
         # Keep the test deterministic on hosts and CI runners that have OVMF

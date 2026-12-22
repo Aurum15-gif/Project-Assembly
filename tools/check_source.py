@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Lightweight source-structure checks; this does not replace NASM or boot tests."""
+"""Lightweight source-structure checks; this does not replace unit or boot tests."""
 from pathlib import Path
 import re
 
@@ -8,20 +8,7 @@ STARTUP = (ROOT / "kernel/rust/src/startup/kernel.rs").read_text()
 STARTUP_PATH = STARTUP.split("unsafe fn start_processor()", 1)[1]
 SERIAL_RUST = (ROOT / "kernel/rust/src/serial.rs").read_text()
 SCHEDULER_RUST = (ROOT / "kernel/rust/src/scheduler.rs").read_text()
-DESCRIPTOR_ABI = (ROOT / "include/x86_64_descriptor.inc").read_text()
-CPU_INFO = (ROOT / "include/cpu_info.inc").read_text()
-ACPI_INFO = (ROOT / "include/acpi_info.inc").read_text()
-PCI_INFO = (ROOT / "include/pci_info.inc").read_text()
-MADT_INFO = (ROOT / "include/madt_info.inc").read_text()
-APIC_INFO = (ROOT / "include/apic_info.inc").read_text()
 MEMORY_MAP = (ROOT / "kernel/rust/src/firmware/inventory.rs").read_text()
-MEMORY_INFO = (ROOT / "include/memory_info.inc").read_text()
-PAGE_ALLOCATOR_INFO = (ROOT / "include/page_allocator.inc").read_text()
-PAGE_ACCESS_INFO = (ROOT / "include/page_access.inc").read_text()
-DIRECT_MAP_INFO = (ROOT / "include/direct_map.inc").read_text()
-DIRECT_MAP_INSTALL_INFO = (ROOT / "include/direct_map_install.inc").read_text()
-CACHE_POLICY_INFO = (ROOT / "include/cache_policy.inc").read_text()
-PAGING_INFO = (ROOT / "include/paging.inc").read_text()
 PAGING_SPACE_RUST = "\n".join(
     (ROOT / path).read_text()
     for path in (
@@ -34,11 +21,8 @@ PAGING_SPACE_RUST = "\n".join(
         "kernel/rust/src/mm/aperture_registry.rs",
     )
 )
-PAGING_ROOT_SET_ABI = (ROOT / "include/paging_root_set.inc").read_text()
-BOOT_MAP_INFO = (ROOT / "include/boot_map.inc").read_text()
 LINKER = (ROOT / "kernel/linker.ld").read_text()
 AML_RUST = (ROOT / "kernel/rust/src/firmware/aml.rs").read_text()
-BUILD = (ROOT / "build.sh").read_text()
 MAKEFILE = (ROOT / "Makefile").read_text()
 
 
@@ -71,19 +55,6 @@ _steps = [STARTUP_PATH.find(step) for step in (
 )]
 if -1 in _steps or _steps != sorted(_steps):
     raise AssertionError("Kernel start-up steps are missing or out of order")
-if (not re.search(r"%define\s+BSP_GDT_CODE_DESCRIPTOR\s+0x00AF9B000000FFFF", DESCRIPTOR_ABI)
-        or not re.search(r"%define\s+BSP_GDT_DATA_DESCRIPTOR\s+0x00CF93000000FFFF", DESCRIPTOR_ABI)
-        or not re.search(r"%define\s+BSP_GDT_USER_CODE_DESCRIPTOR\s+0x00AFFB000000FFFF", DESCRIPTOR_ABI)
-        or not re.search(r"%define\s+BSP_GDT_USER_DATA_DESCRIPTOR\s+0x00CFF3000000FFFF", DESCRIPTOR_ABI)):
-    raise AssertionError("Expected accessed ring-0/ring-3 flat GDT descriptors are missing")
-if ("BSP_GDT_BYTE_SIZE != 56" not in DESCRIPTOR_ABI
-        or "BSP_USER_DS_SELECTOR != 0x1B" not in DESCRIPTOR_ABI
-        or "BSP_USER_CS_SELECTOR != 0x23" not in DESCRIPTOR_ABI
-        or "BSP_TSS_SELECTOR != 0x28" not in DESCRIPTOR_ABI):
-    raise AssertionError("Seven-slot BSP/AP GDT selector ABI is inconsistent")
-if (not re.search(r"%define\s+BSP_TSS_SIZE\s+104", DESCRIPTOR_ABI)
-        or not re.search(r"%define\s+BSP_GDT_TSS_ACCESS_BUSY\s+0x8B", DESCRIPTOR_ABI)):
-    raise AssertionError("Shared TSS descriptor ABI constants are missing")
 # Rust UART fixtures cover the initialization sequence and per-byte timeout.
 # The headless boot test uses explicit COM1 markers. Readiness is emitted only
 # after the kernel reaches its idle loop; startup/fatal halt paths are failures.
@@ -105,62 +76,7 @@ if "asm!(\"hlt\"" not in halt_body:
 if "tools/qemu_boot_test.py" not in MAKEFILE or "tools/test_qemu_boot.py" not in MAKEFILE:
     raise AssertionError("Automated QEMU boot harness and its host tests are not integrated")
 
-# CPU discovery is integrated into startup but must remain read-only. Every
-# optional CPUID leaf is guarded by its reported maximum leaf.
-if "%if CPU_INFO_size != 64" not in CPU_INFO:
-    raise AssertionError("CPU_INFO binary layout is not compile-time constrained")
-# Discovery itself is Rust (kernel/rust/src/cpu/cpuid.rs, M645); cargo test
-# checks each guarded leaf and feature bit.
-
-
-# ACPI discovery must validate both RSDP checksums and bounded SDT checksums,
-# and it must be compiled into the kernel rather than left as a loose module.
-# Discovery itself is Rust (kernel/rust/src/firmware/acpi.rs, M643).
-# The Rust UEFI range fixtures exercise both end-pointer overflow checks.
-if "%if ACPI_INFO_size != 336" not in ACPI_INFO:
-    raise AssertionError("ACPI_INFO layout is not compile-time constrained")
-acpi_widths = {"b": 1, "w": 2, "d": 4, "q": 8}
-acpi_layout = {}
-acpi_offset = 0
-for field, width, count in re.findall(
-    r"^\s+\.(\w+):\s+res([bwdq])\s+(1|ACPI_MAX_SSDT)$", ACPI_INFO, re.M
-):
-    acpi_layout[field] = acpi_offset
-    acpi_offset += acpi_widths[width] * (1 if count == "1" else 32)
-expected_acpi_layout = {
-    "flags": 0, "rsdp_address": 8, "root_address": 16,
-    "madt_address": 40, "fadt_address": 64, "ssdt_count": 72,
-    "ssdt_truncated": 76, "ssdt_addresses": 80,
-}
-if acpi_offset != 336 or any(acpi_layout.get(k) != v for k, v in expected_acpi_layout.items()):
-    raise AssertionError(f"Unexpected ACPI_INFO binary layout: size={acpi_offset}, fields={acpi_layout}")
-
-# PCI enumeration is read-only and bounded. No BAR programming, bus mastering,
-# or interrupt routing is allowed in this first inventory-only stage.
-# Enumeration itself is Rust (kernel/rust/src/bus/pci.rs, M646).
-
-# The PCIe, FADT and AML summaries are Rust (kernel/rust/src/firmware/report.rs).
-
-# MADT parsing creates a bounded topology inventory without touching APIC MMIO
-# or programming interrupt routing. Every variable-length entry is range-checked.
-if "MADT_INFO_size != 2856" not in MADT_INFO:
-    raise AssertionError("MADT_INFO fixed record size changed")
-for token in ("MADT_MAX_ENTRIES            4096", "MADT_MAX_PROCESSORS         64",
-              "MADT_MAX_IOAPICS            16", "MADT_MAX_ISO                32",
-              "MADT_MAX_NMI                64",
-              "MADT_INFO_PROCESSORS_OFFSET 40",
-              "MADT_INFO_IOAPICS_OFFSET    (MADT_INFO_PROCESSORS_OFFSET + MADT_MAX_PROCESSORS * 16)",
-              "MADT_INFO_ISO_OFFSET        (MADT_INFO_IOAPICS_OFFSET + MADT_MAX_IOAPICS * 16)",
-              "MADT_INFO_NMI_OFFSET        (MADT_INFO_ISO_OFFSET + MADT_MAX_ISO * 16)"):
-
-    if token not in MADT_INFO:
-        raise AssertionError(f"MADT inventory layout or bounds are missing: {token}")
-# The parser itself is Rust (kernel/rust/src/firmware/madt.rs, M644).
-
-
 # The physical page allocator and all allocator-owned mapping callbacks are Rust.
-# NASM keeps only the shared records in include/page_allocator.inc and imports
-# the Rust ABI at call sites.
 allocator_rust = {
     "init": (ROOT / "kernel/rust/src/mm/allocator_init.rs").read_text(encoding="utf-8"),
     "claim": (ROOT / "kernel/rust/src/mm/allocator_claim.rs").read_text(encoding="utf-8"),
@@ -194,16 +110,6 @@ for symbol, module_name in allocator_symbols.items():
 if "page_allocator_inactive_mapping_data_base" not in allocator_rust["mapping"]:
     raise AssertionError("Rust allocator mapping diagnostic state word is missing")
 for token in (
-    "%if PAGE_FREE_RANGE_size != 16", "%if PAGE_OWNER_RANGE_size != 24",
-    "%if PAGE_ALLOCATOR_INFO_size != 72",
-    "%define PAGE_ALLOCATOR_MAX_FREE_RANGES 1024",
-    "%define PAGE_ALLOCATOR_MAX_OWNERS      256",
-    "PAGE_ALLOCATOR_ERROR_INPUT", "PAGE_ALLOCATOR_ERROR_OVERFLOW",
-    "PAGE_ALLOCATOR_ERROR_NOT_OWNED", "PAGE_ALLOCATOR_ERROR_OWNER_MISMATCH",
-):
-    if token not in PAGE_ALLOCATOR_INFO:
-        raise AssertionError(f"Page allocator ABI/limit is missing: {token}")
-for token in (
     "paging_global_lock_is_owned",
     "paging_smp_reclamation_allowed",
     "free_sum != info.free_pages",
@@ -228,128 +134,14 @@ if "tools/test_page_allocator.py" not in (ROOT / "Makefile").read_text():
 if "tools/test_page_allocator.py" not in (ROOT / "Makefile").read_text().split("py_compile", 1)[1]:
     raise AssertionError("Page allocator behavior tests are not bytecode-compiled")
 
-page_structs = {
-    "PAGE_FREE_RANGE": (16, {"base": 0, "page_count": 8}),
-    "PAGE_OWNER_RANGE": (24, {"base": 0, "page_count": 8, "owner_id": 16, "flags": 20}),
-    "PAGE_ALLOCATOR_INFO": (72, {
-        "flags": 0, "last_error": 4, "free_range_count": 8,
-        "free_range_capacity": 12, "owner_count": 16, "owner_capacity": 20,
-        "total_pages": 24, "free_pages": 32, "owned_pages": 40,
-        "free_ranges_pointer": 48, "owners_pointer": 56, "generation": 64,
-    }),
-}
-for struct_name, (expected_size, expected_fields) in page_structs.items():
-    match = re.search(rf"struc {struct_name}\n(.*?)endstruc", PAGE_ALLOCATOR_INFO, re.S)
-    if not match:
-        raise AssertionError(f"{struct_name} structure is missing")
-    field_matches = re.findall(r"^\s+\.(\w+):\s+res([dq])\s+(\d+)(?:\s*;.*)?$", match.group(1), re.M)
-    offset = 0
-    actual = {}
-    for field, width, count in field_matches:
-        actual[field] = offset
-        offset += {"d": 4, "q": 8}[width] * int(count)
-    if actual != expected_fields or offset != expected_size:
-        raise AssertionError(f"Unexpected {struct_name} layout: size={offset}, fields={actual}")
-
 print("Physical page allocator: bounded metadata, owner-checked claims/releases, coalescing, and mutation generations.")
 
-for token in (
-    "%if PAGE_ACCESS_RANGE_size != 32", "%if PAGE_ACCESS_INFO_size != 40",
-    "%define PAGE_ACCESS_MAX_MAPPINGS       256",
-    "PAGE_ACCESS_RANGE_PRESENT", "PAGE_ACCESS_RANGE_WRITABLE",
-    "PAGE_ACCESS_RANGE_NORMAL_RAM", "PAGE_ACCESS_RANGE_WRITE_BACK",
-    "PAGE_ACCESS_ERROR_OWNER_MISMATCH", "PAGE_ACCESS_ERROR_NOT_MAPPED",
-):
-    if token not in PAGE_ACCESS_INFO:
-        raise AssertionError(f"Page-access ABI/flags are missing: {token}")
-access_structs = {
-    "PAGE_ACCESS_RANGE": (32, {"virtual_base": 0, "physical_base": 8, "page_count": 16, "owner_id": 24, "flags": 28}),
-    "PAGE_ACCESS_INFO": (40, {"flags": 0, "last_error": 4, "mapping_count": 8, "mapping_capacity": 12, "mappings_pointer": 16, "allocator_generation": 24, "virtual_address_bits": 32, "reserved": 36}),
-}
-for struct_name, (expected_size, expected_fields) in access_structs.items():
-    match = re.search(rf"struc {struct_name}\n(.*?)endstruc", PAGE_ACCESS_INFO, re.S)
-    if not match:
-        raise AssertionError(f"{struct_name} structure is missing")
-    field_matches = re.findall(r"^\s+\.(\w+):\s+res([dq])\s+(\d+)(?:\s*;.*)?$", match.group(1), re.M)
-    offset = 0
-    actual = {}
-    for field, width, count in field_matches:
-        actual[field] = offset
-        offset += {"d": 4, "q": 8}[width] * int(count)
-    if actual != expected_fields or offset != expected_size:
-        raise AssertionError(f"Unexpected {struct_name} layout: size={offset}, fields={actual}")
-
 print("Physical page access: owner-checked verified mapping registry, allocator-epoch invalidation, and guarded page zeroing.")
-
-# Paging capture, walker, planner and UEFI resolver are Rust (kernel/rust/src/mm/).
-if "PAGING_FLAG_UEFI_IDENTITY_VALIDATED" not in PAGING_INFO:
-    raise AssertionError("Paging ABI is missing its UEFI resolver validation flag")
-for token in ("%define EFI_MEMORY_WB", "%define EFI_MEMORY_RP",
-              "%define EFI_MEMORY_NV", "%define EFI_MEMORY_SP",
-              "%define EFI_MEMORY_CPU_CRYPTO", "%define EFI_MEMORY_HOT_PLUGGABLE",
-              "%define EFI_MEMORY_ISA_VALID"):
-    if token not in MEMORY_INFO:
-        raise AssertionError(f"UEFI identity resolver is missing attribute definition: {token}")
-makefile = (ROOT / "Makefile").read_text()
-
-paging_structs = {
-    "PAGING_INFO": (64, {"flags": 0, "last_error": 4, "cr0": 8, "cr3_raw": 16,
-                         "root_physical": 24, "cr4": 32, "efer": 40,
-                         "physical_address_bits": 48, "virtual_address_bits": 52,
-                         "level_count": 56, "reserved": 60}),
-    "PAGING_RESULT": (32, {"physical_address": 0, "page_size": 8,
-                           "leaf_entry": 16, "effective_flags": 24}),
-    "PAGING_UEFI_RESOLVER_CONTEXT": (16, {"boot_info": 0, "paging_info": 8}),
-    "PAGING_EDIT_CONTEXT": (56, {"paging_info": 0, "table_resolver": 8,
-                                  "resolver_cookie": 16, "target_validator": 24,
-                                  "target_cookie": 32, "target_owner_id": 40,
-                                  "flags": 44, "reserved": 48}),
-    "PAGING_EDIT_PLAN": (112, {"virtual_address": 0, "physical_address": 8,
-                               "leaf_entry": 16, "parent_table_physical": 24,
-                               "indices": 32, "level_count": 72,
-                               "missing_level": 76, "map_flags": 80,
-                               "owner_id": 84, "plan_flags": 88,
-                               "reserved": 92, "root_physical": 96,
-                               "cr3_raw": 104}),
-    "PAGING_TABLE_ALLOC_CONTEXT": (40, {"allocate_page": 0, "allocate_cookie": 8,
-                                         "release_page": 16, "release_cookie": 24,
-                                         "flags": 32, "reserved": 36}),
-}
-for struct_name, (expected_size, expected_fields) in paging_structs.items():
-    match = re.search(rf"struc {struct_name}\n(.*?)endstruc", PAGING_INFO, re.S)
-    if not match:
-        raise AssertionError(f"{struct_name} structure is missing")
-    field_matches = re.findall(r"^\s+\.(\w+):\s+res([dq])\s+(\d+)(?:\s*;.*)?$", match.group(1), re.M)
-    offset = 0
-    actual = {}
-    for field, width, count in field_matches:
-        actual[field] = offset
-        offset += {"d": 4, "q": 8}[width] * int(count)
-    if actual != expected_fields or offset != expected_size:
-        raise AssertionError(f"Unexpected {struct_name} layout: size={offset}, fields={actual}")
 
 # The 4-KiB inactive-root commit is Rust (kernel/rust/src/mm/commit.rs); its
 # guard order and single leaf store are covered by the Rust unit tests.
 if "paging_commit_map_4k(" in STARTUP:
     raise AssertionError("Startup must not use the unguarded 4-KiB page-table commit entry")
-commit_struct = re.search(r"struc PAGING_COMMIT_CONTEXT\n(.*?)endstruc", PAGING_INFO, re.S)
-if not commit_struct:
-    raise AssertionError("PAGING_COMMIT_CONTEXT ABI is missing")
-commit_fields = re.findall(r"^\s+\.(\w+):\s+res([dq])\s+(\d+)(?:\s*;.*)?$", commit_struct.group(1), re.M)
-commit_offsets = {}
-commit_size = 0
-for field, width, count in commit_fields:
-    commit_offsets[field] = commit_size
-    commit_size += {"d": 4, "q": 8}[width] * int(count)
-expected_commit_fields = {"edit_context": 0, "active_paging_info": 8,
-                          "table_owner_validator": 16, "table_owner_cookie": 24,
-                          "writable_alias_resolver": 32, "writable_cookie": 40,
-                          "serialization_lock": 48, "flags": 56,
-                          "table_owner_id": 60, "reserved": 64,
-                          "mmio_registry": 72, "mmio_handle": 80,
-                          "cache_policy": 88, "reserved2": 96}
-if commit_size != 104 or commit_offsets != expected_commit_fields:
-    raise AssertionError(f"Unexpected PAGING_COMMIT_CONTEXT layout: size={commit_size}, fields={commit_offsets}")
 print("Paging commit: serialized single-leaf install into exclusive inactive roots; no allocation, CR3 switch, or TLB operation.")
 
 print("Paging: read-only 4/5-level walker, UEFI identity resolver, and 4-KiB/2-MiB map preflight planner.")
@@ -378,87 +170,18 @@ print("AML foundation: bounded package parsing, namespace and whole-system inven
 # Physical-memory inventory preserves typed UEFI ranges and records explicit
 # boot-owned overlays. It is observational only: no page allocation or mapping.
 # Rust inventory fixtures exercise raw field preservation and cache eligibility.
-if "%if MEMORY_MAP_INFO_size != 104" not in MEMORY_INFO:
-    raise AssertionError("MEMORY_MAP_INFO ABI is not compile-time constrained")
-if "%if MEMORY_RANGE_size != 32" not in MEMORY_INFO or "%if MEMORY_RESERVATION_size != 24" not in MEMORY_INFO:
-    raise AssertionError("Physical-memory range/reservation record sizes changed")
-if "%define MEMORY_MAP_MAX_RANGES          512" not in MEMORY_INFO:
-    raise AssertionError("Physical-memory descriptor storage limit changed without review")
-if "%define MEMORY_MAP_MAX_RESERVATIONS    5" not in MEMORY_INFO:
-    raise AssertionError("Explicit reservation capacity changed without review")
-if "%define MEMORY_MAP_BUFFER_CAPACITY     0x00100000" not in MEMORY_INFO:
-    raise AssertionError("Explicit memory-map reservation no longer covers its full allocation")
 # Rust ABI fixtures check all five overlays, including the full map allocation.
 if "alloc_page" in MEMORY_MAP or "mov cr3" in MEMORY_MAP or "invlpg" in MEMORY_MAP:
     raise AssertionError("Read-only memory inventory unexpectedly allocates pages or changes mappings")
-
-memory_info_match = re.search(r"struc MEMORY_MAP_INFO\n(.*?)endstruc", MEMORY_INFO, re.S)
-if not memory_info_match:
-    raise AssertionError("MEMORY_MAP_INFO structure is missing")
-widths = {"d": 4, "q": 8}
-fields = re.findall(r"^\s+\.(\w+):\s+res([dq])\s+1(?:\s*;.*)?$", memory_info_match.group(1), re.M)
-layout = {}
-offset = 0
-for name, width in fields:
-    layout[name] = offset
-    offset += widths[width]
-expected_layout = {
-    "flags": 0, "descriptor_count": 4, "valid_count": 8, "rejected_count": 12,
-    "stored_count": 16, "truncated_count": 20, "conventional_count": 24,
-    "reserved_count": 28, "conventional_bytes": 32, "reserved_bytes": 40,
-    "unusable_bytes": 48, "mmio_bytes": 56, "highest_physical_end": 64,
-    "ranges_pointer": 72, "reservations_pointer": 80, "ranges_capacity": 88,
-    "reservation_count": 92, "reservations_capacity": 96, "reserved0": 100,
-}
-if layout != expected_layout or offset != 104:
-    raise AssertionError(f"Unexpected MEMORY_MAP_INFO layout: size={offset}, fields={layout}")
-
-for struct_name, expected_size, expected in (
-    ("MEMORY_RANGE", 32, {"type": 0, "flags": 4, "base": 8, "length": 16, "attributes": 24}),
-    ("MEMORY_RESERVATION", 24, {"kind": 0, "flags": 4, "base": 8, "length": 16}),
-):
-    match = re.search(rf"struc {struct_name}\n(.*?)endstruc", MEMORY_INFO, re.S)
-    if not match:
-        raise AssertionError(f"{struct_name} structure is missing")
-    fields = re.findall(r"^\s+\.(\w+):\s+res([dq])\s+1(?:\s*;.*)?$", match.group(1), re.M)
-    actual = {}
-    current_offset = 0
-    for field, width in fields:
-        actual[field] = current_offset
-        current_offset += widths[width]
-    if actual != expected or current_offset != expected_size:
-        raise AssertionError(f"Unexpected {struct_name} layout: size={current_offset}, fields={actual}")
 
 # The usable-range planner is fail-closed and produces only a page-aligned
 # candidate list. It subtracts all reserved descriptors and page-rounded
 # explicit overlays, rejects overlapping conventional descriptors, and does
 # not allocate or map pages.
 # The Rust planner has ABI tests for rejection, splitting and normalization.
-if "%if MEMORY_USABLE_RANGE_size != 16" not in MEMORY_INFO or "%if MEMORY_USABLE_INFO_size != 48" not in MEMORY_INFO:
-    raise AssertionError("Usable-range planner ABI sizes changed without review")
-if "%define MEMORY_USABLE_MAX_RANGES          1024" not in MEMORY_INFO:
-    raise AssertionError("Usable-range planner output bound changed without review")
 USABLE_PLAN = (ROOT / "kernel/rust/src/firmware/usable.rs").read_text()
 if any(token in USABLE_PLAN.lower() for token in ("mov cr3", "invlpg", "alloc_page", "free_page")):
     raise AssertionError("Read-only usable-range planning must not allocate or change mappings")
-makefile = (ROOT / "Makefile").read_text()
-
-usable_info_match = re.search(r"struc MEMORY_USABLE_INFO\n(.*?)endstruc", MEMORY_INFO, re.S)
-if not usable_info_match:
-    raise AssertionError("MEMORY_USABLE_INFO structure is missing")
-fields = re.findall(r"^\s+\.(\w+):\s+res([dq])\s+1(?:\s*;.*)?$", usable_info_match.group(1), re.M)
-layout = {}
-offset = 0
-for name, width in fields:
-    layout[name] = offset
-    offset += widths[width]
-expected_usable_layout = {
-    "flags": 0, "candidate_count": 4, "blocked_count": 8, "output_count": 12,
-    "usable_bytes": 16, "page_count": 24, "ranges_pointer": 32,
-    "ranges_capacity": 40, "reserved0": 44,
-}
-if layout != expected_usable_layout or offset != 48:
-    raise AssertionError(f"Unexpected MEMORY_USABLE_INFO layout: size={offset}, fields={layout}")
 
 print("Physical memory: bounded typed inventory, boot reservations, and fail-closed usable-range planning.")
 
@@ -470,11 +193,8 @@ print("Note: these checks do not assemble, link, emulate, or validate firmware b
 # hierarchies beneath an exclusive inactive root. It allocates/zeros first, then
 # publishes all links with no callback or failure path after the first store.
 # The AP page planner and verifier are exercised by the Rust startup tests.
-# Remaining assembly must not call the full commit backend directly.
 if "paging_commit_map_full(" in STARTUP:
     raise AssertionError("Startup must use the guarded Rust page mapper")
-if "PAGING_SPACE_MAP_MASK           0x7" not in PAGING_INFO:
-    raise AssertionError("The 4-KiB address-space ledger must not accept 2-MiB map flags")
 print("Paging full commit: 4-KiB PTE and 2-MiB PDE leaves; allocate/zero/verify first; transactional publication into exclusive inactive roots; rollback before publication; no CR3/TLB operation.")
 
 
@@ -496,35 +216,6 @@ for token in (
 ):
     if token not in access_refresh:
         raise AssertionError(f"Complete page-access registry refresh is missing: {token}")
-space_structs = {
-    "PAGING_SPACE_INFO": (64, {"flags": 0, "last_error": 4, "root_physical": 8,
-                                "generation": 16, "mapping_count": 24, "mapping_capacity": 28,
-                                "mappings_pointer": 32, "pcid": 40, "level_count": 44,
-                                "activation_generation": 48, "table_page_release_failures": 56,
-                                "physical_address_bits": 60}),
-    "PAGING_SPACE_MAPPING": (40, {"virtual_base": 0, "physical_base": 8, "page_count": 16,
-                                  "owner_id": 24, "map_flags": 28, "flags": 32, "reserved": 36}),
-    "PAGING_SPACE_CONTEXT": (80, {"target_paging_info": 0, "active_paging_info": 8,
-                                  "table_resolver": 16, "resolver_cookie": 24,
-                                  "table_owner_validator": 32, "table_owner_cookie": 40,
-                                  "target_validator": 48, "target_cookie": 56,
-                                  "serialization_lock": 64, "flags": 72, "reserved": 76}),
-    "PAGING_SPACE_MAP_REQUEST": (32, {"virtual_base": 0, "physical_base": 8,
-                                      "page_count": 16, "owner_id": 24, "map_flags": 28}),
-}
-for struct_name, (expected_size, expected_offsets) in space_structs.items():
-    match = re.search(rf"struc {struct_name}\n(.*?)endstruc", PAGING_INFO, re.S)
-    if not match:
-        raise AssertionError(f"{struct_name} ABI is missing")
-    fields = re.findall(r"^\s+\.(\w+):\s+res([dq])\s+1(?:\s*;.*)?$", match.group(1), re.M)
-    offsets = {}
-    cursor = 0
-    for name, width in fields:
-        offsets[name] = cursor
-        cursor += {"d": 4, "q": 8}[width]
-    if cursor != expected_size or offsets != expected_offsets:
-        raise AssertionError(f"Unexpected {struct_name} layout: size={cursor}, fields={offsets}")
-
 space_code = PAGING_SPACE_RUST
 for forbidden in (r"\bmov\s+cr[0-4]\s*,", r"\bwrmsr\b", r"\binvlpg\b", r"\binvpcid\b"):
     if re.search(forbidden, space_code, re.IGNORECASE):
@@ -604,8 +295,6 @@ if not (
     < _static_body.index("kernel_elf64_materialize_backing")
 ):
     raise AssertionError("Static /init must append reserves before page planning and materialize only after planning")
-if "APIC_INFO_size != 48" not in APIC_INFO or "APIC_IPI_SEQUENCE_size != 24" not in APIC_INFO:
-    raise AssertionError("BSP APIC discovery ABI sizes changed without review")
 AP_ENTRY = (ROOT / "kernel/rust/src/cpu/ap_entry.rs").read_text(encoding="utf-8")
 AP_ENTRY_KERNEL = (ROOT / "kernel/rust/src/cpu/ap_entry/kernel.rs").read_text(encoding="utf-8")
 for _token in ("arch_init_ap_descriptors", "ap_trampoline_validate_local_cache",
@@ -631,51 +320,7 @@ if "Project Assembly: two kernel threads alternated output A-B-A-B" not in SCHED
     raise AssertionError("Stage 2 Rust scheduler completion marker is missing")
 print("BSP APIC: Stage 1 timer gate remains active as the Stage 2 preemptive scheduler clock; two kernel threads run on private stacks.")
 
-# M202 adds AP-local preemptive dispatch using two private worker stacks.
-AP_TRAMPOLINE_ABI = (ROOT / "include/ap_trampoline.inc").read_text()
-if ("AP_TRAMPOLINE_CPU_LOCAL_size != 336" not in AP_TRAMPOLINE_ABI
-        or "AP_TRAMPOLINE_CPU_LOCAL_GDT_BYTES               56" not in AP_TRAMPOLINE_ABI
-        or "AP_TRAMPOLINE_SCHEDULER_STACK_BYTES                0x6000" not in AP_TRAMPOLINE_ABI):
-    raise AssertionError("M202 AP-local scheduler ABI and six-page stack extent are missing")
 print("AP-local preemptive scheduler: vector 33 saves and restores per-CPU thread frames; both AP worker threads must run before READY.")
-
-
-def _exported_code_outside_text() -> list[str]:
-    """Exported labels whose first statement is an instruction must be in .text."""
-    data_kw = re.compile(r"^(db|dw|dd|dq|resb|resw|resd|resq|times|align|alignb|istruc|at|iend|incbin)\b", re.I)
-    label_only = re.compile(r"^[A-Za-z_.][\w.]*:\s*$")
-    problems = []
-    for path in sorted((ROOT / "kernel").glob("**/*.asm")):
-        lines = path.read_text(encoding="utf-8").splitlines()
-        exported = {m.group(1) for line in lines
-                    for m in [re.match(r"\s*(?:GLOBAL|global)\s+([A-Za-z_]\w*)", line)] if m}
-        section = ".text"
-        for index, line in enumerate(lines):
-            code = line.split(";", 1)[0].strip()
-            match = re.match(r"(?:SECTION|section)\s+(\S+)", code)
-            if match:
-                section = match.group(1)
-                continue
-            match = re.match(r"([A-Za-z_]\w*):\s*(.*)$", code)
-            if not match or match.group(1) not in exported:
-                continue
-            rest, cursor = match.group(2), index + 1
-            while (not rest or label_only.match(rest)) and cursor < len(lines):
-                rest = lines[cursor].split(";", 1)[0].strip()
-                cursor += 1
-            if label_only.match(rest or "x:"):
-                continue
-            if re.match(r"(?:SECTION|section)\b", rest):
-                continue  # an end-of-section marker label, not code
-            if rest and not data_kw.match(rest) and not rest.startswith("%") and not section.startswith(".text"):
-                problems.append(f"{path.relative_to(ROOT)}:{index + 1}: {match.group(1)} in {section}")
-    return problems
-
-
-_misplaced_code = _exported_code_outside_text()
-if _misplaced_code:
-    raise AssertionError("Exported code must be assembled into .text (it would be mapped NX): " + "; ".join(_misplaced_code))
-
 
 
 # The user exit path, including its IRET frame, is Rust.

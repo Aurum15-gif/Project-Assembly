@@ -149,7 +149,7 @@ runs the BSP APIC preflight after the BSP-only SMP coordinator is ready.
 
 ## `APIC_INFO` ABI
 
-`include/apic_info.inc` defines a 48-byte record:
+`kernel/rust/src/cpu/apic.rs` defines a 48-byte record:
 
 | Offset | Size | Field |
 |---:|---:|---|

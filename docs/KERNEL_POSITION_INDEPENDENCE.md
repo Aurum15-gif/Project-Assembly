@@ -5,7 +5,7 @@
 The UEFI loader allocates the kernel image at a firmware-selected physical
 address. The flat kernel is linked with image origin zero, and the 32-byte
 transport header stores `kernel_entry` as an image-relative offset. The loader
-validates that offset, computes `g_kernel_base + g_kernel_entry_offset`, and
+validates that offset, adds it to the load address, and
 transfers control there. The second address-sized header field is the scalar
 runtime footprint (file-backed bytes plus BSS), not a pointer.
 
@@ -15,37 +15,19 @@ valid when one common load base is added to every image section.
 
 ## Source rules
 
-All 22 kernel NASM modules must declare `BITS 64` and `DEFAULT REL` before
-instructions. Symbol-only memory references are then encoded RIP-relative;
-local and cross-object `CALL`/`JMP` control transfers use PC-relative branch
-encodings. References requiring a materialized runtime pointer use `LEA` with
-`[rel symbol]` (or the equivalent `DEFAULT REL` symbol-only memory form).
+Compiled Rust reaches code and data relative to the instruction pointer
+(`-C relocation-model` and `-C relro-level=off` in `kernel/rust/.cargo/config.toml`).
+Assembly inside Rust files must do the same: use `lea reg, [rip + symbol]` and
+relative calls, never a symbol's address as an immediate or absolute operand.
 
-The static image header is the only allowed place for address-bearing data
-initializers:
-
-- `dq kernel_entry` is the entry offset because `kernel/linker.ld` starts at
-  address zero.
-- `dq __kernel_memory_size` is a scalar size, not a runtime pointer.
-
-Symbol differences such as `gdt64_end - gdt64 - 1` are link-time constants:
-the common load base cancels. Runtime descriptor pointers are instead
-constructed when the kernel initializes the GDT, TSS, and IDT.
-
-Do not use `DEFAULT ABS`, explicit `[abs symbol]` memory operands, an immediate
-symbol address such as `mov rax, some_label`, or a symbol-plus-GPR memory
-expression as a substitute for a RIP-relative reference. For indexed access,
-first materialize the symbol's runtime address with `LEA`, then apply the
-register offset.
+The image header holds the only two permitted absolute values: the entry offset
+and the runtime size. Both are plain numbers because the image is linked at
+zero.
 
 ## Audit implementation
 
-`tools/check_position_independence.py` checks each kernel NASM module for the
-addressing mode directive and scans address-bearing data initializers,
-symbol-valued immediates, explicit absolute memory operands, and symbol-plus-
-register memory expressions. It also checks the zero-origin linker script and
-the loader's base-plus-entry-offset handoff. `tools/test_position_independence.py`
-contains regression tests for accepted and rejected forms.
+`tools/check_relocations.py` reads the linked kernel's relocation records during
+every build and rejects any absolute relocation outside those two header fields.
 
 Runtime callback addresses must be computed RIP-relatively, never embedded as
 link-time image offsets. The direct-map installer (now Rust,
@@ -56,9 +38,5 @@ load base.
 
 ## Validation boundary
 
-This contract is currently a source-level audit. It is not a NASM parser and
-does not inspect actual object-file relocation records. A native NASM/LLD build
-must still be followed by relocation-section inspection and execution at more
-than one load base in a VM before position independence is considered proven.
-The current environment has not completed the native assembly/link or
-QEMU/OVMF boot stages.
+The relocation audit covers the whole linked image. The QEMU/OVMF boot test runs
+the kernel at an address chosen by the firmware.
