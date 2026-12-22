@@ -67,6 +67,7 @@ const FILE_MAPPING_PAGE_MASK: u64 = (1 << (FILE_MAPPING_ADDRESS_BYTES * 8)) - 1;
 const _: () = assert!(USER_END / PAGE <= FILE_MAPPING_PAGE_MASK);
 const FILE_MAPPING_NODE_SHIFT: u32 = 20;
 const FILE_MAPPING_OFFSET_MASK: u32 = (1 << FILE_MAPPING_NODE_SHIFT) - 1;
+const FILE_MAPPING_BEYOND_EOF: u32 = 1 << 31;
 
 /// Two 40-bit page numbers and one 27-bit file identity/offset value fit
 /// in 14 bytes. The inode row itself carries the current file size and stays
@@ -126,11 +127,14 @@ impl FileMapping {
         if node_index >= 128 || offset & PAGE_MASK != 0 {
             return None;
         }
-        let offset_pages = u32::try_from(offset / PAGE).ok()?;
-        if offset_pages > FILE_MAPPING_OFFSET_MASK {
-            return None;
-        }
-        let meta = offset_pages | (u32::from(node_index) << FILE_MAPPING_NODE_SHIFT);
+        // The ext4 row ABI rejects files larger than 32 bits. Once a mapping
+        // offset exceeds that range it is necessarily beyond EOF, so retain a
+        // zero-fill marker rather than an unrepresentable page offset.
+        let beyond_eof = offset / PAGE > u64::from(FILE_MAPPING_OFFSET_MASK);
+        let offset_pages = if beyond_eof { 0 } else { (offset / PAGE) as u32 };
+        let meta = offset_pages
+            | (u32::from(node_index) << FILE_MAPPING_NODE_SHIFT)
+            | if beyond_eof { FILE_MAPPING_BEYOND_EOF } else { 0 };
         let mut mapping = Self::EMPTY.with_range(start, end)?;
         mapping.set_meta(meta);
         Some(mapping)
@@ -144,7 +148,14 @@ impl FileMapping {
         u64::from(self.meta() & FILE_MAPPING_OFFSET_MASK) * PAGE
     }
 
+    fn beyond_eof(self) -> bool {
+        self.meta() & FILE_MAPPING_BEYOND_EOF != 0
+    }
+
     fn shifted(self, start: u64, end: u64, delta: u64) -> Option<Self> {
+        if self.beyond_eof() {
+            return self.with_range(start, end);
+        }
         let offset = self.offset().checked_add(delta)?;
         Self::new(start, end, self.node_index(), offset)
     }
@@ -157,10 +168,21 @@ impl FileMapping {
         if left_end != right_start || left.node_index() != right.node_index() {
             return None;
         }
-        let contiguous = left.offset().checked_add(left_end.checked_sub(left_start)?) == Some(right.offset());
-        contiguous.then(|| Self::new(
-            left_start, right_end, left.node_index(), left.offset(),
-        )).flatten()
+        let contiguous = match (left.beyond_eof(), right.beyond_eof()) {
+            (true, true) => true,
+            (false, false) => {
+                left.offset().checked_add(left_end.checked_sub(left_start)?) == Some(right.offset())
+            }
+            _ => false,
+        };
+        if !contiguous {
+            return None;
+        }
+        if left.beyond_eof() {
+            left.with_range(left_start, right_end)
+        } else {
+            Self::new(left_start, right_end, left.node_index(), left.offset())
+        }
     }
 }
 
@@ -580,7 +602,7 @@ fn grow_mapping<M: Memory, const WORDS: usize>(
             else {
                 return Err(EOVERFLOW);
             };
-            let count = size.saturating_sub(from).min(PAGE);
+            let count = if backing.beyond_eof() { 0 } else { size.saturating_sub(from).min(PAGE) };
             if count == 0 { Ok(()) } else { read(u64::from(backing.node_index()), from, count, frame) }
         };
         space.map(start, end, access, false, Some(&mut fill))
@@ -786,7 +808,7 @@ fn discard_tracked<M: Memory, const WORDS: usize>(
                 Ok(size) => size,
                 Err(error) => return error,
             };
-            let count = size.saturating_sub(from).min(PAGE);
+            let count = if backing.beyond_eof() { 0 } else { size.saturating_sub(from).min(PAGE) };
             let mut fill = |_, frame| {
                 if count == 0 { Ok(()) } else { read(u64::from(backing.node_index()), from, count, frame) }
             };
@@ -1100,13 +1122,31 @@ mod tests {
             at, at + PAGE, 127, u64::from(FILE_MAPPING_OFFSET_MASK) * PAGE,
         ).unwrap();
         assert_eq!(maximum_offset.offset(), u64::from(FILE_MAPPING_OFFSET_MASK) * PAGE);
-        assert!(FileMapping::new(
+        let beyond = FileMapping::new(
             at, at + PAGE, 127, (u64::from(FILE_MAPPING_OFFSET_MASK) + 1) * PAGE,
-        ).is_none());
+        ).unwrap();
+        assert!(beyond.beyond_eof());
+        assert_eq!(beyond.offset(), 0);
 
         let high = FileMapping::new(USER_END - 2 * PAGE, USER_END, 126, 0).unwrap();
         assert_eq!(high.start(), USER_END - 2 * PAGE);
         assert_eq!(high.end(), USER_END);
+    }
+
+    #[test]
+    fn splitting_a_mapping_beyond_the_ext4_offset_limit_preserves_zero_fill() {
+        let mut mappings = FileMappings::EMPTY;
+        let start = 0x2000_0000;
+        let beyond = FileMapping::new(
+            start, start + 3 * PAGE, 127,
+            (u64::from(FILE_MAPPING_OFFSET_MASK) + 1) * PAGE,
+        ).unwrap();
+        assert!(beyond.beyond_eof());
+        assert!(mappings.insert(beyond));
+        assert!(mappings.remove_range(start + PAGE, start + 2 * PAGE));
+        let right = mappings.at(start + 2 * PAGE).unwrap();
+        assert!(right.beyond_eof());
+        assert_eq!(right.offset(), 0);
     }
 
     #[test]
