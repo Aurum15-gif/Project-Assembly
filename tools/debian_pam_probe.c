@@ -1,0 +1,135 @@
+/*
+ * Run the stock Debian "login" PAM service with a diagnostic conversation.
+ *
+ * This fixture-only probe supplies the known disposable test password through
+ * PAM's normal prompt callback, then reports whether the untouched PAM stack
+ * accepts it. Stock /bin/login still runs afterward and remains the acceptance
+ * test; this helper does not modify PAM policy or verifier state.
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct pam_handle pam_handle_t;
+
+struct pam_message {
+    int msg_style;
+    const char *msg;
+};
+
+struct pam_response {
+    char *resp;
+    int resp_retcode;
+};
+
+struct pam_conv {
+    int (*conv)(int, const struct pam_message **, struct pam_response **, void *);
+    void *appdata_ptr;
+};
+
+enum {
+    PAM_SUCCESS = 0,
+    PAM_CONV_ERR = -2,
+    PAM_USER = 2,
+    PAM_TTY = 3,
+    PAM_PROMPT_ECHO_OFF = 1,
+    PAM_PROMPT_ECHO_ON = 2,
+    PAM_ERROR_MSG = 3,
+    PAM_TEXT_INFO = 4,
+};
+
+extern int pam_start(const char *, const char *, const struct pam_conv *, pam_handle_t **);
+extern int pam_set_item(pam_handle_t *, int, const void *);
+extern int pam_get_item(const pam_handle_t *, int, const void **);
+extern int pam_authenticate(pam_handle_t *, int);
+extern int pam_end(pam_handle_t *, int);
+extern const char *pam_strerror(pam_handle_t *, int);
+
+static int diagnostic_conversation(
+    int count,
+    const struct pam_message **messages,
+    struct pam_response **responses,
+    void *appdata
+) {
+    if (count <= 0 || count > 32 || messages == NULL || responses == NULL) {
+        return PAM_CONV_ERR;
+    }
+
+    const char *password = (const char *)appdata;
+    struct pam_response *reply = calloc((size_t)count, sizeof(*reply));
+    if (reply == NULL) {
+        return PAM_CONV_ERR;
+    }
+
+    for (int i = 0; i < count; ++i) {
+        if (messages[i] == NULL) {
+            fprintf(stderr, "PA_PAM_PROBE_CONV_NULL_MESSAGE\n");
+            goto fail;
+        }
+
+        fprintf(stderr, "PA_PAM_PROBE_CONV_STYLE=%d\n", messages[i]->msg_style);
+        switch (messages[i]->msg_style) {
+            case PAM_PROMPT_ECHO_OFF:
+            case PAM_PROMPT_ECHO_ON:
+                if (password == NULL) {
+                    fprintf(stderr, "PA_PAM_PROBE_PASSWORD_UNAVAILABLE\n");
+                    goto fail;
+                }
+                reply[i].resp = strdup(password);
+                if (reply[i].resp == NULL) {
+                    goto fail;
+                }
+                break;
+            case PAM_ERROR_MSG:
+            case PAM_TEXT_INFO:
+                break;
+            default:
+                fprintf(stderr, "PA_PAM_PROBE_UNSUPPORTED_STYLE=%d\n", messages[i]->msg_style);
+                goto fail;
+        }
+    }
+
+    *responses = reply;
+    return PAM_SUCCESS;
+
+fail:
+    for (int i = 0; i < count; ++i) {
+        free(reply[i].resp);
+    }
+    free(reply);
+    *responses = NULL;
+    return PAM_CONV_ERR;
+}
+
+int main(void) {
+    const char *password = getenv("PA_STAGE7_PROBE_PASSWORD");
+    const struct pam_conv conversation = {
+        .conv = diagnostic_conversation,
+        .appdata_ptr = (void *)password,
+    };
+    pam_handle_t *handle = NULL;
+
+    int status = pam_start("login", "stage7", &conversation, &handle);
+    fprintf(stderr, "PA_PAM_PROBE_START_STATUS=%d\n", status);
+    if (status != PAM_SUCCESS || handle == NULL) {
+        return 0;
+    }
+
+    status = pam_set_item(handle, PAM_TTY, "/dev/ttyS0");
+    fprintf(stderr, "PA_PAM_PROBE_SET_TTY_STATUS=%d\n", status);
+
+    const void *pam_user = NULL;
+    status = pam_get_item(handle, PAM_USER, &pam_user);
+    fprintf(stderr, "PA_PAM_PROBE_GET_USER_STATUS=%d\n", status);
+    if (status == PAM_SUCCESS && pam_user != NULL) {
+        fprintf(stderr, "PA_PAM_PROBE_USER=%s\n", (const char *)pam_user);
+    }
+
+    status = pam_authenticate(handle, 0);
+    fprintf(stderr, "PA_PAM_PROBE_AUTH_STATUS=%d\n", status);
+    fprintf(stderr, "PA_PAM_PROBE_AUTH_RESULT=%s\n", pam_strerror(handle, status));
+
+    int end_status = pam_end(handle, status);
+    fprintf(stderr, "PA_PAM_PROBE_END_STATUS=%d\n", end_status);
+    return 0;
+}
