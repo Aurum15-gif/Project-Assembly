@@ -66,9 +66,9 @@ class LoginSessionTest(unittest.TestCase):
     def test_fragmented_login_and_command(self):
         session = LoginSession()
         self.assertIsNone(session.feed(b"kernel READY\r\nassembly log"))
-        self.assertEqual(session.feed(b"in: "), b"stage7\r")
-        self.assertIsNone(session.feed(b"stage7\r\nPass"))
-        self.assertEqual(session.feed(b"word: "), b"assembly-test\r")
+        credentials = session.feed(b"in: ")
+        self.assertEqual(credentials, b"stage7\rassembly-test\r")
+        self.assertEqual(credentials.split(b"\r"), [b"stage7", b"assembly-test", b""])
         self.assertEqual(session.feed(b"\r\nWelcome\r\n$ "), COMMAND)
         self.assertNotIn(MARKER, COMMAND)
         self.assertTrue(COMMAND.endswith(b"\r"))
