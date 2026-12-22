@@ -104,6 +104,7 @@ unsafe extern "sysv64" {
     fn ext4_user_materialize_row(row: u64) -> i64;
     fn ext4_user_shared_mapping(row: u64, offset: u64, length: u64) -> u64;
     fn ext4_user_mark_shared_mapping(row: u64, writable: u64) -> i64;
+    fn ext4_user_mark_private_mapping(row: u64) -> i64;
     fn ext4_snapshot_touch_atime(row: *mut u8);
     fn ext4_snapshot_touch_data_times(row: *mut u8);
 }
@@ -239,6 +240,13 @@ pub(super) fn mark_shared_mapping(node: u64, writable: bool) -> i64 {
         unsafe { ext4_snapshot_touch_data_times(node as *mut u8) };
     }
     status
+}
+
+/// Pin a private mapping's inode until every process has unmapped its pages.
+#[cfg(target_os = "none")]
+pub(super) fn mark_private_mapping(node: u64) -> i64 {
+    // SAFETY: the open description pins the row for the mapping syscall.
+    unsafe { ext4_user_mark_private_mapping(node) }
 }
 
 /// Note that a pinned file's contents were read.
