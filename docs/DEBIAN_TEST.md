@@ -23,8 +23,13 @@ shell is executable and listed in `/etc/shells`, and tests `runuser`. It prints
 by agetty, confirms whether `stage7` was passed and remains in NSS, and prints
 the terminal name, device metadata, login mode and active PAM login/auth/
 account policy before execing the unmodified `/bin/login` with the exact
-agetty arguments. It never records password input; these diagnostics
-distinguish terminal discovery and PAM policy failures from authentication. `make clean` removes
+agetty arguments. It verifies both that stdin is a tty and that the
+controlling-terminal path `/dev/tty` can be opened. If the custom getty login
+hook inherits the serial descriptor without a controlling session, it uses
+util-linux `setsid --ctty --wait` to establish a session and acquire that
+already-open terminal through the kernel before execing stock login. It never
+records password input; these diagnostics distinguish terminal/session
+setup failures from authentication. `make clean` removes
 build outputs, not this fixture; remove the cache separately when desired.
 If the cached image is stale, remove it before rebuilding.
 

@@ -120,7 +120,16 @@ for policy in /etc/pam.d/login /etc/pam.d/common-auth /etc/pam.d/common-account;
     fi
 done
 echo PA_DEBIAN_LOGIN_DIAGNOSTICS_END
-exec /bin/login "$@"
+# PAM conversation opens /dev/tty, not merely stdin. If getty left the
+# terminal attached to a different/no session, create a session leader and
+# acquire the already-open serial terminal before starting stock login.
+if (exec 9</dev/tty) 2>/dev/null; then
+    echo PA_DEBIAN_CONTROLLING_TTY_OK
+    exec /bin/login "$@"
+else
+    echo PA_DEBIAN_CONTROLLING_TTY_MISSING
+    exec /usr/bin/setsid --ctty --wait /bin/login "$@"
+fi
 LOGIN
 chmod 0755 "$CONTENT/usr/local/sbin/pa-stage7-login"
 cat > "$CONTENT/etc/inittab" <<'INITTAB'
