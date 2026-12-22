@@ -53,7 +53,10 @@ CHECK
 chmod 0755 "$CONTENT/usr/local/sbin/pa-stage7-nss-check"
 chroot "$CONTENT" /usr/sbin/useradd -m -s /bin/sh stage7
 # Disposable local QEMU-only account; no network or host credentials.
-printf 'stage7:assembly-test\n' | chroot "$CONTENT" /usr/sbin/chpasswd --crypt-method SHA512
+# Use a pinned SHA-512-crypt hash so host defaults cannot change the credential.
+password_hash="$(openssl passwd -6 -salt stage7fixture 'assembly-test')"
+chroot "$CONTENT" /usr/sbin/usermod --password "$password_hash" stage7
+unset password_hash
 # Fail fixture construction rather than ship a locked or missing test account.
 if [[ "$(chroot "$CONTENT" /usr/bin/passwd -S stage7 | awk '{print $2}')" != "P" ]]; then
     echo 'The Debian fixture account does not have an active password.' >&2
@@ -71,10 +74,13 @@ E2FSPROGS_FAKE_TIME="$SOURCE_DATE_EPOCH" mkfs.ext4 -q -F -b 4096 \
 # Verify the account database records were included in the completed image.
 account_info="$(debugfs -R 'cat /etc/passwd' "$WORK/debian.img" 2>/dev/null \
     | awk -F: '$1 == "stage7" { print $2 ":" $7; exit }')"
+image_password_hash="$(debugfs -R 'cat /etc/shadow' "$WORK/debian.img" 2>/dev/null \
+    | awk -F: '$1 == "stage7" { print $2; exit }')"
+expected_password_hash="$(openssl passwd -6 -salt stage7fixture 'assembly-test')"
 shadow_stat="$(debugfs -R 'stat /etc/shadow' "$WORK/debian.img" 2>/dev/null)"
-if [[ "$account_info" != "x:/bin/sh" || -z "$shadow_stat" ]] \
-    || ! grep -q 'Type: regular' <<< "$shadow_stat"; then
-    echo 'The packaged Debian image is missing the stage7 account records.' >&2
+if [[ "$account_info" != "x:/bin/sh" || "$image_password_hash" != "$expected_password_hash" \
+    || -z "$shadow_stat" ]] || ! grep -q 'Type: regular' <<< "$shadow_stat"; then
+    echo 'The packaged Debian image has an unexpected stage7 password record.' >&2
     exit 1
 fi
 # ext4 root i_links_count is two plus its immediate child directories.
