@@ -1,6 +1,9 @@
-//! Linux brk(2) within the running process's pre-mapped heap reserve.
+//! Linux brk(2). A program starts with a mapped heap reserve; beyond it, pages
+//! are mapped as the break grows and unmapped as it shrinks.
 
 use core::ptr;
+#[cfg(any(test, target_os = "none"))]
+use crate::mm::user_memory::{Access, AddressSpace, Memory, PAGE, USER_END};
 
 #[allow(non_upper_case_globals)]
 #[no_mangle]
@@ -72,12 +75,41 @@ fn current_break_pointer() -> *mut u64 {
     ptr::addr_of_mut!(kernel_user_current_break)
 }
 
+/// Move the break and return the old heap bytes that the caller must clear, or
+/// `None` if the break has to stay. The mapped heap always ends at the last
+/// page of the break or at the end of the reserve, whichever is higher.
+#[cfg(any(test, target_os = "none"))]
+fn resize<M: Memory, const WORDS: usize>(
+    space: &mut AddressSpace<'_, M, WORDS>, current: u64, requested: u64, base: u64, reserve: u64,
+) -> Option<core::ops::Range<u64>> {
+    if !(base..=USER_END).contains(&current) || !(base..=USER_END).contains(&requested) {
+        return None;
+    }
+    let mapped_end = |end: u64| reserve.max((end + PAGE - 1) & !(PAGE - 1));
+    let (before, after) = (mapped_end(current), mapped_end(requested));
+    let clear = current..requested.min(before).max(current);
+    // The process may have unmapped part of its heap or made it read-only.
+    if !space.accessible(clear.start, clear.end - clear.start, true) {
+        return None;
+    }
+    if after > before {
+        const DATA: Access = Access { read: true, write: true, execute: false };
+        if !space.is_free(before, after) || space.map_zero(before, after, DATA).is_err() {
+            return None;
+        }
+    } else {
+        space.unmap(after, before);
+    }
+    Some(clear)
+}
+
 /// Return the resulting break, leaving it unchanged on an invalid request.
 /// Shrinking does not clear memory until a later growth exposes it again.
 ///
 /// # Safety
 /// The caller must supply a writable, exclusively accessible mapped reserve
 /// [base, limit) from the active process layout.
+#[cfg(not(target_os = "none"))]
 unsafe fn update_break(current: u64, requested: u64, base: u64, limit: u64) -> u64 {
     if requested < base || requested > limit || current < base || current > limit {
         return current;
@@ -113,7 +145,7 @@ pub unsafe extern "sysv64" fn kernel_user_brk(
 /// Linux brk(2), including lazy initialization from the validated ELF plan.
 ///
 /// The current break is kept in per-process Rust state, reset before the next
-/// executable starts, and returned unchanged for out-of-reserve requests.
+/// executable starts, and returned unchanged for requests that cannot be met.
 #[cfg(not(test))]
 pub extern "sysv64" fn kernel_user_brk_syscall(requested: u64) -> i64 {
     let current_pointer = current_break_pointer();
@@ -129,13 +161,20 @@ pub extern "sysv64" fn kernel_user_brk_syscall(requested: u64) -> i64 {
             ptr::read_volatile(heap_limit_pointer()),
         )
     };
-    // The process may have unmapped part of its heap or made it read-only.
     #[cfg(target_os = "none")]
-    if requested > current && (base..=limit).contains(&requested)
-        && !crate::mm::user_memory::kernel::accessible(current, requested - current, true)
-    {
-        return current as i64;
-    }
+    let result = match crate::mm::user_memory::kernel::with_current(|space| {
+        resize(space, current, requested, base, limit)
+    }) {
+        Some(clear) => {
+            // SAFETY: `resize` found this range writable by the process.
+            unsafe {
+                ptr::write_bytes(clear.start as *mut u8, 0, (clear.end - clear.start) as usize);
+            }
+            requested
+        }
+        None => current,
+    };
+    #[cfg(not(target_os = "none"))]
     // SAFETY: bounds and exclusivity are established by the active process layout.
     let result = unsafe { update_break(current, requested, base, limit) };
     // SAFETY: syscall entry owns this single-process state word.
@@ -173,6 +212,52 @@ pub extern "sysv64" fn kernel_user_brk_host(requested: u64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mm::user_memory::tests::{pool, space, RW};
+
+    const BASE: u64 = 0x50_0000;
+    const RESERVE: u64 = BASE + 2 * PAGE;
+
+    #[test]
+    fn the_heap_grows_past_its_reserve_and_gives_pages_back() {
+        let mut pool = pool();
+        let mut space = space(&mut pool);
+        space.map_zero(BASE, RESERVE, RW).unwrap();
+        let free = space.pool.free_count();
+        // Inside the reserve nothing is mapped.
+        assert_eq!(resize(&mut space, BASE, BASE + 9, BASE, RESERVE), Some(BASE..BASE + 9));
+        assert_eq!(space.pool.free_count(), free);
+        // New pages are zero already, so only the old ones need clearing.
+        let top = RESERVE + 2 * PAGE + 1;
+        assert_eq!(resize(&mut space, BASE + 9, top, BASE, RESERVE), Some(BASE + 9..RESERVE));
+        assert!(space.accessible(BASE, 5 * PAGE, true) && !space.accessible(BASE, 5 * PAGE + 1, true));
+        // The rest of the last page may hold old data.
+        assert_eq!(resize(&mut space, top, top + 5, BASE, RESERVE), Some(top..top + 5));
+        let lower = RESERVE + 1;
+        assert_eq!(resize(&mut space, top + 5, lower, BASE, RESERVE), Some(top + 5..top + 5));
+        assert!(space.accessible(BASE, 3 * PAGE, true) && !space.accessible(BASE, 3 * PAGE + 1, true));
+        assert!(resize(&mut space, lower, BASE, BASE, RESERVE).is_some());
+        assert!(space.accessible(BASE, 2 * PAGE, true));
+        assert_eq!(space.pool.free_count(), free);
+    }
+
+    #[test]
+    fn the_heap_stops_at_other_mappings_and_the_end_of_memory() {
+        let mut pool = pool();
+        let mut space = space(&mut pool);
+        space.map_zero(BASE, RESERVE, RW).unwrap();
+        space.map_zero(RESERVE + PAGE, RESERVE + 2 * PAGE, RW).unwrap();
+        for requested in [BASE - 1, RESERVE + PAGE + 1, USER_END, USER_END + 1, u64::MAX] {
+            assert_eq!(resize(&mut space, BASE, requested, BASE, RESERVE), None, "{requested:#x}");
+        }
+        assert!(space.is_free(RESERVE, RESERVE + PAGE));
+        assert!(resize(&mut space, BASE, RESERVE + PAGE, BASE, RESERVE).is_some());
+        // More than the pool holds.
+        space.unmap(RESERVE + PAGE, RESERVE + 2 * PAGE);
+        assert_eq!(resize(&mut space, RESERVE + PAGE, BASE + 200 * PAGE, BASE, RESERVE), None);
+        // A heap page the process has unmapped is not touched.
+        space.unmap(BASE, BASE + PAGE);
+        assert_eq!(resize(&mut space, BASE, BASE + 1, BASE, RESERVE), None);
+    }
 
     #[test]
     fn growth_zeroes_only_the_newly_exposed_bytes() {
