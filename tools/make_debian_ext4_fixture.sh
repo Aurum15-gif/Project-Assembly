@@ -41,14 +41,36 @@ mkdir -p "$CONTENT/usr/local/sbin"
 cat > "$CONTENT/usr/local/sbin/pa-stage7-nss-check" <<'CHECK'
 #!/bin/sh
 echo PA_DEBIAN_NSS_PROBE_STARTED
-if ! /usr/bin/getent passwd stage7 >/dev/null; then
+passwd_line=$(/usr/bin/getent passwd stage7) || {
     echo PA_DEBIAN_PASSWD_LOOKUP_FAILED
     exit 1
-fi
-if ! /usr/bin/getent shadow stage7 >/dev/null; then
+}
+shadow_line=$(/usr/bin/getent shadow stage7) || {
     echo PA_DEBIAN_SHADOW_LOOKUP_FAILED
     exit 1
+}
+uid=$(printf '%s\n' "$passwd_line" | cut -d: -f3)
+home=$(printf '%s\n' "$passwd_line" | cut -d: -f6)
+shell=$(printf '%s\n' "$passwd_line" | cut -d: -f7)
+printf 'PA_DEBIAN_PASSWD_UID=%s HOME=%s SHELL=%s\n' "$uid" "$home" "$shell"
+case "$uid" in ''|*[!0-9]*) echo PA_DEBIAN_UID_INVALID; exit 1 ;; esac
+if [ ! -d "$home" ]; then
+    echo PA_DEBIAN_HOME_MISSING
+    exit 1
 fi
+if [ ! -x "$shell" ]; then
+    echo PA_DEBIAN_SHELL_NOT_EXECUTABLE
+    exit 1
+fi
+if ! grep -Fxq "$shell" /etc/shells; then
+    echo PA_DEBIAN_SHELL_NOT_LISTED
+    exit 1
+fi
+if ! /sbin/runuser -u stage7 -- /usr/bin/id >/dev/null 2>&1; then
+    echo PA_DEBIAN_RUNUSER_FAILED
+    exit 1
+fi
+case "$shadow_line" in stage7:\\$6\\$*) echo PA_DEBIAN_SHADOW_SHA512 ;; *) echo PA_DEBIAN_SHADOW_HASH_UNEXPECTED ;; esac
 echo PA_DEBIAN_NSS_OK
 CHECK
 chmod 0755 "$CONTENT/usr/local/sbin/pa-stage7-nss-check"
