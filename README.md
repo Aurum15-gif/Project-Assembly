@@ -1,4 +1,4 @@
-# Project Assembly
+# Project Rust
 
 An x86-64 operating system for one computer: the HP Pavilion Gaming Desktop TG01-2260xt. It has its own UEFI boot path and kernel, and implements the Linux x86-64 system-call ABI so that unmodified Linux applications (Firefox, Discord, Steam) can run on it.
 
