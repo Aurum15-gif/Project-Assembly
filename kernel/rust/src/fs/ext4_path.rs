@@ -313,7 +313,7 @@ pub unsafe fn metadata_target(
     }
     if state & fd_table::FD_EXT4_READ != 0 {
         let files = kernel_symbol_pointer!(kernel_user_ext4_files, *const u8) as u64;
-        let index = (state & fd_table::FD_PIPE_INDEX_MASK) as usize;
+        let index = fd_table::object_index(state);
         let description = files + (index * fd_table::EXT4_FD_SIZE) as u64;
         // SAFETY: the three-bit index selects one of eight 32-byte records.
         // A regular file stores its pinned node in the final word.

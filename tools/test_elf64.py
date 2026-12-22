@@ -11400,9 +11400,10 @@ class RustUnavailableFacilityTests(_RustDispatchCase):
                     (-22, 298, self.bad, 0, 0, 0, 16), (-14, 298, self.bad), (-2, 298, self.ro))
 
     def test_epoll_and_inotify_arguments(self):
-        self.expect((-22, 213, 0), (-22, 213, 0x80000000), (-38, 213, 1),
-                    (-22, 291, 1), (-38, 291, 0x80000), (-22, 294, 1), (-38, 294, 0x80800),
-                    (-9, 233, self.CLOSED, 0, 1), (-9, 233, 1, 0, self.CLOSED), (-22, 233, 1, 0, 2))
+        self.expect((-22, 213, 0), (-22, 213, 0x80000000), (3, 213, 1), (0, 3, 3),
+                    (-22, 291, 1), (3, 291, 0x80000), (0, 3, 3), (-22, 294, 1), (-38, 294, 0x80800),
+                    (-9, 233, self.CLOSED, 2, 1), (-9, 233, 1, 2, self.CLOSED), (-22, 233, 1, 2, 2),
+                    (-14, 233, 1, 1, 2, self.bad))
         for nr in (232, 281, 441):
             self.expect((-22, nr, self.CLOSED, 0, 0), (-22, nr, self.CLOSED, 0, -1),
                         (-22, nr, self.CLOSED, 0, 0x7FFFFFFF // 12 + 1),

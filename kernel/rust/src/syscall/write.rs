@@ -12,7 +12,7 @@ const ERRNO_ENOSPC: i64 = -28;
 const ERRNO_EINVAL: i64 = -22;
 const ERRNO_ESPIPE: i64 = -29;
 
-const FD_TYPE_MASK: u32 = 0x7f;
+const FD_TYPE_MASK: u32 = super::fd_table::FD_TYPE_MASK;
 const EXT4_FD_POSITION_OFFSET: usize = 0;
 const EXT4_FD_NODE_OFFSET: usize = 24;
 const NODE_SIZE_OFFSET: u64 = 20;
@@ -42,6 +42,9 @@ fn classify_write_descriptor(state: u32) -> Result<WriteKind, i64> {
     }
     if let Some(index) = fd_table::device_index(kind) {
         return Ok(WriteKind::Device(index));
+    }
+    if kind & fd_table::FD_EPOLL != 0 {
+        return Err(ERRNO_EINVAL);
     }
     if kind & fd_table::FD_EXT4_READ != 0 {
         return Ok(WriteKind::Ext4);
@@ -78,7 +81,7 @@ fn regular_file_index(state: u32) -> Result<usize, i64> {
     if state == 0 || state & FD_TYPE_MASK & fd_table::FD_EXT4_READ == 0 {
         return Err(ERRNO_EBADF);
     }
-    let index = (state & FD_TYPE_MASK & fd_table::FD_PIPE_INDEX_MASK) as usize;
+    let index = fd_table::object_index(state);
     if index < 4 || index >= fd_table::EXT4_FD_COUNT {
         return Err(ERRNO_EBADF);
     }

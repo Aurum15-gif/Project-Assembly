@@ -77,6 +77,10 @@ test $? -eq 9 || exit 57
 test $? -eq 8 || exit 58
 /tests/thread leader
 test $? -eq 6 || exit 59
+/tests/thread many-pipes || exit 62
+/tests/thread watch
+code=$?
+test $code -eq 0 || { echo "epoll check $code failed"; exit 63; }
 # The timer interrupts programs that make no system calls.
 /tests/thread turns || exit 60
 /tests/thread forever &

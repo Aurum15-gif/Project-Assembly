@@ -234,6 +234,14 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
             return COMPLETED;
         }
         #[cfg(not(test))]
+        nr::EPOLL_CREATE => super::epoll::create_sized(a),
+        #[cfg(not(test))]
+        nr::EPOLL_CREATE1 => super::epoll::create(a as u32),
+        #[cfg(not(test))]
+        nr::EPOLL_CTL => super::epoll::control(a, b, c, frame.r10),
+        #[cfg(not(test))]
+        nr::EPOLL_WAIT | nr::EPOLL_PWAIT | nr::EPOLL_PWAIT2 => super::epoll::wait(frame),
+        #[cfg(not(test))]
         nr::PIPE => super::pipe_io::kernel_user_pipe_create_compat(a, 0),
         #[cfg(not(test))]
         nr::PIPE2 => super::pipe_io::kernel_user_pipe_create_compat(a, b as u32),

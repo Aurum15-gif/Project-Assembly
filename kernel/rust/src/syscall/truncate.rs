@@ -122,7 +122,7 @@ fn writable_file_node(state: u32) -> Result<u64, i64> {
     if state & fd_table::FD_EXT4_READ == 0 {
         return Err(ERRNO_EINVAL);
     }
-    let index = (state & fd_table::FD_PIPE_INDEX_MASK) as usize;
+    let index = fd_table::object_index(state);
     if index >= fd_table::EXT4_FD_COUNT {
         return Err(ERRNO_EBADF);
     }

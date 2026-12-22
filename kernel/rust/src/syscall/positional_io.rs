@@ -7,7 +7,7 @@ const ERRNO_EINVAL: i64 = -22;
 const ERRNO_EOPNOTSUPP: i64 = -95;
 const ERRNO_ESPIPE: i64 = -29;
 
-const FD_TYPE_MASK: u32 = 0x7f;
+const FD_TYPE_MASK: u32 = super::fd_table::FD_TYPE_MASK;
 const RWF_SUPPORTED_MASK: u64 = 0x7f;
 const COMPLETED: u32 = 1;
 const EXIT: u32 = 2;

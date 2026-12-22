@@ -22,7 +22,7 @@ const FACCESSAT2_SUPPORTED_FLAGS: u32 =
 
 const FLAG_FOLLOW_FINAL: u32 = 1;
 const FLAG_REAL_IDS: u32 = 8;
-const FD_TYPE_MASK: u32 = 0x7f;
+const FD_TYPE_MASK: u32 = super::fd_table::FD_TYPE_MASK;
 
 const NAMESPACE_COUNT_OFFSET: u64 = 48;
 const NAMESPACE_NODES_OFFSET: u64 = 56;
@@ -158,7 +158,7 @@ fn fd_row_layout(state: u32) -> Result<(usize, u64), i64> {
     let kind = state & FD_TYPE_MASK;
     if kind & fd_table::FD_EXT4_READ != 0 {
         return Ok((
-            (kind & fd_table::FD_PIPE_INDEX_MASK) as usize,
+            fd_table::object_index(kind),
             EXT4_FD_NODE_OFFSET,
         ));
     }

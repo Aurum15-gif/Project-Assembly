@@ -243,7 +243,12 @@ fn save_variables(process: &Process) {
     // SAFETY: the resident range fits into the frame, which belongs to this
     // process alone, and does not overlap it.
     unsafe { core::ptr::copy_nonoverlapping(start, copy, length) };
+    let copy = memory::alias(process.descriptors) as *mut u8;
+    // SAFETY: as above.
+    unsafe { core::ptr::copy_nonoverlapping(fd_table::high_table_pointer(), copy, fd_table::NOFILE_LIMIT) };
 }
+
+const _: () = assert!(fd_table::NOFILE_LIMIT <= PAGE as usize);
 
 /// Save the running thread as it will continue: with `frame`, and with its
 /// variables and floating-point registers as they are now.
@@ -274,6 +279,8 @@ fn load(process: &Process, frame: &mut IrqFrame) {
     // SAFETY: the same ranges and lengths as in `save`.
     unsafe {
         core::ptr::copy_nonoverlapping(copy, start, length);
+        core::ptr::copy_nonoverlapping(memory::alias(process.descriptors) as *const u8,
+            fd_table::high_table_pointer(), fd_table::NOFILE_LIMIT);
         core::ptr::copy_nonoverlapping(registers.variables.as_ptr(), own, own_length);
     }
     // SAFETY: a live process's root, which maps the kernel like every other.
@@ -837,6 +844,7 @@ fn end_all(table: &mut Table) {
         }
         if !process_goes_on {
             memory::free_frame(thread.variables);
+            memory::free_frame(thread.descriptors);
         }
         memory::free_frame(thread.registers);
     }
@@ -862,6 +870,7 @@ fn end(table: &mut Table, running: &Process, status: u32) {
     }
     memory::free_frame(running.registers);
     memory::free_frame(running.variables);
+    memory::free_frame(running.descriptors);
     if let Some(group) = terminal::leader_ended(running.pid) {
         const SIGHUP: u32 = 1;
         const SIGCONT: u32 = 18;
@@ -928,10 +937,14 @@ pub fn create(frame: &IrqFrame) -> i64 {
     let own = table.current();
     let mut child = Process { pid: if thread { own.pid } else { 0 }, ..Process::NONE };
     child.registers = memory::zero_frame();
-    child.variables = if thread { own.variables } else { memory::zero_frame() };
+    (child.variables, child.descriptors) = if thread {
+        (own.variables, own.descriptors)
+    } else {
+        (memory::zero_frame(), memory::zero_frame())
+    };
     let root = if borrowed { Some(own.root) } else { memory::copy_space() };
     let pid = match root {
-        Some(root) if child.registers != 0 && child.variables != 0 => {
+        Some(root) if child.registers != 0 && child.variables != 0 && child.descriptors != 0 => {
             child.root = root;
             child.exit_signal = if !thread && flags & CLONE_SIGNAL <= 64 { (flags & CLONE_SIGNAL) as u32 } else { 0 };
             publish(&mut child);
@@ -946,6 +959,7 @@ pub fn create(frame: &IrqFrame) -> i64 {
         memory::free_frame(child.registers);
         if !thread {
             memory::free_frame(child.variables);
+            memory::free_frame(child.descriptors);
         }
         return ENOMEM;
     };
@@ -1008,7 +1022,10 @@ fn prepare_to_switch(table: &mut Table) -> bool {
     if process.variables == 0 {
         process.variables = memory::zero_frame();
     }
-    process.registers != 0 && process.variables != 0
+    if process.descriptors == 0 {
+        process.descriptors = memory::zero_frame();
+    }
+    process.registers != 0 && process.variables != 0 && process.descriptors != 0
 }
 
 const WNOHANG: u32 = 1;

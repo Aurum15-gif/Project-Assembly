@@ -12,7 +12,7 @@ const ERRNO_ESPIPE: i64 = -29;
 const ERRNO_EOVERFLOW: i64 = -75;
 
 #[cfg(not(test))]
-const FD_TYPE_MASK: u32 = 0x7f;
+const FD_TYPE_MASK: u32 = super::fd_table::FD_TYPE_MASK;
 const SEEK_SET: u32 = 0;
 const SEEK_CUR: u32 = 1;
 const SEEK_END: u32 = 2;
@@ -130,7 +130,7 @@ where
     let files = ext4_files_pointer();
 
     if kind & fd_table::FD_EXT4_READ != 0 {
-        let index = (kind & fd_table::FD_PIPE_INDEX_MASK) as usize;
+        let index = fd_table::object_index(kind);
         let Some(row_offset) = index.checked_mul(fd_table::EXT4_FD_SIZE) else {
             return ERRNO_EBADF;
         };

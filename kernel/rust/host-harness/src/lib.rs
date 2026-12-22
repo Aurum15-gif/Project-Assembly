@@ -43,6 +43,8 @@ pub mod fd_table;
 pub mod devices;
 #[path = "../../src/syscall/pipe_io.rs"]
 pub mod pipe_io;
+#[path = "../../src/syscall/epoll.rs"]
+mod epoll;
 #[path = "../../src/syscall/eventfd.rs"]
 pub mod eventfd;
 #[path = "../../src/syscall/open.rs"]
@@ -261,6 +263,10 @@ pub unsafe extern "sysv64" fn arch_serial_write_bytes(data: *const u8, count: us
 #[allow(non_upper_case_globals)]
 #[no_mangle]
 pub static mut kernel_user_fd_xor: fd_table::AlignedBytes<{ fd_table::NOFILE_LIMIT }> =
+    fd_table::AlignedBytes([0; fd_table::NOFILE_LIMIT]);
+#[allow(non_upper_case_globals)]
+#[no_mangle]
+pub static mut kernel_user_fd_high: fd_table::AlignedBytes<{ fd_table::NOFILE_LIMIT }> =
     fd_table::AlignedBytes([0; fd_table::NOFILE_LIMIT]);
 #[allow(non_upper_case_globals)]
 #[no_mangle]

@@ -12,7 +12,7 @@ const ERRNO_EINVAL: i64 = -22;
 const ERRNO_EISDIR: i64 = -21;
 const ERRNO_EAGAIN: i64 = -11;
 
-const FD_TYPE_MASK: u32 = 0x7f;
+const FD_TYPE_MASK: u32 = super::fd_table::FD_TYPE_MASK;
 const IOVEC_SIZE: u64 = 16;
 const IOV_MAX: u64 = 1024;
 const PIPE_CAPACITY: u32 = 4096;
@@ -112,7 +112,7 @@ fn regular_file_index(state: u32) -> Result<usize, i64> {
     {
         return Err(ERRNO_EBADF);
     }
-    let index = (kind & fd_table::FD_PIPE_INDEX_MASK) as usize;
+    let index = fd_table::object_index(kind);
     if index < FILE_FD_BASE || index >= FILE_FD_BASE + FILE_FD_COUNT {
         return Err(ERRNO_EBADF);
     }
@@ -262,7 +262,7 @@ fn readv_target(state: u32) -> Result<ReadvTarget, i64> {
         if kind & (fd_table::FD_PIPE_READ | fd_table::FD_PIPE_WRITE | fd_table::FD_EVENTFD) != 0 {
             return Err(ERRNO_EBADF);
         }
-        let index = (kind & fd_table::FD_PIPE_INDEX_MASK) as usize;
+        let index = fd_table::object_index(kind);
         if index < FILE_FD_BASE || index >= FILE_FD_BASE + FILE_FD_COUNT {
             return Err(ERRNO_EBADF);
         }
@@ -272,7 +272,7 @@ fn readv_target(state: u32) -> Result<ReadvTarget, i64> {
         return Err(ERRNO_EINVAL);
     }
     if kind & fd_table::FD_PIPE_READ != 0 {
-        let index = (kind & fd_table::FD_PIPE_INDEX_MASK) as usize;
+        let index = fd_table::object_index(kind);
         if index >= fd_table::PIPE_COUNT {
             return Err(ERRNO_EBADF);
         }
@@ -416,8 +416,8 @@ unsafe fn copy_ring_chunk(
 }
 
 #[cfg(not(test))]
-fn readv_pipe(index: usize, iov: u64, iovcnt: u64) -> i64 {
-    let Some(row) = pipe_row_pointer(index) else {
+fn readv_pipe(index_of_pipe: usize, iov: u64, iovcnt: u64) -> i64 {
+    let Some(row) = pipe_row_pointer(index_of_pipe) else {
         return ERRNO_EIO;
     };
     // SAFETY: row points to one of the bounded fixed-size pipe records.
@@ -482,6 +482,7 @@ fn readv_pipe(index: usize, iov: u64, iovcnt: u64) -> i64 {
             pipe_write_u32(row, PIPE_HEAD_OFFSET, next_head);
             pipe_write_u32(row, PIPE_COUNT_OFFSET, current_count - amount);
         }
+        super::epoll::note(fd_table::FD_PIPE_READ | fd_table::object_bits(index_of_pipe));
         transferred += u64::from(amount);
         index += 1;
     }
