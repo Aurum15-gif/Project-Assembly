@@ -24,16 +24,14 @@ by agetty, confirms whether `stage7` was passed and remains in NSS, and prints
 the terminal name, device metadata, login mode and active PAM login/auth/
 account policy before execing the unmodified `/bin/login` with the exact
 agetty arguments. It verifies both that stdin is a tty and that the
-controlling-terminal path `/dev/tty` can be opened. If the custom getty login
-hook inherits the serial descriptor without a controlling session, it uses
-util-linux `setsid --ctty --wait` to establish a session and acquire that
-already-open terminal through the kernel before execing stock login. Optional
-`pam_exec` probes immediately before and after Debian's unchanged
-`common-auth` stack use `/bin/sh -c` with the shell's built-in `echo` to
-report PAM_USER and PAM_TTY, plus stock `getent` for the expected passwd entry.
-A final marker appears only if common-auth returns success. Output travels
-through PAM's stdout conversation channel; no password or shadow hash is
-exposed, and the optional probes cannot turn failed authentication into success. `make clean` removes
+controlling-terminal path `/dev/tty` can be opened. It checks both
+`TCGETS` and `TCSETS` by briefly disabling and restoring terminal echo,
+then execs stock login. If the custom getty login hook inherits the serial
+descriptor without a controlling session, it uses util-linux
+`setsid --ctty --wait` to establish a session and acquire that already-open
+terminal through the kernel before execing stock login. The fixture leaves
+Debian's PAM policy untouched; the acceptance test exercises its stock
+authentication and account modules without adding diagnostic PAM commands. `make clean` removes
 build outputs, not this fixture; remove the cache separately when desired.
 If the cached image is stale, remove it before rebuilding.
 
