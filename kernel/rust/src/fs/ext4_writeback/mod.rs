@@ -15,7 +15,7 @@ mod node;
 pub(crate) mod volume;
 
 use super::ext4_rows::{
-    reschedule_shared_mapping_rows, ext4_namespace, ext4_snapshot_dirty_rows,
+    ext4_namespace, ext4_snapshot_dirty_rows,
     ext4_writeback_failed, kernel_symbol_pointer,
     kernel_user_snapshot_dirty, node as row_field, r32, r64, symlink_target_valid, w64,
     KIND_DIRECTORY, KIND_SYMLINK, MAX_NODES, NAMESPACE_COUNT, NAMESPACE_NODES,

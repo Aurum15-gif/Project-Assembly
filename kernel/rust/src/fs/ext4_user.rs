@@ -324,10 +324,7 @@ pub(crate) unsafe fn synchronize() -> i64 {
             let rows = kernel_symbol_pointer!(ext4_snapshot_dirty_rows, *mut u8);
             let pins = core::slice::from_raw_parts(pins, MAX_NODES as usize);
             let rows = core::slice::from_raw_parts_mut(rows, MAX_NODES as usize);
-            if rearm_shared_mapping_rows(
-                pins.try_into().expect("fixed shared-map pin extent"),
-                rows.try_into().expect("fixed dirty-row extent"),
-            ) {
+            if rearm_shared_mapping_rows(pins, rows) {
                 state.write_volatile(2);
             }
         }

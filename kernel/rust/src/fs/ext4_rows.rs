@@ -57,10 +57,10 @@ pub(super) const SHARED_MAPPING_WRITABLE: u8 = 2;
 /// Re-arm writable shared rows immediately before an explicit snapshot sync.
 /// Writable PTEs do not trap on stores, so their rows must be marked dirty
 /// again for each sync after the previous successful sync cleared its table.
-pub(super) fn rearm_shared_mapping_rows(
-    pins: &[u8; MAX_NODES as usize],
-    rows: &mut [u8; MAX_NODES as usize],
-) -> bool {
+pub(super) fn rearm_shared_mapping_rows(pins: &[u8], rows: &mut [u8]) -> bool {
+    if pins.len() != MAX_NODES as usize || rows.len() != MAX_NODES as usize {
+        return false;
+    }
     let mut writable = false;
     for (&pin, flags) in pins.iter().zip(rows.iter_mut()) {
         if pin & SHARED_MAPPING_WRITABLE != 0 {
