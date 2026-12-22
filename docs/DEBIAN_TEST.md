@@ -10,9 +10,10 @@ make debian-test
 ```
 
 The fixture is cached at `.debian-fixture/nvme-ext4-debian.img` outside
-`build/`, which native builds replace transactionally. Before the serial
-getty starts, a fixture-only init script checks the account's passwd and shadow
-lookup and prints `PA_DEBIAN_NSS_OK` or a specific lookup failure marker. `make clean` removes
+`build/`, which native builds replace transactionally. Before the serial getty starts, a fixture-only `si::sysinit` action runs an
+NSS check. It prints `PA_DEBIAN_NSS_PROBE_STARTED`, then verifies the account's
+passwd and shadow lookups and prints `PA_DEBIAN_NSS_OK` or a specific lookup
+failure marker. `make clean` removes
 build outputs, not this fixture; remove the cache separately when desired.
 If the cached image is stale, remove it before rebuilding.
 
