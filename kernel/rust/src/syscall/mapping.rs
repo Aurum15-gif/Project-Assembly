@@ -57,7 +57,7 @@ pub(super) struct File {
     pub writable: bool,
 }
 
-const FILE_MAPPING_LIMIT: usize = 22;
+const FILE_MAPPING_LIMIT: usize = 18;
 
 #[derive(Clone, Copy)]
 pub(crate) struct FileMapping {
