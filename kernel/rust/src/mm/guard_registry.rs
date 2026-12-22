@@ -219,7 +219,7 @@ pub extern "sysv64" fn paging_guard_registry_validate_internal() -> u32 {
 }
 
 
-const ERROR_GUARD_RESERVED: u32 = 27;
+pub(crate) const ERROR_GUARD_RESERVED: u32 = 27;
 const ERROR_GUARD_REGISTRY: u32 = 28;
 
 /// Check a virtual interval against the one-page AP guard reservations.

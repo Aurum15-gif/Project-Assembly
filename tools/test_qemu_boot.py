@@ -355,7 +355,6 @@ class QemuBootHarnessTests(unittest.TestCase):
             "serial_allocator_inactive_multi_mapping_ready",
             "serial_allocator_inactive_unmap_ready",
             "serial_allocator_inactive_user_permissions_ready",
-            "serial_ap_startup_resources_map_gate_ready",
             "serial_address_space_build_ready",
             "serial_address_space_activation_ready",
             "serial_kernel_root_inventory_preflight_ready",
@@ -379,7 +378,9 @@ class QemuBootHarnessTests(unittest.TestCase):
             "Project Assembly: recoverable breakpoint exception preserved all GPRs, RSP, and DF/IF RFLAGS through IRETQ",
             "Project Assembly: software interrupt vector 32 frame, error-code, IF-clear, dispatch, duplicate-registration, and IRET smoke passed",
             APIC_TIMER_MARKER,
-            # Rust also launches the other processors and brings them online.
+            # Rust also maps the other processors' memory, launches them and
+            # brings them online.
+            AP_RESOURCE_MAP_GATE_MARKER,
             AP_TRAMPOLINE_READY_MARKER, AP_TRAMPOLINE_ARRIVED_MARKER,
             AP_SCHEDULER_READY_MARKER, AP_SCHEDULER_IDLE_MARKER, AP_INIT_COMPLETE_MARKER,
             "Project Assembly: BSP TLB IPI vector delivered, validated, and EOI completed",
