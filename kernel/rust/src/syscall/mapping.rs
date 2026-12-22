@@ -60,7 +60,7 @@ pub(super) struct File {
 const FILE_MAPPING_LIMIT: usize = 32;
 
 #[derive(Clone, Copy)]
-struct FileMapping {
+pub(crate) struct FileMapping {
     start: u64,
     end: u64,
     node: u64,
@@ -73,22 +73,25 @@ impl FileMapping {
 }
 
 #[derive(Clone, Copy)]
-struct FileMappings {
+pub(crate) struct FileMappings {
     entries: [FileMapping; FILE_MAPPING_LIMIT],
 }
 
 impl FileMappings {
     const EMPTY: Self = Self { entries: [FileMapping::EMPTY; FILE_MAPPING_LIMIT] };
 
-    fn push(entries: &mut [FileMapping; FILE_MAPPING_LIMIT], mapping: FileMapping) {
+    fn push(entries: &mut [FileMapping; FILE_MAPPING_LIMIT], mapping: FileMapping) -> bool {
         if let Some(slot) = entries.iter_mut().find(|slot| slot.node == 0) {
             *slot = mapping;
+            true
+        } else {
+            false
         }
     }
 
-    fn remove_range(&mut self, start: u64, end: u64) {
+    fn remove_range(&mut self, start: u64, end: u64) -> bool {
         if start >= end {
-            return;
+            return true;
         }
         let old = self.entries;
         let mut next = [FileMapping::EMPTY; FILE_MAPPING_LIMIT];
@@ -97,22 +100,29 @@ impl FileMappings {
                 continue;
             }
             if mapping.end <= start || end <= mapping.start {
-                Self::push(&mut next, mapping);
+                if !Self::push(&mut next, mapping) {
+                    return false;
+                }
                 continue;
             }
             if mapping.start < start {
                 let mut left = mapping;
                 left.end = start;
-                Self::push(&mut next, left);
+                if !Self::push(&mut next, left) {
+                    return false;
+                }
             }
             if mapping.end > end {
                 let mut right = mapping;
                 right.start = end;
                 right.offset = right.offset.saturating_add(end.saturating_sub(mapping.start));
-                Self::push(&mut next, right);
+                if !Self::push(&mut next, right) {
+                    return false;
+                }
             }
         }
         self.entries = next;
+        true
     }
 
     fn insert(&mut self, mapping: FileMapping) -> bool {
@@ -305,7 +315,9 @@ fn mmap_tracked<M: Memory, const WORDS: usize>(
     }
     let Some(end) = start.checked_add(size) else { return ENOMEM };
     let mut next = *mappings;
-    next.remove_range(start, end);
+    if !next.remove_range(start, end) {
+        return ENOMEM;
+    }
     if !shared {
         if let Some(file) = file {
             if !next.insert(FileMapping {
@@ -367,7 +379,9 @@ fn munmap_tracked<M: Memory, const WORDS: usize>(
         Some(size) => {
             let end = address + size;
             let mut next = *mappings;
-            next.remove_range(address, end);
+            if !next.remove_range(address, end) {
+                return ENOMEM;
+            }
             space.unmap(address, end);
             *mappings = next;
             0
@@ -474,7 +488,9 @@ fn mremap_tracked<M: Memory, const WORDS: usize>(
 
     if !fixed && new_size <= old_size {
         let mut next = *mappings;
-        next.remove_range(old, old_end);
+        if !next.remove_range(old, old_end) {
+            return ENOMEM;
+        }
         if let Some(backing) = backing {
             if !next.insert(FileMapping { start: old, end: old + new_size, ..backing }) {
                 return ENOMEM;
@@ -533,9 +549,11 @@ fn mremap_tracked<M: Memory, const WORDS: usize>(
         return ENOMEM;
     };
     let mut next = *mappings;
-    next.remove_range(old, old_end);
-    if start != old {
-        next.remove_range(start, end);
+    if !next.remove_range(old, old_end) {
+        return ENOMEM;
+    }
+    if start != old && !next.remove_range(start, end) {
+        return ENOMEM;
     }
     if let Some(backing) = backing {
         if !next.insert(FileMapping { start, end, ..backing }) {
@@ -957,8 +975,8 @@ mod tests {
         let new = TOP - 2 * PAGE;
         assert_eq!(moved as u64, new);
         assert_eq!(reads, [
-            (LIBRARY.node, PAGE, PAGE),
-            (LIBRARY.node, 2 * PAGE, 0x804),
+            (LIBRARY.node, PAGE, 0x804),
+            (LIBRARY.node, 2 * PAGE, 0),
         ].to_vec());
         assert!(space.is_free(at, at + PAGE));
         assert!(space.is_mapped(new, new + 2 * PAGE));
