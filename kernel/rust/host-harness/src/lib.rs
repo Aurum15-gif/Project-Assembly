@@ -25,7 +25,7 @@ pub mod cpu_ap_entry;
 pub use irq_frame::IrqFrame;
 
 pub mod mm {
-    #[path = "../../src/mm/user_memory.rs"]
+    #[path = "../../../src/mm/user_memory.rs"]
     pub mod user_memory;
 }
 

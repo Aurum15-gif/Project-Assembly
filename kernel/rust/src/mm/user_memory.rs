@@ -94,6 +94,11 @@ impl<const WORDS: usize> FramePool<WORDS> {
         self.count != 0
     }
 
+    /// Number of free frames available to the process.
+    pub fn free_count(&self) -> u64 {
+        self.free
+    }
+
     fn index(&self, frame: u64) -> Option<u64> {
         let index = frame.checked_sub(self.base)? / PAGE;
         (index < self.count).then_some(index)

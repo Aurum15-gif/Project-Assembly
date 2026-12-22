@@ -419,7 +419,7 @@ mod tests {
     fn shared_file_mappings_alias_the_file_frames_without_copying_them() {
         let mut pool = pool();
         let mut space = space(&mut pool);
-        let free = space.pool.free;
+        let free = space.pool.free_count();
         let (at, reads) = with_file(
             &mut space,
             call(0, PAGE, 3, MAP_SHARED, PAGE),
@@ -429,10 +429,10 @@ mod tests {
         assert_eq!(at as u64, TOP - PAGE);
         assert_eq!(entry(&space, at as u64) & (FRAME_MASK | BORROWED_FLAG), SHARED_DATA + PAGE | BORROWED_FLAG);
         assert!(space.accessible(at as u64, PAGE, true));
-        assert_eq!(space.pool.free, free - 3);
+        assert_eq!(space.pool.free_count(), free - 3);
         assert!(space.has_borrowed_mapping(SHARED_DATA + PAGE, SHARED_DATA + 2 * PAGE));
         assert_eq!(munmap(&mut space, at as u64, PAGE), 0);
-        assert_eq!(space.pool.free, free - 3);
+        assert_eq!(space.pool.free_count(), free - 3);
         assert!(!space.has_borrowed_mapping(SHARED_DATA + PAGE, SHARED_DATA + 2 * PAGE));
     }
 
