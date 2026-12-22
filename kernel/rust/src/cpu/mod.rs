@@ -7,7 +7,7 @@ pub mod ap_resources_allocate;
 pub mod ap_resources_bind;
 pub mod ap_resources_lifecycle_begin;
 pub mod ap_resources_initialize;
-mod ap_records;
+pub(crate) mod ap_records;
 pub mod ap_resources_map;
 mod ap_startup_pages;
 pub mod ap_resources_runtime_smoke;

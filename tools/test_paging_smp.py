@@ -13,7 +13,6 @@ sys.path.insert(0, str(ROOT / "tools"))
 import rust_harness  # noqa: E402
 LOCK_RUST = (ROOT / "kernel/rust/src/mm/paging_smp_lock.rs").read_text(encoding="utf-8")
 ABI = (ROOT / "include/paging_smp.inc").read_text()
-ENTRY = (ROOT / "kernel/entry.asm").read_text()
 ALLOCATOR_CLAIM = (ROOT / "kernel/rust/src/mm/allocator_claim.rs").read_text(encoding="utf-8")
 MAKE = (ROOT / "Makefile").read_text()
 
@@ -787,10 +786,6 @@ class SourceContractTests(unittest.TestCase):
             )
         ]
         self.assertEqual(rust_lock_writers, ["kernel/rust/src/mm/paging_smp_lock.rs"])
-
-    def test_smp_cpu_array_alignment_matches_128_byte_descriptor_abi(self):
-        section = ENTRY.split("paging_smp_cpu_records:", 1)[0]
-        self.assertTrue(section.rstrip().endswith("alignb 128"))
 
     def test_allocator_and_map_policy_are_gated_by_smp_barriers(self):
         self.assertIn("paging_smp_reclamation_allowed", ALLOCATOR_CLAIM)

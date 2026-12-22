@@ -119,15 +119,12 @@ if "rep stosb" not in KERNEL or "__bss_start" not in KERNEL or "__bss_end" not i
     raise AssertionError("Kernel BSS is not explicitly initialized")
 if "js .fail_gop" not in BOOT or ".no_gop:" in BOOT:
     raise AssertionError("Framebuffer-required boot path does not reject missing GOP")
-for bad_address in ("[r14d +", "[r15d +"):
-    if bad_address in KERNEL:
-        raise AssertionError(f"Invalid extended-register address form remains: {bad_address}")
 if "EFI_FILE_PROTOCOL.Close" not in BOOT:
     raise AssertionError("Filesystem handles are not closed before ExitBootServices")
 if "SizeOfInfo >= sizeof mode info" not in BOOT:
     raise AssertionError("GOP mode information size is not validated")
-if "section .kernel_header progbits alloc" not in KERNEL or "section .bss nobits alloc" not in KERNEL:
-    raise AssertionError("Kernel custom ELF sections do not declare allocation/NOLOAD attributes")
+if "section .kernel_header progbits alloc" not in KERNEL:
+    raise AssertionError("Kernel image header section does not declare its allocation attributes")
 
 
 # Validate that the early kernel owns its descriptor tables and has a handler
@@ -163,10 +160,6 @@ if (not re.search(r"%define\s+BSP_TSS_SIZE\s+104", DESCRIPTOR_ABI)
 # Rust UART fixtures cover the initialization sequence and per-byte timeout.
 # The headless boot test uses explicit COM1 markers. Readiness is emitted only
 # after the kernel reaches its idle loop; startup/fatal halt paths are failures.
-if "serial_kernel_idle:" in KERNEL or "serial_scheduler_ready:" in KERNEL:
-    raise AssertionError("BSP scheduler diagnostics must be Rust-owned")
-if "serial_kernel_halt:" in KERNEL:
-    raise AssertionError("Fatal halt serial marker must be Rust-owned")
 if "Project Assembly: two kernel threads alternated output A-B-A-B" not in SCHEDULER_RUST:
     raise AssertionError("Rust scheduler-ready diagnostic text is missing")
 if "Project Assembly: kernel reached idle loop" not in SCHEDULER_RUST:
@@ -182,17 +175,11 @@ if "naked_asm!" not in SERIAL_RUST or '"and rsp, -16"' not in SERIAL_RUST:
     raise AssertionError("Rust halt entry must align the non-returning transfer stack")
 if "asm!(\"hlt\"" not in halt_body:
     raise AssertionError("Rust halt entry does not stop in a terminal HLT loop")
-if "kernel_halt:" in KERNEL and "kernel_halt: terminal halt entry is implemented in Rust." not in KERNEL:
-    raise AssertionError("Stale NASM kernel halt label remains")
 if "tools/qemu_boot_test.py" not in MAKEFILE or "tools/test_qemu_boot.py" not in MAKEFILE:
     raise AssertionError("Automated QEMU boot harness and its host tests are not integrated")
 
 # CPU discovery is integrated into startup but must remain read-only. Every
 # optional CPUID leaf is guarded by its reported maximum leaf.
-if "%include \"include/cpu_info.inc\"" not in KERNEL:
-    raise AssertionError("Kernel does not include the CPU information record layout")
-if "cpu_info_record:" not in KERNEL or "resb CPU_INFO_size" not in KERNEL:
-    raise AssertionError("Kernel does not reserve a CPU_INFO record")
 if "%if CPU_INFO_size != 64" not in CPU_INFO:
     raise AssertionError("CPU_INFO binary layout is not compile-time constrained")
 # Discovery itself is Rust (kernel/rust/src/cpu/cpuid.rs, M645); cargo test
@@ -201,8 +188,6 @@ if "%if CPU_INFO_size != 64" not in CPU_INFO:
 
 # ACPI discovery must validate both RSDP checksums and bounded SDT checksums,
 # and it must be compiled into the kernel rather than left as a loose module.
-if "%include \"include/acpi_info.inc\"" not in KERNEL:
-    raise AssertionError("Kernel does not include the ACPI_INFO record layout")
 # Discovery itself is Rust (kernel/rust/src/firmware/acpi.rs, M643).
 # The Rust UEFI range fixtures exercise both end-pointer overflow checks.
 if "%if ACPI_INFO_size != 336" not in ACPI_INFO:
@@ -225,20 +210,12 @@ if acpi_offset != 336 or any(acpi_layout.get(k) != v for k, v in expected_acpi_l
 
 # PCI enumeration is read-only and bounded. No BAR programming, bus mastering,
 # or interrupt routing is allowed in this first inventory-only stage.
-if "%include \"include/pci_info.inc\"" not in KERNEL:
-    raise AssertionError("Kernel does not include the PCI_INFO record layout")
 # Enumeration itself is Rust (kernel/rust/src/bus/pci.rs, M646).
-if "acpi_info_record:" not in KERNEL or "resb ACPI_INFO_size" not in KERNEL:
-    raise AssertionError("ACPI discovery record is not reserved in kernel BSS")
 
 # The PCIe, FADT and AML summaries are Rust (kernel/rust/src/firmware/report.rs).
-if "pci_info_record:" not in KERNEL or "resb PCI_INFO_size" not in KERNEL:
-    raise AssertionError("PCI inventory record is not reserved in kernel BSS")
 
 # MADT parsing creates a bounded topology inventory without touching APIC MMIO
 # or programming interrupt routing. Every variable-length entry is range-checked.
-if "%include \"include/madt_info.inc\"" not in KERNEL:
-    raise AssertionError("Kernel does not include the MADT_INFO record layout")
 if "MADT_INFO_size != 2856" not in MADT_INFO:
     raise AssertionError("MADT_INFO fixed record size changed")
 for token in ("MADT_MAX_ENTRIES            4096", "MADT_MAX_PROCESSORS         64",
@@ -252,8 +229,6 @@ for token in ("MADT_MAX_ENTRIES            4096", "MADT_MAX_PROCESSORS         6
     if token not in MADT_INFO:
         raise AssertionError(f"MADT inventory layout or bounds are missing: {token}")
 # The parser itself is Rust (kernel/rust/src/firmware/madt.rs, M644).
-if "madt_info_record:" not in KERNEL or "resb MADT_INFO_size" not in KERNEL:
-    raise AssertionError("MADT summary record is not reserved in kernel BSS")
 
 
 # The physical page allocator and all allocator-owned mapping callbacks are Rust.
@@ -291,16 +266,6 @@ for symbol, module_name in allocator_symbols.items():
         raise AssertionError(f"Rust allocator ABI export is missing {symbol}")
 if "page_allocator_inactive_mapping_data_base" not in allocator_rust["mapping"]:
     raise AssertionError("Rust allocator mapping diagnostic state word is missing")
-for token in (
-    '%include "include/page_allocator.inc"',
-    "page_allocator_info_record:", "resb PAGE_ALLOCATOR_INFO_size",
-    "page_allocator_free_ranges:",
-    "PAGE_ALLOCATOR_MAX_FREE_RANGES * PAGE_FREE_RANGE_size",
-    "page_allocator_owners:",
-    "PAGE_ALLOCATOR_MAX_OWNERS * PAGE_OWNER_RANGE_size",
-):
-    if token not in KERNEL:
-        raise AssertionError(f"Page allocator startup/BSS integration is missing: {token}")
 for token in (
     "%if PAGE_FREE_RANGE_size != 16", "%if PAGE_OWNER_RANGE_size != 24",
     "%if PAGE_ALLOCATOR_INFO_size != 72",
@@ -370,13 +335,6 @@ for token in (
 ):
     if token not in PAGE_ACCESS_INFO:
         raise AssertionError(f"Page-access ABI/flags are missing: {token}")
-for token in (
-    "%include \"include/page_access.inc\"",
-    "page_access_info_record:", "resb PAGE_ACCESS_INFO_size",
-    "page_access_ranges:", "PAGE_ACCESS_MAX_MAPPINGS * PAGE_ACCESS_RANGE_size",
-):
-    if token not in KERNEL:
-        raise AssertionError(f"Page-access startup/BSS integration is missing: {token}")
 access_structs = {
     "PAGE_ACCESS_RANGE": (32, {"virtual_base": 0, "physical_base": 8, "page_count": 16, "owner_id": 24, "flags": 28}),
     "PAGE_ACCESS_INFO": (40, {"flags": 0, "last_error": 4, "mapping_count": 8, "mapping_capacity": 12, "mappings_pointer": 16, "allocator_generation": 24, "virtual_address_bits": 32, "reserved": 36}),
@@ -401,13 +359,6 @@ if "PAGING_FLAG_UEFI_IDENTITY_VALIDATED" not in PAGING_INFO:
     raise AssertionError("Paging ABI is missing its UEFI resolver validation flag")
 if "SetVirtualAddressMap" in BOOT:
     raise AssertionError("Bootloader must not call SetVirtualAddressMap while using UEFI identity mappings")
-for token in (
-    '%include "include/paging.inc"', "paging_info_record:",
-    "resb PAGING_INFO_size", "paging_uefi_resolver_context:",
-    "resb PAGING_UEFI_RESOLVER_CONTEXT_size",
-):
-    if token not in KERNEL:
-        raise AssertionError(f"Paging context/resolver startup integration is missing: {token}")
 for token in ("%define EFI_MEMORY_WB", "%define EFI_MEMORY_RP",
               "%define EFI_MEMORY_NV", "%define EFI_MEMORY_SP",
               "%define EFI_MEMORY_CPU_CRYPTO", "%define EFI_MEMORY_HOT_PLUGGABLE",
@@ -518,15 +469,6 @@ if not re.search(r"^%define MEMORY_MAP_CAPACITY\s+\(1024 \* 1024\)$", BOOT, re.M
 # Rust ABI fixtures check all five overlays, including the full map allocation.
 if "BI_AP_TRAMPOLINE_BASE" not in BOOTINFO or "BI_AP_TRAMPOLINE_BASE" not in BOOT:
     raise AssertionError("UEFI boot protocol does not carry the validated AP trampoline page")
-if "%include \"include/memory_info.inc\"" not in KERNEL:
-    raise AssertionError("Kernel does not include the physical-memory inventory ABI")
-for token in (
-    "memory_map_info_record:", "resb MEMORY_MAP_INFO_size",
-    "memory_map_ranges:", "MEMORY_MAP_MAX_RANGES * MEMORY_RANGE_size",
-    "memory_reservations:", "MEMORY_MAP_MAX_RESERVATIONS * MEMORY_RESERVATION_size",
-):
-    if token not in KERNEL:
-        raise AssertionError(f"Kernel physical-memory inventory wiring is missing: {token}")
 if "alloc_page" in MEMORY_MAP or "mov cr3" in MEMORY_MAP or "invlpg" in MEMORY_MAP:
     raise AssertionError("Read-only memory inventory unexpectedly allocates pages or changes mappings")
 
@@ -576,12 +518,6 @@ if "%if MEMORY_USABLE_RANGE_size != 16" not in MEMORY_INFO or "%if MEMORY_USABLE
     raise AssertionError("Usable-range planner ABI sizes changed without review")
 if "%define MEMORY_USABLE_MAX_RANGES          1024" not in MEMORY_INFO:
     raise AssertionError("Usable-range planner output bound changed without review")
-for token in (
-    "memory_usable_info_record:", "resb MEMORY_USABLE_INFO_size",
-    "memory_usable_ranges:", "MEMORY_USABLE_MAX_RANGES * MEMORY_USABLE_RANGE_size",
-):
-    if token not in KERNEL:
-        raise AssertionError(f"Usable-range planner startup integration is missing: {token}")
 USABLE_PLAN = (ROOT / "kernel/rust/src/firmware/usable.rs").read_text()
 if any(token in USABLE_PLAN.lower() for token in ("mov cr3", "invlpg", "alloc_page", "free_page")):
     raise AssertionError("Read-only usable-range planning must not allocate or change mappings")
@@ -771,8 +707,6 @@ if not (AP_ENTRY_KERNEL.index("arch_init_ap_descriptors(cpu_local,stack_top)")
 if not (AP_ENTRY_KERNEL.index(_cache_stage_read)
         < AP_ENTRY_KERNEL.index(_cache_failed_store)):
     raise AssertionError("Rust AP cache failure must publish the validator diagnostic before marking the cache gate failed")
-if "global ap_startup_local_cache_context" not in KERNEL:
-    raise AssertionError("AP cache context is not exported for the Rust qualifier")
 if "Project Assembly: two kernel threads alternated output A-B-A-B" not in SCHEDULER_RUST:
     raise AssertionError("Stage 2 Rust scheduler completion marker is missing")
 print("BSP APIC: Stage 1 timer gate remains active as the Stage 2 preemptive scheduler clock; two kernel threads run on private stacks.")

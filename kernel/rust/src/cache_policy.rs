@@ -40,7 +40,7 @@ const WB: u32 = 6;
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
-struct MtrrRange {
+pub(crate) struct MtrrRange {
     base: u64,
     end: u64,
     memory_type: u32,

@@ -36,6 +36,8 @@ pub mod syscall;
 pub mod user_capabilities;
 pub mod serial;
 mod startup;
+#[cfg(target_os = "none")]
+mod storage;
 
 /// The kernel never unwinds. A panic is a kernel bug: stop this CPU.
 #[cfg(not(test))]

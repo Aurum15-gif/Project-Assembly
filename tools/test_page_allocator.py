@@ -346,7 +346,6 @@ def expect_failure_without_mutation(state: Allocator, base: int,
 def test_inactive_root_smoke_contract() -> None:
     """The Rust live smoke builds only a zeroed, owned, inactive root."""
     abi = (ROOT / "include/page_allocator.inc").read_text(encoding="utf-8")
-    entry = (ROOT / "kernel/entry.asm").read_text(encoding="utf-8")
     assert "%if PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT_size != 104" in abi
     for token in (
         "page_allocator_allocate(",
@@ -382,8 +381,6 @@ def test_inactive_root_smoke_contract() -> None:
     assert "root_smoke_cleanup(" in smoke
     assert cleanup.index("paging_root_set_unregister_inactive(") < cleanup.index("page_allocator_release(")
     assert not re.search(r"\bmov\s+cr[0-4]|\binvlpg\b|\binvpcid\b", smoke, re.IGNORECASE)
-    assert "inactive_root_smoke_mappings" in entry
-    assert "PAGING_SPACE_MAX_MAPPINGS * PAGING_SPACE_MAPPING_size" in entry
 
 
 def test_checked_table_walk_call_abi() -> None:
@@ -431,7 +428,6 @@ def test_checked_table_walk_call_abi() -> None:
 def test_inactive_mapping_smoke_contract() -> None:
     """The Rust mapping smoke keeps the two-range map/unmap lifecycle contract."""
     abi = (ROOT / "include/page_allocator.inc").read_text(encoding="utf-8")
-    entry = (ROOT / "kernel/entry.asm").read_text(encoding="utf-8")
     assert "%if PAGE_ALLOCATOR_ALIAS_CONTEXT_size != 32" in abi
     assert "%if PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE_size != 32" in abi
     assert "%if PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT_size != 32" in abi

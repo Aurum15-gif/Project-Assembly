@@ -43,14 +43,14 @@ struct MemoryUsableInfo {
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
-struct PageFreeRange {
+pub(crate) struct PageFreeRange {
     base: u64,
     page_count: u64,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
-struct PageOwnerRange {
+pub(crate) struct PageOwnerRange {
     base: u64,
     page_count: u64,
     owner_id: u32,

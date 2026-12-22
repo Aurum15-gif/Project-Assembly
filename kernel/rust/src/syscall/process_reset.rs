@@ -18,7 +18,7 @@ extern "C" {
     static mut kernel_user_write_count: u64;
 
     #[cfg(target_os = "none")]
-    static mut kernel_user_saved_fs_base: u64;
+    static mut kernel_user_process_state_start: u8;
     #[cfg(target_os = "none")]
     static mut kernel_user_process_state_end: u8;
 
@@ -68,7 +68,7 @@ macro_rules! kernel_symbol_pointer {
 
 #[cfg(target_os = "none")]
 fn process_state_range() -> Option<(*mut u8, usize)> {
-    let start = kernel_symbol_pointer!(kernel_user_saved_fs_base);
+    let start = kernel_symbol_pointer!(kernel_user_process_state_start);
     let end = kernel_symbol_pointer!(kernel_user_process_state_end);
     let length = end.checked_sub(start)?;
     Some((start as *mut u8, length))
