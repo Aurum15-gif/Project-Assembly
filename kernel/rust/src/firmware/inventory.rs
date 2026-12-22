@@ -203,19 +203,27 @@ pub struct BootInfo {
     prefix: [u32; 3],
     size: u32,
     flags: u64,
-    pub(super) map: u64,
-    pub(super) bytes: u64,
-    pub(super) stride: u64,
+    pub(crate) map: u64,
+    pub(crate) bytes: u64,
+    pub(crate) stride: u64,
     version: u32,
     reserved: u32,
-    framebuffer: u64,
-    framebuffer_bytes: u64,
+    pub(crate) framebuffer: u64,
+    pub(crate) framebuffer_bytes: u64,
     display_and_rsdp: [u64; 3],
     kernel: u64,
     kernel_bytes: u64,
     processor_and_totals: [u64; 6],
     trampoline: u64,
     trampoline_bytes: u64,
+}
+
+impl BootInfo {
+    /// The firmware's root ACPI pointer, or 0.
+    #[cfg(target_os = "none")]
+    pub(crate) fn rsdp(&self) -> u64 {
+        self.display_and_rsdp[2]
+    }
 }
 
 const _: () = {

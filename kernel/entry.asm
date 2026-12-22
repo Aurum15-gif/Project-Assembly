@@ -51,7 +51,7 @@ EXTERN kernel_first_programs_run
 EXTERN kernel_interrupts_check
 EXTERN kernel_processors_launch
 EXTERN kernel_processors_online
-EXTERN kernel_device_registers_claim
+EXTERN kernel_memory_and_devices_plan
 EXTERN kernel_firmware_tables_report
 EXTERN kernel_root_start
 EXTERN kernel_processors_memory_map
@@ -99,6 +99,14 @@ global paging_uefi_resolver_context
 global apic_info_record
 global lapic_mapping_status
 global paging_smp_info_record
+global pci_info_record
+global acpi_info_record
+global direct_map_ranges
+global cache_mtrr_ranges
+global memory_usable_ranges
+global memory_usable_info_record
+global memory_reservations
+global memory_map_ranges
 global mmio_registry_entries
 global paging_smp_cpu_records
 global paging_root_descriptors
@@ -200,14 +208,6 @@ extern arch_serial_write
 extern arch_serial_write_hex64
 extern kernel_scheduler_init
 extern cpu_detect
-extern acpi_discover
-extern pci_enumerate
-extern pci_find_nvme
-extern madt_parse
-extern memory_map_inventory
-extern memory_map_plan_usable
-extern direct_map_plan_build
-extern direct_map_validate_cache
 extern direct_map_install
 extern boot_map_target_validate
 extern boot_map_plan_paging_detail
@@ -215,21 +215,7 @@ extern address_space_build_inactive
 extern address_space_build_seal
 extern address_space_build_prepare_activation
 extern direct_map_install_target_validate
-extern direct_map_cache_failure_stage
-extern direct_map_cache_inner_error
-extern cache_policy_capture
-extern boot_map_plan_build
 extern boot_map_plan_failure_stage
-extern boot_map_plan_helper_status
-extern boot_map_plan_pages_diag
-extern boot_map_plan_ranges_diag
-extern boot_map_plan_tables_diag
-extern boot_map_descriptor_diag_requested_type
-extern boot_map_descriptor_diag_overlap_count
-extern boot_map_descriptor_diag_type
-extern boot_map_descriptor_diag_base
-extern boot_map_descriptor_diag_length
-extern boot_map_descriptor_diag_flags
 extern page_allocator_init
 extern page_allocator_runtime_smoke
 extern page_allocator_inactive_root_smoke
@@ -257,7 +243,6 @@ extern paging_uefi_resolver_diag_descriptor_attributes
 extern paging_uefi_resolver_diag_cover_attributes
 extern paging_root_set_prepare_kernel_activation
 extern paging_validate_uefi_table_owner
-extern paging_smp_init
 extern paging_global_lock_try_acquire
 extern paging_global_lock_release
 
@@ -484,268 +469,12 @@ kernel_entry:
     call arch_serial_write
 .paging_resolver_done:
 
-    ; Build a bounded, read-only inventory of every valid UEFI memory range.
-    ; Non-conventional types are reserved; conventional ranges are only
-    ; allocator candidates. Explicit boot-owned overlays are recorded separately.
+    ; List the memory and devices, claim the device registers, and plan the
+    ; kernel's page tables.
     mov rdi, r12
-    lea rsi, [rel memory_map_info_record]
-    lea rdx, [rel memory_map_ranges]
-    mov ecx, MEMORY_MAP_MAX_RANGES
-    lea r8, [rel memory_reservations]
-    mov r9d, MEMORY_MAP_MAX_RESERVATIONS
-    call memory_map_inventory
+    call kernel_memory_and_devices_plan
     test eax, eax
-    jz .memory_map_unavailable
-    mov rax, [rel memory_map_info_record + MEMORY_MAP_INFO.conventional_bytes]
-    mov [r12 + BI_CONVENTIONAL_MEMORY_BYTES], rax
-    mov eax, [rel memory_map_info_record + MEMORY_MAP_INFO.conventional_count]
-    mov [r12 + BI_CONVENTIONAL_DESC_COUNT], eax
-    mov dword [r12 + BI_RESERVED], 0
-    test dword [rel memory_map_info_record + MEMORY_MAP_INFO.flags], MEMORY_MAP_FLAG_PARTIAL
-    jnz .memory_map_partial
-
-    lea rdi, [rel serial_memory_map_complete]
-    call arch_serial_write
-    ; Convert the complete typed inventory into sorted, page-aligned candidate
-    ; ranges after subtracting every reserved descriptor and all boot overlays.
-    ; This is a plan only; the kernel still does not hand out physical pages.
-    lea rdi, [rel memory_map_info_record]
-    lea rsi, [rel memory_usable_info_record]
-    lea rdx, [rel memory_usable_ranges]
-    mov ecx, MEMORY_USABLE_MAX_RANGES
-    call memory_map_plan_usable
-    test eax, eax
-    jz .memory_usable_unavailable
-    lea rdi, [rel serial_memory_usable_complete]
-    call arch_serial_write
-    ; Build a prospective high-half direct-map layout for WB-eligible,
-    ; allocator-managed RAM. This records candidate VAs only: it does not
-    ; install PTEs, register access windows, or authorize dereferencing them.
-    lea rdi, [rel serial_direct_map_plan_start]
-    call arch_serial_write
-    mov edi, [rel memory_usable_info_record + MEMORY_USABLE_INFO.output_count]
-    call arch_serial_write_hex64
-    lea rdi, [rel paging_info_record]
-    lea rsi, [rel memory_usable_info_record]
-    lea rdx, [rel direct_map_info_record]
-    lea rcx, [rel direct_map_ranges]
-    mov r8d, DIRECT_MAP_MAX_RANGES
-    call direct_map_plan_build
-    test eax, eax
-    jnz .direct_map_unavailable
-    lea rdi, [rel serial_direct_map_planned]
-    call arch_serial_write
-    ; UEFI WB capability attributes are only an eligibility hint. Capture the
-    ; live PAT/MTRR state read-only and prove effective WB for every planned
-    ; allocator interval before a future PTE installer is allowed to proceed.
-    lea rdi, [rel serial_direct_map_cache_verify_start]
-    call arch_serial_write
-    lea rdi, [rel cpu_info_record]
-    lea rsi, [rel paging_info_record]
-    lea rdx, [rel cache_policy_info_record]
-    lea rcx, [rel cache_mtrr_ranges]
-    mov r8d, CACHE_POLICY_MAX_VARIABLE_MTRRS
-    call cache_policy_capture
-    test eax, eax
-    jnz .direct_map_cache_capture_unavailable
-    lea rdi, [rel direct_map_info_record]
-    lea rsi, [rel cache_policy_info_record]
-    call direct_map_validate_cache
-    test eax, eax
-    jnz .direct_map_cache_validate_unavailable
-    lea rdi, [rel serial_direct_map_cache_verified]
-    call arch_serial_write
-
-    ; Discover ACPI and parse the MADT before paging_smp_init consumes the
-    ; processor topology. This ordering is required: the SMP coordinator must
-    ; never be initialized from the still-zero BSS MADT record. Both operations
-    ; are read-only and are gated by the validated firmware memory-map inventory.
-    ; Parse the firmware ACPI root pointer before any device-specific driver
-    ; work. The saved UEFI memory map is passed so each RSDP/root/child table
-    ; range is checked against ACPI Reclaim/NVS descriptors before dereference.
-    lea rdi, [rel serial_acpi_discovery_start]
-    call arch_serial_write
-    mov rdi, [r12 + BI_ACPI_RSDP]
-    lea rsi, [rel acpi_info_record]
-    mov rdx, [r12 + BI_MEMORY_MAP]
-    mov rcx, [r12 + BI_MEMORY_MAP_SIZE]
-    mov r8, [r12 + BI_MEMORY_DESCRIPTOR_SIZE]
-    call acpi_discover
-    test dword [rel acpi_info_record + ACPI_INFO.flags], (1 << ACPI_FLAG_ROOT_VALID)
-    jz .acpi_unavailable
-    lea rdi, [rel serial_acpi_discovery]
-    call arch_serial_write
-.acpi_unavailable:
-
-    ; Parse the validated MADT into a bounded CPU / I/O APIC / IRQ-override
-    ; inventory. This is discovery only; interrupt controllers remain disabled.
-    mov rdi, [rel acpi_info_record + ACPI_INFO.madt_address]
-    test rdi, rdi
-    jz .madt_unavailable
-    lea rsi, [rel madt_info_record]
-    call madt_parse
-    test eax, eax
-    jnz .madt_invalid
-    lea rdi, [rel serial_madt_discovery]
-    call arch_serial_write
-    jmp .madt_done
-.madt_invalid:
-    lea rdi, [rel serial_madt_invalid]
-    call arch_serial_write
-    jmp .madt_done
-.madt_unavailable:
-    lea rdi, [rel serial_madt_unavailable]
-    call arch_serial_write
-.madt_done:
-
-    ; Inventory PCI functions using configuration mechanism #1. The scan only
-    ; reads configuration space and never enables bus mastering or changes BARs.
-    lea rdi, [rel pci_info_record]
-    call pci_enumerate
-    lea rdi, [rel serial_pci_discovery]
-    call arch_serial_write
-
-    ; Stage 5 (M218): locate the NVMe controller and report its BAR0. This
-    ; is read-only discovery. M219 runs it before the MMIO registry exists so
-    ; the BAR0 register pages can be claimed alongside the LAPIC page.
-    lea rdi, [rel pci_info_record]
-    lea rsi, [rel nvme_info_record]
-    call pci_find_nvme
-    test eax, eax
-    jz .nvme_discovery_absent
-    lea rdi, [rel serial_nvme_found]
-    call arch_serial_write
-    lea rdi, [rel serial_nvme_bar0]
-    call arch_serial_write
-    mov rdi, [rel nvme_info_record + PCI_NVME_INFO.bar0_physical]
-    call arch_serial_write_hex64
-    jmp .nvme_discovery_done
-.nvme_discovery_absent:
-    lea rdi, [rel serial_nvme_absent]
-    call arch_serial_write
-.nvme_discovery_done:
-
-    ; Record the inherited page tables and the processors, then claim the
-    ; interrupt-controller and NVMe registers. Nothing is mapped here.
-    call kernel_device_registers_claim
-
-    ; Construct a page-granular identity plan for everything required to keep
-    ; executing after a future CR3 transition: W^X kernel sections, boot-info,
-    ; the saved UEFI map, ACPI RAM, and a UC framebuffer mapping. This is still
-    ; a plan only: no inactive root is yet created or installed here.
-    mov [rel boot_map_context_record + BOOT_MAP_CONTEXT.boot_info], r12
-    lea rax, [rel memory_map_info_record]
-    mov [rel boot_map_context_record + BOOT_MAP_CONTEXT.memory_map_info], rax
-    lea rax, [rel cache_policy_info_record]
-    mov [rel boot_map_context_record + BOOT_MAP_CONTEXT.cache_policy_info], rax
-    lea rax, [rel paging_info_record]
-    mov [rel boot_map_context_record + BOOT_MAP_CONTEXT.target_paging_info], rax
-    lea rax, [rel boot_map_plan_info_record]
-    mov [rel boot_map_context_record + BOOT_MAP_CONTEXT.plan_info], rax
-    lea rax, [rel boot_map_ranges]
-    mov [rel boot_map_context_record + BOOT_MAP_CONTEXT.ranges_pointer], rax
-    mov dword [rel boot_map_context_record + BOOT_MAP_CONTEXT.ranges_capacity], BOOT_MAP_MAX_RANGES
-    mov dword [rel boot_map_context_record + BOOT_MAP_CONTEXT.flags], BOOT_MAP_CONTEXT_VALID
-    lea rdi, [rel boot_map_context_record]
-    call boot_map_plan_build
-    mov [rel boot_map_plan_status], eax
-    test eax, eax
-    jz .boot_map_plan_ready
-    lea rdi, [rel serial_boot_map_plan_status]
-    call arch_serial_write
-    mov edi, [rel boot_map_plan_status]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_boot_map_plan_stage]
-    call arch_serial_write
-    mov edi, [rel boot_map_plan_failure_stage]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_boot_map_helper_status]
-    call arch_serial_write
-    mov edi, [rel boot_map_plan_helper_status]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_boot_map_pages]
-    call arch_serial_write
-    mov rdi, [rel boot_map_plan_pages_diag]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_boot_map_ranges]
-    call arch_serial_write
-    mov edi, [rel boot_map_plan_ranges_diag]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_boot_map_table_pages]
-    call arch_serial_write
-    mov rdi, [rel boot_map_plan_tables_diag]
-    call arch_serial_write_hex64
-    cmp dword [rel boot_map_plan_failure_stage], 8
-    jne .boot_map_plan_unavailable
-    lea rdi, [rel serial_boot_map_framebuffer_base]
-    call arch_serial_write
-    mov rdi, [r12 + BI_FRAMEBUFFER_BASE]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_boot_map_framebuffer_size]
-    call arch_serial_write
-    mov rdi, [r12 + BI_FRAMEBUFFER_SIZE]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_boot_map_descriptor_requested_type]
-    call arch_serial_write
-    mov edi, [rel boot_map_descriptor_diag_requested_type]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_boot_map_descriptor_overlap_count]
-    call arch_serial_write
-    mov edi, [rel boot_map_descriptor_diag_overlap_count]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_boot_map_descriptor_candidate_type]
-    call arch_serial_write
-    mov edi, [rel boot_map_descriptor_diag_type]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_boot_map_descriptor_candidate_base]
-    call arch_serial_write
-    mov rdi, [rel boot_map_descriptor_diag_base]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_boot_map_descriptor_candidate_length]
-    call arch_serial_write
-    mov rdi, [rel boot_map_descriptor_diag_length]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_boot_map_descriptor_candidate_flags]
-    call arch_serial_write
-    mov edi, [rel boot_map_descriptor_diag_flags]
-    call arch_serial_write_hex64
-    jmp .boot_map_plan_unavailable
-.boot_map_plan_ready:
-    lea rdi, [rel serial_boot_map_planned]
-    call arch_serial_write
-    jmp .boot_map_plan_done
-.boot_map_plan_unavailable:
-    lea rdi, [rel serial_boot_map_unavailable]
-    call arch_serial_write
-.boot_map_plan_done:
-    jmp .direct_map_done
-.direct_map_cache_capture_unavailable:
-    mov [rel direct_map_cache_capture_status], eax
-    lea rdi, [rel serial_direct_map_cache_capture_failed]
-    call arch_serial_write
-    mov edi, [rel direct_map_cache_capture_status]
-    call arch_serial_write_hex64
-    jmp .direct_map_done
-.direct_map_cache_validate_unavailable:
-    lea rdi, [rel serial_direct_map_cache_validate_failed]
-    call arch_serial_write
-    mov edi, [rel direct_map_info_record + DIRECT_MAP_INFO.last_error]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_direct_map_cache_failure_stage]
-    call arch_serial_write
-    mov edi, [rel direct_map_cache_failure_stage]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_direct_map_cache_inner_error]
-    call arch_serial_write
-    mov edi, [rel direct_map_cache_inner_error]
-    call arch_serial_write_hex64
-    jmp .direct_map_done
-.direct_map_unavailable:
-    lea rdi, [rel serial_direct_map_unavailable]
-    call arch_serial_write
-    mov edi, [rel direct_map_info_record + DIRECT_MAP_INFO.last_error]
-    call arch_serial_write_hex64
-.direct_map_done:
+    jz .memory_map_done
     ; Initialize the bounded metadata allocator from the validated plan. This
     ; copies only numeric physical extents into kernel BSS and starts an empty
     ; owner ledger; it does not access or map any candidate physical page.
@@ -1643,20 +1372,6 @@ kernel_entry:
     lea rdi, [rel serial_page_allocator_unavailable]
     call arch_serial_write
     jmp .memory_map_done
-.memory_usable_unavailable:
-    lea rdi, [rel serial_memory_usable_unavailable]
-    call arch_serial_write
-    jmp .memory_map_done
-.memory_map_partial:
-    lea rdi, [rel serial_memory_map_partial]
-    call arch_serial_write
-    jmp .memory_map_done
-.memory_map_unavailable:
-    mov qword [r12 + BI_CONVENTIONAL_MEMORY_BYTES], 0
-    mov dword [r12 + BI_CONVENTIONAL_DESC_COUNT], 0
-    mov dword [r12 + BI_RESERVED], 0
-    lea rdi, [rel serial_memory_map_unavailable]
-    call arch_serial_write
 .memory_map_done:
 
 
@@ -1724,86 +1439,8 @@ serial_scheduler_failed:
     db 'Project Assembly: kernel scheduler initialization failed', 13, 10, 0
 serial_cpu_discovery:
     db 'Project Assembly: CPU capability discovery complete', 13, 10, 0
-serial_acpi_discovery:
-    db 'Project Assembly: ACPI root tables validated', 13, 10, 0
-serial_pci_discovery:
-    db 'Project Assembly: PCI configuration scan complete', 13, 10, 0
-serial_nvme_found:
-    db 'Project Assembly: NVMe controller found with a 64-bit memory BAR0', 13, 10, 0
-serial_nvme_bar0:
-    db 'Project Assembly: NVMe BAR0 physical address (hex): ', 0
-serial_nvme_absent:
-    db 'Project Assembly: no NVMe controller with a 64-bit memory BAR0 was found', 13, 10, 0
 serial_syscall_ready:
     db 'Project Assembly: SYSCALL entry enabled (EFER.SCE, STAR, LSTAR, SFMASK)', 13, 10, 0
-serial_madt_discovery:
-    db 'Project Assembly: MADT topology parsed', 13, 10, 0
-serial_madt_invalid:
-    db 'Project Assembly: MADT parse failed validation', 13, 10, 0
-serial_madt_unavailable:
-    db 'Project Assembly: MADT not present', 13, 10, 0
-serial_memory_map_complete:
-    db 'Project Assembly: physical memory inventory complete', 13, 10, 0
-serial_memory_map_partial:
-    db 'Project Assembly: physical memory inventory partial or truncated', 13, 10, 0
-serial_memory_map_unavailable:
-    db 'Project Assembly: physical memory inventory unavailable', 13, 10, 0
-serial_memory_usable_complete:
-    db 'Project Assembly: physical memory candidate plan complete', 13, 10, 0
-serial_memory_usable_unavailable:
-    db 'Project Assembly: physical memory candidate plan unavailable', 13, 10, 0
-serial_direct_map_planned:
-    db 'Project Assembly: allocator-RAM direct-map layout planned; not installed', 13, 10, 0
-serial_direct_map_plan_start:
-    db 'Project Assembly: direct-map planning input range count (hex): ', 0
-serial_direct_map_cache_verify_start:
-    db 'Project Assembly: direct-map cache-policy verification starting', 13, 10, 0
-serial_direct_map_cache_capture_failed:
-    db 'Project Assembly: PAT/MTRR snapshot capture failed; error code (hex): ', 0
-serial_direct_map_cache_validate_failed:
-    db 'Project Assembly: effective WB range validation failed; error code (hex): ', 0
-serial_direct_map_cache_failure_stage:
-    db 'Project Assembly: cache validation failure stage (hex): ', 0
-serial_direct_map_cache_inner_error:
-    db 'Project Assembly: nested cache/address validation error (hex): ', 0
-serial_acpi_discovery_start:
-    db 'Project Assembly: ACPI discovery starting', 13, 10, 0
-serial_direct_map_unavailable:
-    db 'Project Assembly: allocator-RAM direct-map layout unavailable', 13, 10, 0
-serial_direct_map_cache_verified:
-    db 'Project Assembly: direct-map effective WB policy verified; mapping not installed', 13, 10, 0
-serial_boot_map_planned:
-    db 'Project Assembly: kernel/boot/ACPI/framebuffer identity-map plan complete; not installed', 13, 10, 0
-serial_boot_map_unavailable:
-    db 'Project Assembly: boot-continuity identity-map plan unavailable', 13, 10, 0
-serial_boot_map_plan_status:
-    db 'Project Assembly: boot-map plan status (hex): ', 0
-serial_boot_map_plan_stage:
-    db 'Project Assembly: boot-map plan failure stage (hex): ', 0
-serial_boot_map_helper_status:
-    db 'Project Assembly: boot-map helper status (hex): ', 0
-serial_boot_map_pages:
-    db 'Project Assembly: boot-map planned pages (hex): ', 0
-serial_boot_map_ranges:
-    db 'Project Assembly: boot-map normalized ranges (hex): ', 0
-serial_boot_map_table_pages:
-    db 'Project Assembly: boot-map estimated table pages (hex): ', 0
-serial_boot_map_framebuffer_base:
-    db 'Project Assembly: GOP framebuffer base (hex): ', 0
-serial_boot_map_framebuffer_size:
-    db 'Project Assembly: GOP framebuffer size (hex): ', 0
-serial_boot_map_descriptor_requested_type:
-    db 'Project Assembly: requested descriptor type (hex): ', 0
-serial_boot_map_descriptor_overlap_count:
-    db 'Project Assembly: overlapping descriptor count (hex): ', 0
-serial_boot_map_descriptor_candidate_type:
-    db 'Project Assembly: overlapping descriptor type (hex): ', 0
-serial_boot_map_descriptor_candidate_base:
-    db 'Project Assembly: overlapping descriptor base (hex): ', 0
-serial_boot_map_descriptor_candidate_length:
-    db 'Project Assembly: overlapping descriptor length (hex): ', 0
-serial_boot_map_descriptor_candidate_flags:
-    db 'Project Assembly: overlapping descriptor flags (hex): ', 0
 serial_page_allocator_ready:
     db 'Project Assembly: physical page allocator metadata initialized', 13, 10, 0
 serial_page_allocator_runtime_smoke_ready:
@@ -2104,8 +1741,6 @@ alignb 16
 cache_mtrr_ranges:
     resb CACHE_POLICY_MAX_VARIABLE_MTRRS * CACHE_MTRR_RANGE_size
 alignb 16
-direct_map_cache_capture_status:
-    resd 1
 alignb 16
 paging_root_set_info_record:
     resb PAGING_ROOT_SET_INFO_size
@@ -2125,8 +1760,6 @@ paging_smp_info_record:
 alignb 16
 alignb 16
 alignb 16
-boot_map_plan_status:
-    resd 1
 alignb 16
 mmio_registry_info_record:
     resb MMIO_REGISTRY_INFO_size

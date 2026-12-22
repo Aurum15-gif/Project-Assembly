@@ -41,6 +41,8 @@ fn claim(steps: &mut impl Steps) -> Claim {
 
 #[cfg(target_os = "none")]
 mod kernel;
+#[cfg(target_os = "none")]
+pub(super) use kernel::kernel_device_registers_claim;
 
 #[cfg(test)]
 mod tests {

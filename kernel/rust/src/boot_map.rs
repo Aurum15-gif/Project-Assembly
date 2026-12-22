@@ -100,23 +100,23 @@ struct BootMapPlanInfo {
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 #[allow(dead_code)]
-struct BootMapContext {
-    boot_info: u64,
-    memory_map_info: u64,
-    cache_policy_info: u64,
-    target_paging_info: u64,
-    direct_map_install_info: u64,
-    edit_context: u64,
-    commit_context: u64,
-    table_alloc_context: u64,
-    page_allocator_info: u64,
-    plan_info: u64,
-    install_info: u64,
-    install_lock: u64,
-    ranges_pointer: u64,
-    ranges_capacity: u32,
-    flags: u32,
-    reserved: u64,
+pub(crate) struct BootMapContext {
+    pub(crate) boot_info: u64,
+    pub(crate) memory_map_info: u64,
+    pub(crate) cache_policy_info: u64,
+    pub(crate) target_paging_info: u64,
+    pub(crate) direct_map_install_info: u64,
+    pub(crate) edit_context: u64,
+    pub(crate) commit_context: u64,
+    pub(crate) table_alloc_context: u64,
+    pub(crate) page_allocator_info: u64,
+    pub(crate) plan_info: u64,
+    pub(crate) install_info: u64,
+    pub(crate) install_lock: u64,
+    pub(crate) ranges_pointer: u64,
+    pub(crate) ranges_capacity: u32,
+    pub(crate) flags: u32,
+    pub(crate) reserved: u64,
 }
 
 #[repr(C)]

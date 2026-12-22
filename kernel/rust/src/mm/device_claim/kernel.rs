@@ -352,8 +352,7 @@ fn prepare() {
 /// # Safety
 /// Only the boot processor runs, with interrupts off, once per boot, after
 /// the memory map, cache policy, processor table and PCI scan are complete.
-#[no_mangle]
-pub unsafe extern "sysv64" fn kernel_device_registers_claim() {
+pub unsafe fn kernel_device_registers_claim() {
     prepare();
     claim_nvme();
 }
