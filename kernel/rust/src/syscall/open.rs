@@ -555,6 +555,9 @@ fn open_device(node: &super::devices::Node, flags: u32) -> i64 {
     if denied != 0 {
         return denied;
     }
+    if let Some(device) = node.input() {
+        return super::event_files::open_input(device, flags & (fd_table::O_NONBLOCK | O_CLOEXEC));
+    }
     let terminal = fd_table::is_terminal(node.state);
     if terminal {
         const ENXIO: i64 = -6;
