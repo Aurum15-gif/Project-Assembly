@@ -248,7 +248,7 @@ cc -std=c11 -O2 -Wall -Wextra -Werror \
     -Wl,-rpath,/lib/x86_64-linux-gnu \
     "$ROOT/tools/debian_pam_probe.c" \
     -o "$CONTENT/usr/local/sbin/pa-stage7-pam-probe" \
-    -l:libpam.so.0
+    -l:libpam.so.0 -ldl
 chmod 0755 "$CONTENT/usr/local/sbin/pa-stage7-pam-probe"
 ln -s sbin/init "$CONTENT/init"
 printf 'Hello from the Project Assembly ext4 test image.\n' > "$CONTENT/hello.txt"
