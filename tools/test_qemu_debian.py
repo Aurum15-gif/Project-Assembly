@@ -91,6 +91,24 @@ class LoginSessionTest(unittest.TestCase):
         self.assertIsNone(session.feed(b"\r\nLogin incorrect\r\nproject-assembly login: "))
         self.assertEqual(session.state, "AUTHENTICATION_FAILED")
 
+    def test_password_prompt_is_answered_before_later_text_in_same_read(self):
+        session = LoginSession()
+        self.assertEqual(session.feed(b"assembly login: "), b"stage7\n")
+        reply = session.feed(
+            b"\r\nPassword: \r\nLogin incorrect\r\nproject-assembly login: "
+        )
+        self.assertEqual(reply, b"assembly-test\n")
+        self.assertEqual(session.state, "SHELL_NOT_REACHED")
+        self.assertIsNone(session.feed(b"project-assembly login: "))
+        self.assertEqual(session.state, "AUTHENTICATION_FAILED")
+
+    def test_login_incorrect_after_password_response_is_failure(self):
+        session = LoginSession()
+        self.assertEqual(session.feed(b"assembly login: "), b"stage7\n")
+        self.assertEqual(session.feed(b"\r\nPassword: "), b"assembly-test\n")
+        self.assertIsNone(session.feed(b"\r\nLogin incorrect\r\n"))
+        self.assertEqual(session.state, "AUTHENTICATION_FAILED")
+
     def test_marker_must_be_complete_output_line(self):
         session = LoginSession()
         session.feed(b"login: ")
