@@ -3,11 +3,11 @@
 ## Scope and activation boundary
 
 Milestone 75 adds a standalone, position-independent 4 KiB SIPI image at
-`boot/ap_trampoline.asm`, the fixed mailbox/request ABI in
+`boot/ap_trampoline.rs`, the fixed mailbox/request ABI in
 `include/ap_trampoline.inc`, and `ap_trampoline_prepare` in
 `kernel/rust/src/cpu/ap_trampoline_prepare.rs`.
 
-The native build assembles the image as `$BUILD/obj/ap-trampoline.bin`, requires
+The native build builds the image as `$BUILD/obj/ap-trampoline.bin`, requires
 exactly 4096 bytes, and packages it as `EFI/PROJECT/APTRAMP.BIN`. The image is
 not part of the kernel link. Milestone 76 makes the UEFI loader open this file,
 allocate one `EfiLoaderData` page with `AllocateMaxAddress`, and copy exactly

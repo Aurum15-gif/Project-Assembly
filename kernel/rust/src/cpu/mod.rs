@@ -11,6 +11,7 @@ pub(crate) mod ap_records;
 pub mod ap_resources_map;
 mod ap_startup_pages;
 pub mod ap_resources_runtime_smoke;
+pub mod ap_trampoline_page;
 pub mod ap_trampoline_prepare;
 pub mod ap_trampoline_validate;
 pub mod apic;

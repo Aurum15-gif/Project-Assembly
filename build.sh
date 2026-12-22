@@ -85,10 +85,16 @@ nasm -f win64 -I "$ROOT/boot/uefi/" -I "$ROOT/" \
     "$ROOT/boot/uefi/bootloader.asm" \
     -o "$BUILD/obj/bootloader.obj"
 
-printf '[2/6] Assembling the standalone AP trampoline image...\n'
-nasm -f bin -I "$ROOT/" \
-    "$ROOT/boot/ap_trampoline.asm" \
-    -o "$BUILD/obj/ap-trampoline.bin"
+printf '[2/6] Building the standalone AP trampoline image...\n'
+# Compile from kernel/rust, where rust-toolchain.toml pins the compiler.
+(
+    cd "$ROOT/kernel/rust"
+    rustc --edition=2021 --crate-type=lib --emit=obj -Cpanic=abort \
+        --target=x86_64-unknown-none "$ROOT/boot/ap_trampoline.rs" \
+        -o "$BUILD/obj/ap-trampoline.o"
+    ld.lld --oformat=binary -Ttext=0 -e 0 \
+        -o "$BUILD/obj/ap-trampoline.bin" "$BUILD/obj/ap-trampoline.o"
+)
 TRAMPOLINE_BYTES="$(wc -c < "$BUILD/obj/ap-trampoline.bin")"
 if (( TRAMPOLINE_BYTES != 4096 )); then
     printf 'AP trampoline must be exactly one 4 KiB SIPI page: %s bytes\n' "$TRAMPOLINE_BYTES" >&2

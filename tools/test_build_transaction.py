@@ -62,10 +62,9 @@ class TransactionalBuildTests(unittest.TestCase):
         self._write_tool(
             "nasm",
             "#!/bin/sh\n"
-            "out='' source='' previous='' format=''\n"
+            "out='' source='' previous=''\n"
             "for arg in \"$@\"; do\n"
             "  if [ \"$previous\" = '-o' ]; then out=$arg; fi\n"
-            "  if [ \"$previous\" = '-f' ]; then format=$arg; fi\n"
             "  case \"$arg\" in *.asm) source=$arg ;; esac\n"
             "  previous=$arg\n"
             "done\n"
@@ -74,8 +73,17 @@ class TransactionalBuildTests(unittest.TestCase):
             "  echo 'simulated NASM failure' >&2; exit 41\n"
             "fi\n"
             "mkdir -p \"$(dirname \"$out\")\"\n"
-            "if [ \"$format\" = bin ]; then dd if=/dev/zero of=\"$out\" bs=4096 count=1 2>/dev/null;\n"
-            "else printf 'fake object' > \"$out\"; fi\n",
+            "printf 'fake object' > \"$out\"\n",
+        )
+        self._write_tool(
+            "rustc",
+            "#!/bin/sh\n"
+            "out='' previous=''\n"
+            "for arg in \"$@\"; do\n"
+            "  if [ \"$previous\" = '-o' ]; then out=$arg; fi\n"
+            "  previous=$arg\n"
+            "done\n"
+            "printf 'fake object' > \"$out\"\n",
         )
         self._write_tool(
             "cargo",
@@ -103,9 +111,12 @@ class TransactionalBuildTests(unittest.TestCase):
             "  if [ \"$previous\" = '-Map' ]; then map=$arg; fi\n"
             "  previous=$arg\n"
             "done\n"
-            "mkdir -p \"$(dirname \"$out\")\" \"$(dirname \"$map\")\"\n"
-            "printf 'fake linked image' > \"$out\"\n"
-            "printf 'fake linker map\\n' > \"$map\"\n",
+            "mkdir -p \"$(dirname \"$out\")\"\n"
+            "case \"$out\" in\n"
+            "  */ap-trampoline.bin) dd if=/dev/zero of=\"$out\" bs=4096 count=1 2>/dev/null ;;\n"
+            "  *) printf 'fake linked image' > \"$out\"\n"
+            "     printf 'fake linker map\\n' > \"$map\" ;;\n"
+            "esac\n",
         )
         self._write_tool(
             "mv",
