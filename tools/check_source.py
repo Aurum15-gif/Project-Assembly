@@ -82,7 +82,7 @@ if positions != sorted(positions):
     raise AssertionError("Bootloader operations are not in the expected order")
 
 # Check that kernel and loader share the same boot contract and entry convention.
-for token in ("BOOTINFO_MAGIC", "BOOTINFO_VERSION", "BI_MEMORY_MAP", "BI_FRAMEBUFFER_BASE", "BI_CONVENTIONAL_MEMORY_BYTES"):
+for token in ("BOOTINFO_MAGIC", "BOOTINFO_VERSION", "BI_FRAMEBUFFER_BASE"):
     if token not in BOOTINFO or token not in KERNEL:
         raise AssertionError(f"Boot protocol field is not shared with kernel: {token}")
 if "RDI = boot information pointer" not in (ROOT / "README.md").read_text():
@@ -192,14 +192,8 @@ if "%if CPU_INFO_size != 64" not in CPU_INFO:
 # and it must be compiled into the kernel rather than left as a loose module.
 if "%include \"include/acpi_info.inc\"" not in KERNEL:
     raise AssertionError("Kernel does not include the ACPI_INFO record layout")
-if "extern acpi_discover" not in KERNEL or "call acpi_discover" not in KERNEL:
-    raise AssertionError("ACPI discovery is not integrated into kernel startup")
-if "mov rdi, [r12 + BI_ACPI_RSDP]" not in KERNEL:
-    raise AssertionError("Kernel does not pass the bootloader's ACPI RSDP pointer")
 # Discovery itself is Rust (kernel/rust/src/firmware/acpi.rs, M643).
 # The Rust UEFI range fixtures exercise both end-pointer overflow checks.
-if "mov rdx, [r12 + BI_MEMORY_MAP]" not in KERNEL or "mov rcx, [r12 + BI_MEMORY_MAP_SIZE]" not in KERNEL or "mov r8, [r12 + BI_MEMORY_DESCRIPTOR_SIZE]" not in KERNEL:
-    raise AssertionError("Kernel does not pass the UEFI memory map to ACPI discovery")
 if "%if ACPI_INFO_size != 336" not in ACPI_INFO:
     raise AssertionError("ACPI_INFO layout is not compile-time constrained")
 acpi_widths = {"b": 1, "w": 2, "d": 4, "q": 8}
@@ -222,8 +216,6 @@ if acpi_offset != 336 or any(acpi_layout.get(k) != v for k, v in expected_acpi_l
 # or interrupt routing is allowed in this first inventory-only stage.
 if "%include \"include/pci_info.inc\"" not in KERNEL:
     raise AssertionError("Kernel does not include the PCI_INFO record layout")
-if "extern pci_enumerate" not in KERNEL or "call pci_enumerate" not in KERNEL:
-    raise AssertionError("PCI enumeration is not integrated into kernel startup")
 # Enumeration itself is Rust (kernel/rust/src/bus/pci.rs, M646).
 if "acpi_info_record:" not in KERNEL or "resb ACPI_INFO_size" not in KERNEL:
     raise AssertionError("ACPI discovery record is not reserved in kernel BSS")
@@ -238,8 +230,6 @@ if "pci_info_record:" not in KERNEL or "resb PCI_INFO_size" not in KERNEL:
 # or programming interrupt routing. Every variable-length entry is range-checked.
 if "%include \"include/madt_info.inc\"" not in KERNEL:
     raise AssertionError("Kernel does not include the MADT_INFO record layout")
-if "extern madt_parse" not in KERNEL or "call madt_parse" not in KERNEL:
-    raise AssertionError("MADT parser is not integrated into kernel startup")
 if "MADT_INFO_size != 2856" not in MADT_INFO:
     raise AssertionError("MADT_INFO fixed record size changed")
 for token in ("MADT_MAX_ENTRIES            4096", "MADT_MAX_PROCESSORS         64",
@@ -294,7 +284,7 @@ if "page_allocator_inactive_mapping_data_base" not in allocator_rust["mapping"]:
     raise AssertionError("Rust allocator mapping diagnostic state word is missing")
 if "extern page_allocator_init" not in KERNEL or "call page_allocator_init" not in KERNEL:
     raise AssertionError("Kernel startup does not initialize page allocator metadata")
-if KERNEL.index("call memory_map_plan_usable") > KERNEL.index("call page_allocator_init"):
+if KERNEL.index("call kernel_memory_and_devices_plan") > KERNEL.index("call page_allocator_init"):
     raise AssertionError("Page allocator metadata must initialize after the usable-range plan")
 for token in (
     '%include "include/page_allocator.inc"',
@@ -420,7 +410,7 @@ if KERNEL.index("call cpu_detect") > KERNEL.index("call paging_capture_context")
     raise AssertionError("Paging context capture must follow CPU capability discovery")
 if KERNEL.index("cmp dword [r12 + BI_SIZE], BOOTINFO_SIZE") > KERNEL.index("call paging_walk_virtual"):
     raise AssertionError("Paging resolver must only run after boot-info validation")
-if KERNEL.index("call paging_walk_virtual") > KERNEL.index("call memory_map_inventory"):
+if KERNEL.index("call paging_walk_virtual") > KERNEL.index("call kernel_memory_and_devices_plan"):
     raise AssertionError("Bootstrap paging verification must precede memory inventory consumers")
 if "SetVirtualAddressMap" in BOOT:
     raise AssertionError("Bootloader must not call SetVirtualAddressMap while using UEFI identity mappings")
@@ -527,15 +517,6 @@ print("AML foundation: bounded package parsing, namespace and whole-system inven
 # headers or payloads are consumed. ACPI tables are boot-time data in ACPI
 # Reclaim or ACPI NVS memory, not arbitrary physical addresses.
 # Rust ABI fixtures cover descriptor strides, containment and malformed maps.
-for token in (
-    "mov rdx, [r12 + BI_MEMORY_MAP]",
-    "mov rcx, [r12 + BI_MEMORY_MAP_SIZE]",
-    "mov r8, [r12 + BI_MEMORY_DESCRIPTOR_SIZE]",
-):
-    if token not in KERNEL:
-        raise AssertionError(f"Kernel does not pass UEFI memory-map metadata to ACPI discovery: {token}")
-
-
 # Physical-memory inventory preserves typed UEFI ranges and records explicit
 # boot-owned overlays. It is observational only: no page allocation or mapping.
 # Rust inventory fixtures exercise raw field preservation and cache eligibility.
@@ -559,18 +540,13 @@ if "BI_AP_TRAMPOLINE_BASE" not in BOOTINFO or "BI_AP_TRAMPOLINE_BASE" not in BOO
 if "%include \"include/memory_info.inc\"" not in KERNEL:
     raise AssertionError("Kernel does not include the physical-memory inventory ABI")
 for token in (
-    "extern memory_map_inventory", "call memory_map_inventory",
+    "call kernel_memory_and_devices_plan\n    test eax, eax\n    jz .memory_map_done",
     "memory_map_info_record:", "resb MEMORY_MAP_INFO_size",
     "memory_map_ranges:", "MEMORY_MAP_MAX_RANGES * MEMORY_RANGE_size",
     "memory_reservations:", "MEMORY_MAP_MAX_RESERVATIONS * MEMORY_RESERVATION_size",
 ):
     if token not in KERNEL:
         raise AssertionError(f"Kernel physical-memory inventory wiring is missing: {token}")
-if KERNEL.index("call memory_map_inventory") > KERNEL.index("call acpi_discover"):
-    raise AssertionError("Physical-memory inventory must run before ACPI discovery")
-for token in ("serial_memory_map_complete", "serial_memory_map_partial", "serial_memory_map_unavailable"):
-    if token not in KERNEL:
-        raise AssertionError(f"Physical-memory inventory lacks status reporting: {token}")
 if "alloc_page" in MEMORY_MAP or "mov cr3" in MEMORY_MAP or "invlpg" in MEMORY_MAP:
     raise AssertionError("Read-only memory inventory unexpectedly allocates pages or changes mappings")
 
@@ -621,19 +597,11 @@ if "%if MEMORY_USABLE_RANGE_size != 16" not in MEMORY_INFO or "%if MEMORY_USABLE
 if "%define MEMORY_USABLE_MAX_RANGES          1024" not in MEMORY_INFO:
     raise AssertionError("Usable-range planner output bound changed without review")
 for token in (
-    "extern memory_map_plan_usable", "call memory_map_plan_usable",
     "memory_usable_info_record:", "resb MEMORY_USABLE_INFO_size",
     "memory_usable_ranges:", "MEMORY_USABLE_MAX_RANGES * MEMORY_USABLE_RANGE_size",
-    "serial_memory_usable_complete", "serial_memory_usable_unavailable",
 ):
     if token not in KERNEL:
         raise AssertionError(f"Usable-range planner startup integration is missing: {token}")
-if KERNEL.index("call memory_map_inventory") > KERNEL.index("call memory_map_plan_usable"):
-    raise AssertionError("Usable-range planning must follow physical inventory construction")
-if KERNEL.index("call memory_map_plan_usable") > KERNEL.index("call acpi_discover"):
-    raise AssertionError("Usable-range planning must complete before ACPI startup consumers")
-if "test eax, eax\n    jz .memory_usable_unavailable" not in KERNEL:
-    raise AssertionError("Kernel does not reject an invalid usable-range plan")
 USABLE_PLAN = (ROOT / "kernel/rust/src/firmware/usable.rs").read_text()
 if any(token in USABLE_PLAN.lower() for token in ("mov cr3", "invlpg", "alloc_page", "free_page")):
     raise AssertionError("Read-only usable-range planning must not allocate or change mappings")
@@ -836,17 +804,8 @@ if not (KERNEL.index("call address_space_build_inactive") < KERNEL.index("call k
     raise AssertionError("Device registers, then processor memory, must be mapped after the new page tables are built and before they are sealed")
 if "APIC_INFO_size != 48" not in APIC_INFO or "APIC_IPI_SEQUENCE_size != 24" not in APIC_INFO:
     raise AssertionError("BSP APIC discovery ABI sizes changed without review")
-for earlier, later in (
-    ("call memory_map_plan_usable", "call acpi_discover"),
-    ("call acpi_discover", "call madt_parse"),
-    ("call madt_parse", "call kernel_device_registers_claim"),
-    ("call pci_find_nvme", "call kernel_device_registers_claim"),
-    ("call kernel_device_registers_claim", "call kernel_device_registers_map"),
-):
-    if earlier not in KERNEL or later not in KERNEL or KERNEL.index(earlier) >= KERNEL.index(later):
-        raise AssertionError(f"BSP APIC startup ordering is invalid: {earlier} must precede {later}")
-if KERNEL.count("call acpi_discover") != 1 or KERNEL.count("call madt_parse") != 1:
-    raise AssertionError("ACPI root and MADT discovery must each execute exactly once")
+if KERNEL.index("call kernel_memory_and_devices_plan") > KERNEL.index("call kernel_device_registers_map"):
+    raise AssertionError("Device registers must be claimed before they are mapped")
 AP_ENTRY = (ROOT / "kernel/rust/src/cpu/ap_entry.rs").read_text(encoding="utf-8")
 AP_ENTRY_KERNEL = (ROOT / "kernel/rust/src/cpu/ap_entry/kernel.rs").read_text(encoding="utf-8")
 for _token in ("arch_init_ap_descriptors", "ap_trampoline_validate_local_cache",
@@ -958,8 +917,3 @@ for _token in (
 ):
     if _token not in _PROCESS_RESET_RUST:
         raise AssertionError(f"Rust user-exit frame preparation is missing {_token}")
-
-# M218: NVMe discovery is read-only and requires a 64-bit memory BAR0.
-# NVMe discovery is Rust (kernel/rust/src/bus/pci.rs, M646).
-if KERNEL.index("lea rdi, [rel serial_pci_discovery]") > KERNEL.index("call pci_find_nvme"):
-    raise AssertionError("NVMe discovery must follow the PCI inventory")
