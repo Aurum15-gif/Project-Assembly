@@ -239,7 +239,12 @@ pub(crate) unsafe fn is_mapped_writable(row: u64) -> bool {
     let Some(index) = row_index(nodes, row) else { return false };
     let pins = kernel_symbol_pointer!(EXT4_SHARED_MAPPING_PINS, *const u8);
     // SAFETY: row_index bounds the index; the rest is the caller's contract.
-    unsafe { pins.add(index).read_volatile() & SHARED_MAPPING_WRITABLE != 0 && is_mapped(row) }
+    unsafe {
+        let flags = pins.add(index).read_volatile();
+        flags & (SHARED_MAPPING_PIN | SHARED_MAPPING_WRITABLE)
+            == SHARED_MAPPING_PIN | SHARED_MAPPING_WRITABLE
+            && is_mapped(row)
+    }
 }
 
 /// The seals of each row's file, as `syscall::seals` defines them.
