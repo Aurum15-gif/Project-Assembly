@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+import http.server
 import math
 import os
 from pathlib import Path
@@ -10,6 +12,7 @@ import re
 import selectors
 import shutil
 import socket
+import ssl
 import subprocess
 import tempfile
 import threading
@@ -94,6 +97,66 @@ NETWORK = (
     " alarm 20; syswrite($s, \"KROWTEN_\") or die $!; sysread($s, my $answer, 99) or die $!;"
     " print \"PA_DEBIAN$answer\\n\"'\n"
 )
+
+
+# curl gets the certificate of the harness's server, and then a large file through
+# TLS. It sends that file back too, and the server tells what it has got.
+DOWNLOAD = (
+    "cd /tmp && curl -sS -m 60 http://10.0.2.2:{plain}/certificate -o certificate"
+    " && curl -sS -m 100 --cacert certificate https://10.0.2.2:{secret}/file -o file"
+    " && sha256sum < file"
+    " && curl -sS -m 100 --cacert certificate --data-binary @file https://10.0.2.2:{secret}/file"
+    " && printf 'PA_DEBIAN_%s\\n' DOWNLOAD\n"
+)
+
+# The real internet is not under the control of this test, so this only reports.
+INTERNET = (
+    b"curl -sS -m 30 https://example.com | grep -o '<h1>.*</h1>'; printf 'PA_DEBIAN_%s\\n' INTERNET\n"
+)
+
+FILE = b"".join(hashlib.sha256(str(number).encode()).digest() for number in range(250_000))
+
+
+class FileServer(http.server.BaseHTTPRequestHandler):
+    """Gives out the file and the certificate, and looks at what is sent."""
+
+    certificate = b""
+
+    def answer(self, body: bytes, code: int = 200) -> None:
+        self.send_response(code)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self) -> None:
+        self.answer(FILE if self.path == "/file" else self.certificate)
+
+    def do_POST(self) -> None:
+        data = self.rfile.read(int(self.headers["Content-Length"]))
+        right = data == FILE
+        self.answer(b"the same file came back\n" if right else b"another file came back\n")
+
+    def log_message(self, *_: object) -> None:
+        pass
+
+
+def start_file_servers(directory: Path) -> list[http.server.ThreadingHTTPServer]:
+    """One server without and one with TLS, and a certificate only for this test."""
+    key, certificate = directory / "key.pem", directory / "certificate.pem"
+    subprocess.run(
+        ["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+         "-nodes", "-days", "2", "-subj", "/CN=harness", "-addext", "subjectAltName=IP:10.0.2.2",
+         "-keyout", str(key), "-out", str(certificate)],
+        check=True, capture_output=True,
+    )
+    FileServer.certificate = certificate.read_bytes()
+    servers = [http.server.ThreadingHTTPServer(("127.0.0.1", 0), FileServer) for _ in range(2)]
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(certificate, key)
+    servers[1].socket = context.wrap_socket(servers[1].socket, server_side=True)
+    for server in servers:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+    return servers
 
 
 def answer_datagrams(server: socket.socket) -> None:
@@ -255,8 +318,8 @@ def run(args: argparse.Namespace) -> str:
                     if session.state != "READY":
                         return session.state
 
-                    def answers(request: bytes, answer: bytes, seconds: float) -> bool:
-                        """Whether the shell prints this line in time."""
+                    def answers(request: bytes, wanted: list[bytes], seconds: float) -> bool:
+                        """Whether the shell prints these lines, the last one last, in time."""
                         process.stdin.write(request)
                         process.stdin.flush()
                         end = time.monotonic() + seconds
@@ -267,13 +330,15 @@ def run(args: argparse.Namespace) -> str:
                                 serial.write(data)
                                 serial.flush()
                                 output += data.replace(b"\r", b"")
-                                if answer in output.split(b"\n")[:-1]:
-                                    return True
+                                # The prompt may come only after the request was sent.
+                                lines = [line.removeprefix(b"$ ") for line in output.split(b"\n")[:-1]]
+                                if wanted[-1] in lines:
+                                    return all(line in lines for line in wanted)
                         return False
 
                     def show_window_log() -> None:
                         """Let the shell show what the compositor and the program said."""
-                        answers(b"tail -n 60 /run/window-log\n", b"-", 10)
+                        answers(b"tail -n 60 /run/window-log\n", [b"-"], 10)
 
                     fault = "there was no time to look"
                     while time.monotonic() < deadline:
@@ -293,15 +358,32 @@ def run(args: argparse.Namespace) -> str:
                         ("device_del later", PULLED_OUT, b"PA_DEBIAN_PULLED_OUT"),
                     ):
                         tell_qemu(monitor, order)
-                        if not answers(request, answer, 60):
+                        if not answers(request, [answer], 60):
                             show_window_log()
                             return "NOT_" + answer.decode().removeprefix("PA_DEBIAN_")
                     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as server:
                         server.bind(("127.0.0.1", 0))
                         threading.Thread(target=answer_datagrams, args=(server,), daemon=True).start()
                         request = NETWORK.replace("{port}", str(server.getsockname()[1])).encode()
-                        if not answers(request, b"PA_DEBIAN_NETWORK", 60):
+                        if not answers(request, [b"PA_DEBIAN_NETWORK"], 60):
                             return "NO_NETWORK"
+                    servers = start_file_servers(directory)
+                    try:
+                        plain, secret = (str(server.server_address[1]) for server in servers)
+                        request = DOWNLOAD.replace("{plain}", plain).replace("{secret}", secret).encode()
+                        digest = hashlib.sha256(FILE).hexdigest().encode() + b"  -"
+                        wanted = [digest, b"the same file came back", b"PA_DEBIAN_DOWNLOAD"]
+                        start = time.monotonic()
+                        if not answers(request, wanted, 240):
+                            return "NO_DOWNLOAD"
+                        print(f"8 MB there and back through TLS: {time.monotonic() - start:.1f} s")
+                    finally:
+                        for server in servers:
+                            server.shutdown()
+                            server.server_close()
+                    title = b"<h1>Example Domain</h1>"
+                    reached = answers(INTERNET, [title, b"PA_DEBIAN_INTERNET"], 40)
+                    print(f"https://example.com: {'reached' if reached else 'not reached'}")
                 return "READY"
             finally:
                 _stop_process(process)

@@ -25,13 +25,15 @@ trap 'rm -rf "$WORK"' EXIT
 CONTENT="$WORK/root"
 export SOURCE_DATE_EPOCH=1736899200
 mmdebstrap --mode=root --architectures=amd64 --variant=minbase \
-    --include=sysvinit-core,login,passwd,util-linux,libpam-modules,udev,weston \
+    --include=sysvinit-core,login,passwd,util-linux,libpam-modules,udev,weston,curl,ca-certificates,openssl \
     --aptopt='Acquire::Check-Valid-Until "false"' \
     bookworm "$CONTENT" "deb [check-valid-until=no signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] $SNAPSHOT bookworm main"
 # Record the actual ELF contract before packing the unmodified Debian init and linker.
 python3 "$ROOT/tools/inspect_debian_elf.py" "$CONTENT"
 # Configure stock init/getty/login; do not replace or patch Debian executables.
 printf 'assembly\n' > "$CONTENT/etc/hostname"
+# The kernel tells the name servers there.
+ln -sf /proc/net/pnp "$CONTENT/etc/resolv.conf"
 cat > "$CONTENT/etc/inittab" <<'INITTAB'
 id:2:initdefault:
 nw:2:wait:/bin/sh /etc/device-news

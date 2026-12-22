@@ -2,7 +2,9 @@
 //! from the program into the memory of the card.
 
 use super::dhcp::{self, Client, Lease};
+use super::bytes::Bytes;
 use super::packet::*;
+use super::tcp::Segment;
 
 const SECOND: u64 = 1_000_000_000;
 const NEIGHBORS: usize = 16;
@@ -28,6 +30,8 @@ pub trait Link {
 /// What arrived for a program.
 pub enum Arrival<'a> {
     Datagram(&'a [u8]),
+    /// The header of a TCP segment, and its data. Nobody else answers it.
+    Segment(Segment, &'a [u8]),
     /// Nobody there receives what this computer sent.
     Refused,
 }
@@ -264,11 +268,31 @@ impl Stack {
         Ok(())
     }
 
+    /// Send a TCP segment with stored bytes. False if the card has no room.
+    #[allow(clippy::too_many_arguments)]
+    pub fn send_segment(
+        &mut self, link: &mut impl Link, now: u64, from: End, to: End, segment: &Segment, bytes: &Bytes,
+        offset: u32, length: u32,
+    ) -> bool {
+        const START: usize = ETHERNET + IPV4;
+        if from.address != self.address() || from.address == 0 {
+            return true; // The address is gone, so nobody could answer.
+        }
+        let data = segment.header_length();
+        let whole = data + length as usize;
+        let Some(frame) = link.room() else { return false };
+        let Some(place) = frame.get_mut(START..START + whole) else { return true };
+        write_segment(place, from, to, segment, bytes, offset, length);
+        write_ipv4(frame, from.address, to.address, PROTOCOL_TCP, whole);
+        self.send_packet(link, now, to.address, START + whole);
+        true
+    }
+
     /// Read a frame. `deliver` gets what is for a program: who sent it, and the
     /// end here that it is for. It returns whether a program wants it.
-    pub fn receive(
-        &mut self, link: &mut impl Link, now: u64, frame: &[u8],
-        deliver: impl FnMut(End, End, Arrival<'_>) -> bool,
+    pub fn receive<'a>(
+        &mut self, link: &mut impl Link, now: u64, frame: &'a [u8],
+        deliver: impl FnMut(End, End, Arrival<'a>) -> bool,
     ) {
         let Some((to, rest)) = frame.split_first_chunk::<6>() else { return };
         if *to != self.mac && *to != EVERYONE {
@@ -305,9 +329,9 @@ impl Stack {
         Some(())
     }
 
-    fn receive_ipv4(
-        &mut self, link: &mut impl Link, now: u64, packet: &[u8],
-        mut deliver: impl FnMut(End, End, Arrival<'_>) -> bool,
+    fn receive_ipv4<'a>(
+        &mut self, link: &mut impl Link, now: u64, packet: &'a [u8],
+        mut deliver: impl FnMut(End, End, Arrival<'a>) -> bool,
     ) -> Option<()> {
         let packet = read_ipv4(packet)?;
         if packet.protocol == PROTOCOL_UDP {
@@ -333,6 +357,12 @@ impl Stack {
                     let start = packet.data.get(..UDP)?;
                     self.send_icmp(link, now, packet.source, &NO_SUCH_PORT, packet.header, start);
                 }
+            }
+            PROTOCOL_TCP if !everyone && segment_checksum(packet.source, packet.target, packet.data) == 0 => {
+                let (source, target, segment, data) = Segment::read(packet.data)?;
+                let from = End { address: packet.source, port: source };
+                let to = End { address: packet.target, port: target };
+                deliver(from, to, Arrival::Segment(segment, data));
             }
             PROTOCOL_ICMP if !everyone && checksum(add(0, packet.data)) == 0 => {
                 let (head, rest) = packet.data.split_at_checked(8)?;
@@ -376,6 +406,22 @@ impl Stack {
         write_ipv4(frame, own, to, PROTOCOL_ICMP, length);
         self.send_packet(link, now, to, START + length);
     }
+}
+
+/// Write a segment whose place is exactly as long as it.
+pub fn write_segment(
+    place: &mut [u8], from: End, to: End, segment: &Segment, bytes: &Bytes, offset: u32, length: u32,
+) {
+    segment.write(from.port, to.port, place);
+    let start = segment.header_length();
+    bytes.read(offset, length, |source, done, part| {
+        if let Some(place) = place.get_mut(start + done..start + done + part) {
+            // SAFETY: `read` gives a place with `part` bytes in a page of its own.
+            unsafe { core::ptr::copy_nonoverlapping(source, place.as_mut_ptr(), part) };
+        }
+    });
+    let sum = segment_checksum(from.address, to.address, place);
+    put(place, 16, &sum.to_be_bytes());
 }
 
 #[cfg(test)]
@@ -552,6 +598,41 @@ mod tests {
             true
         });
         assert_eq!(refused, Some((FAR, to)));
+    }
+
+    #[test]
+    fn segments_come_out_as_they_went_in() {
+        let (mut stack, mut link) = ready();
+        stack.receive(&mut link, 0, &arp(1, ROUTER, ROUTER_MAC, OWN, MAC), nobody);
+        link.sent.clear();
+        let mut bytes = Bytes::EMPTY;
+        assert!(bytes.write(0, 9, |place, done, part| {
+            // SAFETY: the place has room for `part` bytes.
+            unsafe { core::ptr::copy_nonoverlapping(b"some data"[done..].as_ptr(), place, part) };
+        }));
+        let segment = Segment { sequence: 1, confirmed: 2, flags: 16, window: 3, most: None, scale: None };
+        let own = End { address: OWN, port: 1000 };
+        assert!(stack.send_segment(&mut link, 1, own, FAR, &segment, &bytes, 5, 4));
+        let mut frame = link.take();
+        let packet = read_ipv4(&frame[ETHERNET..]).unwrap();
+        assert_eq!((packet.source, packet.target, packet.protocol), (OWN, FAR.address, 6));
+        assert_eq!(segment_checksum(OWN, FAR.address, packet.data), 0);
+        // Send it back with the ends exchanged, which keeps the checksum.
+        write_ipv4(&mut frame, FAR.address, OWN, 6, 24);
+        write_ethernet(&mut frame, MAC, ROUTER_MAC, KIND_IPV4);
+        let mut got = None;
+        stack.receive(&mut link, 1, &frame, |from, to, arrival| {
+            if let Arrival::Segment(header, data) = arrival {
+                got = Some((from.address, to.address, header, data));
+            }
+            true
+        });
+        assert_eq!(got, Some((FAR.address, OWN, segment, &b"data"[..])));
+        frame[ETHERNET + IPV4 + 21] ^= 1;
+        stack.receive(&mut link, 1, &frame, |_, _, _| panic!());
+        bytes.free();
+        link.full = true;
+        assert!(!stack.send_segment(&mut link, 1, own, FAR, &segment, &bytes, 0, 0));
     }
 
     #[test]

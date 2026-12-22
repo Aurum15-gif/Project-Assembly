@@ -7,7 +7,10 @@
   ports). The target PC does not have it; it is there for the tests.
 - `packet.rs`: how Ethernet, ARP, IPv4, UDP and ICMP packets are laid out.
 - `dhcp.rs`: asks the network's server for an address, and renews it.
-- `stack.rs`: hardware addresses of neighbors, answers to pings, and datagrams.
+- `stack.rs`: hardware addresses of neighbors, answers to pings, and sending and
+  receiving datagrams and segments.
+- `tcp.rs`, `tcp/table.rs`: one TCP connection, and all of them with their ports.
+  `bytes.rs` and `memory.rs` hold the data that waits.
 
 ## Settings
 
@@ -27,21 +30,48 @@ A datagram has at most 1472 bytes on the network, because packets are neither
 split nor put together; longer ones fail with `EMSGSIZE`. A socket holds 16 KiB,
 and what does not fit is dropped, as on Linux.
 
+## TCP
+
+`AF_INET` sockets of the type `SOCK_STREAM` can call and be called, also inside
+this computer. Up to 256 sockets of all kinds and 256 connections exist at once.
+
+- Each direction of a connection holds up to 252 KiB, in memory that is taken when
+  data waits and given back afterwards.
+- What was lost is sent again after three repeated answers, or after a time that
+  follows the measured way there and back (at least 200 ms). Segments that arrive
+  early are kept. The amount on the way grows and shrinks as in RFC 5681.
+- An unanswered call fails with `ETIMEDOUT` after about two minutes, an open
+  connection after 12 unanswered repetitions.
+- A closed socket still sends what was written. `SO_LINGER` with a time of zero,
+  or data that nobody read, resets the connection instead.
+- `TCP_NODELAY` is always on. `SO_KEEPALIVE` and its times are accepted but do
+  nothing.
+
+Not supported: selective confirmations, time stamps, urgent data, `MSG_WAITALL`,
+`TCP_INFO`, and `SO_LINGER` that waits. An `EADDRINUSE` comes only from a port
+that another open socket has, so `SO_REUSEADDR` is not needed.
+
 ## Latency
 
 Sending copies the data once, from the program into the memory of the card, and
 tells the card before the call returns. Only the first datagram to an unknown
 neighbor waits, for the answer that tells the neighbor's hardware address.
-Nothing is collected or delayed to save work.
+Nothing is collected or delayed to save work. TCP data is copied twice, because it
+is kept until the other side has confirmed it. Small pieces are sent at once, even
+when earlier ones are not confirmed yet (no Nagle algorithm), and arrived data is
+confirmed after all segments that wait in the card were read, without a timer.
+Segments inside this computer arrive before the system call returns.
 
 What arrives is found the way input is: whenever the kernel chooses which program
 runs next, and all the time while none can run. When nothing has arrived, this
 reads one word of memory and compares one time. The card does not interrupt. The
 card is reached through I/O ports and its memory is in the kernel's image, so page
-tables are not switched. No times were measured.
+tables are not switched. In QEMU without hardware support, one byte to another
+program and back takes about 0.6 ms over TCP and 0.5 ms over a Unix socket. On the
+target PC nothing was measured.
 
 ## Missing
 
-TCP, IPv6, the network card of the target PC (`10ec:8168`), `recvmmsg`, telling
+IPv6, the network card of the target PC (`10ec:8168`), `recvmmsg`, telling
 programs about the network card (`/sys/class/net`, `ioctl` and route sockets),
 settings by hand, and raw sockets.
