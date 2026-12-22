@@ -152,11 +152,11 @@ if [ "$#" -ne 1 ]; then
     echo PA_DEBIAN_LOGIN_ARGUMENT_COUNT_INVALID
     exit 1
 fi
-# The diagnostic PAM client proved the stock login service authenticates
-# stage7 when pam_unix is already loaded. Preload that same unmodified module
-# into stock login's ELF namespace so libpam reuses it instead of triggering
-# the failing nested dlopen path for pam_unix and libcrypt.
-export LD_PRELOAD=/usr/local/lib/pa-pam-status-trace.so:/lib/x86_64-linux-gnu/security/pam_unix.so
+# The diagnostic PAM client authenticated with all five stock auth modules
+# already loaded. Stock login returned PAM_MODULE_UNKNOWN when only pam_unix
+# was preloaded, so keep the same unmodified modules resident in its ELF
+# namespace instead of relying on the failing nested dlopen path.
+export LD_PRELOAD=/usr/local/lib/pa-pam-status-trace.so:/lib/x86_64-linux-gnu/security/pam_faildelay.so:/lib/x86_64-linux-gnu/security/pam_nologin.so:/lib/x86_64-linux-gnu/security/pam_unix.so:/lib/x86_64-linux-gnu/security/pam_deny.so:/lib/x86_64-linux-gnu/security/pam_permit.so
 echo PA_DEBIAN_PAM_STATUS_TRACE_PRELOAD_SET
 # PAM conversation opens /dev/tty, not merely stdin. If getty left the
 # terminal attached to a different/no session, create a session leader and
