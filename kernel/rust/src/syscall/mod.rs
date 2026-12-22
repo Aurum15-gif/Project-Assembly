@@ -104,3 +104,4 @@ pub mod umask;
 pub mod namespace;
 pub mod poll;
 pub mod truncate;
+pub mod seals;

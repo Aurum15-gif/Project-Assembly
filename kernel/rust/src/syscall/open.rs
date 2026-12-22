@@ -460,7 +460,7 @@ fn open_regular(row_or_parent: u64, flags: u32, mode: u32, creating: bool) -> i6
 }
 
 /// `memfd_create(name, flags)`. The name is only checked, because nothing
-/// shows it. Seals cannot be set.
+/// shows it.
 #[cfg(not(test))]
 pub(super) fn memfd_create(name: u64, flags: u32) -> i64 {
     const CLOEXEC: u32 = 1;
@@ -493,10 +493,17 @@ pub(super) fn memfd_create(name: u64, flags: u32) -> i64 {
         return ERRNO_EMFILE;
     }
     let Some(index) = first_unused_file() else { return ERRNO_EMFILE };
+    use super::seals::{EXEC as SEAL_EXEC, SEAL, SEALABLE};
+    let executable = flags & NOEXEC_SEAL == 0;
+    let seals = SEALABLE | match (executable, flags & ALLOW_SEALING != 0) {
+        (false, _) => SEAL_EXEC,
+        (true, true) => 0,
+        (true, false) => SEAL,
+    };
     let flags = O_RDWR | if flags & CLOEXEC != 0 { O_CLOEXEC } else { 0 };
     // SAFETY: the serialized call owns the mounted snapshot. The descriptor
     // pins the new row before anything else can take it.
-    let row = match unsafe { super::ext4_entries::create_unnamed() } {
+    let row = match unsafe { super::ext4_entries::create_unnamed(seals, executable) } {
         Ok(row) => row,
         Err(error) => return error,
     };

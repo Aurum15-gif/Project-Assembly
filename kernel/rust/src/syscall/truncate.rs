@@ -115,7 +115,7 @@ unsafe fn read_u64(address: *const u8, offset: usize) -> u64 {
     unsafe { core::ptr::read_unaligned(address.add(offset).cast::<u64>()) }
 }
 
-fn writable_file_node(state: u32) -> Result<u64, i64> {
+pub(super) fn writable_file_node(state: u32) -> Result<u64, i64> {
     if state == 0 {
         return Err(ERRNO_EBADF);
     }

@@ -359,7 +359,18 @@ mod kernel {
     pub fn mapping_dispatch(frame: &IrqFrame) -> i64 {
         with_current(|space| match frame.rax {
             nr::MMAP => {
-                let opened = (frame.r10 & MAP_ANONYMOUS == 0).then(|| read_ext4::mappable(frame.r8));
+                let mut opened = (frame.r10 & MAP_ANONYMOUS == 0).then(|| read_ext4::mappable(frame.r8));
+                if let (Some(Ok((node, file))), MAP_SHARED) = (&mut opened, frame.r10 & MAP_TYPE) {
+                    use crate::syscall::seals::{FUTURE_WRITE, WRITE};
+                    // SAFETY: the descriptor pins the row for this call.
+                    if unsafe { crate::syscall::ext4_user::seals(*node) } & (WRITE | FUTURE_WRITE) != 0 {
+                        if frame.rdx & PROT_WRITE != 0 {
+                            return EPERM;
+                        }
+                        // Nor can `mprotect` make the mapping writable later.
+                        file.writable = false;
+                    }
+                }
                 let node = match opened {
                     Some(Ok((node, _))) => node,
                     _ => 0,
