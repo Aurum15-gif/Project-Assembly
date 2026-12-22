@@ -685,43 +685,15 @@ space_code = PAGING_SPACE_RUST
 for forbidden in (r"\bmov\s+cr[0-4]\s*,", r"\bwrmsr\b", r"\binvlpg\b", r"\binvpcid\b"):
     if re.search(forbidden, space_code, re.IGNORECASE):
         raise AssertionError(f"Address-space lifecycle bookkeeping must not modify active paging/TLB state: {forbidden}")
-# Startup has one deliberately negative paging_space_init probe: two
-# distinct metadata records describe the same live CR3 root, so the API must
-# return PAGING_SPACE_ERROR_ACTIVE_ROOT before taking the lock or clearing the
+# Startup asks once to edit the live page tables, which must be refused
+# (kernel/rust/src/mm/new_root_check.rs), without touching the
 # caller's mapping ledger. The only permitted lifecycle mutation is the single
 # paging_space_register_verified call inside the exact-guarded LAPIC mapping
 # transaction below; unregister, unmap, sealing, and AP-resource mutations
 # remain disconnected from startup.
-if KERNEL.count("call paging_space_init") != 1:
-    raise AssertionError("Startup must contain exactly one active-root rejection probe")
-active_root_probe_start = KERNEL.find(
-    "Exercise the real inactive-space initializer's active-root rejection."
-)
-active_root_probe_end = KERNEL.find(
-    ".paging_space_active_root_smoke_done:", active_root_probe_start
-)
-if active_root_probe_start < 0 or active_root_probe_end < 0:
-    raise AssertionError("The bounded active-root rejection probe is missing")
-active_root_probe = KERNEL[active_root_probe_start:active_root_probe_end]
-for token in (
-    "paging_space_active_root_smoke_target_info",
-    "PAGING_SPACE_CONTEXT.target_paging_info",
-    "PAGING_SPACE_CONTEXT.active_paging_info",
-    "mov ecx, PAGING_INFO_size / 8",
-    "rep movsq",
-    "call paging_space_init",
-    "PAGING_SPACE_ERROR_ACTIVE_ROOT",
-    "PAGING_SPACE_INFO.last_error",
-    "PAGING_SPACE_MAPPING.virtual_base",
-    "PAGING_SPACE_MAPPING.physical_base",
-    "PAGING_SPACE_MAPPING.page_count",
-    "PAGING_SPACE_MAPPING.owner_id",
-    "PAGING_SPACE_MAPPING.map_flags",
-    "PAGING_SPACE_MAPPING.flags",
-    "PAGING_SPACE_MAPPING.reserved",
-):
-    if token not in active_root_probe:
-        raise AssertionError(f"Active-root rejection probe is missing: {token}")
+if not (KERNEL.index("call kernel_page_allocator_start") < KERNEL.index("call kernel_new_root_create")
+        < KERNEL.index("call address_space_build_inactive")):
+    raise AssertionError("New page tables must be created after the allocator starts and before they are filled in")
 for name in (
     "paging_space_unregister_unmapped",
     "paging_space_unmap_page",
