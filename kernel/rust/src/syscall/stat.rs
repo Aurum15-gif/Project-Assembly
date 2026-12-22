@@ -110,7 +110,9 @@ impl Stat {
         if let Some(node) = devices::of_descriptor(state) {
             return Self::device(node);
         }
-        let (mode, rdev, block_size) = if state & fd_table::FD_EVENTFD != 0 {
+        let (mode, rdev, block_size) = if state & fd_table::FD_SOCKET != 0 {
+            (0o140777, 0, 4096)
+        } else if state & fd_table::FD_EVENTFD != 0 {
             (0o600, 0, 4096)
         } else {
             (0o010600, 0, 4096)

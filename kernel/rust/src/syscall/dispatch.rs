@@ -17,6 +17,16 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
     let (a, b, c) = (frame.rdi, frame.rsi, frame.rdx);
     let result = match frame.rax {
         #[cfg(not(test))]
+        nr::READ | nr::WRITE | nr::READV | nr::WRITEV if super::sockets::is_socket(a) => {
+            return super::sockets::read_or_write(frame);
+        }
+        #[cfg(not(test))]
+        nr::SENDTO | nr::SENDMSG => return super::sockets::send_call(frame),
+        #[cfg(not(test))]
+        nr::CONNECT | nr::ACCEPT | nr::ACCEPT4 | nr::RECVFROM | nr::RECVMSG | nr::SHUTDOWN
+        | nr::BIND | nr::LISTEN | nr::GETSOCKNAME | nr::GETPEERNAME | nr::SETSOCKOPT
+        | nr::GETSOCKOPT => super::sockets::call(frame).unwrap_or_else(|error| error),
+        #[cfg(not(test))]
         nr::CHROOT => system_admin::kernel_user_chroot(a),
         #[cfg(not(test))]
         nr::PIVOT_ROOT => system_admin::kernel_user_pivot_root(a, b),

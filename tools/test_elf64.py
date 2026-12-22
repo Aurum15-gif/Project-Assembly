@@ -11404,6 +11404,11 @@ class RustUnavailableFacilityTests(_RustDispatchCase):
                     (-22, 291, 1), (3, 291, 0x80000), (0, 3, 3), (-22, 294, 1), (-38, 294, 0x80800),
                     (-9, 233, self.CLOSED, 2, 1), (-9, 233, 1, 2, self.CLOSED), (-22, 233, 1, 2, 2),
                     (-14, 233, 1, 1, 2, self.bad))
+        # Unix sockets
+        self.expect((-93, 41, 1, 1, 2), (-94, 41, 1, 6), (3, 41, 1, 0x80801), (-22, 0, 3, self.rw, 8),
+                    (-107, 1, 3, self.ro, 8), (-14, 1, 3, self.bad, 8), (-22, 50, 3, 1),
+                    (-107, 48, 3, 1), (-14, 49, 3, self.bad, 8), (-22, 55, 3, 1, 3, self.rw, self.ro),
+                    (-14, 53, 1, 1, 0, self.bad), (0, 3, 3))
         # timerfd and signalfd
         self.expect((-22, 283, 2, 0), (-22, 283, 1, 1), (3, 283, 1, 0x80800),
                     (-14, 286, 3, 0, self.bad), (-14, 287, 3, self.bad), (-22, 0, 3, 0, 7),

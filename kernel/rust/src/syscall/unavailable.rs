@@ -187,10 +187,20 @@ fn quotactl(command: u32, device: u64) -> Result<i64, i64> {
 }
 
 /// socket and socketpair: the type is checked, then no family exists.
-fn socket(kind: u32) -> Result<i64, i64> {
+fn socket(frame: &IrqFrame) -> Result<i64, i64> {
+    const AF_UNIX: u32 = 1;
+    let kind = frame.rsi as u32;
     require(kind & !(O_CLOEXEC | O_NONBLOCK | 0xf) == 0, EINVAL)?;
     require(matches!(kind & 0xf, 1 | 2 | 3 | 5 | 6), EINVAL)?;
-    Err(EAFNOSUPPORT)
+    if frame.rdi as u32 != AF_UNIX {
+        return Err(EAFNOSUPPORT);
+    }
+    let protocol = frame.rdx as u32;
+    if frame.rax == nr::SOCKET {
+        super::sockets::create(kind, protocol)
+    } else {
+        super::sockets::create_pair(kind, protocol, frame.r10)
+    }
 }
 
 /// No System V object exists, and there is no storage to create one.
@@ -346,11 +356,10 @@ fn answer(frame: &IrqFrame) -> Option<Result<i64, i64>> {
         nr::USTAT | nr::REMAP_FILE_PAGES => Err(EINVAL),
         nr::KCMP => kcmp(a as u32, b as u32, c as u32, d, e),
 
-        nr::SOCKET | nr::SOCKETPAIR => socket(b as u32),
-        nr::CONNECT | nr::ACCEPT | nr::SENDTO | nr::RECVFROM | nr::SENDMSG | nr::RECVMSG
-        | nr::SHUTDOWN | nr::BIND | nr::LISTEN | nr::GETSOCKNAME | nr::GETPEERNAME
-        | nr::SETSOCKOPT | nr::GETSOCKOPT | nr::ACCEPT4 | nr::RECVMMSG | nr::SENDMMSG => {
-            open_fd(a).and(Err(ENOTSOCK))
+        nr::SOCKET | nr::SOCKETPAIR => socket(frame),
+        // Programs then send or receive the messages one by one.
+        nr::RECVMMSG | nr::SENDMMSG => {
+            open_fd(a).and(Err(if super::sockets::is_socket(a) { ENOSYS } else { ENOTSOCK }))
         }
 
         nr::MQ_OPEN => {

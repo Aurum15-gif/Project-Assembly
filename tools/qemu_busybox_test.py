@@ -49,6 +49,17 @@ def validate_busybox_output(output: str) -> tuple[bool, str]:
     return True, "BusyBox read and completed the scripted ext4 shell test"
 
 
+def program_output(output: str, lines: int = 20) -> str:
+    """The last lines that programs wrote, or the kernel wrote about init."""
+    _, begin, rest = output.partition(BUSYBOX_SCRIPT_BEGIN)
+    kept = [
+        line for line in (begin + rest).splitlines()
+        if line.strip() not in ("", "A", "B")
+        and (not line.startswith("Project Assembly:") or ": init:" in line)
+    ]
+    return "\n".join(kept[-lines:])
+
+
 def run_busybox_test(
     *,
     qemu: str = "qemu-system-x86_64",
@@ -158,6 +169,8 @@ def main() -> int:
         timeout_seconds=args.timeout,
     )
     print(f"BusyBox QEMU test: {result.status} — {result.detail}")
+    if not result.success and result.serial_log.is_file():
+        print(program_output(_read_log(result.serial_log)))
     print(f"Serial log: {result.serial_log}")
     print(f"QEMU stderr: {result.stderr_log}")
     return 0 if result.success else 1

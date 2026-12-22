@@ -47,6 +47,8 @@ pub mod pipe_io;
 mod epoll;
 #[path = "../../src/syscall/event_files.rs"]
 mod event_files;
+#[path = "../../src/syscall/sockets.rs"]
+mod sockets;
 #[path = "../../src/syscall/eventfd.rs"]
 pub mod eventfd;
 #[path = "../../src/syscall/open.rs"]
