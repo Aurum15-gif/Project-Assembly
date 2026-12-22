@@ -32,9 +32,11 @@ and `pam_permit` modules can be opened and export
 `pam_sm_authenticate`. The diagnostic client keeps those module references
 loaded while it exercises the same PAM service; this confirms the disposable
 password through the stock PAM policy. Before starting stock `/bin/login`,
-the fixture sets `LD_PRELOAD` to the same unmodified `pam_unix.so` module so
-the ELF loader places it and its `libcrypt` dependency in the global link
-namespace before libpam dispatches the authentication stack. The diagnostic
+the fixture sets `LD_PRELOAD` to the same unmodified `pam_unix.so` and
+`pam_permit.so` modules so the ELF loader places the common-auth modules,
+including `pam_unix.so`'s `libcrypt` dependency, in the global link namespace
+before libpam dispatches the authentication stack. Other authentication and
+session modules are still loaded normally by stock libpam. The diagnostic
 client records both `pam_authenticate` and `pam_acct_mgmt` results using the
 same stock `login` PAM service, so password verification can be distinguished
 from account-policy rejection. A fixture-only ELF interposer also records the
