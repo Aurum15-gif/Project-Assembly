@@ -2,7 +2,7 @@
 
 use super::{
     ext4_path::{metadata_target, AT_FDCWD},
-    devices, ext4_rows, fd_table, nr,
+    devices, event_files, ext4_rows, fd_table, nr, system_files,
     plan_query::{kernel_user_range_readable, kernel_user_range_writable},
     IrqFrame,
 };
@@ -106,7 +106,18 @@ impl Stat {
         }
     }
 
+    fn system_file(row: usize) -> Self {
+        Self {
+            // Programs see by the other device number that something is mounted.
+            dev: 1, inode: u64::from(system_files::inode(row)), mode: system_files::mode(row),
+            size: system_files::size(row), block_size: 4096, nlink: 1, ..Self::default()
+        }
+    }
+
     fn special(state: u32) -> Self {
+        if let Some((row, _)) = event_files::system_file(state) {
+            return Self::system_file(row);
+        }
         if let Some(node) = devices::of_descriptor(state) {
             return Self::device(node);
         }
@@ -210,6 +221,10 @@ fn query(frame: &IrqFrame) -> Result<(), i64> {
             if let Some(node) = devices::lookup(dirfd, path) {
                 check_output(output, extended)?;
                 Stat::device(node)
+            } else if let Some(found) = system_files::lookup(dirfd, path, follow) {
+                let row = found?;
+                check_output(output, extended)?;
+                Stat::system_file(row)
             } else {
                 // SAFETY: resolve the entire user pathname before any output.
                 // The snapshot adapter restores the process root before returning.

@@ -64,6 +64,11 @@ fn readlink(path: u64, dirfd: i32, buffer: u64, count: u64) -> i64 {
         Err(error) => return error,
     };
 
+    if let Some(found) = super::system_files::lookup(dirfd, path, false) {
+        return found.map_or_else(
+            |error| error, |row| super::system_files::read_link(row, buffer, u64::from(requested)),
+        );
+    }
     // SAFETY: ext4_root_path_lookup validates and copies the user path before
     // touching filesystem metadata. It pins the returned row for this call.
     let lookup = unsafe { ext4_root_path_lookup(path, dirfd, 0) };

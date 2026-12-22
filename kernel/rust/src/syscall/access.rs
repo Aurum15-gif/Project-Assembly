@@ -174,7 +174,7 @@ fn fd_row_layout(state: u32) -> Result<(usize, u64), i64> {
     Err(ERRNO_EOPNOTSUPP)
 }
 
-fn row_from_fd(fd: u32) -> Result<u64, i64> {
+pub(super) fn row_from_fd(fd: u32) -> Result<u64, i64> {
     let state = fd_table::kernel_user_fd_state_impl(u64::from(fd));
     let (index, node_offset) = fd_row_layout(state)?;
     if index >= fd_table::EXT4_FD_COUNT {
@@ -201,7 +201,7 @@ fn row_from_fd(fd: u32) -> Result<u64, i64> {
     Ok(node)
 }
 
-fn current_directory_row() -> Result<u64, i64> {
+pub(super) fn current_directory_row() -> Result<u64, i64> {
     let namespace = namespace_pointer() as u64;
     if namespace == 0 {
         return Err(ERRNO_EIO);
@@ -276,6 +276,10 @@ fn access_common(path: u64, dirfd: i32, mode: u32, flags: u32) -> i64 {
     #[cfg(not(test))]
     if let Some(node) = super::devices::lookup(dirfd, path) {
         return node.permission(mode);
+    }
+    #[cfg(not(test))]
+    if let Some(found) = super::system_files::lookup(dirfd, path, flags & AT_SYMLINK_NOFOLLOW == 0) {
+        return found.map_or_else(|error| error, |row| super::system_files::permission(row, mode));
     }
     // SAFETY: the resolver copies and validates the user path and checks each
     // traversed directory using the credential selector encoded in flags.

@@ -114,6 +114,21 @@ test "$(list /dev/input)" = 'event0 event1' || exit 74
 test "$(list /dev/dri/)" = card0 || exit 75
 test -d /dev/input && test ! -e /dev/input/event7 || exit 76
 case " $(list /dev) " in *' console dri full input null '*) ;; *) echo "wrong /dev: $(list /dev)"; exit 77 ;; esac
+# They look up what a device is in /sys, which is full of links.
+card=/sys/devices/platform/simple-framebuffer.0/drm/card0
+test "$(list /sys)" = 'bus class dev devices' || { echo "wrong /sys: $(list /sys)"; exit 81; }
+test "$(list /sys/class/input)" = 'event0 event1 input0 input1' || exit 82
+test "$(/bin/busybox readlink /sys/dev/char/226:0)" = ../../devices/platform/simple-framebuffer.0/drm/card0 || exit 83
+test "$(/bin/busybox readlink -f /sys/class/drm/card0)" = $card || exit 84
+test "$(/bin/busybox cat /sys/class/drm/card0/device/drm/card0/dev)" = 226:0 || exit 85
+test "$(/bin/busybox cat /sys/class/input/event0/device/name)" = 'USB keyboard' || exit 86
+test -L /sys/class/drm/card0 && test -d /sys/class/drm/card0 && test -r $card/uevent || exit 87
+test ! -e /sys/class/input/event2 && test ! -e /sys/none || exit 88
+(echo x > $card/uevent) 2>/dev/null && exit 89
+# The filesystem types tell /sys from the disk. Paths can start at the root.
+test "$(/bin/busybox stat -f -c %t /sys/class)" = 62656572 || exit 90
+test "$(/bin/busybox stat -f -c %t /hello.txt)" = ef53 || exit 91
+test "$(cd / && /bin/busybox cat sys/class/drm/card0/dev)" = 226:0 || exit 92
 # A directory on the disk keeps its files and shows the devices too.
 /bin/busybox mkdir /dev && echo text > /dev/file || exit 78
 case " $(list /dev) " in *' console dri file full input null '*) ;; *) echo "wrong /dev: $(list /dev)"; exit 79 ;; esac

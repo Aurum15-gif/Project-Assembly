@@ -62,7 +62,11 @@ def last_lines(log: Path, count: int = 40) -> str:
 
 
 # Deliberately split the expected marker so echoing the command is not proof.
-COMMAND = b"printf 'PA_DEBIAN_%s\\n' 'LOGIN_OK'\n"
+# The first program finds the screen in /sys with the library of window programs.
+COMMAND = (
+    b"udevadm info -q property -n /dev/dri/card0 | grep -x SUBSYSTEM=drm"
+    b" && printf 'PA_DEBIAN_%s\\n' 'LOGIN_OK'\n"
+)
 
 
 class LoginSession:

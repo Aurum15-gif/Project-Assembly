@@ -577,7 +577,9 @@ them, so each is built with the first item that does:
   the timers of `setitimer` that count processor time, `int3` as `SIGTRAP`.
 - **`/dev`, `/proc`, `/sys`:** `ptmx`, changing the working directory to
   `/dev/input` or `/dev/dri`; `/proc/self`, per-PID directories, `mounts`, `cpuinfo`, `meminfo`
-  and `stat`; a minimal `/sys`; `mount` for all three.
+  and `stat`; `/sys` beyond the screen and input devices, and changing the
+  working directory to it; `mount` for all three; opening files with `O_PATH`
+  that are not directories, except in `/sys`.
 - **Threads and futex:** `clone3`, futexes with priority inheritance, wake-ups
   for `futex_waitv` and `futex_requeue`, user and group ids of a single thread.
 - **ext4 writes that change size:** create, extend and truncate files on disk
@@ -597,8 +599,12 @@ partial updates (`make busybox-test` looks at the picture). The kernel copies
 each picture to the firmware's frame buffer at once. Missing: atomic mode
 setting, and a way to tell when the screen is refreshed, so flips can tear and
 are not paced. How long a copy takes on the target PC has not been measured
-([docs/SCREEN.md](docs/SCREEN.md)). Programs cannot look up devices in `/sys`
-yet, which compositors do at their start.
+([docs/SCREEN.md](docs/SCREEN.md)).
+
+Programs look up the screen, keyboards and mice in `/sys`
+([docs/SYS.md](docs/SYS.md)). Missing: the netlink socket that tells of new
+devices, and the udev daemon or something in its place, which marks input devices
+as keyboards and mice for compositors.
 
 **Test:** a Wayland compositor (cage or weston) shows a window.
 

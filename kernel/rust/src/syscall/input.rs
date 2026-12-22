@@ -156,6 +156,11 @@ fn abilities(keyboard: bool, kind: u16) -> [u64; KEY_WORDS] {
     bits
 }
 
+/// The name of a keyboard or mouse, with its NUL.
+pub const fn name(keyboard: bool) -> &'static [u8] {
+    if keyboard { b"USB keyboard\0" } else { b"USB mouse\0" }
+}
+
 /// How many bytes Linux has for the codes of an event kind.
 const fn ability_bytes(kind: u16) -> usize {
     match kind {
@@ -197,7 +202,7 @@ pub fn control(
         // The version of the interface, and the identity: a USB device.
         (READ, 0x01) if size == 4 => store(&0x01_0001u32.to_le_bytes()).map(|_| 0),
         (READ, 0x02) if size == 8 => store(&[3, 0, 0, 0, 0, 0, 0, 0]).map(|_| 0),
-        (READ, 0x06) => store(if keyboard { &b"USB keyboard\0"[..] } else { &b"USB mouse\0"[..] }),
+        (READ, 0x06) => store(name(keyboard)),
         // Where it is plugged in, and its serial number.
         (READ, 0x07 | 0x08) => Err(ENOENT),
         // Properties, lights, sounds and switches: it has none.

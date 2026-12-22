@@ -1,0 +1,590 @@
+//! `/sys`: what programs can learn about the screen, keyboards and mice.
+//!
+//! Every directory, file and link is a row of one table. A link holds the row
+//! that it leads to, and its text is made from that, so the two always agree.
+//! All links lead to directories that are not links themselves.
+
+use super::input::{self, DEVICES};
+#[cfg(not(test))]
+use super::{access, devices, event_files, fd_table, plan_query};
+
+const ENOENT: i64 = -2;
+const ENOTDIR: i64 = -20;
+#[cfg(not(test))]
+const EFAULT: i64 = -14;
+#[cfg(not(test))]
+const EACCES: i64 = -13;
+#[cfg(not(test))]
+const EISDIR: i64 = -21;
+
+const NAME_BYTES: usize = 20;
+/// The longest path that is recognized, with its NUL.
+#[cfg(not(test))]
+const LONGEST: usize = 256;
+/// Links and files are at most this long.
+const LINE_BYTES: usize = 128;
+/// More than the directories above any entry.
+const DEEPEST: usize = 8;
+/// Inode numbers that neither a small disk nor `/dev` has.
+#[cfg(not(test))]
+const FIRST_INODE: u32 = 0xFFFE_0000;
+/// Linux gives every file this size, because it is made when it is read.
+#[cfg(not(test))]
+const FILE_BYTES: u64 = 4096;
+
+/// What a file tells. The number is that of a keyboard or mouse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Text {
+    FrameBuffer,
+    Card,
+    CardNumber,
+    Input(u8),
+    InputName(u8),
+    Event(u8),
+    EventNumber(u8),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Body {
+    Directory,
+    /// Leads to this row.
+    Link(u8),
+    File(Text),
+}
+
+#[derive(Clone, Copy)]
+struct Item {
+    /// The row of the directory that has it.
+    parent: u8,
+    /// Padded with NULs. A pointer here would need an absolute relocation.
+    name: [u8; NAME_BYTES],
+    body: Body,
+}
+
+const fn item(parent: usize, short: &[u8], body: Body) -> Item {
+    let mut name = [0; NAME_BYTES];
+    let mut index = 0;
+    while index < short.len() {
+        name[index] = short[index];
+        index += 1;
+    }
+    Item { parent: parent as u8, name, body }
+}
+
+/// As `item`, with a number below 100 at the end of the name.
+const fn numbered(parent: usize, short: &[u8], number: usize, body: Body) -> Item {
+    let mut item = item(parent, short, body);
+    let mut length = short.len();
+    if number >= 10 {
+        item.name[length] = b'0' + (number / 10) as u8;
+        length += 1;
+    }
+    item.name[length] = b'0' + (number % 10) as u8;
+    item
+}
+
+const fn link(row: usize) -> Body {
+    Body::Link(row as u8)
+}
+
+// The rows that other rows name.
+const ROOT: usize = 0;
+const BUS: usize = 1;
+const BUS_PLATFORM: usize = 2;
+const BUS_PLATFORM_DEVICES: usize = 3;
+const CLASS: usize = 4;
+const CLASS_DRM: usize = 5;
+const CLASS_INPUT: usize = 6;
+const DEV: usize = 7;
+const DEV_CHAR: usize = 8;
+const ALL_DEVICES: usize = 9;
+const PLATFORM: usize = 10;
+const VIRTUAL: usize = 11;
+const VIRTUAL_INPUT: usize = 12;
+/// The first row that is there only with a screen.
+const FRAME_BUFFER: usize = 13;
+const DRM: usize = 14;
+const CARD: usize = 15;
+/// The first row of the first keyboard or mouse.
+const INPUTS: usize = 25;
+const PER_INPUT: usize = 12;
+const ITEMS: usize = INPUTS + DEVICES * PER_INPUT;
+const _: () = assert!(ITEMS <= u8::MAX as usize);
+
+const fn table() -> [Item; ITEMS] {
+    use Body::{Directory, File};
+    let mut items = [item(ROOT, b"", Directory); ITEMS];
+    items[BUS] = item(ROOT, b"bus", Directory);
+    items[BUS_PLATFORM] = item(BUS, b"platform", Directory);
+    items[BUS_PLATFORM_DEVICES] = item(BUS_PLATFORM, b"devices", Directory);
+    items[CLASS] = item(ROOT, b"class", Directory);
+    items[CLASS_DRM] = item(CLASS, b"drm", Directory);
+    items[CLASS_INPUT] = item(CLASS, b"input", Directory);
+    items[DEV] = item(ROOT, b"dev", Directory);
+    items[DEV_CHAR] = item(DEV, b"char", Directory);
+    items[ALL_DEVICES] = item(ROOT, b"devices", Directory);
+    items[PLATFORM] = item(ALL_DEVICES, b"platform", Directory);
+    items[VIRTUAL] = item(ALL_DEVICES, b"virtual", Directory);
+    items[VIRTUAL_INPUT] = item(VIRTUAL, b"input", Directory);
+
+    items[FRAME_BUFFER] = item(PLATFORM, b"simple-framebuffer.0", Directory);
+    items[DRM] = item(FRAME_BUFFER, b"drm", Directory);
+    items[CARD] = item(DRM, b"card0", Directory);
+    items[16] = item(FRAME_BUFFER, b"uevent", File(Text::FrameBuffer));
+    items[17] = item(FRAME_BUFFER, b"subsystem", link(BUS_PLATFORM));
+    items[18] = item(CARD, b"uevent", File(Text::Card));
+    items[19] = item(CARD, b"dev", File(Text::CardNumber));
+    items[20] = item(CARD, b"subsystem", link(CLASS_DRM));
+    items[21] = item(CARD, b"device", link(FRAME_BUFFER));
+    items[22] = item(BUS_PLATFORM_DEVICES, b"simple-framebuffer.0", link(FRAME_BUFFER));
+    items[23] = item(CLASS_DRM, b"card0", link(CARD));
+    items[24] = item(DEV_CHAR, b"226:0", link(CARD));
+
+    let mut number = 0;
+    while number < DEVICES {
+        let device = INPUTS + number * PER_INPUT;
+        let event = device + 1;
+        let own = number as u8;
+        items[device] = numbered(VIRTUAL_INPUT, b"input", number, Directory);
+        items[event] = numbered(device, b"event", number, Directory);
+        items[device + 2] = item(device, b"uevent", File(Text::Input(own)));
+        items[device + 3] = item(device, b"name", File(Text::InputName(own)));
+        items[device + 4] = item(device, b"subsystem", link(CLASS_INPUT));
+        items[device + 5] = item(event, b"uevent", File(Text::Event(own)));
+        items[device + 6] = item(event, b"dev", File(Text::EventNumber(own)));
+        items[device + 7] = item(event, b"subsystem", link(CLASS_INPUT));
+        items[device + 8] = item(event, b"device", link(device));
+        items[device + 9] = numbered(CLASS_INPUT, b"input", number, link(device));
+        items[device + 10] = numbered(CLASS_INPUT, b"event", number, link(event));
+        items[device + 11] = numbered(DEV_CHAR, b"13:", 64 + number, link(event));
+        number += 1;
+    }
+    items
+}
+
+static TABLE: [Item; ITEMS] = table();
+
+fn body(row: usize) -> Option<Body> {
+    TABLE.get(row).map(|item| item.body)
+}
+
+fn parent(row: usize) -> usize {
+    TABLE.get(row).map_or(ROOT, |item| usize::from(item.parent))
+}
+
+fn name(row: usize) -> &'static [u8] {
+    TABLE.get(row).and_then(|item| item.name.split(|&byte| byte == 0).next()).unwrap_or(&[])
+}
+
+/// The text of a file or link.
+struct Line {
+    bytes: [u8; LINE_BYTES],
+    length: usize,
+}
+
+impl Line {
+    const EMPTY: Self = Self { bytes: [0; LINE_BYTES], length: 0 };
+
+    fn text(&self) -> &[u8] {
+        self.bytes.get(..self.length).unwrap_or(&[])
+    }
+
+    fn push(&mut self, text: &[u8]) {
+        for &byte in text {
+            if let Some(slot) = self.bytes.get_mut(self.length) {
+                *slot = byte;
+                self.length += 1;
+            }
+        }
+    }
+
+    /// Add one digit.
+    fn push_digit(&mut self, digit: u8) {
+        self.push(&[b'0' + digit]);
+    }
+}
+
+/// What a file tells. `keyboard` is whether its device is one.
+fn file_text(text: Text, keyboard: bool) -> Line {
+    let mut line = Line::EMPTY;
+    let name = input::name(keyboard);
+    let name = name.strip_suffix(b"\0").unwrap_or(name);
+    match text {
+        Text::FrameBuffer => {
+            line.push(b"DRIVER=simple-framebuffer\nMODALIAS=platform:simple-framebuffer\n");
+        }
+        Text::Card => line.push(b"MAJOR=226\nMINOR=0\nDEVNAME=dri/card0\nDEVTYPE=drm_minor\n"),
+        Text::CardNumber => line.push(b"226:0\n"),
+        Text::Input(_) => {
+            // The bus and identity that EVIOCGID reports.
+            line.push(b"PRODUCT=3/0/0/0\nNAME=\"");
+            line.push(name);
+            line.push(b"\"\n");
+        }
+        Text::InputName(_) => {
+            line.push(name);
+            line.push(b"\n");
+        }
+        Text::Event(number) => {
+            line.push(b"MAJOR=13\nMINOR=");
+            push_minor(&mut line, number);
+            line.push(b"\nDEVNAME=input/event");
+            line.push_digit(number);
+            line.push(b"\n");
+        }
+        Text::EventNumber(number) => {
+            line.push(b"13:");
+            push_minor(&mut line, number);
+            line.push(b"\n");
+        }
+    }
+    line
+}
+
+/// Event devices count from 64.
+fn push_minor(line: &mut Line, number: u8) {
+    let minor = 64 + number;
+    line.push_digit(minor / 10);
+    line.push_digit(minor % 10);
+}
+
+/// The text of a link in `directory` that leads to `target`: up to the top and
+/// down again.
+fn link_text(directory: usize, target: usize) -> Line {
+    let mut line = Line::EMPTY;
+    let mut above = directory;
+    while above != ROOT {
+        line.push(b"../");
+        above = parent(above);
+    }
+    let mut way = [ROOT; DEEPEST];
+    let mut below = target;
+    for slot in way.iter_mut().rev() {
+        *slot = below;
+        below = parent(below);
+    }
+    let mut first = true;
+    for row in way.into_iter().filter(|&row| row != ROOT) {
+        if !first {
+            line.push(b"/");
+        }
+        first = false;
+        line.push(name(row));
+    }
+    line
+}
+
+/// Follow a path from a row. `None` if it leads out of `/sys`.
+fn walk(
+    start: usize, path: &[u8], follow: bool, there: impl Fn(usize) -> bool,
+) -> Option<Result<usize, i64>> {
+    let mut parts = path.split(|&byte| byte == b'/').filter(|part| !matches!(*part, b"" | b"."));
+    // Only a directory can have a slash after its name.
+    let slash = matches!(path, [.., b'/'] | [.., b'/', b'.']);
+    let mut row = start;
+    let mut next = parts.next();
+    while let Some(part) = next {
+        next = parts.next();
+        if body(row) != Some(Body::Directory) {
+            return Some(Err(ENOTDIR));
+        }
+        if part == b".." {
+            if row == ROOT {
+                return None;
+            }
+            row = parent(row);
+            continue;
+        }
+        let is_child = |&child: &usize| {
+            child != ROOT && parent(child) == row && name(child) == part && there(child)
+        };
+        let Some(child) = (0..ITEMS).find(is_child) else { return Some(Err(ENOENT)) };
+        row = match body(child) {
+            Some(Body::Link(target)) if follow || slash || next.is_some() => usize::from(target),
+            _ => child,
+        };
+    }
+    if slash && body(row) != Some(Body::Directory) {
+        return Some(Err(ENOTDIR));
+    }
+    Some(Ok(row))
+}
+
+/// The rest of a path that starts with `sys`.
+#[cfg(not(test))]
+fn after_sys(mut path: &[u8]) -> Option<&[u8]> {
+    loop {
+        while let [b'/', rest @ ..] = path {
+            path = rest;
+        }
+        let end = path.iter().position(|&byte| byte == b'/').unwrap_or(path.len());
+        let rest = path.get(end..)?;
+        match path.get(..end)? {
+            b"." => path = rest,
+            b"sys" => return Some(rest),
+            _ => return None,
+        }
+    }
+}
+
+/// Whether a path with this byte here can still lead to `/sys`. Repeated
+/// slashes and dots move the letters of absolute paths.
+#[cfg(not(test))]
+fn may_lead_here(absolute: bool, offset: usize, byte: u8) -> bool {
+    match (absolute, offset) {
+        (true, 0) | (false, 3) => byte == b'/',
+        (true, 1..=3) => matches!(byte, b's' | b'y' | b'/' | b'.'),
+        (false, 0 | 2) => byte == b's',
+        (false, 1) => byte == b'y',
+        _ => true,
+    }
+}
+
+/// Whether the computer has what this row is about.
+#[cfg(not(test))]
+fn is_there(row: usize) -> bool {
+    match row.checked_sub(INPUTS) {
+        Some(place) => event_files::is_keyboard(place / PER_INPUT).is_some(),
+        None => row < FRAME_BUFFER || event_files::has_screen(),
+    }
+}
+
+/// Whether paths relative to this descriptor start at the disk's root.
+#[cfg(not(test))]
+fn is_disk_root(dirfd: i32) -> bool {
+    const AT_FDCWD: i32 = -100;
+    let row = if dirfd == AT_FDCWD {
+        access::current_directory_row()
+    } else {
+        access::row_from_fd(dirfd as u32)
+    };
+    row.is_ok_and(|row| devices::disk_file(b"/") == Some(row))
+}
+
+/// The row that a path of the caller names. `None` if the path does not lead to
+/// `/sys`, so that the disk has to look for it.
+#[cfg(not(test))]
+pub fn lookup(dirfd: i32, path: u64, follow: bool) -> Option<Result<usize, i64>> {
+    let mut bytes = [0u8; LONGEST];
+    let mut readable = 0;
+    let mut start = None;
+    let mut absolute = false;
+    for (offset, slot) in bytes.iter_mut().enumerate() {
+        let address = path.checked_add(offset as u64)?;
+        if readable == 0 {
+            readable = plan_query::user_readable_span(address);
+            if readable == 0 {
+                return None;
+            }
+        }
+        readable -= 1;
+        // SAFETY: this byte was just checked, and system calls run one at a time.
+        *slot = unsafe { (address as *const u8).read_volatile() };
+        if *slot == 0 {
+            let path = bytes.get(..offset)?;
+            if start.is_some() {
+                return walk(start?, path, follow, is_there);
+            }
+            let rest = after_sys(path)?;
+            if !absolute && !is_disk_root(dirfd) {
+                return None;
+            }
+            return walk(ROOT, rest, follow, is_there);
+        }
+        if offset == 0 {
+            absolute = *slot == b'/';
+            if !absolute {
+                let state = u64::try_from(dirfd).map_or(0, |fd| fd_table::kernel_user_fd_state_impl(fd));
+                start = event_files::system_file(state).map(|(row, _)| row);
+            }
+        }
+        // Nearly every path is an ordinary one, so stop at its first letters.
+        if start.is_none() && !may_lead_here(absolute, offset, *slot) {
+            return None;
+        }
+    }
+    None
+}
+
+/// `open`.
+#[cfg(not(test))]
+pub fn open(row: usize, flags: u32) -> i64 {
+    use super::open::{O_ACCMODE, O_CLOEXEC, O_CREAT_EXCL, O_DIRECTORY, O_NONBLOCK, O_PATH, O_TRUNC};
+    const EEXIST: i64 = -17;
+    const ELOOP: i64 = -40;
+    let only_path = flags & O_PATH != 0;
+    let changes = flags & (O_ACCMODE | O_TRUNC) != 0;
+    match body(row) {
+        _ if !only_path && flags & O_CREAT_EXCL == O_CREAT_EXCL => return EEXIST,
+        Some(Body::Directory) if !only_path && changes => return EISDIR,
+        Some(Body::Directory) => {}
+        _ if flags & O_DIRECTORY != 0 => return ENOTDIR,
+        Some(Body::Link(_)) if !only_path => return ELOOP,
+        Some(Body::File(_)) if !only_path && changes => return EACCES,
+        _ => {}
+    }
+    let kept = if only_path { O_CLOEXEC } else { O_CLOEXEC | O_NONBLOCK };
+    event_files::open_system_file(row, only_path, flags & kept)
+}
+
+/// Copy a text to the caller, or the start of it.
+#[cfg(not(test))]
+fn give(text: &[u8], buffer: u64, room: u64) -> i64 {
+    let length = (text.len() as u64).min(room);
+    if length == 0 {
+        return 0;
+    }
+    if plan_query::kernel_user_range_writable(buffer, length) == 0 {
+        return EFAULT;
+    }
+    // SAFETY: the whole destination was just checked, and it is not larger than
+    // the text.
+    unsafe { core::ptr::copy_nonoverlapping(text.as_ptr(), buffer as *mut u8, length as usize) };
+    length as i64
+}
+
+/// `read`.
+#[cfg(not(test))]
+pub fn read(row: usize, position: &mut u64, buffer: u64, room: u64) -> i64 {
+    const EBADF: i64 = -9;
+    let text = match body(row) {
+        Some(Body::File(text)) => text,
+        Some(Body::Directory) => return EISDIR,
+        _ => return EBADF,
+    };
+    let keyboard = match text {
+        Text::Input(device) | Text::InputName(device) => {
+            event_files::is_keyboard(usize::from(device)).unwrap_or(false)
+        }
+        _ => false,
+    };
+    let line = file_text(text, keyboard);
+    let rest = usize::try_from(*position).ok().and_then(|start| line.text().get(start..));
+    let count = give(rest.unwrap_or(&[]), buffer, room);
+    if count > 0 {
+        *position += count as u64;
+    }
+    count
+}
+
+/// `readlink`.
+#[cfg(not(test))]
+pub fn read_link(row: usize, buffer: u64, room: u64) -> i64 {
+    const EINVAL: i64 = -22;
+    match body(row) {
+        Some(Body::Link(target)) => {
+            give(link_text(parent(row), usize::from(target)).text(), buffer, room)
+        }
+        _ => EINVAL,
+    }
+}
+
+/// Everyone can read everything, and nobody can change it.
+#[cfg(not(test))]
+pub fn permission(row: usize, requested: u32) -> i64 {
+    if requested & !(mode(row) & 7) != 0 { EACCES } else { 0 }
+}
+
+#[cfg(not(test))]
+pub fn mode(row: usize) -> u32 {
+    match body(row) {
+        Some(Body::Link(_)) => 0o120777,
+        Some(Body::File(_)) => 0o100444,
+        _ => 0o040555,
+    }
+}
+
+#[cfg(not(test))]
+pub fn size(row: usize) -> u64 {
+    if matches!(body(row), Some(Body::File(_))) { FILE_BYTES } else { 0 }
+}
+
+#[cfg(not(test))]
+pub fn inode(row: usize) -> u32 {
+    FIRST_INODE + row as u32
+}
+
+/// The entry of a directory at this position: its row and name, or nothing that
+/// the directory shows. `None` after the last one.
+#[cfg(not(test))]
+pub fn entry(directory: usize, position: u64) -> Option<Option<(usize, &'static [u8])>> {
+    match position {
+        0 => Some(Some((directory, &b"."[..]))),
+        1 => Some(Some((parent(directory), &b".."[..]))),
+        _ => {
+            let row = usize::try_from(position - 2).ok().filter(|&row| row < ITEMS)?;
+            let shown = row != ROOT && parent(row) == directory && is_there(row);
+            Some(shown.then(|| (row, name(row))))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FIRST_EVENT: usize = INPUTS + 1;
+
+    fn all(path: &[u8], follow: bool) -> Option<Result<usize, i64>> {
+        walk(ROOT, path, follow, |_| true)
+    }
+
+    #[test]
+    fn every_way_to_a_device_ends_at_the_same_directory() {
+        for path in [
+            &b"/class/drm/card0"[..], b"/dev/char/226:0", b"/class/drm/card0/device/drm/card0/",
+            b"/bus/platform/devices/simple-framebuffer.0/drm/card0", b"/class/../class//drm/./card0",
+        ] {
+            assert_eq!(all(path, true), Some(Ok(CARD)));
+        }
+        assert_eq!(all(b"/dev/char/13:64", true), Some(Ok(FIRST_EVENT)));
+        assert_eq!(all(b"/class/input/event0/device", true), Some(Ok(INPUTS)));
+        assert_eq!(all(b"/dev/char/13:71/../../input7", true), Some(Ok(INPUTS + 7 * PER_INPUT)));
+        assert_eq!(all(b"", true), Some(Ok(ROOT)));
+    }
+
+    #[test]
+    fn the_last_link_is_only_followed_when_asked() {
+        let link = all(b"/class/drm/card0", false).unwrap().unwrap();
+        assert_eq!(body(link), Some(Body::Link(CARD as u8)));
+        assert_eq!(all(b"/class/drm/card0/", false), Some(Ok(CARD)));
+    }
+
+    #[test]
+    fn wrong_paths_are_refused() {
+        assert_eq!(all(b"/class/sound", true), Some(Err(ENOENT)));
+        assert_eq!(all(b"/class/drm/card0/dev/x", true), Some(Err(ENOTDIR)));
+        assert_eq!(all(b"/class/drm/card0/dev/", true), Some(Err(ENOTDIR)));
+        assert_eq!(all(b"/class/../..", true), None);
+        assert_eq!(walk(ROOT, b"/class/drm/card0", true, |row| row < FRAME_BUFFER), Some(Err(ENOENT)));
+    }
+
+    #[test]
+    fn the_text_of_every_link_leads_to_its_target() {
+        for row in 0..ITEMS {
+            if let Some(Body::Link(target)) = body(row) {
+                let target = usize::from(target);
+                assert_eq!(body(target), Some(Body::Directory));
+                let line = link_text(parent(row), target);
+                assert!(line.length < LINE_BYTES);
+                assert_eq!(walk(parent(row), line.text(), false, |_| true), Some(Ok(target)));
+            }
+        }
+        assert_eq!(
+            link_text(CLASS_DRM, CARD).text(), b"../../devices/platform/simple-framebuffer.0/drm/card0"
+        );
+    }
+
+    #[test]
+    fn files_describe_their_device() {
+        assert_eq!(file_text(Text::EventNumber(7), true).text(), b"13:71\n");
+        assert_eq!(
+            file_text(Text::Event(3), true).text(), b"MAJOR=13\nMINOR=67\nDEVNAME=input/event3\n"
+        );
+        assert_eq!(
+            file_text(Text::Input(0), true).text(), b"PRODUCT=3/0/0/0\nNAME=\"USB keyboard\"\n"
+        );
+        assert_eq!(file_text(Text::InputName(0), false).text(), b"USB mouse\n");
+        assert!(file_text(Text::FrameBuffer, false).length < LINE_BYTES);
+    }
+}

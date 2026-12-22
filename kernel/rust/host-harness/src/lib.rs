@@ -41,6 +41,8 @@ pub mod numa_pages;
 pub mod fd_table;
 #[path = "../../src/syscall/devices.rs"]
 pub mod devices;
+#[path = "../../src/syscall/system_files.rs"]
+mod system_files;
 #[path = "../../src/syscall/pipe_io.rs"]
 pub mod pipe_io;
 #[path = "../../src/syscall/epoll.rs"]

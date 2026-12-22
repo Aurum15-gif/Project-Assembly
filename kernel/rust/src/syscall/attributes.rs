@@ -35,6 +35,11 @@ fn apply(dirfd: i32, path: Option<u64>, flags: u32, change: AttributeChange) -> 
     if let Some(node) = named.or_else(|| if path.is_none() || empty { opened() } else { None }) {
         return node.change(change);
     }
+    if let Some(path) = path.filter(|_| !empty) {
+        if let Some(found) = super::system_files::lookup(dirfd, path, flags & AT_SYMLINK_NOFOLLOW == 0) {
+            return found.and(Err(EPERM));
+        }
+    }
     // A direct fd never selects cwd, even if its low word is AT_FDCWD.
     let follow = flags & AT_SYMLINK_NOFOLLOW == 0;
     // SAFETY: the serialized syscall pins the mount, descriptors and user plan.

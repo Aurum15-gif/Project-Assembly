@@ -119,6 +119,14 @@ impl Timer {
 }
 
 #[derive(Clone, Copy)]
+struct System {
+    row: usize,
+    position: u64,
+    /// Opened with `O_PATH`, only to name it.
+    only_path: bool,
+}
+
+#[derive(Clone, Copy)]
 enum Kind {
     Free,
     /// A timer, and whether it was made for the wall clock.
@@ -133,6 +141,8 @@ enum Kind {
     Buffer(usize),
     /// A directory of device files, by its state there, and the position in it.
     Directory(u32, u64),
+    /// A file, directory or link of `/sys`.
+    System(System),
 }
 
 #[derive(Clone, Copy)]
@@ -203,7 +213,8 @@ pub(super) fn directory(state: u32) -> Option<u32> {
     }
 }
 
-/// Where the next entry of such a directory comes from.
+/// Where the next entry of such a directory or the next byte of a file in `/sys`
+/// comes from.
 #[cfg(not(test))]
 pub(super) fn directory_position(state: u32) -> Option<&'static mut u64> {
     if state & FD_EVENT_FILE == 0 {
@@ -211,8 +222,27 @@ pub(super) fn directory_position(state: u32) -> Option<&'static mut u64> {
     }
     match &mut file(state)?.kind {
         Kind::Directory(_, position) => Some(position),
+        Kind::System(file) if !file.only_path => Some(&mut file.position),
         _ => None,
     }
+}
+
+/// The row of `/sys` that a descriptor stands for, and whether it only names it.
+#[cfg(not(test))]
+pub(super) fn system_file(state: u32) -> Option<(usize, bool)> {
+    if state & FD_EVENT_FILE == 0 {
+        return None;
+    }
+    match file(state)?.kind {
+        Kind::System(file) => Some((file.row, file.only_path)),
+        _ => None,
+    }
+}
+
+/// Open something in `/sys`.
+#[cfg(not(test))]
+pub(super) fn open_system_file(row: usize, only_path: bool, flags: u32) -> i64 {
+    create(Kind::System(System { row, position: 0, only_path }), flags)
 }
 
 /// Open a directory of device files.
@@ -506,8 +536,8 @@ pub(super) fn is_ready(state: u32) -> bool {
         Some(Kind::Screen) => {
             super::screen::kernel::card().has_event(super::fd_table::object_index(state))
         }
-        // Nothing draws into it on its own, so there is nothing to wait for.
-        Some(Kind::Buffer(_)) => true,
+        // They do not change on their own, so there is nothing to wait for.
+        Some(Kind::Buffer(_) | Kind::System(_)) => true,
         _ => false,
     }
 }
@@ -517,7 +547,9 @@ pub(super) fn activity(state: u32) -> u32 {
     let Some(file) = file(state) else { return 0 };
     match file.kind {
         Kind::Timer(timer, _) => file.changes.wrapping_add(timer.expiries(now()) as u32),
-        Kind::Input(_) | Kind::Screen | Kind::Buffer(_) | Kind::Directory(..) => file.changes,
+        Kind::Input(_) | Kind::Screen | Kind::Buffer(_) | Kind::Directory(..) | Kind::System(_) => {
+            file.changes
+        }
         _ => file.changes.wrapping_add(sent_signals()),
     }
 }
@@ -783,6 +815,8 @@ pub(super) fn read(fd: u64, buffer: u64, length: u64) -> i64 {
         }
         Kind::Directory(..) => EISDIR,
         Kind::Buffer(_) => return EINVAL,
+        Kind::System(file) if file.only_path => EBADF,
+        Kind::System(file) => super::system_files::read(file.row, &mut file.position, buffer, length),
         Kind::Free => EBADF,
     };
     fd_table::wait_if_blocking(fd, result)
