@@ -84,12 +84,11 @@ class LoginSessionTest(unittest.TestCase):
             self.assertIsNone(session.feed(data))
         self.assertEqual(session.state, "LOGIN_NOT_REACHED")
 
-    def test_login_failure_does_not_pass(self):
+    def test_login_incorrect_is_reported_as_authentication_failure(self):
         session = LoginSession()
-        session.feed(b"assembly login: ")
-        session.feed(b"\nPassword: ")
-        session.feed(b"\nLogin incorrect\nassembly login: ")
-        self.assertEqual(session.state, "SHELL_NOT_REACHED")
+        self.assertEqual(session.feed(b"assembly login: "), b"stage7\rassembly-test\r")
+        self.assertIsNone(session.feed(b"\r\nLogin incorrect\r\nproject-assembly login: "))
+        self.assertEqual(session.state, "AUTHENTICATION_FAILED")
 
     def test_marker_must_be_complete_output_line(self):
         session = LoginSession()
