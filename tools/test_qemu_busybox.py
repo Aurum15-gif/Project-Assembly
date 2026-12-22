@@ -13,6 +13,7 @@ from qemu_busybox_test import (
     BUSYBOX_SCRIPT_DONE,
     BUSYBOX_SCRIPT_EXEC_OK,
     BUSYBOX_SCRIPT_TEST_OK,
+    program_output,
     run_busybox_test,
     validate_busybox_output,
 )
@@ -38,6 +39,17 @@ class BusyBoxQemuTests(unittest.TestCase):
         self.assertIn(BUSYBOX_SCRIPT_TEST_OK, detail)
         self.assertIn(BUSYBOX_SCRIPT_EXEC_OK, detail)
         self.assertIn(BUSYBOX_SCRIPT_DONE, detail)
+
+    def test_a_failure_shows_what_the_programs_said(self) -> None:
+        output = (
+            "Project Assembly: early init\nPA_BUSYBOX_SCRIPT_BEGIN\nA\nB\n"
+            "/init: line 56: rm: not found\nProject Assembly: READY\n"
+            "Project Assembly: init: /init exited with status (hex): 42\nA\n"
+        )
+        self.assertEqual(program_output(output).splitlines(), [
+            "PA_BUSYBOX_SCRIPT_BEGIN", "/init: line 56: rm: not found",
+            "Project Assembly: init: /init exited with status (hex): 42",
+        ])
 
     def test_out_of_order_script_output_is_rejected(self) -> None:
         output = "\n".join((
