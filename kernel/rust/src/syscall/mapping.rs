@@ -280,6 +280,7 @@ impl FileMappings {
 
 const _: [(); FILE_MAPPING_LIMIT * FILE_MAPPING_RECORD_BYTES] =
     [(); core::mem::size_of::<FileMappings>()];
+const _: () = assert!(core::mem::size_of::<FileMappings>() <= 576);
 
 #[allow(non_upper_case_globals)]
 #[no_mangle]
