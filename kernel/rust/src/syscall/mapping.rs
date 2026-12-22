@@ -1192,6 +1192,7 @@ mod tests {
             },
             ARENA,
             |node, from, count, _| { reads.push((node, from, count)); Ok(()) },
+            |_| Ok(LIBRARY.size),
         );
         let new = TOP - 2 * PAGE;
         assert_eq!(moved as u64, new);
