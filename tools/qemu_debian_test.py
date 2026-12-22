@@ -12,6 +12,7 @@ import shutil
 import socket
 import subprocess
 import tempfile
+import threading
 import time
 
 from ovmf_firmware import resolve_ovmf_pair
@@ -84,6 +85,25 @@ PULLED_OUT = (
     b"for second in $(seq 20); do test ! -e /dev/input/event2 && test ! -e /run/udev/data/c13:66"
     b" && grep -q 'event2 .*device removed' /run/window-log && printf 'PA_DEBIAN_%s\\n' PULLED_OUT && break; sleep 1; done\n"
 )
+
+# QEMU gives the address and names itself as the name server. The datagram goes
+# to a port of this computer, which answers with the text turned around.
+NETWORK = (
+    "for second in $(seq 20); do grep -qx 'nameserver 10.0.2.3' /proc/net/pnp && break; sleep 1; done;"
+    " perl -e 'socket(my $s, 2, 2, 0) or die $!; connect($s, pack(\"SnNx8\", 2, {port}, 0x0A000202)) or die $!;"
+    " alarm 20; syswrite($s, \"KROWTEN_\") or die $!; sysread($s, my $answer, 99) or die $!;"
+    " print \"PA_DEBIAN$answer\\n\"'\n"
+)
+
+
+def answer_datagrams(server: socket.socket) -> None:
+    """Send every datagram back, turned around, until the socket is closed."""
+    while True:
+        try:
+            data, sender = server.recvfrom(2048)
+        except OSError:
+            return
+        server.sendto(data[::-1], sender)
 
 
 def window_fault(first: bytes, second: bytes) -> str | None:
@@ -194,8 +214,9 @@ def run(args: argparse.Namespace) -> str:
         shutil.copyfile(variables, vars_copy)
         command = build_qemu_command(qemu, esp, code, vars_copy, directory / "serial.log")
         command[command.index("-serial") + 1] = "stdio"
-        # No guest network device; the account is intentionally fixture-only.
-        command += ["-nic", "none"]
+        # The guest reaches QEMU's own small network and, through it, this
+        # computer. Nothing can reach the guest from outside.
+        command += ["-nic", "user,model=virtio-net-pci"]
         monitor = directory / "monitor"
         command[command.index("-monitor") + 1] = f"unix:{monitor},server=on,wait=off"
         session = LoginSession()
@@ -275,6 +296,12 @@ def run(args: argparse.Namespace) -> str:
                         if not answers(request, answer, 60):
                             show_window_log()
                             return "NOT_" + answer.decode().removeprefix("PA_DEBIAN_")
+                    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as server:
+                        server.bind(("127.0.0.1", 0))
+                        threading.Thread(target=answer_datagrams, args=(server,), daemon=True).start()
+                        request = NETWORK.replace("{port}", str(server.getsockname()[1])).encode()
+                        if not answers(request, b"PA_DEBIAN_NETWORK", 60):
+                            return "NO_NETWORK"
                 return "READY"
             finally:
                 _stop_process(process)

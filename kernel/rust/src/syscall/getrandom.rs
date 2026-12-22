@@ -86,6 +86,17 @@ fn rdrand_word() -> Option<u64> {
     if success != 0 { Some(value) } else { None }
 }
 
+/// A number for the kernel that others can hardly guess.
+#[cfg(target_os = "none")]
+pub(crate) fn kernel_word() -> u64 {
+    let random = if rdrand_available() { (0..RDRAND_RETRY_LIMIT).find_map(|_| rdrand_word()) } else { None };
+    random.unwrap_or_else(|| {
+        // SAFETY: reading the time stamp counter has no effects.
+        let time = unsafe { core::arch::x86_64::_rdtsc() };
+        time.wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(32)
+    })
+}
+
 fn fill_with_rng(
     output: &mut [u8],
     mut next_word: impl FnMut() -> Option<u64>,

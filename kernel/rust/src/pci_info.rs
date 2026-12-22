@@ -10,6 +10,8 @@ pub const PCI_DEVICE_FLAG_PRESENT: u16 = 1 << 0;
 pub const PCI_CLASS_NVME: u32 = 0x01_0802;
 /// Class 0Ch (serial bus), subclass 03h (USB), prog-IF 30h (xHCI).
 pub const PCI_CLASS_XHCI: u32 = 0x0C_0330;
+/// Vendor and device of the emulator's network card.
+pub const PCI_VIRTIO_NET: u32 = 0x1000_1AF4;
 /// The most xHCI register bytes that are mapped.
 pub const XHCI_CLAIM_BYTES: u64 = 0x1_0000;
 /// NVMe BAR0 bytes claimed: controller registers and admin doorbells.

@@ -23,6 +23,8 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         #[cfg(not(test))]
         nr::SENDTO | nr::SENDMSG => return super::sockets::send_call(frame),
         #[cfg(not(test))]
+        nr::SENDMMSG => return super::sockets::send_many(frame),
+        #[cfg(not(test))]
         nr::CONNECT | nr::ACCEPT | nr::ACCEPT4 | nr::RECVFROM | nr::RECVMSG | nr::SHUTDOWN
         | nr::BIND | nr::LISTEN | nr::GETSOCKNAME | nr::GETPEERNAME | nr::SETSOCKOPT
         | nr::GETSOCKOPT => super::sockets::call(frame).unwrap_or_else(|error| error),

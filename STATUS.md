@@ -586,6 +586,8 @@ them, so each is built with the first item that does:
   and `stat`; `/sys` beyond the screen and input devices, and changing the
   working directory to it; `mount` for all three; opening files with `O_PATH`
   that are not directories, except in `/sys`.
+- **Extended attributes:** the calls that take a path fail with `ENOENT` even when
+  the file exists, so `ls -l` complains.
 - **Threads and futex:** `clone3`, futexes with priority inheritance, wake-ups
   for `futex_waitv` and `futex_requeue`, user and group ids of a single thread.
 - **ext4 writes that change size:** create, extend and truncate files on disk
@@ -611,7 +613,7 @@ Programs look up the screen, keyboards and mice in `/sys`
 ([docs/SYS.md](docs/SYS.md)), and a netlink socket carries news about them, with
 filters. Debian's udev service runs and marks input devices as keyboards and mice
 for compositors (`make debian-test`). A device file can be opened with `O_PATH`,
-and `/proc/self/fd/N` leads to an open file; the rest of `/proc` is missing, and
+and `/proc/self/fd/N` leads to an open file; except for `/proc/net/pnp` the rest of `/proc` is missing, and
 so is `O_PATH` for ordinary files.
 
 The Wayland compositor weston runs with software drawing, as root, and shows the
@@ -625,8 +627,14 @@ QEMU; on the target PC it has not been tried.
 ### 3. Networking
 
 virtio-net, then the target PC's Realtek RTL8111/8168 (`10ec:8168`); TCP/IP,
-sockets, DNS, TLS-capable. No Wi-Fi or Bluetooth. **Test:**
-`curl https://example.com` succeeds.
+sockets, DNS, TLS-capable. No Wi-Fi or Bluetooth.
+
+The virtio network card works, the kernel gets an address with DHCP, and programs
+can send and receive UDP datagrams, which is enough to look up names
+([docs/NETWORK.md](docs/NETWORK.md), `make debian-test`). Missing: TCP, the
+Realtek card, IPv6, and telling programs about the network card.
+
+**Test:** `curl https://example.com` succeeds.
 
 ### 4. Firefox
 

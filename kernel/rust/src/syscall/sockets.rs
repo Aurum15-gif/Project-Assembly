@@ -1,9 +1,10 @@
 //! Linux Unix sockets: connected pairs, and servers with a name. Netlink
-//! sockets for news about devices, which the kernel and programs send.
+//! sockets for news about devices, which the kernel and programs send. UDP
+//! sockets (`docs/NETWORK.md`).
 //!
 //! Data waits at its receiver in a ring of records. Each record keeps who sent
 //! it and may carry open files. A name is the inode of a file, or abstract.
-//! Other address families do not exist yet.
+//! Other address families do not exist yet, and neither does TCP.
 
 use super::{fd_table, packet_filter::{self, Step}};
 
@@ -39,7 +40,8 @@ const ECONNREFUSED: i64 = -111;
 /// The process, user and group that sent something.
 type Sender = [u32; 3];
 
-/// A netlink address: the number of one socket, and a bit for every group.
+/// A netlink address: the number of one socket, and a bit for every group. For
+/// UDP, `groups` is the IPv4 address.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Address {
     port: u32,
@@ -64,6 +66,23 @@ struct Netlink {
     /// The page of its filter, or zero.
     filter: u64,
     steps: usize,
+}
+
+/// What a UDP socket has besides its queue.
+#[derive(Clone, Copy)]
+struct Internet {
+    /// Port zero if it has none yet, and address zero for all of this computer.
+    own: Address,
+    /// The only one that it talks to, or nothing.
+    to: Address,
+    /// It may send to everyone in the network.
+    broadcast: bool,
+    /// An error that the next call tells, or zero.
+    error: i64,
+}
+
+impl Internet {
+    const NEW: Self = Self { own: Address::NONE, to: Address::NONE, broadcast: false, error: 0 };
 }
 
 #[derive(Clone, Copy)]
@@ -221,6 +240,7 @@ struct Socket {
     waiting_count: usize,
     backlog: usize,
     netlink: Option<Netlink>,
+    internet: Option<Internet>,
     /// Counts everything that a waiting program could notice.
     changes: u32,
 }
@@ -231,7 +251,7 @@ impl Socket {
         wants_senders: false, ended_in: false, ended_out: false, connected: false, peer: 0,
         owner: [0; 3], peer_owner: [0; 3], name: Name::NONE, file: 0, queue: Queue::EMPTY,
         waiting: [0; WAITING], waiting_count: 0, backlog: 0,
-        netlink: None, changes: 0,
+        netlink: None, internet: None, changes: 0,
     };
 
     fn note(&mut self) {
@@ -446,6 +466,7 @@ impl Sockets {
         &mut self, index: usize, most: u64, peek: bool, mut store: impl FnMut(&mut Queue, u32),
     ) -> Result<Received, i64> {
         self.take_overrun(index)?;
+        self.take_error(index)?;
         let socket = *self.at(index);
         let mut queue = socket.queue;
         let mut result = Received { bytes: 0, length: 0, batch: 0, sender: [0; 3], from: Address::NONE };
@@ -567,6 +588,9 @@ impl Sockets {
         }
         if socket.netlink.is_some_and(|netlink| netlink.overrun) {
             ready |= POLLERR;
+        }
+        if socket.internet.is_some_and(|internet| internet.error != 0) {
+            ready |= POLLERR | POLLIN;
         }
         let ended = socket.ended_in && socket.ended_out;
         if ended || (socket.kind != DATAGRAM && !socket.connected) {
@@ -714,6 +738,96 @@ impl Sockets {
         Ok(length)
     }
 
+    /// Report an error once.
+    fn take_error(&mut self, index: usize) -> Result<(), i64> {
+        let socket = self.at(index);
+        match &mut socket.internet {
+            Some(internet) if internet.error != 0 => {
+                let error = core::mem::take(&mut internet.error);
+                socket.note();
+                Err(error)
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Give a UDP socket its port. Port zero takes a free one that others can
+    /// hardly guess, so that nobody else can answer for a name server.
+    fn bind_internet(&mut self, index: usize, wanted: Address, random: u32) -> Result<(), i64> {
+        const FIRST: u32 = 32768;
+        const COUNT: u32 = 28232;
+        let is_free = |port: u32| {
+            !self.list.iter().any(|socket| {
+                socket.used && socket.internet.is_some_and(|Internet { own, .. }| {
+                    own.port == port && (own.groups == 0 || wanted.groups == 0 || own.groups == wanted.groups)
+                })
+            })
+        };
+        let port = if wanted.port != 0 {
+            Some(wanted.port).filter(|&port| is_free(port))
+        } else {
+            (0..COUNT).map(|step| FIRST + (random % COUNT + step) % COUNT).find(|&port| is_free(port))
+        };
+        let own = Address { port: port.ok_or(EADDRINUSE)?, ..wanted };
+        let internet = self.at(index).internet.as_mut().ok_or(EINVAL)?;
+        if internet.own.port != 0 {
+            return Err(EINVAL);
+        }
+        internet.own = own;
+        Ok(())
+    }
+
+    /// Whether a UDP socket talks to one end, from another.
+    fn talks(&self, index: usize, from: Address, to: Address, everyone: bool) -> bool {
+        let Some(Socket { used: true, internet: Some(internet), .. }) = self.list.get(index) else { return false };
+        let is_for_it = internet.own.port == to.port
+            && (internet.own.groups == 0 || everyone || internet.own.groups == to.groups);
+        is_for_it && (internet.to == Address::NONE || internet.to == from)
+    }
+
+    /// Put a datagram into the queues that want it. Like Linux, drop it where it
+    /// does not fit. False if nobody wants it.
+    fn deliver_datagram(
+        &mut self, from: Address, to: Address, everyone: bool, length: u32, fill: &impl Fn(&mut Queue, u32),
+    ) -> bool {
+        let mut any = false;
+        // Sockets that talk to this sender only are asked first.
+        for only in [true, false] {
+            for index in 0..SOCKETS {
+                let is_only = self.at(index).internet.is_some_and(|internet| internet.to != Address::NONE);
+                if is_only != only || any && !everyone || !self.talks(index, from, to, everyone) {
+                    continue;
+                }
+                any = true;
+                let socket = self.at(index);
+                if socket.ended_in || length > socket.queue.room() || socket.queue.used + HEADER > CAPACITY
+                    || !socket.queue.add_pages()
+                {
+                    continue;
+                }
+                socket.queue.put_header(Record { left: length, batch: 0, sender: [0; 3], from });
+                fill(&mut socket.queue, length);
+                socket.note();
+            }
+        }
+        any
+    }
+
+    /// Tell the socket that sent from `to` that nobody receives at `from`.
+    fn refuse(&mut self, from: Address, to: Address) -> bool {
+        let is_sender = |&index: &usize| {
+            self.talks(index, from, to, false)
+                && self.list.get(index).and_then(|socket| socket.internet).is_some_and(|own| own.to == from)
+        };
+        let Some(index) = (0..SOCKETS).find(is_sender) else { return false };
+        let socket = self.at(index);
+        if let Some(internet) = &mut socket.internet {
+            internet.error = ECONNREFUSED;
+        }
+        socket.note();
+        true
+    }
+
     fn new_batch(&mut self, states: &[u32]) -> Option<u32> {
         let index = self.batches.iter().position(|batch| !batch.used)?;
         let batch = self.batches.get_mut(index)?;
@@ -782,6 +896,24 @@ pub(super) fn announce(message: &[u8]) {
     sockets().tell_group(None, message.len() as u32, [0; 3], KERNEL, &|queue, length| {
         queue.put(message.as_ptr(), length);
     });
+}
+
+/// Take in what the network has for a program. False if nobody wants it.
+#[cfg(target_os = "none")]
+pub(super) fn arrive(
+    from: crate::net::packet::End, to: crate::net::packet::End, arrival: crate::net::stack::Arrival<'_>,
+) -> bool {
+    use crate::net::stack::Arrival;
+    let everyone = crate::net::kernel::lease().is_none_or(|lease| lease.address != to.address);
+    let [from, to] = [from, to].map(|end| Address { port: end.port.into(), groups: end.address });
+    match arrival {
+        Arrival::Datagram(data) => {
+            sockets().deliver_datagram(from, to, everyone, data.len() as u32, &|queue, length| {
+                queue.put(data.as_ptr(), length);
+            })
+        }
+        Arrival::Refused => sockets().refuse(from, to),
+    }
 }
 
 /// What `poll` reports, of the asked events and the ones that are always told.
@@ -870,6 +1002,11 @@ mod calls {
     const AF_NETLINK: u16 = 16;
     const NETLINK_KOBJECT_UEVENT: u32 = 15;
     const NETLINK_ADDRESS: u64 = 12;
+    const AF_INET: u16 = 2;
+    const INTERNET_ADDRESS: u64 = 16;
+    const PROTOCOL_UDP: u32 = 17;
+    const ENETUNREACH: i64 = -101;
+    const LOOPBACK: u32 = 0x7F00_0001;
 
     fn readable(address: u64, length: u64) -> Result<(), i64> {
         if kernel_user_range_readable(address, length) != 0 { Ok(()) } else { Err(EFAULT) }
@@ -970,6 +1107,225 @@ mod calls {
             own: Address::NONE, to: Address::NONE, raw, overrun: false, filter: 0, steps: 0,
         });
         Ok(open(fd, index, flags))
+    }
+
+    pub(crate) fn create_internet(flags: u32, protocol: u32) -> Result<i64, i64> {
+        const EPROTONOSUPPORT: i64 = -93;
+        const ESOCKTNOSUPPORT: i64 = -94;
+        if flags & 0xf != DATAGRAM.into() {
+            return Err(ESOCKTNOSUPPORT);
+        }
+        if !matches!(protocol, 0 | PROTOCOL_UDP) {
+            return Err(EPROTONOSUPPORT);
+        }
+        let fd = free_descriptor(0)?;
+        let index = sockets().create(DATAGRAM, caller())?;
+        sockets().at(index).internet = Some(Internet::NEW);
+        Ok(open(fd, index, flags))
+    }
+
+    /// The address that the network gave this computer, or zero.
+    fn own_address() -> u32 {
+        #[cfg(target_os = "none")]
+        return crate::net::kernel::lease().map_or(0, |lease| lease.address);
+        #[cfg(not(target_os = "none"))]
+        0
+    }
+
+    fn is_for_everyone(address: u32) -> bool {
+        #[cfg(target_os = "none")]
+        return crate::net::kernel::is_for_everyone(address);
+        #[cfg(not(target_os = "none"))]
+        return address == !0;
+    }
+
+    fn random() -> u32 {
+        #[cfg(target_os = "none")]
+        return super::super::getrandom::kernel_word() as u32;
+        #[cfg(not(target_os = "none"))]
+        0
+    }
+
+    fn is_local(address: u32) -> bool {
+        address >> 24 == 127 || address != 0 && address == own_address()
+    }
+
+    /// The address that others see when this computer sends to `target`.
+    fn address_towards(own: Address, target: Address) -> Address {
+        let groups = match own.groups {
+            0 if target.groups >> 24 == 127 => LOOPBACK,
+            0 => own_address(),
+            bound => bound,
+        };
+        Address { groups, ..own }
+    }
+
+    fn read_internet(address: u64, length: u64) -> Result<Address, i64> {
+        const EAFNOSUPPORT: i64 = -97;
+        if u64::from(length as u32) < INTERNET_ADDRESS {
+            return Err(EINVAL);
+        }
+        readable(address, INTERNET_ADDRESS)?;
+        let [a, b, port @ ..] = load::<[u8; 4]>(address)?;
+        if u16::from_le_bytes([a, b]) != AF_INET {
+            return Err(EAFNOSUPPORT);
+        }
+        Ok(Address { port: u16::from_be_bytes(port).into(), groups: u32::from_be(load(address + 4)?) })
+    }
+
+    fn write_internet(end: Address, address: u64, length_address: u64) -> Result<(), i64> {
+        if address == 0 {
+            return Ok(());
+        }
+        let [family, port] = [AF_INET.to_le_bytes(), (end.port as u16).to_be_bytes()];
+        let mut record = [0u8; INTERNET_ADDRESS as usize];
+        let parts = family.into_iter().chain(port).chain(end.groups.to_be_bytes());
+        for (slot, byte) in record.iter_mut().zip(parts) {
+            *slot = byte;
+        }
+        write_record(&record, address, length_address)
+    }
+
+    /// Give a UDP socket a port if it has none.
+    fn need_port(index: usize) -> Result<Internet, i64> {
+        let internet = sockets().at(index).internet.ok_or(EINVAL)?;
+        if internet.own.port == 0 {
+            sockets().bind_internet(index, internet.own, random())?;
+        }
+        sockets().at(index).internet.ok_or(EINVAL)
+    }
+
+    fn send_datagram(index: usize, to: Option<Address>, buffers: Buffers) -> Result<u32, i64> {
+        const EDESTADDRREQ: i64 = -89;
+        sockets().take_error(index)?;
+        let internet = need_port(index)?;
+        let to = to.or(Some(internet.to).filter(|&to| to != Address::NONE)).ok_or(EDESTADDRREQ)?;
+        // Linux takes address zero for this computer.
+        let to = if to.groups == 0 { Address { groups: LOOPBACK, ..to } } else { to };
+        if to.port == 0 {
+            return Err(EINVAL);
+        }
+        if sockets().at(index).ended_out {
+            return Err(EPIPE);
+        }
+        let everyone = is_for_everyone(to.groups);
+        if everyone && !internet.broadcast {
+            const EACCES: i64 = -13;
+            return Err(EACCES);
+        }
+        if buffers.total > u64::from(CAPACITY - HEADER) {
+            return Err(EMSGSIZE);
+        }
+        let length = buffers.total as u32;
+        if is_local(to.groups) {
+            let from = address_towards(internet.own, to);
+            let wanted = sockets().deliver_datagram(from, to, false, length, &|queue, length| {
+                let mut buffers = buffers;
+                buffers.advance(length, |base, part| queue.put(base as *const u8, part));
+            });
+            if !wanted {
+                sockets().refuse(to, from);
+            }
+            return Ok(length);
+        }
+        send_away(internet.own, to, buffers, length)
+    }
+
+    #[cfg(target_os = "none")]
+    fn send_away(own: Address, to: Address, mut buffers: Buffers, length: u32) -> Result<u32, i64> {
+        // Only the address of the network leads out.
+        if own.groups != 0 && own.groups != own_address() {
+            return Err(EINVAL);
+        }
+        let end = crate::net::packet::End { address: to.groups, port: to.port as u16 };
+        crate::net::kernel::send(own.port as u16, end, length as usize, |data| {
+            let mut place = data.as_mut_ptr();
+            buffers.advance(length, |base, part| {
+                // SAFETY: the program's memory was checked, and all parts
+                // together are as long as `data`.
+                unsafe {
+                    core::ptr::copy_nonoverlapping(base as *const u8, place, part as usize);
+                    place = place.add(part as usize);
+                }
+            });
+        })?;
+        Ok(length)
+    }
+
+    #[cfg(not(target_os = "none"))]
+    fn send_away(_: Address, _: Address, _: Buffers, _: u32) -> Result<u32, i64> {
+        Err(ENETUNREACH)
+    }
+
+    /// The calls about the addresses of a UDP socket.
+    fn internet_call(index: usize, internet: Internet, frame: &IrqFrame) -> Result<i64, i64> {
+        const EACCES: i64 = -13;
+        const EADDRNOTAVAIL: i64 = -99;
+        let (address, length) = (frame.rsi, frame.rdx);
+        match frame.rax {
+            nr::BIND => {
+                let own = read_internet(address, length)?;
+                if own.groups != 0 && !is_local(own.groups) && !is_for_everyone(own.groups) {
+                    return Err(EADDRNOTAVAIL);
+                }
+                let [_, user, _] = caller();
+                if (1..1024).contains(&own.port) && user != 0 {
+                    return Err(EACCES);
+                }
+                sockets().bind_internet(index, own, random())?;
+            }
+            nr::CONNECT => {
+                readable(address, 2)?;
+                let to = if length >= 2 && load::<u16>(address)? == 0 {
+                    Address::NONE
+                } else {
+                    let to = read_internet(address, length)?;
+                    if to.groups == 0 { Address { groups: LOOPBACK, ..to } } else { to }
+                };
+                if is_for_everyone(to.groups) && !internet.broadcast {
+                    return Err(EACCES);
+                }
+                if to != Address::NONE && !is_local(to.groups) && own_address() == 0 {
+                    return Err(ENETUNREACH);
+                }
+                need_port(index)?;
+                let socket = sockets().at(index);
+                socket.connected = to != Address::NONE;
+                if let Some(internet) = &mut socket.internet {
+                    (internet.to, internet.error) = (to, 0);
+                }
+            }
+            nr::GETSOCKNAME => {
+                let own = if internet.to == Address::NONE {
+                    internet.own
+                } else {
+                    address_towards(internet.own, internet.to)
+                };
+                write_internet(own, address, length)?;
+            }
+            nr::GETPEERNAME if internet.to == Address::NONE => return Err(ENOTCONN),
+            nr::GETPEERNAME => write_internet(internet.to, address, length)?,
+            nr::SHUTDOWN if address as u32 <= 2 => {
+                sockets().shut_down(index, address as u32 != 1, address as u32 != 0)?;
+            }
+            nr::SHUTDOWN => return Err(EINVAL),
+            _ => return Err(EOPNOTSUPP),
+        }
+        Ok(0)
+    }
+
+    /// Say who sent something, in the way of the socket's family.
+    fn write_sender(index: usize, from: Address, address: u64, length_address: u64) -> Result<(), i64> {
+        let socket = sockets().at(index);
+        if socket.internet.is_some() {
+            write_internet(from, address, length_address)
+        } else if socket.netlink.is_some() {
+            write_address(from, address, length_address)
+        } else if address != 0 {
+            store(length_address, 0u32)
+        } else {
+            Ok(())
+        }
     }
 
     pub(crate) fn create_pair(flags: u32, protocol: u32, fds: u64) -> Result<i64, i64> {
@@ -1227,6 +1583,11 @@ mod calls {
                 buffers.advance(length, |base, part| queue.put(base as *const u8, part));
             });
         }
+        if sockets().at(index).internet.is_some() {
+            let has_target = address != 0 && address_length != 0;
+            let to = if has_target { Some(read_internet(address, address_length)?) } else { None };
+            return send_datagram(index, to, buffers);
+        }
         let mut target = None;
         if address != 0 && address_length != 0 {
             let name = read_name(address, address_length)?;
@@ -1303,15 +1664,42 @@ mod calls {
         let one = [frame.rsi, frame.rdx];
         let (to, flags) = (frame.rax == nr::SENDTO, if frame.rax == nr::SENDTO { frame.r10 } else { frame.rdx } as u32);
         let result = socket_of(frame.rdi).and_then(|index| {
-            if to {
-                let extra = Extra { files: [0; BATCH], count: 0, sender: caller() };
-                return send(index, frame.r8, frame.r9, Buffers::one(&one, false)?, &extra);
+            if !to {
+                return send_message(index, frame.rsi);
             }
-            let [name, name_length, list, count, control, control_length, _] = load::<[u64; 7]>(frame.rsi)?;
-            let extra = read_control(control, control_length)?;
-            send(index, name, u64::from(name_length as u32), Buffers::new(list, count, false)?, &extra)
+            let extra = Extra { files: [0; BATCH], count: 0, sender: caller() };
+            send(index, frame.r8, frame.r9, Buffers::one(&one, false)?, &extra)
         });
         finish_send(frame, flags, result)
+    }
+
+    /// Send what a `msghdr` describes.
+    fn send_message(index: usize, message: u64) -> Result<u32, i64> {
+        let [name, name_length, list, count, control, control_length, _] = load::<[u64; 7]>(message)?;
+        let extra = read_control(control, control_length)?;
+        send(index, name, u64::from(name_length as u32), Buffers::new(list, count, false)?, &extra)
+    }
+
+    /// `sendmmsg`: several messages, until one fails.
+    pub(crate) fn send_many(frame: &mut IrqFrame) -> u32 {
+        const MOST: u64 = 1024;
+        const MESSAGE: u64 = 64;
+        const SENT: u64 = 56;
+        let mut count = 0;
+        let socket = socket_of(frame.rdi);
+        let mut result = socket.map(|_| 0);
+        while result.is_ok() && count < u64::from(frame.rdx as u32).min(MOST) {
+            result = socket.and_then(|index| {
+                let message = frame.rsi.checked_add(count * MESSAGE).ok_or(EFAULT)?;
+                writable(message, MESSAGE)?;
+                let sent = send_message(index, message)?;
+                store(message + SENT, sent)?;
+                count += 1;
+                Ok(sent)
+            });
+        }
+        let result = if count != 0 { Ok(count as u32) } else { result };
+        finish_send(frame, frame.r10 as u32, result)
     }
 
     pub(crate) fn receive_from(frame: &IrqFrame) -> Result<i64, i64> {
@@ -1324,11 +1712,7 @@ mod calls {
         };
         sockets().lose(received.batch);
         close_lost_files();
-        if sockets().at(index).netlink.is_some() {
-            write_address(received.from, frame.r8, frame.r9)?;
-        } else if frame.r8 != 0 {
-            store(frame.r9, 0u32)?;
-        }
+        write_sender(index, received.from, frame.r8, frame.r9)?;
         Ok(if flags & MSG_TRUNC != 0 { received.length } else { received.bytes } as i64)
     }
 
@@ -1371,7 +1755,7 @@ mod calls {
             Ok(received) => received,
             Err(error) => return Err(finish(frame.rdi, flags, error)),
         };
-        let Socket { wants_senders, kind, netlink, .. } = *sockets().at(index);
+        let Socket { wants_senders, kind, .. } = *sockets().at(index);
         let mut used = 0;
         let mut told = 0;
         if wants_senders {
@@ -1396,10 +1780,10 @@ mod calls {
         if kind != STREAM && received.length > received.bytes {
             told |= MSG_TRUNC;
         }
-        if netlink.is_some() && name != 0 {
-            write_address(received.from, name, message + 8)?;
-        } else {
+        if name == 0 {
             store(message + 8, 0u32)?;
+        } else {
+            write_sender(index, received.from, name, message + 8)?;
         }
         store(message + 40, used)?;
         store(message + 48, told | flags & MSG_CMSG_CLOEXEC)?;
@@ -1411,7 +1795,7 @@ mod calls {
             return Err(EINVAL);
         }
         let index = socket_of(frame.rdi)?;
-        if sockets().at(index).netlink.is_some() {
+        if sockets().at(index).netlink.is_some() || sockets().at(index).internet.is_some() {
             return Err(EOPNOTSUPP);
         }
         let fd = free_descriptor(0)?;
@@ -1443,8 +1827,12 @@ mod calls {
             4 if sockets().take_overrun(index).is_err() => ([-ENOBUFS as u32, 0, 0], 4),
             38 if socket.netlink.is_some() => ([NETLINK_KOBJECT_UEVENT, 0, 0], 4),
             39 if socket.netlink.is_some() => ([AF_NETLINK.into(), 0, 0], 4),
-            // No error waits, and there is no protocol.
-            4 | 38 => ([0; 3], 4),
+            4 => ([sockets().take_error(index).map_or_else(|error| -error as u32, |()| 0), 0, 0], 4),
+            6 => ([u32::from(socket.internet.is_some_and(|internet| internet.broadcast)), 0, 0], 4),
+            38 if socket.internet.is_some() => ([PROTOCOL_UDP, 0, 0], 4),
+            39 if socket.internet.is_some() => ([AF_INET.into(), 0, 0], 4),
+            // There is no protocol.
+            38 => ([0; 3], 4),
             7 | 8 => ([CAPACITY, 0, 0], 4),
             16 => ([u32::from(socket.wants_senders), 0, 0], 4),
             17 if socket.connected => ([process, user, group], 12),
@@ -1466,6 +1854,10 @@ mod calls {
 
     fn set_option(frame: &IrqFrame) -> Result<i64, i64> {
         const SOL_NETLINK: u32 = 270;
+        const SOL_IP: u32 = 0;
+        const IP_TOS: u32 = 1;
+        const IP_MTU_DISCOVER: u32 = 10;
+        const IP_RECVERR: u32 = 11;
         let index = socket_of(frame.rdi)?;
         let is_netlink = sockets().at(index).netlink.is_some();
         match (frame.rsi as u32, frame.rdx as u32) {
@@ -1473,6 +1865,12 @@ mod calls {
             (SOL_SOCKET, 27) if is_netlink => return detach_filter(index),
             (SOL_NETLINK, option) if is_netlink => return change_group(index, option, frame),
             (SOL_SOCKET, _) => {}
+            // Datagrams are never split, and a refused one is told as an error
+            // even without asking.
+            (SOL_IP, IP_TOS | IP_MTU_DISCOVER | IP_RECVERR) if sockets().at(index).internet.is_some() => {
+                return if frame.r8 as u32 == 0 { Err(EINVAL) } else { load::<u8>(frame.r10).map(|_| 0) };
+            }
+            (SOL_IP, _) if sockets().at(index).internet.is_some() => return Err(ENOPROTOOPT),
             _ => return Err(EOPNOTSUPP),
         }
         if (frame.r8 as u32) < 4 {
@@ -1481,6 +1879,11 @@ mod calls {
         let value = load::<u32>(frame.r10)?;
         match frame.rdx as u32 {
             16 => sockets().at(index).wants_senders = value != 0,
+            6 => {
+                if let Some(internet) = &mut sockets().at(index).internet {
+                    internet.broadcast = value != 0;
+                }
+            }
             // Sizes, priorities and reuse of addresses change nothing here.
             2 | 7 | 8 | 9 | 12 | 32 | 33 => {}
             _ => return Err(ENOPROTOOPT),
@@ -1599,6 +2002,9 @@ mod calls {
         if let Some(netlink) = sockets().at(index).netlink {
             return netlink_call(index, netlink, frame);
         }
+        if let Some(internet) = sockets().at(index).internet {
+            return internet_call(index, internet, frame);
+        }
         match frame.rax {
             nr::BIND => {
                 let name = read_name(address, length)?;
@@ -1637,7 +2043,9 @@ mod calls {
 }
 
 #[cfg(not(test))]
-pub(super) use calls::{call, create, create_netlink, create_pair, is_socket, read_or_write, send_call};
+pub(super) use calls::{
+    call, create, create_internet, create_netlink, create_pair, is_socket, read_or_write, send_call, send_many,
+};
 
 #[cfg(test)]
 mod tests {
@@ -1804,6 +2212,64 @@ mod tests {
         assert_eq!(receive(&mut sockets, other, 8).unwrap().0, b"bye");
         assert_eq!(receive(&mut sockets, other, 8).unwrap().0, b"");
         assert_eq!(send(&mut sockets, other, b"x", 0), Err(EPIPE));
+    }
+
+    fn internet(sockets: &mut Sockets, own: Address, to: Address) -> usize {
+        let index = sockets.create(DATAGRAM, ME).unwrap();
+        sockets.at(index).internet = Some(Internet { to, ..Internet::NEW });
+        sockets.bind_internet(index, own, 5).unwrap();
+        index
+    }
+
+    fn arrive(sockets: &mut Sockets, from: Address, to: Address, everyone: bool, text: &[u8]) -> bool {
+        sockets.deliver_datagram(from, to, everyone, text.len() as u32, &|queue, length| {
+            queue.put(text.as_ptr(), length);
+        })
+    }
+
+    #[test]
+    fn a_datagram_goes_to_the_socket_that_talks_to_its_sender() {
+        let (here, far, other) = (0x0A00_020F, Address { port: 53, groups: 9 }, Address { port: 54, groups: 9 });
+        let any = Address { port: 1000, groups: 0 };
+        let mut sockets = new();
+        let open = internet(&mut sockets, any, Address::NONE);
+        let late = sockets.create(DATAGRAM, ME).unwrap();
+        sockets.at(late).internet = Some(Internet { to: far, ..Internet::NEW });
+        assert_eq!(sockets.bind_internet(late, any, 0), Err(EADDRINUSE));
+        assert_eq!(sockets.bind_internet(open, Address::NONE, 0), Err(EINVAL));
+        sockets.bind_internet(late, Address::NONE, 28231).unwrap();
+        assert_eq!(sockets.at(late).internet.unwrap().own.port, 60999);
+        let next = internet(&mut sockets, Address::NONE, far);
+        assert_eq!(sockets.at(next).internet.unwrap().own.port, 32773);
+
+        let to = Address { port: 60999, groups: here };
+        assert!(!arrive(&mut sockets, other, to, false, b"wrong"));
+        assert!(arrive(&mut sockets, far, to, false, b"right"));
+        assert!(arrive(&mut sockets, other, Address { groups: here, ..any }, false, b""));
+        let (bytes, received) = receive(&mut sockets, late, 9).unwrap();
+        assert_eq!((&bytes[..], received.from), (&b"right"[..], far));
+        let (bytes, received) = receive(&mut sockets, open, 9).unwrap();
+        assert_eq!((&bytes[..], received.from), (&b""[..], other));
+        assert_eq!(receive(&mut sockets, open, 9).err(), Some(EAGAIN));
+
+        // Only who sends to one end alone hears that nobody receives there.
+        assert!(!sockets.refuse(far, any) && !sockets.refuse(other, to) && sockets.refuse(far, to));
+        assert_eq!(sockets.readiness(late), 0xD);
+        assert_eq!(receive(&mut sockets, late, 9).err(), Some(ECONNREFUSED));
+        assert_eq!(receive(&mut sockets, late, 9).err(), Some(EAGAIN));
+    }
+
+    #[test]
+    fn a_datagram_that_does_not_fit_is_lost_alone() {
+        let mut sockets = new();
+        let to = Address { port: 1000, groups: 0 };
+        let index = internet(&mut sockets, to, Address::NONE);
+        let large = vec![7; 10_000];
+        for text in [&large[..], &large, b"small"] {
+            assert!(arrive(&mut sockets, Address { port: 1, groups: 2 }, to, false, text));
+        }
+        assert_eq!(receive(&mut sockets, index, 20_000).unwrap().0, large);
+        assert_eq!(receive(&mut sockets, index, 9).unwrap().0, b"small");
     }
 
     fn listener(sockets: &mut Sockets, port: u32, groups: u32) -> usize {

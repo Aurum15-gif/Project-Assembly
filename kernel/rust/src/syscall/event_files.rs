@@ -709,12 +709,13 @@ pub(super) fn activity(state: u32) -> u32 {
     }
 }
 
-/// Whether a timer has expired or input has arrived since the last look, so that programs that
-/// wait have to look again.
+/// Whether a timer has expired, or input or a message has arrived since the last
+/// look, so that programs that wait have to look again.
 #[cfg(target_os = "none")]
 pub(crate) fn poll() -> bool {
     let now = now();
     let mut any = poll_input(now);
+    any |= crate::net::kernel::poll(now.elapsed, super::sockets::arrive);
     for file in table() {
         if let Kind::Timer(timer, _) = &mut file.kind {
             let count = timer.expiries(now);
