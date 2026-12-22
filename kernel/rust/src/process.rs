@@ -73,6 +73,8 @@ pub struct Process {
     pub real_user: u32,
     pub saved_user: u32,
     pub forgets_children: bool,
+    /// The same for all threads of the process, and for no other process.
+    pub serial: u32,
 }
 
 /// Where a signal came from, as in `siginfo_t`.
@@ -139,6 +141,7 @@ impl Process {
         state: State::Free, pid: 0, thread: 0, parent: 0, group: 0, session: 0, root: 0, registers: 0,
         variables: 0, descriptors: 0, directory: 0, own: Signals::NONE, shared: Signals::NONE,
         exit_signal: 0, blocked: 0, real_user: 0, saved_user: 0, forgets_children: false,
+        serial: 0,
     };
     const FIRST: Self = Self {
         state: State::Ready, pid: INIT, thread: INIT, group: INIT, session: INIT, ..Self::NONE
@@ -202,12 +205,14 @@ pub struct Table {
     pub changes: u64,
     /// Counts the signals that were sent.
     pub sent: u32,
+    /// Counts the processes that were created.
+    created: u32,
 }
 
 impl Table {
     /// Unused until `reset`; all zero, so that it takes no room in the image.
     pub const EMPTY: Self =
-        Self { processes: [Process::NONE; PROCESSES], current: 0, last_pid: 0, changes: 0, sent: 0 };
+        Self { processes: [Process::NONE; PROCESSES], current: 0, last_pid: 0, changes: 0, sent: 0, created: 0 };
 
     /// Only the first process exists, and it is running.
     pub fn reset(&mut self) {
@@ -276,16 +281,21 @@ impl Table {
                 break;
             }
         }
+        let is_thread = child.pid == parent.pid;
+        let serial = if is_thread { parent.serial } else { self.created.wrapping_add(1) };
         let slot = self.processes.iter_mut().find(|process| !process.exists())?;
         *slot = Process {
-            state: State::Ready, thread: pid, group: parent.group, session: parent.session,
-            ..if child.pid == parent.pid {
+            state: State::Ready, thread: pid, group: parent.group, session: parent.session, serial,
+            ..if is_thread {
                 Process { parent: parent.parent, ..child }
             } else {
                 Process { pid, parent: parent.pid, ..child }
             }
         };
         self.last_pid = pid;
+        if !is_thread {
+            self.created = serial;
+        }
         Some(pid)
     }
 
@@ -690,8 +700,12 @@ mod tests {
         assert_eq!(table.wait(Selection::Pid(2), true), Ok(Some((2, 0x500))));
         assert_eq!(table.wait(Selection::Any, true), Err(ECHILD));
         assert!(table.find(2).is_none());
-        // Numbers are not reused at once.
+        // Numbers are not reused at once, and even then the process is another one.
         assert_eq!(table.add_child(Process::NONE), Some(3));
+        assert_eq!(table.find(3).map(|process| process.serial), Some(2));
+        table.last_pid = 1;
+        assert_eq!(table.add_child(Process::NONE), Some(2));
+        assert_eq!(table.find(2).map(|process| process.serial), Some(3));
     }
 
     #[test]

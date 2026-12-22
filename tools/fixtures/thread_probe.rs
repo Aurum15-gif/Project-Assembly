@@ -54,6 +54,11 @@ const MEMFD_CREATE: u64 = 319;
 const MPROTECT: u64 = 10;
 const FCNTL: u64 = 72;
 const FCHMOD: u64 = 91;
+const CHMOD: u64 = 90;
+const FSTAT: u64 = 5;
+const WAITID: u64 = 247;
+const PIDFD_SEND_SIGNAL: u64 = 424;
+const PIDFD_OPEN: u64 = 434;
 const ALARM: u64 = 37;
 const SETITIMER: u64 = 38;
 const OPENAT: u64 = 257;
@@ -675,6 +680,58 @@ fn check_news() -> ! {
     exit(0)
 }
 
+/// A descriptor stands for a child, and another one names a device.
+fn check_handles() -> ! {
+    const IN: u32 = 1;
+    const BY_HANDLE: u64 = 3;
+    const ENDED: u64 = 4;
+    const LOOK_ONLY: u64 = 0x0100_0000;
+    const NO_WAIT: u64 = 1;
+    const NO_SUCH_PROCESS: i64 = -3;
+    let child = call(FORK, [0; 6]);
+    require(child >= 0, 225);
+    if child == 0 {
+        loop {
+            call(PAUSE, [0; 6]);
+        }
+    }
+    let handle = call(PIDFD_OPEN, [child as u64, 0, 0, 0, 0, 0]);
+    require(handle > 2, 226);
+    let handle = handle as u64;
+    let epoll = call(EPOLL_CREATE1, [0; 6]) as u64;
+    let event = [IN, 7, 0];
+    require(call(EPOLL_CTL, [epoll, 1, handle, event.as_ptr() as u64, 0, 0]) == 0, 227);
+    let mut info = [0u32; 32];
+    let mut wait = |options| {
+        info = [0; 32];
+        let result = call(WAITID, [BY_HANDLE, handle, info.as_mut_ptr() as u64, options, 0, 0]);
+        core::hint::black_box(&mut info);
+        (result, info[4], info[6])
+    };
+    require(look(epoll, 0).is_none() && wait(ENDED | NO_WAIT) == (0, 0, 0), 228);
+    require(call(PIDFD_SEND_SIGNAL, [handle, 9, 0, 0, 0, 0]) == 0, 229);
+    require(look(epoll, -1) == Some((IN, 7)), 230);
+    require(wait(ENDED | LOOK_ONLY) == (0, child as u32, 9), 231);
+    require(wait(ENDED) == (0, child as u32, 9) && wait(ENDED).0 == -10, 232);
+    require(call(PIDFD_SEND_SIGNAL, [handle, 0, 0, 0, 0, 0]) == NO_SUCH_PROCESS, 233);
+    require(call(PIDFD_OPEN, [child as u64, 0, 0, 0, 0, 0]) == NO_SUCH_PROCESS, 234);
+
+    const ONLY_NAME: u64 = 0o10_000_000;
+    let device = call(OPEN, [c"/dev/null".as_ptr() as u64, ONLY_NAME, 0, 0, 0, 0]);
+    require((3..10).contains(&device) && call(READ, [device as u64, 0, 0, 0, 0, 0]) == -9, 235);
+    let mut path = *b"/proc/self/fd/0\0";
+    path[14] += device as u8;
+    for mode in [0o600, 0o666] {
+        let mut record = [0u64; 18];
+        core::hint::black_box(&path);
+        require(call(CHMOD, [path.as_ptr() as u64, mode, 0, 0, 0, 0]) == 0, 236);
+        require(call(FSTAT, [device as u64, record.as_mut_ptr() as u64, 0, 0, 0, 0]) == 0, 237);
+        core::hint::black_box(&mut record);
+        require(record[3] as u32 as u64 == 0o020000 | mode && record[5] == 0x103, 238);
+    }
+    exit(0)
+}
+
 /// A timer and a signal wake a program that waits for both.
 fn check_event_files() -> ! {
     const IN: u32 = 1;
@@ -957,6 +1014,7 @@ extern "sysv64" fn run(stack: *const u64) -> ! {
         b'n' => check_event_files(),
         b's' => check_sockets(),
         b'i' => check_news(),
+        b'h' => check_handles(),
         b'o' => open_many_files(),
         b'c' => check_alarm(),
         b'g' => share_deleted_file(),

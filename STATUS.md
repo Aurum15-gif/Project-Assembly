@@ -230,14 +230,11 @@ The Rust syscall dispatcher reads the validated interrupt frame and routes
 task identity, CPU affinity, priority bounds, round-robin interval, yield,
 resource usage, interval timer queries, personality and thread registration
 and futex calls. The process table answers and enforces the PID and session
-leader rules for getpgid, getsid, setpgid and setsid. Rust
-implements self-process `pidfd_open`, `pidfd_send_signal`, `pidfd_getfd` and
-`process_mrelease`. Pidfds are real descriptor-table entries for the
-calling process; signal delivery uses the existing process signal policy and
-`pidfd_getfd` returns a close-on-exec duplicate. A live self-target for
-`process_mrelease` correctly returns `EINVAL` because it is not exiting.
-Cross-process pidfds, custom siginfo payloads and process-exit readiness are
-not implemented. The CPL3 `/init` probe checks pidfd creation,
+leader rules for getpgid, getsid, setpgid and setsid.
+`pidfd_open` works for every process: the descriptor becomes readable when the
+process ends, `waitid` and `pidfd_send_signal` take it, and it never stands for
+a later process with the same number. Missing: `pidfd_getfd` from another
+process, custom siginfo payloads, and handles for single threads. The CPL3 `/init` probe checks pidfd creation,
 close-on-exec, self-signal zero, self-`getfd`, live-target `process_mrelease`
 and invalid pidfd arguments.
 
@@ -612,9 +609,10 @@ are not paced. How long a copy takes on the target PC has not been measured
 
 Programs look up the screen, keyboards and mice in `/sys`
 ([docs/SYS.md](docs/SYS.md)), and a netlink socket carries news about them, with
-filters. Missing: Debian's udev service, which marks input devices as keyboards
-and mice for compositors. It needs `pidfd_open` for its child processes (only a
-process itself works now), `/proc/self/fd` and `O_PATH` for device files.
+filters. Debian's udev service runs and marks input devices as keyboards and mice
+for compositors (`make debian-test`). A device file can be opened with `O_PATH`,
+and `/proc/self/fd/N` leads to an open file; the rest of `/proc` is missing, and
+so is `O_PATH` for ordinary files. No compositor has been tried yet.
 
 **Test:** a Wayland compositor (cage or weston) shows a window.
 

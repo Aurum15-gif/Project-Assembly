@@ -570,6 +570,9 @@ fn open_device(node: &super::devices::Node, flags: u32) -> i64 {
     if flags & O_DIRECTORY != 0 {
         return ERRNO_ENOTDIR;
     }
+    if flags & O_PATH != 0 {
+        return super::devices::open_name(node, flags & O_CLOEXEC);
+    }
     let requested = match flags & O_ACCMODE {
         0 => 4,
         O_WRONLY => 2,
@@ -605,6 +608,18 @@ fn open_device(node: &super::devices::Node, flags: u32) -> i64 {
 
 #[cfg(not(test))]
 fn open_request(request: OpenRequest) -> i64 {
+    use super::own_files::{self, Target};
+    if let Some(found) = own_files::lookup(request.path) {
+        const ERRNO_ELOOP: i64 = -40;
+        return match found {
+            Err(error) => error,
+            Ok(_) if request.flags & O_CREAT_EXCL == O_CREAT_EXCL => ERRNO_EEXIST,
+            Ok(_) if request.flags & O_NOFOLLOW != 0 => ERRNO_ELOOP,
+            Ok(Target::Device(node)) => open_device(node, request.flags),
+            Ok(Target::System(row)) => super::system_files::open(row, request.flags),
+            Ok(Target::Disk(row)) => open_existing(row, request.flags, request.mode),
+        };
+    }
     if let Some(node) = super::devices::lookup(request.dirfd, request.path) {
         return open_device(node, request.flags);
     }

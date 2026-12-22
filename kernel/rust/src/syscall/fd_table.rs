@@ -10,8 +10,6 @@
 
 pub const NOFILE_LIMIT: usize = 1024;
 pub const FD_CONSOLE: u8 = 1;
-/// A handle to the only process in the current bootstrap task model.
-pub const FD_PIDFD: u32 = 0x02;
 
 /// Byte storage with an alignment suitable for descriptor resource u32 fields.
 #[repr(align(16))]

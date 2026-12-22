@@ -211,7 +211,7 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
             Err(error) => error,
         },
         nr::EXIT | nr::EXIT_GROUP => return EXIT,
-        nr::PIDFD_SEND_SIGNAL => match super::pidfd::kernel_user_pidfd_send_signal(frame) {
+        nr::PIDFD_SEND_SIGNAL => match super::pidfd::send_signal(frame) {
             super::signal_state::Delivery::Return(result) => result,
             super::signal_state::Delivery::Terminate(status) => {
                 frame.rdi = status;
@@ -312,9 +312,10 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         nr::FUTEX_WAIT => {
             futex::kernel_user_futex2_wait_compat(a, b, c, frame.r10, frame.r8, frame.r9)
         }
-        nr::PIDFD_OPEN => super::pidfd::kernel_user_pidfd_open(a, b),
-        nr::PIDFD_GETFD => super::pidfd::kernel_user_pidfd_getfd(a, b, c),
-        nr::PROCESS_MRELEASE => super::pidfd::kernel_user_process_mrelease(a, b),
+        #[cfg(not(test))]
+        nr::PIDFD_OPEN => super::pidfd::open(a, b),
+        nr::PIDFD_GETFD => super::pidfd::get_descriptor(a, b, c),
+        nr::PROCESS_MRELEASE => super::pidfd::release_memory(a, b),
         nr::KILL | nr::TKILL | nr::TGKILL => match super::signal_state::send(frame) {
             super::signal_state::Delivery::Return(result) => result,
             super::signal_state::Delivery::Terminate(status) => {

@@ -19,7 +19,8 @@ The 512 MiB ext4 fixture uses Debian bookworm amd64 minbase at archive snapshot
 the fixture configuration is changed: /init points to /sbin/init, inittab
 runs `/etc/device-news` and starts a serial getty, and a disposable non-root
 account is provisioned. `device-news` lets `udevadm monitor` listen for news about
-the screen while `udevadm trigger` announces all devices.
+the screen while `udevadm trigger` announces all devices. Then it starts
+Debian's udev service and lets it look at the screen, the keyboard and the mouse.
 The image pins the package source and filesystem geometry/IDs, but password
 salt and host-tool-generated metadata are not byte-reproducible. Do not
 deploy this fixture as a real system. QEMU has no network device.
@@ -27,9 +28,10 @@ deploy this fixture as a real system. QEMU has no network device.
 The harness copies the disk and firmware variable store before booting;
 it never modifies the source image. It responds to login and password
 prompts, and waits for a shell prompt. There `udevadm` has to find the screen
-through `/sys`, with the same library that window programs use; the udev daemon
-does not run. The news from the start must be about the screen and not about
-input devices. Then follows a printf command whose literal
+through `/sys`, with the same library that window programs use. The news from
+the start must be about the screen and not about input devices. Debian's udev
+service must have marked the keyboard and the mouse as such; if not, the end of
+its log is shown. Then follows a printf command whose literal
 text does not contain the expected output marker. Only a complete
 PA_DEBIAN_LOGIN_OK output line following those transitions passes.
 Kernel READY alone, a timeout, a failed login, or a missing fixture fails.

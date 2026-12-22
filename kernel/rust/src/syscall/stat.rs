@@ -2,7 +2,7 @@
 
 use super::{
     ext4_path::{metadata_target, AT_FDCWD},
-    devices, event_files, ext4_rows, fd_table, nr, system_files,
+    devices, event_files, ext4_rows, fd_table, nr, own_files, system_files,
     plan_query::{kernel_user_range_readable, kernel_user_range_writable},
     IrqFrame,
 };
@@ -218,7 +218,15 @@ fn query(frame: &IrqFrame) -> Result<(), i64> {
             if path == 0 {
                 return Err(EFAULT);
             }
-            if let Some(node) = devices::lookup(dirfd, path) {
+            if let Some(found) = own_files::lookup(path).filter(|_| follow) {
+                let target = found?;
+                check_output(output, extended)?;
+                match target {
+                    own_files::Target::Device(node) => Stat::device(node),
+                    own_files::Target::System(row) => Stat::system_file(row),
+                    own_files::Target::Disk(row) => Stat::from_inode(row)?,
+                }
+            } else if let Some(node) = devices::lookup(dirfd, path) {
                 check_output(output, extended)?;
                 Stat::device(node)
             } else if let Some(found) = system_files::lookup(dirfd, path, follow) {

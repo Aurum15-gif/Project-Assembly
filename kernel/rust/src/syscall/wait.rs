@@ -6,6 +6,7 @@ const WAIT4_VALID_OPTIONS: u32 = 0xe000_000b;
 const WAITID_VALID_OPTIONS: u32 = 0xe100_000f;
 const WAITID_EVENT_OPTIONS: u32 = 0x0000_000e;
 const P_PIDFD: u32 = 3;
+const WNOHANG: u32 = 1;
 
 #[cfg(target_os = "none")]
 use crate::process::kernel as children;
@@ -41,7 +42,11 @@ pub fn waitid(id_type: u64, id: u64, info: u64, options: u64, usage: u64) -> i64
         return EINVAL;
     }
     if id_type == P_PIDFD {
-        return ECHILD; // A pidfd names its owner, which is not its own child.
+        const P_PID: u32 = 1;
+        return match super::pidfd::child(id, options & WNOHANG == 0) {
+            Ok(pid) => children::waitid(P_PID, pid, info, options, usage),
+            Err(error) => error,
+        };
     }
     children::waitid(id_type, id as u32, info, options, usage)
 }
@@ -70,11 +75,13 @@ mod tests {
 
     #[test]
     fn waitid_checks_id_type_option_mask_and_event_requirement() {
-        for id_type in 0..=P_PIDFD {
+        for id_type in 0..P_PIDFD {
             assert_eq!(waitid(u64::from(id_type), 4), ECHILD);
             assert_eq!(waitid(u64::from(id_type), 2), ECHILD);
             assert_eq!(waitid(u64::from(id_type), 8), ECHILD);
         }
+        // No descriptor has this number.
+        assert_eq!(super::waitid(u64::from(P_PIDFD), u64::from(u32::MAX), 0, 4, 0), -9);
         assert_eq!(waitid(u64::from(P_PIDFD + 1), 4), EINVAL);
         assert_eq!(waitid(0, 0), EINVAL);
         assert_eq!(waitid(0, 1), EINVAL);

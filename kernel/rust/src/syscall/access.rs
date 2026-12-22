@@ -274,6 +274,16 @@ fn access_common(path: u64, dirfd: i32, mode: u32, flags: u32) -> i64 {
     }
 
     #[cfg(not(test))]
+    if let Some(found) = super::own_files::lookup(path).filter(|_| flags & AT_SYMLINK_NOFOLLOW == 0) {
+        use super::own_files::Target;
+        return match found {
+            Err(error) => error,
+            Ok(Target::Device(node)) => node.permission(mode),
+            Ok(Target::System(row)) => super::system_files::permission(row, mode),
+            Ok(Target::Disk(row)) => check_node(row, mode, real_ids),
+        };
+    }
+    #[cfg(not(test))]
     if let Some(node) = super::devices::lookup(dirfd, path) {
         return node.permission(mode);
     }
