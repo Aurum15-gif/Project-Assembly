@@ -15,6 +15,5 @@ pub mod plan_query;
 pub mod process_map;
 #[cfg(target_os = "none")]
 mod records;
-pub mod relocate;
 pub mod reserves;
 pub mod script;

@@ -196,14 +196,10 @@ class NativeValidationWorkflowTests(unittest.TestCase):
 
     def test_debian_stage7_diagnostic_uses_guarded_fixture_bootstrap(self) -> None:
         step = self.source.split(
-            "      - name: Measure Debian login-shell baseline (opt-in)", 1
+            "      - name: Measure how far Debian starts", 1
         )[1].split("      - name:", 1)[0]
         self.assertIn("id: debian-test", step)
-        self.assertIn("vars.PA_DEBIAN_IMAGE != ''", step)
-        self.assertIn("vars.PA_BUILD_DEBIAN_FIXTURE == 'true'", step)
-        self.assertIn("m595/debian-login-shell-baseline", step)
-        self.assertIn("m596/certify-elf64-interpreter-rejection", step)
-        self.assertIn("m597/plan-pie-dynamic-images", step)
+        self.assertIn("steps.qemu-boot.outcome == 'success'", step)
         self.assertIn("BOOTSTRAP_INCLUDE_DEBIAN_FIXTURE=1 tools/bootstrap_toolchain.sh --apply", step)
         self.assertIn("sudo make debian-fixture", step)
         self.assertIn('python3 tools/qemu_debian_test.py --image "$PA_DEBIAN_IMAGE" --timeout 180', step)

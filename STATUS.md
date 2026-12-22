@@ -39,7 +39,7 @@ Each area lists what works today and the test that shows it.
 | User mode | Ring 3 entry, `syscall`/`sysret`, static ELF loading | `make qemu-user-write-return-test`, `make qemu-user-exit-status-test` |
 | Storage | NVMe and PCI discovery; ext4 reading and in-place overwrite with on-demand inode, directory, extent and symlink reads | `make qemu-ext4-test` |
 | Linux syscalls | Files, directories, paths, symlinks, `stat` family, memory mapping, process identity, enough to run a BusyBox shell script | `make busybox-test` |
-| Dynamic executables (partial) | Loads a PIE main program and its `PT_INTERP` interpreter, builds the initial stack with `AT_BASE`/`AT_ENTRY`, applies `R_X86_64_RELATIVE` relocations | boot test (synthetic interpreter fixture) |
+| Dynamic executables (partial) | Loads a PIE main program and its `PT_INTERP` interpreter, builds the initial stack with `AT_BASE`/`AT_ENTRY` and enters the interpreter, which applies the relocations | boot test (synthetic interpreter fixture) |
 | Rust | Kernel crate `kernel/rust` is the whole kernel, and the UEFI loader is a second Rust program (see the Rust port below) | `cargo test` in `make check-boot`, boot test |
 | CI | Path-selected host checks, native build and QEMU boot tests on every PR; the repository owner reviews and merges validated PRs | GitHub Actions |
 
@@ -85,7 +85,7 @@ interpreter-path copy, interpreter-line script parsing, interpreter-plan
 acceptance and placement, kernel-root restoration after CPL3 exit, fresh-
 process descriptor and syscall-state reset, process
 stack, heap and mmap reserves, page-plan building and combination, the
-bootstrap and Linux process-entry stacks, `R_X86_64_RELATIVE` relocation,
+bootstrap and Linux process-entry stacks,
 image backing materialization, private process-root mapping and
 verification, retention and teardown, the Rust adapter that adds verified
 supervisor direct-map and boot-continuity mappings to the retained process root,
@@ -202,7 +202,7 @@ private mutation lookups, sparse row discovery and inode reference checks.
 The start-up check of the program loader (planning, loading, mapping, sealing
 and running the built-in program) is Rust, as are the records it shares with
 `/init`. The Rust `/init` loader orchestrates path lookup and script handling,
-ELF/interpreter planning, page backing, relative relocations, Linux stack setup,
+ELF/interpreter planning, page backing, Linux stack setup,
 inactive-root installation, sealing and initial user entry.
 
 The snapshot basename buffer, validated rename record search, file unlink
@@ -513,20 +513,21 @@ something from a later item, build that piece as part of the current item.
 
 **Test:** `make debian-test` boots a pinned, unmodified Debian root filesystem
 under QEMU, logs in on the serial console and checks a shell command's output
-([docs/DEBIAN_TEST.md](docs/DEBIAN_TEST.md)). Today the run stops while
-starting `/sbin/init` (serial status `0x58F`), before any login prompt.
+([docs/DEBIAN_TEST.md](docs/DEBIAN_TEST.md)). GitHub Actions runs it
+on every change to the kernel and shows how far it gets, without blocking the
+change. The kernel hands `/sbin/init` to Debian's own dynamic linker; there is
+no login prompt yet.
 
 Already in place: the test and its pinned image; on-demand ext4 metadata and
 data reads at Debian scale; PIE and interpreter loading with `AT_BASE`;
-`R_X86_64_RELATIVE` relocations; a single init-task identity record.
+a single init-task identity record.
 
 Still missing:
 
-- **Dynamic linking:** symbol lookup, `GLOB_DAT`, `JUMP_SLOT`, `IRELATIVE`
-  and `RELR` relocations, thread-local storage, and mapping shared libraries
-  (Debian's init needs `libselinux.so.1` and `libc.so.6`); file-backed
-  `mmap` (`MAP_PRIVATE`, `MAP_SHARED`, `PROT_EXEC`), `mprotect`, and `munmap`
-  that frees pages.
+- **Shared libraries:** Debian's dynamic linker does the linking itself, but
+  needs the kernel to map library files (Debian's init needs `libselinux.so.1`
+  and `libc.so.6`): file-backed `mmap` (`MAP_PRIVATE`, `MAP_SHARED`,
+  `PROT_EXEC`), `mprotect`, and `munmap` that frees pages.
 - **Processes:** `fork`/`vfork`/`clone` with copied or copy-on-write address
   spaces and descriptor tables; `execve` from a running process; `wait4`,
   `waitid` and `exit_group` reaping; real PIDs and `getppid`; user processes

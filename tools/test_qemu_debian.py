@@ -12,6 +12,13 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class DebianFixtureTrustTests(unittest.TestCase):
+    def test_an_init_that_ends_is_reported_once_its_status_is_complete(self):
+        from qemu_boot_test import INIT_EXITED_MARKER
+        from qemu_debian_test import classify_debian_output
+        line = f"{INIT_EXITED_MARKER} {127:016X}"
+        self.assertEqual(classify_debian_output(line), "INCOMPLETE")
+        self.assertEqual(classify_debian_output(line + "\r\n"), "INIT_EXITED")
+
     def test_fixture_builder_inspects_unmodified_init_and_interpreter(self):
         source = (ROOT / "tools" / "make_debian_ext4_fixture.sh").read_text(encoding="utf-8")
         self.assertIn("--include=sysvinit-core", source)

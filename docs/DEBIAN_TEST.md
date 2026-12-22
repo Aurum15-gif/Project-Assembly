@@ -47,19 +47,13 @@ dynamic init, authentication or a shell can run.
 
 ## Interpreting CI
 
-The hosted native workflow supports two opt-in modes:
-
-- Set the repository variable `PA_DEBIAN_IMAGE` to a prebuilt image path
-  accessible on the runner.
-- Set `PA_BUILD_DEBIAN_FIXTURE=true` to install `mmdebstrap` and the Debian
-  archive signing keyring through the guarded toolchain bootstrap, run
-  `sudo make debian-fixture`, and test the
-  resulting `.debian-fixture/nvme-ext4-debian.img`.
-
-The M595 pull request also exercises fixture construction once after the
-M590 root-link-count correction. The Debian step is diagnostic and uses
-`continue-on-error` while Stage 7 remains incomplete; its outcome is recorded
-in the native validation report and its serial/QEMU logs are uploaded. Only
+The hosted native workflow runs this test after every successful QEMU boot. It
+builds the fixture once with `mmdebstrap` and caches the image; the repository
+variable `PA_DEBIAN_IMAGE` can name a prebuilt image on the runner instead.
+The step uses `continue-on-error` until Debian reaches a login shell. On any
+other result it prints the end of the serial log, and the outcome is recorded
+in the native validation report. `INIT_EXITED` means `/sbin/init` or its
+dynamic linker ended. Only
 the complete login, shell-prompt and `PA_DEBIAN_LOGIN_OK` output sequence
 counts as success. A kernel READY marker alone is not Debian acceptance.
 The host protocol tests continue to exercise fragmented prompts, missing
@@ -167,4 +161,5 @@ the cursor advances 504 bytes even for an empty bitmap. The table
 must be file-backed. Targets may include zero-filled PT_LOAD memory.
 The bounded inspection profile requires complete descriptors, eight-byte
 entries and aligned, unique targets. It limits both encoded entries and
-expanded targets to 4,096 per image. The kernel still rejects RELR.
+expanded targets to 4,096 per image. The kernel does not read these tables;
+Debian's dynamic linker applies them.
