@@ -179,7 +179,7 @@ fn interpreter_path_valid(image: &[u8], offset: u64, size: u64) -> Result<bool, 
     }
 }
 
-fn interpreter(image: &[u8], plan: &mut LoadPlan, header: &Phdr) -> Status {
+fn interpreter(image: &[u8], image_size: u64, plan: &mut LoadPlan, header: &Phdr) -> Status {
     if plan.image_type != ET_DYN {
         return Err(STATUS_UNSUPPORTED);
     }
@@ -187,7 +187,7 @@ fn interpreter(image: &[u8], plan: &mut LoadPlan, header: &Phdr) -> Status {
     if plan.interpreter_size != 0 || !(2..=MAX_INTERPRETER_BYTES).contains(&size) || size != header.memsz {
         return Err(STATUS_INVALID);
     }
-    file_range(header.offset, size, image.len() as u64)?;
+    file_range(header.offset, size, image_size)?;
     if byte(image, header.offset)? != b'/' || byte(image, header.offset + size - 1)? != 0 {
         return Err(STATUS_INVALID);
     }
@@ -305,8 +305,9 @@ fn metadata_covered(plan: &LoadPlan, segments: &[LoadSegment]) -> Status {
     Ok(())
 }
 
-/// Parse `image` into `plan`, which starts zeroed.
-fn parse(image: &[u8], plan: &mut LoadPlan) -> Status {
+/// Parse `image`, the start of a file of `image_size` bytes, into `plan`,
+/// which starts zeroed.
+fn parse(image: &[u8], image_size: u64, plan: &mut LoadPlan) -> Status {
     identification(image)?;
     let image_type = u32::from(u16_at(image, EHDR_TYPE)?);
     if image_type != ET_EXEC && image_type != ET_DYN {
@@ -338,7 +339,6 @@ fn parse(image: &[u8], plan: &mut LoadPlan) -> Status {
     if table_offset < EHDR_SIZE {
         return Err(STATUS_INVALID);
     }
-    let image_size = image.len() as u64;
     file_range(table_offset, count * PHDR_SIZE, image_size)?;
     let table = usize::try_from(table_offset).map_err(|_| STATUS_BOUNDS)?;
     let count = count as usize;
@@ -362,7 +362,7 @@ fn parse(image: &[u8], plan: &mut LoadPlan) -> Status {
                 accepted += 1;
             }
             PT_DYNAMIC => dynamic(plan, &header, image_size)?,
-            PT_INTERP => interpreter(image, plan, &header)?,
+            PT_INTERP => interpreter(image, image_size, plan, &header)?,
             // PT_TLS only describes the thread-local template inside a load
             // segment; libc installs the thread pointer itself.
             _ => {}
@@ -384,10 +384,16 @@ fn parse(image: &[u8], plan: &mut LoadPlan) -> Status {
 
 /// Build `plan` from `image`; see the module documentation.
 pub fn build_plan(image: &[u8], plan: &mut LoadPlan) -> u32 {
+    build_plan_from_head(image, image.len() as u64, plan)
+}
+
+/// Build `plan` from the first bytes of a file of `image_size` bytes. They
+/// must include the program headers and the interpreter's path.
+pub fn build_plan_from_head(image: &[u8], image_size: u64, plan: &mut LoadPlan) -> u32 {
     *plan = LoadPlan::default();
-    match parse(image, plan) {
+    match parse(image, image_size, plan) {
         Ok(()) => {
-            plan.image_size = image.len() as u64;
+            plan.image_size = image_size;
             plan.flags = PLAN_FLAG_VALID;
             STATUS_OK
         }

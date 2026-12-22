@@ -171,6 +171,56 @@ unsafe extern "sysv64" fn search_permission(row: u64, requested: u32, real_ids: 
 /// The current syscall owns the process root, immutable user mappings,
 /// descriptor table, pinned snapshot and private path buffers.
 pub(super) unsafe fn resolve(address: u64, dirfd: i32, flags: u32) -> Result<u64, i64> {
+    // SAFETY: forwarded caller contract.
+    unsafe { resolve_with(dirfd, flags, |path| copy_user_path(address, path)) }
+}
+
+/// Resolve a path in kernel memory.
+///
+/// # Safety
+/// As for `resolve`.
+#[cfg(target_os = "none")]
+pub(crate) unsafe fn resolve_kernel(name: &[u8], dirfd: i32, follow: bool) -> Result<u64, i64> {
+    let flags = if follow { FLAG_FOLLOW_FINAL } else { 0 };
+    let copy = |path: &mut [u8; PATH_MAX]| {
+        if name.is_empty() {
+            return Err(ENOENT);
+        }
+        for (to, from) in path.iter_mut().zip(name) {
+            *to = *from;
+        }
+        *path.get_mut(name.len()).ok_or(ENAMETOOLONG)? = 0;
+        Ok(name.len())
+    };
+    // SAFETY: forwarded caller contract.
+    unsafe { resolve_with(dirfd, flags, copy) }
+}
+
+/// The size of a regular file that the process may execute.
+///
+/// # Safety
+/// `row` was resolved during this system call.
+#[cfg(target_os = "none")]
+pub(crate) unsafe fn executable_size(row: u64) -> Result<u64, i64> {
+    const EACCES: i64 = -13;
+    // SAFETY: a resolved row stays complete and pinned during the call.
+    unsafe {
+        if r32(row + super::ext4_rows::node::KIND) != 1 {
+            return Err(EACCES);
+        }
+        match ext4_node_permission(row as *const u8, 1, 0) {
+            0 => Ok(u64::from(r32(row + super::ext4_rows::node::SIZE))),
+            error => Err(error),
+        }
+    }
+}
+
+/// # Safety
+/// As for `resolve`; `copy` stores a NUL-terminated path and returns its
+/// length.
+unsafe fn resolve_with(
+    dirfd: i32, flags: u32, copy: impl FnOnce(&mut [u8; PATH_MAX]) -> Result<usize, i64>,
+) -> Result<u64, i64> {
     let ns = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64;
     let mode = kernel_symbol_pointer!(ext4_root_mode, *const u32);
     let buffer = kernel_symbol_pointer!(ext4_path_buffer, *mut [u8; PATH_MAX]);
@@ -182,7 +232,7 @@ pub(super) unsafe fn resolve(address: u64, dirfd: i32, flags: u32) -> Result<u64
     // buffers. Access to user bytes ends here, before any root handoff.
     let start = unsafe {
         let path = &mut *buffer;
-        let length = copy_user_path(address, path)?;
+        let length = copy(path)?;
         if mode.read_volatile() == 0 || r32(ns + NAMESPACE_COUNT) == 0 {
             return Err(ENOENT);
         }

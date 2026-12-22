@@ -37,9 +37,11 @@ const LOW_END: u64 = 0x8000_0000;
 
 #[allow(non_upper_case_globals)]
 #[no_mangle]
+#[cfg_attr(target_os = "none", link_section = ".bss.process_state")]
 pub static mut kernel_user_mmap_base: u64 = 0;
 #[allow(non_upper_case_globals)]
 #[no_mangle]
+#[cfg_attr(target_os = "none", link_section = ".bss.process_state")]
 pub static mut kernel_user_mmap_limit: u64 = 0;
 
 /// An open regular file: its size and how it was opened.

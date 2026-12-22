@@ -143,6 +143,13 @@ pub extern "sysv64" fn kernel_user_brk_syscall(requested: u64) -> i64 {
     result as i64
 }
 
+/// Start a new program's empty heap.
+#[cfg(target_os = "none")]
+pub(super) fn start_program(base: u64) {
+    // SAFETY: the running system call owns its process's state.
+    unsafe { ptr::write_volatile(current_break_pointer(), base) };
+}
+
 /// Forget the prior process's heap break before another executable is entered.
 pub(crate) fn reset() {
     // SAFETY: process reset runs with exclusive ownership of syscall state.

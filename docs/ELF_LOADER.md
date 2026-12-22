@@ -322,6 +322,26 @@ whose `#!/bin/sh` line runs the test script under BusyBox `sh` with argv
 `{"/bin/sh", "/init"}`; `/bin/sh` is a symbolic link to
 `/bin/busybox`.
 
+### Programs started by `execve`
+
+`syscall/exec.rs` handles `execve` and `execveat`. It copies the path,
+arguments and environment to kernel memory (at most 1024 strings and 64 KiB,
+otherwise `E2BIG`), reads the first page of the file, follows up to five `#!`
+interpreters, and plans the image with the same parser as `/init`; the program
+headers and the interpreter's path must lie in that first page. `PT_DYNAMIC`
+images without an interpreter (static PIE) can be started too.
+
+The new page-table root starts with the kernel's mappings only. Segments are
+filled straight from the file, without loading the whole file. Until that root
+is complete every error returns to the caller unchanged. Then the process
+switches to it and its old memory is freed, or returned to the parent after
+`vfork`. The root the first process was loaded into stays registered with the
+paging code, so only its user pages are freed.
+
+Descriptors marked close-on-exec are closed and caught signals return to their
+default action. Identity, working directory, ignored signals, the signal mask
+and the other descriptors stay. Set-user-ID bits are ignored.
+
 ### Process layout
 
 `kernel_elf64_append_process_reserves` appends three zero-fill RW+NX

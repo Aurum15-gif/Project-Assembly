@@ -303,6 +303,38 @@ unsafe fn write_frame(args: &ExecArgs, frame: &Layout, delta: u64) -> Result<u64
     }
 }
 
+/// A frame that fits on a stack and can be written there.
+pub struct StackFrame(Layout);
+
+/// Lay out the entry frame for a stack at `[base, top)`.
+///
+/// # Safety
+/// The string pointers in `args` are readable kernel strings.
+pub unsafe fn plan_stack(args: &ExecArgs, base: u64, top: u64) -> Result<StackFrame, u32> {
+    let mut strings = 0;
+    // SAFETY: the caller's string arrays and strings.
+    unsafe {
+        measure(args.argv, args.argc, &mut strings)?;
+        measure(args.envp, args.envc, &mut strings)?;
+        strings += string_length(args.execfn)? + 1;
+    }
+    if strings > EXEC_MAX_STRING_BYTES {
+        return Err(STACK_STATUS_CAPACITY);
+    }
+    layout(&Extent { base, top, pages: 0, physical: 0 }, args, strings).map(StackFrame)
+}
+
+/// Write a planned frame to the stack of the active address space; returns
+/// the entry stack pointer.
+///
+/// # Safety
+/// The planned stack is mapped, writable and zeroed, and `args` is unchanged.
+pub unsafe fn write_stack(args: &ExecArgs, frame: &StackFrame) -> Result<u64, u32> {
+    // SAFETY: forwarded caller contract; user addresses need no translation.
+    unsafe { write_frame(args, &frame.0, 0) }?;
+    Ok(frame.0.rsp)
+}
+
 /// See the module documentation. Arguments were null-checked.
 ///
 /// # Safety

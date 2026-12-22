@@ -173,6 +173,20 @@ impl Table {
         Some(pid)
     }
 
+    /// The running process no longer uses memory it borrowed, so the lender
+    /// continues.
+    pub fn return_memory(&mut self) {
+        let borrower = self.current().pid;
+        for process in &mut self.processes {
+            if process.state == State::Lent(borrower) {
+                process.state = State::Ready;
+            }
+        }
+        if let Some(process) = self.current_mut() {
+            process.borrowed = false;
+        }
+    }
+
     /// End the running process. Its children go to the first process, and a
     /// parent that lent it memory continues.
     pub fn end_current(&mut self, status: u32) {
@@ -181,10 +195,8 @@ impl Table {
             if process.parent == ended {
                 process.parent = INIT;
             }
-            if process.state == State::Lent(ended) {
-                process.state = State::Ready;
-            }
         }
+        self.return_memory();
         if let Some(process) = self.current_mut() {
             process.state = State::Zombie(status);
         }
@@ -357,6 +369,18 @@ mod tests {
         assert_eq!(table.switch(0), Some(false));
         assert_eq!(table.current().pid, 2);
         table.end_current(0);
+        assert_eq!(table.switch(0), Some(false));
+        assert_eq!(table.current().pid, 1);
+    }
+
+    #[test]
+    fn a_child_that_starts_a_program_returns_the_memory() {
+        let mut table = table();
+        table.add_child(Process { borrowed: true, ..Process::NONE });
+        table.current_mut().unwrap().state = State::Lent(2);
+        table.switch(0);
+        table.return_memory();
+        assert!(!table.current().borrowed);
         assert_eq!(table.switch(0), Some(false));
         assert_eq!(table.current().pid, 1);
     }

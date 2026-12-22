@@ -1,7 +1,7 @@
 ; /init probe: a static x86-64 ELF executable started from the ext4 snapshot.
 ; Assemble with `nasm -f bin`. It checks the Linux entry stack, process
 ; memory syscalls, child processes, descriptor behavior and pidfd self-process operations,
-; prints PA_INIT_PROBE_OK and exits with status 6 + argc. As /init, argv is
+; starts itself again, prints PA_INIT_PROBE_OK and exits with status 6 + argc. As /init, argv is
 ; {"/init"} (status 7); as a script interpreter, argv is
 ; {"/init-link", "-x  y", "/init"} (status 9). A failed check prints
 ; PA_INIT_PROBE_FAIL and exits with its check number.
@@ -31,6 +31,10 @@ org 0x400000
 %define SYS_GETPID       39
 %define SYS_FORK         57
 %define SYS_VFORK        58
+%define SYS_EXECVE       59
+%define SYS_DUP3         292
+%define O_CLOEXEC        0x80000
+%define CLOEXEC_FD       100
 %define SYS_WAIT4        61
 %define SYS_GETPPID      110
 %define SYS_GETPGRP      111
@@ -75,6 +79,15 @@ _start:
     mov edi, 1
     test rsp, 15
     jnz fail
+    ; Checks near the end start this program again under these names.
+    mov rsi, [r15 + 8]
+    lea rdx, [str_child]
+    call streq
+    je exec_child
+    mov rsi, [r15 + 8]
+    lea rdx, [str_last]
+    call streq
+    je exec_last
     mov edi, 2
     mov rax, [r15]                    ; argc
     cmp rax, 1
@@ -665,16 +678,36 @@ _start:
     cmp dword [shared_word], 0
     jne fail
 
-    ; A vfork child borrows the memory; the parent continues after it ends.
+    ; A vfork child borrows the memory until it starts a program. Only that
+    ; program ends with status 3, and it cannot change the word seen here.
     mov eax, SYS_VFORK
     syscall
     test rax, rax
     jnz .vfork_parent
     inc dword [shared_word]
-    mov edi, 3
-    mov eax, SYS_EXIT_GROUP
+    mov edi, 1
+    mov esi, CLOEXEC_FD
+    mov edx, O_CLOEXEC
+    mov eax, SYS_DUP3
     syscall
-    ud2
+    lea rdi, [str_term]               ; No such file: the child goes on.
+    mov rsi, r15
+    xor edx, edx
+    mov eax, SYS_EXECVE
+    syscall
+    mov edi, 5
+    cmp rax, -2                       ; -ENOENT
+    jne .child_exit
+    push 0
+    mov rdx, rsp                      ; No environment.
+    lea rax, [str_child]
+    push rax
+    mov rsi, rsp
+    mov rdi, [r15 + 8]
+    mov eax, SYS_EXECVE
+    syscall
+    mov edi, 6
+    jmp .child_exit
 .child:
     inc dword [shared_word]
     mov eax, SYS_GETPID
@@ -716,13 +749,82 @@ _start:
     cmp rax, -10                    ; -ECHILD
     jne fail
 
+    ; Start this program again in place of itself, with one more argument.
+    mov rdi, [r15 + 8]
+    mov rax, [r15]
+    lea rdx, [r15 + 16 + rax * 8]
+    lea rcx, [str_last]
+    mov [r15], rcx
+    mov rsi, r15
+    mov eax, SYS_EXECVE
+    syscall
+    mov edi, 74
+    jmp fail
+
+; Started by the vfork child: new memory, the same process.
+exec_child:
+    mov edi, 10
+    cmp qword [r15], 1
+    jne .exit
+    cmp qword [r15 + 24], 0           ; envp[0]
+    jne .exit
+    inc edi
+    cmp dword [shared_word], 0
+    jne .exit
+    inc dword [shared_word]
+    mov eax, SYS_GETPPID
+    syscall
+    mov edi, 12
+    cmp rax, 1
+    jne .exit
+    mov edi, CLOEXEC_FD
+    mov esi, F_GETFD
+    mov eax, SYS_FCNTL
+    syscall
+    mov edi, 13
+    cmp rax, -9                       ; -EBADF
+    jne .exit
+    mov edi, 3
+.exit:
+    mov eax, SYS_EXIT_GROUP
+    syscall
+    ud2
+
+; The first process after it replaced its own program.
+exec_last:
+    mov edi, 75
+    cmp dword [shared_word], 0
+    jne fail
+    mov rax, [r15]
+    mov rsi, [r15 + 16 + rax * 8]
+    lea rdx, [str_home]
+    call streq
+    jne fail
+    mov eax, SYS_GETPID
+    syscall
+    mov edi, 76
+    cmp rax, 1
+    jne fail
+    ; The new heap can grow and is zero.
+    xor edi, edi
+    mov eax, SYS_BRK
+    syscall
+    mov rbx, rax
+    lea rdi, [rax + 8]
+    mov eax, SYS_BRK
+    syscall
+    mov edi, 77
+    cmp qword [rbx], 0
+    jne fail
+    mov [rbx], rax
+
     mov edi, 1
     lea rsi, [msg_ok]
     mov edx, msg_ok_len
     mov eax, SYS_WRITE
     syscall
     mov rdi, [r15]
-    add edi, 6                        ; 7 as /init, 9 as an interpreter
+    add edi, 5                        ; 7 as /init, 9 as an interpreter
     mov eax, SYS_EXIT_GROUP
     syscall
     ud2
@@ -769,6 +871,8 @@ streq:
     ret
 
 str_init: db '/init', 0
+str_child: db 'child', 0
+str_last: db 'last', 0
 str_zero: db '/dev/zero', 0
 str_null: db '/dev/null', 0
 str_interpreter: db '/init-link', 0

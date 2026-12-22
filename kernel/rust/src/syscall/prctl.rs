@@ -145,6 +145,20 @@ pub(super) fn reset() {
     KEEP_CAPS.store(0, Ordering::Relaxed);
 }
 
+/// Take the name of a new program and drop what does not survive `execve`.
+#[cfg(target_os = "none")]
+pub(super) fn start_program(name: &[u8]) {
+    // SAFETY: as for `prctl`.
+    let controls = unsafe { &mut *core::ptr::addr_of_mut!(CONTROLS) };
+    controls.name = [0; TASK_COMM_LEN];
+    for (to, from) in controls.name.iter_mut().take(TASK_COMM_LEN - 1).zip(name) {
+        *to = *from;
+    }
+    controls.name_set = 1;
+    controls.dumpable = true;
+    KEEP_CAPS.store(0, Ordering::Relaxed);
+}
+
 pub(super) fn prctl(frame: &IrqFrame) -> i64 {
     // SAFETY: only the serialized syscall path of the bootstrap task accesses this state.
     let controls = unsafe { &mut *core::ptr::addr_of_mut!(CONTROLS) };
