@@ -356,7 +356,7 @@ pub fn lookup(dirfd: i32, path: u64) -> Option<&'static Node> {
             return (!on_disk).then_some(node);
         }
         if offset == 0 && *slot != b'/' {
-            let state = u64::try_from(dirfd).map_or(0, fd_table::kernel_user_fd_state_impl);
+            let state = u64::try_from(dirfd).map_or(0, |fd| fd_table::kernel_user_fd_state_impl(fd));
             base = of_descriptor(state).filter(|node| node.is_directory());
             base?;
         }
