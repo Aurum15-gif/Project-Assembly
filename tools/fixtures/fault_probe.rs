@@ -12,9 +12,12 @@ const MPROTECT: u64 = 10;
 const RT_SIGACTION: u64 = 13;
 const RT_SIGPROCMASK: u64 = 14;
 const RT_SIGRETURN: u64 = 15;
+const YIELD: u64 = 24;
 const MREMAP: u64 = 25;
 const MADVISE: u64 = 28;
+const FORK: u64 = 57;
 const EXIT: u64 = 60;
+const WAIT4: u64 = 61;
 
 const SIGSEGV: u64 = 11;
 const READ: u64 = 1;
@@ -66,7 +69,9 @@ fn protect(rights: u64) {
 extern "sysv64" fn handler(signal: u64, info: *const u8, context: *const u8) {
     const SEGV_ACCERR: u32 = 2;
     const PAGE_FAULT: u64 = 14;
-    const USER_WRITE_TO_PRESENT_PAGE: u64 = 7;
+    // The first time nobody has used the page, so it is not present yet.
+    const USER_WRITE: u64 = 6;
+    let error = USER_WRITE | CAUGHT.load(Relaxed);
     let area = AREA.load(Relaxed);
     // SAFETY: the kernel passes complete `siginfo_t` and `ucontext_t` records.
     let (code, address, registers) = unsafe {
@@ -74,7 +79,7 @@ extern "sysv64" fn handler(signal: u64, info: *const u8, context: *const u8) {
             context.add(40).cast::<[u64; 23]>().read())
     };
     require(signal == SIGSEGV && code == SEGV_ACCERR && address == area, 21);
-    require(registers[19] == USER_WRITE_TO_PRESENT_PAGE && registers[20] == PAGE_FAULT, 22);
+    require(registers[19] == error && registers[20] == PAGE_FAULT, 22);
     require(registers[22] == area, 23);
     CAUGHT.fetch_add(1, Relaxed);
     protect(READ_WRITE);
@@ -112,6 +117,34 @@ fn block_and_fault() {
     read(0);
 }
 
+/// After a fork neither process sees what the other one writes.
+fn write_after_fork(area: u64) {
+    let mut status = 0u32;
+    // Used before the fork, so the processor remembers that it is writable.
+    write(area, 5);
+    let child = call(FORK, [0; 6]);
+    require(child >= 0, 46);
+    write(area, if child == 0 { 6 } else { 7 });
+    if child == 0 {
+        exit(0);
+    }
+    require(call(WAIT4, [child as u64, &raw mut status as u64, 0, 0, 0, 0]) == child, 47);
+    // SAFETY: the page is mapped and readable.
+    require(unsafe { (area as *const u64).read_volatile() } == 7, 48);
+    let child = call(FORK, [0; 6]);
+    if child == 0 {
+        for _ in 0..3 {
+            call(YIELD, [0; 6]);
+        }
+        // SAFETY: as above.
+        exit(unsafe { (area as *const u64).read_volatile() });
+    }
+    write(area, 8);
+    require(call(WAIT4, [child as u64, &raw mut status as u64, 0, 0, 0, 0]) == child, 49);
+    // SAFETY: the kernel has changed it.
+    require(unsafe { (&raw const status).read_volatile() } == 7 << 8, 50);
+}
+
 /// Move and grow a mapping, then discard its contents.
 fn change_memory() {
     const PRIVATE_ANONYMOUS: u64 = 0x22;
@@ -138,6 +171,7 @@ fn change_memory() {
     require(map(old, PAGE, FIXED) == old as i64 && value(old) == 0, 43);
     require(call(MADVISE, [new + PAGE, 599 * PAGE, DONTNEED, 0, 0, 0]) == 0, 44);
     require(value(new) == 1 && value(new + PAGE) == 0 && value(new + 599 * PAGE) == 0, 45);
+    write_after_fork(new);
     exit(0);
 }
 

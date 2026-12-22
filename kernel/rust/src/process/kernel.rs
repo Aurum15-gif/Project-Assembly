@@ -4,7 +4,7 @@ use super::fault::{self, Fault, SIGSEGV};
 use super::signal_frame::{information, places, SignalFrame, FRAME_SIZE};
 use super::*;
 use crate::irq_frame::IrqFrame;
-use crate::mm::user_memory::{kernel as memory, PAGE};
+use crate::mm::user_memory::{kernel as memory, Outcome, PAGE};
 use crate::syscall::{credentials, event_files, fd_table, itimer, nr, robust_list, rseq, sigaltstack, signal_state, terminal, plan_query::{kernel_user_range_readable, kernel_user_range_writable}, set_tid_address};
 use core::arch::asm;
 use core::mem::size_of;
@@ -521,14 +521,33 @@ pub fn end_turn(frame: &mut IrqFrame) -> Next {
     go_on(table(), frame, Ok(State::Ready), time().wrapping_sub(started) < TURN / 2)
 }
 
+/// The running process used a page that has no frame yet, or one that it shares.
+/// Give it the page, or tell what is wrong.
+pub fn provide_page(frame: &IrqFrame) -> Outcome {
+    const WRITE: u64 = 2;
+    const RESERVED_BIT: u64 = 8;
+    const EXECUTE: u64 = 16;
+    if frame.vector != fault::PAGE_FAULT || frame.error & RESERVED_BIT != 0 {
+        return Outcome::Denied;
+    }
+    memory::provide(fault_address(), frame.error & WRITE != 0, frame.error & EXECUTE != 0)
+}
+
+fn fault_address() -> u64 {
+    let cr2: u64;
+    // SAFETY: reads a control register at CPL0. No page fault has happened
+    // since the one of the program.
+    unsafe { asm!("mov {}, cr2", out(reg) cr2, options(nomem, nostack, preserves_flags)) };
+    cr2
+}
+
 /// Describe the exception that the running process caused, or return `None`
 /// if it is not the process's fault.
 pub fn read_fault(frame: &IrqFrame) -> Option<Fault> {
-    let cr2: u64;
-    // SAFETY: reads a control register at CPL0. No page fault has happened
-    // since the one in the frame.
-    unsafe { asm!("mov {}, cr2", out(reg) cr2, options(nomem, nostack, preserves_flags)) };
-    Fault::new(frame, cr2, raised_math_exceptions(frame.vector))
+    let address = fault_address();
+    Fault::new(
+        frame, address, memory::is_mapped(address & !(PAGE - 1), PAGE), raised_math_exceptions(frame.vector),
+    )
 }
 
 /// The floating-point exceptions behind this vector that are not masked.
@@ -1048,8 +1067,9 @@ pub fn create(frame: &IrqFrame) -> i64 {
         // As on Linux, a bad address is ignored.
         memory::write_word(child.root, child_tid, pid);
     }
-    if flags & CLONE_PARENT_SETTID != 0 {
-        // SAFETY: this range was checked above and is still mapped.
+    // The process shares its frames now, so it may need a new one to write to.
+    if flags & CLONE_PARENT_SETTID != 0 && kernel_user_range_writable(parent_tid, 4) != 0 {
+        // SAFETY: just checked.
         unsafe { (parent_tid as *mut u32).write_unaligned(pid) };
     }
     if flags & CLONE_VFORK != 0 {

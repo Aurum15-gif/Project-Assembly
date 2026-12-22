@@ -233,6 +233,9 @@ pub(super) unsafe fn is_mapped(row: u64) -> bool {
     {
         let nodes = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64 + NAMESPACE_NODES;
         let Some(index) = row_index(nodes, row) else { return false };
+        if crate::mm::user_memory::kernel::waits_for(index as u16) {
+            return true;
+        }
         let pins = kernel_symbol_pointer!(EXT4_SHARED_MAPPING_PINS, *const u8);
         // SAFETY: row_index bounds the index of the per-row pin table.
         return unsafe { pins.add(index).read_volatile() } & PRIVATE_MAPPING_PIN != 0

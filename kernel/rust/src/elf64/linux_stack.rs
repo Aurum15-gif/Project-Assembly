@@ -306,6 +306,13 @@ unsafe fn write_frame(args: &ExecArgs, frame: &Layout, delta: u64) -> Result<u64
 /// A frame that fits on a stack and can be written there.
 pub struct StackFrame(Layout);
 
+impl StackFrame {
+    /// The lowest address that the frame uses.
+    pub fn start(&self) -> u64 {
+        self.0.rsp
+    }
+}
+
 /// Lay out the entry frame for a stack at `[base, top)`.
 ///
 /// # Safety
@@ -328,7 +335,7 @@ pub unsafe fn plan_stack(args: &ExecArgs, base: u64, top: u64) -> Result<StackFr
 /// the entry stack pointer.
 ///
 /// # Safety
-/// The planned stack is mapped, writable and zeroed, and `args` is unchanged.
+/// The planned part of the stack is present, writable and zeroed, and `args` is unchanged.
 pub unsafe fn write_stack(args: &ExecArgs, frame: &StackFrame) -> Result<u64, u32> {
     // SAFETY: forwarded caller contract; user addresses need no translation.
     unsafe { write_frame(args, &frame.0, 0) }?;

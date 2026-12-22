@@ -291,6 +291,7 @@ mod kernel {
 
     fn map(root: u64, plan: &LoadPlan, file: &File) -> Result<(), i64> {
         let segments = plan.segments.get(..plan.segment_count as usize).ok_or(ENOEXEC)?;
+        let index = super::super::ext4_user::mapping_index(file.row).ok_or(ENOEXEC)?;
         for segment in segments {
             let (start, end) = pages(segment).ok_or(ENOEXEC)?;
             let access = Access {
@@ -304,18 +305,24 @@ mod kernel {
                     return Err(ENOEXEC); // Two segments share a page.
                 }
                 let offset = space.memory.alias(0);
-                let fill = |index: u64, frame: u64| match file_part(segment, start + index * PAGE_SIZE) {
-                    // SAFETY: the row is pinned, and the frame is a new one,
-                    // seen through the direct map.
-                    Some((from, count, at)) => unsafe {
-                        read_ext4::read_exact(file.row, from, count, (frame + at).wrapping_add(offset))
-                    },
-                    None => Ok(()),
-                };
-                space.map(start, end, access, false, Some(fill)).map_err(|error| match error {
-                    Error::Fill(error) => error,
-                    _ => ENOMEM,
-                })
+                for page in (start..end).step_by(PAGE_SIZE as usize) {
+                    let next = page + PAGE_SIZE;
+                    match file_part(segment, page) {
+                        None => space.map_zero(page, next, access),
+                        Some((from, PAGE_SIZE, 0)) if from % PAGE_SIZE == 0 => {
+                            space.map_later(page, next, access, Some((index, from / PAGE_SIZE)))
+                        }
+                        // SAFETY: the row is pinned, and the frame is a new one,
+                        // seen through the direct map.
+                        Some((from, count, at)) => space.map(page, next, access, false, |_, frame| unsafe {
+                            read_ext4::read_exact(file.row, from, count, (frame + at).wrapping_add(offset))
+                        }),
+                    }.map_err(|error| match error {
+                        Error::Fill(error) => error,
+                        _ => ENOMEM,
+                    })?;
+                }
+                Ok(())
             })?;
         }
         Ok(())
@@ -441,8 +448,10 @@ mod kernel {
         // SAFETY: a zeroed page of this function's own.
         unsafe { process::reset_floating_point(area.address()) };
         read_ext4::accessed(file.row);
-        // SAFETY: the new stack is mapped, writable and zeroed.
-        let Ok(rsp) = (unsafe { write_stack(&args, &stack) }) else {
+        let start_of_stack = stack.start();
+        let is_ready = memory::accessible(start_of_stack, layout.stack_top - start_of_stack, true);
+        // SAFETY: this part of the new stack is present, writable and zeroed.
+        let Some(Ok(rsp)) = is_ready.then(|| unsafe { write_stack(&args, &stack) }) else {
             frame.rdi = KILLED;
             return Ok(Outcome::Lost);
         };

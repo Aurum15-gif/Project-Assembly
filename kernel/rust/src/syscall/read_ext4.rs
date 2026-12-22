@@ -214,29 +214,27 @@ pub(super) unsafe fn read_exact(node: u64, offset: u64, count: u64, destination:
     }
 }
 
-/// Read the current size of the inode retained by a private VMA.
-///
-/// The VMA's private-mapping pin keeps the namespace row stable even after its
-/// original file descriptor closes.
-#[cfg(target_os = "none")]
-pub(super) fn private_file_size(node_index: u16) -> Result<u64, i64> {
-    let node = crate::syscall::ext4_user::mapping_row(node_index).ok_or(ERRNO_EIO)?;
-    // SAFETY: the VMA's inode pin keeps this validated row alive.
-    let size = unsafe { ext4_user_regular_file_size(node) };
-    if size < 0 { Err(size) } else { Ok(size as u64) }
-}
-
-/// Read from the inode retained by a private VMA, resolving its compact row index.
+/// Read a page of the file in this row of the namespace. What lies beyond the end
+/// of the file is left alone.
 ///
 /// # Safety
-/// The current process owns a live private mapping record for node_index, and
-/// destination is writable for count bytes.
+/// Something keeps the row in use, and `destination` is a page that only the
+/// caller uses.
 #[cfg(target_os = "none")]
-pub(super) unsafe fn read_private_exact(
-    node_index: u16, offset: u64, count: u64, destination: u64,
-) -> Result<(), i64> {
-    let node = crate::syscall::ext4_user::mapping_row(node_index).ok_or(ERRNO_EIO)?;
-    // SAFETY: the VMA's inode pin keeps this validated row alive.
+pub(crate) unsafe fn read_page(row: u16, page: u64, destination: u64) -> Result<(), i64> {
+    const PAGE: u64 = 4096;
+    let node = crate::syscall::ext4_user::mapping_row(row).ok_or(ERRNO_EIO)?;
+    // SAFETY: the row is in use.
+    let size = unsafe { ext4_user_regular_file_size(node) };
+    if size < 0 {
+        return Err(size);
+    }
+    let offset = page * PAGE;
+    let count = (size as u64).saturating_sub(offset).min(PAGE);
+    if count == 0 {
+        return Ok(());
+    }
+    // SAFETY: forwarded caller contract.
     unsafe { read_exact(node, offset, count, destination) }
 }
 

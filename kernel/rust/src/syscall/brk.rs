@@ -222,6 +222,7 @@ mod tests {
         let mut pool = pool();
         let mut space = space(&mut pool);
         space.map_zero(BASE, RESERVE, RW).unwrap();
+        assert!(space.accessible(BASE, RESERVE - BASE, true));
         let free = space.pool.free_count();
         // Inside the reserve nothing is mapped.
         assert_eq!(resize(&mut space, BASE, BASE + 9, BASE, RESERVE), Some(BASE..BASE + 9));

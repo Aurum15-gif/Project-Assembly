@@ -44,7 +44,7 @@ pub(super) fn lock_pages(address: u64, length: u64, flags: u32) -> i64 {
     if flags & !MLOCK_ONFAULT != 0 {
         return EINVAL;
     }
-    // No paging. Every mapped page is already resident.
+    // The check gives each page its frame, and no page loses it again.
     check_pages(address, length, EINVAL)
 }
 
@@ -64,7 +64,13 @@ pub(super) fn msync(address: u64, length: u64, flags: u32) -> i64 {
     {
         return EINVAL;
     }
-    // Anonymous pages have no file to write back.
+    // Private pages have no file to write back, so they need not be loaded.
+    #[cfg(target_os = "none")]
+    return match page_range(address, length) {
+        Some((start, count)) if count == 0 || crate::mm::user_memory::kernel::is_mapped(start, count) => 0,
+        _ => ENOMEM,
+    };
+    #[cfg(not(target_os = "none"))]
     check_pages(address, length, ENOMEM)
 }
 

@@ -1,8 +1,8 @@
 //! Linux `mmap`, `munmap`, `mprotect`, `mremap` and `MADV_DONTNEED` for the
 //! running process.
 //!
-//! Private file mappings copy file bytes into process-owned frames. Writable
-//! shared ext4 mappings instead alias the pinned file data frames directly.
+//! Private file mappings read file bytes into process-owned frames when a page is
+//! used. Shared ext4 mappings instead alias the pinned file data frames directly.
 
 use crate::mm::user_memory::{Access, AddressSpace, Error, Memory, PAGE, USER_END};
 use super::IrqFrame;
@@ -415,24 +415,17 @@ fn place<M: Memory, const WORDS: usize>(
 fn mmap<M: Memory, const WORDS: usize>(
     space: &mut AddressSpace<'_, M, WORDS>, frame: &IrqFrame, arena: (u64, u64),
     file: Option<Result<File, i64>>,
-    mut read: impl FnMut(u64, u64, u64) -> Result<(), i64>,
     shared_backing: impl FnMut(u64, u64, u64) -> Result<u64, i64>,
 ) -> i64 {
     let mut mappings = FileMappings::EMPTY;
-    mmap_tracked(
-        space, &mut mappings, frame, arena, file,
-        |_, from, count, destination| read(from, count, destination),
-        shared_backing,
-    )
+    mmap_tracked(space, &mut mappings, frame, arena, file, shared_backing)
 }
 
 /// `file` is the descriptor's file or the error of looking it up, and `None`
-/// for an anonymous mapping. `read(node, offset, count, frame)` copies file bytes
-/// to the start of a frame.
+/// for an anonymous mapping.
 fn mmap_tracked<M: Memory, const WORDS: usize>(
     space: &mut AddressSpace<'_, M, WORDS>, mappings: &mut FileMappings,
     frame: &IrqFrame, arena: (u64, u64), file: Option<Result<File, i64>>,
-    mut read: impl FnMut(u64, u64, u64, u64) -> Result<(), i64>,
     mut shared_backing: impl FnMut(u64, u64, u64) -> Result<u64, i64>,
 ) -> i64 {
     let (hint, length, protection, flags, offset) =
@@ -469,8 +462,7 @@ fn mmap_tracked<M: Memory, const WORDS: usize>(
             return EACCES;
         }
         if shared {
-            // Page faults are not implemented yet. Restrict shared mappings to
-            // pages belonging to the file's final, rounded-up data page.
+            // The frames are mapped at once, so they have to exist.
             let Some(file_end) = round_up(file.size) else { return ENODEV };
             if offset >= file.size
                 || offset.checked_add(size).map_or(true, |end| end > file_end)
@@ -497,14 +489,8 @@ fn mmap_tracked<M: Memory, const WORDS: usize>(
             };
         }
     }
-    let mut fill = |index: u64, frame: u64| {
-        let Some(file) = file else { return Ok(()) };
-        let from = offset + index * PAGE;
-        let count = file.size.saturating_sub(from).min(PAGE);
-        if count == 0 { Ok(()) } else { read(file.node, from, count, frame) }
-    };
-    let fill = file.is_some().then_some(&mut fill);
-    let result = space.map(start, end, access(protection), false, fill);
+    let from = file.map(|file| (file.node_index, offset / PAGE));
+    let result = space.map_later(start, end, access(protection), from);
     // A failure may have unmapped a part of what was there.
     let origin = file.filter(|_| result.is_ok())
         .and_then(|file| FileMapping::new(start, end, file.node_index, offset));
@@ -570,25 +556,12 @@ fn mprotect<M: Memory, const WORDS: usize>(
 fn map_contents<M: Memory, const WORDS: usize>(
     space: &mut AddressSpace<'_, M, WORDS>, start: u64, end: u64, access: Access,
     backing: Option<FileMapping>, from_offset: u64,
-    read: &mut impl FnMut(u64, u64, u64, u64) -> Result<(), i64>,
-    file_size: &mut impl FnMut(u16) -> Result<u64, i64>,
 ) -> Result<(), Error> {
-    if let Some(backing) = backing {
-        let size = file_size(backing.node_index()).map_err(Error::Fill)?;
-        let mut fill = |index: u64, frame: u64| {
-            let Some(from) = backing.offset()
-                .checked_add(from_offset)
-                .and_then(|offset| index.checked_mul(PAGE).and_then(|delta| offset.checked_add(delta)))
-            else {
-                return Err(EOVERFLOW);
-            };
-            let count = if backing.beyond_eof() { 0 } else { size.saturating_sub(from).min(PAGE) };
-            if count == 0 { Ok(()) } else { read(u64::from(backing.node_index()), from, count, frame) }
-        };
-        space.map(start, end, access, false, Some(&mut fill))
-    } else {
-        space.map_zero(start, end, access)
-    }
+    let file = backing.map(|backing| {
+        let first = if backing.beyond_eof() { u64::MAX } else { (backing.offset() + from_offset) / PAGE };
+        (backing.node_index(), first)
+    });
+    space.map_later(start, end, access, file)
 }
 
 #[cfg(test)]
@@ -596,7 +569,7 @@ fn mremap<M: Memory, const WORDS: usize>(
     space: &mut AddressSpace<'_, M, WORDS>, frame: &IrqFrame, arena: (u64, u64),
 ) -> i64 {
     let mut mappings = FileMappings::EMPTY;
-    mremap_tracked(space, &mut mappings, frame, arena, |_, _, _, _| Err(ENODEV), |_| Err(ENODEV))
+    mremap_tracked(space, &mut mappings, frame, arena)
 }
 
 /// Resize a mapping, and move it if it may move and cannot grow in place. New
@@ -605,8 +578,6 @@ fn mremap<M: Memory, const WORDS: usize>(
 fn mremap_tracked<M: Memory, const WORDS: usize>(
     space: &mut AddressSpace<'_, M, WORDS>, mappings: &mut FileMappings,
     frame: &IrqFrame, arena: (u64, u64),
-    mut read: impl FnMut(u64, u64, u64, u64) -> Result<(), i64>,
-    mut file_size: impl FnMut(u16) -> Result<u64, i64>,
 ) -> i64 {
     let (old, old_length, new_length, flags, target) =
         (frame.rdi, frame.rsi, frame.rdx, frame.r10, frame.r8);
@@ -663,9 +634,7 @@ fn mremap_tracked<M: Memory, const WORDS: usize>(
         let Some(access) = grown else { return old as i64 };
         let end = old.checked_add(new_size).filter(|&end| end <= USER_END);
         if let Some(end) = end.filter(|&end| space.is_free(old_end, end)) {
-            if let Err(error) = map_contents(
-                space, old_end, end, access, backing, old_size, &mut read, &mut file_size,
-            ) {
+            if let Err(error) = map_contents(space, old_end, end, access, backing, old_size) {
                 return errno(error);
             }
             mappings.replace(old_end, end,
@@ -692,9 +661,7 @@ fn mremap_tracked<M: Memory, const WORDS: usize>(
     // at the target go first, whether or not the call succeeds.
     mappings.remove_range(start + kept, end);
     if let Some(access) = grown {
-        if let Err(error) = map_contents(
-            space, start + kept, end, access, backing, kept, &mut read, &mut file_size,
-        ) {
+        if let Err(error) = map_contents(space, start + kept, end, access, backing, kept) {
             return errno(error);
         }
     }
@@ -715,7 +682,7 @@ fn discard<M: Memory, const WORDS: usize>(
     space: &mut AddressSpace<'_, M, WORDS>, address: u64, length: u64,
 ) -> i64 {
     let mappings = FileMappings::EMPTY;
-    discard_tracked(space, &mappings, address, length, |_, _, _, _| Err(ENODEV), |_| Err(ENODEV))
+    discard_tracked(space, &mappings, address, length)
 }
 
 /// `MADV_DONTNEED`: the pages of a private file mapping hold the file's bytes
@@ -723,8 +690,6 @@ fn discard<M: Memory, const WORDS: usize>(
 fn discard_tracked<M: Memory, const WORDS: usize>(
     space: &mut AddressSpace<'_, M, WORDS>, mappings: &FileMappings,
     address: u64, length: u64,
-    mut read: impl FnMut(u64, u64, u64, u64) -> Result<(), i64>,
-    mut file_size: impl FnMut(u16) -> Result<u64, i64>,
 ) -> i64 {
     if address & PAGE_MASK != 0 {
         return EINVAL;
@@ -742,7 +707,6 @@ fn discard_tracked<M: Memory, const WORDS: usize>(
             if let Some(access) = space.page_access(page) {
                 let restored = map_contents(
                     space, page, page + PAGE, access, Some(*mapping), page - mapping.start(),
-                    &mut read, &mut file_size,
                 );
                 if let Err(error) = restored {
                     return errno(error);
@@ -815,17 +779,11 @@ mod kernel {
                     };
                     let writable = opened.as_ref().and_then(|result| result.as_ref().ok())
                         .is_some_and(|(_, file)| file.writable);
-                    let offset = space.memory.alias(0);
                     let result = mmap_tracked(
                         space, mappings, frame,
                         (word!(kernel_user_mmap_base), word!(kernel_user_mmap_limit)),
                         screen.map(|(_, file)| file)
                             .or(opened.map(|result| result.map(|(_, file)| file))),
-                        // SAFETY: the descriptor pins its file for this call,
-                        // and the frame is a new frame seen through the direct map.
-                        |node, from, count, frame| unsafe {
-                            read_ext4::read_exact(node, from, count, frame.wrapping_add(offset))
-                        },
                         |node, from, length| match screen {
                             Some((source, _)) => {
                                 crate::syscall::screen::kernel::mapping(source, from, length).ok_or(EINVAL)
@@ -858,25 +816,10 @@ mod kernel {
                     result
                 }
                 nr::MUNMAP => munmap_tracked(space, mappings, frame.rdi, frame.rsi),
-                nr::MREMAP => {
-                    let offset = space.memory.alias(0);
-                    mremap_tracked(
-                        space, mappings, frame,
-                        (word!(kernel_user_mmap_base), word!(kernel_user_mmap_limit)),
-                        |node, from, count, frame| unsafe {
-                            read_ext4::read_private_exact(node as u16, from, count, frame.wrapping_add(offset))
-                        },
-                        |index| read_ext4::private_file_size(index),
-                    )
-                }
-                nr::MADVISE => {
-                    let offset = space.memory.alias(0);
-                    discard_tracked(space, mappings, frame.rdi, frame.rsi,
-                        |node, from, count, frame| unsafe {
-                            read_ext4::read_private_exact(node as u16, from, count, frame.wrapping_add(offset))
-                        },
-                        |index| read_ext4::private_file_size(index))
-                }
+                nr::MREMAP => mremap_tracked(
+                    space, mappings, frame, (word!(kernel_user_mmap_base), word!(kernel_user_mmap_limit)),
+                ),
+                nr::MADVISE => discard_tracked(space, mappings, frame.rdi, frame.rsi),
                 nr::PKEY_MPROTECT if frame.r10 as u32 != u32::MAX => EINVAL,
                 _ => mprotect(space, frame.rdi, frame.rsi, frame.rdx),
             }
@@ -887,8 +830,8 @@ mod kernel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mm::user_memory::Outcome;
     use crate::mm::user_memory::tests::{entry, pool, space, Space, FRAME_MASK, BORROWED_FLAG, RW};
-    use std::vec::Vec;
 
     const ANONYMOUS: u64 = MAP_PRIVATE | MAP_ANONYMOUS;
     const ARENA: (u64, u64) = (0x5000_0000_0000, 0x7000_0000_0000);
@@ -901,20 +844,15 @@ mod tests {
     }
 
     fn anonymous(space: &mut Space<'_>, frame: IrqFrame) -> i64 {
-        mmap(space, &frame, ARENA, None, |_, _, _| Err(-5), |_, _, _| Err(ENODEV))
+        mmap(space, &frame, ARENA, None, |_, _, _| Err(ENODEV))
     }
 
-    fn with_file(space: &mut Space<'_>, frame: IrqFrame, file: Result<File, i64>) -> (i64, Vec<(u64, u64)>) {
-        let mut reads = Vec::new();
-        let result = mmap(space, &frame, ARENA, Some(file), |from, count, _| {
-            reads.push((from, count));
-            Ok(())
-        }, |node, offset, length| {
+    fn with_file(space: &mut Space<'_>, frame: IrqFrame, file: Result<File, i64>) -> i64 {
+        mmap(space, &frame, ARENA, Some(file), |node, offset, length| {
             assert_ne!(node, 0);
             assert!(length != 0);
             Ok(SHARED_DATA + offset)
-        });
-        (result, reads)
+        })
     }
 
     #[test]
@@ -969,17 +907,20 @@ mod tests {
     }
 
     #[test]
-    fn file_mappings_read_the_file_up_to_its_end() {
+    fn file_mappings_read_the_file_when_they_are_used() {
         let mut pool = pool();
         let mut space = space(&mut pool);
-        let (at, reads) = with_file(&mut space, call(0, 0x3000, 5, MAP_PRIVATE, 0), Ok(LIBRARY));
-        assert_eq!((at as u64, reads), (TOP - 0x3000, [(0, 0x1000), (0x1000, 0x804)].to_vec()));
-        assert!(space.accessible(at as u64, 0x3000, false));
+        let at = with_file(&mut space, call(0, 0x3000, 5, MAP_PRIVATE, 0), Ok(LIBRARY));
+        assert_eq!((at as u64, space.memory.reads.len()), (TOP - 0x3000, 0));
+        assert!(space.accessible(at as u64, 1, false));
+        // Its neighbors come with the first page.
+        assert_eq!(space.memory.reads, [(7, 0), (7, 1), (7, 2)]);
         // A loader maps the data segment over it, then the zero-filled rest.
         let data = at as u64 + 0x1000;
-        let (at, reads) = with_file(&mut space, call(data, 0x1000, 3, MAP_PRIVATE | MAP_FIXED, 0x1000), Ok(LIBRARY));
-        assert_eq!((at as u64, reads), (data, [(0x1000, 0x804)].to_vec()));
+        let at = with_file(&mut space, call(data, 0x1000, 3, MAP_PRIVATE | MAP_FIXED, 0x1000), Ok(LIBRARY));
+        assert_eq!(at as u64, data);
         assert!(space.accessible(data, 0x1000, true) && !space.accessible(data + 0x1000, 1, true));
+        assert_eq!(space.memory.reads[3..], [(7, 1)]);
     }
 
     #[test]
@@ -994,16 +935,16 @@ mod tests {
             (Ok(write_only), 1, MAP_PRIVATE, EACCES),
             (Ok(LIBRARY), 3, MAP_SHARED, EACCES),
         ] {
-            assert_eq!(with_file(&mut space, call(0, 1, protection, flags, 0), file).0, error);
+            assert_eq!(with_file(&mut space, call(0, 1, protection, flags, 0), file), error);
         }
-        let (at, _) = with_file(&mut space, call(0, 1, 1, MAP_SHARED, 0), Ok(LIBRARY));
+        let at = with_file(&mut space, call(0, 1, 1, MAP_SHARED, 0), Ok(LIBRARY));
         assert_eq!(mprotect(&mut space, at as u64, PAGE, PROT_READ | PROT_WRITE), EACCES);
-        let (at, _) = with_file(&mut space, call(0, PAGE, 1, MAP_SHARED, PAGE), Ok(both));
+        let at = with_file(&mut space, call(0, PAGE, 1, MAP_SHARED, PAGE), Ok(both));
         assert_eq!(entry(&space, at as u64) & FRAME_MASK, SHARED_DATA + PAGE);
         assert_eq!(mprotect(&mut space, at as u64, PAGE, PROT_READ | PROT_WRITE), 0);
         assert!(space.accessible(at as u64, PAGE, true));
         assert!(space.has_borrowed_mapping(SHARED_DATA + PAGE, SHARED_DATA + 2 * PAGE));
-        let (at, _) = with_file(&mut space, call(0, 1, 1, MAP_PRIVATE, 0), Ok(LIBRARY));
+        let at = with_file(&mut space, call(0, 1, 1, MAP_PRIVATE, 0), Ok(LIBRARY));
         assert_eq!(mprotect(&mut space, at as u64, PAGE, PROT_READ | PROT_WRITE), 0);
         assert!(space.accessible(at as u64, PAGE, true));
     }
@@ -1013,12 +954,12 @@ mod tests {
         let mut pool = pool();
         let mut space = space(&mut pool);
         let free = space.pool.free_count();
-        let (at, reads) = with_file(
+        let at = with_file(
             &mut space,
             call(0, PAGE, 3, MAP_SHARED, PAGE),
             Ok(File { writable: true, ..LIBRARY }),
         );
-        assert_eq!(reads, Vec::<(u64, u64)>::new());
+        assert!(space.memory.reads.is_empty());
         assert_eq!(at as u64, TOP - PAGE);
         assert_eq!(entry(&space, at as u64) & (FRAME_MASK | BORROWED_FLAG), SHARED_DATA + PAGE | BORROWED_FLAG);
         assert!(space.accessible(at as u64, PAGE, true));
@@ -1033,22 +974,24 @@ mod tests {
     fn shared_file_mappings_cannot_extend_past_the_final_file_page() {
         let mut pool = pool();
         let mut space = space(&mut pool);
-        let (result, reads) = with_file(&mut space, call(0, 2 * PAGE, 1, MAP_SHARED, PAGE), Ok(LIBRARY));
+        let result = with_file(&mut space, call(0, 2 * PAGE, 1, MAP_SHARED, PAGE), Ok(LIBRARY));
         assert_eq!(result, ENODEV);
-        assert!(reads.is_empty());
+        assert!(space.memory.reads.is_empty());
         assert!(space.is_free(TOP - PAGE, TOP));
     }
 
     #[test]
-    fn a_read_error_is_returned_and_unmaps_the_range() {
+    fn a_page_that_cannot_be_read_is_not_accessible_until_it_can() {
         let mut pool = pool();
         let mut space = space(&mut pool);
-        let frame = call(0, 0x2000, 1, MAP_PRIVATE, 0);
-        let result = mmap(&mut space, &frame, ARENA, Some(Ok(LIBRARY)), |from, _, _| {
-            if from == 0 { Ok(()) } else { Err(-5) }
-        }, |_, _, _| Err(ENODEV));
-        assert_eq!(result, -5);
-        assert!(space.is_free(TOP - 0x2000, TOP));
+        let at = with_file(&mut space, call(0, PAGE, 1, MAP_PRIVATE, 0), Ok(LIBRARY)) as u64;
+        let (page, free) = (entry(&space, at), space.pool.free_count());
+        space.memory.read_error = Some(-5);
+        assert_eq!(space.provide(at, false, false), Outcome::Failed);
+        assert!(!space.accessible(at, 1, false));
+        assert_eq!((entry(&space, at), space.pool.free_count()), (page, free));
+        space.memory.read_error = None;
+        assert!(space.accessible(at, 1, false));
     }
 
     fn remap(space: &mut Space<'_>, old: u64, sizes: (u64, u64), flags: u64, target: u64) -> i64 {
@@ -1122,15 +1065,15 @@ mod tests {
         let at = 0x3000_0000;
         assert_eq!(mmap_tracked(
             &mut space, &mut mappings, &call(at, PAGE, PROT_READ, MAP_PRIVATE, 0), ARENA,
-            Some(Ok(LIBRARY)), |_, _, _, _| Ok(()), |_, _, _| Err(ENODEV),
+            Some(Ok(LIBRARY)), |_, _, _| Err(ENODEV),
         ) as u64, at);
         assert!(mappings.at(at).is_none());
         // Nothing knows the file of these pages, so they stay as they are.
         let page = entry(&space, at);
-        assert_eq!(discard_tracked(&mut space, &mappings, at, PAGE, |_, _, _, _| Err(-5), |_| Err(-5)), 0);
+        assert_eq!(discard_tracked(&mut space, &mappings, at, PAGE), 0);
         assert_eq!(entry(&space, at), page);
         let grow = IrqFrame { rdi: at, rsi: PAGE, rdx: 2 * PAGE, ..IrqFrame::default() };
-        assert_eq!(mremap_tracked(&mut space, &mut mappings, &grow, ARENA, |_, _, _, _| Ok(()), |_| Ok(0)), ENOMEM);
+        assert_eq!(mremap_tracked(&mut space, &mut mappings, &grow, ARENA), ENOMEM);
         assert_eq!(munmap_tracked(&mut space, &mut mappings, 0x2000_0000, PAGE), 0);
         assert!(mappings.at(0x2000_0000).is_none() && mappings.at(0x2000_0000 + 2 * PAGE).is_some());
     }
@@ -1143,14 +1086,14 @@ mod tests {
         let (at, to) = (0x2000_0000, 0x3000_0000);
         assert_eq!(mmap_tracked(
             &mut space, &mut mappings, &call(at, 3 * PAGE, PROT_READ, MAP_PRIVATE, 0), ARENA,
-            Some(Ok(LIBRARY)), |_, _, _, _| Ok(()), |_, _, _| Err(ENODEV),
+            Some(Ok(LIBRARY)), |_, _, _| Err(ENODEV),
         ) as u64, at);
         let frame = IrqFrame {
             rdi: at + PAGE, rsi: PAGE, rdx: PAGE, r10: MREMAP_MAYMOVE | MREMAP_FIXED, r8: to,
             ..IrqFrame::default()
         };
         assert_eq!(mremap_tracked(
-            &mut space, &mut mappings, &frame, ARENA, |_, _, _, _| Err(-5), |_| Err(-5),
+            &mut space, &mut mappings, &frame, ARENA,
         ) as u64, to);
         assert_eq!(mappings.exact(to, to + PAGE).unwrap().offset(), PAGE);
         assert_eq!(mappings.exact(at, at + PAGE).unwrap().offset(), 0);
@@ -1166,47 +1109,29 @@ mod tests {
         let at = 0x2000_0000;
         assert_eq!(mmap_tracked(
             &mut space, &mut mappings, &call(at, PAGE, PROT_READ, MAP_PRIVATE, 0), ARENA,
-            Some(Ok(LIBRARY)), |_, _, _, _| Ok(()), |_, _, _| Err(ENODEV),
+            Some(Ok(LIBRARY)), |_, _, _| Err(ENODEV),
         ) as u64, at);
-        let mut reads = 0;
-        assert_eq!(discard_tracked(
-            &mut space, &mappings, LOWEST, USER_END - LOWEST,
-            |_, _, _, _| { reads += 1; Ok(()) }, |_| Ok(LIBRARY.size),
-        ), ENOMEM);
-        assert_eq!(reads, 1);
+        assert!(space.accessible(at, PAGE, false));
+        assert_eq!(discard_tracked(&mut space, &mappings, LOWEST, USER_END - LOWEST), ENOMEM);
+        assert!(space.accessible(at, PAGE, false));
+        assert_eq!(space.memory.reads, [(7, 0), (7, 0)]);
     }
 
     #[test]
-    fn private_file_mapping_growth_keeps_the_file_offset_and_zero_fills_past_eof() {
+    fn private_file_mapping_growth_keeps_the_file_offset() {
         let mut pool = pool();
         let mut space = space(&mut pool);
         let mut mappings = FileMappings::EMPTY;
         let at = 0x2000_0000;
-        let mut reads = Vec::new();
-        let mapped = mmap_tracked(
+        assert_eq!(mmap_tracked(
             &mut space, &mut mappings, &call(at, PAGE, PROT_READ, MAP_PRIVATE, 0), ARENA,
-            Some(Ok(LIBRARY)),
-            |node, from, count, _| { reads.push((node, from, count)); Ok(()) },
-            |_, _, _| Err(ENODEV),
-        );
-        assert_eq!(mapped as u64, at);
-        assert_eq!(reads, [(LIBRARY.node, 0, PAGE)].to_vec());
-
-        let grown = mremap_tracked(
-            &mut space, &mut mappings,
-            &IrqFrame { rdi: at, rsi: PAGE, rdx: 3 * PAGE, ..IrqFrame::default() },
-            ARENA,
-            |node, from, count, _| { reads.push((node, from, count)); Ok(()) },
-            |_| Ok(LIBRARY.size),
-        );
-        assert_eq!(grown as u64, at);
-        assert_eq!(reads, [
-            (LIBRARY.node, 0, PAGE),
-            (LIBRARY.node, PAGE, 0x804),
-        ].to_vec());
-        assert!(space.is_mapped(at, at + 3 * PAGE));
+            Some(Ok(LIBRARY)), |_, _, _| Err(ENODEV),
+        ) as u64, at);
+        let grow = IrqFrame { rdi: at, rsi: PAGE, rdx: 3 * PAGE, ..IrqFrame::default() };
+        assert_eq!(mremap_tracked(&mut space, &mut mappings, &grow, ARENA) as u64, at);
+        assert!(space.accessible(at, 3 * PAGE, false));
+        assert_eq!(space.memory.reads, [(7, 0), (7, 1), (7, 2)]);
         assert_eq!(mappings.exact(at, at + 3 * PAGE).unwrap().offset(), 0);
-        assert_eq!(mappings.at(at + 2 * PAGE).unwrap().offset(), 0);
     }
 
     #[test]
@@ -1215,32 +1140,20 @@ mod tests {
         let mut space = space(&mut pool);
         let mut mappings = FileMappings::EMPTY;
         let at = 0x2000_0000;
-        let mut reads = Vec::new();
         assert_eq!(mmap_tracked(
             &mut space, &mut mappings, &call(at, PAGE, PROT_READ, MAP_PRIVATE, PAGE), ARENA,
-            Some(Ok(LIBRARY)),
-            |node, from, count, _| { reads.push((node, from, count)); Ok(()) },
-            |_, _, _| Err(ENODEV),
+            Some(Ok(LIBRARY)), |_, _, _| Err(ENODEV),
         ) as u64, at);
         space.map_zero(at + PAGE, at + 2 * PAGE, RW).unwrap();
 
-        let moved = mremap_tracked(
-            &mut space, &mut mappings,
-            &IrqFrame {
-                rdi: at, rsi: PAGE, rdx: 2 * PAGE, r10: MREMAP_MAYMOVE,
-                ..IrqFrame::default()
-            },
-            ARENA,
-            |node, from, count, _| { reads.push((node, from, count)); Ok(()) },
-            |_| Ok(LIBRARY.size),
-        );
+        let grow = IrqFrame {
+            rdi: at, rsi: PAGE, rdx: 2 * PAGE, r10: MREMAP_MAYMOVE, ..IrqFrame::default()
+        };
         let new = TOP - 2 * PAGE;
-        assert_eq!(moved as u64, new);
-        assert_eq!(reads, [
-            (LIBRARY.node, PAGE, 0x804),
-        ].to_vec());
+        assert_eq!(mremap_tracked(&mut space, &mut mappings, &grow, ARENA) as u64, new);
         assert!(space.is_free(at, at + PAGE));
-        assert!(space.is_mapped(new, new + 2 * PAGE));
+        assert!(space.accessible(new, 2 * PAGE, false));
+        assert_eq!(space.memory.reads, [(7, 1), (7, 2)]);
         assert_eq!(mappings.exact(new, new + 2 * PAGE).unwrap().offset(), PAGE);
     }
 
@@ -1252,7 +1165,7 @@ mod tests {
         let at = 0x2000_0000;
         assert_eq!(mmap_tracked(
             &mut space, &mut mappings, &call(at, 3 * PAGE, PROT_READ, MAP_PRIVATE, 0), ARENA,
-            Some(Ok(LIBRARY)), |_, _, _, _| Ok(()), |_, _, _| Err(ENODEV),
+            Some(Ok(LIBRARY)), |_, _, _| Err(ENODEV),
         ) as u64, at);
         assert_eq!(munmap_tracked(&mut space, &mut mappings, at + PAGE, PAGE), 0);
         assert!(mappings.at(at).is_some());
@@ -1272,43 +1185,16 @@ mod tests {
         let mut space = space(&mut pool);
         let mut mappings = FileMappings::EMPTY;
         let at = 0x2000_0000;
-        let mut reads = Vec::new();
         assert_eq!(mmap_tracked(
             &mut space, &mut mappings, &call(at, PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE, 0), ARENA,
-            Some(Ok(LIBRARY)),
-            |node, from, count, _| { reads.push((node, from, count)); Ok(()) },
-            |_, _, _| Err(ENODEV),
+            Some(Ok(LIBRARY)), |_, _, _| Err(ENODEV),
         ) as u64, at);
-        let original_frame = entry(&space, at) & FRAME_MASK;
-        assert_eq!(discard_tracked(
-            &mut space, &mappings, at, PAGE,
-            |node, from, count, _| { reads.push((node, from, count)); Ok(()) },
-            |_| Ok(LIBRARY.size),
-        ), 0);
-        let restored_frame = entry(&space, at) & FRAME_MASK;
-        assert_ne!(restored_frame, original_frame);
-        assert_eq!(reads, [
-            (LIBRARY.node, 0, PAGE),
-            (LIBRARY.node, 0, PAGE),
-        ].to_vec());
-    }
-
-    #[test]
-    fn failed_private_file_restore_preserves_the_mapping_and_reports_the_read_error() {
-        let mut pool = pool();
-        let mut space = space(&mut pool);
-        let mut mappings = FileMappings::EMPTY;
-        let at = 0x2000_0000;
-        assert_eq!(mmap_tracked(
-            &mut space, &mut mappings, &call(at, PAGE, PROT_READ, MAP_PRIVATE, 0), ARENA,
-            Some(Ok(LIBRARY)), |_, _, _, _| Ok(()), |_, _, _| Err(ENODEV),
-        ) as u64, at);
-        let before = entry(&space, at);
-        assert_eq!(discard_tracked(
-            &mut space, &mappings, at, PAGE, |_, _, _, _| Err(-5),
-            |_| Ok(LIBRARY.size),
-        ), -5);
-        assert_eq!(entry(&space, at), before);
+        let free = space.pool.free_count();
+        assert!(space.accessible(at, PAGE, true));
+        assert_eq!(discard_tracked(&mut space, &mappings, at, PAGE), 0);
+        assert_eq!(space.pool.free_count(), free);
+        assert!(space.accessible(at, PAGE, true));
+        assert_eq!(space.memory.reads, [(7, 0), (7, 0)]);
         assert_eq!(mappings.exact(at, at + PAGE).unwrap().node_index(), LIBRARY.node_index);
     }
 
@@ -1318,6 +1204,7 @@ mod tests {
         let mut space = space(&mut pool);
         let at = 0x2000_0000;
         space.map_zero(at, at + 3 * PAGE, RW).unwrap();
+        assert!(space.accessible(at, PAGE, true));
         let first = entry(&space, at);
         assert_eq!(remap(&mut space, at, (3 * PAGE, PAGE + 1), 0, 0) as u64, at);
         assert!(space.is_mapped(at, at + 2 * PAGE) && space.is_free(at + 2 * PAGE, at + 3 * PAGE));
@@ -1342,7 +1229,7 @@ mod tests {
         let mut space = space(&mut pool);
         let both = MREMAP_MAYMOVE | MREMAP_FIXED;
         for flags in [MAP_PRIVATE, MAP_SHARED] {
-            let (at, _) = with_file(&mut space, call(0, PAGE, 1, flags, 0), Ok(LIBRARY));
+            let at = with_file(&mut space, call(0, PAGE, 1, flags, 0), Ok(LIBRARY));
             let page = entry(&space, at as u64);
             assert_eq!(remap(&mut space, at as u64, (PAGE, 2 * PAGE), MREMAP_MAYMOVE, 0), ENOMEM);
             assert_eq!(remap(&mut space, at as u64, (PAGE, PAGE), both, LOWEST) as u64, LOWEST);

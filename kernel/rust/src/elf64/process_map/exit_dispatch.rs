@@ -7,7 +7,7 @@ use crate::cpu::timer_irq::BSP_TIMER_VECTOR;
 use crate::irq_frame::IrqFrame;
 use crate::process::fault;
 #[cfg(target_os = "none")]
-use crate::process::kernel as process;
+use crate::{mm::user_memory::Outcome, process::kernel as process};
 use crate::mm::records::{
     PagingSpaceInfo, PAGING_SPACE_FLAG_EVER_ACTIVATED, PAGING_SPACE_FLAG_SEALED,
     PAGING_SPACE_FLAG_VALID,
@@ -102,8 +102,12 @@ pub unsafe extern "sysv64" fn kernel_user_exit_handler(frame: *mut IrqFrame) -> 
     let caused = if matches!(vector, SYSCALL | BSP_TIMER_VECTOR) {
         None
     } else {
+        let outcome = process::provide_page(frame_ref);
+        if outcome == Outcome::Ready {
+            return HANDLED;
+        }
         let Some(caused) = process::read_fault(frame_ref) else { return INVALID };
-        Some(caused)
+        Some(if outcome == Outcome::Failed { caused.without_memory() } else { caused })
     };
 
     // SAFETY: the frame pointer was checked above and the entry stub
