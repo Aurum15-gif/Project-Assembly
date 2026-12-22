@@ -308,7 +308,7 @@ pub unsafe extern "sysv64" fn ext4_user_mark_private_mapping(row: u64) -> i64 {
 
 /// Stable compact identifier for a pinned ext4 row while a private VMA exists.
 #[cfg(target_os = "none")]
-pub(super) fn mapping_index(row: u64) -> Option<u8> {
+pub(crate) fn mapping_index(row: u64) -> Option<u8> {
     // SAFETY: the descriptor pins the row for mmap, and the namespace is serialized.
     if !unsafe { published_row(row) } {
         return None;
@@ -321,7 +321,7 @@ pub(super) fn mapping_index(row: u64) -> Option<u8> {
 
 /// Reconstitute a row pointer from a private VMA's stable namespace index.
 #[cfg(target_os = "none")]
-pub(super) fn mapping_row(index: u8) -> Option<u64> {
+pub(crate) fn mapping_row(index: u8) -> Option<u64> {
     if u32::from(index) >= MAX_NODES {
         return None;
     }
