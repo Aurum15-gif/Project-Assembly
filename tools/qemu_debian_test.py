@@ -111,7 +111,9 @@ DOWNLOAD = (
 
 # The real internet is not under the control of this test, so this only reports.
 INTERNET = (
-    b"curl -sS -m 30 https://example.com | grep -o '<h1>.*</h1>'; printf 'PA_DEBIAN_%s\\n' INTERNET\n"
+    b"curl -sS -m 30 -w '\\n%{http_code} from %{remote_ip} after %{time_total} s\\n' https://example.com > page 2>&1;"
+    b" grep -o '<h1>.*</h1>' page || { cat /etc/resolv.conf; tail -c 1000 page; };"
+    b" printf 'PA_DEBIAN_%s\\n' INTERNET\n"
 )
 
 FILE = b"".join(hashlib.sha256(str(number).encode()).digest() for number in range(250_000))
@@ -384,6 +386,8 @@ def run(args: argparse.Namespace) -> str:
                     title = b"<h1>Example Domain</h1>"
                     reached = answers(INTERNET, [title, b"PA_DEBIAN_INTERNET"], 40)
                     print(f"https://example.com: {'reached' if reached else 'not reached'}")
+                    if not reached:
+                        print(last_lines(args.serial_log, 20))
                 return "READY"
             finally:
                 _stop_process(process)

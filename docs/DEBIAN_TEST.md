@@ -47,7 +47,7 @@ sends a UDP datagram to the harness and prints the answer; if that fails, the te
 ends with NO_NETWORK. Then `curl` gets the certificate of a server in the harness,
 downloads 8 MB from it with HTTPS and sends them back; both sides compare the
 contents, and a difference ends the test with NO_DOWNLOAD. Finally `curl` tries
-`https://example.com`. The harness prints whether that worked, but the result of
+`https://example.com`. The harness prints whether that worked, and if not what `curl` said, but the result of
 the test does not depend on it, because the internet can fail.
 Kernel READY alone, a timeout, a failed login, or a missing fixture fails.
 Serial and QEMU stderr are retained in build/debian-test.*.log.
