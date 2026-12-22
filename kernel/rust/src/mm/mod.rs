@@ -29,6 +29,8 @@ pub mod direct_map_cache;
 pub mod direct_map_build;
 pub mod bucket_delta;
 pub mod direct_map_estimate;
+#[cfg(target_os = "none")]
+pub mod allocator_start;
 pub mod boot_plan;
 pub mod device_claim;
 pub mod device_map;
