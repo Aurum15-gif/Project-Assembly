@@ -30,8 +30,10 @@ util-linux `setsid --ctty --wait` to establish a session and acquire that
 already-open terminal through the kernel before execing stock login. Optional
 `pam_exec` probes immediately before and after Debian's unchanged
 `common-auth` stack record only PAM_USER, PAM_TTY and passwd/shadow lookup
-status. They emit no password data and cannot bypass or turn a failed
-authentication into success. `make clean` removes
+status. The probe is launched through the ELF `/bin/sh` (the kernel does not
+execute shebang scripts directly) and uses PAM's stdout conversation channel
+because `pam_exec` runs its helper in a detached session. It emits no password
+data and cannot bypass or turn a failed authentication into success. `make clean` removes
 build outputs, not this fixture; remove the cache separately when desired.
 If the cached image is stale, remove it before rebuilding.
 

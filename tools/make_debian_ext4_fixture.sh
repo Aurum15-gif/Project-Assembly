@@ -137,28 +137,26 @@ chmod 0755 "$CONTENT/usr/local/sbin/pa-stage7-login"
 cat > "$CONTENT/usr/local/sbin/pa-stage7-pam-probe" <<'PAMPROBE'
 #!/bin/sh
 phase=${1:-unknown}
-{
-    printf 'PA_DEBIAN_PAM_PHASE=%s USER=%s TTY=%s\n' "$phase" "${PAM_USER:-<unset>}" "${PAM_TTY:-<unset>}"
-    if [ "${PAM_USER:-}" = stage7 ]; then
-        echo PA_DEBIAN_PAM_USER_STAGE7
-    else
-        echo PA_DEBIAN_PAM_USER_UNEXPECTED
-    fi
-    if [ -n "${PAM_USER:-}" ] && /usr/bin/getent passwd "$PAM_USER" >/dev/null 2>&1; then
-        echo PA_DEBIAN_PAM_PASSWD_LOOKUP_OK
-    else
-        echo PA_DEBIAN_PAM_PASSWD_LOOKUP_FAILED
-    fi
-    shadow_line=
-    if [ -n "${PAM_USER:-}" ]; then
-        shadow_line=$(/usr/bin/getent shadow "$PAM_USER" 2>/dev/null) || true
-    fi
-    case "$shadow_line" in
-        stage7:\$6\$*) echo PA_DEBIAN_PAM_SHADOW_SHA512_OK ;;
-        '') echo PA_DEBIAN_PAM_SHADOW_LOOKUP_FAILED ;;
-        *) echo PA_DEBIAN_PAM_SHADOW_FORMAT_UNEXPECTED ;;
-    esac
-} > /dev/tty 2>/dev/null || true
+printf 'PA_DEBIAN_PAM_PHASE=%s USER=%s TTY=%s\n' "$phase" "${PAM_USER:-<unset>}" "${PAM_TTY:-<unset>}"
+if [ "${PAM_USER:-}" = stage7 ]; then
+    echo PA_DEBIAN_PAM_USER_STAGE7
+else
+    echo PA_DEBIAN_PAM_USER_UNEXPECTED
+fi
+if [ -n "${PAM_USER:-}" ] && /usr/bin/getent passwd "$PAM_USER" >/dev/null 2>&1; then
+    echo PA_DEBIAN_PAM_PASSWD_LOOKUP_OK
+else
+    echo PA_DEBIAN_PAM_PASSWD_LOOKUP_FAILED
+fi
+shadow_line=
+if [ -n "${PAM_USER:-}" ]; then
+    shadow_line=$(/usr/bin/getent shadow "$PAM_USER" 2>/dev/null) || true
+fi
+case "$shadow_line" in
+    stage7:\$6\$*) echo PA_DEBIAN_PAM_SHADOW_SHA512_OK ;;
+    '') echo PA_DEBIAN_PAM_SHADOW_LOOKUP_FAILED ;;
+    *) echo PA_DEBIAN_PAM_SHADOW_FORMAT_UNEXPECTED ;;
+esac
 exit 0
 PAMPROBE
 chmod 0755 "$CONTENT/usr/local/sbin/pa-stage7-pam-probe"
@@ -167,10 +165,10 @@ if [[ ! -f "$LOGIN_PAM" ]]; then
     echo 'Debian PAM login policy is missing.' >&2
     exit 1
 fi
-sed -i '/^auth[[:space:]].*pam_nologin\.so/a auth optional pam_exec.so /usr/local/sbin/pa-stage7-pam-probe pre' "$LOGIN_PAM"
-sed -i '/^@include common-auth$/a auth optional pam_exec.so /usr/local/sbin/pa-stage7-pam-probe post' "$LOGIN_PAM"
-grep -Fxq 'auth optional pam_exec.so /usr/local/sbin/pa-stage7-pam-probe pre' "$LOGIN_PAM"
-grep -Fxq 'auth optional pam_exec.so /usr/local/sbin/pa-stage7-pam-probe post' "$LOGIN_PAM"
+sed -i '/^auth[[:space:]].*pam_nologin\.so/a auth optional pam_exec.so stdout /bin/sh /usr/local/sbin/pa-stage7-pam-probe pre' "$LOGIN_PAM"
+sed -i '/^@include common-auth$/a auth optional pam_exec.so stdout /bin/sh /usr/local/sbin/pa-stage7-pam-probe post' "$LOGIN_PAM"
+grep -Fxq 'auth optional pam_exec.so stdout /bin/sh /usr/local/sbin/pa-stage7-pam-probe pre' "$LOGIN_PAM"
+grep -Fxq 'auth optional pam_exec.so stdout /bin/sh /usr/local/sbin/pa-stage7-pam-probe post' "$LOGIN_PAM"
 cat > "$CONTENT/etc/inittab" <<'INITTAB'
 id:2:initdefault:
 si::sysinit:/usr/local/sbin/pa-stage7-init
