@@ -1,5 +1,6 @@
 //! The controller's memory and registers, and its start during boot.
 
+use super::device::{self, Context, Input, Kind, Request, MAX_INPUTS};
 use super::*;
 use crate::pci_info::PciXhciInfo;
 use crate::serial::hardware::{arch_serial_write, arch_serial_write_hex64};
@@ -11,7 +12,11 @@ use core::sync::atomic::{fence, Ordering};
 const BUDGET: u32 = 0x0100_0000;
 /// Register reads, each up to a microsecond, while devices show up.
 const SETTLE_READS: u32 = 200_000;
+/// The same for the 10 ms that a device may need after a reset or a new
+/// address.
+const RECOVERY_READS: u32 = 20_000;
 const PAGE: usize = 4096;
+const MAX_DEVICES: usize = 8;
 const MAX_SCRATCHPADS: usize = 64;
 
 extern "sysv64" {
@@ -29,6 +34,26 @@ struct Dma {
     events: [Trb; RING_ENTRIES],
     event_table: [u64; PAGE / 8],
     scratchpads: [[u8; PAGE]; MAX_SCRATCHPADS],
+    input: [u32; PAGE / 4],
+    devices: [DevicePages; MAX_DEVICES],
+}
+
+/// The pages of one device.
+#[repr(C, align(4096))]
+struct DevicePages {
+    contexts: [u8; PAGE],
+    control: [Trb; RING_ENTRIES],
+    reports: [[Trb; RING_ENTRIES]; MAX_INPUTS],
+    buffer: [u8; PAGE],
+}
+
+impl DevicePages {
+    const ZERO: Self = Self {
+        contexts: [0; PAGE],
+        control: [[0; 4]; RING_ENTRIES],
+        reports: [[[0; 4]; RING_ENTRIES]; MAX_INPUTS],
+        buffer: [0; PAGE],
+    };
 }
 static mut DMA: Dma = Dma {
     contexts: [0; PAGE / 8],
@@ -37,6 +62,8 @@ static mut DMA: Dma = Dma {
     events: [[0; 4]; RING_ENTRIES],
     event_table: [0; PAGE / 8],
     scratchpads: [[0; PAGE]; MAX_SCRATCHPADS],
+    input: [0; PAGE / 4],
+    devices: [DevicePages::ZERO; MAX_DEVICES],
 };
 
 /// The address of a kernel symbol, without a load from the GOT.
@@ -89,7 +116,7 @@ impl Registers for Window {
     }
 }
 
-/// The command ring's entries.
+/// The entries of a ring that the software fills.
 struct Entries(*mut Trb);
 
 impl Ring for Entries {
@@ -144,6 +171,154 @@ impl Controller {
             self.io.pause();
         }
         None
+    }
+}
+
+/// A device while it is set up.
+struct Device {
+    slot: u8,
+    speed: Speed,
+    port: u8,
+    pages: *mut DevicePages,
+    control: Producer,
+}
+
+impl Controller {
+    fn settle(&mut self, reads: u32) {
+        for _ in 0..reads {
+            self.io.read(self.layout.operational + STATUS);
+        }
+    }
+
+    /// Run a command about a device whose changed contexts are `contexts`,
+    /// each with its index. Index 0 is the slot.
+    fn configure(&mut self, kind: u32, slot: u8, contexts: &[(u8, Context)]) -> Option<()> {
+        let words = usize::from(self.layout.context_bytes) / 4;
+        // SAFETY: the page belongs to the driver, and the controller reads it
+        // only during the command below, which has ended when this returns.
+        let input = unsafe {
+            let dma = address!(DMA) as *mut Dma;
+            &mut *addr_of_mut!((*dma).input)
+        };
+        input.fill(0);
+        for (index, context) in contexts {
+            // The second word says which contexts to use. They follow the
+            // block that this word is in.
+            *input.get_mut(1)? |= 1u32 << *index;
+            let start = (usize::from(*index) + 1) * words;
+            input.get_mut(start..start + context.len())?.copy_from_slice(context);
+        }
+        let command = device::slot_command(kind, slot, input.as_ptr() as u64);
+        self.run(command)?.ok().map(|_| ())
+    }
+
+    /// Run one request on endpoint 0. Data arrives in the device's buffer.
+    fn request(&mut self, device: &mut Device, request: Request) -> Option<()> {
+        // SAFETY: only the addresses of the device's own pages.
+        let (ring, buffer) = unsafe {
+            (addr_of_mut!((*device.pages).control) as u64, addr_of_mut!((*device.pages).buffer) as u64)
+        };
+        for trb in request.stages(buffer).into_iter().flatten() {
+            device.control.push(&mut Entries(ring as *mut Trb), ring, trb);
+        }
+        self.io.write(self.layout.doorbells + u32::from(device.slot) * 4, 1);
+        for _ in 0..BUDGET {
+            let ended = self.event().and_then(device::transfer_result)
+                .filter(|end| end.slot == device.slot && end.endpoint == 1);
+            if let Some(end) = ended {
+                return end.result.ok().map(|_| ());
+            }
+            self.io.pause();
+        }
+        None
+    }
+
+    /// Read a descriptor of `length` bytes.
+    fn descriptor<'a>(&mut self, device: &'a mut Device, kind: u8, length: u16) -> Option<&'a [u8]> {
+        let length = length.min(PAGE as u16);
+        self.request(device, Request::descriptor(kind, length))?;
+        // SAFETY: the transfer into this page has ended, and the next one
+        // needs the device that the result borrows.
+        let buffer = unsafe { &*addr_of_mut!((*device.pages).buffer) };
+        buffer.get(..usize::from(length))
+    }
+
+    /// Give the device on an enabled port an address, and make its keyboards
+    /// and mice send their reports. Returns `None` if the device fails.
+    fn set_up(&mut self, port: u8, speed: Speed) -> Option<()> {
+        self.settle(RECOVERY_READS);
+        let slot = self.run(command(TYPE_ENABLE_SLOT))?.ok()?;
+        let index = usize::from(slot.checked_sub(1)?);
+        if index >= MAX_DEVICES || slot > self.layout.slots {
+            return None;
+        }
+        let dma = address!(DMA) as *mut Dma;
+        // SAFETY: the index is in range, and the slot is new, so nothing uses
+        // its pages. Its context pointer is one of the 256 in the page.
+        let (pages, control) = unsafe {
+            let pages = addr_of_mut!((*dma).devices).cast::<DevicePages>().add(index);
+            let contexts = addr_of_mut!((*dma).contexts).cast::<u64>();
+            contexts.add(usize::from(slot)).write_volatile(addr_of_mut!((*pages).contexts) as u64);
+            (pages, addr_of_mut!((*pages).control) as u64)
+        };
+        let mut device = Device { slot, speed, port, pages, control: Producer::NEW };
+        let first = speed.first_packet();
+        self.configure(device::TYPE_ADDRESS_DEVICE, slot, &[
+            (0, device::slot_context(speed, port, 1)),
+            (1, device::control_context(first, control)),
+        ])?;
+        self.settle(RECOVERY_READS);
+
+        let packet = device::control_packet(speed, self.descriptor(&mut device, Request::DEVICE, 8)?)?;
+        if packet != first {
+            self.configure(device::TYPE_EVALUATE_CONTEXT, slot, &[
+                (1, device::control_context(packet, control)),
+            ])?;
+        }
+        let head = self.descriptor(&mut device, Request::CONFIGURATION, 9)?;
+        let length = u16::from_le_bytes([*head.get(2)?, *head.get(3)?]);
+        let configuration = self.descriptor(&mut device, Request::CONFIGURATION, length)?;
+        let value = device::configuration_value(configuration)?;
+        let mut inputs = [None; MAX_INPUTS];
+        for (place, input) in inputs.iter_mut().zip(device::inputs(configuration)) {
+            *place = Some(input);
+        }
+        if inputs.iter().any(Option::is_some) {
+            self.start_inputs(&mut device, value, &inputs)?;
+        }
+        Some(())
+    }
+
+    fn start_inputs(&mut self, device: &mut Device, value: u8, inputs: &[Option<Input>; MAX_INPUTS])
+        -> Option<()> {
+        // The slot, then one endpoint for each input.
+        let mut contexts = [(0, [0; 8]); MAX_INPUTS + 1];
+        let mut count = 1;
+        let mut last = 1;
+        let ring = |place: usize| {
+            // SAFETY: only the address of the device's own page.
+            let rings = unsafe { addr_of_mut!((*device.pages).reports) } as u64;
+            rings + (place * size_of::<[Trb; RING_ENTRIES]>()) as u64
+        };
+        for (place, input) in inputs.iter().enumerate() {
+            let Some(input) = input else { continue };
+            let index = input.endpoint.context_index();
+            let context = device::interrupt_context(device.speed, &input.endpoint, ring(place));
+            *contexts.get_mut(count)? = (index, context);
+            count += 1;
+            last = last.max(index);
+        }
+        *contexts.first_mut()? = (0, device::slot_context(device.speed, device.port, last));
+        self.configure(device::TYPE_CONFIGURE_ENDPOINT, device.slot, contexts.get(..count)?)?;
+        self.request(device, Request::set_configuration(value))?;
+        for input in inputs.iter().flatten() {
+            self.request(device, Request::set_boot_protocol(input.interface))?;
+            print(match input.kind {
+                Kind::Keyboard => c"Project Assembly: USB keyboard is set up\r\n",
+                Kind::Mouse => c"Project Assembly: USB mouse is set up\r\n",
+            });
+        }
+        Some(())
     }
 }
 
@@ -204,13 +379,12 @@ fn start_controller(info: &PciXhciInfo) -> Option<Controller> {
     Some(controller)
 }
 
-/// Enable every port with a device and return how many there are.
+/// Enable every port with a device, set the devices up and return how many
+/// there are.
 fn enable_ports(controller: &mut Controller) -> u32 {
     let layout = controller.layout;
     power_ports(&mut controller.io, &layout);
-    for _ in 0..SETTLE_READS {
-        controller.io.read(layout.operational + STATUS);
-    }
+    controller.settle(SETTLE_READS);
     let mut devices = 0;
     for port in 1..=layout.ports {
         if let Some(speed) = enable_port(&mut controller.io, &layout, port, BUDGET) {
@@ -222,6 +396,9 @@ fn enable_ports(controller: &mut Controller) -> u32 {
                 Speed::Super => c"Project Assembly: SuperSpeed USB device",
             });
             print_value(c" on port (hex): ", port.into());
+            if controller.set_up(port, speed).is_none() {
+                print(c"Project Assembly: this USB device could not be set up\r\n");
+            }
         }
     }
     devices

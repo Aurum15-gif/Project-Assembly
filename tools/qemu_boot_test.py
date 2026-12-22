@@ -139,6 +139,8 @@ BOOT_PROGRESS_MARKERS = (
     EXT4_FILE_MARKER,
     EXT4_WRITE_MARKER,
     "Project Assembly: USB controller started and answered a command",
+    "Project Assembly: USB keyboard is set up",
+    "Project Assembly: USB mouse is set up",
     "Project Assembly: USB devices found (hex): 0000000000000002",
     ELF64_PLAN_READY_MARKER,
     ELF64_PAGE_PLAN_READY_MARKER,
