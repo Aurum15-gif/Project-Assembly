@@ -575,8 +575,8 @@ them, so each is built with the first item that does:
   about 120 different ones, because it keeps 128 files' metadata in memory.
 - **Signals and terminals:** stopping and continuing processes (job control),
   the timers of `setitimer` that count processor time, `int3` as `SIGTRAP`.
-- **`/dev`, `/proc`, `/sys`:** `ptmx`, listing the built-in
-  device files; `/proc/self`, per-PID directories, `mounts`, `cpuinfo`, `meminfo`
+- **`/dev`, `/proc`, `/sys`:** `ptmx`, changing the working directory to
+  `/dev/input` or `/dev/dri`; `/proc/self`, per-PID directories, `mounts`, `cpuinfo`, `meminfo`
   and `stat`; a minimal `/sys`; `mount` for all three.
 - **Threads and futex:** `clone3`, futexes with priority inheritance, wake-ups
   for `futex_waitv` and `futex_requeue`, user and group ids of a single thread.
@@ -587,14 +587,14 @@ them, so each is built with the first item that does:
 
 The USB controller starts, and programs can read keyboards and mice from
 `/dev/input/event0` to `event7`. Only the first controller is started, and only
-devices that are plugged in at boot are found. Missing: hubs, plugging in later, `/dev/input` as a directory, the keyboard
-lights, more than the simple reports (extra keys of the SK-8165 keyboard and
+devices that are plugged in at boot are found. Missing: hubs, plugging in
+later, the keyboard lights, more than the simple reports (extra keys of the SK-8165 keyboard and
 buttons of the AW720M mouse).
 
 Programs can draw through `/dev/dri/card0`: dumb buffers, the one mode that the
 firmware set, page flips and partial updates (`make busybox-test` looks at the
 picture). The kernel copies each picture to the firmware's frame buffer at once.
-Missing: `/dev/dri` as a directory, planes and atomic mode setting, a way to
+Missing: planes and atomic mode setting, a way to
 tell when the screen is refreshed, so flips can tear and are not paced, and a
 write-combining mapping of the frame buffer: it is uncached, so a copy of a
 whole picture is slow on the target PC ([docs/SCREEN.md](docs/SCREEN.md)).

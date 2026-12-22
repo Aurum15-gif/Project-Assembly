@@ -27,7 +27,7 @@ fn apply(dirfd: i32, path: Option<u64>, flags: u32, change: AttributeChange) -> 
         }
         _ => false,
     };
-    let named = path.filter(|_| !empty).and_then(super::devices::lookup);
+    let named = path.filter(|_| !empty).and_then(|path| super::devices::lookup(dirfd, path));
     let descriptor = u64::from(dirfd as u32);
     let opened = || {
         super::devices::of_descriptor(super::fd_table::kernel_user_fd_state_impl(descriptor))

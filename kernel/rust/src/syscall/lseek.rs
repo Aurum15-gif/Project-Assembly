@@ -168,6 +168,16 @@ where
         return position as i64;
     }
 
+    if let Some(position) = super::event_files::directory_position(state) {
+        return match seek_position(whence as u32, offset, *position, 0) {
+            Ok(value) => {
+                *position = value;
+                value as i64
+            }
+            Err(error) => error,
+        };
+    }
+
     if fd_table::device_index(kind).is_some() {
         return 0; // As on Linux, these devices have no position.
     }
@@ -220,8 +230,10 @@ where
     if node == 0 {
         return ERRNO_EIO;
     }
-    if let Some(error) = directory_validation_error(validate_directory(position, node)) {
-        return error;
+    if position < super::getdents64::DEVICES_START {
+        if let Some(error) = directory_validation_error(validate_directory(position, node)) {
+            return error;
+        }
     }
     // SAFETY: syscall entry serializes access to this open directory row.
     unsafe { write_u64(row, DIRECTORY_POSITION_OFFSET, position) };

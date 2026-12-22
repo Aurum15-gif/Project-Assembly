@@ -2,7 +2,7 @@
 
 #[cfg(not(test))]
 use super::{
-    ext4_directory, ext4_stream, ext4_times, fd_table, plan_query::kernel_user_range_writable,
+    devices, event_files, ext4_directory, ext4_stream, ext4_times, fd_table, plan_query::kernel_user_range_writable,
     IrqFrame,
 };
 
@@ -155,8 +155,86 @@ impl Directory {
     }
 }
 
+/// Positions in the disk's `/dev` from here on are those of the device files,
+/// which follow the disk's own entries.
+#[cfg(not(test))]
+pub(super) const DEVICES_START: u64 = 1 << 40;
+
+/// List a directory of device files from a position. Returns the new position
+/// and the number of bytes, or the error if there are none.
+#[cfg(not(test))]
+fn list_devices(
+    node: &'static devices::Node, on_disk: bool, mut position: u64, output: u64, room: u64,
+) -> (u64, Result<u64, i64>) {
+    let base = if on_disk { DEVICES_START } else { 0 };
+    let mut written = 0;
+    // The disk's directory has already told `.` and `..`.
+    position = if on_disk { position.max(DEVICES_START + 2) } else { position };
+    while let Some(entry) = usize::try_from(position - base).ok().and_then(|at| node.entry(at)) {
+        let shown = match entry {
+            devices::Entry::Here(node, name) if !on_disk || !is_on_disk(name) => Some((node, name)),
+            _ => None,
+        };
+        if let Some((node, name)) = shown {
+            let kind = if node.is_directory() { DT_DIR } else { DT_CHR };
+            let address = output.wrapping_add(written);
+            match store_device(address, room - written, node.inode(), position + 1, kind, name) {
+                Ok(bytes) => written += bytes,
+                Err(error) => return (position, if written == 0 { Err(error) } else { Ok(written) }),
+            }
+        }
+        position += 1;
+    }
+    (position, Ok(written))
+}
+
+/// Whether the disk's `/dev` has an entry with this name.
+#[cfg(not(test))]
+fn is_on_disk(name: &[u8]) -> bool {
+    const PREFIX: &[u8] = b"/dev/";
+    let mut path = [0; 24];
+    let length = PREFIX.len() + name.len();
+    for (slot, byte) in path.iter_mut().zip(PREFIX.iter().chain(name)) {
+        *slot = *byte;
+    }
+    path.get(..length).is_some_and(|path| devices::disk_file(path).is_some())
+}
+
+#[cfg(not(test))]
+fn store_device(
+    address: u64, room: u64, inode: u32, next: u64, kind: u8, name: &[u8],
+) -> Result<u64, i64> {
+    let length = linux_dirent64_length(name.len() as u16).ok_or(ERRNO_EIO)?;
+    if room < u64::from(length) {
+        return Err(ERRNO_EINVAL);
+    }
+    if kernel_user_range_writable(address, u64::from(length)) == 0 {
+        return Err(ERRNO_EFAULT);
+    }
+    let dest = address as *mut u8;
+    // SAFETY: the whole record was just checked, and it has room for the name
+    // and at least one NUL.
+    unsafe {
+        core::ptr::write_bytes(dest, 0, usize::from(length));
+        dest.cast::<u64>().write_unaligned(u64::from(inode));
+        dest.add(8).cast::<u64>().write_unaligned(next);
+        dest.add(16).cast::<u16>().write_unaligned(length);
+        dest.add(18).write(kind);
+        core::ptr::copy_nonoverlapping(name.as_ptr(), dest.add(19), name.len());
+    }
+    Ok(u64::from(length))
+}
+
 #[cfg(not(test))]
 pub fn kernel_user_getdents64(frame: &IrqFrame) -> i64 {
+    let state = fd_table::kernel_user_fd_state_impl(u64::from(frame.rdi as u32));
+    let room = u64::from(frame.rdx as u32);
+    if let Some(position) = event_files::directory_position(state) {
+        let Some(node) = devices::of_descriptor(state) else { return ERRNO_EIO };
+        let (next, result) = list_devices(node, false, *position, frame.rsi, room);
+        *position = next;
+        return result.map_or_else(|error| error, |bytes| bytes as i64);
+    }
     let row = match fd_table::directory_description(frame.rdi as u32) {
         Ok(row) => row,
         Err(error) => return error,
@@ -177,7 +255,9 @@ pub fn kernel_user_getdents64(frame: &IrqFrame) -> i64 {
         return 0;
     }
     // SAFETY: the process root is active and the caller owns the BSP walk.
-    if unsafe { ext4_stream::ext4_user_validate_directory(position, node) } != 0 {
+    if position < DEVICES_START
+        && unsafe { ext4_stream::ext4_user_validate_directory(position, node) } != 0
+    {
         return ERRNO_EIO;
     }
     let directory = Directory {
@@ -203,6 +283,17 @@ pub fn kernel_user_getdents64(frame: &IrqFrame) -> i64 {
                 // any subsequent failure, including I/O errors.
                 result = error;
                 break;
+            }
+        }
+    }
+    if position >= size && result == 0 && devices::disk_file(b"/dev") == Some(node) {
+        if let Some(root) = devices::root() {
+            let start = position.max(DEVICES_START);
+            let (next, listed) = list_devices(root, true, start, frame.rsi + written, count - written);
+            position = next;
+            match listed {
+                Ok(bytes) => written += bytes,
+                Err(error) => result = error,
             }
         }
     }

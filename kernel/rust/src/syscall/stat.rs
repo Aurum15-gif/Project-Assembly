@@ -101,7 +101,7 @@ impl Stat {
     fn device(node: &devices::Node) -> Self {
         let devices::Attributes { uid, gid, .. } = node.attributes();
         Self {
-            mode: node.mode(), uid, gid, rdev: node.number(), block_size: 4096, nlink: 1,
+            inode: u64::from(node.inode()), mode: node.mode(), uid, gid, rdev: node.number(), block_size: 4096, nlink: 1,
             ..Self::default()
         }
     }
@@ -207,7 +207,7 @@ fn query(frame: &IrqFrame) -> Result<(), i64> {
             if path == 0 {
                 return Err(EFAULT);
             }
-            if let Some(node) = devices::lookup(path) {
+            if let Some(node) = devices::lookup(dirfd, path) {
                 check_output(output, extended)?;
                 Stat::device(node)
             } else {

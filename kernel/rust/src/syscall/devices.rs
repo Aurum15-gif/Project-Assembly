@@ -1,7 +1,8 @@
 //! The device files that exist without a disk: `/dev/console` and friends.
 //!
-//! A path is recognized only when it is written as `/dev/<name>`. These names
-//! come before files of the same name on the mounted disk.
+//! These names come before files of the same name on the mounted disk. A path is
+//! recognized when it is absolute, or relative to an open directory of devices.
+//! `/dev` itself is the disk's directory, if there is one.
 
 use super::fd_table::{FD_CONSOLE, FD_DEVICE};
 use super::fd_table;
@@ -11,11 +12,14 @@ use super::ext4_permissions;
 
 const ENOSPC: i64 = -28;
 const EACCES: i64 = -13;
-const PREFIX: &[u8] = b"/dev/";
 const NAME_BYTES: usize = 12;
-/// The longest path in the table, with its NUL.
-const LONGEST: usize = PREFIX.len() + NAME_BYTES + 1;
+/// The longest spelling of a path that is recognized, with its NUL.
+#[cfg(not(test))]
+const LONGEST: usize = 64;
 const S_IFCHR: u32 = 0o020000;
+const S_IFDIR: u32 = 0o040000;
+/// Inode numbers of the device files, which no small disk has.
+const FIRST_INODE: u32 = 0xFFFF_0000;
 const EXECUTE: u32 = 1;
 
 /// One device file. `state` is what a descriptor for it holds.
@@ -38,6 +42,13 @@ const TERMINAL: u32 = FD_CONSOLE as u32;
 /// Keyboards and mice, with their number.
 const INPUT: u32 = fd_table::FD_EVENT_FILE;
 
+/// The first directory; the others follow. No device has these states.
+const DIRECTORY: u32 = screen::NODE + 1;
+
+const fn directory(short: &[u8], number: u32) -> Node {
+    Node { name: name(short), state: DIRECTORY + number, major: 0, minor: 0, permissions: 0o755 }
+}
+
 /// Pad a name with NULs.
 const fn name(short: &[u8]) -> [u8; NAME_BYTES] {
     let mut padded = [0; NAME_BYTES];
@@ -56,7 +67,7 @@ const fn input(number: u32) -> Node {
 }
 
 /// The first `FD_DEVICE` rows are in the order of their descriptor index.
-static NODES: [Node; 9 + DEVICES] = [
+static NODES: [Node; 12 + DEVICES] = [
     Node { name: name(b"null"), state: FD_DEVICE | NULL, major: 1, minor: 3, permissions: 0o666 },
     Node { name: name(b"zero"), state: FD_DEVICE | ZERO, major: 1, minor: 5, permissions: 0o666 },
     Node { name: name(b"full"), state: FD_DEVICE | FULL, major: 1, minor: 7, permissions: 0o666 },
@@ -68,6 +79,7 @@ static NODES: [Node; 9 + DEVICES] = [
     Node { name: name(b"console"), state: TERMINAL, major: 5, minor: 1, permissions: 0o600 },
     input(0), input(1), input(2), input(3), input(4), input(5), input(6), input(7),
     Node { name: name(b"dri/card0"), state: screen::NODE, major: 226, minor: 0, permissions: 0o660 },
+    directory(b"", 0), directory(b"input", 1), directory(b"dri", 2),
 ];
 
 /// Who owns a device file, and its permission bits.
@@ -82,8 +94,12 @@ pub struct Attributes {
 static mut CHANGED: [Option<Attributes>; NODES.len()] = [None; NODES.len()];
 
 impl Node {
+    fn index(&self) -> Option<usize> {
+        NODES.iter().position(|node| node == self)
+    }
+
     fn changed(&self) -> Option<&'static mut Option<Attributes>> {
-        let index = NODES.iter().position(|node| node == self)?;
+        let index = self.index()?;
         #[cfg(target_os = "none")]
         let table: *mut [Option<Attributes>; NODES.len()];
         #[cfg(target_os = "none")]
@@ -114,7 +130,52 @@ impl Node {
 
     /// The number of a keyboard or mouse.
     pub const fn input(&self) -> Option<usize> {
-        if self.state & INPUT != 0 && !self.is_screen() { Some((self.state & !INPUT) as usize) } else { None }
+        let number = (self.state & !INPUT) as usize;
+        if self.state & INPUT != 0 && number < DEVICES { Some(number) } else { None }
+    }
+
+    pub const fn is_directory(&self) -> bool {
+        self.state >= DIRECTORY && self.state < DIRECTORY + 3
+    }
+
+    pub fn inode(&self) -> u32 {
+        FIRST_INODE + self.index().unwrap_or(0) as u32
+    }
+
+    /// The name beneath `/dev`, which is empty for `/dev` itself.
+    fn path(&self) -> &[u8] {
+        self.name.split(|&byte| byte == 0).next().unwrap_or(&[])
+    }
+
+    /// The name in this directory of a device or directory, if it is there.
+    fn child<'a>(&self, node: &'a Node) -> Option<&'a [u8]> {
+        let path = node.path();
+        let name = match self.path() {
+            b"" => path,
+            own => path.strip_prefix(own)?.strip_prefix(b"/")?,
+        };
+        (!name.is_empty() && !name.contains(&b'/')).then_some(name)
+    }
+
+    /// Whether the computer has this device.
+    #[cfg(not(test))]
+    fn is_there(&self) -> bool {
+        self.input().is_none_or(|device| event_files::is_keyboard(device).is_some())
+            && (!self.is_screen() || event_files::has_screen())
+    }
+
+    /// The entry of a directory at this position, with its name.
+    #[cfg(not(test))]
+    pub fn entry(&'static self, position: usize) -> Option<Entry> {
+        match position {
+            0 => Some(Entry::Here(self, b".")),
+            1 => Some(Entry::Here(root()?, b"..")),
+            _ => {
+                let node = NODES.get(position - 2)?;
+                let name = self.child(node).filter(|_| node.is_there());
+                Some(name.map_or(Entry::Skip, |name| Entry::Here(node, name)))
+            }
+        }
     }
 
     pub fn attributes(&self) -> Attributes {
@@ -123,7 +184,7 @@ impl Node {
     }
 
     pub fn mode(&self) -> u32 {
-        S_IFCHR | self.attributes().permissions
+        (if self.is_directory() { S_IFDIR } else { S_IFCHR }) | self.attributes().permissions
     }
 
     /// The device number as `stat` reports it.
@@ -182,11 +243,46 @@ impl Node {
     }
 }
 
-fn find(path: &[u8]) -> Option<&'static Node> {
-    let name = path.strip_prefix(PREFIX).filter(|name| !name.contains(&0))?;
-    let mut padded = [0; NAME_BYTES];
-    padded.get_mut(..name.len())?.copy_from_slice(name);
-    NODES.iter().find(|node| node.name == padded)
+/// What a position in a directory holds.
+#[cfg(not(test))]
+pub enum Entry {
+    /// Nothing that the directory shows.
+    Skip,
+    Here(&'static Node, &'static [u8]),
+}
+
+/// `/dev` itself.
+#[cfg(not(test))]
+pub fn root() -> Option<&'static Node> {
+    NODES.iter().find(|node| node.state == DIRECTORY)
+}
+
+/// The device or directory that a path names, relative to `base`.
+fn find(path: &[u8], base: Option<&Node>) -> Option<&'static Node> {
+    let mut parts = path.split(|&byte| byte == b'/').filter(|part| !matches!(*part, b"" | b"."));
+    let mut name = [0; NAME_BYTES];
+    let mut length = 0;
+    if path.first() == Some(&b'/') {
+        parts.next().filter(|part| *part == b"dev")?;
+    } else {
+        let start = base.filter(|_| !path.is_empty())?.path();
+        name.get_mut(..start.len())?.copy_from_slice(start);
+        length = start.len();
+    }
+    for part in parts {
+        if part == b".." || part.contains(&0) {
+            return None;
+        }
+        if length != 0 {
+            *name.get_mut(length)? = b'/';
+            length += 1;
+        }
+        name.get_mut(length..length + part.len())?.copy_from_slice(part);
+        length += part.len();
+    }
+    // Only a directory can have a slash after its name.
+    let slash = matches!(path, [.., b'/'] | [.., b'/', b'.']);
+    NODES.iter().find(|node| node.name == name && (node.is_directory() || !slash))
 }
 
 /// The device an open descriptor stands for. A descriptor of the terminal
@@ -194,6 +290,7 @@ fn find(path: &[u8]) -> Option<&'static Node> {
 pub fn of_descriptor(state: u32) -> Option<&'static Node> {
     let kind = match event_files::input_device(state) {
         Some(device) => INPUT | device as u32,
+        None if event_files::directory(state).is_some() => event_files::directory(state)?,
         None if event_files::is_screen(state) => screen::NODE,
         None if fd_table::is_terminal(state) => TERMINAL,
         None => state & 0x7f,
@@ -201,10 +298,28 @@ pub fn of_descriptor(state: u32) -> Option<&'static Node> {
     NODES.iter().find(|node| node.state == kind)
 }
 
-/// The device that a user path names. Any other path, an unreadable one
-/// included, is left to the file system.
+/// Whether the disk has a file with this name.
 #[cfg(not(test))]
-pub fn lookup(path: u64) -> Option<&'static Node> {
+pub fn disk_file(path: &[u8]) -> Option<u64> {
+    #[cfg(target_os = "none")]
+    {
+        // SAFETY: only system calls that walk paths come here, and they run one
+        // at a time with their process's root, descriptors and mount.
+        return unsafe { super::ext4_path::resolve_kernel(path, super::ext4_path::AT_FDCWD, true) }.ok();
+    }
+    #[cfg(not(target_os = "none"))]
+    {
+        let _ = path;
+        // The host harness has no devices but those with a full path.
+        Some(0)
+    }
+}
+
+/// The device or directory of devices that a user path names, relative to an
+/// open directory. Any other path, an unreadable one included, is left to the
+/// file system.
+#[cfg(not(test))]
+pub fn lookup(dirfd: i32, path: u64) -> Option<&'static Node> {
     let mut bytes = [0u8; LONGEST];
     for (offset, slot) in bytes.iter_mut().enumerate() {
         let address = path.checked_add(offset as u64)?;
@@ -214,13 +329,14 @@ pub fn lookup(path: u64) -> Option<&'static Node> {
         // SAFETY: this byte was just checked, and system calls run one at a time.
         *slot = unsafe { (address as *const u8).read_volatile() };
         if *slot == 0 {
-            return bytes.get(..offset).and_then(find).filter(|node| {
-                node.input().is_none_or(|device| event_files::is_keyboard(device).is_some())
-                    && (!node.is_screen() || event_files::has_screen())
-            });
-        }
-        if PREFIX.get(offset).is_some_and(|expected| expected != slot) {
-            return None;
+            let base = if dirfd < 0 {
+                None
+            } else {
+                of_descriptor(fd_table::kernel_user_fd_state_impl(dirfd as u64)).filter(|node| node.is_directory())
+            };
+            let node = find(bytes.get(..offset)?, base).filter(|node| node.is_there())?;
+            let on_disk = node.state == DIRECTORY && base.is_none() && disk_file(b"/dev").is_some();
+            return (!on_disk).then_some(node);
         }
     }
     None
@@ -277,18 +393,43 @@ mod tests {
 
     #[test]
     fn only_whole_device_paths_are_found() {
-        assert_eq!(find(b"/dev/null").map(Node::number), Some(0x103));
-        assert_eq!(find(b"/dev/ttyS0").map(Node::number), Some(0x440));
-        assert_eq!(find(b"/dev/console").map(Node::mode), Some(0o020600));
-        let mouse = find(b"/dev/input/event1").unwrap();
+        assert_eq!(find(b"/dev/null", None).map(Node::number), Some(0x103));
+        assert_eq!(find(b"/dev/ttyS0", None).map(Node::number), Some(0x440));
+        assert_eq!(find(b"/dev/console", None).map(Node::mode), Some(0o020600));
+        let mouse = find(b"/dev/input/event1", None).unwrap();
         assert_eq!((mouse.number(), mouse.mode(), mouse.input()), (0xD41, 0o020660, Some(1)));
-        assert_eq!(find(b"/dev/null").unwrap().input(), None);
-        let screen = find(b"/dev/dri/card0").unwrap();
+        assert_eq!(find(b"/dev/null", None).unwrap().input(), None);
+        let screen = find(b"/dev/dri/card0", None).unwrap();
         assert_eq!((screen.number(), screen.is_screen(), screen.input()), (0xE200, true, None));
         assert!(!mouse.is_screen());
-        for path in [&b"/dev/"[..], b"/dev/input", b"/dev/input/event8", b"/dev/nul", b"/dev/nulls", b"dev/null", b"/etc/null", b""] {
-            assert_eq!(find(path), None);
+        for path in [&b"/"[..], b"/dev/input/event8", b"/dev/null/", b"/dev/null/.", b"/dev/dri/../null", b"/dev/input/event00", b"null", b"/dev/nul", b"/dev/nulls", b"dev/null", b"/etc/null", b""] {
+            assert_eq!(find(path, None), None);
         }
+    }
+
+    #[test]
+    fn directories_have_names_and_entries() {
+        let state = |path: &[u8], base| find(path, base).map(|node| node.state);
+        let input = find(b"/dev/input", None);
+        assert_eq!(input.map(Node::mode), Some(0o040755));
+        for path in [&b"/dev/input/"[..], b"//dev/./input", b"/dev/input/."] {
+            assert_eq!(find(path, None), input);
+        }
+        assert_eq!(state(b"/dev", None), Some(DIRECTORY));
+        assert_eq!(state(b"/dev/", input), Some(DIRECTORY));
+        assert_eq!(state(b"event1", input), Some(INPUT | 1));
+        assert_eq!(state(b".", input), input.map(|node| node.state));
+        assert_eq!((state(b"", input), state(b"card0", input), state(b"..", input)), (None, None, None));
+
+        let names = |path: &[u8]| -> Vec<&'static [u8]> {
+            let directory = find(path, None).unwrap();
+            NODES.iter().filter_map(|node| directory.child(node)).collect()
+        };
+        assert_eq!(names(b"/dev/dri"), [b"card0"]);
+        assert_eq!(names(b"/dev/input").len(), DEVICES);
+        let all = names(b"/dev");
+        assert!(all.contains(&&b"input"[..]) && all.contains(&&b"null"[..]));
+        assert!(!all.iter().any(|name| name.is_empty() || name.contains(&b'/')));
     }
 
     #[test]
@@ -305,14 +446,14 @@ mod tests {
 
     #[test]
     fn permissions_follow_the_owner_and_no_device_is_executable() {
-        let console = find(b"/dev/console").unwrap();
+        let console = find(b"/dev/console", None).unwrap();
         assert_eq!(console.check(6, false, false, true), 0);
         assert_eq!(console.check(6, true, false, false), 0);
         assert_eq!(console.check(4, false, true, false), EACCES);
-        assert_eq!(find(b"/dev/null").unwrap().check(6, false, false, false), 0);
+        assert_eq!(find(b"/dev/null", None).unwrap().check(6, false, false, false), 0);
         assert_eq!(console.check(1, false, false, true), EACCES);
         // Only the group may write to a serial terminal.
-        let serial = find(b"/dev/ttyS0").unwrap();
+        let serial = find(b"/dev/ttyS0", None).unwrap();
         assert_eq!(serial.check(2, false, true, false), 0);
         assert_eq!(serial.check(4, false, true, false), EACCES);
     }

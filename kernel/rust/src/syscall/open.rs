@@ -543,6 +543,13 @@ fn open_device(node: &super::devices::Node, flags: u32) -> i64 {
     if flags & O_CREAT_EXCL == O_CREAT_EXCL {
         return ERRNO_EEXIST;
     }
+    if node.is_directory() {
+        if flags & (O_ACCMODE | O_CREAT) != 0 {
+            return ERRNO_EISDIR;
+        }
+        let denied = node.permission(4);
+        return if denied != 0 { denied } else { super::event_files::open_directory(node.state, flags & O_CLOEXEC) };
+    }
     if flags & O_DIRECTORY != 0 {
         return ERRNO_ENOTDIR;
     }
@@ -581,7 +588,7 @@ fn open_device(node: &super::devices::Node, flags: u32) -> i64 {
 
 #[cfg(not(test))]
 fn open_request(request: OpenRequest) -> i64 {
-    if let Some(node) = super::devices::lookup(request.path) {
+    if let Some(node) = super::devices::lookup(request.dirfd, request.path) {
         return open_device(node, request.flags);
     }
     match lookup_path(

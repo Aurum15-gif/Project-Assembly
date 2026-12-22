@@ -22,6 +22,8 @@ const EAGAIN: i64 = -11;
 const EFAULT: i64 = -14;
 #[cfg(not(test))]
 const ENODEV: i64 = -19;
+#[cfg(not(test))]
+const EISDIR: i64 = -21;
 const EINVAL: i64 = -22;
 #[cfg(not(test))]
 const ENFILE: i64 = -23;
@@ -127,6 +129,8 @@ enum Kind {
     Input(usize),
     /// The screen, which reports finished page flips.
     Screen,
+    /// A directory of device files, by its state there, and the position in it.
+    Directory(u32, u64),
 }
 
 #[derive(Clone, Copy)]
@@ -184,6 +188,35 @@ pub(super) fn input_device(state: u32) -> Option<usize> {
         Kind::Input(device) => Some(device),
         _ => None,
     }
+}
+
+/// The directory of device files that a descriptor stands for.
+pub(super) fn directory(state: u32) -> Option<u32> {
+    if state & super::fd_table::FD_EVENT_FILE == 0 {
+        return None;
+    }
+    match file(state)?.kind {
+        Kind::Directory(node, _) => Some(node),
+        _ => None,
+    }
+}
+
+/// Where the next entry of such a directory comes from.
+#[cfg(not(test))]
+pub(super) fn directory_position(state: u32) -> Option<&'static mut u64> {
+    if state & FD_EVENT_FILE == 0 {
+        return None;
+    }
+    match &mut file(state)?.kind {
+        Kind::Directory(_, position) => Some(position),
+        _ => None,
+    }
+}
+
+/// Open a directory of device files.
+#[cfg(not(test))]
+pub(super) fn open_directory(node: u32, flags: u32) -> i64 {
+    create(Kind::Directory(node, 0), flags)
 }
 
 /// Whether a descriptor stands for the screen.
@@ -418,7 +451,7 @@ pub(super) fn activity(state: u32) -> u32 {
     let Some(file) = file(state) else { return 0 };
     match file.kind {
         Kind::Timer(timer, _) => file.changes.wrapping_add(timer.expiries(now()) as u32),
-        Kind::Input(_) | Kind::Screen => file.changes,
+        Kind::Input(_) | Kind::Screen | Kind::Directory(..) => file.changes,
         _ => file.changes.wrapping_add(sent_signals()),
     }
 }
@@ -678,6 +711,7 @@ pub(super) fn read(fd: u64, buffer: u64, length: u64) -> i64 {
             let row = fd_table::object_index(fd_table::kernel_user_fd_state_impl(u64::from(fd as u32)));
             read_screen(row, buffer, length)
         }
+        Kind::Directory(..) => EISDIR,
         Kind::Free => EBADF,
     };
     fd_table::wait_if_blocking(fd, result)

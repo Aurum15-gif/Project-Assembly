@@ -274,7 +274,7 @@ fn access_common(path: u64, dirfd: i32, mode: u32, flags: u32) -> i64 {
     }
 
     #[cfg(not(test))]
-    if let Some(node) = super::devices::lookup(path) {
+    if let Some(node) = super::devices::lookup(dirfd, path) {
         return node.permission(mode);
     }
     // SAFETY: the resolver copies and validates the user path and checks each
