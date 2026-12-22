@@ -766,6 +766,7 @@ pub unsafe extern "sysv64" fn ext4_snapshot_reusable_row() -> u64 {
                 return row;
             }
             if inode < 11 || r32(row + node::NLINK) != 0 || row == cwd
+                || super::ext4_user::is_mapped(((row - nodes) / NODE_SIZE) as usize)
                 || parked_directories().any(|held| held == row)
                 || open_ext4_rows().any(|held| held == row)
             {

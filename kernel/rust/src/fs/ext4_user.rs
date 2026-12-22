@@ -188,6 +188,15 @@ pub unsafe extern "sysv64" fn ext4_user_mark_data_dirty(row: u64) -> i64 {
 #[no_mangle]
 pub static mut EXT4_SHARED_MAPPING_PINS: [u8; MAX_NODES as usize] = [0; MAX_NODES as usize];
 
+/// Whether a process may still have this row's file mapped, even if it has
+/// neither a name nor a descriptor any more.
+#[cfg(not(test))]
+pub(super) fn is_mapped(index: usize) -> bool {
+    let pins = kernel_symbol_pointer!(EXT4_SHARED_MAPPING_PINS, *const u8);
+    // SAFETY: the index is checked, and the BSP serializes the table.
+    index < MAX_NODES as usize && unsafe { pins.add(index).read_volatile() } != 0
+}
+
 /// Pin an ext4 row for MAP_SHARED. Writable mappings also record that the
 /// row must be marked dirty before every later sync.
 #[no_mangle]
@@ -206,14 +215,15 @@ pub unsafe extern "sysv64" fn ext4_user_mark_shared_mapping(
         return -5;
     };
 
-    if writable != 0 {
-        let state = kernel_symbol_pointer!(kernel_user_snapshot_dirty, *const u8);
-        // SAFETY: the state byte is resident BSS and row is already validated.
-        match unsafe { state.read_volatile() } {
-            0 | 2 => {}
-            1 => return -95, // EOPNOTSUPP: the snapshot already has unsupported metadata.
-            _ => return -5,
-        }
+    let state = kernel_symbol_pointer!(kernel_user_snapshot_dirty, *const u8);
+    // SAFETY: the state byte is resident BSS.
+    let state = unsafe { state.read_volatile() };
+    if state > 2 {
+        return -5;
+    }
+    // In state 1 nothing is written back until the restart, so there is
+    // nothing to schedule: the file lives in memory only.
+    if writable != 0 && state != 1 {
         // Reuse the normal write path's dirty-state transition.
         let status = unsafe { ext4_user_mark_data_dirty(row) };
         if status != 0 {

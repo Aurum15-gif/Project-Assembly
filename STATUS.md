@@ -559,7 +559,8 @@ them, so each is built with the first item that does:
 
 - **Memory:** `MAP_SHARED` aliases 4 KiB-block ext4 snapshot frames for
   coherent shared I/O and writeback; once a file is shared-mapped, resizing
-  it returns `EBUSY` until restart. Still missing:
+  it returns `EBUSY` until restart, and its memory stays in use even after it
+  is deleted. Still missing: `memfd_create`;
   growing a mapped file with `mremap`, and `MADV_DONTNEED` for
   private file pages, which keep their contents.
 - **Processes:** `execve` of non-PIE dynamic programs and of set-user-ID

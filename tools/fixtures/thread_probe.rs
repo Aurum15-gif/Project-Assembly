@@ -46,6 +46,8 @@ const CLOSE: u64 = 3;
 const LSEEK: u64 = 8;
 const PREAD: u64 = 17;
 const PAUSE: u64 = 34;
+const FTRUNCATE: u64 = 77;
+const UNLINK: u64 = 87;
 const ALARM: u64 = 37;
 const SETITIMER: u64 = 38;
 const OPENAT: u64 = 257;
@@ -325,6 +327,43 @@ fn use_many_pipes() -> ! {
         let byte = 1u8;
         require(call(WRITE, [u64::from(pipe[1]), &raw const byte as u64, 1, 0, 0, 0]) == 1, 98);
     }
+    exit(0)
+}
+
+/// A deleted file that is still mapped keeps its memory, and a child sees
+/// what its parent writes there. Compositors get window contents this way.
+fn share_deleted_file() -> ! {
+    const READ_WRITE_CREATE: u64 = 0o102;
+    const SHARED: u64 = 1;
+    let create = |name: &core::ffi::CStr| {
+        let fd = call(OPEN, [name.as_ptr() as u64, READ_WRITE_CREATE, 0o600, 0, 0, 0]);
+        require(fd > 2, 190);
+        require(call(FTRUNCATE, [fd as u64, 8192, 0, 0, 0, 0]) == 0, 191);
+        fd as u64
+    };
+    let file = create(c"/window");
+    let address = call(MMAP, [0, 8192, 3, SHARED, file, 0]);
+    require(address > 0, 192);
+    require(call(UNLINK, [c"/window".as_ptr() as u64, 0, 0, 0, 0, 0]) == 0, 193);
+    require(call(CLOSE, [file, 0, 0, 0, 0, 0]) == 0, 194);
+    // SAFETY: the mapping has two pages and stays until the end.
+    let words = unsafe { core::slice::from_raw_parts(address as *const AtomicU32, 2048) };
+    words[1025].store(7, SeqCst);
+    let child = call(FORK, [0; 6]);
+    require(child >= 0, 195);
+    if child == 0 {
+        // A new file must not get the memory of the deleted one.
+        let other = create(c"/other");
+        let text = [9u32; 2048];
+        require(call(WRITE, [other, text.as_ptr() as u64, 8192, 0, 0, 0]) == 8192, 196);
+        require(words[1025].load(SeqCst) == 7, 197);
+        words[3].store(8, SeqCst);
+        exit(0);
+    }
+    let mut status = 1u32;
+    require(call(WAIT4, [child as u64, &raw mut status as u64, 0, 0, 0, 0]) == child, 198);
+    require(status == 0 && words[3].load(SeqCst) == 8 && words[4].load(SeqCst) == 0, 199);
+    require(call(UNLINK, [c"/other".as_ptr() as u64, 0, 0, 0, 0, 0]) == 0, 200);
     exit(0)
 }
 
@@ -638,6 +677,7 @@ extern "sysv64" fn run(stack: *const u64) -> ! {
         b's' => check_sockets(),
         b'o' => open_many_files(),
         b'c' => check_alarm(),
+        b'g' => share_deleted_file(),
         b'f' => loop {
             core::hint::spin_loop();
         },
