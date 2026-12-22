@@ -105,6 +105,8 @@ listing the memory and devices at start-up and planning the page tables;
 starting the page allocator and reserving the other processors' memory;
 creating the kernel's new page tables, checking the code that edits them, and
 filling, sealing and checking the tables;
+the whole path from the kernel entry point to the idle loop, with the checks of
+the loader's block and of the firmware's page tables;
 recording the inherited page tables and the processors, then claiming the
 interrupt-controller and NVMe registers at start-up;
 PAT and MTRR capture, live snapshot validation and WB and UC range checks;
@@ -498,7 +500,7 @@ step links against callers that are still NASM):
 
 | # | File | Lines |
 |---|---|---|
-| 14 | `kernel/entry.asm` (syscalls, processes, startup) | `wc -l kernel/entry.asm` |
+| 14 | `kernel/entry.asm` (image header, stack set-up, clearing memory, storage) | `wc -l kernel/entry.asm` |
 | 15 | `boot/uefi/bootloader.asm` → Rust `x86_64-unknown-uefi` program | 698 |
 | 16 | `boot/ap_trampoline.asm` → `global_asm!` in a Rust file | 442 |
 

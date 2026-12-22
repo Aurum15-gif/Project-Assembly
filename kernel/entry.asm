@@ -46,17 +46,6 @@ global kernel_user_groups
 global kernel_user_fsids
 global kernel_user_cwd_node
 global ext4_checksum_type
-EXTERN kernel_storage_start
-EXTERN kernel_first_programs_run
-EXTERN kernel_interrupts_check
-EXTERN kernel_processors_launch
-EXTERN kernel_processors_online
-EXTERN kernel_new_root_build
-EXTERN kernel_new_root_create
-EXTERN kernel_page_allocator_start
-EXTERN kernel_memory_and_devices_plan
-EXTERN kernel_firmware_tables_report
-EXTERN kernel_root_start
 global nvme_mapping_status
 global ext4_writeback_failed
 global ext4_snapshot_capacities
@@ -72,8 +61,6 @@ global boot_map_ranges_end
 global kernel_stack_bottom
 global kernel_stack_top
 global kernel_user_image_segments
-EXTERN time_calibrate_tsc
-EXTERN time_read_rtc
 global ext4_block_count
 global ext4_block_size
 global ext4_inode_reader
@@ -82,6 +69,7 @@ global ext4_gdt_block
 global ext4_inode_block
 global ext4_data_block
 EXTERN kernel_halt
+EXTERN kernel_start
 global ap_startup_resource_request
 global ap_startup_resource_record
 global inactive_root_smoke_target_info
@@ -210,28 +198,10 @@ global ap_startup_mtrr_raw
 extern __bss_start
 extern __bss_end
 extern __kernel_memory_size
-extern arch_init_descriptors
-extern arch_verify_user_descriptors
-extern arch_init_syscall
-extern arch_serial_init
-extern kernel_draw_boot_screen
-extern arch_serial_write
-extern arch_serial_write_hex64
-extern kernel_scheduler_init
-extern cpu_detect
 extern direct_map_install
 extern paging_validate_uefi_table_owner
 extern paging_resolve_uefi_identity
-extern paging_capture_context
-extern paging_walk_virtual
 extern paging_resolve_uefi_identity
-extern paging_uefi_resolver_diag_stage
-extern paging_uefi_resolver_diag_descriptor_type
-extern paging_uefi_resolver_diag_cover_found
-extern paging_uefi_resolver_diag_cover_type
-extern paging_uefi_resolver_diag_page
-extern paging_uefi_resolver_diag_descriptor_attributes
-extern paging_uefi_resolver_diag_cover_attributes
 extern paging_validate_uefi_table_owner
 
 section .kernel_header progbits alloc noexec nowrite align=8
@@ -243,9 +213,7 @@ section .kernel_header progbits alloc noexec nowrite align=8
 
 section .text progbits alloc exec nowrite align=16
 
-; Build supervisor mappings in a retained process root without activating it.
-; RDI=target PAGING_INFO, RSI=PAGING_SPACE_INFO, RDX=PAGING_SPACE_CONTEXT,
-; RCX=registered inactive descriptor, R8=shared LIFO table allocation context.
+; The loader jumps here with RDI = boot information pointer.
 kernel_entry:
     cli
     cld
@@ -262,327 +230,11 @@ kernel_entry:
     mov rcx, rax
     xor eax, eax
     rep stosb
-    mov [rel kernel_boot_info_pointer], r12
 
-    ; Replace firmware descriptor tables before installing our own IDT.
-    call arch_init_descriptors
-
-    ; Optional COM1 diagnostics. The UART uses bounded polling and can be
-    ; absent without affecting the normal boot path.
-    call arch_serial_init
-    lea rdi, [rel serial_kernel_start]
-    call arch_serial_write
-    lea rdi, [rel kernel_load_base_diagnostic]
-    call arch_serial_write
-    lea rdi, [rel kernel_entry]
-    sub rdi, 0x1000
-    call arch_serial_write_hex64
-
-    ; Verify the exact DPL3 descriptors and the loaded BSP TSS/RSP0 stack.
-    call arch_verify_user_descriptors
-    test eax, eax
-    jnz kernel_halt
-    lea rdi, [rel serial_user_descriptors_ready]
-    call arch_serial_write
-
-    ; M227: enable the Linux x86-64 SYSCALL entry (EFER.SCE, STAR, LSTAR,
-    ; SFMASK). CPL3 code now enters the kernel with the SYSCALL instruction.
-    call arch_init_syscall
-    lea rdi, [rel serial_syscall_ready]
-    call arch_serial_write
-    ; M234: measure the TSC rate against the PIT for clock_gettime.
-    call time_calibrate_tsc
-    ; M235: wall-clock base from the CMOS RTC (UTC, years 2000-2099).
-    call time_read_rtc
-
-    ; Read the architectural CPU capability leaves into a private kernel
-    ; record. This is discovery only: no control registers are changed and no
-    ; optional instruction set is enabled or executed by this routine.
-    lea rdi, [rel cpu_info_record]
-    call cpu_detect
-    test eax, eax
-    jnz kernel_halt
-    lea rdi, [rel serial_cpu_discovery]
-    call arch_serial_write
-
-    ; Capture active CR0/CR3/CR4/EFER without changing them. The read-only
-    ; walker is exercised below only after boot-info validation, using the
-    ; constrained UEFI identity resolver for its page-table reads.
-    lea rdi, [rel paging_info_record]
-    lea rsi, [rel cpu_info_record]
-    call paging_capture_context
-    test eax, eax
-    jnz .paging_context_unavailable
-    lea rdi, [rel serial_paging_context_ready]
-    call arch_serial_write
-    jmp .paging_context_done
-.paging_context_unavailable:
-    lea rdi, [rel serial_paging_context_unavailable]
-    call arch_serial_write
-.paging_context_done:
-
-    ; Refuse to use an unknown boot protocol version or malformed block
-    ; before following any firmware-provided pointers from it.
-    test r12, r12
-    jz kernel_halt
-    mov rax, [r12 + BI_MAGIC]
-    mov rdx, BOOTINFO_MAGIC
-    cmp rax, rdx
-    jne kernel_halt
-    cmp dword [r12 + BI_VERSION], BOOTINFO_VERSION
-    jne kernel_halt
-    cmp dword [r12 + BI_SIZE], BOOTINFO_SIZE
-    jne kernel_halt
-    cmp dword [r12 + BI_RESERVED], 0
-    jne kernel_halt
-    test qword [r12 + BI_FLAGS], BOOTINFO_FLAG_AP_TRAMPOLINE
-    jz kernel_halt
-    mov rax, [r12 + BI_AP_TRAMPOLINE_BASE]
-    cmp rax, 0x1000
-    jb kernel_halt
-    test rax, 0xFFF
-    jnz kernel_halt
-    cmp rax, 0xFF000
-    ja kernel_halt
-    cmp qword [r12 + BI_AP_TRAMPOLINE_SIZE], AP_TRAMPOLINE_IMAGE_SIZE
-    jne kernel_halt
-    add rax, AP_TRAMPOLINE_IMAGE_SIZE
-    jc kernel_halt
-    cmp rax, 0x100000
-    ja kernel_halt
-
-    ; Construct a resolver cookie from the validated boot block and captured
-    ; paging context. This relies on the inherited UEFI x64 boot-time identity
-    ; mappings; this loader never calls SetVirtualAddressMap. The resolver
-    ; restricts aliases to complete RAM pages passing its descriptor filters.
-    mov [rel paging_uefi_resolver_context + PAGING_UEFI_RESOLVER_CONTEXT.boot_info], r12
-    lea rax, [rel paging_info_record]
-    mov [rel paging_uefi_resolver_context + PAGING_UEFI_RESOLVER_CONTEXT.paging_info], rax
-
-    ; Prove the resolver can walk a known kernel BSS address. Require the
-    ; returned translation to be identity, present, and supervisor-only.
-    lea rdi, [rel paging_info_record]
-    lea rsi, [rel paging_info_record]
-    lea rdx, [rel paging_resolve_uefi_identity]
-    lea rcx, [rel paging_uefi_resolver_context]
-    lea r8, [rel paging_bootstrap_result_record]
-    call paging_walk_virtual
-    test eax, eax
-    jnz .paging_resolver_walk_failed
-    lea rax, [rel paging_info_record]
-    cmp [rel paging_bootstrap_result_record + PAGING_RESULT.physical_address], rax
-    jne .paging_resolver_translation_mismatch
-    mov rax, [rel paging_bootstrap_result_record + PAGING_RESULT.effective_flags]
-    test eax, PAGING_RESULT_PRESENT
-    jz .paging_resolver_not_present
-    test eax, PAGING_RESULT_USER
-    jnz .paging_resolver_user_mapped
-    or dword [rel paging_info_record + PAGING_INFO.flags], PAGING_FLAG_UEFI_IDENTITY_VALIDATED
-    lea rdi, [rel serial_paging_resolver_ready]
-    call arch_serial_write
-    jmp .paging_resolver_done
-.paging_resolver_walk_failed:
-    mov eax, [rel paging_info_record + PAGING_INFO.last_error]
-    cmp eax, PAGING_ERROR_RESOLVER
-    je .paging_resolver_table_denied
-    cmp eax, PAGING_ERROR_NOT_PRESENT
-    je .paging_resolver_walk_not_present
-    cmp eax, PAGING_ERROR_RESERVED
-    je .paging_resolver_walk_reserved
-    cmp eax, PAGING_ERROR_ALIGNMENT
-    je .paging_resolver_walk_alignment
-    cmp eax, PAGING_ERROR_UNSUPPORTED
-    je .paging_resolver_walk_unsupported
-    lea rdi, [rel serial_paging_resolver_walk_unknown]
-    call arch_serial_write
-    jmp .paging_resolver_done
-.paging_resolver_table_denied:
-    lea rdi, [rel serial_paging_resolver_table_denied]
-    call arch_serial_write
-    lea rdi, [rel serial_paging_resolver_diag_stage]
-    call arch_serial_write
-    mov edi, [rel paging_uefi_resolver_diag_stage]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_paging_resolver_diag_page]
-    call arch_serial_write
-    mov rdi, [rel paging_uefi_resolver_diag_page]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_paging_resolver_diag_descriptor_type]
-    call arch_serial_write
-    mov edi, [rel paging_uefi_resolver_diag_descriptor_type]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_paging_resolver_diag_descriptor_attributes]
-    call arch_serial_write
-    mov rdi, [rel paging_uefi_resolver_diag_descriptor_attributes]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_paging_resolver_diag_cover_found]
-    call arch_serial_write
-    mov edi, [rel paging_uefi_resolver_diag_cover_found]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_paging_resolver_diag_cover_type]
-    call arch_serial_write
-    mov edi, [rel paging_uefi_resolver_diag_cover_type]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_paging_resolver_diag_cover_attributes]
-    call arch_serial_write
-    mov rdi, [rel paging_uefi_resolver_diag_cover_attributes]
-    call arch_serial_write_hex64
-    jmp .paging_resolver_done
-.paging_resolver_walk_not_present:
-    lea rdi, [rel serial_paging_resolver_walk_not_present]
-    call arch_serial_write
-    jmp .paging_resolver_done
-.paging_resolver_walk_reserved:
-    lea rdi, [rel serial_paging_resolver_walk_reserved]
-    call arch_serial_write
-    jmp .paging_resolver_done
-.paging_resolver_walk_alignment:
-    lea rdi, [rel serial_paging_resolver_walk_alignment]
-    call arch_serial_write
-    jmp .paging_resolver_done
-.paging_resolver_walk_unsupported:
-    lea rdi, [rel serial_paging_resolver_walk_unsupported]
-    call arch_serial_write
-    jmp .paging_resolver_done
-.paging_resolver_translation_mismatch:
-    lea rdi, [rel serial_paging_resolver_translation_mismatch]
-    call arch_serial_write
-    jmp .paging_resolver_done
-.paging_resolver_not_present:
-    lea rdi, [rel serial_paging_resolver_leaf_not_present]
-    call arch_serial_write
-    jmp .paging_resolver_done
-.paging_resolver_user_mapped:
-    lea rdi, [rel serial_paging_resolver_user_accessible]
-    call arch_serial_write
-.paging_resolver_done:
-
-    ; List the memory and devices, claim the device registers, and plan the
-    ; kernel's page tables.
+    ; Rust does the rest, and never returns.
     mov rdi, r12
-    call kernel_memory_and_devices_plan
-    test eax, eax
-    jz .memory_map_done
-    ; Start the page allocator, reserve the other processors' memory, then
-    ; start the page-access registry.
-    call kernel_page_allocator_start
-    test eax, eax
-    jz .memory_map_done
-
-    ; Create the kernel's new page tables, and check the code that edits them.
-    call kernel_new_root_create
-    test eax, eax
-    jz .memory_map_done
-
-    ; Fill the new page tables, and check that they are ready for use.
-    call kernel_new_root_build
-.memory_map_done:
-
-
-    ; Read and report the PCIe, power-management and AML firmware tables.
-    lea rdi, [rel acpi_info_record]
-    mov rsi, r12
-    call kernel_firmware_tables_report
-
-    ; The borrowed GOP mapping is available until the root handoff.
-    lea rdi, [r12 + BI_FRAMEBUFFER_BASE]
-    call kernel_draw_boot_screen
-    test eax, eax
-    jnz kernel_halt
-
-kernel_idle:
-    ; Firmware-backed startup work (ACPI/PCI parsing, framebuffer drawing) is
-    ; complete. Switch to the sealed kernel page tables and check them. After
-    ; this point only kernel-root mappings (image, stacks, descriptors, fault
-    ; path, allocator RAM via the high direct map) may be touched.
-    call kernel_root_start
-
-    ; With the kernel root live, start the disk and check its filesystem.
-    call kernel_storage_start
-
-    ; Mount the disk, check the program loader with the built-in program,
-    ; then run /init.
-    call kernel_first_programs_run
-
-    ; Check breakpoint return, vector-32 dispatch and the local APIC timer.
-    ; The timer stays on as the scheduler clock; IF is clear on return.
-    mov edi, [rel apic_probe_status]
-    call kernel_interrupts_check
-
-    ; Start every other processor. They stay offline until admitted below.
-    mov rdi, [rel kernel_boot_info_pointer]
-    call kernel_processors_launch
-
-    ; Admit the launched processors and check their shootdown and timers.
-    call kernel_processors_online
-
-    ; Keep the BSP scheduler's global dispatch state quiescent during init.
-    cli
-    call kernel_scheduler_init
-    test eax, eax
-    jnz .scheduler_failed
-    jmp .idle_loop
-.idle_loop:
-    sti
-    hlt
-    jmp .idle_loop
-.scheduler_failed:
-    lea rdi, [rel serial_scheduler_failed]
-    call arch_serial_write
+    call kernel_start
     jmp kernel_halt
-
-section .rdata progbits alloc noexec nowrite align=8
-align 8, db 0
-serial_kernel_start:
-    db 'Project Assembly: kernel entry reached', 13, 10, 0
-kernel_load_base_diagnostic:
-    db 'Project Assembly: kernel load base (hex): ', 0
-serial_user_descriptors_ready:
-    db 'Project Assembly: ring-3 GDT descriptors, DPL3 exit gate and BSP TSS RSP0 stack verified', 13, 10, 0
-serial_scheduler_failed:
-    db 'Project Assembly: kernel scheduler initialization failed', 13, 10, 0
-serial_cpu_discovery:
-    db 'Project Assembly: CPU capability discovery complete', 13, 10, 0
-serial_syscall_ready:
-    db 'Project Assembly: SYSCALL entry enabled (EFER.SCE, STAR, LSTAR, SFMASK)', 13, 10, 0
-serial_paging_context_ready:
-    db 'Project Assembly: active x86-64 paging context captured; walking is resolver-gated', 13, 10, 0
-serial_paging_context_unavailable:
-    db 'Project Assembly: active paging context could not be validated', 13, 10, 0
-serial_paging_resolver_ready:
-    db 'Project Assembly: UEFI resolver verified kernel BSS translation', 13, 10, 0
-serial_paging_resolver_table_denied:
-    db 'Project Assembly: UEFI identity resolver rejected a page-table physical page', 13, 10, 0
-serial_paging_resolver_diag_stage:
-    db 'Project Assembly: resolver failure stage (hex): ', 0
-serial_paging_resolver_diag_page:
-    db 'Project Assembly: requested page-table PA (hex): ', 0
-serial_paging_resolver_diag_descriptor_type:
-    db 'Project Assembly: last descriptor type (hex): ', 0
-serial_paging_resolver_diag_descriptor_attributes:
-    db 'Project Assembly: last descriptor attributes (hex): ', 0
-serial_paging_resolver_diag_cover_found:
-    db 'Project Assembly: matching page descriptor found (hex): ', 0
-serial_paging_resolver_diag_cover_type:
-    db 'Project Assembly: matching descriptor type (hex): ', 0
-serial_paging_resolver_diag_cover_attributes:
-    db 'Project Assembly: matching descriptor attributes (hex): ', 0
-serial_paging_resolver_walk_not_present:
-    db 'Project Assembly: initial page-table walk found a non-present entry', 13, 10, 0
-serial_paging_resolver_walk_reserved:
-    db 'Project Assembly: initial page-table walk found reserved address bits', 13, 10, 0
-serial_paging_resolver_walk_alignment:
-    db 'Project Assembly: initial page-table walk received an unaligned table alias', 13, 10, 0
-serial_paging_resolver_walk_unsupported:
-    db 'Project Assembly: initial page-table walk rejected paging context metadata', 13, 10, 0
-serial_paging_resolver_walk_unknown:
-    db 'Project Assembly: initial page-table walk failed with another paging error', 13, 10, 0
-serial_paging_resolver_translation_mismatch:
-    db 'Project Assembly: kernel BSS translation is not identity-mapped', 13, 10, 0
-serial_paging_resolver_leaf_not_present:
-    db 'Project Assembly: kernel BSS translation is not present', 13, 10, 0
-serial_paging_resolver_user_accessible:
-    db 'Project Assembly: kernel BSS identity mapping is user-accessible', 13, 10, 0
 
 section .bss nobits alloc noexec write align=16
 alignb 8
@@ -660,8 +312,6 @@ alignb 16
 paging_uefi_resolver_context:
     resb PAGING_UEFI_RESOLVER_CONTEXT_size
 alignb 16
-paging_bootstrap_result_record:
-    resb PAGING_RESULT_size
 alignb 16
 global cpu_info_record
 cpu_info_record:
@@ -844,8 +494,6 @@ alignb 16
 alignb 16
 alignb 16
 alignb 8
-kernel_boot_info_pointer:
-    resq 1
 alignb 16
 ap_startup_local_cache_stage:
     resd 1

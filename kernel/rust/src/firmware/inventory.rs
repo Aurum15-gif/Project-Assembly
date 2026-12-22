@@ -130,6 +130,58 @@ pub unsafe extern "sysv64" fn memory_map_collect(
 mod tests {
     use super::*;
 
+    fn boot_info() -> BootInfo {
+        BootInfo {
+            prefix: [0x2D4A_5250, 0x314D_5341, 2],
+            size: 176,
+            flags: 4,
+            map: 0,
+            bytes: 0,
+            stride: 0,
+            version: 0,
+            reserved: 0,
+            framebuffer: 0,
+            framebuffer_bytes: 0,
+            display_and_rsdp: [0; 3],
+            kernel: 0,
+            kernel_bytes: 0,
+            // The descriptor count, below the reserved half, may be anything.
+            processor_and_totals: [0, 0, 0, 0, 0, 0xFFFF_FFFF],
+            trampoline: 0x8000,
+            trampoline_bytes: 4096,
+        }
+    }
+
+    #[test]
+    fn boot_information_for_this_kernel_is_accepted() {
+        for page in [0x1000, 0x8000, 0xF_F000] {
+            assert!(BootInfo { trampoline: page, ..boot_info() }.is_valid());
+        }
+    }
+
+    #[test]
+    fn unknown_or_damaged_boot_information_is_refused() {
+        let damage: [fn(&mut BootInfo); 12] = [
+            |b| b.prefix[0] ^= 1,
+            |b| b.prefix[1] ^= 1,
+            |b| b.prefix[2] = 1,
+            |b| b.size = 175,
+            |b| b.size = 177,
+            |b| b.flags = 3,
+            |b| b.processor_and_totals[5] |= 1 << 32,
+            |b| b.trampoline = 0,
+            |b| b.trampoline = 0x8001,
+            |b| b.trampoline = 0x10_0000,
+            |b| b.trampoline_bytes = 0,
+            |b| b.trampoline_bytes = 8192,
+        ];
+        for change in damage {
+            let mut boot = boot_info();
+            change(&mut boot);
+            assert!(!boot.is_valid());
+        }
+    }
+
     fn collect(rows: &[[u64; 6]], output: &mut [MemoryRange]) -> MemoryMapInfo {
         let mut info = MemoryMapInfo {
             ranges_capacity: output.len() as u32,
@@ -218,7 +270,30 @@ pub struct BootInfo {
     trampoline_bytes: u64,
 }
 
+/// `BOOTINFO_MAGIC`, "PRJ-ASM1", as two little-endian halves.
+const BOOT_MAGIC: [u32; 2] = [0x2D4A_5250, 0x314D_5341];
+const BOOT_VERSION: u32 = 2;
+/// `BOOTINFO_FLAG_AP_TRAMPOLINE`.
+const BOOT_FLAG_TRAMPOLINE: u64 = 1 << 2;
+const PAGE: u64 = 4096;
+/// The last page below 1 MiB that may hold the other processors' first code.
+const TRAMPOLINE_LAST: u64 = 0xF_F000;
+
 impl BootInfo {
+    /// Whether the loader's block has the version and size this kernel knows,
+    /// and names a usable low page for starting the other processors.
+    pub(crate) fn is_valid(&self) -> bool {
+        // The upper half of the last word is reserved.
+        let reserved = self.processor_and_totals[5] >> 32;
+        self.prefix == [BOOT_MAGIC[0], BOOT_MAGIC[1], BOOT_VERSION]
+            && self.size as usize == core::mem::size_of::<BootInfo>()
+            && reserved == 0
+            && self.flags & BOOT_FLAG_TRAMPOLINE != 0
+            && self.trampoline % PAGE == 0
+            && (PAGE..=TRAMPOLINE_LAST).contains(&self.trampoline)
+            && self.trampoline_bytes == PAGE
+    }
+
     /// The firmware's root ACPI pointer, or 0.
     #[cfg(target_os = "none")]
     pub(crate) fn rsdp(&self) -> u64 {
@@ -234,6 +309,7 @@ const _: () = {
     assert!(offset_of!(BootInfo, version) == 48);
     assert!(offset_of!(BootInfo, framebuffer) == 56);
     assert!(offset_of!(BootInfo, kernel) == 96);
+    assert!(offset_of!(BootInfo, processor_and_totals) == 112);
     assert!(offset_of!(BootInfo, trampoline) == 160);
 };
 

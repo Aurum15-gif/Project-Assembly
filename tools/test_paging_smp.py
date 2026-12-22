@@ -756,11 +756,6 @@ class SourceContractTests(unittest.TestCase):
         self.assertIn("mutation_lock_owner().load(Ordering::Acquire)", LOCK_RUST)
 
 
-    def test_bsp_root_handoff_precedes_sender_installation(self):
-        handoff = ENTRY.index("call kernel_root_start")
-        sender = ENTRY.index("call kernel_processors_online")
-        self.assertLess(handoff, sender)
-
     def test_all_protected_modules_use_owner_aware_helpers(self):
         for rel in (
             "kernel/rust/src/mm/root_set_lifecycle.rs",

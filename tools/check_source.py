@@ -7,6 +7,8 @@ ROOT = Path(__file__).resolve().parents[1]
 BOOTINFO = (ROOT / "boot/uefi/bootinfo.inc").read_text()
 BOOT = (ROOT / "boot/uefi/bootloader.asm").read_text()
 KERNEL = (ROOT / "kernel/entry.asm").read_text()
+STARTUP = (ROOT / "kernel/rust/src/startup/kernel.rs").read_text()
+STARTUP_PATH = STARTUP.split("unsafe fn start_processor()", 1)[1]
 SERIAL_RUST = (ROOT / "kernel/rust/src/serial.rs").read_text()
 SCHEDULER_RUST = (ROOT / "kernel/rust/src/scheduler.rs").read_text()
 DESCRIPTOR_ABI = (ROOT / "include/x86_64_descriptor.inc").read_text()
@@ -83,12 +85,12 @@ if positions != sorted(positions):
 
 # Check that kernel and loader share the same boot contract and entry convention.
 for token in ("BOOTINFO_MAGIC", "BOOTINFO_VERSION", "BI_FRAMEBUFFER_BASE"):
-    if token not in BOOTINFO or token not in KERNEL:
-        raise AssertionError(f"Boot protocol field is not shared with kernel: {token}")
+    if token not in BOOTINFO:
+        raise AssertionError(f"Boot protocol field is missing: {token}")
 if "RDI = boot information pointer" not in (ROOT / "README.md").read_text():
     raise AssertionError("README is missing the kernel entry convention")
-if "call cpu_detect" not in KERNEL or "ExitBootServices" not in BOOT:
-    raise AssertionError("CPU identification or UEFI handoff code is missing")
+if "ExitBootServices" not in BOOT:
+    raise AssertionError("UEFI handoff code is missing")
 if "KERNEL_IMAGE_MAGIC" not in BOOTINFO or "KERNEL_IMAGE_MAGIC" not in BOOT:
     raise AssertionError("Kernel image header validation is missing")
 for token in (
@@ -130,8 +132,21 @@ if "section .kernel_header progbits alloc" not in KERNEL or "section .bss nobits
 
 # Validate that the early kernel owns its descriptor tables and has a handler
 # for each architectural exception vector. This is structural validation only.
-if "extern arch_init_descriptors" not in KERNEL or "call arch_init_descriptors" not in KERNEL:
-    raise AssertionError("Kernel does not install its private descriptor tables")
+# The entry point clears memory, then Rust (kernel/rust/src/startup/kernel.rs)
+# runs every step in this order.
+if KERNEL.index("rep stosb") > KERNEL.index("call kernel_start"):
+    raise AssertionError("Kernel memory must be cleared before Rust runs")
+_steps = [STARTUP_PATH.find(step) for step in (
+    "arch_init_descriptors();", "arch_serial_init();", "arch_verify_user_descriptors()", "arch_init_syscall()",
+    "time_calibrate_tsc();", "time_read_rtc();", "cpu_detect(", "paging_capture_context(", "paging_walk_virtual(",
+    "kernel_memory_and_devices_plan(", "kernel_page_allocator_start()", "kernel_new_root_create()",
+    "kernel_new_root_build();", "info.is_valid()", "check_firmware_tables(boot);", "prepare_memory(boot);",
+    "kernel_firmware_tables_report(", "kernel_draw_boot_screen(", "kernel_root_start();", "kernel_storage_start();",
+    "kernel_first_programs_run();", "kernel_interrupts_check(", "kernel_processors_launch(",
+    "kernel_processors_online();", "kernel_scheduler_init()", '"sti", "hlt"',
+)]
+if -1 in _steps or _steps != sorted(_steps):
+    raise AssertionError("Kernel start-up steps are missing or out of order")
 if (not re.search(r"%define\s+BSP_GDT_CODE_DESCRIPTOR\s+0x00AF9B000000FFFF", DESCRIPTOR_ABI)
         or not re.search(r"%define\s+BSP_GDT_DATA_DESCRIPTOR\s+0x00CF93000000FFFF", DESCRIPTOR_ABI)
         or not re.search(r"%define\s+BSP_GDT_USER_CODE_DESCRIPTOR\s+0x00AFFB000000FFFF", DESCRIPTOR_ABI)
@@ -146,8 +161,6 @@ if (not re.search(r"%define\s+BSP_TSS_SIZE\s+104", DESCRIPTOR_ABI)
         or not re.search(r"%define\s+BSP_GDT_TSS_ACCESS_BUSY\s+0x8B", DESCRIPTOR_ABI)):
     raise AssertionError("Shared TSS descriptor ABI constants are missing")
 # Rust UART fixtures cover the initialization sequence and per-byte timeout.
-if "call arch_serial_init" not in KERNEL or "call arch_serial_write" not in KERNEL:
-    raise AssertionError("Kernel startup does not initialize and use optional serial diagnostics")
 # The headless boot test uses explicit COM1 markers. Readiness is emitted only
 # after the kernel reaches its idle loop; startup/fatal halt paths are failures.
 if "serial_kernel_idle:" in KERNEL or "serial_scheduler_ready:" in KERNEL:
@@ -178,8 +191,6 @@ if "tools/qemu_boot_test.py" not in MAKEFILE or "tools/test_qemu_boot.py" not in
 # optional CPUID leaf is guarded by its reported maximum leaf.
 if "%include \"include/cpu_info.inc\"" not in KERNEL:
     raise AssertionError("Kernel does not include the CPU information record layout")
-if "extern cpu_detect" not in KERNEL or "call cpu_detect" not in KERNEL:
-    raise AssertionError("Kernel startup does not call CPU capability discovery")
 if "cpu_info_record:" not in KERNEL or "resb CPU_INFO_size" not in KERNEL:
     raise AssertionError("Kernel does not reserve a CPU_INFO record")
 if "%if CPU_INFO_size != 64" not in CPU_INFO:
@@ -221,8 +232,6 @@ if "acpi_info_record:" not in KERNEL or "resb ACPI_INFO_size" not in KERNEL:
     raise AssertionError("ACPI discovery record is not reserved in kernel BSS")
 
 # The PCIe, FADT and AML summaries are Rust (kernel/rust/src/firmware/report.rs).
-if KERNEL.index("call kernel_firmware_tables_report") > KERNEL.index("call kernel_root_start"):
-    raise AssertionError("Firmware tables must be read before the firmware's page tables are left")
 if "pci_info_record:" not in KERNEL or "resb PCI_INFO_size" not in KERNEL:
     raise AssertionError("PCI inventory record is not reserved in kernel BSS")
 
@@ -282,8 +291,6 @@ for symbol, module_name in allocator_symbols.items():
         raise AssertionError(f"Rust allocator ABI export is missing {symbol}")
 if "page_allocator_inactive_mapping_data_base" not in allocator_rust["mapping"]:
     raise AssertionError("Rust allocator mapping diagnostic state word is missing")
-if KERNEL.index("call kernel_memory_and_devices_plan") > KERNEL.index("call kernel_page_allocator_start"):
-    raise AssertionError("Page allocator metadata must initialize after the usable-range plan")
 for token in (
     '%include "include/page_allocator.inc"',
     "page_allocator_info_record:", "resb PAGE_ALLOCATOR_INFO_size",
@@ -392,28 +399,12 @@ print("Physical page access: owner-checked verified mapping registry, allocator-
 # Paging capture, walker, planner and UEFI resolver are Rust (kernel/rust/src/mm/).
 if "PAGING_FLAG_UEFI_IDENTITY_VALIDATED" not in PAGING_INFO:
     raise AssertionError("Paging ABI is missing its UEFI resolver validation flag")
-if 'extern paging_capture_context' not in KERNEL or 'call paging_capture_context' not in KERNEL:
-    raise AssertionError("Kernel does not capture its active paging context")
-if 'extern paging_walk_virtual' not in KERNEL or 'call paging_walk_virtual' not in KERNEL:
-    raise AssertionError("Kernel does not exercise the trusted paging resolver")
-if 'extern paging_resolve_uefi_identity' not in KERNEL or 'paging_resolve_uefi_identity]' not in KERNEL:
-    raise AssertionError("Kernel does not supply the UEFI identity resolver callback")
-if KERNEL.index("call cpu_detect") > KERNEL.index("call paging_capture_context"):
-    raise AssertionError("Paging context capture must follow CPU capability discovery")
-if KERNEL.index("cmp dword [r12 + BI_SIZE], BOOTINFO_SIZE") > KERNEL.index("call paging_walk_virtual"):
-    raise AssertionError("Paging resolver must only run after boot-info validation")
-if KERNEL.index("call paging_walk_virtual") > KERNEL.index("call kernel_memory_and_devices_plan"):
-    raise AssertionError("Bootstrap paging verification must precede memory inventory consumers")
 if "SetVirtualAddressMap" in BOOT:
     raise AssertionError("Bootloader must not call SetVirtualAddressMap while using UEFI identity mappings")
 for token in (
     '%include "include/paging.inc"', "paging_info_record:",
     "resb PAGING_INFO_size", "paging_uefi_resolver_context:",
-    "resb PAGING_UEFI_RESOLVER_CONTEXT_size", "paging_bootstrap_result_record:",
-    "serial_paging_context_ready", "serial_paging_context_unavailable",
-    "serial_paging_resolver_ready",
-    "PAGING_RESULT_PRESENT", "PAGING_RESULT_USER",
-    "PAGING_FLAG_UEFI_IDENTITY_VALIDATED",
+    "resb PAGING_UEFI_RESOLVER_CONTEXT_size",
 ):
     if token not in KERNEL:
         raise AssertionError(f"Paging context/resolver startup integration is missing: {token}")
@@ -463,7 +454,7 @@ for struct_name, (expected_size, expected_fields) in paging_structs.items():
 
 # The 4-KiB inactive-root commit is Rust (kernel/rust/src/mm/commit.rs); its
 # guard order and single leaf store are covered by the Rust unit tests.
-if re.search(r"call\s+paging_commit_map_4k(?:\s|$)", KERNEL):
+if "paging_commit_map_4k(" in STARTUP:
     raise AssertionError("Startup must not use the unguarded 4-KiB page-table commit entry")
 commit_struct = re.search(r"struc PAGING_COMMIT_CONTEXT\n(.*?)endstruc", PAGING_INFO, re.S)
 if not commit_struct:
@@ -525,14 +516,11 @@ if "%define MEMORY_MAP_BUFFER_CAPACITY     0x00100000" not in MEMORY_INFO:
 if not re.search(r"^%define MEMORY_MAP_CAPACITY\s+\(1024 \* 1024\)$", BOOT, re.M):
     raise AssertionError("Bootloader map-buffer allocation changed without updating its reservation")
 # Rust ABI fixtures check all five overlays, including the full map allocation.
-if "cmp dword [r12 + BI_SIZE], BOOTINFO_SIZE\n    jne kernel_halt" not in KERNEL:
-    raise AssertionError("Version-2 boot information size must match its fixed ABI exactly")
 if "BI_AP_TRAMPOLINE_BASE" not in BOOTINFO or "BI_AP_TRAMPOLINE_BASE" not in BOOT:
     raise AssertionError("UEFI boot protocol does not carry the validated AP trampoline page")
 if "%include \"include/memory_info.inc\"" not in KERNEL:
     raise AssertionError("Kernel does not include the physical-memory inventory ABI")
 for token in (
-    "call kernel_memory_and_devices_plan\n    test eax, eax\n    jz .memory_map_done",
     "memory_map_info_record:", "resb MEMORY_MAP_INFO_size",
     "memory_map_ranges:", "MEMORY_MAP_MAX_RANGES * MEMORY_RANGE_size",
     "memory_reservations:", "MEMORY_MAP_MAX_RESERVATIONS * MEMORY_RESERVATION_size",
@@ -627,7 +615,7 @@ print("Note: these checks do not assemble, link, emulate, or validate firmware b
 # publishes all links with no callback or failure path after the first store.
 # The AP page planner and verifier are exercised by the Rust startup tests.
 # Remaining assembly must not call the full commit backend directly.
-if "call paging_commit_map_full" in KERNEL:
+if "paging_commit_map_full(" in STARTUP:
     raise AssertionError("Startup must use the guarded Rust page mapper")
 if "PAGING_SPACE_MAP_MASK           0x7" not in PAGING_INFO:
     raise AssertionError("The 4-KiB address-space ledger must not accept 2-MiB map flags")
@@ -691,18 +679,15 @@ for forbidden in (r"\bmov\s+cr[0-4]\s*,", r"\bwrmsr\b", r"\binvlpg\b", r"\binvpc
 # paging_space_register_verified call inside the exact-guarded LAPIC mapping
 # transaction below; unregister, unmap, sealing, and AP-resource mutations
 # remain disconnected from startup.
-if not (KERNEL.index("call kernel_page_allocator_start") < KERNEL.index("call kernel_new_root_create")
-        < KERNEL.index("call kernel_new_root_build") < KERNEL.index("call kernel_root_start")):
-    raise AssertionError("New page tables must be created after the allocator starts and before they are filled in")
 for name in (
     "paging_space_unregister_unmapped",
     "paging_space_unmap_page",
 ):
-    if f"call {name}" in KERNEL:
+    if f"{name}(" in STARTUP:
         raise AssertionError(f"Unrelated address-space lifecycle mutation must remain disconnected from startup: {name}")
 # Rust maps, seals and enters every process root. The /init loader shares one
 # map/stack/seal helper between static and dynamic images.
-if "call paging_space_seal_for_activation" in KERNEL:
+if "paging_space_seal_for_activation(" in STARTUP:
     raise AssertionError("Process roots are sealed in Rust only")
 
 INIT_RUST = (ROOT / "kernel/rust/src/elf64/init/kernel.rs").read_text(encoding="utf-8")
@@ -788,14 +773,6 @@ if not (AP_ENTRY_KERNEL.index(_cache_stage_read)
     raise AssertionError("Rust AP cache failure must publish the validator diagnostic before marking the cache gate failed")
 if "global ap_startup_local_cache_context" not in KERNEL:
     raise AssertionError("AP cache context is not exported for the Rust qualifier")
-if not (KERNEL.index("call kernel_processors_launch") <
-        KERNEL.index("call kernel_processors_online") <
-        KERNEL.index("call kernel_scheduler_init")):
-    raise AssertionError("Processors must be launched, then come online, before the scheduler starts")
-if KERNEL.index("call kernel_interrupts_check") > KERNEL.index("call kernel_scheduler_init"):
-    raise AssertionError("The timer callback and clock must be checked before the scheduler starts")
-if "call kernel_scheduler_init" not in KERNEL:
-    raise AssertionError("BSP scheduler is not connected to startup")
 if "Project Assembly: two kernel threads alternated output A-B-A-B" not in SCHEDULER_RUST:
     raise AssertionError("Stage 2 Rust scheduler completion marker is missing")
 print("BSP APIC: Stage 1 timer gate remains active as the Stage 2 preemptive scheduler clock; two kernel threads run on private stacks.")
@@ -845,11 +822,6 @@ _misplaced_code = _exported_code_outside_text()
 if _misplaced_code:
     raise AssertionError("Exported code must be assembled into .text (it would be mapped NX): " + "; ".join(_misplaced_code))
 
-
-_entry_idle = KERNEL.split("kernel_idle:", 1)[1].split("kernel_halt:", 1)[0]
-if not (_entry_idle.index("call kernel_root_start") < _entry_idle.index("call kernel_storage_start")
-        < _entry_idle.index(".idle_loop:")):
-    raise AssertionError("The kernel's page tables must be live and checked before the disk starts")
 
 
 # The user exit path, including its IRET frame, is Rust.

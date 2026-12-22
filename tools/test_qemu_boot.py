@@ -326,13 +326,8 @@ class QemuBootHarnessTests(unittest.TestCase):
 
     def test_boot_progress_markers_match_kernel_serial_call_order(self):
         root = Path(__file__).resolve().parents[1]
-        entry = (root / "kernel" / "entry.asm").read_text(encoding="utf-8")
+        startup = (root / "kernel" / "rust" / "src" / "startup" / "kernel.rs").read_text(encoding="utf-8")
         scheduler = (root / "kernel" / "rust" / "src" / "scheduler.rs").read_text(encoding="utf-8")
-        serial_labels = (
-            "serial_user_descriptors_ready",
-            "serial_syscall_ready",
-            "serial_cpu_discovery",
-        )
         # The user program, not the kernel, prints ELF64_USER_HELLO_OUTPUT and
         # ELF64_USER_EXT4_READ_MARKER (M385).
         # Rust starts and mounts the disk, runs the first programs, and
@@ -403,23 +398,16 @@ class QemuBootHarnessTests(unittest.TestCase):
             EXT4_NAMESPACE_PREFIX, EXT4_DIRECTORIES_DEFERRED_MARKER,
         }
         kernel_markers = tuple(m for m in BOOT_PROGRESS_MARKERS if m not in elsewhere)
-        self.assertEqual(len(serial_labels), len(kernel_markers))
-        call_positions = []
-        for marker, label in zip(kernel_markers, serial_labels):
+        self.assertEqual(len(kernel_markers), 3)
+        positions = []
+        for marker in kernel_markers:
             with self.subTest(marker=marker):
-                self.assertIn(marker, entry)
-                call = f"lea rdi, [rel {label}]"
-                self.assertIn(call, entry)
-                position = entry.index(call)
-                self.assertIn("call arch_serial_write", entry[position:position + 160])
-                call_positions.append(position)
-        self.assertEqual(call_positions, sorted(call_positions))
+                positions.append(startup.index(f'print(c"{marker}'))
+        self.assertEqual(positions, sorted(positions))
         self.assertIn("Project Assembly: two kernel threads alternated output A-B-A-B", scheduler)
         report = scheduler.split("fn report_ready()", 1)[1].split("\n    }", 1)[0]
         self.assertIn("BSP_SCHEDULER_READY_MESSAGE.as_ptr()", report)
         self.assertIn("BSP_KERNEL_IDLE_MESSAGE.as_ptr()", report)
-        self.assertNotIn("serial_scheduler_ready:", entry)
-        self.assertNotIn("serial_kernel_idle:", entry)
 
     def test_serial_log_reader_preserves_crlf_user_output(self):
         with tempfile.TemporaryDirectory() as temporary:
