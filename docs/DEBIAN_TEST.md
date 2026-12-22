@@ -26,7 +26,7 @@ draws in a window all the time.
 `/etc/resolv.conf` leads to `/proc/net/pnp`, where the kernel names the name servers.
 The image pins the package source and filesystem geometry/IDs, but password
 salt and host-tool-generated metadata are not byte-reproducible. Do not
-deploy this fixture as a real system. QEMU's network card is connected to QEMU's
+deploy this fixture as a real system. QEMU's network card (RTL8139C+) is connected to QEMU's
 own small network; nothing can reach the guest from outside.
 
 The harness copies the disk and firmware variable store before booting;

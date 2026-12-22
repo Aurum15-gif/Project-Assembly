@@ -113,7 +113,7 @@ DOWNLOAD = (
 # The real internet is not under the control of this test, so this only reports.
 INTERNET = (
     b"curl -sS -m 30 -w '\\n%{http_code} from %{remote_ip} after %{time_total} s\\n' https://example.com > page 2>&1;"
-    b" grep -o '<h1>.*</h1>' page || { cat /etc/resolv.conf; tail -c 1000 page; };"
+    b" grep -o '<title>.*</title>' page || { cat /etc/resolv.conf; tail -c 1000 page; };"
     b" printf 'PA_DEBIAN_%s\\n' INTERNET\n"
 )
 
@@ -278,11 +278,11 @@ def run(args: argparse.Namespace) -> str:
             stream.write(NVME_IMAGE_SIGNATURE)
         vars_copy = directory / "OVMF_VARS.fd"
         shutil.copyfile(variables, vars_copy)
-        command = build_qemu_command(qemu, esp, code, vars_copy, directory / "serial.log")
+        command = build_qemu_command(
+            # The predecessor of the target PC's card, which has the same rings.
+            qemu, esp, code, vars_copy, directory / "serial.log", network_card="rtl8139",
+        )
         command[command.index("-serial") + 1] = "stdio"
-        # The guest reaches QEMU's own small network and, through it, this
-        # computer. Nothing can reach the guest from outside.
-        command += ["-nic", "user,model=virtio-net-pci"]
         monitor = directory / "monitor"
         command[command.index("-monitor") + 1] = f"unix:{monitor},server=on,wait=off"
         session = LoginSession()
@@ -384,7 +384,7 @@ def run(args: argparse.Namespace) -> str:
                         for server in servers:
                             server.shutdown()
                             server.server_close()
-                    title = b"<h1>Example Domain</h1>"
+                    title = b"<title>Example Domain</title>"
                     reached = answers(INTERNET, [title, b"PA_DEBIAN_INTERNET"], 40)
                     print(f"https://example.com: {'reached' if reached else 'not reached'}")
                     if not reached:
