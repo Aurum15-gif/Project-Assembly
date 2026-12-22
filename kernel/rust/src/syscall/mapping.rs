@@ -1,4 +1,5 @@
-//! Linux `mmap`, `munmap` and `mprotect` for the running process.
+//! Linux `mmap`, `munmap`, `mprotect`, `mremap` and `MADV_DONTNEED` for the
+//! running process.
 //!
 //! Private file mappings copy file bytes into process-owned frames. Writable
 //! shared ext4 mappings instead alias the pinned file data frames directly.
@@ -20,9 +21,13 @@ const MAP_32BIT: u64 = 0x40;
 const MAP_HUGETLB: u64 = 0x4_0000;
 const MAP_FIXED_NOREPLACE: u64 = 0x10_0000;
 
+const MREMAP_MAYMOVE: u64 = 1;
+const MREMAP_FIXED: u64 = 2;
+
 const EPERM: i64 = -1;
 const ENOMEM: i64 = -12;
 const EACCES: i64 = -13;
+const EFAULT: i64 = -14;
 const EEXIST: i64 = -17;
 const ENODEV: i64 = -19;
 const EINVAL: i64 = -22;
@@ -226,6 +231,107 @@ fn mprotect<M: Memory, const WORDS: usize>(
     }
 }
 
+/// Resize a mapping, and move it if it may move and cannot grow in place. New
+/// pages are zero and have the rights of the last old one. A mapping of a file
+/// can move and shrink but not grow, as nothing remembers its file.
+fn mremap<M: Memory, const WORDS: usize>(
+    space: &mut AddressSpace<'_, M, WORDS>, frame: &IrqFrame, arena: (u64, u64),
+) -> i64 {
+    let (old, old_length, new_length, flags, target) =
+        (frame.rdi, frame.rsi, frame.rdx, frame.r10, frame.r8);
+    let fixed = flags & MREMAP_FIXED != 0;
+    if flags & !(MREMAP_MAYMOVE | MREMAP_FIXED) != 0
+        || (fixed && flags & MREMAP_MAYMOVE == 0)
+        || old & PAGE_MASK != 0
+        // Linux duplicates a shared mapping if the old length is zero.
+        || old_length == 0
+    {
+        return EINVAL;
+    }
+    let (Some(old_size), Some(new_size)) = (round_up(old_length), round_up(new_length)) else {
+        return EINVAL;
+    };
+    if new_size == 0 || new_size > USER_END {
+        return EINVAL;
+    }
+    if fixed {
+        let overlaps = target < old.saturating_add(old_size) && old < target.saturating_add(new_size);
+        if target & PAGE_MASK != 0 || target > USER_END - new_size || overlaps {
+            return EINVAL;
+        }
+        if target < LOWEST {
+            return EPERM;
+        }
+    }
+    let Some(old_end) = old.checked_add(old_size).filter(|&end| end <= USER_END) else {
+        return EFAULT;
+    };
+    if !space.is_mapped(old, old_end) {
+        return EFAULT;
+    }
+
+    let kept = old_size.min(new_size);
+    let grown = if new_size > old_size {
+        let Some(access) = space.zero_page_access(old_end - PAGE) else { return ENOMEM };
+        Some(access)
+    } else {
+        None
+    };
+    if !fixed {
+        let Some(access) = grown else {
+            space.unmap(old + kept, old_end);
+            return old as i64;
+        };
+        let end = old.checked_add(new_size).filter(|&end| end <= USER_END);
+        if let Some(end) = end.filter(|&end| space.is_free(old_end, end)) {
+            return match space.map_zero(old_end, end, access) {
+                Ok(()) => old as i64,
+                Err(error) => errno(error),
+            };
+        }
+        if flags & MREMAP_MAYMOVE == 0 {
+            return ENOMEM;
+        }
+    }
+    let start = if fixed {
+        target
+    } else {
+        match place(space, 0, new_size, 0, arena) {
+            Ok(start) => start,
+            Err(error) => return error,
+        }
+    };
+    // Everything that can fail comes before the old mapping changes.
+    if let Some(access) = grown {
+        if let Err(error) = space.map_zero(start + kept, start + new_size, access) {
+            return errno(error);
+        }
+    }
+    if let Err(error) = space.relocate(old, start, kept) {
+        if grown.is_some() {
+            space.unmap(start + kept, start + new_size);
+        }
+        return errno(error);
+    }
+    space.unmap(old + kept, old_end);
+    start as i64
+}
+
+/// `MADV_DONTNEED`. Private file pages keep their contents.
+fn discard<M: Memory, const WORDS: usize>(
+    space: &mut AddressSpace<'_, M, WORDS>, address: u64, length: u64,
+) -> i64 {
+    if address & PAGE_MASK != 0 {
+        return EINVAL;
+    }
+    let Some(end) = round_up(length).and_then(|size| address.checked_add(size)) else {
+        return EINVAL;
+    };
+    // As on Linux, the mapped pages are discarded even if there are holes.
+    let complete = space.discard(address.min(USER_END), end.min(USER_END));
+    if complete && end <= USER_END { 0 } else { ENOMEM }
+}
+
 #[cfg(target_os = "none")]
 pub(super) use kernel::mapping_dispatch;
 
@@ -248,7 +354,8 @@ mod kernel {
         }};
     }
 
-    /// Handle `mmap`, `munmap`, `mprotect` and `pkey_mprotect`.
+    /// Handle `mmap`, `munmap`, `mprotect`, `pkey_mprotect`, `mremap` and the
+    /// discarding `madvise`.
     pub fn mapping_dispatch(frame: &IrqFrame) -> i64 {
         with_current(|space| match frame.rax {
             nr::MMAP => {
@@ -285,6 +392,10 @@ mod kernel {
                 result
             }
             nr::MUNMAP => munmap(space, frame.rdi, frame.rsi),
+            nr::MREMAP => mremap(
+                space, frame, (word!(kernel_user_mmap_base), word!(kernel_user_mmap_limit)),
+            ),
+            nr::MADVISE => discard(space, frame.rdi, frame.rsi),
             nr::PKEY_MPROTECT if frame.r10 as u32 != u32::MAX => EINVAL, // No key exists.
             _ => mprotect(space, frame.rdi, frame.rsi, frame.rdx),
         })
@@ -456,6 +567,90 @@ mod tests {
         }, |_, _, _| Err(ENODEV));
         assert_eq!(result, -5);
         assert!(space.is_free(TOP - 0x2000, TOP));
+    }
+
+    fn remap(space: &mut Space<'_>, old: u64, sizes: (u64, u64), flags: u64, target: u64) -> i64 {
+        mremap(space, &IrqFrame {
+            rdi: old, rsi: sizes.0, rdx: sizes.1, r10: flags, r8: target, ..IrqFrame::default()
+        }, ARENA)
+    }
+
+    #[test]
+    fn a_mapping_shrinks_grows_in_place_or_moves() {
+        let mut pool = pool();
+        let mut space = space(&mut pool);
+        let at = 0x2000_0000;
+        space.map_zero(at, at + 3 * PAGE, RW).unwrap();
+        let first = entry(&space, at);
+        assert_eq!(remap(&mut space, at, (3 * PAGE, PAGE + 1), 0, 0) as u64, at);
+        assert!(space.is_mapped(at, at + 2 * PAGE) && space.is_free(at + 2 * PAGE, at + 3 * PAGE));
+        assert_eq!(remap(&mut space, at, (2 * PAGE, 4 * PAGE), 0, 0) as u64, at);
+        assert!(space.accessible(at, 4 * PAGE, true));
+        // Something is in the way.
+        space.map_zero(at + 4 * PAGE, at + 5 * PAGE, RW).unwrap();
+        assert_eq!(remap(&mut space, at, (4 * PAGE, 5 * PAGE), 0, 0), ENOMEM);
+        let new = remap(&mut space, at, (4 * PAGE, 5 * PAGE), MREMAP_MAYMOVE, 0) as u64;
+        assert_eq!((new, entry(&space, new)), (TOP - 5 * PAGE, first));
+        assert!(space.accessible(new, 5 * PAGE, true) && space.is_free(at, at + 4 * PAGE));
+        // To a given place, replacing what is there and dropping the rest.
+        let both = MREMAP_MAYMOVE | MREMAP_FIXED;
+        assert_eq!(remap(&mut space, new, (5 * PAGE, PAGE), both, at + 4 * PAGE) as u64, at + 4 * PAGE);
+        assert_eq!(entry(&space, at + 4 * PAGE), first);
+        assert!(space.is_free(new, TOP));
+    }
+
+    #[test]
+    fn a_file_mapping_moves_but_does_not_grow() {
+        let mut pool = pool();
+        let mut space = space(&mut pool);
+        let both = MREMAP_MAYMOVE | MREMAP_FIXED;
+        for flags in [MAP_PRIVATE, MAP_SHARED] {
+            let (at, _) = with_file(&mut space, call(0, PAGE, 1, flags, 0), Ok(LIBRARY));
+            let page = entry(&space, at as u64);
+            assert_eq!(remap(&mut space, at as u64, (PAGE, 2 * PAGE), MREMAP_MAYMOVE, 0), ENOMEM);
+            assert_eq!(remap(&mut space, at as u64, (PAGE, PAGE), both, LOWEST) as u64, LOWEST);
+            assert_eq!(entry(&space, LOWEST), page);
+        }
+    }
+
+    #[test]
+    fn bad_moves_report_the_linux_error_and_change_nothing() {
+        let mut pool = pool();
+        let mut space = space(&mut pool);
+        let at = 0x2000_0000;
+        space.map_zero(at, at + 2 * PAGE, RW).unwrap();
+        let both = MREMAP_MAYMOVE | MREMAP_FIXED;
+        for (old, sizes, flags, target, error) in [
+            (at + 1, (PAGE, PAGE), 0, 0, EINVAL),
+            (at, (PAGE, 0), 0, 0, EINVAL),
+            (at, (0, PAGE), MREMAP_MAYMOVE, 0, EINVAL),
+            (at, (PAGE, u64::MAX), MREMAP_MAYMOVE, 0, EINVAL),
+            (at, (PAGE, PAGE), 8, 0, EINVAL),
+            (at, (PAGE, PAGE), MREMAP_FIXED, LOWEST, EINVAL),
+            (at, (2 * PAGE, 2 * PAGE), both, at + PAGE, EINVAL),
+            (at, (PAGE, PAGE), both, USER_END, EINVAL),
+            (at, (PAGE, PAGE), both, 0, EPERM),
+            (at, (3 * PAGE, PAGE), 0, 0, EFAULT),
+            (USER_END, (PAGE, PAGE), 0, 0, EFAULT),
+            (at, (2 * PAGE, 200 * PAGE), MREMAP_MAYMOVE, 0, ENOMEM),
+        ] {
+            assert_eq!(remap(&mut space, old, sizes, flags, target), error, "{old:#x} {sizes:x?}");
+        }
+        assert!(space.accessible(at, 2 * PAGE, true));
+        assert_eq!(space.find_free(PAGE, ARENA.0, TOP), Some(TOP - PAGE));
+    }
+
+    #[test]
+    fn discarding_checks_its_range() {
+        let mut pool = pool();
+        let mut space = space(&mut pool);
+        space.map_zero(LOWEST, LOWEST + PAGE, RW).unwrap();
+        for (address, length, expected) in [
+            (LOWEST, 1, 0), (LOWEST, 0, 0), (LOWEST + 1, 1, EINVAL), (LOWEST, u64::MAX, EINVAL),
+            (LOWEST, 2 * PAGE, ENOMEM), (USER_END, PAGE, ENOMEM),
+        ] {
+            assert_eq!(discard(&mut space, address, length), expected, "{address:#x} {length:#x}");
+        }
     }
 
     #[test]

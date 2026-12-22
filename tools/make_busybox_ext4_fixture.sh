@@ -63,6 +63,7 @@ test $? -eq 132 || exit 52
 test $? -eq 139 || exit 53
 # A handler can repair the cause and continue.
 /tests/fault handler || exit 54
+/tests/fault memory || exit 55
 echo PA_BUSYBOX_SCRIPT_DONE
 SCRIPT
 cat > "$CONTENT/tests/child.sh" <<'SCRIPT'

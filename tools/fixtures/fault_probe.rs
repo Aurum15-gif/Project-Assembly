@@ -1,5 +1,6 @@
-//! A program that causes processor exceptions, for the BusyBox disk. The
-//! first letter of its argument selects one; the shell checks how it ended.
+//! A program that causes processor exceptions or changes its memory, for the
+//! BusyBox disk. The first letter of its argument selects what it does; the
+//! shell checks how it ended.
 #![no_std]
 #![no_main]
 
@@ -11,6 +12,8 @@ const MPROTECT: u64 = 10;
 const RT_SIGACTION: u64 = 13;
 const RT_SIGPROCMASK: u64 = 14;
 const RT_SIGRETURN: u64 = 15;
+const MREMAP: u64 = 25;
+const MADVISE: u64 = 28;
 const EXIT: u64 = 60;
 
 const SIGSEGV: u64 = 11;
@@ -109,6 +112,35 @@ fn block_and_fault() {
     read(0);
 }
 
+/// Move and grow a mapping, then discard its contents.
+fn change_memory() {
+    const PRIVATE_ANONYMOUS: u64 = 0x22;
+    const FIXED: u64 = 0x10;
+    const MAYMOVE: u64 = 1;
+    const DONTNEED: u64 = 4;
+    let value = |address: u64| {
+        // SAFETY: only used for mapped, readable pages.
+        unsafe { (address as *const u64).read_volatile() }
+    };
+    let map = |at, size, flags| call(MMAP, [at, size, READ_WRITE, PRIVATE_ANONYMOUS | flags, u64::MAX, 0]);
+    let old = map(0, 3 * PAGE, 0);
+    require(old > 0, 40);
+    let old = old as u64;
+    write(old, 1);
+    write(old + PAGE, 2);
+    // The third page stays in the way of the first two.
+    let new = call(MREMAP, [old, 2 * PAGE, 600 * PAGE, MAYMOVE, 0, 0]);
+    require(new > 0 && new as u64 != old, 41);
+    let new = new as u64;
+    require(value(new) == 1 && value(new + PAGE) == 2 && value(new + 599 * PAGE) == 0, 42);
+    write(new + 599 * PAGE, 3);
+    // The old place is free: a new mapping there is empty.
+    require(map(old, PAGE, FIXED) == old as i64 && value(old) == 0, 43);
+    require(call(MADVISE, [new + PAGE, 599 * PAGE, DONTNEED, 0, 0, 0]) == 0, 44);
+    require(value(new) == 1 && value(new + PAGE) == 0 && value(new + 599 * PAGE) == 0, 45);
+    exit(0);
+}
+
 extern "sysv64" fn run(stack: *const u64) -> ! {
     // SAFETY: the kernel puts the argument count and pointers here.
     let kind = unsafe {
@@ -128,6 +160,7 @@ extern "sysv64" fn run(stack: *const u64) -> ! {
         b'i' => unsafe { asm!("ud2", options(nostack)) },
         b'b' => block_and_fault(),
         b'h' => handle_faults(),
+        b'm' => change_memory(),
         _ => exit(29),
     }
     exit(30)
