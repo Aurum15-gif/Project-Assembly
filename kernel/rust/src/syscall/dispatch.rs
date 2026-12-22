@@ -2,7 +2,7 @@
 
 use super::{
     system_admin,
-    fd_close, clock_entry, fd_cloexec, fd_dup, fd_table, flock, ioctl_readonly, futex, getcpu, wait, getrusage, itimer, memory_control as memory, nr, personality, priority, robust_list, rseq,
+    fd_close, clock_entry, fd_cloexec, fd_dup, fd_table, flock, futex, getcpu, wait, getrusage, itimer, memory_control as memory, nr, personality, priority, robust_list, rseq,
     sched_getaffinity, sched_policy_query, sched_policy_state, sched_policy_update, sched_priority_range, sched_rr_interval, sched_setaffinity,
     set_tid_address, task_identity as task, credentials, fadvise, getrandom, groups, reboot, rlimit, sleep, sysinfo, umask, user_ids, utsname, IrqFrame,
 };
@@ -40,7 +40,7 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         }
         nr::GETRLIMIT | nr::SETRLIMIT => rlimit::read_from_frame(frame),
         #[cfg(not(test))]
-        nr::IOCTL => ioctl_readonly::read_from_frame(frame),
+        nr::IOCTL => super::terminal::ioctl(frame),
         #[cfg(not(test))]
         nr::CAPGET | nr::CAPSET => super::capabilities::read_from_frame(frame),
         #[cfg(not(test))]
@@ -245,7 +245,13 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         nr::IOPL => super::io_port::kernel_user_iopl_compat(a),
         #[cfg(not(test))]
         nr::IOPERM => super::io_port::kernel_user_ioperm_compat(a, b, c),
-        nr::POLL => super::poll::kernel_user_poll(a, b),
+        nr::POLL => super::poll::kernel_user_poll(a, b, c as i32),
+        #[cfg(not(test))]
+        nr::PPOLL => super::poll::ppoll(a, b, c),
+        #[cfg(not(test))]
+        nr::SELECT => super::poll::select(frame, 1000),
+        #[cfg(not(test))]
+        nr::PSELECT6 => super::poll::select(frame, 1),
         nr::CLOSE_RANGE => super::close_range::kernel_user_close_range(a, b, c),
         nr::FUTEX_WAITV => {
             futex::kernel_user_futex_waitv_compat(a, b, c, frame.r10, frame.r8)

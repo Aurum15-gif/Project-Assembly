@@ -3,7 +3,10 @@
 //! A path is recognized only when it is written as `/dev/<name>`. These names
 //! come before files of the same name on the mounted disk.
 
-use super::fd_table::{self, FD_CONSOLE, FD_DEVICE};
+use super::fd_table::{FD_CONSOLE, FD_DEVICE};
+use super::fd_table;
+#[cfg(not(test))]
+use super::ext4_permissions;
 
 const ENOSPC: i64 = -28;
 const EACCES: i64 = -13;
@@ -44,9 +47,51 @@ static NODES: [Node; 8] = [
     Node { name: *b"console", state: TERMINAL, major: 5, minor: 1, permissions: 0o600 },
 ];
 
+/// Who owns a device file, and its permission bits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Attributes {
+    pub uid: u32,
+    pub gid: u32,
+    pub permissions: u32,
+}
+
+/// Changes made since the start; the files themselves are not on the disk.
+static mut CHANGED: [Option<Attributes>; NODES.len()] = [None; NODES.len()];
+
 impl Node {
-    pub const fn mode(&self) -> u32 {
-        S_IFCHR | self.permissions
+    fn changed(&self) -> Option<&'static mut Option<Attributes>> {
+        let index = NODES.iter().position(|node| node == self)?;
+        #[cfg(target_os = "none")]
+        let table: *mut [Option<Attributes>; NODES.len()];
+        #[cfg(target_os = "none")]
+        // SAFETY: LEA only computes a resident symbol's address.
+        unsafe {
+            core::arch::asm!("lea {}, [rip + {}]", out(reg) table, sym CHANGED,
+                options(nomem, nostack, preserves_flags));
+        }
+        #[cfg(not(target_os = "none"))]
+        let table = core::ptr::addr_of_mut!(CHANGED);
+        // SAFETY: system calls run one at a time, and each use of the entry
+        // ends before the next one starts.
+        unsafe { (*table).get_mut(index) }
+    }
+
+    /// `/dev/tty`: the terminal that controls the caller, whichever it is.
+    pub fn is_own_terminal(&self) -> bool {
+        self.major == 5 && self.minor == 0
+    }
+
+    pub fn is_console(&self) -> bool {
+        self.major == 5 && self.minor == 1
+    }
+
+    pub fn attributes(&self) -> Attributes {
+        self.changed().and_then(|changed| *changed)
+            .unwrap_or(Attributes { uid: 0, gid: 0, permissions: self.permissions })
+    }
+
+    pub fn mode(&self) -> u32 {
+        S_IFCHR | self.attributes().permissions
     }
 
     /// The device number as `stat` reports it.
@@ -54,9 +99,53 @@ impl Node {
         ((self.major << 8) | self.minor) as u64
     }
 
-    /// Check an access request of the file's owner (root) or anyone else.
-    pub fn permission(&self, requested: u32, root: bool) -> i64 {
-        let denied = requested & EXECUTE != 0 || (!root && self.permissions & requested != requested);
+    /// `chmod` and `chown`.
+    #[cfg(not(test))]
+    pub fn change(&self, change: ext4_permissions::AttributeChange) -> Result<(), i64> {
+        use ext4_permissions::AttributeChange::{Mode, Owner};
+        const EPERM: i64 = -1;
+        let mut new = self.attributes();
+        let allowed = match change {
+            Mode(mode) => {
+                new.permissions = mode & 0o7777;
+                ext4_permissions::owner_or_fowner(new.uid)
+            }
+            Owner(uid, gid) => {
+                if uid != u32::MAX {
+                    new.uid = uid;
+                }
+                if gid != u32::MAX {
+                    new.gid = gid;
+                }
+                new == self.attributes() || ext4_permissions::effective_capability(0)
+            }
+        };
+        if !allowed {
+            return Err(EPERM);
+        }
+        if let Some(changed) = self.changed() {
+            *changed = Some(new);
+        }
+        Ok(())
+    }
+
+    /// Check an access request of the calling process.
+    #[cfg(not(test))]
+    pub fn permission(&self, requested: u32) -> i64 {
+        let Attributes { uid, gid, .. } = self.attributes();
+        let member = ext4_permissions::in_group(gid).unwrap_or(false);
+        let privileged = super::credentials::overrides_file_permissions();
+        self.check(requested, ext4_permissions::filesystem_ids().0 == uid, member, privileged)
+    }
+
+    fn check(&self, requested: u32, owner: bool, member: bool, privileged: bool) -> i64 {
+        let permissions = self.attributes().permissions;
+        let granted = permissions >> if owner { 6 } else if member { 3 } else { 0 };
+        let denied = if privileged {
+            requested & EXECUTE != 0 && permissions & 0o111 == 0
+        } else {
+            granted & requested != requested
+        };
         if denied { EACCES } else { 0 }
     }
 }
@@ -71,7 +160,7 @@ fn find(path: &[u8]) -> Option<&'static Node> {
 /// The device an open descriptor stands for. A descriptor of the terminal
 /// does not record the name it was opened by.
 pub fn of_descriptor(state: u32) -> Option<&'static Node> {
-    let kind = state & 0x7f;
+    let kind = if fd_table::is_terminal(state) { TERMINAL } else { state & 0x7f };
     NODES.iter().find(|node| node.state == kind)
 }
 
@@ -171,10 +260,15 @@ mod tests {
     #[test]
     fn permissions_follow_the_owner_and_no_device_is_executable() {
         let console = find(b"/dev/console").unwrap();
-        assert_eq!(console.permission(6, true), 0);
-        assert_eq!(console.permission(4, false), EACCES);
-        assert_eq!(find(b"/dev/null").unwrap().permission(6, false), 0);
-        assert_eq!(console.permission(1, true), EACCES);
+        assert_eq!(console.check(6, false, false, true), 0);
+        assert_eq!(console.check(6, true, false, false), 0);
+        assert_eq!(console.check(4, false, true, false), EACCES);
+        assert_eq!(find(b"/dev/null").unwrap().check(6, false, false, false), 0);
+        assert_eq!(console.check(1, false, false, true), EACCES);
+        // Only the group may write to a serial terminal.
+        let serial = find(b"/dev/ttyS0").unwrap();
+        assert_eq!(serial.check(2, false, true, false), 0);
+        assert_eq!(serial.check(4, false, true, false), EACCES);
     }
 
     #[test]

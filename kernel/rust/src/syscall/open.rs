@@ -487,11 +487,26 @@ fn open_device(node: &super::devices::Node, flags: u32) -> i64 {
         O_WRONLY => 2,
         _ => 6,
     };
-    let denied = node.permission(requested, super::credentials::overrides_file_permissions());
+    let denied = node.permission(requested);
     if denied != 0 {
         return denied;
     }
-    super::devices::open(node, flags & O_CLOEXEC != 0)
+    let terminal = fd_table::is_terminal(node.state);
+    if terminal {
+        const ENXIO: i64 = -6;
+        if node.is_own_terminal() && !super::terminal::controls_caller() {
+            return ENXIO;
+        }
+        const O_NOCTTY: u32 = 0o400;
+        if flags & O_NOCTTY == 0 && !node.is_console() {
+            super::terminal::opened();
+        }
+    }
+    let fd = super::devices::open(node, flags & O_CLOEXEC != 0);
+    if terminal && fd >= 0 {
+        fd_table::set_status_flags(fd as u64, u64::from(flags));
+    }
+    fd
 }
 
 #[cfg(not(test))]

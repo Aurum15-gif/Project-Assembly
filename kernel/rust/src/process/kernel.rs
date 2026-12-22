@@ -3,7 +3,7 @@
 use super::*;
 use crate::irq_frame::IrqFrame;
 use crate::mm::user_memory::{kernel as memory, PAGE};
-use crate::syscall::{fd_table, nr, plan_query::kernel_user_range_writable, set_tid_address};
+use crate::syscall::{fd_table, nr, terminal, plan_query::kernel_user_range_writable, set_tid_address};
 use core::arch::asm;
 use core::mem::size_of;
 
@@ -20,7 +20,8 @@ const TURN: u64 = 1 << 25;
 #[derive(Clone, Copy)]
 enum Request {
     None,
-    Again,
+    /// Make the call again after something has changed, or at this time.
+    Again(u64),
     Sleep(u64),
     Yield,
     Lend(u32),
@@ -29,6 +30,9 @@ enum Request {
 static mut TABLE: Table = Table::EMPTY;
 static mut REQUEST: Request = Request::None;
 static mut TURN_START: u64 = 0;
+/// When the wait of the call in progress ends; zero if it has not waited.
+#[link_section = ".bss.process_state"]
+static mut WAIT_END: u64 = 0;
 
 macro_rules! address {
     ($symbol:path) => {{
@@ -278,8 +282,31 @@ pub fn new_session() -> i64 {
 /// if no other process is alive, as then nothing could ever end the wait.
 pub fn wait_for_others() {
     if table().parked().next().is_some() {
-        request(Request::Again);
+        request(Request::Again(u64::MAX));
     }
+}
+
+/// Make this system call again when something has changed, for at most this
+/// many ticks since it first waited. Returns false once they have passed.
+pub fn wait_for(ticks: Option<u64>) -> bool {
+    let word = address!(WAIT_END) as *mut u64;
+    let now = time();
+    // SAFETY: the running process's own word.
+    let end = unsafe {
+        if word.read() == 0 {
+            word.write(ticks.map_or(u64::MAX, |ticks| now.saturating_add(ticks)));
+        }
+        word.read()
+    };
+    if now < end {
+        request(Request::Again(end));
+    }
+    now < end
+}
+
+/// The session a process group belongs to.
+pub fn session_of_group(group: u32) -> Option<u32> {
+    table().session_of_group(group)
 }
 
 /// Let this system call return no earlier than this processor time.
@@ -322,15 +349,17 @@ pub fn finish_call(frame: &mut IrqFrame, number: u64, ended: bool) -> Next {
         end(table, &running, frame, number);
     } else {
         let state = match wanted {
-            Request::Again => {
+            Request::Again(until) => {
                 frame.rax = number;
-                State::Retry(table.changes)
+                State::Retry(table.changes, until)
             }
             Request::Sleep(deadline) => State::Sleeping(deadline),
             Request::Lend(child) => State::Lent(child),
             Request::None | Request::Yield => State::Ready,
         };
-        if !matches!(wanted, Request::Again) {
+        if !matches!(wanted, Request::Again(_)) {
+            // SAFETY: the running process's own word.
+            unsafe { (address!(WAIT_END) as *mut u64).write(0) };
             table.changes = table.changes.wrapping_add(1);
         }
         // SAFETY: only this function uses the word.
@@ -346,6 +375,9 @@ pub fn finish_call(frame: &mut IrqFrame, number: u64, ended: bool) -> Next {
     }
 
     let again = loop {
+        if terminal::poll() {
+            table.changes = table.changes.wrapping_add(1);
+        }
         if let Some(again) = table.switch(time()) {
             break again;
         }
@@ -408,6 +440,7 @@ fn end(table: &mut Table, running: &Process, frame: &IrqFrame, number: u64) {
     }
     memory::free_frame(running.registers);
     memory::free_frame(running.variables);
+    terminal::leader_ended(running.pid);
     table.end_current(status);
 }
 

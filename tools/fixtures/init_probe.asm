@@ -32,6 +32,10 @@ org 0x400000
 %define SYS_FORK         57
 %define SYS_VFORK        58
 %define SYS_EXECVE       59
+%define SYS_POLL         7
+%define SYS_IOCTL        16
+%define TIOCSCTTY        0x540E
+%define TIOCGSID         0x5429
 %define SYS_DUP3         292
 %define O_CLOEXEC        0x80000
 %define CLOEXEC_FD       100
@@ -818,6 +822,29 @@ exec_last:
     jne fail
     mov [rbx], rax
 
+    ; Take the terminal, then wait in vain for input.
+    mov ebp, 78
+    mov esi, TIOCSCTTY
+    xor edx, edx
+    call terminal_control
+    mov ebp, 79
+    mov esi, TIOCGSID
+    lea rdx, [child_status]
+    call terminal_control
+    mov edi, ebp
+    cmp dword [child_status], 1
+    jne fail
+    mov dword [pipe_ends], 0          ; struct pollfd
+    mov dword [pipe_ends + 4], 1      ; POLLIN
+    lea rdi, [pipe_ends]
+    mov esi, 1
+    mov edx, 20
+    mov eax, SYS_POLL
+    syscall
+    mov edi, 80
+    test rax, rax
+    jnz fail
+
     mov edi, 1
     lea rsi, [msg_ok]
     mov edx, msg_ok_len
@@ -828,6 +855,16 @@ exec_last:
     mov eax, SYS_EXIT_GROUP
     syscall
     ud2
+
+; ioctl(0, ESI, RDX); EBP = number of the check
+terminal_control:
+    xor edi, edi
+    mov eax, SYS_IOCTL
+    syscall
+    mov edi, ebp
+    test rax, rax
+    jnz fail
+    ret
 
 ; wait4(-1, &child_status, 0, NULL)
 wait_child:

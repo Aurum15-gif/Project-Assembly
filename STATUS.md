@@ -39,6 +39,7 @@ Each area lists what works today and the test that shows it.
 | User mode | Ring 3 entry, `syscall`/`sysret`, static ELF loading | `make qemu-user-write-return-test`, `make qemu-user-exit-status-test` |
 | Storage | NVMe and PCI discovery; ext4 reading and in-place overwrite with on-demand inode, directory, extent and symlink reads | `make qemu-ext4-test` |
 | Linux syscalls | Files, directories, paths, symlinks, `stat` family, memory mapping, process identity, enough to run a BusyBox shell script | `make busybox-test` |
+| Terminal | Serial input and output with line editing, echo, termios settings, a controlled session, and waiting `read`, `poll` and `select` | Rust `cargo test`, boot test (`/init` probe) |
 | Starting programs | `execve` and `execveat` replace the running program: static and PIE ELF files, `PT_INTERP`, nested `#!` scripts, arguments and environment | boot test (`/init` probe), `make busybox-test` |
 | Dynamic executables (partial) | Loads a PIE main program and its `PT_INTERP` interpreter, builds the initial stack with `AT_BASE`/`AT_ENTRY` and enters the interpreter, which applies the relocations | boot test (synthetic interpreter fixture) |
 | Rust | Kernel crate `kernel/rust` is the whole kernel, and the UEFI loader is a second Rust program (see the Rust port below) | `cargo test` in `make check-boot`, boot test |
@@ -305,8 +306,12 @@ interrupt one yet.
 The read-only `adjtimex` and `clock_adjtime` paths validate clock IDs,
 capabilities and modes and fill the unsynchronized timex record in Rust.
 
-Rust handles the complete `ioctl(2)` path for console termios reads and writes,
-winsize and foreground-process-group state, and read-only terminal queries.
+The terminal on the serial port (`syscall/terminal.rs`) reads what is typed,
+edits lines, echoes, converts output as the termios settings say, and controls
+one session with its foreground group. A read waits for input unless the
+descriptor is non-blocking. `poll`, `ppoll`, `select` and `pselect6` wait for
+descriptors with a time limit. The built-in device files can change their owner
+and mode, which last until the next start.
 Pipe `FIONREAD` reports the buffered-byte count; all user buffers are validated
 before copy-in or copy-out.
 
@@ -540,13 +545,12 @@ Still missing:
 - **Processes:** `execve` of non-PIE dynamic programs and of set-user-ID
   files with their owner's rights; copy-on-write memory;
   interrupting a process that makes no system calls; user processes on the
-  scheduler and the other processors; `poll` and `select` that wait; more than
+  scheduler and the other processors; `epoll`; more than
   four regular files open at once in the whole system.
 - **Signals and terminals:** signals to other processes, signal frames and `rt_sigreturn`, `SIGCHLD`,
-  `SIGINT`/`SIGTSTP` from the console, process groups, sessions and a
-  controlling terminal.
-- **`/dev`, `/proc`, `/sys`:** console input, `ptmx`, listing the built-in
-  device files, and changing their owner and mode; `/proc/self`, per-PID directories, `mounts`, `cpuinfo`, `meminfo`
+  `SIGINT`/`SIGTSTP` from the console, `SIGHUP` and `vhangup`, job control.
+- **`/dev`, `/proc`, `/sys`:** `ptmx`, listing the built-in
+  device files; `/proc/self`, per-PID directories, `mounts`, `cpuinfo`, `meminfo`
   and `stat`; a minimal `/sys`; `mount` for all three.
 - **Threads and futex:** `clone` with `CLONE_VM`/`CLONE_THREAD`/
   `CLONE_SETTLS`, real futex wait and wake, `set_tid_address` clearing on

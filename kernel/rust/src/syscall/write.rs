@@ -37,7 +37,7 @@ fn classify_write_descriptor(state: u32) -> Result<WriteKind, i64> {
         return Err(ERRNO_EBADF);
     }
     let kind = state & FD_TYPE_MASK;
-    if kind == u32::from(fd_table::FD_CONSOLE) {
+    if fd_table::is_terminal(kind) {
         return Ok(WriteKind::Console);
     }
     if let Some(index) = fd_table::device_index(kind) {
@@ -113,7 +113,6 @@ unsafe extern "sysv64" {
     fn ext4_user_resize_file(row: u64, size: usize) -> i64;
     fn ext4_user_mark_data_dirty(row: u64) -> i64;
     fn ext4_snapshot_touch_data_times(row: *mut u8);
-    fn arch_serial_write_bytes(data: *const u8, count: usize);
 }
 
 #[cfg(all(not(test), target_os = "none"))]
@@ -316,7 +315,7 @@ fn write_console(buffer: u64, count: u64) -> i64 {
         return ERRNO_EFAULT;
     }
     // SAFETY: the complete counted user span was validated before serial output.
-    unsafe { arch_serial_write_bytes(buffer as *const u8, length as usize) };
+    unsafe { super::terminal::write(buffer, length) };
     let counter = write_count_pointer();
     // SAFETY: this kernel-owned counter remains resident for the process lifetime.
     unsafe {
