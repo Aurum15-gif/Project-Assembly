@@ -266,17 +266,21 @@ fn place<M: Memory, const WORDS: usize>(
 fn mmap<M: Memory, const WORDS: usize>(
     space: &mut AddressSpace<'_, M, WORDS>, frame: &IrqFrame, arena: (u64, u64),
     file: Option<Result<File, i64>>,
-    read: impl FnMut(u64, u64, u64) -> Result<(), i64>,
+    mut read: impl FnMut(u64, u64, u64) -> Result<(), i64>,
     shared_backing: impl FnMut(u64, u64, u64) -> Result<u64, i64>,
 ) -> i64 {
     let mut mappings = FileMappings::EMPTY;
-    mmap_tracked(space, &mut mappings, frame, arena, file, read, shared_backing)
+    mmap_tracked(
+        space, &mut mappings, frame, arena, file,
+        |_, from, count, destination| read(from, count, destination),
+        shared_backing,
+    )
 }
 
 fn mmap_tracked<M: Memory, const WORDS: usize>(
     space: &mut AddressSpace<'_, M, WORDS>, mappings: &mut FileMappings,
     frame: &IrqFrame, arena: (u64, u64), file: Option<Result<File, i64>>,
-    mut read: impl FnMut(u64, u64, u64) -> Result<(), i64>,
+    mut read: impl FnMut(u64, u64, u64, u64) -> Result<(), i64>,
     mut shared_backing: impl FnMut(u64, u64, u64) -> Result<u64, i64>,
 ) -> i64 {
     let (hint, length, protection, flags, offset) =
@@ -427,7 +431,7 @@ fn mprotect<M: Memory, const WORDS: usize>(
 fn grow_mapping<M: Memory, const WORDS: usize>(
     space: &mut AddressSpace<'_, M, WORDS>, start: u64, end: u64, access: Access,
     backing: Option<FileMapping>, from_offset: u64,
-    read: &mut impl FnMut(u64, u64, u64) -> Result<(), i64>,
+    read: &mut impl FnMut(u64, u64, u64, u64) -> Result<(), i64>,
 ) -> Result<(), Error> {
     if let Some(backing) = backing {
         let mut fill = |index: u64, frame: u64| {
@@ -451,13 +455,13 @@ fn mremap<M: Memory, const WORDS: usize>(
     space: &mut AddressSpace<'_, M, WORDS>, frame: &IrqFrame, arena: (u64, u64),
 ) -> i64 {
     let mut mappings = FileMappings::EMPTY;
-    mremap_tracked(space, &mut mappings, frame, arena, |_, _, _| Err(ENODEV))
+    mremap_tracked(space, &mut mappings, frame, arena, |_, _, _, _| Err(ENODEV))
 }
 
 fn mremap_tracked<M: Memory, const WORDS: usize>(
     space: &mut AddressSpace<'_, M, WORDS>, mappings: &mut FileMappings,
     frame: &IrqFrame, arena: (u64, u64),
-    mut read: impl FnMut(u64, u64, u64) -> Result<(), i64>,
+    mut read: impl FnMut(u64, u64, u64, u64) -> Result<(), i64>,
 ) -> i64 {
     let (old, old_length, new_length, flags, target) =
         (frame.rdi, frame.rsi, frame.rdx, frame.r10, frame.r8);
@@ -595,13 +599,13 @@ fn discard<M: Memory, const WORDS: usize>(
     space: &mut AddressSpace<'_, M, WORDS>, address: u64, length: u64,
 ) -> i64 {
     let mappings = FileMappings::EMPTY;
-    discard_tracked(space, &mappings, address, length, |_, _, _| Err(ENODEV))
+    discard_tracked(space, &mappings, address, length, |_, _, _, _| Err(ENODEV))
 }
 
 fn discard_tracked<M: Memory, const WORDS: usize>(
     space: &mut AddressSpace<'_, M, WORDS>, mappings: &FileMappings,
     address: u64, length: u64,
-    mut read: impl FnMut(u64, u64, u64) -> Result<(), i64>,
+    mut read: impl FnMut(u64, u64, u64, u64) -> Result<(), i64>,
 ) -> i64 {
     if address & PAGE_MASK != 0 {
         return EINVAL;
@@ -699,7 +703,7 @@ mod kernel {
                         opened.map(|result| result.map(|(_, file)| file)),
                         // SAFETY: the descriptor pins its file for this call,
                         // and the frame is a new frame seen through the direct map.
-                        |from, count, frame| unsafe {
+                        |node, from, count, frame| unsafe {
                             read_ext4::read_exact(node, from, count, frame.wrapping_add(offset))
                         },
                         |node, from, length| read_ext4::shared_mapping(node, from, length),
