@@ -57,20 +57,88 @@ pub(super) struct File {
     pub writable: bool,
 }
 
-const FILE_MAPPING_LIMIT: usize = 18;
+const FILE_MAPPING_LIMIT: usize = 24;
+const FILE_MAPPING_INDEX_SHIFT: u32 = 52;
+const FILE_MAPPING_OFFSET_SHIFT: u32 = 32;
+const FILE_MAPPING_OFFSET_MASK: u64 = (1 << 20) - 1;
+const FILE_MAPPING_BEYOND_EOF: u64 = 1 << 59;
 
 #[derive(Clone, Copy)]
-pub(crate) struct FileMapping {
+struct FileMapping {
     start: u64,
     end: u64,
-    node: u64,
-    offset: u32,
-    file_size: u32,
+    // 32-bit file size, 20-bit page offset, 7-bit ext4 row index and one
+    // beyond-EOF flag. Together with start/end this keeps each record at 24B.
+    meta: u64,
 }
 
 impl FileMapping {
-    const EMPTY: Self = Self { start: 0, end: 0, node: 0, offset: 0, file_size: 0 };
+    const EMPTY: Self = Self { start: 0, end: 0, meta: 0 };
+
+    fn new(start: u64, end: u64, node_index: u8, offset: u64, file_size: u64) -> Option<Self> {
+        if start >= end || u32::try_from(file_size).is_err() || offset & PAGE_MASK != 0 {
+            return None;
+        }
+        let file_size = file_size as u32;
+        let beyond_eof = offset >= u64::from(file_size);
+        let offset_pages = if beyond_eof {
+            0
+        } else {
+            u32::try_from(offset / PAGE).ok()?
+        };
+        if u64::from(offset_pages) > FILE_MAPPING_OFFSET_MASK {
+            return None;
+        }
+        let meta = u64::from(file_size)
+            | (u64::from(offset_pages) << FILE_MAPPING_OFFSET_SHIFT)
+            | (u64::from(node_index) << FILE_MAPPING_INDEX_SHIFT)
+            | if beyond_eof { FILE_MAPPING_BEYOND_EOF } else { 0 };
+        Some(Self { start, end, meta })
+    }
+
+    fn node_index(self) -> u8 {
+        ((self.meta >> FILE_MAPPING_INDEX_SHIFT) & 0x7f) as u8
+    }
+
+    fn offset(self) -> u64 {
+        ((self.meta >> FILE_MAPPING_OFFSET_SHIFT) & FILE_MAPPING_OFFSET_MASK) * PAGE
+    }
+
+    fn file_size(self) -> u64 {
+        u64::from(self.meta as u32)
+    }
+
+    fn beyond_eof(self) -> bool {
+        self.meta & FILE_MAPPING_BEYOND_EOF != 0
+    }
+
+    fn shifted(self, start: u64, end: u64, delta: u64) -> Option<Self> {
+        if self.beyond_eof() {
+            return Some(Self { start, end, ..self });
+        }
+        let offset = self.offset().checked_add(delta)?;
+        Self::new(start, end, self.node_index(), offset, self.file_size())
+    }
+
+    fn merge_adjacent(left: Self, right: Self) -> Option<Self> {
+        if left.end != right.start
+            || left.node_index() != right.node_index()
+            || left.file_size() != right.file_size()
+        {
+            return None;
+        }
+        let contiguous = if left.beyond_eof() && right.beyond_eof() {
+            true
+        } else if !left.beyond_eof() && !right.beyond_eof() {
+            left.offset().checked_add(left.end.checked_sub(left.start)?) == Some(right.offset())
+        } else {
+            false
+        };
+        contiguous.then_some(Self { start: left.start, end: right.end, meta: left.meta })
+    }
 }
+
+const _: [(); 24] = [(); core::mem::size_of::<FileMapping>()];
 
 #[derive(Clone, Copy)]
 pub(crate) struct FileMappings {
@@ -81,7 +149,7 @@ impl FileMappings {
     const EMPTY: Self = Self { entries: [FileMapping::EMPTY; FILE_MAPPING_LIMIT] };
 
     fn push(entries: &mut [FileMapping; FILE_MAPPING_LIMIT], mapping: FileMapping) -> bool {
-        if let Some(slot) = entries.iter_mut().find(|slot| slot.node == 0) {
+        if let Some(slot) = entries.iter_mut().find(|slot| slot.end == 0) {
             *slot = mapping;
             true
         } else {
@@ -96,7 +164,7 @@ impl FileMappings {
         let old = self.entries;
         let mut next = [FileMapping::EMPTY; FILE_MAPPING_LIMIT];
         for mapping in old {
-            if mapping.node == 0 {
+            if mapping.end == 0 {
                 continue;
             }
             if mapping.end <= start || end <= mapping.start {
@@ -106,17 +174,17 @@ impl FileMappings {
                 continue;
             }
             if mapping.start < start {
-                let mut left = mapping;
-                left.end = start;
+                let left = FileMapping { end: start, ..mapping };
                 if !Self::push(&mut next, left) {
                     return false;
                 }
             }
             if mapping.end > end {
-                let mut right = mapping;
-                right.start = end;
-                right.offset = (u64::from(mapping.offset).saturating_add(end.saturating_sub(mapping.start)))
-                    .min(u64::from(u32::MAX)) as u32;
+                let Some(right) = mapping.shifted(
+                    end, mapping.end, end.saturating_sub(mapping.start),
+                ) else {
+                    return false;
+                };
                 if !Self::push(&mut next, right) {
                     return false;
                 }
@@ -127,41 +195,24 @@ impl FileMappings {
     }
 
     fn insert(&mut self, mut mapping: FileMapping) -> bool {
-        if mapping.node == 0 || mapping.start >= mapping.end {
+        if mapping.end == 0 || mapping.start >= mapping.end {
             return false;
         }
-
-        // PT_LOAD ranges from one file often arrive as adjacent mappings.
-        // Their protections live in the page tables, so adjacent file-offset
-        // ranges can share one backing record without losing per-page rights.
         loop {
             let mut merged = false;
             for slot in &mut self.entries {
                 let existing = *slot;
-                if existing.node == 0 || existing.node != mapping.node
-                    || existing.file_size != mapping.file_size
-                {
+                if existing.end == 0 {
                     continue;
                 }
-
-                let mapping_file_end = u64::from(mapping.offset)
-                    .checked_add(mapping.end - mapping.start);
-                if mapping.end == existing.start
-                    && mapping_file_end == Some(u64::from(existing.offset))
-                {
-                    mapping.end = existing.end;
+                if let Some(joined) = FileMapping::merge_adjacent(mapping, existing) {
+                    mapping = joined;
                     *slot = FileMapping::EMPTY;
                     merged = true;
                     break;
                 }
-
-                let existing_file_end = u64::from(existing.offset)
-                    .checked_add(existing.end - existing.start);
-                if existing.end == mapping.start
-                    && existing_file_end == Some(u64::from(mapping.offset))
-                {
-                    mapping.start = existing.start;
-                    mapping.offset = existing.offset;
+                if let Some(joined) = FileMapping::merge_adjacent(existing, mapping) {
+                    mapping = joined;
                     *slot = FileMapping::EMPTY;
                     merged = true;
                     break;
@@ -171,35 +222,33 @@ impl FileMappings {
                 break;
             }
         }
-
-        if let Some(slot) = self.entries.iter_mut().find(|slot| slot.node == 0) {
-            *slot = mapping;
-            true
-        } else {
-            false
-        }
+        Self::push(&mut self.entries, mapping)
     }
 
     fn exact(&self, start: u64, end: u64) -> Option<FileMapping> {
         self.entries.iter().copied()
-            .find(|mapping| mapping.node != 0 && mapping.start == start && mapping.end == end)
+            .find(|mapping| mapping.end != 0 && mapping.start == start && mapping.end == end)
     }
 
     fn overlaps(&self, start: u64, end: u64) -> bool {
         self.entries.iter().any(|mapping| {
-            mapping.node != 0 && mapping.start < end && start < mapping.end
+            mapping.end != 0 && mapping.start < end && start < mapping.end
         })
     }
 
     fn at(&self, page: u64) -> Option<FileMapping> {
         self.entries.iter().copied()
-            .find(|mapping| mapping.node != 0 && mapping.start <= page && page < mapping.end)
+            .find(|mapping| mapping.end != 0 && mapping.start <= page && page < mapping.end)
     }
 
-    fn has_node(&self, node: u64) -> bool {
-        node != 0 && self.entries.iter().any(|mapping| mapping.node == node)
+    fn has_node(&self, node_index: u8) -> bool {
+        self.entries.iter().any(|mapping| {
+            mapping.end != 0 && mapping.node_index() == node_index
+        })
     }
 }
+
+const _: [(); FILE_MAPPING_LIMIT * 24] = [(); core::mem::size_of::<FileMappings>()];
 
 #[allow(non_upper_case_globals)]
 #[no_mangle]
@@ -389,11 +438,9 @@ fn mmap_tracked<M: Memory, const WORDS: usize>(
     }
     if !shared {
         if let Some(file) = file {
-            if !next.insert(FileMapping {
-                start, end, node: file.node,
-                offset: offset.min(u64::from(u32::MAX)) as u32,
-                file_size: file.size.min(u64::from(u32::MAX)) as u32,
-            }) {
+            let Some(mapping) = FileMapping::new(start, end, file.node_index, offset, file.size)
+            else { return EOVERFLOW };
+            if !next.insert(mapping) {
                 return ENOMEM;
             }
         }
@@ -499,8 +546,8 @@ fn grow_mapping<M: Memory, const WORDS: usize>(
             else {
                 return Err(EOVERFLOW);
             };
-            let count = u64::from(backing.file_size).saturating_sub(from).min(PAGE);
-            if count == 0 { Ok(()) } else { read(backing.node, from, count, frame) }
+            let count = if backing.beyond_eof() { 0 } else { backing.file_size().saturating_sub(from).min(PAGE) };
+            if count == 0 { Ok(()) } else { read(u64::from(backing.node_index()), from, count, frame) }
         };
         space.map(start, end, access, false, Some(&mut fill))
     } else {
@@ -687,7 +734,7 @@ fn discard_tracked<M: Memory, const WORDS: usize>(
                 page += PAGE;
                 continue;
             };
-            let Some(from) = u64::from(backing.offset).checked_add(page - backing.start) else {
+            let Some(from) = backing.offset().checked_add(page - backing.start) else {
                 return EOVERFLOW;
             };
             let count = u64::from(backing.file_size).saturating_sub(from).min(PAGE);
@@ -992,18 +1039,16 @@ mod tests {
     fn adjacent_file_mappings_with_contiguous_offsets_share_one_record() {
         let mut mappings = FileMappings::EMPTY;
         let start = 0x2000_0000;
-        let first = FileMapping {
-            start, end: start + PAGE, node: LIBRARY.node, offset: 0,
-            file_size: LIBRARY.size as u32,
-        };
-        let second = FileMapping {
-            start: start + PAGE, end: start + 2 * PAGE, node: LIBRARY.node,
-            offset: PAGE as u32, file_size: LIBRARY.size as u32,
-        };
+        let first = FileMapping::new(
+            start, start + PAGE, LIBRARY.node_index, 0, LIBRARY.size,
+        ).unwrap();
+        let second = FileMapping::new(
+            start + PAGE, start + 2 * PAGE, LIBRARY.node_index, PAGE, LIBRARY.size,
+        ).unwrap();
         assert!(mappings.insert(first));
         assert!(mappings.insert(second));
-        assert_eq!(mappings.exact(start, start + 2 * PAGE).map(|mapping| mapping.offset), Some(0));
-        assert_eq!(mappings.entries.iter().filter(|mapping| mapping.node != 0).count(), 1);
+        assert_eq!(mappings.exact(start, start + 2 * PAGE).map(FileMapping::offset), Some(0));
+        assert_eq!(mappings.entries.iter().filter(|mapping| mapping.end != 0).count(), 1);
     }
 
     #[test]
@@ -1011,16 +1056,12 @@ mod tests {
         let mut mappings = FileMappings::EMPTY;
         for index in 0..FILE_MAPPING_LIMIT {
             let start = 0x2000_0000 + index as u64 * 2 * PAGE;
-            assert!(mappings.insert(FileMapping {
-                start, end: start + PAGE, node: index as u64 + 1,
-                offset: 0, file_size: PAGE as u32,
-            }));
+            assert!(mappings.insert(FileMapping::new(
+                    start, start + PAGE, (index as u8 + 1), 0, PAGE,
+                ).unwrap(),));
         }
         let start = 0x3000_0000;
-        assert!(!mappings.insert(FileMapping {
-            start, end: start + PAGE, node: u64::MAX, offset: 0,
-            file_size: PAGE as u32,
-        }));
+        assert!(!mappings.insert(FileMapping::new(            start, start + PAGE, u8::MAX, 0, PAGE,)));
         assert_eq!(mappings.entries.iter().filter(|mapping| mapping.node != 0).count(),
             FILE_MAPPING_LIMIT);
     }
@@ -1053,8 +1094,8 @@ mod tests {
             (LIBRARY.node, PAGE, 0x804),
         ].to_vec());
         assert!(space.is_mapped(at, at + 3 * PAGE));
-        assert_eq!(mappings.exact(at, at + 3 * PAGE).unwrap().offset, 0);
-        assert_eq!(mappings.at(at + 2 * PAGE).unwrap().offset, 0);
+        assert_eq!(mappings.exact(at, at + 3 * PAGE).unwrap().offset(), 0);
+        assert_eq!(mappings.at(at + 2 * PAGE).unwrap().offset(), 0);
     }
 
     #[test]
@@ -1088,7 +1129,7 @@ mod tests {
         ].to_vec());
         assert!(space.is_free(at, at + PAGE));
         assert!(space.is_mapped(new, new + 2 * PAGE));
-        assert_eq!(u64::from(mappings.exact(new, new + 2 * PAGE).unwrap().offset), PAGE);
+        assert_eq!(mappings.exact(new, new + 2 * PAGE).unwrap().offset(), PAGE);
     }
 
     #[test]
@@ -1105,7 +1146,7 @@ mod tests {
         assert!(mappings.at(at).is_some());
         assert!(mappings.at(at + PAGE).is_none());
         let right = mappings.at(at + 2 * PAGE).unwrap();
-        assert_eq!((right.start, u64::from(right.offset)), (at + 2 * PAGE, 2 * PAGE));
+        assert_eq!((right.start, right.offset()), (at + 2 * PAGE, 2 * PAGE));
         assert!(space.is_mapped(at, at + PAGE));
         assert!(space.is_free(at + PAGE, at + 2 * PAGE));
         assert!(space.is_mapped(at + 2 * PAGE, at + 3 * PAGE));
@@ -1150,7 +1191,7 @@ mod tests {
         let before = entry(&space, at);
         assert_eq!(discard_tracked(&mut space, &mappings, at, PAGE, |_, _, _, _| Err(-5)), -5);
         assert_eq!(entry(&space, at), before);
-        assert_eq!(mappings.exact(at, at + PAGE).unwrap().node, LIBRARY.node);
+        assert_eq!(mappings.exact(at, at + PAGE).unwrap().node_index(), LIBRARY.node_index);
     }
 
     #[test]
