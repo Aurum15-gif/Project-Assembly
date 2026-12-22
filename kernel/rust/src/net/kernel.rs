@@ -7,8 +7,10 @@ use super::dhcp::Lease;
 use super::packet::{End, Mac, FRAME};
 use super::stack::{write_segment, Arrival, Link, Stack, ENETUNREACH};
 use super::tcp::{table::{Table, Wire}, Segment, LONGEST_HEADER, SEGMENT_DATA};
-use super::virtio::{Queue, ENTRIES, FOR_CARD, QUEUE_BYTES};
-use crate::pci_info::PciInfo;
+use super::ports::Ports;
+use super::realtek::{self, Chip};
+use super::virtio::{self, ENTRIES, QUEUE_BYTES};
+use crate::pci_info::{NetworkCard, PciInfo};
 use crate::serial::hardware::arch_serial_write;
 use crate::syscall::{adjtimex, clock_entry, getrandom};
 use core::arch::asm;
@@ -31,8 +33,8 @@ macro_rules! address {
 
 const SEND_BUFFERS: usize = 64;
 const BUFFER: usize = 2048;
-/// What the card wants before each frame. All zero means nothing special.
-const HEADER: usize = 10;
+const _: () = assert!(realtek::RECEIVE_ENTRIES == ENTRIES && realtek::SEND_ENTRIES == SEND_BUFFERS
+    && realtek::BUFFER as usize == BUFFER);
 
 /// Memory that the card uses.
 #[repr(C, align(4096))]
@@ -83,159 +85,65 @@ static mut OWN: OwnSegments = OwnSegments {
     count: 0,
 };
 
-/// The ports of the card.
-const FEATURES: u16 = 0;
-const WANTED: u16 = 4;
-const QUEUE_PAGE: u16 = 8;
-const QUEUE_SIZE: u16 = 12;
-const QUEUE: u16 = 14;
-const NOTICE: u16 = 16;
-const STATUS: u16 = 18;
-const HARDWARE_ADDRESS: u16 = 20;
-
-const RECEIVE: u16 = 0;
-const SEND: u16 = 1;
-
-struct Card {
-    ports: u16,
-    receive: Queue,
-    send: Queue,
-    /// A bit for each buffer that the card is not sending.
-    free: u64,
-}
-
-/// # Safety
-/// The port belongs to the card.
-unsafe fn write16(port: u16, value: u16) {
-    // SAFETY: guaranteed by the caller.
-    unsafe { asm!("out dx, ax", in("dx") port, in("ax") value, options(nostack, preserves_flags)) }
-}
-
-/// # Safety
-/// As for `write16`.
-unsafe fn write32(port: u16, value: u32) {
-    // SAFETY: guaranteed by the caller.
-    unsafe { asm!("out dx, eax", in("dx") port, in("eax") value, options(nostack, preserves_flags)) }
-}
-
-/// # Safety
-/// As for `write16`.
-unsafe fn write8(port: u16, value: u8) {
-    // SAFETY: guaranteed by the caller.
-    unsafe { asm!("out dx, al", in("dx") port, in("al") value, options(nostack, preserves_flags)) }
-}
-
-/// # Safety
-/// As for `write16`.
-unsafe fn read8(port: u16) -> u8 {
-    let value;
-    // SAFETY: guaranteed by the caller.
-    unsafe { asm!("in al, dx", in("dx") port, out("al") value, options(nostack, preserves_flags)) }
-    value
-}
-
-/// # Safety
-/// As for `write16`.
-unsafe fn read16(port: u16) -> u16 {
-    let value;
-    // SAFETY: guaranteed by the caller.
-    unsafe { asm!("in ax, dx", in("dx") port, out("ax") value, options(nostack, preserves_flags)) }
-    value
-}
-
-/// # Safety
-/// As for `write16`.
-unsafe fn read32(port: u16) -> u32 {
-    let value;
-    // SAFETY: guaranteed by the caller.
-    unsafe { asm!("in eax, dx", in("dx") port, out("eax") value, options(nostack, preserves_flags)) }
-    value
-}
-
 /// Where a buffer starts.
-fn received(number: u16) -> u64 {
+fn received(number: usize) -> u64 {
     let memory = address!(MEMORY) as usize + core::mem::offset_of!(Memory, received);
-    (memory + usize::from(number) % ENTRIES * BUFFER) as u64
+    (memory + number % ENTRIES * BUFFER) as u64
 }
 
-fn sent(number: u16) -> u64 {
+fn sent(number: usize) -> u64 {
     let memory = address!(MEMORY) as usize + core::mem::offset_of!(Memory, sent);
-    (memory + usize::from(number) % SEND_BUFFERS * BUFFER) as u64
+    (memory + number % SEND_BUFFERS * BUFFER) as u64
+}
+
+/// The one card of this computer.
+enum Card {
+    Realtek(realtek::Card<Ports>),
+    Virtio(virtio::Card),
 }
 
 impl Card {
-    /// Start the card and return its hardware address.
-    ///
-    /// # Safety
-    /// These ports belong to such a card that may use memory, and this runs
-    /// once.
-    unsafe fn start(ports: u16) -> Option<(Self, Mac)> {
-        const HAS_ADDRESS: u32 = 1 << 5;
-        /// The header and the frame may share one buffer.
-        const ANY_LAYOUT: u32 = 1 << 27;
-        const FOUND: u8 = 1;
-        const DRIVER: u8 = 2;
-        const READY: u8 = 4;
-        let needed = HAS_ADDRESS | ANY_LAYOUT;
-        // SAFETY: guaranteed by the caller. The queues get their own zeroed,
-        // page-aligned memory below 4 GiB, where the kernel image is.
-        unsafe {
-            write8(ports + STATUS, 0);
-            write8(ports + STATUS, FOUND);
-            write8(ports + STATUS, FOUND | DRIVER);
-            if read32(ports + FEATURES) & needed != needed {
-                return None;
-            }
-            write32(ports + WANTED, needed);
-            let memory = address!(MEMORY);
-            let queues = [RECEIVE, SEND].map(|number| memory + u64::from(number) * QUEUE_BYTES as u64);
-            for (number, queue) in [RECEIVE, SEND].into_iter().zip(queues) {
-                write16(ports + QUEUE, number);
-                if usize::from(read16(ports + QUEUE_SIZE)) != ENTRIES {
-                    return None;
-                }
-                write32(ports + QUEUE_PAGE, u32::try_from(queue >> 12).ok()?);
-            }
-            let [receive, send] = queues.map(|queue| Queue::new(queue));
-            let mut card = Self { ports, receive, send, free: u64::MAX >> (64 - SEND_BUFFERS) };
-            for number in 0..ENTRIES as u16 {
-                card.receive.give(number, received(number), BUFFER as u32, FOR_CARD);
-            }
-            let mut mac = [0; 6];
-            for (port, byte) in (ports + HARDWARE_ADDRESS..).zip(&mut mac) {
-                *byte = read8(port);
-            }
-            write8(ports + STATUS, FOUND | DRIVER | READY);
-            write16(ports + NOTICE, RECEIVE);
-            Some((card, mac))
+    /// The buffer of the next frame: its number, and where the frame starts and
+    /// how long it is.
+    fn take(&mut self) -> Option<(usize, u64, usize)> {
+        let (number, before, length) = match self {
+            Self::Realtek(card) => card.take().map(|(number, length)| (number, 0, length)),
+            Self::Virtio(card) => card.take().map(|(number, length)| (number, virtio::HEADER, length)),
+        }?;
+        Some((number, received(number) + before as u64, length.min(BUFFER - before)))
+    }
+
+    /// Let the card use the buffer again.
+    fn give_back(&mut self, number: usize) {
+        match self {
+            Self::Realtek(card) => card.give_back(number),
+            Self::Virtio(card) => card.give_back(number, received(number), BUFFER),
+        }
+    }
+
+    /// Where the next frame to send goes.
+    fn place(&mut self) -> Option<u64> {
+        match self {
+            Self::Realtek(card) => card.room().map(sent),
+            Self::Virtio(card) => card.room().map(|number| sent(number) + virtio::HEADER as u64),
         }
     }
 }
 
 impl Link for Card {
     fn room(&mut self) -> Option<&mut [u8]> {
-        while let Some((number, _)) = self.send.take() {
-            self.free |= 1 << (usize::from(number) % SEND_BUFFERS);
-        }
-        if self.free == 0 {
-            return None;
-        }
-        let place = sent(self.free.trailing_zeros() as u16) as usize + HEADER;
+        let place = self.place()?;
         // SAFETY: the buffer is resident and longer than this, and the card does
         // not use it now.
         Some(unsafe { core::slice::from_raw_parts_mut(place as *mut u8, FRAME) })
     }
 
     fn send(&mut self, length: usize) {
-        if self.free == 0 {
-            return;
-        }
-        let number = self.free.trailing_zeros() as u16;
-        self.free &= self.free - 1;
-        self.send.give(number, sent(number), (HEADER + length.min(FRAME)) as u32, 0);
-        if self.send.wants_notice() {
-            // SAFETY: `start` got these ports.
-            unsafe { write16(self.ports + NOTICE, SEND) };
+        let Some(place) = self.place() else { return };
+        let length = length.min(FRAME);
+        match self {
+            Self::Realtek(card) => card.send(place, length),
+            Self::Virtio(card) => card.send(place - virtio::HEADER as u64, length),
         }
     }
 }
@@ -246,7 +154,7 @@ fn network() -> Option<&'static mut Network> {
     unsafe { (*(address!(RUNNING) as *mut Option<Network>)).as_mut() }
 }
 
-fn now() -> u64 {
+pub(super) fn now() -> u64 {
     let (base, hz, _) = clock_entry::clock_snapshot();
     adjtimex::elapsed_nanoseconds(base, hz)
 }
@@ -259,9 +167,27 @@ pub unsafe fn kernel_network_start() {
     // SAFETY: startup has filled in this resident record.
     let info = unsafe { &*(address!(pci_info_record) as *const PciInfo) };
     // SAFETY: no driver uses the card yet.
-    let Some(ports) = (unsafe { crate::bus::pci::pci_start_virtio_net(info) }) else { return };
-    // SAFETY: these are the ports of the card, and this runs once.
-    let started = unsafe { Card::start(ports) };
+    let Some((kind, ports)) = (unsafe { crate::bus::pci::pci_start_network(info) }) else { return };
+    let queues = [0, QUEUE_BYTES as u64].map(|place| address!(MEMORY) + place);
+    // SAFETY: these are the ports of the card, and this runs once. The queues
+    // get their own zeroed, page-aligned memory below 4 GiB, where the kernel
+    // image is. They are longer than the rings.
+    let started = unsafe {
+        let ports = Ports::new(ports);
+        let [receive, send] = queues;
+        match kind {
+            NetworkCard::Realtek => realtek::Card::start(ports, Chip::Target, receive, send, received),
+            NetworkCard::OldRealtek => realtek::Card::start(ports, Chip::Emulated, receive, send, received),
+            NetworkCard::Virtio => {
+                let started = virtio::Card::start(ports, queues, |number| (received(number), BUFFER));
+                return report(started.map(|(card, mac)| (Card::Virtio(card), mac)));
+            }
+        }
+    };
+    report(started.map(|(card, mac)| (Card::Realtek(card), mac)));
+}
+
+fn report(started: Option<(Card, Mac)>) {
     let text = match started {
         Some((card, mac)) => {
             // SAFETY: nothing uses the network yet.
@@ -362,15 +288,16 @@ fn receive(
     if now >= stack.next() {
         stack.poll(card, now, getrandom::kernel_word() as u32);
     }
+    if let Card::Realtek(card) = card {
+        card.poll(now);
+    }
     let mut any = false;
     // Whoever sends without end must not stop the programs.
     let mut count = 0;
     while count < ENTRIES {
         // An answer to the last segment has used the network too.
         let Some(Network { card, stack }) = network() else { break };
-        let Some((number, length)) = card.receive.take() else { break };
-        let length = (length as usize).min(BUFFER).saturating_sub(HEADER);
-        let place = received(number) as usize + HEADER;
+        let Some((number, place, length)) = card.take() else { break };
         // SAFETY: the buffer is resident, and the card is done with it until it
         // is given back.
         let frame = unsafe { core::slice::from_raw_parts(place as *const u8, length) };
@@ -388,13 +315,12 @@ fn receive(
             any |= table.arrive(now, from, to, &header, data, getrandom::kernel_word() as u32, wires);
         }
         let Some(Network { card, .. }) = network() else { break };
-        card.receive.give(number, received(number), BUFFER as u32, FOR_CARD);
+        card.give_back(number);
         count += 1;
     }
     let Some(Network { card, .. }) = network() else { return any };
-    if count != 0 && card.receive.wants_notice() {
-        // SAFETY: `start` got these ports.
-        unsafe { write16(card.ports + NOTICE, RECEIVE) };
+    if let (Card::Virtio(card), 1..) = (card, count) {
+        card.tell_about_received();
     }
     any
 }

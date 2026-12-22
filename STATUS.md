@@ -629,12 +629,15 @@ QEMU; on the target PC it has not been tried.
 virtio-net, then the target PC's Realtek RTL8111/8168 (`10ec:8168`); TCP/IP,
 sockets, DNS, TLS-capable. No Wi-Fi or Bluetooth.
 
-The virtio network card works, the kernel gets an address with DHCP, and programs
+The network cards of QEMU work, the kernel gets an address with DHCP, and programs
 can use UDP and TCP, which is enough for `curl` to download with HTTPS
-([docs/NETWORK.md](docs/NETWORK.md), `make debian-test`). Missing: the
-Realtek card, IPv6, and telling programs about the network card.
+([docs/NETWORK.md](docs/NETWORK.md), `make debian-test`). The driver for the
+target PC's card exists, but only the part that it shares with an older card in
+QEMU was tested; it has never run on the target PC. Missing: IPv6, and telling
+programs about the network card.
 
-**Test:** `curl https://example.com` succeeds.
+**Test:** `curl https://example.com` succeeds. This passes in QEMU; on the target PC
+it has not been tried.
 
 ### 4. Firefox
 

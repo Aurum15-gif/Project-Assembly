@@ -3,14 +3,32 @@
 `kernel/rust/src/net/` has the drivers and the protocols, and
 `kernel/rust/src/syscall/sockets.rs` the sockets of programs.
 
-- `virtio.rs`, `kernel.rs`: the emulator's network card (virtio, through its I/O
-  ports). The target PC does not have it; it is there for the tests.
+- `realtek.rs`: the network card of the target PC (`10ec:8168`), and its predecessor
+  RTL8139C+ (`10ec:8139`), which QEMU has.
+- `virtio.rs`: the emulator's network card. The target PC does not have it; it is
+  there for the tests.
+- `kernel.rs`, `ports.rs`: the memory of the card, access to its I/O ports, and
+  the connection to the rest of the kernel.
 - `packet.rs`: how Ethernet, ARP, IPv4, UDP and ICMP packets are laid out.
 - `dhcp.rs`: asks the network's server for an address, and renews it.
 - `stack.rs`: hardware addresses of neighbors, answers to pings, and sending and
   receiving datagrams and segments.
 - `tcp.rs`, `tcp/table.rs`: one TCP connection, and all of them with their ports.
   `bytes.rs` and `memory.rs` hold the data that waits.
+
+## The target PC's card
+
+QEMU does not have this card. Its predecessor passes frames through the same kind
+of rings and has the same registers for that, so `make debian-test` uses it and
+tests that part. `make busybox-test` uses virtio. What the newer card needs in
+addition (`stop` and `prepare` in `realtek.rs`) was only tested against a model of
+the registers and **has never run on the target PC**.
+
+These steps take the card from the firmware, turn off saving power on the bus,
+and set the sizes of its buffers. The registers are not documented by the maker;
+their places and values are known from Linux. The driver does not load firmware
+into the card or tune the analog part, and it keeps the speed that the PC's
+firmware has agreed on with the other end of the cable.
 
 ## Settings
 
@@ -66,12 +84,15 @@ What arrives is found the way input is: whenever the kernel chooses which progra
 runs next, and all the time while none can run. When nothing has arrived, this
 reads one word of memory and compares one time. The card does not interrupt. The
 card is reached through I/O ports and its memory is in the kernel's image, so page
-tables are not switched. In QEMU without hardware support, one byte to another
+tables are not switched. Telling a card about a frame through a port makes the
+processor wait for the bus. Registers in memory would avoid that, but programs' page
+tables do not map them. The Realtek card can miss that it was told; then the frame
+waits 0.1 ms until it is told again. In QEMU without hardware support, one byte to another
 program and back takes about 0.6 ms over TCP and 0.5 ms over a Unix socket. On the
 target PC nothing was measured.
 
 ## Missing
 
-IPv6, the network card of the target PC (`10ec:8168`), `recvmmsg`, telling
+IPv6, `recvmmsg`, telling
 programs about the network card (`/sys/class/net`, `ioctl` and route sockets),
 settings by hand, and raw sockets.

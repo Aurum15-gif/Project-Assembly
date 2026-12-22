@@ -749,6 +749,7 @@ def build_qemu_command(
     ovmf_code: Path,
     ovmf_vars_copy: Path,
     serial_log: Path,
+    network_card: str = "virtio-net-pci",
 ) -> list[str]:
     """Build a headless QEMU command using only the generated ESP directory."""
     return [
@@ -768,6 +769,8 @@ def build_qemu_command(
         "-device", "qemu-xhci,id=usb",
         "-device", "usb-kbd,bus=usb.0",
         "-device", "usb-mouse,bus=usb.0",
+        # QEMU's own small network. Nothing can reach the guest from outside.
+        "-nic", f"user,model={network_card}",
         "-display", "none",
         "-monitor", "none",
         "-serial", f"file:{serial_log}",

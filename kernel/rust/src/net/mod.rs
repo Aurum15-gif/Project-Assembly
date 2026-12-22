@@ -4,6 +4,9 @@ pub mod bytes;
 pub mod dhcp;
 mod memory;
 pub mod packet;
+#[cfg(target_os = "none")]
+mod ports;
+pub mod realtek;
 pub mod stack;
 pub mod tcp;
 pub mod virtio;

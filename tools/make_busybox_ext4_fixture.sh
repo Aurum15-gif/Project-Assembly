@@ -134,6 +134,12 @@ test "$(/bin/busybox stat -f -c %t /hello.txt)" = ef53 || exit 91
 test "$(cd / && /bin/busybox cat sys/class/drm/card0/dev)" = 226:0 || exit 92
 (echo change > /sys/class/drm/card0/dev) 2>/dev/null && exit 93
 test "$(/bin/busybox cat /sys/class/input/event1/device/capabilities/rel)" = 103 || exit 94
+# The network gives an address and names its name server.
+for second in 1 2 3 4 5 6 7 8 9 10; do
+    /bin/busybox grep -qx 'nameserver 10.0.2.3' /proc/net/pnp && break
+    /bin/busybox sleep 1
+done
+/bin/busybox grep -qx 'nameserver 10.0.2.3' /proc/net/pnp || exit 105
 # News about devices reach programs that listen.
 /tests/thread input-news
 code=$?

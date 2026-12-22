@@ -10,8 +10,27 @@ pub const PCI_DEVICE_FLAG_PRESENT: u16 = 1 << 0;
 pub const PCI_CLASS_NVME: u32 = 0x01_0802;
 /// Class 0Ch (serial bus), subclass 03h (USB), prog-IF 30h (xHCI).
 pub const PCI_CLASS_XHCI: u32 = 0x0C_0330;
-/// Vendor and device of the emulator's network card.
-pub const PCI_VIRTIO_NET: u32 = 0x1000_1AF4;
+/// The kinds of network cards.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NetworkCard {
+    /// The one in the target PC.
+    Realtek,
+    /// Its predecessor, which only the emulator has.
+    OldRealtek,
+    /// Only in the emulator.
+    Virtio,
+}
+
+impl NetworkCard {
+    pub fn from_vendor_device(vendor_device: u32) -> Option<Self> {
+        match vendor_device {
+            0x8168_10EC => Some(Self::Realtek),
+            0x8139_10EC => Some(Self::OldRealtek),
+            0x1000_1AF4 => Some(Self::Virtio),
+            _ => None,
+        }
+    }
+}
 /// The most xHCI register bytes that are mapped.
 pub const XHCI_CLAIM_BYTES: u64 = 0x1_0000;
 /// NVMe BAR0 bytes claimed: controller registers and admin doorbells.

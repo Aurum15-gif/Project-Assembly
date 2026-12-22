@@ -146,21 +146,23 @@ pub fn find_xhci(config: &mut impl ConfigSpace, info: &PciInfo) -> Option<PciXhc
     })
 }
 
-/// The first of the emulator's network cards: let it use memory, without
-/// interrupts, and return where its ports start.
-pub fn start_virtio_net(config: &mut impl ConfigSpace, info: &PciInfo) -> Option<u16> {
+/// The first network card: let it use memory, without interrupts, and return
+/// where its ports start.
+pub fn start_network(config: &mut impl ConfigSpace, info: &PciInfo) -> Option<(NetworkCard, u16)> {
     const PORTS: u32 = 1;
     const BUS_MASTER: u32 = 1 << 2;
     const NO_INTERRUPTS: u32 = 1 << 10;
     let records = info.records.get(..info.device_count as usize)?;
-    let record = records.iter().find(|record| record.vendor_device == PCI_VIRTIO_NET)?;
+    let (kind, record) = records.iter().find_map(|record| {
+        Some((NetworkCard::from_vendor_device(record.vendor_device)?, record))
+    })?;
     let (bus, device, function) = (u32::from(record.bus), u32::from(record.device), u32::from(record.function));
     let bar0 = read32(config, bus, device, function, 0x10);
     let ports = u16::try_from(bar0 & !3).ok().filter(|&ports| bar0 & 3 == PORTS && ports != 0)?;
     let command = read32(config, bus, device, function, COMMAND_STATUS) & 0xFFFF;
     let address = config_address(bus, device, function, COMMAND_STATUS)?;
     config.write(address, command | PORTS | BUS_MASTER | NO_INTERRUPTS);
-    Some(ports)
+    Some((kind, ports))
 }
 
 /// Whether the planner may map `physical` for `owner` with `flags`: a page
@@ -283,8 +285,8 @@ pub unsafe fn pci_find_xhci(info: *const PciInfo, xhci: *mut PciXhciInfo) -> boo
 /// # Safety
 /// `info` is a complete inventory, and nothing uses the card.
 #[cfg(not(test))]
-pub unsafe fn pci_start_virtio_net(info: &PciInfo) -> Option<u16> {
-    start_virtio_net(&mut Mechanism1, info)
+pub unsafe fn pci_start_network(info: &PciInfo) -> Option<(NetworkCard, u16)> {
+    start_network(&mut Mechanism1, info)
 }
 
 /// Let the USB controller answer at its registers and use memory. Returns the
@@ -391,12 +393,12 @@ mod tests {
     fn a_network_card_may_use_memory_and_tells_its_ports() {
         for (bar0, ports) in [(0xC041, Some(0xC040)), (0xFEB0_0000, None), (1, None)] {
             let mut fake = Fake::default();
-            fake.function(0, 2, 0, PCI_VIRTIO_NET, 0x0200_0000, 0);
+            fake.function(0, 2, 0, 0x8168_10EC, 0x0200_0016, 0);
             fake.set(0, 2, 0, 0x10, bar0);
             fake.set(0, 2, 0, COMMAND_STATUS, 0x0010_0002);
             let mut info = zeroed_info();
             enumerate(&mut fake, &mut info);
-            assert_eq!(start_virtio_net(&mut fake, &info), ports);
+            assert_eq!(start_network(&mut fake, &info), ports.map(|ports| (NetworkCard::Realtek, ports)));
             assert_eq!(fake.writes.pop().map(|(_, command)| command), ports.map(|_| 0x407));
         }
     }
