@@ -71,6 +71,7 @@ class LoginSessionTest(unittest.TestCase):
         self.assertEqual(session.feed(b"word: "), b"assembly-test\r")
         self.assertEqual(session.feed(b"\r\nWelcome\r\n$ "), COMMAND)
         self.assertNotIn(MARKER, COMMAND)
+        self.assertTrue(COMMAND.endswith(b"\r"))
         self.assertIsNone(session.feed(COMMAND))
         self.assertEqual(session.state, "COMMAND_NOT_CONFIRMED")
         self.assertIsNone(session.feed(MARKER[:9]))
