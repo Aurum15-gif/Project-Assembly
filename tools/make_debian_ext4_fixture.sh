@@ -34,8 +34,23 @@ python3 "$ROOT/tools/inspect_debian_elf.py" "$CONTENT"
 printf 'assembly\n' > "$CONTENT/etc/hostname"
 cat > "$CONTENT/etc/inittab" <<'INITTAB'
 id:2:initdefault:
+n1:S:sysinit:/usr/local/sbin/pa-stage7-nss-check
 s0:2345:respawn:/sbin/agetty -L 115200 ttyS0 vt100
 INITTAB
+mkdir -p "$CONTENT/usr/local/sbin"
+cat > "$CONTENT/usr/local/sbin/pa-stage7-nss-check" <<'CHECK'
+#!/bin/sh
+if ! /usr/bin/getent passwd stage7 >/dev/null; then
+    echo PA_DEBIAN_PASSWD_LOOKUP_FAILED
+    exit 1
+fi
+if ! /usr/bin/getent shadow stage7 >/dev/null; then
+    echo PA_DEBIAN_SHADOW_LOOKUP_FAILED
+    exit 1
+fi
+echo PA_DEBIAN_NSS_OK
+CHECK
+chmod 0755 "$CONTENT/usr/local/sbin/pa-stage7-nss-check"
 chroot "$CONTENT" /usr/sbin/useradd -m -s /bin/sh stage7
 # Disposable local QEMU-only account; no network or host credentials.
 printf 'stage7:assembly-test\n' | chroot "$CONTENT" /usr/sbin/chpasswd --crypt-method SHA512
