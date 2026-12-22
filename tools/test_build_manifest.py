@@ -9,7 +9,8 @@ from check_build_manifest import audit_build_manifest
 
 VALID_BUILD = r'''#!/usr/bin/env bash
 nasm -f win64 -I "$ROOT/boot/uefi/" "$ROOT/boot/uefi/bootloader.asm" -o "$BUILD/obj/bootloader.obj"
-nasm -f bin -I "$ROOT/" "$ROOT/boot/ap_trampoline.asm" -o "$BUILD/obj/ap-trampoline.bin"
+rustc --crate-type=lib --emit=obj "$ROOT/boot/ap_trampoline.rs" -o "$BUILD/obj/ap-trampoline.o"
+ld.lld --oformat=binary -Ttext=0 -e 0 -o "$BUILD/obj/ap-trampoline.bin" "$BUILD/obj/ap-trampoline.o"
 TRAMPOLINE_BYTES="$(wc -c < "$BUILD/obj/ap-trampoline.bin")"
 if (( TRAMPOLINE_BYTES != 4096 )); then exit 1; fi
 cp "$BUILD/obj/ap-trampoline.bin" "$ESP/EFI/PROJECT/APTRAMP.BIN"
@@ -28,7 +29,7 @@ class BuildManifestTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
         (root / "boot/uefi").mkdir(parents=True)
-        (root / "boot/ap_trampoline.asm").write_text("; AP trampoline fixture\n")
+        (root / "boot/ap_trampoline.rs").write_text("// AP trampoline fixture\n")
         (root / "kernel").mkdir()
         (root / "include").mkdir()
         (root / "tools").mkdir()
@@ -76,6 +77,17 @@ class BuildManifestTests(unittest.TestCase):
         errors = audit_build_manifest(root, VALID_BUILD)
         self.assertTrue(any("rust-toolchain.toml" in item for item in errors))
 
+    def test_trampoline_must_be_linked_flat_at_zero(self) -> None:
+        root = self.make_root()
+        for old, new in (("-Ttext=0 ", ""), ("--oformat=binary -Ttext", "-Ttext")):
+            errors = audit_build_manifest(root, VALID_BUILD.replace(old, new))
+            self.assertTrue(any("flat image at address zero" in item for item in errors))
+
+    def test_missing_trampoline_source_is_reported(self) -> None:
+        root = self.make_root()
+        (root / "boot/ap_trampoline.rs").unlink()
+        self.assertTrue(any("ap_trampoline.rs is missing" in item for item in audit_build_manifest(root, VALID_BUILD)))
+
     def test_unfinished_shell_continuation_is_reported(self) -> None:
         root = self.make_root()
         errors = audit_build_manifest(root, VALID_BUILD + "\nnasm -f elf64 " + chr(92))
@@ -95,8 +107,6 @@ class BuildManifestTests(unittest.TestCase):
         (root / "boot/uefi/bootloader.asm").write_text('%include "bootinfo.inc"\n')
         (root / "boot/uefi/bootinfo.inc").write_text('%include "nested.inc"\n')
         (root / "boot/uefi/nested.inc").write_text("; nested fixture\n")
-        (root / "boot/ap_trampoline.asm").write_text('%include "include/pci_info.inc"\n')
-        (root / "include/pci_info.inc").write_text("; ABI fixture\n")
         self.assertEqual(audit_build_manifest(root, VALID_BUILD), [])
 
     def test_missing_nested_include_is_reported(self) -> None:

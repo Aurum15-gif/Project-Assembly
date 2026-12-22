@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Audit NASM source/object wiring before a native build is attempted."""
+"""Audit source/object wiring before a native build is attempted."""
 from __future__ import annotations
 
 import re
@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+TRAMPOLINE_OBJECT = "$BUILD/obj/ap-trampoline.o"
 
 
 def shell_commands(script: str) -> list[list[str]]:
@@ -17,7 +18,7 @@ def shell_commands(script: str) -> list[list[str]]:
     index = 0
     while index < len(lines):
         stripped = lines[index].lstrip()
-        if not (stripped.startswith("nasm ") or stripped.startswith("lld-link ") or stripped.startswith("ld.lld ")):
+        if not (stripped.startswith(("nasm ", "rustc ", "lld-link ", "ld.lld "))):
             index += 1
             continue
         command = stripped
@@ -113,8 +114,6 @@ def audit_build_manifest(root: Path, build_text: str) -> list[str]:
         errors.append("build.sh has no ld.lld command for the kernel")
 
     produced_objects: list[str] = []
-    produced_binaries: list[str] = []
-    binary_sources: list[str] = []
     for tokens in nasm_commands:
         sources = [token for token in tokens if token.endswith(".asm")]
         if len(sources) != 1:
@@ -137,31 +136,30 @@ def audit_build_manifest(root: Path, build_text: str) -> list[str]:
             continue
         fmt = tokens[tokens.index("-f") + 1] if "-f" in tokens and tokens.index("-f") + 1 < len(tokens) else ""
         relative_output = output[len("$BUILD/obj/"):]
-        if fmt == "bin":
-            if not relative_output.endswith(".bin"):
-                errors.append(f"flat NASM image output must end in .bin: {output}")
-                continue
-            produced_binaries.append(relative_output)
-            binary_sources.append(source_path.relative_to(root).as_posix())
-        else:
-            if fmt not in {"elf64", "win64"}:
-                errors.append(f"unsupported NASM object format {fmt!r}: {' '.join(tokens)}")
-                continue
-            if fmt == "elf64" and not relative_output.endswith(".o"):
-                errors.append(f"ELF NASM output must end in .o: {output}")
-                continue
-            if fmt == "win64" and not relative_output.endswith(".obj"):
-                errors.append(f"PE NASM output must end in .obj: {output}")
-                continue
-            produced_objects.append(relative_output)
+        if fmt not in {"elf64", "win64"}:
+            errors.append(f"unsupported NASM object format {fmt!r}: {' '.join(tokens)}")
+            continue
+        if fmt == "elf64" and not relative_output.endswith(".o"):
+            errors.append(f"ELF NASM output must end in .o: {output}")
+            continue
+        if fmt == "win64" and not relative_output.endswith(".obj"):
+            errors.append(f"PE NASM output must end in .obj: {output}")
+            continue
+        produced_objects.append(relative_output)
 
     if len(produced_objects) != len(set(produced_objects)):
         errors.append("two or more NASM commands produce the same object file")
 
-    if len(produced_binaries) != 1 or binary_sources != ["boot/ap_trampoline.asm"]:
-        errors.append("build.sh must assemble exactly one standalone boot/ap_trampoline.asm flat binary")
-    if produced_binaries != ["ap-trampoline.bin"]:
-        errors.append("standalone AP trampoline must be emitted as $BUILD/obj/ap-trampoline.bin")
+    trampoline_builds = [tokens for tokens in commands if tokens[0] == "rustc"]
+    trampoline_links = [tokens for tokens in link_commands if TRAMPOLINE_OBJECT in tokens]
+    if len(trampoline_builds) != 1 or not {"$ROOT/boot/ap_trampoline.rs", TRAMPOLINE_OBJECT} <= set(trampoline_builds[0]):
+        errors.append("build.sh must compile boot/ap_trampoline.rs exactly once into $BUILD/obj/ap-trampoline.o")
+    if not (root / "boot/ap_trampoline.rs").is_file():
+        errors.append("boot/ap_trampoline.rs is missing")
+    if len(trampoline_links) != 1 or not {
+        "--oformat=binary", "-Ttext=0", "$BUILD/obj/ap-trampoline.bin"
+    } <= set(trampoline_links[0]):
+        errors.append("build.sh must link the AP trampoline as a flat image at address zero")
     if '"$BUILD/obj/ap-trampoline.bin" "$ESP/EFI/PROJECT/APTRAMP.BIN"' not in build_text:
         errors.append("build.sh does not package the AP trampoline image on the ESP")
     if "TRAMPOLINE_BYTES != 4096" not in build_text:
@@ -170,13 +168,13 @@ def audit_build_manifest(root: Path, build_text: str) -> list[str]:
     produced_elf_objects = {name for name in produced_objects if name.endswith(".o")}
     produced_pe_objects = {name for name in produced_objects if name.endswith(".obj")}
     pe_links = [tokens for tokens in link_commands if tokens[0] == "lld-link"]
-    elf_links = [tokens for tokens in link_commands if tokens[0] == "ld.lld"]
+    elf_links = [tokens for tokens in link_commands if tokens[0] == "ld.lld" and tokens not in trampoline_links]
     if len(pe_links) != 1:
         errors.append(f"expected exactly one UEFI PE link invocation, found {len(pe_links)}")
     if len(elf_links) != 2:
         errors.append(f"expected exactly two kernel ELF/flat link invocations, found {len(elf_links)}")
 
-    for tokens in link_commands:
+    for tokens in pe_links + elf_links:
         linked_here = [
             token[len("$BUILD/obj/"):]
             for token in tokens
@@ -219,11 +217,10 @@ def main() -> int:
             print(f"[FAIL] {error}")
         return 1
     commands = shell_commands(build_path.read_text())
-    source_count = sum(1 for tokens in commands if tokens[0] == "nasm" and tokens[tokens.index("-f") + 1] != "bin")
-    binary_count = sum(1 for tokens in commands if tokens[0] == "nasm" and tokens[tokens.index("-f") + 1] == "bin")
+    source_count = sum(1 for tokens in commands if tokens[0] == "nasm")
     object_count = sum(1 for tokens in commands if tokens[0] in {"lld-link", "ld.lld"})
     print(f"Build manifest: {source_count} NASM source/object pairs checked; each object is linked once per required output kind.")
-    print(f"Build manifest: {binary_count} standalone flat NASM image(s) checked and packaged separately.")
+    print("Build manifest: the standalone AP trampoline image is built from Rust and packaged separately.")
     print(f"Build manifest: {object_count} linker invocations, UEFI/kernel artifact paths, and post-link verification are present.")
     return 0
 

@@ -12,6 +12,8 @@
 //! The caller must own the global page-table mutation lock; this serializes
 //! the single mailbox.
 
+use super::ap_trampoline_page::*;
+
 pub const STATUS_OK: u32 = 0;
 pub const STATUS_INVALID: u32 = 1;
 pub const STATUS_STATE: u32 = 2;
@@ -19,19 +21,6 @@ pub const STATUS_UNSUPPORTED: u32 = 3;
 pub const STATUS_RANGE: u32 = 4;
 pub const STATUS_CALLBACK: u32 = 5;
 pub const STATUS_BUSY: u32 = 6;
-
-const IMAGE_SIZE: u64 = 4096;
-const HEADER_OFFSET: u64 = 16;
-const MAILBOX_OFFSET: u64 = 64;
-const MAGIC: u32 = 0x5052_5441;
-const VERSION: u16 = 1;
-const HEADER_SIZE: u16 = 32;
-const MAILBOX_SIZE: u32 = 80;
-const HEADER_FLAGS: u32 = 0;
-const STATE_EMPTY: u32 = 0;
-const STATE_READY: u32 = 1;
-const ERROR_NONE: u32 = 0;
-const FLAG_NXE: u32 = 1;
 
 const REQUEST_SIZE: u64 = 128;
 mod request {
@@ -51,35 +40,6 @@ mod request {
     pub const FLAGS: u64 = 108;
     pub const RESERVED: u64 = 112;
     pub const RESERVED2: u64 = 120;
-}
-
-mod header {
-    pub const MAGIC: u64 = 0;
-    pub const VERSION: u64 = 4;
-    pub const HEADER_SIZE: u64 = 6;
-    pub const IMAGE_SIZE: u64 = 8;
-    pub const MAILBOX_OFFSET: u64 = 12;
-    pub const MAILBOX_SIZE: u64 = 16;
-    pub const ENTRY_OFFSET: u64 = 20;
-    pub const FLAGS: u64 = 24;
-    pub const RESERVED: u64 = 28;
-}
-
-mod mailbox {
-    pub const STATE: u64 = 0;
-    pub const ERROR: u64 = 4;
-    pub const APIC_ID: u64 = 8;
-    pub const MODE: u64 = 12;
-    pub const CR3_LOW: u64 = 16;
-    pub const VIRTUAL_ADDRESS_BITS: u64 = 20;
-    pub const FLAGS: u64 = 24;
-    pub const RESERVED: u64 = 28;
-    pub const STACK_TOP: u64 = 32;
-    pub const ENTRY: u64 = 40;
-    pub const CPU_LOCAL: u64 = 48;
-    pub const LAUNCH_GENERATION: u64 = 56;
-    pub const ROOT_GENERATION: u64 = 64;
-    pub const LOCAL_APIC_BASE: u64 = 72;
 }
 
 const APIC_INFO_SIZE: u64 = 48;
