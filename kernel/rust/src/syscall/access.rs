@@ -167,7 +167,7 @@ fn fd_row_layout(state: u32) -> Result<(usize, u64), i64> {
     }
     if kind & fd_table::FD_EXT4_DIR != 0 {
         return Ok((
-            (kind & fd_table::FD_EXT4_DIR_INDEX_MASK) as usize,
+            fd_table::directory_row(kind),
             EXT4_FD_DIR_NODE_OFFSET,
         ));
     }
@@ -177,12 +177,7 @@ fn fd_row_layout(state: u32) -> Result<(usize, u64), i64> {
 fn row_from_fd(fd: u32) -> Result<u64, i64> {
     let state = fd_table::kernel_user_fd_state_impl(u64::from(fd));
     let (index, node_offset) = fd_row_layout(state)?;
-    let limit = if node_offset == EXT4_FD_NODE_OFFSET {
-        fd_table::EXT4_FD_COUNT
-    } else {
-        4
-    };
-    if index >= limit {
+    if index >= fd_table::EXT4_FD_COUNT {
         return Err(ERRNO_EBADF);
     }
     let Some(byte_offset) = index.checked_mul(fd_table::EXT4_FD_SIZE) else {

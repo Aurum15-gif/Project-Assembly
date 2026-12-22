@@ -11,6 +11,11 @@
 //! Each export keeps every caller register except RAX, as the NASM
 //! routines they replace did.
 
+#[cfg(target_os = "none")]
+use crate::syscall::fd_table;
+#[cfg(all(not(target_os = "none"), not(test)))]
+use crate::fd_table;
+
 pub const KIND_DIRECTORY: u32 = 2;
 pub const KIND_SYMLINK: u32 = 7;
 pub const MAX_NODES: u32 = 128;
@@ -604,9 +609,6 @@ macro_rules! kernel_symbol_pointer {
 #[cfg(not(test))]
 pub(super) use kernel_symbol_pointer;
 
-const RECLAIM_DIR_FD_COUNT: u64 = 4;
-const RECLAIM_FILE_FD_COUNT: u64 = 4;
-const RECLAIM_FD_SIZE: u64 = 32;
 const RECLAIM_FD_IN_USE: u64 = 12;
 const RECLAIM_FD_DIR_NODE: u64 = 0;
 const RECLAIM_FD_NODE: u64 = 24;
@@ -621,7 +623,7 @@ extern "C" {
     pub(super) static mut kernel_user_snapshot_dirty: u8;
     pub(super) static mut ext4_snapshot_dirty_rows: [u8; MAX_NODES as usize];
     pub(super) static mut kernel_user_cwd_node: u64;
-    pub(super) static mut kernel_user_ext4_files: [u8; 8 * 32];
+    pub(super) static mut kernel_user_ext4_files: [u8; fd_table::EXT4_FD_COUNT * fd_table::EXT4_FD_SIZE];
 }
 
 pub(super) fn row_index(nodes: u64, pointer: u64) -> Option<usize> {
@@ -708,18 +710,18 @@ unsafe fn pin_reclamation_pointer(nodes: u64, protected: *mut u8, pointer: u64) 
 #[cfg(not(test))]
 unsafe fn open_ext4_rows() -> impl Iterator<Item = u64> {
     let descriptors = kernel_symbol_pointer!(kernel_user_ext4_files, *const u8) as u64;
-    (0..RECLAIM_DIR_FD_COUNT + RECLAIM_FILE_FD_COUNT).filter_map(move |slot| {
-        let descriptor = descriptors + slot * RECLAIM_FD_SIZE;
-        // SAFETY: slot lies in the fixed eight-record table. Both pointer
+    (0..fd_table::EXT4_FD_COUNT).filter_map(move |slot| {
+        let descriptor = descriptors + (slot * fd_table::EXT4_FD_SIZE) as u64;
+        // SAFETY: slot lies in the fixed table. Both pointer
         // offsets and the in-use word fit entirely in their 32-byte record.
         unsafe {
             if r32(descriptor + RECLAIM_FD_IN_USE) == 0 {
                 return None;
             }
-            let offset = if slot < RECLAIM_DIR_FD_COUNT {
-                RECLAIM_FD_DIR_NODE
-            } else {
+            let offset = if (fd_table::FILE_FD_BASE..fd_table::FILE_FD_END).contains(&slot) {
                 RECLAIM_FD_NODE
+            } else {
+                RECLAIM_FD_DIR_NODE
             };
             Some(r64(descriptor + offset))
         }

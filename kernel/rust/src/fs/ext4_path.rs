@@ -323,7 +323,7 @@ pub unsafe fn metadata_target(
         let files = kernel_symbol_pointer!(kernel_user_ext4_files, *const u8) as u64;
         let index = fd_table::object_index(state);
         let description = files + (index * fd_table::EXT4_FD_SIZE) as u64;
-        // SAFETY: the three-bit index selects one of eight 32-byte records.
+        // SAFETY: the number of an open file selects one of the 32-byte records.
         // A regular file stores its pinned node in the final word.
         unsafe {
             if r32(description + fd_table::EXT4_FD_IN_USE_OFFSET as u64) != 1 {

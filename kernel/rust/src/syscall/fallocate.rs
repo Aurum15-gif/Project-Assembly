@@ -15,7 +15,6 @@ const NODE_KIND_OFFSET: u64 = 56;
 const NODE_SIZE_OFFSET: u64 = 20;
 const NODE_KIND_REGULAR: u32 = 1;
 const O_ACCMODE: u32 = 3;
-const REGULAR_FD_BASE: usize = 4;
 
 #[cfg(not(test))]
 unsafe extern "C" {
@@ -68,7 +67,7 @@ fn descriptor_index(state: u32) -> Result<usize, i64> {
         return Err(ERRNO_ENODEV);
     }
     let index = fd_table::object_index(kind);
-    if index < REGULAR_FD_BASE || index >= fd_table::EXT4_FD_COUNT {
+    if index < fd_table::FILE_FD_BASE || index >= fd_table::FILE_FD_END {
         return Err(ERRNO_EBADF);
     }
     Ok(index)

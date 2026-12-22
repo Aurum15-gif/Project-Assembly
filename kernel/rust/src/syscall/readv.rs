@@ -25,8 +25,7 @@ const EXT4_FD_OFFSET_OFFSET: usize = 0;
 const EXT4_FD_NODE_OFFSET: usize = 24;
 const NODE_SIZE_OFFSET: u64 = 20;
 const O_ACCMODE: u32 = 3;
-const FILE_FD_BASE: usize = 4;
-const FILE_FD_COUNT: usize = 4;
+use fd_table::{FILE_FD_BASE, FILE_FD_END};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ReadvTarget {
@@ -113,7 +112,7 @@ fn regular_file_index(state: u32) -> Result<usize, i64> {
         return Err(ERRNO_EBADF);
     }
     let index = fd_table::object_index(kind);
-    if index < FILE_FD_BASE || index >= FILE_FD_BASE + FILE_FD_COUNT {
+    if index < FILE_FD_BASE || index >= FILE_FD_END {
         return Err(ERRNO_EBADF);
     }
     Ok(index)
@@ -158,13 +157,13 @@ unsafe fn ext4_write_record_u64(record: *mut u8, offset: usize, value: u64) {
 
 #[cfg(not(test))]
 fn readv_regular_file(index: usize, iov: u64, iovcnt: u64) -> i64 {
-    if index < FILE_FD_BASE || index >= FILE_FD_BASE + FILE_FD_COUNT {
+    if index < FILE_FD_BASE || index >= FILE_FD_END {
         return ERRNO_EBADF;
     }
     let Some(record_offset) = index.checked_mul(fd_table::EXT4_FD_SIZE) else {
         return ERRNO_EIO;
     };
-    // SAFETY: the selected index is one of the four regular-file description rows.
+    // SAFETY: the selected index is one of the regular-file description rows.
     let record = unsafe { ext4_files_pointer().add(record_offset) };
     // SAFETY: in-use, flags, offset and node are fields in that fixed row.
     if unsafe { ext4_record_u32(record, EXT4_FD_IN_USE_OFFSET) } != 1 {
@@ -263,7 +262,7 @@ fn readv_target(state: u32) -> Result<ReadvTarget, i64> {
             return Err(ERRNO_EBADF);
         }
         let index = fd_table::object_index(kind);
-        if index < FILE_FD_BASE || index >= FILE_FD_BASE + FILE_FD_COUNT {
+        if index < FILE_FD_BASE || index >= FILE_FD_END {
             return Err(ERRNO_EBADF);
         }
         return Ok(ReadvTarget::Ext4(index));
