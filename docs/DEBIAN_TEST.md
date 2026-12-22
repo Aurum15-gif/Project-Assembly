@@ -10,9 +10,11 @@ make debian-test
 ```
 
 The fixture is cached at `.debian-fixture/nvme-ext4-debian.img` outside
-`build/`, which native builds replace transactionally. The fixture keeps Debian's normal `/etc/init.d/rcS` boot initialization
-and runlevel-2 service startup. A wrapper runs `rcS` first, then performs a
-fixture-only NSS/account probe before the serial getty starts. The probe prints
+`build/`, which native builds replace transactionally. The fixture's sysinit wrapper prepares the writable `/run/utmp`,
+`/var/log/wtmp`, and `/var/log/btmp` records that Debian login expects.
+Mounting tmpfs and procfs remains unsupported by this kernel, so the fixture
+does not run the stock rcS/runlevel scripts; it starts the stock serial getty
+after the focused preparation and account probe. The probe prints
 `PA_DEBIAN_NSS_PROBE_STARTED`, verifies the account's passwd and shadow lookups,
 reports the resolved UID/home/shell and shadow aging fields, checks that the
 shell is executable and listed in `/etc/shells`, and tests `runuser`. It prints
