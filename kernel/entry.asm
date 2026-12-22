@@ -51,13 +51,12 @@ EXTERN kernel_first_programs_run
 EXTERN kernel_interrupts_check
 EXTERN kernel_processors_launch
 EXTERN kernel_processors_online
+EXTERN kernel_new_root_build
 EXTERN kernel_new_root_create
 EXTERN kernel_page_allocator_start
 EXTERN kernel_memory_and_devices_plan
 EXTERN kernel_firmware_tables_report
 EXTERN kernel_root_start
-EXTERN kernel_processors_memory_map
-EXTERN kernel_device_registers_map
 global nvme_mapping_status
 global ext4_writeback_failed
 global ext4_snapshot_capacities
@@ -101,6 +100,12 @@ global paging_uefi_resolver_context
 global apic_info_record
 global lapic_mapping_status
 global paging_smp_info_record
+global address_space_activation_report_record
+global address_space_build_info_record
+global address_space_build_context_record
+global boot_map_install_lock
+global direct_map_install_lock
+global direct_map_table_pages
 global inactive_root_smoke_mappings
 global inactive_root_smoke_descriptor
 global page_allocator_owners
@@ -215,18 +220,6 @@ extern arch_serial_write_hex64
 extern kernel_scheduler_init
 extern cpu_detect
 extern direct_map_install
-extern boot_map_target_validate
-extern boot_map_plan_paging_detail
-extern address_space_build_inactive
-extern address_space_build_seal
-extern address_space_build_prepare_activation
-extern direct_map_install_target_validate
-extern boot_map_plan_failure_stage
-extern page_allocator_validate_table_owner_claim
-extern page_allocator_mapping_resolve_writable_alias
-extern page_allocator_mapping_table_allocate
-extern page_allocator_mapping_table_release
-extern paging_global_mutation_lock
 extern paging_validate_uefi_table_owner
 extern paging_resolve_uefi_identity
 extern paging_capture_context
@@ -239,7 +232,6 @@ extern paging_uefi_resolver_diag_cover_type
 extern paging_uefi_resolver_diag_page
 extern paging_uefi_resolver_diag_descriptor_attributes
 extern paging_uefi_resolver_diag_cover_attributes
-extern paging_root_set_prepare_kernel_activation
 extern paging_validate_uefi_table_owner
 
 section .kernel_header progbits alloc noexec nowrite align=8
@@ -482,434 +474,8 @@ kernel_entry:
     test eax, eax
     jz .memory_map_done
 
-    ; M174: install the allocator-RAM direct map into the private inactive root.
-    ; The root remains inactive; all leaf commits use the allocator ledger and
-    ; active-root identity aliases, and the installer verifies every translation.
-    lea rax, [rel page_allocator_info_record]
-    mov [rel direct_map_table_cookie + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.allocator_info], rax
-    lea rax, [rel direct_map_table_pages]
-    mov [rel direct_map_table_cookie + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_pages_pointer], rax
-    mov dword [rel direct_map_table_cookie + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_capacity], PAGE_ALLOCATOR_MAPPING_MAX_TABLES
-    mov dword [rel direct_map_table_cookie + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count], 0
-    mov dword [rel direct_map_table_cookie + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.flags], PAGE_ALLOCATOR_TABLE_COOKIE_VALID
-    mov dword [rel direct_map_table_cookie + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.reserved], 0
-
-    lea rax, [rel paging_info_record]
-    mov [rel direct_map_alias_context + PAGE_ALLOCATOR_ALIAS_CONTEXT.active_paging_info], rax
-    lea rax, [rel paging_uefi_resolver_context]
-    mov [rel direct_map_alias_context + PAGE_ALLOCATOR_ALIAS_CONTEXT.resolver_cookie], rax
-    lea rax, [rel cache_policy_info_record]
-    mov [rel direct_map_alias_context + PAGE_ALLOCATOR_ALIAS_CONTEXT.cache_policy_info], rax
-    mov dword [rel direct_map_alias_context + PAGE_ALLOCATOR_ALIAS_CONTEXT.flags], PAGE_ALLOCATOR_ALIAS_CONTEXT_VALID
-    mov dword [rel direct_map_alias_context + PAGE_ALLOCATOR_ALIAS_CONTEXT.reserved], 0
-
-    lea rax, [rel inactive_root_smoke_target_info]
-    mov [rel direct_map_edit_context + PAGING_EDIT_CONTEXT.paging_info], rax
-    lea rax, [rel paging_resolve_uefi_identity]
-    mov [rel direct_map_edit_context + PAGING_EDIT_CONTEXT.table_resolver], rax
-    lea rax, [rel paging_uefi_resolver_context]
-    mov [rel direct_map_edit_context + PAGING_EDIT_CONTEXT.resolver_cookie], rax
-    lea rax, [rel direct_map_install_target_validate]
-    mov [rel direct_map_edit_context + PAGING_EDIT_CONTEXT.target_validator], rax
-    lea rax, [rel direct_map_info_record]
-    mov [rel direct_map_edit_context + PAGING_EDIT_CONTEXT.target_cookie], rax
-    mov dword [rel direct_map_edit_context + PAGING_EDIT_CONTEXT.target_owner_id], DIRECT_MAP_OWNER_RAM
-    mov dword [rel direct_map_edit_context + PAGING_EDIT_CONTEXT.flags], PAGING_EDIT_CONTEXT_VALID
-    mov qword [rel direct_map_edit_context + PAGING_EDIT_CONTEXT.reserved], 0
-
-    lea rax, [rel direct_map_edit_context]
-    mov [rel direct_map_commit_context + PAGING_COMMIT_CONTEXT.edit_context], rax
-    lea rax, [rel paging_info_record]
-    mov [rel direct_map_commit_context + PAGING_COMMIT_CONTEXT.active_paging_info], rax
-    lea rax, [rel page_allocator_validate_table_owner_claim]
-    mov [rel direct_map_commit_context + PAGING_COMMIT_CONTEXT.table_owner_validator], rax
-    lea rax, [rel page_allocator_info_record]
-    mov [rel direct_map_commit_context + PAGING_COMMIT_CONTEXT.table_owner_cookie], rax
-    lea rax, [rel page_allocator_mapping_resolve_writable_alias]
-    mov [rel direct_map_commit_context + PAGING_COMMIT_CONTEXT.writable_alias_resolver], rax
-    lea rax, [rel direct_map_alias_context]
-    mov [rel direct_map_commit_context + PAGING_COMMIT_CONTEXT.writable_cookie], rax
-    lea rax, [rel paging_global_mutation_lock]
-    mov [rel direct_map_commit_context + PAGING_COMMIT_CONTEXT.serialization_lock], rax
-    mov dword [rel direct_map_commit_context + PAGING_COMMIT_CONTEXT.flags], PAGING_COMMIT_CONTEXT_VALID
-    mov dword [rel direct_map_commit_context + PAGING_COMMIT_CONTEXT.table_owner_id], PAGE_OWNER_PAGE_TABLE
-    mov qword [rel direct_map_commit_context + PAGING_COMMIT_CONTEXT.reserved], 0
-    lea rax, [rel mmio_registry_info_record]
-    mov [rel direct_map_commit_context + PAGING_COMMIT_CONTEXT.mmio_registry], rax
-    mov qword [rel direct_map_commit_context + PAGING_COMMIT_CONTEXT.mmio_handle], 0
-    lea rax, [rel cache_policy_info_record]
-    mov [rel direct_map_commit_context + PAGING_COMMIT_CONTEXT.cache_policy], rax
-    mov qword [rel direct_map_commit_context + PAGING_COMMIT_CONTEXT.reserved2], 0
-
-    lea rax, [rel page_allocator_mapping_table_allocate]
-    mov [rel direct_map_table_alloc_context + PAGING_TABLE_ALLOC_CONTEXT.allocate_page], rax
-    lea rax, [rel direct_map_table_cookie]
-    mov [rel direct_map_table_alloc_context + PAGING_TABLE_ALLOC_CONTEXT.allocate_cookie], rax
-    lea rax, [rel page_allocator_mapping_table_release]
-    mov [rel direct_map_table_alloc_context + PAGING_TABLE_ALLOC_CONTEXT.release_page], rax
-    lea rax, [rel direct_map_table_cookie]
-    mov [rel direct_map_table_alloc_context + PAGING_TABLE_ALLOC_CONTEXT.release_cookie], rax
-    mov dword [rel direct_map_table_alloc_context + PAGING_TABLE_ALLOC_CONTEXT.flags], PAGING_TABLE_ALLOC_CONTEXT_VALID
-    mov dword [rel direct_map_table_alloc_context + PAGING_TABLE_ALLOC_CONTEXT.reserved], 0
-
-    lea rax, [rel direct_map_info_record]
-    mov [rel direct_map_install_context + DIRECT_MAP_INSTALL_CONTEXT.direct_map_info], rax
-    lea rax, [rel cache_policy_info_record]
-    mov [rel direct_map_install_context + DIRECT_MAP_INSTALL_CONTEXT.cache_policy_info], rax
-    lea rax, [rel inactive_root_smoke_target_info]
-    mov [rel direct_map_install_context + DIRECT_MAP_INSTALL_CONTEXT.target_paging_info], rax
-    lea rax, [rel direct_map_edit_context]
-    mov [rel direct_map_install_context + DIRECT_MAP_INSTALL_CONTEXT.edit_context], rax
-    lea rax, [rel direct_map_commit_context]
-    mov [rel direct_map_install_context + DIRECT_MAP_INSTALL_CONTEXT.commit_context], rax
-    lea rax, [rel direct_map_table_alloc_context]
-    mov [rel direct_map_install_context + DIRECT_MAP_INSTALL_CONTEXT.table_alloc_context], rax
-    lea rax, [rel page_allocator_info_record]
-    mov [rel direct_map_install_context + DIRECT_MAP_INSTALL_CONTEXT.page_allocator_info], rax
-    lea rax, [rel direct_map_install_plan_scratch]
-    mov [rel direct_map_install_context + DIRECT_MAP_INSTALL_CONTEXT.plan_scratch], rax
-    lea rax, [rel direct_map_install_info]
-    mov [rel direct_map_install_context + DIRECT_MAP_INSTALL_CONTEXT.install_info], rax
-    lea rax, [rel direct_map_install_lock]
-    mov [rel direct_map_install_context + DIRECT_MAP_INSTALL_CONTEXT.install_lock], rax
-    mov dword [rel direct_map_install_context + DIRECT_MAP_INSTALL_CONTEXT.flags], DIRECT_MAP_INSTALL_CONTEXT_VALID
-    mov dword [rel direct_map_install_context + DIRECT_MAP_INSTALL_CONTEXT.reserved], 0
-
-    ; M175: configure boot-continuity installation in the same inactive root.
-    lea rax, [rel inactive_root_smoke_target_info]
-    mov [rel boot_map_edit_context + PAGING_EDIT_CONTEXT.paging_info], rax
-    lea rax, [rel paging_resolve_uefi_identity]
-    mov [rel boot_map_edit_context + PAGING_EDIT_CONTEXT.table_resolver], rax
-    lea rax, [rel paging_uefi_resolver_context]
-    mov [rel boot_map_edit_context + PAGING_EDIT_CONTEXT.resolver_cookie], rax
-    lea rax, [rel boot_map_target_validate]
-    mov [rel boot_map_edit_context + PAGING_EDIT_CONTEXT.target_validator], rax
-    mov qword [rel boot_map_edit_context + PAGING_EDIT_CONTEXT.target_cookie], 0
-    mov dword [rel boot_map_edit_context + PAGING_EDIT_CONTEXT.target_owner_id], 0
-    mov dword [rel boot_map_edit_context + PAGING_EDIT_CONTEXT.flags], PAGING_EDIT_CONTEXT_VALID
-    mov qword [rel boot_map_edit_context + PAGING_EDIT_CONTEXT.reserved], 0
-
-    lea rax, [rel boot_map_edit_context]
-    mov [rel boot_map_commit_context + PAGING_COMMIT_CONTEXT.edit_context], rax
-    lea rax, [rel paging_info_record]
-    mov [rel boot_map_commit_context + PAGING_COMMIT_CONTEXT.active_paging_info], rax
-    lea rax, [rel page_allocator_validate_table_owner_claim]
-    mov [rel boot_map_commit_context + PAGING_COMMIT_CONTEXT.table_owner_validator], rax
-    lea rax, [rel page_allocator_info_record]
-    mov [rel boot_map_commit_context + PAGING_COMMIT_CONTEXT.table_owner_cookie], rax
-    lea rax, [rel page_allocator_mapping_resolve_writable_alias]
-    mov [rel boot_map_commit_context + PAGING_COMMIT_CONTEXT.writable_alias_resolver], rax
-    lea rax, [rel direct_map_alias_context]
-    mov [rel boot_map_commit_context + PAGING_COMMIT_CONTEXT.writable_cookie], rax
-    lea rax, [rel paging_global_mutation_lock]
-    mov [rel boot_map_commit_context + PAGING_COMMIT_CONTEXT.serialization_lock], rax
-    mov dword [rel boot_map_commit_context + PAGING_COMMIT_CONTEXT.flags], PAGING_COMMIT_CONTEXT_VALID
-    mov dword [rel boot_map_commit_context + PAGING_COMMIT_CONTEXT.table_owner_id], PAGE_OWNER_PAGE_TABLE
-    mov qword [rel boot_map_commit_context + PAGING_COMMIT_CONTEXT.reserved], 0
-    lea rax, [rel mmio_registry_info_record]
-    mov [rel boot_map_commit_context + PAGING_COMMIT_CONTEXT.mmio_registry], rax
-    mov qword [rel boot_map_commit_context + PAGING_COMMIT_CONTEXT.mmio_handle], 0
-    lea rax, [rel cache_policy_info_record]
-    mov [rel boot_map_commit_context + PAGING_COMMIT_CONTEXT.cache_policy], rax
-    mov qword [rel boot_map_commit_context + PAGING_COMMIT_CONTEXT.reserved2], 0
-
-    lea rax, [rel direct_map_install_info]
-    mov [rel boot_map_context_record + BOOT_MAP_CONTEXT.direct_map_install_info], rax
-    lea rax, [rel inactive_root_smoke_target_info]
-    mov [rel boot_map_context_record + BOOT_MAP_CONTEXT.target_paging_info], rax
-    lea rax, [rel boot_map_edit_context]
-    mov [rel boot_map_context_record + BOOT_MAP_CONTEXT.edit_context], rax
-    lea rax, [rel boot_map_commit_context]
-    mov [rel boot_map_context_record + BOOT_MAP_CONTEXT.commit_context], rax
-    lea rax, [rel direct_map_table_alloc_context]
-    mov [rel boot_map_context_record + BOOT_MAP_CONTEXT.table_alloc_context], rax
-    lea rax, [rel page_allocator_info_record]
-    mov [rel boot_map_context_record + BOOT_MAP_CONTEXT.page_allocator_info], rax
-    lea rax, [rel boot_map_install_info_record]
-    mov [rel boot_map_context_record + BOOT_MAP_CONTEXT.install_info], rax
-    lea rax, [rel boot_map_install_lock]
-    mov [rel boot_map_context_record + BOOT_MAP_CONTEXT.install_lock], rax
-    mov dword [rel boot_map_context_record + BOOT_MAP_CONTEXT.flags], BOOT_MAP_CONTEXT_VALID
-    mov dword [rel boot_map_context_record + BOOT_MAP_CONTEXT.reserved], 0
-
-    ; Composite owner context lets the inactive mapping ledger validate both
-    ; allocator-owned M173 pages and custom boot-continuity owner classes.
-    lea rax, [rel page_allocator_info_record]
-    mov [rel address_space_mapping_owner_context_record + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.allocator_info], rax
-    lea rax, [rel boot_map_context_record]
-    mov [rel address_space_mapping_owner_context_record + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.boot_map_context], rax
-    mov rax, [rel apic_info_record + APIC_INFO.local_apic_base]
-    mov [rel address_space_mapping_owner_context_record + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.lapic_physical_base], rax
-    mov dword [rel address_space_mapping_owner_context_record + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.flags], ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_VALID
-    mov dword [rel address_space_mapping_owner_context_record + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.reserved], 0
-    ; M220: only a successfully claimed NVMe BAR0 page is a valid ledger owner.
-    xor eax, eax
-    cmp dword [rel nvme_claim_status], 1
-    jne .nvme_owner_base_ready
-    mov rax, [rel nvme_info_record + PCI_NVME_INFO.bar0_physical]
-.nvme_owner_base_ready:
-    mov [rel address_space_mapping_owner_context_record + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.nvme_physical_base], rax
-
-    lea rax, [rel direct_map_install_context]
-    mov [rel address_space_build_context_record + ADDRESS_SPACE_BUILD_CONTEXT.direct_map_context], rax
-    lea rax, [rel boot_map_context_record]
-    mov [rel address_space_build_context_record + ADDRESS_SPACE_BUILD_CONTEXT.boot_map_context], rax
-    lea rax, [rel address_space_build_info_record]
-    mov [rel address_space_build_context_record + ADDRESS_SPACE_BUILD_CONTEXT.build_info], rax
-    mov dword [rel address_space_build_context_record + ADDRESS_SPACE_BUILD_CONTEXT.flags], ADDRESS_SPACE_BUILD_CONTEXT_VALID
-    mov dword [rel address_space_build_context_record + ADDRESS_SPACE_BUILD_CONTEXT.reserved], 0
-    lea rax, [rel inactive_root_smoke_space_info]
-    mov [rel address_space_build_context_record + ADDRESS_SPACE_BUILD_CONTEXT.paging_space_info], rax
-    lea rax, [rel inactive_root_smoke_space_context]
-    mov [rel address_space_build_context_record + ADDRESS_SPACE_BUILD_CONTEXT.paging_space_context], rax
-    lea rax, [rel address_space_activation_report_record]
-    mov [rel address_space_build_context_record + ADDRESS_SPACE_BUILD_CONTEXT.activation_report], rax
-    lea rax, [rel paging_root_set_info_record]
-    mov [rel address_space_build_context_record + ADDRESS_SPACE_BUILD_CONTEXT.root_set], rax
-    lea rax, [rel inactive_root_smoke_descriptor]
-    mov [rel address_space_build_context_record + ADDRESS_SPACE_BUILD_CONTEXT.root_descriptor], rax
-    lea rax, [rel address_space_mapping_owner_context_record]
-    mov [rel address_space_build_context_record + ADDRESS_SPACE_BUILD_CONTEXT.mapping_owner_context], rax
-
-    ; Build both maps and register the boot-continuity extents in the lifecycle
-    ; ledger. The orchestration leaves the root inactive and does not seal or
-    ; activate it; the final seal follows access-registry reconciliation.
-    mov dword [rel address_space_build_stage], 0x100
-    lea rdi, [rel address_space_build_context_record]
-    call address_space_build_inactive
-    mov [rel address_space_build_status], eax
-
-    ; Map the claimed interrupt-controller and NVMe registers into the new
-    ; page tables, and bring the page-access registry up to date.
-    mov edi, [rel address_space_build_status]
-    call kernel_device_registers_map
-    cmp eax, 1
-    je .address_space_build_failed
-    ja .address_space_access_refresh_failed
-
-    ; Map and clear the other processors' stacks and per-processor records.
-    call kernel_processors_memory_map
-
-    lea rdi, [rel address_space_build_context_record]
-    call address_space_build_seal
-    mov [rel address_space_build_seal_status], eax
-    test eax, eax
-    jnz .address_space_seal_failed
-    test dword [rel address_space_build_info_record + ADDRESS_SPACE_BUILD_INFO.flags], ADDRESS_SPACE_BUILD_FLAG_SEALED
-    jz .address_space_seal_failed
-    lea rdi, [rel serial_address_space_build_ready]
-    call arch_serial_write
-
-    ; M176: prove software activation readiness and seal the lifecycle ledger.
-    ; This publishes metadata only; the inherited UEFI root remains active.
-    lea rdi, [rel address_space_build_context_record]
-    call address_space_build_prepare_activation
-    test eax, eax
-    jnz .address_space_activation_failed
-
-    ; Independently validate every activation-report field before declaring
-    ; readiness. The candidate must remain inactive and require a PCID-0 flush.
-    cmp dword [rel address_space_activation_report_record + ADDRESS_SPACE_ACTIVATION_REPORT.flags], (ADDRESS_SPACE_ACTIVATION_REPORT_VALID | ADDRESS_SPACE_ACTIVATION_REPORT_READY | ADDRESS_SPACE_ACTIVATION_REPORT_LEDGER_SEALED | ADDRESS_SPACE_ACTIVATION_REPORT_ALLOCATOR_STABLE | ADDRESS_SPACE_ACTIVATION_REPORT_ROOT_INACTIVE | ADDRESS_SPACE_ACTIVATION_REPORT_TLB_FLUSH_REQUIRED | ADDRESS_SPACE_ACTIVATION_REPORT_BOOT_VERIFIED)
-    jne .address_space_activation_report_invalid
-    cmp dword [rel address_space_activation_report_record + ADDRESS_SPACE_ACTIVATION_REPORT.last_error], ADDRESS_SPACE_BUILD_ERROR_NONE
-    jne .address_space_activation_report_invalid
-    mov rax, [rel inactive_root_smoke_target_info + PAGING_INFO.root_physical]
-    cmp [rel address_space_activation_report_record + ADDRESS_SPACE_ACTIVATION_REPORT.root_physical], rax
-    jne .address_space_activation_report_invalid
-    mov rax, [rel inactive_root_smoke_space_info + PAGING_SPACE_INFO.generation]
-    cmp [rel address_space_activation_report_record + ADDRESS_SPACE_ACTIVATION_REPORT.space_generation], rax
-    jne .address_space_activation_report_invalid
-    mov rax, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.generation]
-    cmp [rel address_space_activation_report_record + ADDRESS_SPACE_ACTIVATION_REPORT.allocator_generation], rax
-    jne .address_space_activation_report_invalid
-    mov rax, [rel inactive_root_smoke_space_info + PAGING_SPACE_INFO.activation_generation]
-    cmp [rel address_space_activation_report_record + ADDRESS_SPACE_ACTIVATION_REPORT.activation_generation], rax
-    jne .address_space_activation_report_invalid
-    cmp dword [rel address_space_activation_report_record + ADDRESS_SPACE_ACTIVATION_REPORT.required_cr3_flush], ADDRESS_SPACE_ACTIVATION_CR3_FLUSH_PCID0
-    jne .address_space_activation_report_invalid
-    cmp dword [rel address_space_activation_report_record + ADDRESS_SPACE_ACTIVATION_REPORT.pcid], 0
-    jne .address_space_activation_report_invalid
-    cmp dword [rel inactive_root_smoke_space_info + PAGING_SPACE_INFO.flags], (PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED)
-    jne .address_space_activation_report_invalid
-    cmp dword [rel inactive_root_smoke_space_info + PAGING_SPACE_INFO.pcid], 0
-    jne .address_space_activation_report_invalid
-
-    lea rdi, [rel serial_address_space_activation_ready]
-    call arch_serial_write
-
-    ; M178: verify that the sealed candidate can become the active kernel root
-    ; in the closed-world root inventory. This is a metadata-only preflight.
-    lea rdi, [rel paging_root_set_info_record]
-    mov rsi, [rel inactive_root_smoke_target_info + PAGING_INFO.root_physical]
-    mov rdx, [rel paging_root_set_info_record + PAGING_ROOT_SET_INFO.generation]
-    call paging_root_set_prepare_kernel_activation
-    mov [rel kernel_root_inventory_preflight_status], eax
-    test eax, eax
-    jnz .kernel_root_inventory_preflight_failed
-    lea rdi, [rel serial_kernel_root_inventory_preflight_ready]
-    call arch_serial_write
-    jmp .memory_map_done
-
-.kernel_root_inventory_preflight_failed:
-    lea rdi, [rel serial_kernel_root_inventory_preflight_failed]
-    call arch_serial_write
-    mov edi, [rel kernel_root_inventory_preflight_status]
-    call arch_serial_write_hex64
-    mov rdi, [rel paging_root_set_info_record + PAGING_ROOT_SET_INFO.generation]
-    call arch_serial_write_hex64
-    jmp kernel_halt
-
-.address_space_activation_report_invalid:
-    mov dword [rel address_space_activation_report_record + ADDRESS_SPACE_ACTIVATION_REPORT.last_error], ADDRESS_SPACE_BUILD_ERROR_ACTIVATION
-    mov dword [rel address_space_build_info_record + ADDRESS_SPACE_BUILD_INFO.last_error], ADDRESS_SPACE_BUILD_ERROR_ACTIVATION
-.address_space_activation_failed:
-    ; Never continue normal startup with a failed or inconsistent readiness
-    ; report. Emit the captured state for diagnosis, then halt with root inactive.
-    lea rdi, [rel serial_address_space_activation_failed]
-    call arch_serial_write
-    mov edi, [rel address_space_activation_report_record + ADDRESS_SPACE_ACTIVATION_REPORT.last_error]
-    call arch_serial_write_hex64
-    mov edi, [rel address_space_activation_report_record + ADDRESS_SPACE_ACTIVATION_REPORT.flags]
-    call arch_serial_write_hex64
-    mov rdi, [rel address_space_activation_report_record + ADDRESS_SPACE_ACTIVATION_REPORT.root_physical]
-    call arch_serial_write_hex64
-    mov rdi, [rel address_space_activation_report_record + ADDRESS_SPACE_ACTIVATION_REPORT.space_generation]
-    call arch_serial_write_hex64
-    mov rdi, [rel address_space_activation_report_record + ADDRESS_SPACE_ACTIVATION_REPORT.allocator_generation]
-    call arch_serial_write_hex64
-    mov edi, [rel address_space_activation_report_record + ADDRESS_SPACE_ACTIVATION_REPORT.required_cr3_flush]
-    call arch_serial_write_hex64
-    mov edi, [rel address_space_activation_report_record + ADDRESS_SPACE_ACTIVATION_REPORT.pcid]
-    call arch_serial_write_hex64
-    mov edi, [rel address_space_activation_stage_record]
-    call arch_serial_write_hex64
-    jmp kernel_halt
-.address_space_access_refresh_failed:
-    ; A partial registry is not safe to consume; fail closed and keep the root
-    ; inactive even if both installers had completed.
-    mov dword [rel page_access_info_record + PAGE_ACCESS_INFO.flags], 0
-    mov dword [rel page_access_info_record + PAGE_ACCESS_INFO.last_error], PAGE_ACCESS_ERROR_LEDGER
-    mov dword [rel address_space_build_info_record + ADDRESS_SPACE_BUILD_INFO.last_error], ADDRESS_SPACE_BUILD_ERROR_ACCESS_REGISTRY
-    or dword [rel address_space_build_info_record + ADDRESS_SPACE_BUILD_INFO.flags], ADDRESS_SPACE_BUILD_FLAG_FAILED
-    jmp .address_space_build_failed
-.address_space_seal_failed:
-    or dword [rel address_space_build_info_record + ADDRESS_SPACE_BUILD_INFO.flags], ADDRESS_SPACE_BUILD_FLAG_FAILED
-.address_space_build_failed:
-    lea rdi, [rel serial_address_space_build_failed]
-    call arch_serial_write
-    mov edi, [rel address_space_build_status]
-    call arch_serial_write_hex64
-    mov edi, [rel address_space_build_info_record + ADDRESS_SPACE_BUILD_INFO.last_error]
-    call arch_serial_write_hex64
-    mov edi, [rel address_space_build_info_record + ADDRESS_SPACE_BUILD_INFO.boot_error]
-    call arch_serial_write_hex64
-    mov edi, [rel boot_map_plan_failure_stage]
-    call arch_serial_write_hex64
-    mov edi, [rel boot_map_plan_paging_detail]
-    call arch_serial_write_hex64
-    mov edi, [rel inactive_root_smoke_target_info + PAGING_INFO.flags]
-    call arch_serial_write_hex64
-    mov edi, [rel inactive_root_smoke_target_info + PAGING_INFO.level_count]
-    call arch_serial_write_hex64
-    mov edi, [rel inactive_root_smoke_target_info + PAGING_INFO.virtual_address_bits]
-    call arch_serial_write_hex64
-    mov edi, [rel inactive_root_smoke_target_info + PAGING_INFO.physical_address_bits]
-    call arch_serial_write_hex64
-    mov edi, [rel boot_map_plan_info_record + BOOT_MAP_PLAN_INFO.last_error]
-    call arch_serial_write_hex64
-    mov edi, [rel boot_map_install_info_record + BOOT_MAP_INSTALL_INFO.last_error]
-    call arch_serial_write_hex64
-    mov edi, [rel boot_map_install_info_record + BOOT_MAP_INSTALL_INFO.plan_error]
-    call arch_serial_write_hex64
-    mov edi, [rel boot_map_install_info_record + BOOT_MAP_INSTALL_INFO.current_range]
-    call arch_serial_write_hex64
-    mov rdi, [rel boot_map_install_info_record + BOOT_MAP_INSTALL_INFO.failed_physical]
-    call arch_serial_write_hex64
-    mov rdi, [rel boot_map_install_info_record + BOOT_MAP_INSTALL_INFO.committed_pages]
-    call arch_serial_write_hex64
-    mov rdi, [rel boot_map_install_info_record + BOOT_MAP_INSTALL_INFO.expected_pages]
-    call arch_serial_write_hex64
-    mov eax, [rel boot_map_install_info_record + BOOT_MAP_INSTALL_INFO.current_range]
-    imul rax, BOOT_MAP_RANGE_size
-    mov rdx, [rel boot_map_context_record + BOOT_MAP_CONTEXT.ranges_pointer]
-    add rdx, rax
-    mov rdi, [rdx + BOOT_MAP_RANGE.base]
-    call arch_serial_write_hex64
-    mov eax, [rel boot_map_install_info_record + BOOT_MAP_INSTALL_INFO.current_range]
-    imul rax, BOOT_MAP_RANGE_size
-    mov rdx, [rel boot_map_context_record + BOOT_MAP_CONTEXT.ranges_pointer]
-    add rdx, rax
-    mov rdi, [rdx + BOOT_MAP_RANGE.length]
-    call arch_serial_write_hex64
-    mov eax, [rel boot_map_install_info_record + BOOT_MAP_INSTALL_INFO.current_range]
-    imul rax, BOOT_MAP_RANGE_size
-    mov rdx, [rel boot_map_context_record + BOOT_MAP_CONTEXT.ranges_pointer]
-    add rdx, rax
-    mov edi, [rdx + BOOT_MAP_RANGE.owner_id]
-    call arch_serial_write_hex64
-    mov eax, [rel boot_map_install_info_record + BOOT_MAP_INSTALL_INFO.current_range]
-    imul rax, BOOT_MAP_RANGE_size
-    mov rdx, [rel boot_map_context_record + BOOT_MAP_CONTEXT.ranges_pointer]
-    add rdx, rax
-    mov edi, [rdx + BOOT_MAP_RANGE.map_flags]
-    call arch_serial_write_hex64
-    mov rdi, [rel boot_map_context_record + BOOT_MAP_CONTEXT.install_info]
-    call arch_serial_write_hex64
-    lea rdi, [rel boot_map_install_info_record]
-    call arch_serial_write_hex64
-    mov rdi, [rel boot_map_context_record + BOOT_MAP_CONTEXT.plan_info]
-    call arch_serial_write_hex64
-    lea rdi, [rel boot_map_plan_info_record]
-    call arch_serial_write_hex64
-    mov rdi, [rel boot_map_context_record + BOOT_MAP_CONTEXT.ranges_pointer]
-    call arch_serial_write_hex64
-    lea rdi, [rel boot_map_ranges]
-    call arch_serial_write_hex64
-    mov edi, [rel boot_map_plan_info_record + BOOT_MAP_PLAN_INFO.range_count]
-    call arch_serial_write_hex64
-    mov rdi, [rel boot_map_plan_info_record + BOOT_MAP_PLAN_INFO.total_pages]
-    call arch_serial_write_hex64
-    mov edi, [rel boot_map_install_info_record + BOOT_MAP_INSTALL_INFO.flags]
-    call arch_serial_write_hex64
-    mov rdi, [rel boot_map_install_info_record + BOOT_MAP_INSTALL_INFO.root_physical]
-    call arch_serial_write_hex64
-    mov edi, [rel address_space_build_stage]
-    call arch_serial_write_hex64
-    mov edi, [rel address_space_build_ledger_range]
-    call arch_serial_write_hex64
-    mov edi, [rel address_space_build_ledger_error]
-    call arch_serial_write_hex64
-    mov edi, [rel inactive_root_smoke_space_info + PAGING_SPACE_INFO.last_error]
-    call arch_serial_write_hex64
-    mov edi, [rel inactive_root_smoke_space_info + PAGING_SPACE_INFO.mapping_count]
-    call arch_serial_write_hex64
-    mov edi, [rel address_space_build_owner_detail]
-    call arch_serial_write_hex64
-    mov rdi, [rel address_space_build_owner_pa]
-    call arch_serial_write_hex64
-    mov edi, [rel address_space_build_owner_owner]
-    call arch_serial_write_hex64
-    mov edi, [rel address_space_build_owner_flags]
-    call arch_serial_write_hex64
-    mov edi, [rel address_space_build_owner_probe_status]
-    call arch_serial_write_hex64
-    mov edi, [rel address_space_build_owner_call_count]
-    call arch_serial_write_hex64
-    mov edi, [rel address_space_build_owner_callback_result]
-    call arch_serial_write_hex64
-    mov rdi, [rel address_space_ledger_validator_seen]
-    call arch_serial_write_hex64
-    mov rdi, [rel address_space_ledger_cookie_seen]
-    call arch_serial_write_hex64
-    mov rdi, [rel address_space_ledger_pa_seen]
-    call arch_serial_write_hex64
-    mov edi, [rel address_space_ledger_owner_seen]
-    call arch_serial_write_hex64
-    mov edi, [rel address_space_ledger_flags_seen]
-    call arch_serial_write_hex64
-    mov edi, [rel address_space_ledger_return_seen]
-    call arch_serial_write_hex64
-    jmp .memory_map_done
+    ; Fill the new page tables, and check that they are ready for use.
+    call kernel_new_root_build
 .memory_map_done:
 
 
@@ -979,18 +545,6 @@ serial_cpu_discovery:
     db 'Project Assembly: CPU capability discovery complete', 13, 10, 0
 serial_syscall_ready:
     db 'Project Assembly: SYSCALL entry enabled (EFER.SCE, STAR, LSTAR, SFMASK)', 13, 10, 0
-serial_address_space_build_ready:
-    db 'Project Assembly: allocator-RAM direct map and boot-continuity mappings installed, ledger-registered, and sealed in private inactive root; page-access registry verified; root not activated', 13, 10, 0
-serial_address_space_activation_ready:
-    db 'Project Assembly: software activation-readiness preconditions passed; paging-space metadata sealed; PCID 0 flush required; candidate root remains inactive', 13, 10, 0
-serial_kernel_root_inventory_preflight_ready:
-    db 'Project Assembly: kernel-active root inventory handoff preflight passed; firmware root remains active', 13, 10, 0
-serial_kernel_root_inventory_preflight_failed:
-    db 'Project Assembly: kernel-active root inventory handoff preflight failed; status and root-set generation (hex): ', 0
-serial_address_space_activation_failed:
-    db 'Project Assembly: software activation-readiness gate failed; error, report flags, root, space generation, allocator generation, required CR3 flush, PCID, stage (hex): ', 0
-serial_address_space_build_failed:
-    db 'Project Assembly: inactive address-space build, ledger, access-registry, or seal failed; build status, build error, boot error, plan stage, plan error, install error, inner paging error, range, failed PA, committed, expected, range base, range length, owner, map flags, context install-info ptr, install-info address, context plan ptr, plan-info address, context ranges ptr, ranges address, plan range count, plan total pages, install flags, install root, build stage, ledger range/error, space error/count, owner validator detail/PA/owner/flags (hex): ', 0
 serial_paging_context_ready:
     db 'Project Assembly: active x86-64 paging context captured; walking is resolver-gated', 13, 10, 0
 serial_paging_context_unavailable:
@@ -1435,8 +989,6 @@ alignb 16
 direct_map_install_lock:
     resq 1
 alignb 16
-address_space_build_status:
-    resd 1
 alignb 16
 address_space_build_ledger_range:
     resd 1
@@ -1479,8 +1031,6 @@ alignb 16
 address_space_build_stage:
     resd 1
 alignb 16
-address_space_build_seal_status:
-    resd 1
 alignb 16
 alignb 16
 boot_map_edit_context:
@@ -1504,7 +1054,6 @@ alignb 16
 kernel_process_address_space_build_info:
     resb ADDRESS_SPACE_BUILD_INFO_size
 alignb 16
-kernel_root_inventory_preflight_status: resd 1
 alignb 8
 kernel_root_resolver_context:
     resb DIRECT_MAP_RESOLVER_CONTEXT_size

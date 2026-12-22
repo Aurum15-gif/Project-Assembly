@@ -1806,26 +1806,26 @@ const BSP_TSS_STACK_BYTES: u64 = 16 * 1024;
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 #[allow(dead_code)]
-struct AddressSpaceBuildInfo {
-    flags: u32,
-    last_error: u32,
-    root_physical: u64,
-    direct_error: u32,
-    boot_error: u32,
-    sealed_generation: u64,
+pub(crate) struct AddressSpaceBuildInfo {
+    pub(crate) flags: u32,
+    pub(crate) last_error: u32,
+    pub(crate) root_physical: u64,
+    pub(crate) direct_error: u32,
+    pub(crate) boot_error: u32,
+    pub(crate) sealed_generation: u64,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct ActivationReportView {
-    flags: u32,
-    last_error: u32,
-    root_physical: u64,
-    space_generation: u64,
-    allocator_generation: u64,
-    activation_generation: u64,
-    required_cr3_flush: u32,
-    pcid: u32,
+pub(crate) struct ActivationReportView {
+    pub(crate) flags: u32,
+    pub(crate) last_error: u32,
+    pub(crate) root_physical: u64,
+    pub(crate) space_generation: u64,
+    pub(crate) allocator_generation: u64,
+    pub(crate) activation_generation: u64,
+    pub(crate) required_cr3_flush: u32,
+    pub(crate) pcid: u32,
 }
 
 const _: () = {
@@ -1834,18 +1834,18 @@ const _: () = {
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 #[allow(dead_code)]
-struct AddressSpaceBuildContext {
-    direct_map_context: u64,
-    boot_map_context: u64,
-    build_info: u64,
-    flags: u32,
-    reserved: u32,
-    paging_space_info: u64,
-    paging_space_context: u64,
-    activation_report: u64,
-    root_set: u64,
-    root_descriptor: u64,
-    mapping_owner_context: u64,
+pub(crate) struct AddressSpaceBuildContext {
+    pub(crate) direct_map_context: u64,
+    pub(crate) boot_map_context: u64,
+    pub(crate) build_info: u64,
+    pub(crate) flags: u32,
+    pub(crate) reserved: u32,
+    pub(crate) paging_space_info: u64,
+    pub(crate) paging_space_context: u64,
+    pub(crate) activation_report: u64,
+    pub(crate) root_set: u64,
+    pub(crate) root_descriptor: u64,
+    pub(crate) mapping_owner_context: u64,
 }
 
 #[repr(C)]

@@ -332,9 +332,6 @@ class QemuBootHarnessTests(unittest.TestCase):
             "serial_user_descriptors_ready",
             "serial_syscall_ready",
             "serial_cpu_discovery",
-            "serial_address_space_build_ready",
-            "serial_address_space_activation_ready",
-            "serial_kernel_root_inventory_preflight_ready",
         )
         # The user program, not the kernel, prints ELF64_USER_HELLO_OUTPUT and
         # ELF64_USER_EXT4_READ_MARKER (M385).
@@ -347,7 +344,10 @@ class QemuBootHarnessTests(unittest.TestCase):
             ELF64_PROCESS_MAP_READY_MARKER, ELF64_USER_STACK_READY_MARKER,
             ELF64_CPL3_READY_MARKER, ELF64_USER_HELLO_READY_MARKER,
             "Project Assembly: init: no /init in the ext4 snapshot; skipped",
-            # Rust also creates the new page tables.
+            # Rust also creates and fills the new page tables.
+            "Project Assembly: allocator-RAM direct map and boot-continuity mappings installed, ledger-registered, and sealed in private inactive root; page-access registry verified; root not activated",
+            "Project Assembly: software activation-readiness preconditions passed; paging-space metadata sealed; PCID 0 flush required; candidate root remains inactive",
+            "Project Assembly: kernel-active root inventory handoff preflight passed; firmware root remains active",
             "Project Assembly: inactive address-space initialization rejected the active CR3 root without touching mapping storage",
             "Project Assembly: allocator-owned empty inactive root registered with an empty mapping ledger; not activation-ready",
             "Project Assembly: inactive-root two-range mapping smoke completed with verified allocator ownership; not activation-ready",

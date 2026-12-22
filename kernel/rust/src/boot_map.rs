@@ -80,21 +80,21 @@ const BOOT_MAP_CACHE_TYPE_UC: u32 = 0;
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 #[allow(dead_code)]
-struct BootMapPlanInfo {
-    flags: u32,
-    last_error: u32,
-    range_count: u32,
-    range_capacity: u32,
-    level_count: u32,
-    reserved: u32,
-    ranges_pointer: u64,
-    total_pages: u64,
-    total_bytes: u64,
-    table_pages: u64,
-    kernel_pages: u64,
-    loader_pages: u64,
-    acpi_pages: u64,
-    framebuffer_pages: u64,
+pub(crate) struct BootMapPlanInfo {
+    pub(crate) flags: u32,
+    pub(crate) last_error: u32,
+    pub(crate) range_count: u32,
+    pub(crate) range_capacity: u32,
+    pub(crate) level_count: u32,
+    pub(crate) reserved: u32,
+    pub(crate) ranges_pointer: u64,
+    pub(crate) total_pages: u64,
+    pub(crate) total_bytes: u64,
+    pub(crate) table_pages: u64,
+    pub(crate) kernel_pages: u64,
+    pub(crate) loader_pages: u64,
+    pub(crate) acpi_pages: u64,
+    pub(crate) framebuffer_pages: u64,
 }
 
 #[repr(C)]
@@ -1625,11 +1625,11 @@ pub unsafe extern "sysv64" fn boot_map_descriptor_find(
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct BootMapRange {
-    base: u64,
-    length: u64,
-    map_flags: u32,
-    owner_id: u32,
+pub(crate) struct BootMapRange {
+    pub(crate) base: u64,
+    pub(crate) length: u64,
+    pub(crate) map_flags: u32,
+    pub(crate) owner_id: u32,
 }
 
 const _: () = assert!(size_of::<BootMapRange>() == 24);
@@ -2176,16 +2176,16 @@ pub unsafe extern "sysv64" fn boot_map_plan_build(context_address: u64) -> u32 {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct BootMapInstallInfo {
-    flags: u32,
-    last_error: u32,
-    root_physical: u64,
-    expected_pages: u64,
-    committed_pages: u64,
-    committed_bytes: u64,
-    estimated_table_pages: u64,
-    failed_physical: u64,
-    current_range: u32,
-    plan_error: u32,
+    pub(crate) flags: u32,
+    pub(crate) last_error: u32,
+    pub(crate) root_physical: u64,
+    pub(crate) expected_pages: u64,
+    pub(crate) committed_pages: u64,
+    pub(crate) committed_bytes: u64,
+    pub(crate) estimated_table_pages: u64,
+    pub(crate) failed_physical: u64,
+    pub(crate) current_range: u32,
+    pub(crate) plan_error: u32,
     pub(crate) allocator_generation: u64,
 }
 

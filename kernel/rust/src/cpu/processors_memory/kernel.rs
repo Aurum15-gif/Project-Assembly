@@ -557,8 +557,7 @@ fn prepare(slot: u32) {
 /// # Safety
 /// Only the boot processor runs, with interrupts off, once per boot, after
 /// the new page tables were built and before they are sealed.
-#[no_mangle]
-pub unsafe extern "sysv64" fn kernel_processors_memory_map() {
+pub unsafe fn kernel_processors_memory_map() {
     if field!(address!(apic_info_record) as *const ApicInfo, candidates) == 0 {
         print(c"Project Assembly: no enabled AP candidate; AP resource mapping and initialization skipped\r\n");
     } else {
