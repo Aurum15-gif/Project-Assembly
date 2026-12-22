@@ -121,7 +121,7 @@ const PAGE_ALLOCATOR_TABLE_COOKIE_VALID: u32 = 1;
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
-pub(super) struct AllocatorRootSmokeContext {
+pub(crate) struct AllocatorRootSmokeContext {
     pub(super) allocator_info: u64,
     pub(super) page_access_info: u64,
     pub(super) active_paging_info: u64,
@@ -1476,7 +1476,7 @@ pub(super) struct MappingSmokeContext {
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
-struct MmioRegistryInfo {
+pub(crate) struct MmioRegistryInfo {
     flags: u32,
     capacity: u32,
     active_count: u32,

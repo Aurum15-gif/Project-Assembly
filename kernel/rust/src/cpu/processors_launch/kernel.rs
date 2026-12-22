@@ -70,7 +70,7 @@ struct ValidateContext {
 /// `AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT`.
 #[allow(dead_code)]
 #[repr(C)]
-struct LocalCacheContext {
+pub(crate) struct LocalCacheContext {
     request: u64,
     cpu_info: u64,
     paging_info: u64,

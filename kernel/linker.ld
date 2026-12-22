@@ -74,6 +74,24 @@ SECTIONS
         KEEP(*(.bss.fault_armed))
         KEEP(*(.bss.fault_record))
         fault_diagnostics_end = .;
+        /* Cleared as a whole when a program ends. */
+        . = ALIGN(16);
+        kernel_user_process_state_start = .;
+        KEEP(*(.bss.process_state))
+        kernel_user_process_state_end = .;
+        /* tools/verify_artifacts.py checks these ends and their order. */
+        . = ALIGN(16);
+        KEEP(*(.bss.boot_map_plan_info))
+        boot_map_plan_info_record_end = .;
+        . = ALIGN(16);
+        KEEP(*(.bss.boot_map_context))
+        boot_map_context_record_end = .;
+        . = ALIGN(16);
+        KEEP(*(.bss.boot_map_ranges))
+        boot_map_ranges_end = .;
+        . = ALIGN(16);
+        KEEP(*(.bss.kernel_stack))
+        kernel_stack_top = .;
         *(.bss*) *(COMMON)
         __bss_end = .;
     }

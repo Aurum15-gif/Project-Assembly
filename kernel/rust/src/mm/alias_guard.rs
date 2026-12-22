@@ -141,7 +141,7 @@ struct Transaction {
 
 #[repr(C)]
 #[derive(Default)]
-pub(super) struct Context {
+pub(crate) struct Context {
     pub(super) root_set: u64,
     pub(super) visit_limit: u32,
     pub(super) flags: u32,

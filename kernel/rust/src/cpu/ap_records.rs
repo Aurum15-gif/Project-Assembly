@@ -2,7 +2,7 @@
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
-pub(super) struct ResourceRecord {
+pub(crate) struct ResourceRecord {
     pub state: u32,
     pub flags: u32,
     pub apic_id: u32,
@@ -22,7 +22,7 @@ pub(super) struct ResourceRecord {
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
-pub(super) struct Request {
+pub(crate) struct Request {
     pub image_virtual: u64,
     pub image_physical: u64,
     pub apic_info: u64,
