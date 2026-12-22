@@ -424,8 +424,9 @@ are Rust; the scheduler quantum remains zero in the current task model.
 (`kernel/rust/src/process.rs`, [docs/ELF_LOADER.md](docs/ELF_LOADER.md)). A
 child gets a complete copy of its parent's memory, or borrows it until it ends
 after `vfork`, and shares the open files. Up to 64 processes take turns on the
-boot processor whenever a system call waits, yields, or has used up its turn;
-a program that makes no system calls is not interrupted. `wait4` and `waitid`
+boot processor whenever a system call waits or yields, or a turn of about ten
+milliseconds is over; the local APIC timer interrupts programs that make no
+system calls. `wait4` and `waitid`
 collect ended children, children of an ended process go to the first one, and
 blocking reads and writes of pipes and eventfds wait for the other side. The
 CPL3 `/init` probe checks separate and shared memory, a pipe wait and exit
@@ -557,8 +558,7 @@ them, so each is built with the first item that does:
   private file pages, which keep their contents.
 - **Processes:** `execve` of non-PIE dynamic programs and of set-user-ID
   files with their owner's rights; copy-on-write memory;
-  interrupting a process that makes no system calls; user processes on the
-  scheduler and the other processors; `epoll`; more than
+  user processes on the other processors; `epoll`; more than
   four regular files open at once in the whole system.
 - **Signals and terminals:** stopping and continuing processes (job control),
   `alarm` and `setitimer`, `int3` as `SIGTRAP`, `vhangup`.

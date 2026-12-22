@@ -105,7 +105,7 @@ core::arch::global_asm!(
     "jne {kernel_halt}",
     "push {user_data_selector}",
     "push qword ptr [rip + {process_state} + {initial_rsp_offset}]",
-    "push 2",
+    "push 0x202", // The timer may interrupt the program.
     "push {user_code_selector}",
     "push qword ptr [rip + {process_state} + {entry_point_offset}]",
     "iretq",

@@ -1,8 +1,9 @@
-//! CPL3 preflight before a system call is dispatched or a fault of the
-//! running program becomes a signal.
+//! CPL3 preflight before a system call is dispatched, a fault of the running
+//! program becomes a signal, or the timer ends its turn.
 
 use super::{ProcessState, PROCESS_STATE_RETAINED_FLAGS};
 use crate::cpu::user_descriptors::{USER_CS_SELECTOR, USER_DS_SELECTOR, USER_SYSCALL_VECTOR};
+use crate::cpu::timer_irq::BSP_TIMER_VECTOR;
 use crate::irq_frame::IrqFrame;
 use crate::process::fault;
 #[cfg(target_os = "none")]
@@ -12,6 +13,7 @@ use crate::mm::records::{
     PAGING_SPACE_FLAG_VALID,
 };
 
+const SYSCALL: u64 = USER_SYSCALL_VECTOR as u64;
 const ACTIVE_SPACE_FLAGS: u32 =
     PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_EVER_ACTIVATED;
 
@@ -29,7 +31,7 @@ fn exit_preflight_valid(
     exit_count: u64,
     space_flags: Option<u32>,
 ) -> bool {
-    (frame.vector == USER_SYSCALL_VECTOR as u64 || fault::signal(frame.vector).is_some())
+    (matches!(frame.vector, SYSCALL | BSP_TIMER_VECTOR) || fault::signal(frame.vector).is_some())
         && frame.cs == u64::from(USER_CS_SELECTOR)
         && frame.ss == u64::from(USER_DS_SELECTOR)
         && exit_count == 0
@@ -48,9 +50,8 @@ unsafe extern "sysv64" {
 }
 
 /// Validate the normalized CPL3 frame and the active process root. A fault
-/// becomes a signal. For a system call, reclaim ext4 rows at the syscall
-/// boundary, then run it. The
-/// frame then belongs to whichever process continues. The end of the first
+/// becomes a signal, and the timer lets others run. For a system call, reclaim
+/// ext4 rows at the syscall boundary, then run it. The frame then belongs to whichever process continues. The end of the first
 /// process rewrites it to resume on the kernel-root trampoline.
 ///
 /// # Safety
@@ -97,7 +98,8 @@ pub unsafe extern "sysv64" fn kernel_user_exit_handler(frame: *mut IrqFrame) -> 
         return INVALID;
     }
 
-    let caused = if frame_ref.vector == USER_SYSCALL_VECTOR as u64 {
+    let vector = frame_ref.vector;
+    let caused = if matches!(vector, SYSCALL | BSP_TIMER_VECTOR) {
         None
     } else {
         let Some(caused) = process::read_fault(frame_ref) else { return INVALID };
@@ -108,6 +110,7 @@ pub unsafe extern "sysv64" fn kernel_user_exit_handler(frame: *mut IrqFrame) -> 
     // exclusively owns this normalized interrupt frame.
     let registers = unsafe { &mut *frame };
     let mut next = match caused {
+        None if vector == BSP_TIMER_VECTOR => process::end_turn(registers),
         None => process::Next::Call,
         Some(caused) => match process::take_fault(registers, &caused) {
             Some(next) => next,
@@ -186,8 +189,8 @@ mod tests {
     }
 
     #[test]
-    fn accepts_faults_of_the_program_but_not_of_the_machine() {
-        for (vector, accepted) in [(0, true), (6, true), (13, true), (14, true), (2, false), (8, false), (18, false)] {
+    fn accepts_the_timer_and_faults_of_the_program_but_not_of_the_machine() {
+        for (vector, accepted) in [(32, true), (33, false), (0, true), (6, true), (13, true), (14, true), (2, false), (8, false), (18, false)] {
             let frame = IrqFrame { vector, ..valid_frame() };
             assert_eq!(
                 exit_preflight_valid(

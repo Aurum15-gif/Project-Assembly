@@ -14,6 +14,7 @@ struct Machine {
     polls: usize,
     fire_at: usize,
     scheduling: bool,
+    passed: u32,
 }
 
 impl Ports for Machine {
@@ -41,6 +42,9 @@ impl Timer for Machine {
     fn mmio(&mut self, address: u64, value: u32) { self.events.push(Mmio(address, value)); }
     fn reset_ticks(&mut self) { self.events.push(Reset); }
     fn set_interrupts(&mut self, enabled: bool) { self.events.push(Interrupts(enabled)); }
+}
+impl TurnTimer for Machine {
+    fn count_after_millisecond(&mut self, _mode: u32, _base: u64) -> u32 { u32::MAX - self.passed }
 }
 impl Callback for Machine {
     fn error(&mut self, code: u64) { self.events.push(Error(code)); }
@@ -80,6 +84,27 @@ fn measurement_masks_before_programming_and_uses_only_the_selected_transport() {
         assert_eq!(machine.events, expected);
         assert_eq!(machine.reads, 400);
     }
+}
+
+#[test]
+fn turns_last_ten_times_as_long_as_the_measured_millisecond() {
+    let masked = [Port(0x21, 255), Port(0xa1, 255)];
+    let mut machine = Machine { passed: 6_000, ..Default::default() };
+    assert!(start_turns(&mut machine, 0, MODE_X2APIC, 0, false));
+    stop_turns(&mut machine, 0, MODE_X2APIC, 0, false);
+    assert_eq!(machine.events[..2], masked);
+    assert_eq!(machine.events[2..], [
+        Msr(0x808, 0), Msr(0x80f, 0x1ff), Msr(0x832, 0x10020), Msr(0x83e, 3), Msr(0x838, u32::MAX),
+        Msr(0x838, 60_000), Msr(0x832, 0x20020), Msr(0x832, 0x10020), Msr(0x838, 0),
+    ]);
+    // Without a usable timer only the old controllers are masked.
+    let mut machine = Machine::default();
+    assert!(!start_turns(&mut machine, 1, MODE_X2APIC, 0, false));
+    stop_turns(&mut machine, 1, MODE_X2APIC, 0, false);
+    assert_eq!(machine.events, masked);
+    // One that does not count is never let loose.
+    assert!(!start_turns(&mut machine, 0, MODE_XAPIC, 0xfee0_0000, true));
+    assert!(!machine.events.contains(&Mmio(0xfee0_0320, 0x20020)));
 }
 
 #[test]
