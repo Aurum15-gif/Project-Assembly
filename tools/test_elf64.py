@@ -10921,11 +10921,11 @@ class RustExt4AutomaticTimestampTests(unittest.TestCase):
         cls.library = rust_harness.load()
         if cls.library is None:
             raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
-        cls.namespace_size = 56 + 128 * (64 + 48)
+        cls.namespace_size = 56 + 512 * (64 + 48)
         cls.namespace = (ctypes.c_uint8 * cls.namespace_size).in_dll(
             cls.library, "ext4_namespace"
         )
-        cls.dirty_rows = (ctypes.c_uint8 * 128).in_dll(
+        cls.dirty_rows = (ctypes.c_uint8 * 512).in_dll(
             cls.library, "ext4_snapshot_dirty_rows"
         )
         cls.snapshot_dirty = ctypes.c_uint8.in_dll(
@@ -10955,7 +10955,7 @@ class RustExt4AutomaticTimestampTests(unittest.TestCase):
         self.tsc_base.value = 0
         self.tsc_hz.value = 1_000_000_000
         self.row = ctypes.addressof(self.namespace) + 56
-        self.times = self.row + 128 * 64
+        self.times = self.row + 512 * 64
         self.original = (11, 12, 21, 22, 31, 32)
         ctypes.memmove(self.times, struct.pack("<QQQQQQ", *self.original), 48)
 

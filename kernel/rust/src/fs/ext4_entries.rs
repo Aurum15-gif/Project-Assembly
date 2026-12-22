@@ -27,7 +27,8 @@ use super::ext4_rows::{
 use super::ext4_times::{
     ext4_snapshot_touch_ctime, ext4_snapshot_touch_data_times, ext4_snapshot_touch_new_times,
 };
-use super::ext4_user::{ext4_user_find_row, ext4_user_inode_referenced, set_seals, sparse_mount};
+use super::ext4_reference::{ext4_namespace_inode_referenced, inodes_after, FIRST_INODE};
+use super::ext4_user::{ext4_user_find_row, set_seals, sparse_mount, with_kernel_root};
 #[cfg(target_os = "none")]
 use crate::{elf64::plan_query::user_readable_span, syscall::umask::current_umask};
 #[cfg(not(target_os = "none"))]
@@ -53,7 +54,6 @@ const EMLINK: i64 = -31;
 const ENOTEMPTY: i64 = -39;
 
 const ROOT_INODE: u32 = 2;
-const FIRST_INODE: u32 = 11;
 const LINK_MAX: u32 = 65000;
 const KIND_REGULAR: u32 = 1;
 const KIND_SOCKET: u32 = 6;
@@ -195,21 +195,35 @@ unsafe fn trailing_slash() -> bool {
     unsafe { kernel_symbol_pointer!(ext4_create_trailing, *const u8).read() != 0 }
 }
 
+/// The inode number that was given out last. A search goes on from there, because
+/// a disk with a system on it has thousands in use at its start.
+#[no_mangle]
+static mut EXT4_LAST_INODE: u32 = 0;
+
 /// An unused inode number, or ENOSPC.
 ///
 /// # Safety
 /// The caller owns the mounted namespace on the process root.
 unsafe fn free_inode() -> Result<u32, i64> {
     let ns = namespace();
-    // SAFETY: the header is live. The disk scan runs on the kernel root and
-    // reports an inode as referenced whenever it cannot prove otherwise.
+    // SAFETY: the header is live, and system calls own the last number. The disk
+    // scan runs on the kernel root and reports an inode as referenced whenever
+    // it cannot prove otherwise.
     unsafe {
-        (FIRST_INODE..=r32(ns + NAMESPACE_INODE_COUNT))
-            .find(|&inode| {
-                namespace_find(ns, inode) == 0
-                    && !(sparse_mount() && ext4_user_inode_referenced(ns, inode) != 0)
+        let count = r32(ns + NAMESPACE_INODE_COUNT);
+        if !sparse_mount() {
+            return (FIRST_INODE..=count).find(|&inode| namespace_find(ns, inode) == 0).ok_or(ENOSPC);
+        }
+        let last = kernel_symbol_pointer!(EXT4_LAST_INODE, *mut u32);
+        let mut candidates = inodes_after(last.read(), count);
+        let found = with_kernel_root(|| {
+            candidates.find(|&inode| {
+                namespace_find(ns, inode) == 0 && ext4_namespace_inode_referenced(ns, inode) == 0
             })
-            .ok_or(ENOSPC)
+        });
+        let inode = found.ok_or(ENOSPC)?;
+        last.write(inode);
+        Ok(inode)
     }
 }
 
@@ -302,6 +316,7 @@ unsafe fn create(parent: u64, mode: u32, kind: u32, target: &[u8]) -> Result<u64
         if reused == 0 {
             w32(ns + NAMESPACE_COUNT, count + 1);
         }
+        super::ext4_rows::row_taken();
         capacities.add(index).write(retained.max(backing) as u32);
         let times = ns + NAMESPACE_TIMES + index as u64 * NODE_TIMES_BYTES;
         core::ptr::write_bytes(times as *mut u8, 0, NODE_TIMES_BYTES as usize);
@@ -401,6 +416,7 @@ pub(crate) unsafe fn create_unnamed(seals: u8, executable: bool) -> Result<u64, 
         if reused == 0 {
             w32(ns + NAMESPACE_COUNT, count + 1);
         }
+        super::ext4_rows::row_taken();
         capacities.add(index).write(retained as u32);
         let times = ns + NAMESPACE_TIMES + index as u64 * NODE_TIMES_BYTES;
         core::ptr::write_bytes(times as *mut u8, 0, NODE_TIMES_BYTES as usize);

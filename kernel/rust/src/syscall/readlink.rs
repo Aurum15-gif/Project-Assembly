@@ -81,6 +81,9 @@ fn readlink(path: u64, dirfd: i32, buffer: u64, count: u64) -> i64 {
         Err(error) => return error,
     };
 
+    if super::devices::lookup(dirfd, path).is_some() {
+        return EINVAL; // None of them is a link.
+    }
     if let Some(row) = opened_link(path, dirfd) {
         return super::system_files::read_link(row, buffer, u64::from(requested));
     }

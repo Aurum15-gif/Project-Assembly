@@ -52,7 +52,7 @@ pub static mut kernel_user_mmap_limit: u64 = 0;
 #[derive(Clone, Copy)]
 pub(super) struct File {
     pub node: u64,
-    pub node_index: u8,
+    pub node_index: u16,
     pub size: u64,
     pub readable: bool,
     pub writable: bool,
@@ -67,9 +67,10 @@ const FILE_MAPPING_PAGE_MASK: u64 = (1 << (FILE_MAPPING_ADDRESS_BYTES * 8)) - 1;
 const _: () = assert!(USER_END / PAGE <= FILE_MAPPING_PAGE_MASK);
 const FILE_MAPPING_NODE_SHIFT: u32 = 20;
 const FILE_MAPPING_OFFSET_MASK: u32 = (1 << FILE_MAPPING_NODE_SHIFT) - 1;
+const FILE_MAPPING_NODE_MASK: u32 = (1 << 11) - 1;
 const FILE_MAPPING_BEYOND_EOF: u32 = 1 << 31;
 
-/// Two 40-bit page numbers and one 27-bit file identity/offset value fit
+/// Two 40-bit page numbers and one 31-bit file identity/offset value fit
 /// in 14 bytes. The inode row itself carries the current file size and stays
 /// pinned for the lifetime of the mapping, so it need not be duplicated here.
 #[derive(Clone, Copy)]
@@ -123,8 +124,8 @@ impl FileMapping {
         self.0[FILE_MAPPING_META_OFFSET..].copy_from_slice(&meta.to_le_bytes());
     }
 
-    fn new(start: u64, end: u64, node_index: u8, offset: u64) -> Option<Self> {
-        if node_index >= 128 || offset & PAGE_MASK != 0 {
+    fn new(start: u64, end: u64, node_index: u16, offset: u64) -> Option<Self> {
+        if u32::from(node_index) > FILE_MAPPING_NODE_MASK || offset & PAGE_MASK != 0 {
             return None;
         }
         // The ext4 row ABI rejects files larger than 32 bits. Once a mapping
@@ -140,8 +141,8 @@ impl FileMapping {
         Some(mapping)
     }
 
-    fn node_index(self) -> u8 {
-        ((self.meta() >> FILE_MAPPING_NODE_SHIFT) & 0x7f) as u8
+    fn node_index(self) -> u16 {
+        ((self.meta() >> FILE_MAPPING_NODE_SHIFT) & FILE_MAPPING_NODE_MASK) as u16
     }
 
     fn offset(self) -> u64 {
@@ -282,7 +283,7 @@ impl FileMappings {
             .find(|mapping| mapping.end() != 0 && mapping.start() <= page && page < mapping.end())
     }
 
-    fn has_node(&self, node_index: u8) -> bool {
+    fn has_node(&self, node_index: u16) -> bool {
         self.entries.iter().any(|mapping| {
             mapping.end() != 0 && mapping.node_index() == node_index
         })
@@ -337,7 +338,7 @@ pub(crate) fn private_mappings_offset() -> u64 {
 }
 
 #[cfg(target_os = "none")]
-pub(crate) fn has_private_file_mapping_at(node_index: u8, state: u64) -> bool {
+pub(crate) fn has_private_file_mapping_at(node_index: u16, state: u64) -> bool {
     if state == 0 {
         return false;
     }
@@ -346,7 +347,7 @@ pub(crate) fn has_private_file_mapping_at(node_index: u8, state: u64) -> bool {
 }
 
 #[cfg(target_os = "none")]
-pub(crate) fn has_private_file_mapping(node_index: u8) -> bool {
+pub(crate) fn has_private_file_mapping(node_index: u16) -> bool {
     // SAFETY: the BSP serializes syscalls and owns the current process state.
     unsafe { (&*active_private_mappings_ptr()).has_node(node_index) }
 }
@@ -570,7 +571,7 @@ fn map_contents<M: Memory, const WORDS: usize>(
     space: &mut AddressSpace<'_, M, WORDS>, start: u64, end: u64, access: Access,
     backing: Option<FileMapping>, from_offset: u64,
     read: &mut impl FnMut(u64, u64, u64, u64) -> Result<(), i64>,
-    file_size: &mut impl FnMut(u8) -> Result<u64, i64>,
+    file_size: &mut impl FnMut(u16) -> Result<u64, i64>,
 ) -> Result<(), Error> {
     if let Some(backing) = backing {
         let size = file_size(backing.node_index()).map_err(Error::Fill)?;
@@ -605,7 +606,7 @@ fn mremap_tracked<M: Memory, const WORDS: usize>(
     space: &mut AddressSpace<'_, M, WORDS>, mappings: &mut FileMappings,
     frame: &IrqFrame, arena: (u64, u64),
     mut read: impl FnMut(u64, u64, u64, u64) -> Result<(), i64>,
-    mut file_size: impl FnMut(u8) -> Result<u64, i64>,
+    mut file_size: impl FnMut(u16) -> Result<u64, i64>,
 ) -> i64 {
     let (old, old_length, new_length, flags, target) =
         (frame.rdi, frame.rsi, frame.rdx, frame.r10, frame.r8);
@@ -723,7 +724,7 @@ fn discard_tracked<M: Memory, const WORDS: usize>(
     space: &mut AddressSpace<'_, M, WORDS>, mappings: &FileMappings,
     address: u64, length: u64,
     mut read: impl FnMut(u64, u64, u64, u64) -> Result<(), i64>,
-    mut file_size: impl FnMut(u8) -> Result<u64, i64>,
+    mut file_size: impl FnMut(u16) -> Result<u64, i64>,
 ) -> i64 {
     if address & PAGE_MASK != 0 {
         return EINVAL;
@@ -863,7 +864,7 @@ mod kernel {
                         space, mappings, frame,
                         (word!(kernel_user_mmap_base), word!(kernel_user_mmap_limit)),
                         |node, from, count, frame| unsafe {
-                            read_ext4::read_private_exact(node as u8, from, count, frame.wrapping_add(offset))
+                            read_ext4::read_private_exact(node as u16, from, count, frame.wrapping_add(offset))
                         },
                         |index| read_ext4::private_file_size(index),
                     )
@@ -872,7 +873,7 @@ mod kernel {
                     let offset = space.memory.alias(0);
                     discard_tracked(space, mappings, frame.rdi, frame.rsi,
                         |node, from, count, frame| unsafe {
-                            read_ext4::read_private_exact(node as u8, from, count, frame.wrapping_add(offset))
+                            read_ext4::read_private_exact(node as u16, from, count, frame.wrapping_add(offset))
                         },
                         |index| read_ext4::private_file_size(index))
                 }
@@ -1062,8 +1063,8 @@ mod tests {
         assert_eq!(core::mem::size_of::<FileMappings>(), 14 * FILE_MAPPING_LIMIT);
         assert_eq!(FILE_MAPPING_LIMIT, 41);
         let at = 0x2000_0000;
-        let backed = FileMapping::new(at, at + 2 * PAGE, 127, PAGE).unwrap();
-        assert_eq!(backed.node_index(), 127);
+        let backed = FileMapping::new(at, at + 2 * PAGE, 2047, PAGE).unwrap();
+        assert_eq!(backed.node_index(), 2047);
         assert_eq!(backed.offset(), PAGE);
 
         let maximum_offset = FileMapping::new(
@@ -1116,7 +1117,7 @@ mod tests {
         let mut mappings = FileMappings::EMPTY;
         for index in 0..FILE_MAPPING_LIMIT as u64 {
             let start = 0x2000_0000 + index * 2 * PAGE;
-            mappings.insert(FileMapping::new(start, start + PAGE, index as u8 + 1, 0).unwrap());
+            mappings.insert(FileMapping::new(start, start + PAGE, index as u16 + 1, 0).unwrap());
         }
         let at = 0x3000_0000;
         assert_eq!(mmap_tracked(

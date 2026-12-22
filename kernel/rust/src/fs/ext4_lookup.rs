@@ -38,9 +38,9 @@ const E_INVAL: u32 = 22;
 const E_NAMETOOLONG: u32 = 36;
 const E_LOOP: u32 = 40;
 
-// EXT4_NAMESPACE header (56 bytes), 128 fixed 64-byte rows and 128
+// EXT4_NAMESPACE header (56 bytes), fixed 64-byte rows and as many
 // parallel 48-byte timestamp records.
-const NAMESPACE_BYTES: u64 = 56 + 128 * (64 + 48);
+const NAMESPACE_BYTES: u64 = 56 + MAX_NODES as u64 * (64 + 48);
 
 type SearchPermission = unsafe extern "sysv64" fn(u64, u32, u32) -> i64;
 

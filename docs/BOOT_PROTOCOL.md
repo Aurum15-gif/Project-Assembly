@@ -14,7 +14,7 @@ This document describes the first implementation's handoff. It is intentionally 
 | 16 | 8 | Entry offset | Byte offset from image base |
 | 24 | 8 | Image memory size | Complete runtime footprint including BSS; must not exceed the loader allocation limit |
 
-The loader reads the file in a bounded loop until `EFI_FILE_PROTOCOL.Read` reports zero bytes (EOF), accumulating successful short reads at the next unwritten address. A firmware response larger than the requested chunk is rejected. The entry offset must be at least the header size and less than the total number of bytes read. The declared image memory size must be at least the complete file size and no more than 4 MiB. The loader allocates a 4 MiB region, rejects a file that reaches that entire limit, and the kernel clears its BSS range (including its bootstrap stack) before using it. A future image format may replace this container.
+The loader reads the file in a bounded loop until `EFI_FILE_PROTOCOL.Read` reports zero bytes (EOF), accumulating successful short reads at the next unwritten address. A firmware response larger than the requested chunk is rejected. The entry offset must be at least the header size and less than the total number of bytes read. The declared image memory size must be at least the complete file size and no more than 8 MiB. The loader allocates a 8 MiB region, rejects a file that reaches that entire limit, and the kernel clears its BSS range (including its bootstrap stack) before using it. A future image format may replace this container.
 
 ## Entry convention
 

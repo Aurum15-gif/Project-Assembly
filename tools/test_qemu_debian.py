@@ -5,7 +5,7 @@ from pathlib import Path
 
 from qemu_debian_test import (
     COMMAND, DYNAMIC_EXECUTION_BLOCKED_STATUS, INIT_FAILED_MARKER,
-    LoginSession, MARKER, classify_debian_output,
+    LoginSession, MARKER, classify_debian_output, window_fault,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -99,6 +99,26 @@ class LoginSessionTest(unittest.TestCase):
         self.assertEqual(session.state, "COMMAND_NOT_CONFIRMED")
         session.feed(b"\n")
         self.assertEqual(session.state, "READY")
+
+
+class WindowPictureTest(unittest.TestCase):
+    @staticmethod
+    def picture(color) -> bytes:
+        pixels = b"".join(bytes(color(x, y)) for y in range(120) for x in range(160))
+        return b"P6\n160 120\n255\n" + pixels
+
+    def test_a_window_has_many_colors_and_changes(self):
+        first = self.picture(lambda x, y: (x, y, 0))
+        second = self.picture(lambda x, y: (x, y, 9))
+        self.assertIsNone(window_fault(first, second))
+        self.assertIn("change", window_fault(first, first))
+
+    def test_other_pictures_do_not_pass(self):
+        plain = self.picture(lambda x, y: (1, 2, 3))
+        moving = self.picture(lambda x, y: (x, y, 0))
+        self.assertIn("colors", window_fault(plain, moving))
+        self.assertIn("no picture", window_fault(b"", moving))
+        self.assertIn("complete", window_fault(moving[:200], moving))
 
 
 if __name__ == "__main__":

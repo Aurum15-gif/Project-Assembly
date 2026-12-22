@@ -19,7 +19,8 @@ pub const IO_CQ: u32 = 0x100c;
 pub type Command = [u32; 16];
 
 pub trait Transport {
-    fn invalidate(&mut self);
+    /// Forget what was read from these sectors. The count is zero-based.
+    fn invalidate(&mut self, lba: u64, nlb: u32);
     fn stage(&mut self, index: u32, command: Command);
     /// Publish all command and DMA writes before ringing the SQ tail.
     fn submit(&mut self, doorbell: u32, tail: u32);
@@ -94,7 +95,7 @@ impl Queue {
         let Some(command) = request.command(cid) else { return 1 };
         if request.op != Operation::Read {
             // A timed-out write may still have reached the media.
-            io.invalidate();
+            io.invalidate(request.lba, request.nlb);
         }
         io.stage(self.tail, command);
         self.next_cid = self.next_cid.wrapping_add(1);
@@ -118,6 +119,26 @@ pub fn block_range(block: u64, count: u64, block_size: u32) -> Option<(u64, u32)
     }
     let sectors = block_size / 512;
     Some((block.checked_mul(u64::from(sectors))?, sectors - 1))
+}
+
+/// Clear the tags of the cached blocks that a write to these sectors changes.
+/// `tags` has a slot for each value of the low bits of a block's number.
+pub fn forget_written(tags: &mut [u64], block_size: u32, lba: u64, nlb: u32) {
+    let sectors = u64::from(block_size / 512);
+    let last = lba.saturating_add(u64::from(nlb));
+    let (Some(first), Some(last)) = (lba.checked_div(sectors), last.checked_div(sectors)) else {
+        // The size of a block is not known yet.
+        tags.fill(0);
+        return;
+    };
+    let slots = tags.len() as u64;
+    for block in first..=last {
+        if let Some(tag) = tags.get_mut((block & slots.wrapping_sub(1)) as usize) {
+            if *tag == block {
+                *tag = 0;
+            }
+        }
+    }
 }
 
 /**

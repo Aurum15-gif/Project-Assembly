@@ -12,8 +12,8 @@ the four bootstrap commands, both indices start at slot 4 with phase 1
 and command ID 8. A completion transfers ownership when its phase matches.
 The driver checks the ID and status from that same DW3 snapshot, then
 advances the completion head even on a controller error. A timeout leaves
-the head and phase unchanged. Writes invalidate every clean cache tag
-and the descriptor cache before the submission doorbell, including writes
+the head and phase unchanged. Writes invalidate the cache tags of the blocks
+they change and the descriptor cache before the submission doorbell, including writes
 whose final status is unknown.
 
 ## Geometry and features
@@ -38,9 +38,9 @@ whose final status is unknown.
 ## Block cache
 
 A direct-mapped read cache keys blocks by the full physical filesystem block
-number; slot selection uses its low bits. It has 2048 slots, 8 MiB taken from
-the page allocator before the first process starts. Until then, and on a machine
-without a free range that large, it has the four slots of the kernel image. Only
+number; slot selection uses its low bits. It has 16384 slots, 64 MiB taken from
+the page allocator before the first process starts, or fewer on a machine without
+a free range that large. Until then it has the four slots of the kernel image. Only
 positive blocks within the mounted volume are cached. Each slot has 4 KiB
 of private storage, but transfers copy only the mounted block size.
 Inode-table, extent-tree, streaming directory and snapshot data reads
@@ -50,7 +50,7 @@ A miss invalidates the slot before I/O and publishes the tag only after
 success. The BSP serializes the cache with its NVMe queue.
 
 All NVM writes, including FUA and writes that subsequently fail, clear
-all cache tags and the separate primary descriptor tag before submission.
+the cache tags of the blocks they change and the separate primary descriptor tag before submission.
 Writeback verification reads
 continue to use the uncached device path. This is a clean read cache,
 not a writeback cache or a replacement for the eager namespace.
@@ -169,7 +169,7 @@ block from there to the verified alias. A failed mount releases the claim
 and halts startup. The completed snapshot remains pinned during user mode.
 
 The reader visits directories breadth first from inode 2. A fixed queue
-holds up to 128 unique inodes. Each row keeps the inode metadata, data
+holds up to 512 unique inodes. Each row keeps the inode metadata, data
 address, parent and first directory entry. The arena charges whole filesystem blocks for directories,
 symlinks and materialized regular files. M480's kernel mount initially
 publishes regular-file metadata only: a zero data pointer means the
@@ -432,7 +432,8 @@ their original dot/dot-dot chain without queuing descendants. Non-directory
 EXT4_NODE.references stores the inode's global i_links_count, not merely
 the number of aliases found in cached parents. Discovery rejects an observed
 cached-parent count greater than that global count. Volatile inode allocation
-scans pinned RAM/original directories and then reads i_links_count, so a
+goes on after the number it gave out last. It reads i_links_count and, if that
+is zero, scans pinned RAM/original directories, so a
 linked inode remains occupied even when all of its parent directory rows have
 been evicted. Directory rows keep one canonical parent; their parent pointers
 are retained while any live row, cwd or directory descriptor still depends
@@ -445,7 +446,7 @@ the leaf pass to reclaim parent chains without moving any surviving row.
 Root/reserved rows, dirty or materialized rows, rows with arena reservations,
 open file/directory descriptions, cwd and every live parent ancestry remain
 pinned. While the namespace is dirty, only rows that still equal what was read
-from the disk can go; after a failed writeback, none can. This makes the 128-row table a bounded working set instead of a
+from the disk can go; after a failed writeback, none can. This makes the 512-row table a bounded working set instead of a
 mount-time directory-count ceiling; materialized data and the 4 MiB arena
 remain bounded. The Debian login-shell baseline remains unmeasured.
 
@@ -474,7 +475,7 @@ before materialization. On sparse mounts, RAM walks also permit discovery
 rename and internal creation/rmdir lookups. Creation checks both the row
 table and pinned directory references before choosing an unused volatile
 inode number. Deferred inode metadata is validated at first access.
-The 128-row limit now bounds discovered/pinned rows rather than the total
+The 512-row limit now bounds discovered/pinned rows rather than the total
 number of typed regular files in a sparse mount. The kernel frees up to sixteen
 slots at syscall entry when the table approaches exhaustion. Only
 clean, linked, unbacked regular rows without open descriptions or retained
@@ -762,7 +763,7 @@ The parent link count increases; existing directory descriptors observe
 updated metadata. The child supports lookup, enumeration, chdir/fchdir,
 and creation of further children. Before any mutation, capacity is checked
 for both the child's block and any required parent relocation. Exhaustion
-returns ENOSPC without a partial creation. The 128-node and 4 MiB shared
+returns ENOSPC without a partial creation. The 512-node and 4 MiB shared
 arena limits remain (M481 removes the separate 16-block directory limit). Special mode bits, permission
 checks, directory removal, reclamation and disk writeback remain deferred.
 
@@ -792,7 +793,7 @@ place with the same inode number and a reset backing-capacity entry. Other
 row pointers and directory cookies remain stable. The old backing reservation
 is still charged to the monotonic arena, so this milestone reclaims inode
 slots, not backing bytes. This supports repeated creation and deletion of
-empty files beyond the 128-row limit without exhausting the inode table.
+empty files beyond the 512-row limit without exhausting the inode table.
 
 ## M409 detached backing reuse
 

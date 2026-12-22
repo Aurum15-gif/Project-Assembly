@@ -66,7 +66,7 @@ def ext4_directory_records(
     return records
 
 
-EXT4_CACHE_MAX_NODES = 128
+EXT4_CACHE_MAX_NODES = 512
 
 
 @dataclass(frozen=True)

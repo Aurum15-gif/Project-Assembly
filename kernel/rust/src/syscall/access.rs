@@ -27,7 +27,8 @@ const FD_TYPE_MASK: u32 = super::fd_table::FD_TYPE_MASK;
 const NAMESPACE_COUNT_OFFSET: u64 = 48;
 const NAMESPACE_NODES_OFFSET: u64 = 56;
 const NODE_SIZE: u64 = 64;
-const MAX_NODES: u32 = 128;
+/// Same as in `ext4_rows`; `storage` checks it.
+pub const MAX_NODES: u32 = 512;
 
 const EXT4_FD_NODE_OFFSET: u64 = 24;
 const EXT4_FD_DIR_NODE_OFFSET: u64 = 0;

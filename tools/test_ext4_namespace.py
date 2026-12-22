@@ -31,7 +31,8 @@ COPY_BLOCK = c.CFUNCTYPE(c.c_int, c.c_void_p, c.c_uint32, c.c_void_p)
 HEADER = struct.Struct("<QIIIIIIQQII")
 ROW = struct.Struct("<IIIIIIQQQQII")
 TIMES = struct.Struct("<qQqQqQ")
-CONTEXT_SIZE = HEADER.size + 128 * (ROW.size + TIMES.size)
+NODES = 512  # The files whose metadata is in memory at once.
+CONTEXT_SIZE = HEADER.size + NODES * (ROW.size + TIMES.size)
 
 
 def inode(mode, size, *, link=None, blocks=8, flags=0x80000, nlink=2):
@@ -54,6 +55,19 @@ def directory(number, parent, *children, size=4096, filetype=True):
         block[offset + 8:offset + 8 + len(name)] = name
         offset += length
     return bytes(block)
+
+
+def full_root(*children, size=4096):
+    """The two blocks of a root directory with more children than fit in one."""
+    second = bytearray(size)
+    offset = 0
+    rest = children[300:]
+    for i, (ino, name, kind) in enumerate(rest):
+        length = (8 + len(name) + 3) & ~3 if i + 1 < len(rest) else size - offset
+        struct.pack_into("<IHBB", second, offset, ino, length, len(name), kind)
+        second[offset + 8:offset + 8 + len(name)] = name
+        offset += length
+    return {(2, 0): directory(2, 2, *children[:300], size=size), (2, 1): bytes(second)}
 
 
 class NamespaceTests(unittest.TestCase):
@@ -157,7 +171,7 @@ class NamespaceTests(unittest.TestCase):
             self.assertEqual(row[:7], (node.inode, node.mode, node.uid, node.gid,
                                        node.nlink, node.logical_size if node.data is None else len(node.data), node.blocks))
             self.assertEqual(row[10], node.kind)
-            self.assertEqual(TIMES.unpack_from(context, HEADER.size + 128 * ROW.size + TIMES.size * index),
+            self.assertEqual(TIMES.unpack_from(context, HEADER.size + NODES * ROW.size + TIMES.size * index),
                              (*node.atime, *node.mtime, *node.ctime))
             self.assertEqual(c.c_uint32.from_address(row[8]).value, node.parent)
             if node.data is None:
@@ -238,11 +252,11 @@ class NamespaceTests(unittest.TestCase):
                 self.assertEqual(nodes[12].entry_cookie, 25)
             # The complete-row variant still fails closed at metadata capacity;
             # sparse typed regular rows can then be retried without backing.
-            records = {2: inode(0o040755, size)}
-            children = [(i, f"f{i}".encode(), 1) for i in range(11, 139)]
+            records = {2: inode(0o040755, 2 * size)}
+            children = [(i, f"f{i}".encode(), 1) for i in range(11, 11 + NODES)]
             # Use a larger block for the capacity test below.
             if size == 4096:
-                blocks = {(2, 0): directory(2, 2, *children, size=size)}
+                blocks = full_root(*children)
                 self.mount(records, blocks, 3, size=size, capacity=0, deferred_lazy=True)
                 nodes = self.mount(records, blocks, size=size, capacity=0, deferred=True)
                 self.assertEqual(list(nodes), [2])
@@ -352,19 +366,19 @@ class NamespaceTests(unittest.TestCase):
 
     def test_sparse_mount_more_regular_inodes_than_rows(self):
         size = 4096
-        children = [(i, f"f{i}".encode(), 1) for i in range(11, 211)]
-        records = {2: inode(0o040755, size), 11: inode(0o100644, 5), 211: bytes(128)}
-        blocks = {(2, 0): directory(2, 2, *children, size=size)}
+        children = [(i, f"f{i}".encode(), 1) for i in range(11, 611)]
+        records = {2: inode(0o040755, 2 * size), 11: inode(0o100644, 5), 611: bytes(128)}
+        blocks = full_root(*children)
         nodes = self.mount(records, blocks, expected=3, lazy=True)
         self.assertFalse(nodes)
         nodes = self.mount(records, blocks, sparse=True)
         self.assertEqual(list(nodes), [2])
-        self.assertTrue(ext4_namespace_inode_referenced(nodes, 210))
-        self.assertFalse(ext4_namespace_inode_referenced(nodes, 211))
+        self.assertTrue(ext4_namespace_inode_referenced(nodes, 610))
+        self.assertFalse(ext4_namespace_inode_referenced(nodes, 611))
         discover = lambda parent, number: ext4_discover_regular_row(
             nodes, parent, number, read_inode=records.get)
         self.assertEqual(ext4_namespace_lookup(nodes, 2, b"/f11", discover=discover), 11)
-        self.assertEqual(ext4_namespace_lookup(nodes, 2, b"/f210", discover=discover), -5)
+        self.assertEqual(ext4_namespace_lookup(nodes, 2, b"/f610", discover=discover), -5)
         self.assertEqual(list(nodes), [2, 11])
         if self.native is None:
             return
@@ -374,13 +388,13 @@ class NamespaceTests(unittest.TestCase):
             return c.addressof(buffers[number]) if number in buffers else None
         @COPY_BLOCK
         def transfer(pointer, logical, dest):
-            if pointer != c.addressof(buffers[2]) or logical:
+            if pointer != c.addressof(buffers[2]) or (2, logical) not in blocks:
                 return -1
-            c.memmove(dest, blocks[2, 0], size)
+            c.memmove(dest, blocks[2, logical], size)
             return 0
-        arena = c.create_string_buffer(size)
+        arena = c.create_string_buffer(2 * size)
         context = c.create_string_buffer(CONTEXT_SIZE)
-        HEADER.pack_into(context, 0, c.addressof(arena), size, 0, size,
+        HEADER.pack_into(context, 0, c.addressof(arena), 2 * size, 0, size,
                          0xFFFFFFFF, 1, 0, c.cast(load, c.c_void_p).value,
                          c.cast(transfer, c.c_void_p).value, 0, 128)
         build = self.library.ext4_namespace_build_sparse
@@ -390,8 +404,8 @@ class NamespaceTests(unittest.TestCase):
         referenced = self.library.ext4_namespace_inode_referenced
         referenced.argtypes = [c.c_void_p, c.c_uint32]
         referenced.restype = c.c_int
-        self.assertEqual(referenced(context, 210), 1)
-        self.assertEqual(referenced(context, 211), 0)
+        self.assertEqual(referenced(context, 610), 1)
+        self.assertEqual(referenced(context, 611), 0)
         lookup = self.library.ext4_namespace_lookup
         lookup.argtypes = [c.c_void_p, c.c_void_p, c.c_char_p, c.c_uint32,
                            c.c_void_p, c.POINTER(c.c_uint64), c.c_void_p]
@@ -489,12 +503,12 @@ class NamespaceTests(unittest.TestCase):
                             self.assertEqual(build(context), 0)
                             self.assertEqual(HEADER.unpack_from(context)[-2], len(identities))
                             row_base = c.addressof(context) + HEADER.size
-                            time_base = row_base + 128 * ROW.size
+                            time_base = row_base + NODES * ROW.size
                             # Construct the root-only starting state, without
                             # changing the root's original address or metadata.
                             c.c_uint32.from_buffer(context, HEADER.size - 8).value = 1
-                            c.memset(row_base + ROW.size, 0, 127 * ROW.size)
-                            c.memset(time_base + TIMES.size, 0, 127 * TIMES.size)
+                            c.memset(row_base + ROW.size, 0, (NODES - 1) * ROW.size)
+                            c.memset(time_base + TIMES.size, 0, (NODES - 1) * TIMES.size)
                             pointers = {root_ino: row_base}
 
                         for child in order:
@@ -742,7 +756,7 @@ class NamespaceTests(unittest.TestCase):
         link_row = ext4_discover_symlink_row(nodes, 11, 14, **kwargs)
         self.assertEqual((file_row.references, link_row.references), (2, 2))
         self.assertEqual(one.references, 1)
-        self.assertEqual(ext4_reclaim_metadata_rows(nodes, set(), 128), 127)
+        self.assertEqual(ext4_reclaim_metadata_rows(nodes, set(), NODES), (NODES - 1))
         self.assertEqual(list(nodes), [2])
         self.assertTrue(ext4_namespace_inode_referenced(nodes, 13, **kwargs))
         one = ext4_discover_directory_row(nodes, 2, 11, **kwargs)
@@ -801,11 +815,11 @@ class NamespaceTests(unittest.TestCase):
         link_ptr = discover_link(context, one_ptr, 14)
         self.assertTrue(link_ptr)
         self.assertEqual(ROW.unpack(c.string_at(link_ptr, ROW.size))[11], 2)
-        pins = (c.c_uint8 * 128)()
+        pins = (c.c_uint8 * NODES)()
         reclaim = self.library.ext4_reclaim_metadata_rows
         reclaim.argtypes = [c.c_void_p, c.c_void_p, c.c_uint32]
         reclaim.restype = c.c_uint32
-        self.assertEqual(reclaim(context, pins, 128), 127)
+        self.assertEqual(reclaim(context, pins, NODES), (NODES - 1))
         self.assertEqual(c.c_uint32.from_address(one_ptr).value, 0)
         self.assertEqual(referenced(context, 13), 1)
         one_ptr = discover_dir(context, root, 11)
@@ -819,23 +833,23 @@ class NamespaceTests(unittest.TestCase):
 
     def test_reclaim_unbacked_rows_preserves_live_slots(self):
         size = 4096
-        children = [(i, f"f{i}".encode(), 1) for i in range(11, 141)]
-        records = {2: inode(0o040755, size)}
-        records.update({i: inode(0o100644, 3) for i in range(11, 141)})
-        block = directory(2, 2, *children, size=size)
-        nodes = ext4_build_namespace(records.get, lambda i, n: block,
+        children = [(i, f"f{i}".encode(), 1) for i in range(11, 13 + NODES)]
+        records = {2: inode(0o040755, 2 * size)}
+        records.update({i: inode(0o100644, 3) for i in range(11, 13 + NODES)})
+        blocks = full_root(*children)
+        nodes = ext4_build_namespace(records.get, lambda i, n: blocks[i, n],
                                      sparse_regular=True)
         def discover(parent, number):
             return ext4_discover_regular_row(nodes, parent, number,
                                              read_inode=records.get)
-        for number in range(11, 138):
+        for number in range(11, 10 + NODES):
             nodes[number] = discover(2, number)
-        self.assertEqual(len(nodes), 128)
+        self.assertEqual(len(nodes), NODES)
         self.assertEqual(ext4_reclaim_metadata_rows(nodes, {11}), 2)
         self.assertIn(11, nodes)
         self.assertNotIn(12, nodes)
         self.assertNotIn(13, nodes)
-        self.assertIsNotNone(discover(2, 140))
+        self.assertIsNotNone(discover(2, 12 + NODES))
         if self.native is None:
             return
         buffers = {ino: c.create_string_buffer(raw) for ino, raw in records.items()}
@@ -844,13 +858,13 @@ class NamespaceTests(unittest.TestCase):
             return c.addressof(buffers[number]) if number in buffers else None
         @COPY_BLOCK
         def transfer(pointer, logical, dest):
-            if pointer != c.addressof(buffers[2]) or logical:
+            if pointer != c.addressof(buffers[2]) or (2, logical) not in blocks:
                 return -1
-            c.memmove(dest, block, size)
+            c.memmove(dest, blocks[2, logical], size)
             return 0
-        arena = c.create_string_buffer(size)
+        arena = c.create_string_buffer(2 * size)
         context = c.create_string_buffer(CONTEXT_SIZE)
-        HEADER.pack_into(context, 0, c.addressof(arena), size, 0, size,
+        HEADER.pack_into(context, 0, c.addressof(arena), 2 * size, 0, size,
                          0xFFFFFFFF, 1, 0, c.cast(load, c.c_void_p).value,
                          c.cast(transfer, c.c_void_p).value, 0, 128)
         build = self.library.ext4_namespace_build_sparse
@@ -861,30 +875,30 @@ class NamespaceTests(unittest.TestCase):
         resolve = self.library.ext4_discover_regular_row
         resolve.argtypes = [c.c_void_p, c.c_void_p, c.c_uint32]
         resolve.restype = c.c_void_p
-        pointers = {i: resolve(context, root, i) for i in range(11, 138)}
+        pointers = {i: resolve(context, root, i) for i in range(11, 10 + NODES)}
         self.assertTrue(all(pointers.values()))
-        self.assertFalse(resolve(context, root, 140))
-        pins = (c.c_uint8 * 128)()
+        self.assertFalse(resolve(context, root, 12 + NODES))
+        pins = (c.c_uint8 * NODES)()
         pins[1] = 1
         reclaim = self.library.ext4_reclaim_metadata_rows
         reclaim.argtypes = [c.c_void_p, c.c_void_p, c.c_uint32]
         reclaim.restype = c.c_uint32
         self.assertEqual(reclaim(context, pins, 2), 2)
-        self.assertEqual(HEADER.unpack_from(context)[-2], 128)
+        self.assertEqual(HEADER.unpack_from(context)[-2], NODES)
         self.assertEqual(resolve(context, root, 11), pointers[11])
         self.assertEqual(c.c_uint32.from_address(pointers[12]).value, 0)
         self.assertEqual(c.c_uint32.from_address(pointers[13]).value, 0)
-        self.assertEqual(resolve(context, root, 140), pointers[12])
+        self.assertEqual(resolve(context, root, 12 + NODES), pointers[12])
         # Bad inode decode must leave a reused hole unpublished.
-        saved = records[139]
+        saved = records[11 + NODES]
         bad = inode(0o100644, 3)
         bad = bytearray(bad)
         struct.pack_into("<H", bad, 26, 0)
-        c.memmove(buffers[139], bytes(bad), len(bad))
-        self.assertFalse(resolve(context, root, 139))
+        c.memmove(buffers[11 + NODES], bytes(bad), len(bad))
+        self.assertFalse(resolve(context, root, 11 + NODES))
         self.assertEqual(c.c_uint32.from_address(pointers[13]).value, 0)
-        c.memmove(buffers[139], saved, len(saved))
-        self.assertEqual(resolve(context, root, 139), pointers[13])
+        c.memmove(buffers[11 + NODES], saved, len(saved))
+        self.assertEqual(resolve(context, root, 11 + NODES), pointers[13])
         self.assertEqual(resolve(context, root, 14), pointers[14])
 
     def test_reclaim_metadata_rows_preserves_directory_ancestry(self):
@@ -901,10 +915,10 @@ class NamespaceTests(unittest.TestCase):
             14: node(14, 12, 0o120777, 1, 1),
             15: node(15, 11, 0o100644, 1, 1),
         }
-        for index in range(122):
+        for index in range(NODES - 6):
             number = 1000 + index
             nodes[number] = node(number, 2, 0o100644, 1, 1, b"backed")
-        self.assertEqual(len(nodes), 128)
+        self.assertEqual(len(nodes), NODES)
         self.assertEqual(ext4_reclaim_metadata_rows(nodes, {12, 15}, 2), 2)
         self.assertNotIn(13, nodes)
         self.assertNotIn(14, nodes)
@@ -924,7 +938,7 @@ class NamespaceTests(unittest.TestCase):
         context = c.create_string_buffer(CONTEXT_SIZE)
         root = c.addressof(context) + HEADER.size
         HEADER.pack_into(context, 0, c.addressof(arena), 0, 0, 4096, 10000, 1, 0,
-                         0, 0, 128, 128)
+                         0, 0, NODES, 128)
         def pack_row(index, number, parent, kind, nlink, references, data=0):
             pointer = root + index * ROW.size
             ROW.pack_into(context, HEADER.size + index * ROW.size,
@@ -938,9 +952,9 @@ class NamespaceTests(unittest.TestCase):
         pack_row(3, 13, dir_two, 1, 1, 1)
         pack_row(4, 14, dir_two, 7, 1, 1)
         pack_row(5, 15, dir_one, 1, 1, 1)
-        for index in range(122):
+        for index in range(NODES - 6):
             pack_row(6 + index, 1000 + index, root_ptr, 1, 1, 1, 0x1000)
-        pins = (c.c_uint8 * 128)()
+        pins = (c.c_uint8 * NODES)()
         pins[2] = 1
         pins[5] = 1
         reclaim = self.library.ext4_reclaim_metadata_rows
@@ -1772,12 +1786,12 @@ class NamespaceTests(unittest.TestCase):
                                filetype=flag, lazy=lazy)
 
     def test_exact_node_limit_and_empty_files(self):
-        records = {index: inode(0o100644, 0) for index in range(3, 131)}
-        records[2] = inode(0o040755, 4096)
-        entries = [(i, str(i).encode(), 1) for i in range(3, 131)]
-        nodes = self.mount(records, {(2, 0): directory(2, 2, *entries[:-1])})
-        self.assertEqual(len(nodes), 128)
-        self.mount(records, {(2, 0): directory(2, 2, *entries)}, 3)
+        records = {index: inode(0o100644, 0) for index in range(3, 3 + NODES)}
+        records[2] = inode(0o040755, 8192)
+        entries = [(i, str(i).encode(), 1) for i in range(3, 3 + NODES)]
+        nodes = self.mount(records, full_root(*entries[:-1]))
+        self.assertEqual(len(nodes), NODES)
+        self.mount(records, full_root(*entries), 3)
 
 
 
@@ -1798,9 +1812,9 @@ class SnapshotIOFixture(unittest.TestCase):
     def setUp(self):
         self.ns = self.record(c.c_ubyte * CONTEXT_SIZE, "ext4_namespace")
         self.free = self.record(c.c_ubyte * (EXT4_CACHE_BYTES // 1024), "ext4_snapshot_free_blocks")
-        self.saved = self.record(c.c_uint32 * 128, "ext4_snapshot_capacities")
+        self.saved = self.record(c.c_uint32 * NODES, "ext4_snapshot_capacities")
         self.state = self.record(c.c_uint8, "kernel_user_snapshot_dirty")
-        self.dirty = self.record(c.c_uint8 * 128, "ext4_snapshot_dirty_rows")
+        self.dirty = self.record(c.c_uint8 * NODES, "ext4_snapshot_dirty_rows")
         self.hz = self.record(c.c_uint64, "kernel_tsc_hz")
         self.epoch = self.record(c.c_uint64, "kernel_boot_epoch_seconds")
         self.tsc = self.record(c.c_uint64, "kernel_tsc_base")
@@ -1900,7 +1914,7 @@ class SnapshotMutationFixture(SnapshotNamesFixture):
         self.caps = self.record(c.c_uint64, "kernel_user_test_effective_caps")
         self.record(c.c_uint32, "kernel_user_group_count")
         self.hz.value, self.epoch.value = 1 << 40, 100
-        self.times = HEADER.size + 128 * ROW.size
+        self.times = HEADER.size + NODES * ROW.size
         self.root_links = c.c_uint32.from_address(self.root + 16)
         self.links = c.c_uint32.from_address(self.row + 16)
         self.refs = c.c_uint32.from_address(self.row + 60)
@@ -1998,7 +2012,7 @@ class SnapshotUtimeSyscallTests(SnapshotPathFixture):
     def timestamp_slot(self):
         node_start = c.addressof(self.ns) + 56
         index = (self.row - node_start) // 64
-        return c.addressof(self.ns) + 56 + 128 * 64 + index * 48
+        return c.addressof(self.ns) + 56 + NODES * 64 + index * 48
 
     def open_ext4_file(self, fd=3, slot=4):
         self.fds[fd] = 0x08 | slot
@@ -2255,7 +2269,7 @@ class SnapshotPrivateLookupTests(SnapshotNamesFixture):
         cls.find = cls.lib.ext4_user_find_row
         cls.find.argtypes = [c.c_void_p, c.c_uint32]
         cls.find.restype = c.c_uint64
-        cls.referenced = cls.lib.ext4_user_inode_referenced
+        cls.referenced = cls.lib.ext4_namespace_inode_referenced
         cls.referenced.argtypes = [c.c_void_p, c.c_uint32]
         cls.referenced.restype = c.c_uint32
         cls.lookup = cls.lib.ext4_user_private_lookup
@@ -2328,16 +2342,20 @@ class SnapshotPrivateLookupTests(SnapshotNamesFixture):
 
     def test_references_fail_closed_including_read_and_directory_errors(self):
         self.assertEqual(self.referenced(self.ns, 11), 1)
-        self.assertEqual(self.reads, [])
         self.entries()
         self.assertEqual(self.referenced(self.ns, 12), 1)
         self.assertEqual(self.referenced(self.ns, 11), 1)
         self.disk_inode = c.create_string_buffer(inode(0o100644, 0, nlink=0))
         self.assertEqual(self.referenced(self.ns, 11), 0)
+        self.entries((11, b"child", 1))
+        self.assertEqual(self.referenced(self.ns, 11), 1)
+        self.entries()
+        self.assertEqual(self.referenced(self.ns, 11), 0)
         c.c_uint16.from_address(self.base + 4).value = 0
         self.assertEqual(self.referenced(self.ns, 11), 1)
-        self.assertEqual([entry[2] for entry in self.reads], [3, 5, 7])
-        self.assert_root_pairs(5)
+        # The link count on the disk decides first, with one read each time.
+        self.assertEqual([entry[:2] for entry in self.reads],
+                         [("inode", number) for number in (11, 12, 11, 11, 11, 11, 11)])
 
 
 class SnapshotDirectoryStreamTests(SnapshotIOFixture):
@@ -2850,7 +2868,7 @@ class SnapshotAttributeSyscallTests(SnapshotPathFixture):
         self.assertEqual((self.uid.value, self.gid.value), (0, 0))
         self.assertEqual(self.syscall(self.CHOWN, alias, 8, -1), 0)
         self.assertEqual((self.uid.value, self.gid.value), (8, 0))
-        self.assertEqual((self.state.value, bytes(self.dirty)), (1, bytes(128)))
+        self.assertEqual((self.state.value, bytes(self.dirty)), (1, bytes(NODES)))
 
     def test_bad_flags_paths_fds_and_rows_do_not_publish(self):
         empty, missing = self.paths(b"", b"missing")
@@ -3584,7 +3602,7 @@ class SnapshotGrowthTests(SnapshotIOFixture):
         self.assertEqual(self.snapshot(), before)
         self.assertEqual(self.resize(self.row, 6), 0)
         self.assertEqual(self.dirty[1], 0x31)
-        times = TIMES.unpack_from(self.ns, HEADER.size + 128 * ROW.size + TIMES.size)
+        times = TIMES.unpack_from(self.ns, HEADER.size + NODES * ROW.size + TIMES.size)
         self.assertEqual(times[:2], (0, 0))
         self.assertEqual(times[2:4], times[4:6])
         self.assertGreaterEqual(times[2], 100)
@@ -3688,8 +3706,8 @@ class SnapshotReusableRowTests(unittest.TestCase):
         c.memset(c.addressof(self.descriptors), 0, 256)
         self.cwd.value = 0
         self.nodes = c.addressof(self.namespace) + 56
-        c.c_uint32.from_address(c.addressof(self.namespace) + 48).value = 128
-        for index in range(128):
+        c.c_uint32.from_address(c.addressof(self.namespace) + 48).value = NODES
+        for index in range(NODES):
             row = self.nodes + index * 64
             inode_number = 2 if index == 0 else 10 + index
             kind = 2 if index == 0 else 1
@@ -3773,9 +3791,9 @@ class SnapshotReusableRowTests(unittest.TestCase):
 
     def test_no_candidate_and_corrupt_namespace_count_fail_closed(self):
         self.assertIsNone(self.reusable())
-        self.set_row(127, links=0)
+        self.set_row((NODES - 1), links=0)
         count = c.c_uint32.from_address(c.addressof(self.namespace) + 48)
-        self.assertEqual(self.reusable(), self.row(127))
+        self.assertEqual(self.reusable(), self.row((NODES - 1)))
         for length in (0, 127, 129, 0xFFFFFFFF):
             with self.subTest(count=length):
                 count.value = length
@@ -3783,7 +3801,7 @@ class SnapshotReusableRowTests(unittest.TestCase):
 
 
 class SyscallBoundaryReclaimTests(unittest.TestCase):
-    NAMESPACE_BYTES = 56 + 128 * (64 + 48)
+    NAMESPACE_BYTES = 56 + NODES * (64 + 48)
 
     @classmethod
     def setUpClass(cls):
@@ -3799,28 +3817,29 @@ class SyscallBoundaryReclaimTests(unittest.TestCase):
         cls.sparse = c.c_uint8.in_dll(cls.library, "ext4_namespace_sparse")
         cls.dirty = c.c_uint8.in_dll(cls.library, "kernel_user_snapshot_dirty")
         cls.writeback_failed = c.c_uint8.in_dll(cls.library, "ext4_writeback_failed")
-        cls.dirty_rows = (c.c_uint8 * 128).in_dll(
+        cls.dirty_rows = (c.c_uint8 * NODES).in_dll(
             cls.library, "ext4_snapshot_dirty_rows"
         )
-        cls.capacities = (c.c_uint32 * 128).in_dll(
+        cls.capacities = (c.c_uint32 * NODES).in_dll(
             cls.library, "ext4_snapshot_capacities"
         )
-        cls.protected = (c.c_uint8 * 128).in_dll(
+        cls.protected = (c.c_uint8 * NODES).in_dll(
             cls.library, "ext4_reclaim_protected"
         )
         cls.cwd = c.c_uint64.in_dll(cls.library, "kernel_user_cwd_node")
         cls.descriptors = (c.c_uint8 * 256).in_dll(
             cls.library, "kernel_user_ext4_files"
         )
-        cls.as_read = (c.c_uint8 * (128 * 96)).in_dll(cls.library, "EXT4_ROWS_AS_READ")
+        cls.as_read = (c.c_uint8 * (NODES * 96)).in_dll(cls.library, "EXT4_ROWS_AS_READ")
 
     def setUp(self):
-        c.memset(c.addressof(self.as_read), 0, 128 * 96)
+        c.memset(c.addressof(self.as_read), 0, NODES * 96)
         c.memset(c.addressof(self.namespace), 0, self.NAMESPACE_BYTES)
-        c.memset(c.addressof(self.dirty_rows), 0, 128)
-        c.memset(c.addressof(self.capacities), 0, 128 * c.sizeof(c.c_uint32))
-        c.memset(c.addressof(self.protected), 0, 128)
+        c.memset(c.addressof(self.dirty_rows), 0, NODES)
+        c.memset(c.addressof(self.capacities), 0, NODES * c.sizeof(c.c_uint32))
+        c.memset(c.addressof(self.protected), 0, NODES)
         c.memset(c.addressof(self.descriptors), 0, 256)
+        c.c_uint32.in_dll(self.library, "EXT4_FREE_ROWS").value = 0
         self.sparse.value = 1
         self.dirty.value = 0
         self.writeback_failed.value = 0
@@ -3828,11 +3847,11 @@ class SyscallBoundaryReclaimTests(unittest.TestCase):
 
         self.namespace_base = c.addressof(self.namespace)
         self.nodes = self.namespace_base + 56
-        c.c_uint32.from_address(self.namespace_base + 48).value = 128
+        c.c_uint32.from_address(self.namespace_base + 48).value = NODES
 
         # Row zero is the permanent root. The remaining rows are unbacked
         # regular-file metadata eligible for conservative reclamation.
-        for index in range(128):
+        for index in range(NODES):
             row = self.nodes + index * 64
             inode_number = 2 if index == 0 else 11 + index
             kind = 2 if index == 0 else 1
@@ -3867,12 +3886,12 @@ class SyscallBoundaryReclaimTests(unittest.TestCase):
             self.assertNotEqual(self.inode_at(index), 0, index)
             self.assertEqual(self.protected[index], 1, index)
         # The first eligible unpinned rows make room for the paths of one call.
-        self.assertEqual([self.inode_at(index) for index in range(6, 22)], [0] * 16)
-        self.assertNotEqual(self.inode_at(22), 0)
+        self.assertEqual([self.inode_at(index) for index in range(6, 70)], [0] * 64)
+        self.assertNotEqual(self.inode_at(70), 0)
 
     def test_with_unwritten_changes_only_rows_as_read_from_disk_are_reclaimed(self):
-        times = self.nodes + 128 * 64
-        for index in range(1, 128):
+        times = self.nodes + NODES * 64
+        for index in range(1, NODES):
             copy = c.addressof(self.as_read) + index * 96
             c.memmove(copy, self.nodes + index * 64, 64)
             c.memmove(copy + 64, times + index * 48 + 16, 32)
@@ -3889,8 +3908,8 @@ class SyscallBoundaryReclaimTests(unittest.TestCase):
 
         for index in range(5):
             self.assertNotEqual(self.inode_at(index), 0, index)
-        self.assertEqual([self.inode_at(index) for index in range(5, 21)], [0] * 16)
-        self.assertNotEqual(self.inode_at(21), 0)
+        self.assertEqual([self.inode_at(index) for index in range(5, 69)], [0] * 64)
+        self.assertNotEqual(self.inode_at(69), 0)
 
     def test_reclamation_is_disabled_for_sparse_dirty_writeback_failed_or_low_water_state(self):
         gates = (
@@ -3907,7 +3926,7 @@ class SyscallBoundaryReclaimTests(unittest.TestCase):
                 self.assertNotEqual(self.inode_at(2), 0)
 
         self.setUp()
-        c.c_uint32.from_address(self.namespace_base + 48).value = 112
+        c.c_uint32.from_address(self.namespace_base + 48).value = NODES - 16
         self.reclaim()
         self.assertNotEqual(self.inode_at(1), 0)
         self.assertNotEqual(self.inode_at(2), 0)
@@ -3915,7 +3934,7 @@ class SyscallBoundaryReclaimTests(unittest.TestCase):
     def test_unaligned_or_out_of_namespace_cwd_and_fd_pointers_do_not_pin_rows(self):
         self.cwd.value = self.nodes + 1
         c.c_uint32.from_address(c.addressof(self.descriptors) + 12).value = 1
-        c.c_uint64.from_address(c.addressof(self.descriptors)).value = self.nodes + 128 * 64
+        c.c_uint64.from_address(c.addressof(self.descriptors)).value = self.nodes + NODES * 64
         file_slot = 4 * 32
         c.c_uint32.from_address(c.addressof(self.descriptors) + file_slot + 12).value = 1
         c.c_uint64.from_address(c.addressof(self.descriptors) + file_slot + 24).value = self.nodes + 2 * 64 + 1
@@ -3925,6 +3944,13 @@ class SyscallBoundaryReclaimTests(unittest.TestCase):
         self.assertEqual(self.inode_at(2), 0)
         self.assertEqual(self.protected[1], 0)
         self.assertEqual(self.protected[2], 0)
+
+    def test_rows_are_only_searched_when_few_are_free(self):
+        self.reclaim()
+        self.assertEqual(self.inode_at(1), 0)
+        c.c_uint32.from_address(self.nodes + 64).value = 12
+        self.reclaim()
+        self.assertEqual(self.inode_at(1), 12)
 
 
 class SnapshotReadlinkSyscallTests(SnapshotPathFixture):

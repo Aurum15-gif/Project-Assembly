@@ -181,7 +181,7 @@ class WritebackTests(SnapshotIOFixture):
         c.memmove(self.base, contents, size)
 
     def stamps(self, *values):
-        TIMES.pack_into(self.ns, HEADER.size + 128 * ROW.size + TIMES.size, *values)
+        TIMES.pack_into(self.ns, HEADER.size + 512 * ROW.size + TIMES.size, *values)
 
     def tool(self, *command):
         self.path.write_bytes(self.image.data)
@@ -408,8 +408,8 @@ class WritebackTests(SnapshotIOFixture):
         self.write(2)
         # A second row of the same inode is an alias of every planned block.
         c.memmove(self.row + ROW.size, self.row, ROW.size)
-        c.memmove(c.addressof(self.ns) + HEADER.size + 128 * ROW.size + 2 * TIMES.size,
-                  c.addressof(self.ns) + HEADER.size + 128 * ROW.size + TIMES.size, TIMES.size)
+        c.memmove(c.addressof(self.ns) + HEADER.size + 512 * ROW.size + 2 * TIMES.size,
+                  c.addressof(self.ns) + HEADER.size + 512 * ROW.size + TIMES.size, TIMES.size)
         struct.pack_into("<I", self.ns, 48, 3)
         self.dirty[1] = self.dirty[2] = WRITTEN
         self.state.value = 2

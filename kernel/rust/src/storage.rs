@@ -42,7 +42,8 @@ const TABLE_PAGES: usize = 256;
 /// Every memory range, plus the kernel's own few.
 const BOOT_RANGES: usize = MEMORY_RANGES + 8;
 /// Files and directories the kernel remembers at once.
-const NODES: usize = 128;
+const NODES: usize = crate::fs::ext4_rows::MAX_NODES as usize;
+const _: () = assert!(NODES == crate::syscall::access::MAX_NODES as usize);
 /// `PAGING_SMP_INFO`, which its users read as separate words.
 const SMP_INFO_WORDS: usize = 30;
 

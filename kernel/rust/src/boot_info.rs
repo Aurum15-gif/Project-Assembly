@@ -7,7 +7,7 @@ pub const IMAGE_MAGIC: u64 = 0x314E_5245_4B53_4150;
 pub const IMAGE_VERSION: u32 = 1;
 pub const IMAGE_HEADER_BYTES: u32 = 32;
 /// The most memory that the kernel image may use, cleared memory included.
-pub const IMAGE_LIMIT: u64 = 4 << 20;
+pub const IMAGE_LIMIT: u64 = 8 << 20;
 
 /// The first bytes of the kernel image.
 #[repr(C)]
