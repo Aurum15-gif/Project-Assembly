@@ -142,6 +142,16 @@ for policy in /etc/pam.d/login /etc/pam.d/common-auth /etc/pam.d/common-account;
     fi
 done
 echo PA_DEBIAN_LOGIN_DIAGNOSTICS_END
+# agetty passes -- as its argument separator. Remove it before
+# forwarding the already-separated username to Debian's stock login.
+if [ "${1-}" = "--" ]; then
+    shift
+    echo PA_DEBIAN_LOGIN_SEPARATOR_STRIPPED
+fi
+if [ "$#" -ne 1 ]; then
+    echo PA_DEBIAN_LOGIN_ARGUMENT_COUNT_INVALID
+    exit 1
+fi
 # Trace the dynamic loader while stock login loads its PAM modules. This
 # distinguishes an authentication failure from a missing module dependency
 # without changing the PAM stack or bypassing credential verification.
