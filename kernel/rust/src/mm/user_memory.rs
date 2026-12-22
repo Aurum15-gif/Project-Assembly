@@ -864,18 +864,6 @@ pub mod kernel {
     }
 }
 
-/// Host-side filesystem harnesses do not run with hardware process page tables.
-#[cfg(not(target_os = "none"))]
-pub mod kernel {
-    pub fn physical(alias: u64) -> Option<u64> {
-        Some(alias)
-    }
-
-    pub fn has_borrowed_mapping(_physical_start: u64, _physical_end: u64) -> bool {
-        false
-    }
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
