@@ -188,6 +188,9 @@ impl FileMapping {
 
 const _: [(); FILE_MAPPING_RECORD_BYTES] = [(); core::mem::size_of::<FileMapping>()];
 
+/// Which file each private file mapping came from. The table is best effort: a
+/// mapping that finds no room works, but it cannot grow, and `MADV_DONTNEED`
+/// keeps its contents.
 #[derive(Clone, Copy)]
 pub(crate) struct FileMappings {
     entries: [FileMapping; FILE_MAPPING_LIMIT],
@@ -196,60 +199,43 @@ pub(crate) struct FileMappings {
 impl FileMappings {
     const EMPTY: Self = Self { entries: [FileMapping::EMPTY; FILE_MAPPING_LIMIT] };
 
-    fn push(entries: &mut [FileMapping; FILE_MAPPING_LIMIT], mapping: FileMapping) -> bool {
+    fn push(entries: &mut [FileMapping; FILE_MAPPING_LIMIT], mapping: FileMapping) {
         if let Some(slot) = entries.iter_mut().find(|slot| slot.end() == 0) {
             *slot = mapping;
-            true
-        } else {
-            false
         }
     }
 
-    fn remove_range(&mut self, start: u64, end: u64) -> bool {
-        if start >= end {
-            return true;
+    /// Forget the origin of the pages in a range.
+    fn remove_range(&mut self, start: u64, end: u64) {
+        if start >= end || !self.entries.iter().any(|old| old.start() < end && start < old.end()) {
+            return;
         }
-        let old = self.entries;
         let mut next = [FileMapping::EMPTY; FILE_MAPPING_LIMIT];
-        for mapping in old {
-            let mapping_start = mapping.start();
-            let mapping_end = mapping.end();
-            if mapping_end == 0 {
+        for mapping in self.entries.into_iter().filter(|mapping| mapping.end() != 0) {
+            let (from, to) = (mapping.start(), mapping.end());
+            if to <= start || end <= from {
+                Self::push(&mut next, mapping);
                 continue;
             }
-            if mapping_end <= start || end <= mapping_start {
-                if !Self::push(&mut next, mapping) {
-                    return false;
-                }
-                continue;
+            if let Some(left) = mapping.with_range(from, start) {
+                Self::push(&mut next, left);
             }
-            if mapping_start < start {
-                let Some(left) = mapping.with_range(mapping_start, start) else {
-                    return false;
-                };
-                if !Self::push(&mut next, left) {
-                    return false;
-                }
-            }
-            if mapping_end > end {
-                let Some(right) = mapping.shifted(
-                    end, mapping_end, end.saturating_sub(mapping_start),
-                ) else {
-                    return false;
-                };
-                if !Self::push(&mut next, right) {
-                    return false;
-                }
+            if let Some(right) = (to > end).then(|| mapping.shifted(end, to, end - from)).flatten() {
+                Self::push(&mut next, right);
             }
         }
         self.entries = next;
-        true
     }
 
-    fn insert(&mut self, mut mapping: FileMapping) -> bool {
-        if mapping.end() == 0 || mapping.start() >= mapping.end() {
-            return false;
+    /// Note that a range now holds `mapping`, or nothing from a private file.
+    fn replace(&mut self, start: u64, end: u64, mapping: Option<FileMapping>) {
+        self.remove_range(start, end);
+        if let Some(mapping) = mapping {
+            self.insert(mapping);
         }
+    }
+
+    fn insert(&mut self, mut mapping: FileMapping) {
         loop {
             let mut merged = false;
             for slot in &mut self.entries {
@@ -274,20 +260,23 @@ impl FileMappings {
                 break;
             }
         }
-        Self::push(&mut self.entries, mapping)
+        Self::push(&mut self.entries, mapping);
     }
 
+    #[cfg(test)]
     fn exact(&self, start: u64, end: u64) -> Option<FileMapping> {
         self.entries.iter().copied()
             .find(|mapping| mapping.end() != 0 && mapping.start() == start && mapping.end() == end)
     }
 
-    fn overlaps(&self, start: u64, end: u64) -> bool {
-        self.entries.iter().any(|mapping| {
-            mapping.end() != 0 && mapping.start() < end && start < mapping.end()
-        })
+    /// The origin of a range that lies in one mapping.
+    fn covering(&self, start: u64, end: u64) -> Option<FileMapping> {
+        self.entries.iter()
+            .find(|mapping| mapping.start() <= start && end <= mapping.end())
+            .and_then(|mapping| mapping.shifted(start, end, start - mapping.start()))
     }
 
+    #[cfg(test)]
     fn at(&self, page: u64) -> Option<FileMapping> {
         self.entries.iter().copied()
             .find(|mapping| mapping.end() != 0 && mapping.start() <= page && page < mapping.end())
@@ -421,9 +410,7 @@ fn place<M: Memory, const WORDS: usize>(
     found.ok_or(ENOMEM)
 }
 
-/// `file` is the descriptor's file or the error of looking it up, and `None`
-/// for an anonymous mapping. `read(offset, count, frame)` copies file bytes
-/// to the start of a frame.
+#[cfg(test)]
 fn mmap<M: Memory, const WORDS: usize>(
     space: &mut AddressSpace<'_, M, WORDS>, frame: &IrqFrame, arena: (u64, u64),
     file: Option<Result<File, i64>>,
@@ -438,6 +425,9 @@ fn mmap<M: Memory, const WORDS: usize>(
     )
 }
 
+/// `file` is the descriptor's file or the error of looking it up, and `None`
+/// for an anonymous mapping. `read(node, offset, count, frame)` copies file bytes
+/// to the start of a frame.
 fn mmap_tracked<M: Memory, const WORDS: usize>(
     space: &mut AddressSpace<'_, M, WORDS>, mappings: &mut FileMappings,
     frame: &IrqFrame, arena: (u64, u64), file: Option<Result<File, i64>>,
@@ -460,6 +450,7 @@ fn mmap_tracked<M: Memory, const WORDS: usize>(
     if offset.checked_add(size).is_none() {
         return EOVERFLOW;
     }
+    // Reserved huge pages do not exist, as on a Linux system without any.
     if flags & MAP_HUGETLB != 0 {
         return ENOMEM;
     }
@@ -477,6 +468,8 @@ fn mmap_tracked<M: Memory, const WORDS: usize>(
             return EACCES;
         }
         if shared {
+            // Page faults are not implemented yet. Restrict shared mappings to
+            // pages belonging to the file's final, rounded-up data page.
             let Some(file_end) = round_up(file.size) else { return ENODEV };
             if offset >= file.size
                 || offset.checked_add(size).map_or(true, |end| end > file_end)
@@ -486,19 +479,6 @@ fn mmap_tracked<M: Memory, const WORDS: usize>(
         }
     }
     let Some(end) = start.checked_add(size) else { return ENOMEM };
-    let mut next = *mappings;
-    if !next.remove_range(start, end) {
-        return ENOMEM;
-    }
-    if !shared {
-        if let Some(file) = file {
-            let Some(mapping) = FileMapping::new(start, end, file.node_index, offset)
-            else { return EOVERFLOW };
-            if !next.insert(mapping) {
-                return ENOMEM;
-            }
-        }
-    }
     if let Some(file) = file {
         if shared {
             let physical = match shared_backing(file.node, offset, size) {
@@ -509,7 +489,7 @@ fn mmap_tracked<M: Memory, const WORDS: usize>(
                 start, end, physical, access(protection), !file.writable,
             ) {
                 Ok(()) => {
-                    *mappings = next;
+                    mappings.remove_range(start, end);
                     start as i64
                 }
                 Err(error) => errno(error),
@@ -523,15 +503,18 @@ fn mmap_tracked<M: Memory, const WORDS: usize>(
         if count == 0 { Ok(()) } else { read(file.node, from, count, frame) }
     };
     let fill = file.is_some().then_some(&mut fill);
-    match space.map(start, end, access(protection), false, fill) {
-        Ok(()) => {
-            *mappings = next;
-            start as i64
-        }
+    let result = space.map(start, end, access(protection), false, fill);
+    // A failure may have unmapped a part of what was there.
+    let origin = file.filter(|_| result.is_ok())
+        .and_then(|file| FileMapping::new(start, end, file.node_index, offset));
+    mappings.replace(start, end, origin);
+    match result {
+        Ok(()) => start as i64,
         Err(error) => errno(error),
     }
 }
 
+#[cfg(test)]
 fn munmap<M: Memory, const WORDS: usize>(
     space: &mut AddressSpace<'_, M, WORDS>, address: u64, length: u64,
 ) -> i64 {
@@ -550,12 +533,8 @@ fn munmap_tracked<M: Memory, const WORDS: usize>(
         None | Some(0) => EINVAL,
         Some(size) => {
             let end = address + size;
-            let mut next = *mappings;
-            if !next.remove_range(address, end) {
-                return ENOMEM;
-            }
             space.unmap(address, end);
-            *mappings = next;
+            mappings.remove_range(address, end);
             0
         }
     }
@@ -585,9 +564,9 @@ fn mprotect<M: Memory, const WORDS: usize>(
     }
 }
 
-/// Add pages to a mapping. Private file pages retain their original source
-/// and anonymous pages retain the zero-fill semantics.
-fn grow_mapping<M: Memory, const WORDS: usize>(
+/// Map pages with the contents of a private file from `from_offset` bytes into
+/// `backing`, or zeros without one.
+fn map_contents<M: Memory, const WORDS: usize>(
     space: &mut AddressSpace<'_, M, WORDS>, start: u64, end: u64, access: Access,
     backing: Option<FileMapping>, from_offset: u64,
     read: &mut impl FnMut(u64, u64, u64, u64) -> Result<(), i64>,
@@ -611,7 +590,7 @@ fn grow_mapping<M: Memory, const WORDS: usize>(
     }
 }
 
-/// Resize a mapping, preserving private file backing across growth and moves.
+#[cfg(test)]
 fn mremap<M: Memory, const WORDS: usize>(
     space: &mut AddressSpace<'_, M, WORDS>, frame: &IrqFrame, arena: (u64, u64),
 ) -> i64 {
@@ -619,6 +598,9 @@ fn mremap<M: Memory, const WORDS: usize>(
     mremap_tracked(space, &mut mappings, frame, arena, |_, _, _, _| Err(ENODEV), |_| Err(ENODEV))
 }
 
+/// Resize a mapping, and move it if it may move and cannot grow in place. New
+/// pages have the rights of the last old one and continue what it holds: zeros
+/// or its private file. A shared file mapping moves and shrinks only.
 fn mremap_tracked<M: Memory, const WORDS: usize>(
     space: &mut AddressSpace<'_, M, WORDS>, mappings: &mut FileMappings,
     frame: &IrqFrame, arena: (u64, u64),
@@ -655,27 +637,12 @@ fn mremap_tracked<M: Memory, const WORDS: usize>(
     if !space.is_mapped(old, old_end) {
         return EFAULT;
     }
-    let backing = mappings.exact(old, old_end);
-    if backing.is_none() && mappings.overlaps(old, old_end) {
-        return ENOMEM;
-    }
+    let backing = mappings.covering(old, old_end);
     let kept = old_size.min(new_size);
 
     if !fixed && new_size <= old_size {
-        let mut next = *mappings;
-        if !next.remove_range(old, old_end) {
-            return ENOMEM;
-        }
-        if let Some(backing) = backing {
-            let Some(resized) = backing.with_range(old, old + new_size) else {
-                return ENOMEM;
-            };
-            if !next.insert(resized) {
-                return ENOMEM;
-            }
-        }
         space.unmap(old + new_size, old_end);
-        *mappings = next;
+        mappings.remove_range(old + new_size, old_end);
         return old as i64;
     }
 
@@ -695,24 +662,13 @@ fn mremap_tracked<M: Memory, const WORDS: usize>(
         let Some(access) = grown else { return old as i64 };
         let end = old.checked_add(new_size).filter(|&end| end <= USER_END);
         if let Some(end) = end.filter(|&end| space.is_free(old_end, end)) {
-            let mut next = *mappings;
-            if !next.remove_range(old, old_end) {
-                return ENOMEM;
-            }
-            if let Some(backing) = backing {
-                let Some(resized) = backing.with_range(old, end) else {
-                    return ENOMEM;
-                };
-                if !next.insert(resized) {
-                    return ENOMEM;
-                }
-            }
-            if let Err(error) = grow_mapping(
+            if let Err(error) = map_contents(
                 space, old_end, end, access, backing, old_size, &mut read, &mut file_size,
             ) {
                 return errno(error);
             }
-            *mappings = next;
+            mappings.replace(old_end, end,
+                backing.and_then(|backing| backing.shifted(old_end, end, old_size)));
             return old as i64;
         }
         if flags & MREMAP_MAYMOVE == 0 {
@@ -731,23 +687,11 @@ fn mremap_tracked<M: Memory, const WORDS: usize>(
     let Some(end) = start.checked_add(new_size).filter(|&end| end <= USER_END) else {
         return ENOMEM;
     };
-    let mut next = *mappings;
-    if !next.remove_range(old, old_end) {
-        return ENOMEM;
-    }
-    if start != old && !next.remove_range(start, end) {
-        return ENOMEM;
-    }
-    if let Some(backing) = backing {
-        let Some(resized) = backing.with_range(start, end) else {
-            return ENOMEM;
-        };
-        if !next.insert(resized) {
-            return ENOMEM;
-        }
-    }
+    // Everything that can fail comes before the old mapping changes. The pages
+    // at the target go first, whether or not the call succeeds.
+    mappings.remove_range(start + kept, end);
     if let Some(access) = grown {
-        if let Err(error) = grow_mapping(
+        if let Err(error) = map_contents(
             space, start + kept, end, access, backing, kept, &mut read, &mut file_size,
         ) {
             return errno(error);
@@ -760,12 +704,12 @@ fn mremap_tracked<M: Memory, const WORDS: usize>(
         return errno(error);
     }
     space.unmap(old + kept, old_end);
-    *mappings = next;
+    mappings.remove_range(old, old_end);
+    mappings.replace(start, end, backing.and_then(|backing| backing.with_range(start, end)));
     start as i64
 }
 
-/// MADV_DONTNEED restores private file pages from their original file. Anonymous
-/// pages return to zero, and borrowed shared pages remain owned by the file.
+#[cfg(test)]
 fn discard<M: Memory, const WORDS: usize>(
     space: &mut AddressSpace<'_, M, WORDS>, address: u64, length: u64,
 ) -> i64 {
@@ -773,6 +717,8 @@ fn discard<M: Memory, const WORDS: usize>(
     discard_tracked(space, &mappings, address, length, |_, _, _, _| Err(ENODEV), |_| Err(ENODEV))
 }
 
+/// `MADV_DONTNEED`: the pages of a private file mapping hold the file's bytes
+/// again, and anonymous pages are zero. Shared pages keep their contents.
 fn discard_tracked<M: Memory, const WORDS: usize>(
     space: &mut AddressSpace<'_, M, WORDS>, mappings: &FileMappings,
     address: u64, length: u64,
@@ -785,40 +731,24 @@ fn discard_tracked<M: Memory, const WORDS: usize>(
     let Some(end) = round_up(length).and_then(|size| address.checked_add(size)) else {
         return EINVAL;
     };
-    let start = address.min(USER_END);
-    let stop = end.min(USER_END);
-    let mut complete = true;
-    let mut page = start;
-    while page < stop {
-        if let Some(backing) = mappings.at(page) {
-            if !space.is_mapped(page, page + PAGE) {
-                complete = false;
-                page += PAGE;
-                continue;
+    let (start, stop) = (address.min(USER_END), end.min(USER_END));
+    // As on Linux, the mapped pages are discarded even if there are holes.
+    let complete = space.discard(start, stop);
+    for mapping in &mappings.entries {
+        let (from, to) = (start.max(mapping.start()), stop.min(mapping.end()));
+        let mut page = from;
+        while page < to {
+            if let Some(access) = space.page_access(page) {
+                let restored = map_contents(
+                    space, page, page + PAGE, access, Some(*mapping), page - mapping.start(),
+                    &mut read, &mut file_size,
+                );
+                if let Err(error) = restored {
+                    return errno(error);
+                }
             }
-            let Some(access) = space.page_access(page) else {
-                complete = false;
-                page += PAGE;
-                continue;
-            };
-            let Some(from) = backing.offset().checked_add(page - backing.start()) else {
-                return EOVERFLOW;
-            };
-            let size = match file_size(backing.node_index()) {
-                Ok(size) => size,
-                Err(error) => return error,
-            };
-            let count = if backing.beyond_eof() { 0 } else { size.saturating_sub(from).min(PAGE) };
-            let mut fill = |_, frame| {
-                if count == 0 { Ok(()) } else { read(u64::from(backing.node_index()), from, count, frame) }
-            };
-            if let Err(error) = space.map(page, page + PAGE, access, false, Some(&mut fill)) {
-                return errno(error);
-            }
-        } else if !space.discard(page, page + PAGE) {
-            complete = false;
+            page += PAGE;
         }
-        page += PAGE;
     }
     if complete && end <= USER_END { 0 } else { ENOMEM }
 }
@@ -1142,8 +1072,8 @@ mod tests {
             (u64::from(FILE_MAPPING_OFFSET_MASK) + 1) * PAGE,
         ).unwrap();
         assert!(beyond.beyond_eof());
-        assert!(mappings.insert(beyond));
-        assert!(mappings.remove_range(start + PAGE, start + 2 * PAGE));
+        mappings.insert(beyond);
+        mappings.remove_range(start + PAGE, start + 2 * PAGE);
         let right = mappings.at(start + 2 * PAGE).unwrap();
         assert!(right.beyond_eof());
         assert_eq!(right.offset(), 0);
@@ -1155,26 +1085,76 @@ mod tests {
         let start = 0x2000_0000;
         let first = FileMapping::new(start, start + PAGE, LIBRARY.node_index, 0).unwrap();
         let second = FileMapping::new(start + PAGE, start + 2 * PAGE, LIBRARY.node_index, PAGE).unwrap();
-        assert!(mappings.insert(first));
-        assert!(mappings.insert(second));
+        mappings.insert(first);
+        mappings.insert(second);
         assert_eq!(mappings.exact(start, start + 2 * PAGE).map(FileMapping::offset), Some(0));
         assert_eq!(mappings.entries.iter().filter(|mapping| mapping.end() != 0).count(), 1);
     }
 
     #[test]
-    fn private_file_mapping_bookkeeping_fails_cleanly_after_all_slots_are_used() {
+    fn a_full_table_does_not_stop_a_file_from_being_mapped() {
+        let mut pool = pool();
+        let mut space = space(&mut pool);
         let mut mappings = FileMappings::EMPTY;
-        for index in 0..FILE_MAPPING_LIMIT {
-            let start = 0x2000_0000 + index as u64 * 2 * PAGE;
-            assert!(mappings.insert(FileMapping::new(
-                    start, start + PAGE, index as u8 + 1, 0,
-                ).unwrap(),));
+        for index in 0..FILE_MAPPING_LIMIT as u64 {
+            let start = 0x2000_0000 + index * 2 * PAGE;
+            mappings.insert(FileMapping::new(start, start + PAGE, index as u8 + 1, 0).unwrap());
         }
-        let start = 0x3000_0000;
-        let full = FileMapping::new(start, start + PAGE, 127, 0).unwrap();
-        assert!(!mappings.insert(full));
-        assert_eq!(mappings.entries.iter().filter(|mapping| mapping.end() != 0).count(),
-            FILE_MAPPING_LIMIT);
+        let at = 0x3000_0000;
+        assert_eq!(mmap_tracked(
+            &mut space, &mut mappings, &call(at, PAGE, PROT_READ, MAP_PRIVATE, 0), ARENA,
+            Some(Ok(LIBRARY)), |_, _, _, _| Ok(()), |_, _, _| Err(ENODEV),
+        ) as u64, at);
+        assert!(mappings.at(at).is_none());
+        // Nothing knows the file of these pages, so they stay as they are.
+        let page = entry(&space, at);
+        assert_eq!(discard_tracked(&mut space, &mappings, at, PAGE, |_, _, _, _| Err(-5), |_| Err(-5)), 0);
+        assert_eq!(entry(&space, at), page);
+        let grow = IrqFrame { rdi: at, rsi: PAGE, rdx: 2 * PAGE, ..IrqFrame::default() };
+        assert_eq!(mremap_tracked(&mut space, &mut mappings, &grow, ARENA, |_, _, _, _| Ok(()), |_| Ok(0)), ENOMEM);
+        assert_eq!(munmap_tracked(&mut space, &mut mappings, 0x2000_0000, PAGE), 0);
+        assert!(mappings.at(0x2000_0000).is_none() && mappings.at(0x2000_0000 + 2 * PAGE).is_some());
+    }
+
+    #[test]
+    fn a_part_of_a_file_mapping_moves_with_its_offset() {
+        let mut pool = pool();
+        let mut space = space(&mut pool);
+        let mut mappings = FileMappings::EMPTY;
+        let (at, to) = (0x2000_0000, 0x3000_0000);
+        assert_eq!(mmap_tracked(
+            &mut space, &mut mappings, &call(at, 3 * PAGE, PROT_READ, MAP_PRIVATE, 0), ARENA,
+            Some(Ok(LIBRARY)), |_, _, _, _| Ok(()), |_, _, _| Err(ENODEV),
+        ) as u64, at);
+        let frame = IrqFrame {
+            rdi: at + PAGE, rsi: PAGE, rdx: PAGE, r10: MREMAP_MAYMOVE | MREMAP_FIXED, r8: to,
+            ..IrqFrame::default()
+        };
+        assert_eq!(mremap_tracked(
+            &mut space, &mut mappings, &frame, ARENA, |_, _, _, _| Err(-5), |_| Err(-5),
+        ) as u64, to);
+        assert_eq!(mappings.exact(to, to + PAGE).unwrap().offset(), PAGE);
+        assert_eq!(mappings.exact(at, at + PAGE).unwrap().offset(), 0);
+        assert_eq!(mappings.exact(at + 2 * PAGE, at + 3 * PAGE).unwrap().offset(), 2 * PAGE);
+        assert!(mappings.at(at + PAGE).is_none());
+    }
+
+    #[test]
+    fn discarding_a_huge_range_skips_its_holes_and_reports_them() {
+        let mut pool = pool();
+        let mut space = space(&mut pool);
+        let mut mappings = FileMappings::EMPTY;
+        let at = 0x2000_0000;
+        assert_eq!(mmap_tracked(
+            &mut space, &mut mappings, &call(at, PAGE, PROT_READ, MAP_PRIVATE, 0), ARENA,
+            Some(Ok(LIBRARY)), |_, _, _, _| Ok(()), |_, _, _| Err(ENODEV),
+        ) as u64, at);
+        let mut reads = 0;
+        assert_eq!(discard_tracked(
+            &mut space, &mappings, LOWEST, USER_END - LOWEST,
+            |_, _, _, _| { reads += 1; Ok(()) }, |_| Ok(LIBRARY.size),
+        ), ENOMEM);
+        assert_eq!(reads, 1);
     }
 
     #[test]

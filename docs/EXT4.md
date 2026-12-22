@@ -436,17 +436,16 @@ been evicted. Directory rows keep one canonical parent; their parent pointers
 are retained while any live row, cwd or directory descriptor still depends
 on them.
 
-At high-water syscall boundaries, the metadata reclaimer first drops
-unbacked regular-file and symlink rows whose reference count agrees with
-i_links_count, then removes leaf directory rows only after all child rows are
-gone. It repeats the leaf pass to reclaim parent chains without moving any
-surviving row. Root/reserved rows, dirty or materialized rows, rows with arena
-reservations, open file/directory descriptions, cwd and every live parent
-ancestry remain pinned. Reclamation is disabled while the namespace is dirty
-or writeback has failed. This makes the 128-row table a bounded working set
-instead of a mount-time directory-count ceiling; materialized data and the
-4 MiB arena remain bounded. The Debian login-shell baseline remains
-unmeasured.
+At clean syscall boundaries, the metadata reclaimer first drops unbacked
+regular-file and symlink rows whose reference count agrees with i_links_count,
+then removes leaf directory rows only after all child rows are gone. It repeats
+the leaf pass to reclaim parent chains without moving any surviving row.
+Root/reserved rows, dirty or materialized rows, rows with arena reservations,
+open file/directory descriptions, cwd and every live parent ancestry remain
+pinned. Reclamation is disabled while the namespace is dirty or writeback has
+failed. This makes the 128-row table a bounded working set instead of a
+mount-time directory-count ceiling; materialized data and the 4 MiB arena
+remain bounded. The Debian login-shell baseline remains unmeasured.
 
 ## Path lookup
 
@@ -474,15 +473,16 @@ rename and internal creation/rmdir lookups. Creation checks both the row
 table and pinned directory references before choosing an unused volatile
 inode number. Deferred inode metadata is validated at first access.
 The 128-row limit now bounds discovered/pinned rows rather than the total
-number of typed regular files in a sparse mount. The lookup path reserves up to two free slots at syscall entry when the
-table approaches exhaustion. Only clean, linked, unbacked regular rows without
-open descriptions or retained capacity are eligible, and reclamation is
-disabled for dirty namespaces or uncertain writeback. It clears the row and
-timestamps; volatile atime may be lost on eviction. A zero inode denotes a
-hole beneath the table's high-water count. Discovery and creation reuse holes
-without moving other rows, and failed discovery leaves the slot unpublished.
-Two slots cover the existing multi-name operations without eviction inside a
-syscall. If all candidates are pinned, further discovery can still fail.
+number of typed regular files in a sparse mount. M485 reserves up to two
+free slots at syscall entry when the table approaches exhaustion. Only
+clean, linked, unbacked regular rows without open descriptions or retained
+capacity are eligible, and reclamation is disabled for dirty namespaces
+or uncertain writeback. It clears the row and timestamps; volatile atime
+may be lost on eviction. A zero inode denotes a hole beneath the table's
+high-water count. Discovery and creation reuse holes without moving other
+rows, and failed discovery leaves the slot unpublished. Two slots cover
+the existing multi-name operations without eviction inside a syscall.
+If all candidates are pinned, further discovery can still fail.
 
 M482 adds lookup flag bit 4 for streaming original directory blocks.
 The original inode must still have directory type and the row's size.
@@ -1693,14 +1693,15 @@ reclamation. Its theorems establish:
 - Reclamation is disabled outside a sparse, clean, writeback-successful,
   near-capacity syscall boundary.
 
-This is a machine-checked proof of the abstract row model, not of
-the running kernel. It assumes the stored reference count matches all actual
+This is a machine-checked proof of the abstract model, not of the NASM
+implementation. It assumes the stored reference count matches all actual
 directory links and that the protection map includes dirty rows, reservations,
 open descriptors, cwd, and live parent chains. The equality predicate allows
-an unlinked detached row when both nlink and references are zero. The runtime
-refinement still depends on the ext4 record parser, reference updates, pin-map
-construction, pointer arithmetic, and reclaim loop; no whole-kernel formal
-verification claim is made.
+an unlinked detached row when both nlink and references are zero. M503 must connect those
+assumptions to the ext4 record parser, assembly reference updates, pin-map
+construction, pointer arithmetic, and reclaim loop. No whole-kernel formal
+verification claim is permitted until those refinement obligations are
+discharged.
 
 
 ## M503 machine-checked directory-record parser model

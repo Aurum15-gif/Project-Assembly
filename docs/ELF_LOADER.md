@@ -1,8 +1,8 @@
 # ELF64 program loading
 
-## ELF image validation
+## M205 scope
 
-The kernel implements a bounded validator for x86-64 ELF64 `ET_EXEC` images.
+M205 implements a bounded validator for x86-64 ELF64 `ET_EXEC` images.
 The validator produces a kernel-owned `ELF64_LOAD_PLAN` containing only
 validated `PT_LOAD` extents and the executable entry point. It does not
 allocate physical pages, modify page tables, create a process, enable user
@@ -13,7 +13,7 @@ truncated image and requires a bounds error with an invalid plan, then passes a
 well-formed static executable fixture and checks each returned plan field.
 This keeps the first loader step independent of process address-space state.
 
-## Page-granular mapping plan
+## M206 page-granular mapping plan
 
 `kernel_elf64_build_page_plan(load_plan, page_plan)` converts a valid
 `ELF64_LOAD_PLAN` into an `ELF64_PAGE_PLAN`. Each
@@ -32,29 +32,29 @@ still be ambiguous; this initial mapper chooses a clear rejection over
 permission merging. All segments remain within the canonical lower-half user
 range, and the total mapping is capped at 65,536 pages.
 
-The boot check runs the builder against the valid static ELF fixture,
+The boot check runs the builder against the valid M205 fixture,
 checks the RX/file-backed and RW/BSS-only descriptors and their flags, then
 uses a modified kernel-owned plan to prove that byte-disjoint same-page
 segments are rejected and stale output validity/counts are cleared. No
-physical pages or page tables are allocated or modified in the page-planning step. There is no
+physical pages or page tables are allocated or modified in M206. There is no
 CR3 switch, process creation, user stack, or CPL3 transition.
 
 The builder runs once during image preparation. Its bounded, at-most-16
 segment scan adds process-startup work only; it does not affect steady-state
 input-to-display or audio latency.
 
-## User-permission mapping foundation
+## M207 user-permission mapping foundation
 
-The user-permission smoke qualifies the page-table backend with actual user-accessible leaves in a
+M207 qualifies the page-table backend with actual user-accessible leaves in a
 private inactive root. It verifies a read-only executable user range and a
 separate writable NX user range, including effective permissions propagated
 through their common ancestor entries, lifecycle-ledger registration, unmap,
-and table reclamation. This smoke is deliberately independent of the ELF
+and table reclamation. This smoke is deliberately independent of the M206 ELF
 page plan. The next loader step will consume each validated page descriptor
 to allocate and map its corresponding physical extent; file-byte population,
 BSS zeroing, process creation, and CPL3 entry remain separate work.
 
-## Allocator-owned physical backing and population
+## M208 allocator-owned physical backing and population
 
 `kernel_elf64_materialize_backing(image, page_plan, backing_plan, context)`
 allocates one contiguous physical extent for each page-plan segment and
@@ -76,9 +76,9 @@ RW BSS-only, and a 16-KiB zero-fill stack reservation), verifies every
 owner-ledger extent and the access-registry generation, and requires the
 explicit success marker before READY.
 
-The materializer deliberately stops before process mapping: no user PTE is installed and
+M208 deliberately stops before process mapping: no user PTE is installed and
 the active kernel root remains supervisor-only at the ELF entry address.
-The next loader step will consume the returned backing plan to map each physical extent at its
+M209 will consume the returned backing plan to map each physical extent at its
 ELF virtual-page base in a separate private inactive root using exact RX or
 RW+NX user permissions, verify the translations and ledger, and then unmap
 the test process image. User-stack setup and CPL3 entry remain later work.
@@ -111,10 +111,8 @@ the test process image. User-stack setup and CPL3 entry remain later work.
   `ET_DYN` with `PT_INTERP` and `PT_DYNAMIC`; the resolved interpreter
   must be a non-nested `ET_DYN` image with `PT_DYNAMIC`. A dynamic main
   image without `PT_INTERP` is not started by this loader. The
-  kernel applies only bounded, symbol-free `R_X86_64_RELATIVE` entries
-  from validated `DT_RELA` tables. Symbol resolution, jump relocations and
-  loading `DT_NEEDED` shared objects remain unsupported. A nested `PT_INTERP`
-  is rejected. `PT_TLS`, `PT_NOTE`,
+  kernel applies no relocations and does not read relocation tables; the
+  interpreter does that, as on Linux. A nested `PT_INTERP` is rejected. `PT_TLS`, `PT_NOTE`,
   `PT_GNU_STACK`, `PT_GNU_RELRO` and `PT_GNU_PROPERTY` are accepted and
   ignored; the thread pointer is configured separately with
   `arch_prctl(ARCH_SET_FS)`. Other non-loadable metadata headers are ignored
@@ -171,12 +169,13 @@ the descriptor contents and TSS RSP0 pointer.
 The retained process root also receives the allocator-RAM supervisor direct
 map and boot-continuity supervisor identity mappings. Both mapping classes are
 independently rewalked and their ledger rows are preserved. The state records
-the active kernel-root identity and persistent mapping-build proof. This completes the process-root foundation. The restricted transition smoke
-below does not turn the retained record into a general process object.
+the active kernel-root identity and persistent mapping-build proof. This
+completes the M210 process-root foundation; M211 adds a restricted transition
+smoke without turning the retained record into a general process object.
 
-## Controlled CPL3 entry and exit
+## M211 controlled CPL3 entry and exit (in progress)
 
-The bootstrap fixture replaces the old one-byte `RET` fixture with a nine-byte sequence:
+M211 replaces the old one-byte `RET` fixture with a nine-byte sequence:
 `mov eax,42; int 0x80; ud2`. The IDT keeps every other gate at DPL0 and marks
 only vector `0x80` as a DPL3 interrupt gate. The user-exit handler accepts
 only this fixed bootstrap request after checking the normalized frame's vector,
@@ -199,11 +198,11 @@ The QEMU READY gate requires the one-shot status-42 round-trip marker. This is
 not a general syscall ABI, a multi-CPU process switch, recoverable user
 exceptions, a scheduler process object, or a hello-printing test. The retained
 process state remains marked not activation-ready for general scheduling.
-This controlled transition is a bootstrap fixture, not a general process lifecycle.
+Stage 4 remains incomplete until a static ELF prints `hello` and exits.
 
-## User ELF hello output and exit
+## M212 user ELF hello output and exit (in progress)
 
-The user-hello fixture replaces the status-only fixture with a small write-then-exit program.
+M212 replaces the status-only fixture with a small write-then-exit program.
 The RX PT_LOAD contains the instruction sequence and a NUL-terminated
 `hello\r\n` buffer at `0x400040`. The executable file/memory extent is
 expanded to include those bytes. The fixture invokes vector `0x80` with the
@@ -227,7 +226,7 @@ includes this user-mode check and is kept in sync with the encoded fixture.
 This verifies the returned byte count in actual user instructions, not just
 in the host reference model.
 
-A companion negative boot verifies the bad-write fallback. Its QEMU harness makes a
+M214 adds a companion negative boot. Its QEMU harness makes a
 private copy of the generated ESP and changes only the embedded fixture's
 write-result comparison from seven to six. The kernel continues returning
 seven, so user mode must take the UD2 branch. The test requires `hello\r\n`
@@ -236,7 +235,7 @@ it rejects either CPL3 success marker and requires QEMU to remain halted. The
 normal build ESP is never patched. This is a runtime check of the fixture's
 failure branch, not a production syscall change.
 
-A second companion negative boot verifies the fixed exit guard.
+M216 adds a second companion negative boot for the fixed exit guard.
 The test copies the ESP to a private temporary tree and changes only the
 embedded user fixture's exit-status immediate from 42 to 43. The kernel must
 reject the unsupported status, return to CPL3, and execute the trailing UD2.
@@ -251,7 +250,8 @@ CPL3 round-trip and user-hello success markers. The Python reference model
 covers successful write/exit ordering and rejects bad pointers, lengths,
 return sites, stacks, root identities, data bytes, repeated writes, and exit
 before write. This is a fixture-only bootstrap ABI, not Linux `write`, not a
-general syscall table, and not a reusable user-output API. The QEMU READY gate requires actual user output and exit during boot.
+general syscall table, and not a reusable user-output API. Stage 4 remains
+open until QEMU demonstrates the actual user output and exit on boot.
 
 ## Starting `/init` from the ext4 snapshot
 
@@ -371,19 +371,19 @@ space, and publishes the stack base and top from it.
 ### Process memory
 
 `mm/user_memory.rs` manages what the running process maps. The page tables
-hold the live extents, frames and rights: `mmap` places a mapping in the
-highest free range below `0x7FFF00000000`, and the kernel's checks of user
-pointers read the same entries. There is no page-fault path, so each page gets
-its frame and contents when it is mapped. A page without rights keeps a
-non-present entry with a software bit set, which holds its address and frame.
+hold every page, its frame and its rights: `mmap` places a mapping in the highest free range below
+`0x7FFF00000000`, and the kernel's checks of user pointers read the same
+entries. There is no page-fault path, so each page gets its frame and contents
+when it is mapped. A page without rights keeps a non-present entry with a
+software bit set, which holds its address and its frame.
 
-A separate per-process table keeps the source inode, file offset and original
-size for up to 24 private-file VMAs. It survives descriptor closure, is copied
-with process state on `fork`, and is cleared when `exec` replaces the address
-space. Partial unmaps and fixed replacements split or remove these records.
-`mremap` can extend or move a private-file mapping by reading the additional
-pages from the recorded offset; `MADV_DONTNEED` reloads modified private pages
-from the file. Shared mappings still alias the ext4 snapshot frames directly.
+A table per process keeps the file and offset of its private file mappings, up
+to 41 after joining neighbours. `fork` copies it and `exec` clears it, and it
+keeps the file's row while any process has the file mapped, even without a name
+or descriptor. With it `mremap` grows such a mapping with the file's next
+bytes, and `MADV_DONTNEED` reads the pages from the file again. When the table
+is full, further mappings work but cannot grow, and `MADV_DONTNEED` keeps their
+contents.
 
 Frames and new page tables come from one contiguous range of up to 64 MiB,
 taken from the page allocator before the first process. A new process starts
@@ -506,14 +506,14 @@ The smoke's root is unregistered, but its frames and page tables are not
 reclaimed, a bounded one-time leak. Nested `#!` interpreters, the vDSO (`AT_SYSINFO_EHDR`) and `AT_MINSIGSTKSZ`
 are not supported yet.
 
-## Remaining process and loader work
+## Remaining Stage 4 acceptance and later loader work
 
-The bootstrap fixture contains the fixed user-mode hello write and validates the
+The M212/M213 fixture contains the fixed user-mode hello write, validates the
 returned seven-byte count in CPL3, and exits with status 42 through vector
-`0x80`. The negative QEMU boots verify the bad-write fallback, CPL3 exception
-provenance, and rejection of an unsupported exit status. The normal boot and both
+`0x80`. M214 and M215 verify the bad-write fallback and CPL3 exception
+provenance; M216 verifies rejection of status 43. The normal boot and both
 negative QEMU boots must pass on the native validation runner; source and
-reference-model checks alone do not establish boot behavior.
+reference-model checks alone do not complete Stage 4.
 
 Beyond that acceptance test, add a general process object and lifecycle,
 reusable user-stack allocation, controlled syscall/exception policy, and an
@@ -523,7 +523,7 @@ binaries. The retained process state is not yet scheduler-ready.
 The parser runs once per image load, not in the interrupt, scheduler, or input
 hot path. Its bounded header/segment scans add process-startup work only; no
 steady-state click-to-photon or audio latency is added by this validation
-path.
+milestone.
 
 
 ## Dynamic interpreter placement and process entry

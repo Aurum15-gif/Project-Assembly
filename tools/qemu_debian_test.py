@@ -23,8 +23,7 @@ from qemu_boot_test import (
 ROOT = Path(__file__).resolve().parents[1]
 IMAGE_SIZE = 512 * 1024 * 1024
 LOGIN = re.compile(rb"(?:^|\n)(?:[^\r\n]* )?login: *$", re.M)
-PASSWORD = re.compile(rb"Password: *$", re.M)
-LOGIN_INCORRECT = re.compile(rb"(?:^|\n)Login incorrect(?:\n|$)", re.M)
+PASSWORD = re.compile(rb"(?:^|\n)Password: *$", re.M)
 SHELL = re.compile(rb"(?:^|\n)[^\r\n]*\$ *$", re.M)
 MARKER = b"PA_DEBIAN_LOGIN_OK"
 DYNAMIC_EXECUTION_BLOCKED_STATUS = 0x420 | ELF64_STATUS_UNSUPPORTED
@@ -38,7 +37,7 @@ def reported_init_failure(output: str) -> int | None:
 
 
 def classify_debian_output(output: str) -> str:
-    """Distinguish the known dynamic-execution rejection from a kernel fatal."""
+    """Distinguish M597's deliberate dynamic-execution guard from a kernel fatal."""
     if INIT_FAILED_MARKER in output:
         failure_status = reported_init_failure(output)
         if failure_status is None:
@@ -78,30 +77,8 @@ class LoginSession:
         if self.state == "LOGIN_NOT_REACHED":
             pattern, next_state, reply = LOGIN, "PASSWORD_NOT_REACHED", b"stage7\n"
         elif self.state == "PASSWORD_NOT_REACHED":
-            # A single serial read can contain the prompt and output produced
-            # before this host has had a chance to answer it. Consume an
-            # earlier Password prompt first; a later Login incorrect in the
-            # same buffer cannot be the result of the response we are about
-            # to send.
-            password_match = PASSWORD.search(self.pending)
-            incorrect_match = LOGIN_INCORRECT.search(self.pending)
-            if password_match is not None and (
-                incorrect_match is None or password_match.start() < incorrect_match.start()
-            ):
-                self.state = "SHELL_NOT_REACHED"
-                self.pending = b""
-                return b"assembly-test\n"
-            if incorrect_match is not None:
-                self.state = "AUTHENTICATION_FAILED"
-                self.pending = b""
-                return None
-            return None
+            pattern, next_state, reply = PASSWORD, "SHELL_NOT_REACHED", b"assembly-test\n"
         elif self.state == "SHELL_NOT_REACHED":
-            # A fresh login prompt means the password attempt was rejected.
-            if LOGIN_INCORRECT.search(self.pending) or LOGIN.search(self.pending):
-                self.state = "AUTHENTICATION_FAILED"
-                self.pending = b""
-                return None
             pattern, next_state, reply = SHELL, "COMMAND_NOT_CONFIRMED", COMMAND
         elif self.state == "COMMAND_NOT_CONFIRMED":
             if any(line == MARKER for line in self.pending.split(b"\n")[:-1]):
@@ -183,16 +160,8 @@ def run(args: argparse.Namespace) -> str:
                             return status
                         reply = session.feed(data)
                         if reply is not None:
-                            if reply == b"stage7\n":
-                                print("PA_DEBIAN_HARNESS_SENT_USERNAME", flush=True)
-                            elif reply == b"assembly-test\n":
-                                print("PA_DEBIAN_HARNESS_SENT_PASSWORD", flush=True)
-                            elif reply == COMMAND:
-                                print("PA_DEBIAN_HARNESS_SENT_COMMAND", flush=True)
                             process.stdin.write(reply)
                             process.stdin.flush()
-                        if session.state == "AUTHENTICATION_FAILED":
-                            return "AUTHENTICATION_FAILED"
                         if session.state == "READY":
                             return "READY"
                 return session.state

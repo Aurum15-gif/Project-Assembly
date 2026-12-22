@@ -285,9 +285,8 @@ running process's mappings. Mappings can be anonymous or hold a regular file,
 at a chosen, hinted or free address, with enforced read, write and execute
 rights. Private file mappings keep their inode and offset across descriptor
 closure and fork; they can grow or move with `mremap`, and `MADV_DONTNEED`
-reloads the original file bytes. Their bookkeeping currently holds 24 VMAs per
-process. `MAP_SHARED` mappings alias ext4 snapshot frames for coherent I/O and
-writeback. Resizing a file with any live file mapping returns `EBUSY`.
+reloads the original file bytes. `MAP_SHARED` mappings alias ext4 snapshot frames for coherent I/O and
+writeback. Resizing a file that a process has shared-mapped returns `EBUSY`.
 
 Rust dispatches `brk(2)`, derives the initial break from the validated ELF plan, grows the heap past its pre-mapped reserve page by page, zeroes newly exposed bytes, preserves the break on invalid requests, and resets per-process break state.
 
@@ -553,21 +552,22 @@ something from a later item, build that piece as part of the current item.
 
 ### 1. Debian userland boots to a login shell
 
-The serial login-shell acceptance test is not passing yet. Fixture-only
-diagnostics verify the account database, serial device identity and
-read/write controlling-terminal operations while leaving Debian's PAM policy
-unchanged. **Test:** `make debian-test` boots a pinned, unmodified Debian root
-filesystem under QEMU, logs in on the serial console and checks a shell
-command's output
-([docs/DEBIAN_TEST.md](docs/DEBIAN_TEST.md)). GitHub Actions requires it for
-every change to the kernel.
+The login works. **Test:** `make debian-test` boots a pinned, unmodified Debian
+root filesystem under QEMU, logs in on the serial console and checks a shell
+command's output ([docs/DEBIAN_TEST.md](docs/DEBIAN_TEST.md)). GitHub Actions
+requires it for every change to the kernel.
 
 These parts of a Linux userland are still missing. Later items need most of
 them, so each is built with the first item that does:
 
-- **Memory:** file contents share up to 64 MiB of memory; a changed file
-  over 4 MiB cannot be written back. Shared `mremap` growth and page-fault
-  based lazy mapping remain unsupported.
+- **Memory:** `MAP_SHARED` aliases 4 KiB-block ext4 snapshot frames for
+  coherent shared I/O and writeback; resizing a
+  file that a process has shared-mapped returns `EBUSY`. File contents
+  share up to 64 MiB of memory; a changed file over 4 MiB cannot be written
+  back. Still missing:
+  growing a shared mapping with `mremap`, and reading file pages only when they
+  are used. A process that has more than 41 private file mappings cannot grow
+  the others, and `MADV_DONTNEED` keeps their contents.
 - **Processes:** `execve` of non-PIE dynamic programs and of set-user-ID
   files with their owner's rights; copy-on-write memory;
   user processes on the other processors. The whole system can

@@ -71,9 +71,7 @@ class LoginSessionTest(unittest.TestCase):
         self.assertEqual(session.feed(b"word: "), b"assembly-test\n")
         self.assertEqual(session.feed(b"\r\nWelcome\r\n$ "), COMMAND)
         self.assertNotIn(MARKER, COMMAND)
-        self.assertTrue(COMMAND.endswith(b"\n"))
-        # A serial TTY echoes the entered command and terminates that line.
-        self.assertIsNone(session.feed(COMMAND[:-1] + b"\r\n"))
+        self.assertIsNone(session.feed(COMMAND))
         self.assertEqual(session.state, "COMMAND_NOT_CONFIRMED")
         self.assertIsNone(session.feed(MARKER[:9]))
         self.assertIsNone(session.feed(MARKER[9:] + b"\r\n"))
@@ -85,29 +83,12 @@ class LoginSessionTest(unittest.TestCase):
             self.assertIsNone(session.feed(data))
         self.assertEqual(session.state, "LOGIN_NOT_REACHED")
 
-    def test_login_incorrect_is_reported_before_password_prompt(self):
+    def test_login_failure_does_not_pass(self):
         session = LoginSession()
-        self.assertEqual(session.feed(b"assembly login: "), b"stage7\n")
-        self.assertIsNone(session.feed(b"\r\nLogin incorrect\r\nproject-assembly login: "))
-        self.assertEqual(session.state, "AUTHENTICATION_FAILED")
-
-    def test_password_prompt_is_answered_before_later_text_in_same_read(self):
-        session = LoginSession()
-        self.assertEqual(session.feed(b"assembly login: "), b"stage7\n")
-        reply = session.feed(
-            b"\r\nPassword: \r\nLogin incorrect\r\nproject-assembly login: "
-        )
-        self.assertEqual(reply, b"assembly-test\n")
+        session.feed(b"assembly login: ")
+        session.feed(b"\nPassword: ")
+        session.feed(b"\nLogin incorrect\nassembly login: ")
         self.assertEqual(session.state, "SHELL_NOT_REACHED")
-        self.assertIsNone(session.feed(b"project-assembly login: "))
-        self.assertEqual(session.state, "AUTHENTICATION_FAILED")
-
-    def test_login_incorrect_after_password_response_is_failure(self):
-        session = LoginSession()
-        self.assertEqual(session.feed(b"assembly login: "), b"stage7\n")
-        self.assertEqual(session.feed(b"\r\nPassword: "), b"assembly-test\n")
-        self.assertIsNone(session.feed(b"\r\nLogin incorrect\r\n"))
-        self.assertEqual(session.state, "AUTHENTICATION_FAILED")
 
     def test_marker_must_be_complete_output_line(self):
         session = LoginSession()

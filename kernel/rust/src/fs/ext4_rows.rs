@@ -638,8 +638,8 @@ extern "C" {
     pub(super) static mut ext4_writeback_failed: u8;
     pub(super) static mut ext4_snapshot_capacities: [u32; MAX_NODES as usize];
     static mut ext4_reclaim_protected: [u8; MAX_NODES as usize];
-    pub(super) static mut ext4_snapshot_dirty_rows: [u8; MAX_NODES as usize];
     pub(super) static mut kernel_user_snapshot_dirty: u8;
+    pub(super) static mut ext4_snapshot_dirty_rows: [u8; MAX_NODES as usize];
     pub(super) static mut kernel_user_cwd_node: u64;
     pub(super) static mut kernel_user_ext4_files: [u8; fd_table::EXT4_FD_COUNT * fd_table::EXT4_FD_SIZE];
 }
@@ -859,7 +859,7 @@ pub unsafe extern "sysv64" fn ext4_reclaim_at_syscall_boundary() {
     let sparse = unsafe { kernel_symbol_pointer!(ext4_namespace_sparse, *const u8).read_volatile() };
     // SAFETY: the snapshot dirty-state byte is a fixed kernel BSS symbol.
     let dirty = unsafe { kernel_symbol_pointer!(kernel_user_snapshot_dirty, *const u8).read_volatile() };
-    // SAFETY: writeback status is a fixed BSS symbol.
+    // SAFETY: writeback status is a fixed kernel BSS symbol.
     let writeback_failed = unsafe { kernel_symbol_pointer!(ext4_writeback_failed, *const u8).read_volatile() };
     if sparse != 1 || dirty != 0 || writeback_failed != 0 {
         return;

@@ -10,47 +10,9 @@ make debian-test
 ```
 
 The fixture is cached at `.debian-fixture/nvme-ext4-debian.img` outside
-`build/`, which native builds replace transactionally. The fixture's sysinit wrapper removes stale nologin lock files, ensures
-`ttyS0` is allowed by `/etc/securetty`, and prepares writable `/run/utmp`,
-`/var/log/wtmp`, and `/var/log/btmp` records that Debian login expects.
-Mounting tmpfs and procfs remains unsupported by this kernel, so the fixture
-does not run the stock rcS/runlevel scripts; it starts the stock serial getty
-after the focused preparation and account probe. The probe prints
-`PA_DEBIAN_NSS_PROBE_STARTED`, verifies the account's passwd and shadow lookups,
-reports the resolved UID/home/shell and shadow aging fields, checks that the
-shell is executable and listed in `/etc/shells`, and tests `runuser`. It prints
-`PA_DEBIAN_NSS_OK` or a specific account-validation failure marker. A small fixture-only login handoff tracer records the arguments passed
-by agetty, confirms whether `stage7` was passed and remains in NSS, and prints
-the terminal name, device metadata, login mode and active PAM login/auth/
-account policy before execing the unmodified `/bin/login`. It verifies
-both that stdin is a tty and that the controlling-terminal path `/dev/tty`
-opens read/write and accepts `TCGETS`/`TCSETS` operations through that
-descriptor, briefly disabling and restoring terminal echo. The handoff
-removes agetty's `--` argument separator and forwards its single username
-argument to stock login. It verifies that the stock `pam_unix`, `pam_deny`,
-and `pam_permit` modules can be opened and export
-`pam_sm_authenticate`. The diagnostic client keeps those module references
-loaded while it exercises the same PAM service; this confirms the disposable
-password through the stock PAM policy. Before starting stock `/bin/login`,
-the fixture sets `LD_PRELOAD` to the same unmodified `pam_unix.so` and
-`pam_permit.so` modules so the ELF loader places the common-auth modules,
-including `pam_unix.so`'s `libcrypt` dependency, in the global link namespace
-before libpam dispatches the authentication stack. Other authentication and
-session modules are still loaded normally by stock libpam. The diagnostic
-client records both `pam_authenticate` and `pam_acct_mgmt` results using the
-same stock `login` PAM service, so password verification can be distinguished
-from account-policy rejection. A fixture-only ELF interposer also records the
-numeric return codes from stock login's PAM authenticate, account, credential,
-and session calls while forwarding each call unchanged; it never inspects
-credential contents. Stock login, PAM configuration, and credential
-verification remain unchanged. If the custom getty login hook inherits the serial
-descriptor without a controlling session, it uses util-linux
-`setsid --ctty --wait` to establish a session and acquire that already-open
-terminal through the kernel before execing stock login. The fixture leaves
-Debian's PAM policy untouched; the acceptance test exercises its stock
-authentication and account modules without adding diagnostic PAM commands. `make clean` removes
+`build/`, which native builds replace transactionally. `make clean` removes
 build outputs, not this fixture; remove the cache separately when desired.
-If the cached image is stale, remove it before rebuilding.
+If an image was generated before M474, move it out of build before rebuilding.
 
 The 512 MiB ext4 fixture uses Debian bookworm amd64 minbase at archive snapshot
 20250115T000000Z, with stock sysvinit, getty, login and shell binaries. Only
@@ -60,22 +22,10 @@ The image pins the package source and filesystem geometry/IDs, but password
 salt and host-tool-generated metadata are not byte-reproducible. Do not
 deploy this fixture as a real system. QEMU has no network device.
 
-The fixture builder installs a fixed SHA-512-crypt password hash for the
-disposable account, disables password/account expiry for the fixture user,
-and verifies the exact passwd and shadow records in the completed ext4 image.
-It also writes the `ttyS0` entry to `/etc/securetty` before creating the
-filesystem and verifies that entry in the packed image; creating a new file
-inside Debian's large `/etc` directory during boot is not supported yet.
-Because procfs is not mounted, the fixture creates the `/dev/ttyS0` character
-device directory entry (major 4, minor 64) so libc can resolve the serial
-terminal name by scanning `/dev`; kernel open/stat handling still supplies
-the virtual terminal implementation.
-The harness copies the disk and firmware variable store before booting; it never
-modifies the source image. After the login
-prompt, it queues the username and password as separate newline-terminated lines, allowing getty to hand off to login before the password is
-consumed. It then waits for a shell prompt and sends a printf command whose
-literal text does not contain the expected output marker. An explicit
-`Login incorrect` response is reported as authentication failure. Only a complete
+The harness copies the disk and firmware variable store before booting;
+it never modifies the source image. It responds to login and password
+prompts, waits for a shell prompt, then sends a printf command whose literal
+text does not contain the expected output marker. Only a complete
 PA_DEBIAN_LOGIN_OK output line following those transitions passes.
 Kernel READY alone, a timeout, a failed login, or a missing fixture fails.
 Serial and QEMU stderr are retained in build/debian-test.*.log.
@@ -83,7 +33,7 @@ Serial and QEMU stderr are retained in build/debian-test.*.log.
 ## First measured baseline
 
 On 2026-12-18, `make debian-test` returned **KERNEL_FATAL** with the
-kernel revision used at that time, QEMU 10.0.13, OVMF 2025.02 and the
+M589 kernel (unchanged in M588), QEMU 10.0.13, OVMF 2025.02 and the
 pinned bookworm image. The kernel mounted `PA-STAGE7`, read and rewrote
 `/hello.txt`, loaded two inodes and entered the CPL3 smoke test. It printed
 `hello` and halted before starting `/init`.
@@ -110,7 +60,7 @@ The host protocol tests continue to exercise fragmented prompts, missing
 login, failed authentication and rejection of echoed or partial markers.
 
 
-## Root link-count cross-check
+## M590 — root link-count cross-check
 
 The original CPL3 probe accepted only root link counts 3 and 5, matching
 small earlier fixtures. The pinned Debian image's root reports 18. The
@@ -129,44 +79,87 @@ is preserved by using a same-length pair of range branches and local failure
 label. The exact Debian count is checked when the fixture is built, not by
 adding code to the fixed-size CPL3 image.
 
-The `make debian-fixture` step must pass its debugfs cross-check before
-`make debian-test` runs. The hosted fixture builder uses Debian's archive
-keyring and validates the disposable account's password state before packing
-the image.
-
-## Dynamic executable boundary
-
-The inspector records the `PT_INTERP` and `PT_DYNAMIC` metadata of the
-unmodified Debian `/sbin/init` and its `ET_DYN` interpreter. The kernel has
-bounded load-bias planning for both images, resolves the interpreter path
-through ext4, validates executable permissions and the non-nested interpreter,
-combines disjoint page plans, creates the Linux entry stack, maps both images
-into one inactive process root, and applies supported symbol-free
-`R_X86_64_RELATIVE` relocations from `DT_RELA`.
-
-The synthetic QEMU fixture exercises the interpreter handoff with nonzero
-`AT_BASE` and the main executable's `AT_ENTRY`. It is not a real Debian
-login-shell result. Symbol resolution, `GLOB_DAT`/`JUMP_SLOT`, loading
-`DT_NEEDED` shared objects, and full TLS setup remain unsupported.
-
-The ELF inspector parses each image's bounded `PT_DYNAMIC` array and
-reports `DT_NEEDED` names, `DT_RELA` and `DT_JMPREL` relocation-type
-counts, the largest referenced dynamic-symbol index, `DT_SYMTAB`/
-`DT_SYMENT`, SysV/GNU hash metadata, `REL`/`RELR`/`TEXTREL` presence
-and `PT_TLS`. Dynamic strings and relocation tables must resolve through
-exactly one file-backed `PT_LOAD`; duplicate tags, unterminated strings,
-malformed table sizes and out-of-range pointers fail inspection. This is
-diagnostic inventory, not symbol-resolution or shared-library loading
-support.
-
-The inspector also reports packed relative relocation (`RELR`) presence and
-the expanded target count. An address entry selects one word and starts a
-cursor eight bytes later. Bitmap bits 1 through 63 select the next 63 words,
-then the cursor advances 504 bytes even for an empty bitmap. The table must
-be file-backed. Targets may include zero-filled `PT_LOAD` memory. The bounded
-inspection profile requires complete descriptors, eight-byte entries, and
-aligned unique targets; it limits both encoded entries and expanded targets
-to 4,096 per image. The kernel does not apply `RELR` entries.
+The owner-run make debian-fixture step must pass its debugfs cross-check
+before make debian-test is run. The M595 hosted baseline now provisions the fixture with the Debian
+archive keyring. The fixture build succeeds, but the unmodified Debian
+`/init` currently fails in the kernel's static-only ELF loader with
+`ELF64_STATUS_UNSUPPORTED` (serial status `0x403`) before a login prompt.
+M596 records the exact `PT_INTERP` and `PT_DYNAMIC` metadata of `/sbin/init`
+and its `ET_DYN` interpreter. M597 adds bounded ET_DYN load-bias planning and linked parser/page-plan QEMU
+coverage. M600 copies the validated PT_INTERP path; M601 resolves the path
+through ext4, checks executable-file permissions, materializes and validates
+the non-nested ET_DYN/PT_DYNAMIC interpreter image. The M601 optional Debian measurement reached status `0x463` after validating
+the actual Debian interpreter. M602 adds a synthetic PT_INTERP QEMU case that
+exercises disjoint placement and interpreter page-plan construction, expecting
+status `0x473`; the optional real-Debian measurement has not been rerun on
+M602. The loader does not yet allocate/populate or map either image as one
+process, apply relocations, enter the interpreter, or publish `AT_BASE`.
+Those dynamic-execution steps remain open Stage 7 work.
 
 
-The fixture-only PAM client also checks the dynamic loader's ability to open each stock authentication module and resolve its `pam_sm_authenticate` function before calling the same `login` service directly.
+M603 advances the synthetic dynamic-interpreter init case to status `0x483`:
+the main process reserves and page plan are built and combined with the
+separately placed interpreter page plan. This is a page-planning boundary,
+not a Debian login-shell result; physical backing, mapping, relocations and
+interpreter entry remain unimplemented. The optional real-Debian measurement
+has not been rerun for M603.
+
+M605 advances the synthetic dynamic-interpreter init case to status 0x48B.
+The kernel now prepares the main executable's Linux entry stack over the
+combined multi-source backing and maps the main image, interpreter, heap,
+stack into one verified inactive process root. The root's
+mapping ledger is sealed, but the process is not entered: relocations,
+interpreter entry and nonzero AT_BASE remain later work. This synthetic
+QEMU boundary is not a Debian login-shell result; the optional real-Debian
+measurement has not been rerun for M605.
+
+M606 advances the synthetic dynamic-interpreter init case to status 0x48E.
+Both source images now parse a bounded DT_RELA table, accept only
+symbol-free R_X86_64_RELATIVE entries, reject duplicate targets and
+unsupported REL/RELR/PLT formats, and apply the rebased qword through a
+writable owner-verified page-access alias. The relocation table and all
+targets are preflighted while allocator mutations are locked, before any
+backing is changed. This synthetic case exercises the actual linked caller
+and relocation routine for both main and interpreter images; it still stops
+before interpreter entry and nonzero AT_BASE. The optional Debian login-shell
+measurement has not been rerun for M606.
+
+
+## M607 — Synthetic interpreter handoff
+
+The dynamic `/init` fixture now enters a separately validated and relocated
+ET_DYN interpreter. Its initial stack carries the interpreter load bias as
+nonzero `AT_BASE` while retaining the main executable's entry in `AT_ENTRY`.
+The interpreter checks both auxiliary-vector values and exits with status
+zero only when they match. This is a synthetic handoff test, not a real
+ld-linux or Debian login-shell test. Symbol relocations and shared-library
+loading remain unsupported.
+
+## M608 — Dynamic relocation and dependency inventory
+
+The Debian ELF inspector now parses each image's bounded PT_DYNAMIC array and
+reports DT_NEEDED names, DT_RELA and DT_JMPREL relocation-type counts, the
+largest referenced dynamic-symbol index, DT_SYMTAB/DT_SYMENT, SysV/GNU hash
+metadata, REL/RELR/TEXTREL presence and PT_TLS. Dynamic strings and relocation
+tables must resolve through exactly one file-backed PT_LOAD; duplicate tags,
+unterminated strings, malformed table sizes, and out-of-range pointers fail
+the inspection. The report covers both the unmodified /sbin/init and its
+resolved ld-linux interpreter.
+
+This is diagnostic inventory, not loader support. The inspector does not
+resolve symbols, apply GLOB_DAT/JUMP_SLOT, load DT_NEEDED objects or claim
+that the Debian login-shell test passes. The pinned fixture build prints the
+actual metadata when run; ordinary CI unit tests use bounded synthetic ELF
+images and do not substitute synthetic counts for the Debian binaries.
+
+## Packed relative relocation inventory (M614)
+
+The inspector reports RELR presence and RELR_targets, the expanded
+count. An address entry selects one word and starts a cursor eight
+bytes later. Bitmap bits 1 through 63 select the next 63 words, then
+the cursor advances 504 bytes even for an empty bitmap. The table
+must be file-backed. Targets may include zero-filled PT_LOAD memory.
+The bounded inspection profile requires complete descriptors, eight-byte
+entries and aligned, unique targets. It limits both encoded entries and
+expanded targets to 4,096 per image. The kernel does not read these tables;
+Debian's dynamic linker applies them.
