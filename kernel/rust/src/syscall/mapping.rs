@@ -518,7 +518,9 @@ fn mremap_tracked<M: Memory, const WORDS: usize>(
         let end = old.checked_add(new_size).filter(|&end| end <= USER_END);
         if let Some(end) = end.filter(|&end| space.is_free(old_end, end)) {
             let mut next = *mappings;
-            next.remove_range(old, old_end);
+            if !next.remove_range(old, old_end) {
+                return ENOMEM;
+            }
             if let Some(backing) = backing {
                 if !next.insert(FileMapping { start: old, end, ..backing }) {
                     return ENOMEM;
