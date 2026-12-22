@@ -31,6 +31,10 @@ fn classify_descriptor(state: u32) -> Result<ReadKind, i64> {
     if let Some(index) = fd_table::device_index(kind) {
         return Ok(ReadKind::Device(index));
     }
+    if kind & fd_table::FD_EPOLL != 0 {
+        const ERRNO_EINVAL: i64 = -22;
+        return Err(ERRNO_EINVAL);
+    }
     if kind & fd_table::FD_EXT4_READ != 0 {
         return Ok(ReadKind::Ext4);
     }

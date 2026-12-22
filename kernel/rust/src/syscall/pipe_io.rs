@@ -376,6 +376,7 @@ fn read_pipe(fd: u64, buffer: u64, count: u64) -> i64 {
         write_u32(row, PIPE_HEAD_OFFSET, next_head);
         write_u32(row, PIPE_COUNT_OFFSET, queued - length);
     }
+    super::epoll::note(state);
     i64::from(length)
 }
 
@@ -466,6 +467,7 @@ pub(super) unsafe fn write_pipe_vectored(
 
     // SAFETY: count is an aligned word in this fixed pipe resource row.
     unsafe { write_u32(row, PIPE_COUNT_OFFSET, queued + length) };
+    super::epoll::note(state);
     PipeDisposition::Return(i64::from(length))
 }
 
@@ -518,6 +520,7 @@ fn write_pipe(fd: u64, buffer: u64, count: u64) -> PipeDisposition {
     };
     // SAFETY: count is an aligned word in this fixed pipe resource row.
     unsafe { write_u32(row, PIPE_COUNT_OFFSET, queued + length) };
+    super::epoll::note(state);
     // The head is the consumer cursor. It is not advanced by a write.
     let _ = next_head;
     PipeDisposition::Return(i64::from(length))

@@ -43,6 +43,8 @@ pub mod fd_table;
 pub mod devices;
 #[path = "../../src/syscall/pipe_io.rs"]
 pub mod pipe_io;
+#[path = "../../src/syscall/epoll.rs"]
+mod epoll;
 #[path = "../../src/syscall/eventfd.rs"]
 pub mod eventfd;
 #[path = "../../src/syscall/open.rs"]

@@ -43,6 +43,9 @@ fn classify_write_descriptor(state: u32) -> Result<WriteKind, i64> {
     if let Some(index) = fd_table::device_index(kind) {
         return Ok(WriteKind::Device(index));
     }
+    if kind & fd_table::FD_EPOLL != 0 {
+        return Err(ERRNO_EINVAL);
+    }
     if kind & fd_table::FD_EXT4_READ != 0 {
         return Ok(WriteKind::Ext4);
     }

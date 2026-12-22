@@ -245,6 +245,9 @@ pub unsafe extern "sysv64" fn kernel_user_eventfd_read_compat(
         }
         Err(error) => error,
     };
+    if result > 0 {
+        super::epoll::note(fd_table::kernel_user_fd_state_impl(u64::from(frame.rdi as u32)));
+    }
     frame.rax = fd_table::wait_if_blocking(frame.rdi, result) as u64;
     0
 }
@@ -273,6 +276,9 @@ pub unsafe extern "sysv64" fn kernel_user_eventfd_write_compat(
         }
         Err(error) => error,
     };
+    if result > 0 {
+        super::epoll::note(fd_table::kernel_user_fd_state_impl(u64::from(frame.rdi as u32)));
+    }
     frame.rax = fd_table::wait_if_blocking(frame.rdi, result) as u64;
     0
 }

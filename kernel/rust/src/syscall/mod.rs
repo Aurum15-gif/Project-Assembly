@@ -72,6 +72,7 @@ pub mod user_ids;
 pub mod arch_prctl;
 pub mod personality;
 pub mod pipe_io;
+mod epoll;
 pub mod eventfd;
 pub mod readv;
 pub mod positional_io;

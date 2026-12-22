@@ -22,6 +22,9 @@ pub const FD_PIPE_READ: u32 = 0x10;
 pub const FD_PIPE_WRITE: u32 = 0x20;
 pub const FD_PIPE_INDEX_MASK: u32 = 7;
 pub const FD_EXT4_DIR_INDEX_MASK: u32 = 3;
+/// An `epoll` instance. It also has the eventfd bit, because most calls treat
+/// both alike: as files without a name, a size or a position.
+pub const FD_EPOLL: u32 = 0x8000;
 /// Everything but the close-on-exec flag.
 pub const FD_TYPE_MASK: u32 = 0xff7f;
 const HIGH_INDEX_MASK: u32 = 0x1f00;
@@ -374,6 +377,10 @@ pub extern "sysv64" fn kernel_user_fd_acquire_impl(_fd: u64, state: u32) {
     if device_index(state).is_some() || is_terminal(state) {
         return;
     }
+    if state & FD_EPOLL != 0 {
+        super::epoll::acquire(state);
+        return;
+    }
     // Classify resource kinds before interpreting index bits: the ext4
     // directory marker overlaps low index bits used by other descriptor kinds.
     if state & FD_EXT4_READ != 0 {
@@ -447,6 +454,10 @@ pub extern "sysv64" fn kernel_user_fd_release_impl(fd: u64) {
     if device_index(state).is_some() || is_terminal(state) {
         return;
     }
+    if state & FD_EPOLL != 0 {
+        super::epoll::release(state);
+        return;
+    }
 
     if state & FD_EXT4_READ != 0 {
         let index = object_index(state);
@@ -475,6 +486,7 @@ pub extern "sysv64" fn kernel_user_fd_release_impl(fd: u64) {
             write_u32(base, offset + EVENTFD_REFS_OFFSET, refs);
             if refs == 0 {
                 write_u8(base, offset + EVENTFD_IN_USE_OFFSET, 0);
+                super::epoll::forget(state);
             }
         }
         return;
@@ -493,6 +505,9 @@ pub extern "sysv64" fn kernel_user_fd_release_impl(fd: u64) {
             };
             let refs = read_u8(base, offset + counter).wrapping_sub(1);
             write_u8(base, offset + counter, refs);
+            if refs == 0 {
+                super::epoll::forget(state);
+            }
             let readers = read_u8(base, offset + PIPE_READERS_OFFSET);
             let writers = read_u8(base, offset + PIPE_WRITERS_OFFSET);
             if readers == 0 && writers == 0 {
@@ -530,7 +545,7 @@ pub fn get_status_flags(fd: u64) -> i64 {
     if kind == FD_CONSOLE_NONBLOCK {
         return O_RDWR | i64::from(O_NONBLOCK);
     }
-    if is_terminal(kind) || device_index(kind).is_some() {
+    if is_terminal(kind) || device_index(kind).is_some() || kind & FD_EPOLL != 0 {
         return O_RDWR;
     }
 
@@ -619,7 +634,7 @@ pub fn set_status_flags(fd: u64, flags: u64) -> i64 {
         kernel_user_fd_store_impl(fd, state & !0x7f | kind);
         return 0;
     }
-    if device_index(kind).is_some() {
+    if device_index(kind).is_some() || kind & FD_EPOLL != 0 {
         return 0;
     }
 

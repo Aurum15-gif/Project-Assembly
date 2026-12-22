@@ -707,6 +707,9 @@ pub(crate) fn poll() -> bool {
         terminal.receive(byte, &mut |byte| unsafe { arch_serial_write_bytes(&byte, 1) });
         any = true;
     }
+    if any {
+        super::epoll::note(u32::from(super::fd_table::FD_CONSOLE));
+    }
     any
 }
 

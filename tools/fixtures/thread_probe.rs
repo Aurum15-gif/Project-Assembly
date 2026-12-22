@@ -24,8 +24,12 @@ const ARCH_PRCTL: u64 = 158;
 const GETTID: u64 = 186;
 const FUTEX: u64 = 202;
 const EXIT_GROUP: u64 = 231;
+const EPOLL_WAIT: u64 = 232;
+const EPOLL_CTL: u64 = 233;
 const TGKILL: u64 = 234;
 const SET_ROBUST_LIST: u64 = 273;
+const EPOLL_CREATE1: u64 = 291;
+const CLOSE: u64 = 3;
 
 const WAIT: u64 = 0;
 const WAKE: u64 = 1;
@@ -304,6 +308,76 @@ fn use_many_pipes() -> ! {
     exit(0)
 }
 
+fn write_byte(fd: u64) {
+    let byte = 1u8;
+    require(call(WRITE, [fd, &raw const byte as u64, 1, 0, 0, 0]) == 1, 100);
+}
+
+/// What the only ready watch reports, or nothing after `limit` milliseconds.
+fn look(epoll: u64, limit: i32) -> Option<(u32, u64)> {
+    let mut events = [0u32; 6];
+    let limit = i64::from(limit) as u64;
+    match call(EPOLL_WAIT, [epoll, events.as_mut_ptr() as u64, 2, limit, 0, 0]) {
+        0 => None,
+        1 => Some((events[0], u64::from(events[1]) | u64::from(events[2]) << 32)),
+        _ => exit(101),
+    }
+}
+
+extern "sysv64" fn write_later() -> ! {
+    // Give the main thread time to wait.
+    for _ in 0..50 {
+        call(SCHED_YIELD, [0; 6]);
+    }
+    write_byte(COUNT.load(SeqCst));
+    end_thread()
+}
+
+fn check_epoll() -> ! {
+    const ADD: u64 = 1;
+    const MODIFY: u64 = 3;
+    const IN: u32 = 1;
+    const HANG_UP: u32 = 0x10;
+    const EDGE: u32 = 1 << 31;
+    let create = || {
+        let epoll = call(EPOLL_CREATE1, [0; 6]);
+        require(epoll > 2, 102);
+        epoll as u64
+    };
+    let control = |epoll: u64, operation: u64, fd: u64, events: u32, data: u64| {
+        let event = [events, data as u32, (data >> 32) as u32];
+        require(call(EPOLL_CTL, [epoll, operation, fd, event.as_ptr() as u64, 0, 0]) == 0, 103);
+    };
+    let (inner, outer) = (create(), create());
+    let mut pipe = [0u32; 2];
+    require(call(PIPE, [pipe.as_mut_ptr() as u64, 0, 0, 0, 0, 0]) == 0, 104);
+    let [reader, writer] = pipe.map(u64::from);
+    let data = 0x1234_5678_9abc_def0;
+    control(inner, ADD, reader, IN | EDGE, data);
+    control(outer, ADD, inner, IN, 5);
+    require(look(outer, 0).is_none(), 105);
+    write_byte(writer);
+    require(look(outer, 0) == Some((IN, 5)), 106);
+    require(look(inner, -1) == Some((IN, data)), 107);
+    require(look(inner, 20).is_none() && look(outer, 0).is_none(), 108);
+    write_byte(writer);
+    require(look(inner, 0) == Some((IN, data)), 109);
+    control(inner, MODIFY, reader, IN, 6);
+    require(look(inner, 0) == Some((IN, 6)) && look(inner, 0) == Some((IN, 6)), 110);
+    let mut bytes = [0u8; 8];
+    require(call(READ, [reader, bytes.as_mut_ptr() as u64, 8, 0, 0, 0]) == 2, 111);
+    COUNT.store(writer, SeqCst);
+    start(0, write_later);
+    require(look(outer, -1) == Some((IN, 5)), 112);
+    join(0);
+    // The end of the writers is an event, the end of the readers no longer.
+    require(call(CLOSE, [writer, 0, 0, 0, 0, 0]) == 0, 113);
+    require(look(inner, 0) == Some((IN | HANG_UP, 6)), 114);
+    require(call(CLOSE, [reader, 0, 0, 0, 0, 0]) == 0, 115);
+    require(look(inner, 0).is_none(), 116);
+    exit(0)
+}
+
 /// Two threads take turns although neither calls the kernel.
 fn take_turns() -> ! {
     start(0, answer);
@@ -349,6 +423,7 @@ extern "sysv64" fn run(stack: *const u64) -> ! {
         b'a' => check_all(),
         b't' => take_turns(),
         b'm' => use_many_pipes(),
+        b'w' => check_epoll(),
         b'f' => loop {
             core::hint::spin_loop();
         },

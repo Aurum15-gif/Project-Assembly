@@ -104,7 +104,7 @@ fn kcmp(pid1: u32, pid2: u32, kind: u32, fd1: u64, fd2: u64) -> Result<i64, i64>
             })
         }
         1..=6 => Ok(0),
-        _ => Err(EINVAL), // KCMP_EPOLL_TFD needs epoll.
+        _ => Err(EINVAL), // KCMP_EPOLL_TFD is not supported.
     }
 }
 
@@ -401,19 +401,11 @@ fn answer(frame: &IrqFrame) -> Option<Result<i64, i64>> {
         nr::INOTIFY_INIT1 => {
             require(a as u32 & !(O_CLOEXEC | O_NONBLOCK) == 0, EINVAL).and(Err(ENOSYS))
         }
-        // No open descriptor is an inotify, fanotify or epoll instance.
+        // No open descriptor is an inotify or fanotify instance.
         nr::INOTIFY_ADD_WATCH => require(c as u32 & 0xfff != 0, EINVAL)
             .and_then(|()| open_fd(a))
             .and(Err(EINVAL)),
         nr::INOTIFY_RM_WATCH | nr::FANOTIFY_MARK => open_fd(a).and(Err(EINVAL)),
-        nr::EPOLL_CREATE => require(a as i32 > 0, EINVAL).and(Err(ENOSYS)),
-        nr::EPOLL_CREATE1 => require(a as u32 & !O_CLOEXEC == 0, EINVAL).and(Err(ENOSYS)),
-        nr::EPOLL_CTL => open_fd(a).and_then(|_| open_fd(c)).and(Err(EINVAL)),
-        nr::EPOLL_WAIT | nr::EPOLL_PWAIT | nr::EPOLL_PWAIT2 => {
-            require(matches!(c as i32, 1..=0x0aaa_aaaa), EINVAL)
-                .and_then(|()| open_fd(a))
-                .and(Err(EINVAL))
-        }
         _ => return None,
     })
 }
