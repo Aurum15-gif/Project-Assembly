@@ -24,8 +24,8 @@ Netlink sockets of the family `NETLINK_KOBJECT_UEVENT`
 families do not exist. When root writes an action such as `add` or `change` to a
 `uevent` file, optionally with a UUID and further facts, the kernel sends the
 message that Linux sends to group 1. That is how the udev service learns about
-devices that were there before it. Nothing is announced on its own, because
-devices are only found at boot.
+devices that were there before it. A keyboard or mouse that is
+plugged in or pulled out later is announced on its own, without a UUID.
 
 Programs run by root can send to groups and to single sockets, as the udev service
 does. Each socket holds 16 KiB; when a message does not fit, the listener gets

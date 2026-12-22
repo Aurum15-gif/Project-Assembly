@@ -349,9 +349,11 @@ fn word<'a>(text: &mut &'a [u8]) -> &'a [u8] {
     word
 }
 
-/// The message that a program asks for: what to say happened, and optionally a
-/// UUID and further facts to pass on. `row` is the file that it wrote to.
-fn news(row: usize, asked: &[u8], number: u64, description: &[u8]) -> Result<Line<NEWS_BYTES>, i64> {
+/// The message about something that happened to a device, whose description is in
+/// `row`. A program that asks for one (`by_program`) says what to tell, and
+/// optionally a UUID and further facts to pass on.
+fn news(row: usize, asked: &[u8], by_program: bool, number: u64, description: &[u8])
+    -> Result<Line<NEWS_BYTES>, i64> {
     const EINVAL: i64 = -22;
     const ENOMEM: i64 = -12;
     let mut asked = asked.strip_suffix(b"\n").unwrap_or(asked);
@@ -378,10 +380,12 @@ fn news(row: usize, asked: &[u8], number: u64, description: &[u8]) -> Result<Lin
     push_way(&mut line, device);
     line.push(b"\0SUBSYSTEM=");
     line.push(name(subsystem.unwrap_or(ROOT)));
-    line.push(b"\0SYNTH_UUID=");
-    if asked.is_empty() {
+    if by_program {
+        line.push(b"\0SYNTH_UUID=");
+    }
+    if by_program && asked.is_empty() {
         line.push(b"0");
-    } else {
+    } else if by_program {
         let uuid = word(&mut asked);
         let is_right = |(place, byte): (usize, &u8)| match place {
             8 | 13 | 18 | 23 => *byte == b'-',
@@ -631,21 +635,44 @@ fn current_text(text: Text) -> Line {
 /// opened for writing.
 #[cfg(not(test))]
 pub fn write(row: usize, asked: &[u8]) -> i64 {
-    static mut NUMBER: u64 = 0;
     let Some(Body::File(text)) = body(row) else { return EACCES };
+    match tell(row, asked, true, current_text(text).text()) {
+        Ok(()) => asked.len() as i64,
+        Err(error) => error,
+    }
+}
+
+/// Tell all listeners that a keyboard or mouse came or went, as Linux does: the
+/// device first when it comes, and last when it goes.
+#[cfg(target_os = "none")]
+pub fn tell_about_input(number: usize, is_new: bool, keyboard: bool) {
+    const DEVICE_FILE: usize = 2;
+    const EVENT_FILE: usize = 5;
+    let device = INPUTS + number * PER_INPUT;
+    let (action, files) = if is_new {
+        (&b"add"[..], [DEVICE_FILE, EVENT_FILE])
+    } else {
+        (&b"remove"[..], [EVENT_FILE, DEVICE_FILE])
+    };
+    for row in files.map(|file| device + file) {
+        if let Some(Body::File(text)) = body(row) {
+            // The action is known, so this cannot fail.
+            let _ = tell(row, action, false, file_text(text, keyboard).text());
+        }
+    }
+}
+
+#[cfg(not(test))]
+fn tell(row: usize, asked: &[u8], by_program: bool, description: &[u8]) -> Result<(), i64> {
+    static mut NUMBER: u64 = 0;
     // SAFETY: system calls run one at a time.
     let number = unsafe {
         let next = core::ptr::addr_of!(NUMBER).read() + 1;
         core::ptr::addr_of_mut!(NUMBER).write(next);
         next
     };
-    match news(row, asked, number, current_text(text).text()) {
-        Ok(message) => {
-            super::sockets::announce(message.text());
-            asked.len() as i64
-        }
-        Err(error) => error,
-    }
+    super::sockets::announce(news(row, asked, by_program, number, description)?.text());
+    Ok(())
 }
 
 /// `readlink`.
@@ -780,7 +807,7 @@ mod tests {
     #[test]
     fn a_device_is_announced_like_linux_does() {
         let row = all(b"/class/input/event0/uevent", true).unwrap().unwrap();
-        let ask = |asked: &[u8]| news(row, asked, 12, b"MAJOR=13\nMINOR=64\n").map(|line| line.text().to_vec());
+        let ask = |asked: &[u8]| news(row, asked, true, 12, b"MAJOR=13\nMINOR=64\n").map(|line| line.text().to_vec());
         assert_eq!(ask(b"add\n").unwrap(), b"add@/devices/virtual/input/input0/event0\0ACTION=add\0\
             DEVPATH=/devices/virtual/input/input0/event0\0SUBSYSTEM=input\0SYNTH_UUID=0\0\
             MAJOR=13\0MINOR=64\0SEQNUM=12\0");
@@ -791,8 +818,10 @@ mod tests {
             assert_eq!(ask(wrong), Err(-22));
         }
         let card = all(b"/class/drm/card0/uevent", true).unwrap().unwrap();
-        let card = news(card, b"remove", 1, b"").unwrap();
+        let card = news(card, b"remove", true, 1, b"").unwrap();
         assert!(card.text().windows(15).any(|part| part == b"\0SUBSYSTEM=drm\0"));
         assert!(is_description(row) && !is_description(row + 1));
+        let own = news(row, b"remove", false, 3, b"MAJOR=13\n").unwrap();
+        assert!(own.text().ends_with(b"\0SUBSYSTEM=input\0MAJOR=13\0SEQNUM=3\0"));
     }
 }

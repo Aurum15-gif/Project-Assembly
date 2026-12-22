@@ -74,6 +74,17 @@ COMMAND = (
     b" && printf 'PA_DEBIAN_%s\\n' 'LOGIN_OK'\n"
 )
 
+# A mouse that is plugged in later is known to Debian's service and to the
+# compositor, and both forget it when it is pulled out.
+PLUGGED_IN = (
+    b"for second in $(seq 20); do udevadm info -q property -n /dev/input/event2 2>&1 | grep -qx ID_INPUT_MOUSE=1"
+    b" && grep -q 'event2 .*is a pointer' /run/window-log && printf 'PA_DEBIAN_%s\\n' PLUGGED_IN && break; sleep 1; done\n"
+)
+PULLED_OUT = (
+    b"for second in $(seq 20); do test ! -e /dev/input/event2 && test ! -e /run/udev/data/c13:66"
+    b" && grep -q 'event2 .*device removed' /run/window-log && printf 'PA_DEBIAN_%s\\n' PULLED_OUT && break; sleep 1; done\n"
+)
+
 
 def window_fault(first: bytes, second: bytes) -> str | None:
     """Why two pictures (PPM) of the screen do not show the window, which changes all the time."""
@@ -97,20 +108,25 @@ def window_fault(first: bytes, second: bytes) -> str | None:
     return "the window does not change" if middles[0] == middles[1] else None
 
 
-def take_picture(monitor: Path, picture: Path) -> bytes:
-    """What QEMU's screen shows, or nothing if it does not answer."""
-    picture.unlink(missing_ok=True)
+def tell_qemu(monitor: Path, order: str) -> None:
+    """Give an order to QEMU's monitor and wait until it is done."""
     with socket.socket(socket.AF_UNIX) as connection:
         connection.settimeout(10)
         connection.connect(str(monitor))
-        connection.sendall(f"screendump {picture}\n".encode())
-        # The prompt comes back when the picture is complete.
+        connection.sendall(f"{order}\n".encode())
+        # The prompt comes back at the end.
         answer = b""
         while answer.count(b"(qemu)") < 2:
             data = connection.recv(4096)
             if not data:
                 break
             answer += data
+
+
+def take_picture(monitor: Path, picture: Path) -> bytes:
+    """What QEMU's screen shows, or nothing if it does not answer."""
+    picture.unlink(missing_ok=True)
+    tell_qemu(monitor, f"screendump {picture}")
     return picture.read_bytes() if picture.exists() else b""
 
 
@@ -217,6 +233,27 @@ def run(args: argparse.Namespace) -> str:
                             break
                     if session.state != "READY":
                         return session.state
+
+                    def answers(request: bytes, answer: bytes, seconds: float) -> bool:
+                        """Whether the shell prints this line in time."""
+                        process.stdin.write(request)
+                        process.stdin.flush()
+                        end = time.monotonic() + seconds
+                        output = b""
+                        while time.monotonic() < end:
+                            if selector.select(1):
+                                data = os.read(process.stdout.fileno(), 65536)
+                                serial.write(data)
+                                serial.flush()
+                                output += data.replace(b"\r", b"")
+                                if answer in output.split(b"\n")[:-1]:
+                                    return True
+                        return False
+
+                    def show_window_log() -> None:
+                        """Let the shell show what the compositor and the program said."""
+                        answers(b"tail -n 60 /run/window-log\n", b"-", 10)
+
                     fault = "there was no time to look"
                     while time.monotonic() < deadline:
                         pictures = []
@@ -225,17 +262,20 @@ def run(args: argparse.Namespace) -> str:
                             pictures.append(take_picture(monitor, directory / "screen.ppm"))
                         fault = window_fault(*pictures)
                         if fault is None:
-                            return "READY"
-                    print(f"No window: {fault}")
-                    # The shell shows what the compositor and the program said.
-                    process.stdin.write(b"tail -n 60 /run/window-log\n")
-                    process.stdin.flush()
-                    end = time.monotonic() + 10
-                    while time.monotonic() < end:
-                        if selector.select(1):
-                            serial.write(os.read(process.stdout.fileno(), 65536))
-                    serial.flush()
-                return "NO_WINDOW"
+                            break
+                    if fault is not None:
+                        print(f"No window: {fault}")
+                        show_window_log()
+                        return "NO_WINDOW"
+                    for order, request, answer in (
+                        ("device_add usb-mouse,bus=usb.0,id=later", PLUGGED_IN, b"PA_DEBIAN_PLUGGED_IN"),
+                        ("device_del later", PULLED_OUT, b"PA_DEBIAN_PULLED_OUT"),
+                    ):
+                        tell_qemu(monitor, order)
+                        if not answers(request, answer, 60):
+                            show_window_log()
+                            return "NOT_" + answer.decode().removeprefix("PA_DEBIAN_")
+                return "READY"
             finally:
                 _stop_process(process)
 

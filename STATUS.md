@@ -594,9 +594,9 @@ them, so each is built with the first item that does:
 ### 2. Input and display
 
 The USB controller starts, and programs can read keyboards and mice from
-`/dev/input/event0` to `event7`. Only the first controller is started, and only
-devices that are plugged in at boot are found. Missing: hubs, plugging in
-later, the keyboard lights, more than the simple reports (extra keys of the SK-8165 keyboard and
+`/dev/input/event0` to `event7`. They can be plugged in and pulled out at any
+time. Only the first controller is started. A device whose endpoint reports an
+error stays unused until it is plugged in again. Missing: hubs, the keyboard lights, more than the simple reports (extra keys of the SK-8165 keyboard and
 buttons of the AW720M mouse).
 
 Programs can draw through `/dev/dri/card0`: dumb buffers, also shared through
@@ -616,8 +616,8 @@ so is `O_PATH` for ordinary files.
 
 The Wayland compositor weston runs with software drawing, as root, and shows the
 window of a program that keeps drawing (`make debian-test` looks at the screen).
-Missing: taking an opened keyboard or mouse away from a program
-(`EVIOCREVOKE`), and virtual terminals.
+A keyboard or mouse can be taken away from a program (`EVIOCREVOKE`). Missing:
+virtual terminals.
 
 **Test:** a Wayland compositor (cage or weston) shows a window. This passes in
 QEMU; on the target PC it has not been tried.

@@ -33,12 +33,14 @@ prompts, and waits for a shell prompt. There `udevadm` has to find the screen
 through `/sys`, with the same library that window programs use. The news from
 the start must be about the screen and not about input devices. Debian's udev
 service must have marked the keyboard and the mouse as such; if not, the end of
-its log is shown. Then follows a printf command whose literal
+its log is shown. A program must have lost the keyboard after `EVIOCREVOKE`. Then follows a printf command whose literal
 text does not contain the expected output marker. Only a complete
 PA_DEBIAN_LOGIN_OK output line following those transitions passes. After that the
 harness looks at QEMU's screen twice: the middle must have many colors and must
 have changed. If not, the test ends with NO_WINDOW and shows what the compositor
-said.
+said. Then QEMU plugs in a second mouse and pulls it out again. The udev service
+and the compositor must notice both; if not, the test ends with NOT_PLUGGED_IN or
+NOT_PULLED_OUT.
 Kernel READY alone, a timeout, a failed login, or a missing fixture fails.
 Serial and QEMU stderr are retained in build/debian-test.*.log.
 

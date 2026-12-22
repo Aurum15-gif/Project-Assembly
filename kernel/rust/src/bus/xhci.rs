@@ -3,6 +3,7 @@
 
 pub mod device;
 pub mod reports;
+pub mod setup;
 #[cfg(target_os = "none")]
 pub(crate) mod kernel;
 #[cfg(test)]
@@ -18,8 +19,10 @@ const CYCLE: u32 = 1;
 const TOGGLE_CYCLE: u32 = 1 << 1;
 const TYPE_LINK: u32 = 6;
 pub const TYPE_ENABLE_SLOT: u32 = 9;
+pub const TYPE_DISABLE_SLOT: u32 = 10;
 pub const TYPE_NO_OP: u32 = 23;
 const TYPE_COMMAND_COMPLETION: u32 = 33;
+const TYPE_PORT_CHANGE: u32 = 34;
 const SUCCESS: u32 = 1;
 
 pub trait Registers {
@@ -278,10 +281,17 @@ pub fn command_result(event: Trb, address: u64) -> Option<Result<u8, u8>> {
     Some(if code == SUCCESS { Ok((last >> 24) as u8) } else { Err(code as u8) })
 }
 
+/// The port that an event says has changed, counted from one.
+pub fn changed_port(event: Trb) -> Option<u8> {
+    let [port, _, _, last] = event;
+    (last >> 10 & 0x3F == TYPE_PORT_CHANGE).then_some((port >> 24) as u8)
+}
+
 const CONNECTED: u32 = 1;
 const ENABLED: u32 = 1 << 1;
 const PORT_RESET: u32 = 1 << 4;
 const POWER: u32 = 1 << 9;
+const CONNECTION_CHANGED: u32 = 1 << 17;
 /// The change bits, which are cleared by writing ones.
 const CHANGES: u32 = 0x7F << 17;
 /// Bits that keep their value when it is written back. Writing back the
@@ -313,21 +323,44 @@ pub fn power_ports(io: &mut impl Registers, layout: &Layout) {
     }
 }
 
-/// Enable a port, counted from one, and return the speed of its device.
-/// USB 3 ports enable themselves; the others need a reset.
-pub fn enable_port(io: &mut impl Registers, layout: &Layout, port: u8, budget: u32) -> Option<Speed> {
+/// What a port, counted from one, is like.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Port {
+    /// A plug was put in or pulled out since the last look.
+    pub changed: bool,
+    pub connected: bool,
+    /// The speed of its device, once the port works.
+    pub enabled: Option<Speed>,
+}
+
+/// Look at a port and clear its changes. The controller tells about the next
+/// change only when all of them are cleared.
+pub fn look_at_port(io: &mut impl Registers, layout: &Layout, port: u8) -> Option<Port> {
     let at = layout.port(port)?;
-    let word = io.read(at);
-    if word == !0 || word & CONNECTED == 0 {
-        return None;
-    }
-    if word & ENABLED == 0 {
-        io.write(at, word & KEPT | PORT_RESET);
-        if !wait(io, at, PORT_RESET | ENABLED, ENABLED, budget) {
-            return None;
+    let mut changes = 0;
+    let mut word = io.read(at);
+    for _ in 0..4 {
+        if word == !0 {
+            return None; // the controller is gone
         }
+        if word & CHANGES == 0 {
+            break;
+        }
+        changes |= word;
+        io.write(at, word & (KEPT | CHANGES));
+        word = io.read(at);
     }
-    let word = io.read(at);
-    io.write(at, word & (KEPT | CHANGES));
-    Speed::of(word)
+    Some(Port {
+        changed: changes & CONNECTION_CHANGED != 0,
+        connected: word & CONNECTED != 0,
+        enabled: if word & (ENABLED | PORT_RESET) == ENABLED { Speed::of(word) } else { None },
+    })
+}
+
+/// Start to reset a port, which enables it. USB 3 ports enable themselves.
+pub fn reset_port(io: &mut impl Registers, layout: &Layout, port: u8) {
+    if let Some(at) = layout.port(port) {
+        let word = io.read(at);
+        io.write(at, word & KEPT | PORT_RESET);
+    }
 }

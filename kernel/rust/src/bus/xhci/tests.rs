@@ -169,14 +169,103 @@ fn ports_are_powered_reset_and_their_changes_cleared() {
     assert_eq!(io.words[&0x440], POWER);
     assert!(io.wrote(0x450).is_empty());
 
-    assert_eq!(enable_port(&mut io, &layout, 1, 3), None);
-    assert_eq!(enable_port(&mut io, &layout, 2, 3), Some(Speed::High));
-    assert_eq!(enable_port(&mut io, &layout, 3, 3), Some(Speed::Super));
+    let port = |changed, connected, enabled| Some(Port { changed, connected, enabled });
+    assert_eq!(look_at_port(&mut io, &layout, 1), port(false, false, None));
+    assert_eq!(look_at_port(&mut io, &layout, 2), port(true, true, None));
+    reset_port(&mut io, &layout, 2);
+    // The end of the reset is a change too, but not one of the plug.
+    assert_eq!(look_at_port(&mut io, &layout, 2), port(false, true, Some(Speed::High)));
+    assert_eq!(look_at_port(&mut io, &layout, 3), port(true, true, Some(Speed::Super)));
+    assert_eq!(look_at_port(&mut io, &layout, 3), port(false, true, Some(Speed::Super)));
     for at in [0x450, 0x460] {
         assert_eq!(io.words[&at] & (ENABLED | CHANGES), ENABLED);
     }
-    assert_eq!(enable_port(&mut io, &layout, 0, 3), None);
-    assert_eq!(enable_port(&mut io, &layout, 5, 3), None);
+    assert_eq!(look_at_port(&mut io, &layout, 0), None);
+    assert_eq!(look_at_port(&mut io, &layout, 5), None);
+}
+
+#[test]
+fn a_port_event_names_its_port() {
+    assert_eq!(changed_port([5 << 24, 0, 1 << 24, 34 << 10 | 1]), Some(5));
+    assert_eq!(changed_port([5 << 24, 0, 1 << 24, 33 << 10 | 1]), None);
+}
+
+mod setups {
+    use super::super::device::*;
+    use super::super::setup::*;
+    use super::super::Speed;
+    use super::device_records::CONFIGURATION;
+
+    const RINGS: Rings = Rings { control: 0x1000, reports: [0x2000, 0x3000] };
+    const FIRST_BYTES: [u8; 8] = [18, 1, 0, 2, 0, 0, 0, 8];
+
+    /// Go through the first steps, up to the request for the first bytes.
+    fn addressed(speed: Speed) -> Setup {
+        let (mut setup, action) = Setup::new(3, 0);
+        assert_eq!(action, Action::Wait(DEBOUNCE));
+        assert_eq!(setup.next(Outcome::Done), Some(Action::Enable));
+        assert!(matches!(setup.next(Outcome::Enabled(speed)), Some(Action::Wait(_))));
+        assert_eq!(setup.next(Outcome::Done), Some(Action::NewSlot));
+        assert_eq!(setup.next(Outcome::Slot(RINGS)), Some(Action::Configure(TYPE_ADDRESS_DEVICE, [
+            Some((0, slot_context(speed, 3, 1))),
+            Some((1, control_context(speed.first_packet(), 0x1000))),
+            None,
+        ])));
+        assert!(matches!(setup.next(Outcome::Done), Some(Action::Wait(_))));
+        let request = Request::descriptor(Request::DEVICE, 8);
+        assert_eq!(setup.next(Outcome::Done), Some(Action::Request(request)));
+        setup
+    }
+
+    #[test]
+    fn a_device_with_two_inputs_gets_ready() {
+        let mut setup = addressed(Speed::Full);
+        let mut ask = |outcome| setup.next(outcome);
+        let head = Request::descriptor(Request::CONFIGURATION, 9);
+        assert_eq!(ask(Outcome::Answer(&FIRST_BYTES)), Some(Action::Request(head)));
+        let all = Request::descriptor(Request::CONFIGURATION, 59);
+        assert_eq!(ask(Outcome::Answer(&CONFIGURATION[..9])), Some(Action::Request(all)));
+        let inputs: Vec<_> = inputs(CONFIGURATION).collect();
+        let context = |place: usize| {
+            let endpoint = &inputs[place].endpoint;
+            Some((endpoint.context_index(), interrupt_context(Speed::Full, endpoint, RINGS.reports[place])))
+        };
+        assert_eq!(ask(Outcome::Answer(CONFIGURATION)), Some(Action::Configure(TYPE_CONFIGURE_ENDPOINT, [
+            Some((0, slot_context(Speed::Full, 3, 5))), context(0), context(1),
+        ])));
+        assert_eq!(ask(Outcome::Done), Some(Action::Request(Request::set_configuration(1))));
+        assert_eq!(ask(Outcome::Answer(&[])), Some(Action::Request(Request::set_boot_protocol(0))));
+        assert_eq!(ask(Outcome::Answer(&[])), Some(Action::Request(Request::set_boot_protocol(1))));
+        assert_eq!(ask(Outcome::Answer(&[])), Some(Action::Listen));
+        assert_eq!(setup.inputs.iter().flatten().count(), 2);
+    }
+
+    #[test]
+    fn another_packet_size_is_told_to_the_controller() {
+        let mut setup = addressed(Speed::Full);
+        let bytes = [18, 1, 0, 2, 0, 0, 0, 64];
+        assert_eq!(setup.next(Outcome::Answer(&bytes)), Some(Action::Configure(TYPE_EVALUATE_CONTEXT, [
+            Some((1, control_context(64, 0x1000))), None, None,
+        ])));
+        assert!(matches!(setup.next(Outcome::Done), Some(Action::Request(_))));
+    }
+
+    #[test]
+    fn a_plug_that_was_in_before_does_not_wait_again() {
+        assert_eq!(Setup::new(1, DEBOUNCE + 1).1, Action::Wait(0));
+    }
+
+    #[test]
+    fn a_device_without_inputs_or_with_a_wrong_answer_is_not_used() {
+        let mut setup = addressed(Speed::High);
+        assert_eq!(setup.next(Outcome::Answer(&FIRST_BYTES[..7])), None);
+        let mut setup = addressed(Speed::Low);
+        setup.next(Outcome::Answer(&FIRST_BYTES)).unwrap();
+        assert!(setup.next(Outcome::Answer(&CONFIGURATION[..9])).is_some());
+        assert_eq!(setup.next(Outcome::Answer(&CONFIGURATION[..9])), None);
+        let mut setup = addressed(Speed::Low);
+        assert_eq!(setup.next(Outcome::Done), None);
+    }
 }
 
 mod device_records {
@@ -184,7 +273,7 @@ mod device_records {
     use super::super::Speed;
 
     /// A keyboard whose second interface is a mouse, as wireless receivers have.
-    const CONFIGURATION: &[u8] = &[
+    pub const CONFIGURATION: &[u8] = &[
         9, 2, 59, 0, 2, 1, 0, 0xA0, 50,
         9, 4, 0, 0, 1, 3, 1, 1, 0,
         9, 0x21, 0x11, 1, 0, 1, 0x22, 63, 0,
