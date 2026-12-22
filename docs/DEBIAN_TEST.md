@@ -34,8 +34,11 @@ loaded while it exercises the same PAM service; this confirms the disposable
 password through the stock PAM policy. Before starting stock `/bin/login`,
 the fixture sets `LD_PRELOAD` to the same unmodified `pam_unix.so` module so
 the ELF loader places it and its `libcrypt` dependency in the global link
-namespace before libpam dispatches the authentication stack. Stock login,
-the PAM configuration, and credential verification remain unchanged. If the custom getty login hook inherits the serial
+namespace before libpam dispatches the authentication stack. The diagnostic
+client records both `pam_authenticate` and `pam_acct_mgmt` results using the
+same stock `login` PAM service, so password verification can be distinguished
+from account-policy rejection. Stock login, PAM configuration, and credential
+verification remain unchanged. If the custom getty login hook inherits the serial
 descriptor without a controlling session, it uses util-linux
 `setsid --ctty --wait` to establish a session and acquire that already-open
 terminal through the kernel before execing stock login. The fixture leaves
