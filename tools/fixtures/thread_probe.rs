@@ -9,6 +9,7 @@ use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::SeqCst};
 const READ: u64 = 0;
 const WRITE: u64 = 1;
 const MMAP: u64 = 9;
+const MUNMAP: u64 = 11;
 const PIPE: u64 = 22;
 const RT_SIGACTION: u64 = 13;
 const RT_SIGRETURN: u64 = 15;
@@ -46,6 +47,9 @@ const CLOSE: u64 = 3;
 const LSEEK: u64 = 8;
 const PREAD: u64 = 17;
 const PAUSE: u64 = 34;
+const FTRUNCATE: u64 = 77;
+const UNLINK: u64 = 87;
+const MEMFD_CREATE: u64 = 319;
 const ALARM: u64 = 37;
 const SETITIMER: u64 = 38;
 const OPENAT: u64 = 257;
@@ -325,6 +329,76 @@ fn use_many_pipes() -> ! {
         let byte = 1u8;
         require(call(WRITE, [u64::from(pipe[1]), &raw const byte as u64, 1, 0, 0, 0]) == 1, 98);
     }
+    exit(0)
+}
+
+/// A deleted file that is still mapped keeps its memory, and a child sees
+/// what its parent writes there. Compositors get window contents this way.
+fn share_deleted_file() -> ! {
+    const READ_WRITE_CREATE: u64 = 0o102;
+    const SHARED: u64 = 1;
+    let create = |name: &core::ffi::CStr| {
+        let fd = call(OPEN, [name.as_ptr() as u64, READ_WRITE_CREATE, 0o600, 0, 0, 0]);
+        require(fd > 2, 190);
+        require(call(FTRUNCATE, [fd as u64, 8192, 0, 0, 0, 0]) == 0, 191);
+        fd as u64
+    };
+    let file = create(c"/window");
+    let address = call(MMAP, [0, 8192, 3, SHARED, file, 0]);
+    require(address > 0, 192);
+    require(call(UNLINK, [c"/window".as_ptr() as u64, 0, 0, 0, 0, 0]) == 0, 193);
+    require(call(CLOSE, [file, 0, 0, 0, 0, 0]) == 0, 194);
+    // SAFETY: the mapping has two pages and stays until the end.
+    let words = unsafe { core::slice::from_raw_parts(address as *const AtomicU32, 2048) };
+    words[1025].store(7, SeqCst);
+    let child = call(FORK, [0; 6]);
+    require(child >= 0, 195);
+    if child == 0 {
+        // A new file must not get the memory of the deleted one.
+        let other = create(c"/other");
+        let text = [9u32; 2048];
+        require(call(WRITE, [other, text.as_ptr() as u64, 8192, 0, 0, 0]) == 8192, 196);
+        require(words[1025].load(SeqCst) == 7, 197);
+        words[3].store(8, SeqCst);
+        exit(0);
+    }
+    // A file that never had a name works the same way.
+    let unnamed = call(MEMFD_CREATE, [c"window".as_ptr() as u64, 3, 0, 0, 0, 0]);
+    require(unnamed > 2 && call(FTRUNCATE, [unnamed as u64, 4096, 0, 0, 0, 0]) == 0, 201);
+    let shared = call(MMAP, [0, 4096, 3, SHARED, unnamed as u64, 0]);
+    require(shared > 0, 202);
+    write_byte(unnamed as u64);
+    // SAFETY: the mapping has one page and stays until the end.
+    require(unsafe { &*(shared as *const AtomicU32) }.load(SeqCst) == 1, 203);
+    // It can grow again as soon as nobody has it mapped.
+    let grow = || call(FTRUNCATE, [unnamed as u64, 8192, 0, 0, 0, 0]);
+    require(grow() == -16 && call(MUNMAP, [shared as u64, 4096, 0, 0, 0, 0]) == 0, 205);
+    require(grow() == 0, 206);
+    // Two full-HD pictures, and then the same memory again for other ones.
+    const PICTURES: u64 = 2 * 1920 * 1088 * 4;
+    let mut kept = [0u64; 2];
+    for turn in 0..8 {
+        // Closing this one a turn later gives each file another row.
+        let old = core::mem::replace(&mut kept[turn % 2], 0);
+        require(old == 0 || call(CLOSE, [old, 0, 0, 0, 0, 0]) == 0, 211);
+        let small = call(MEMFD_CREATE, [c"small".as_ptr() as u64, 0, 0, 0, 0, 0]);
+        require(small > 2, 212);
+        kept[turn % 2] = small as u64;
+        let fd = call(MEMFD_CREATE, [c"pictures".as_ptr() as u64, 0, 0, 0, 0, 0]);
+        require(fd > 2 && call(FTRUNCATE, [fd as u64, PICTURES, 0, 0, 0, 0]) == 0, 207);
+        let picture = call(MMAP, [0, PICTURES, 3, SHARED, fd as u64, 0]);
+        require(picture > 0 && call(CLOSE, [fd as u64, 0, 0, 0, 0, 0]) == 0, 208);
+        // SAFETY: the last word of the mapping, which is still there.
+        let word = unsafe { &*((picture as u64 + PICTURES - 4) as *const AtomicU32) };
+        require(word.swap(5, SeqCst) == 0, 209);
+        require(call(MUNMAP, [picture as u64, PICTURES, 0, 0, 0, 0]) == 0, 210);
+    }
+    require(call(CLOSE, [unnamed as u64, 0, 0, 0, 0, 0]) == 0, 204);
+
+    let mut status = 1u32;
+    require(call(WAIT4, [child as u64, &raw mut status as u64, 0, 0, 0, 0]) == child, 198);
+    require(status == 0 && words[3].load(SeqCst) == 8 && words[4].load(SeqCst) == 0, 199);
+    require(call(UNLINK, [c"/other".as_ptr() as u64, 0, 0, 0, 0, 0]) == 0, 200);
     exit(0)
 }
 
@@ -638,6 +712,7 @@ extern "sysv64" fn run(stack: *const u64) -> ! {
         b's' => check_sockets(),
         b'o' => open_many_files(),
         b'c' => check_alarm(),
+        b'g' => share_deleted_file(),
         b'f' => loop {
             core::hint::spin_loop();
         },

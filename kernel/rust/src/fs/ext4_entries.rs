@@ -349,6 +349,70 @@ unsafe fn create(parent: u64, mode: u32, kind: u32, target: &[u8]) -> Result<u64
     }
 }
 
+/// Create an empty regular file without a name for `memfd_create`. Its row is
+/// free again after the last close, like that of a deleted file.
+///
+/// # Safety
+/// The serialized syscall owns the mounted snapshot.
+pub(crate) unsafe fn create_unnamed() -> Result<u64, i64> {
+    let ns = namespace();
+    let capacities = kernel_symbol_pointer!(ext4_snapshot_capacities, *mut u32);
+    // SAFETY: the row is a free one of the fixed table, and nothing visible
+    // changes before the last failure point. A reused row keeps its data
+    // reservation, which has to be recorded because its size changes.
+    unsafe {
+        let count = r32(ns + NAMESPACE_COUNT);
+        if count == 0 {
+            return Err(ENOENT);
+        }
+        let block = r32(ns + NAMESPACE_BLOCK_SIZE) as usize;
+        let reused = ext4_snapshot_reusable_row();
+        let row = if reused != 0 {
+            reused
+        } else if count < MAX_NODES {
+            ns + NAMESPACE_NODES + u64::from(count) * NODE_SIZE
+        } else {
+            return Err(ENOSPC);
+        };
+        let index = ((row - ns - NAMESPACE_NODES) / NODE_SIZE) as usize;
+        let previous = if reused != 0 { r32(row + node::INODE) } else { 0 };
+        let inode = if previous != 0 { previous } else { free_inode()? };
+        let (data, retained) = if reused == 0 {
+            (r64(ns), 0)
+        } else {
+            let data = r64(row + node::DATA);
+            let saved = capacities.add(index).read() as usize;
+            let size = r32(row + node::SIZE) as usize;
+            let kept = if saved == 0 && data != 0 { (size + block - 1) & !(block - 1) } else { saved };
+            (if kept == 0 { r64(ns) } else { data }, kept)
+        };
+
+        // Nothing below can fail.
+        if reused == 0 {
+            w32(ns + NAMESPACE_COUNT, count + 1);
+        }
+        capacities.add(index).write(retained as u32);
+        let times = ns + NAMESPACE_TIMES + index as u64 * NODE_TIMES_BYTES;
+        core::ptr::write_bytes(times as *mut u8, 0, NODE_TIMES_BYTES as usize);
+        let (uid, gid) = filesystem_ids();
+        w32(row + node::INODE, inode);
+        w32(row + node::MODE, S_IFREG | 0o777);
+        w32(row + node::UID, uid);
+        w32(row + node::GID, gid);
+        w32(row + node::NLINK, 0);
+        w32(row + node::SIZE, 0);
+        w64(row + node::BLOCKS, 0);
+        w64(row + node::DATA, data);
+        w64(row + node::PARENT, ns + NAMESPACE_NODES);
+        w64(row + node::ENTRY_COOKIE, 0);
+        w32(row + node::KIND, KIND_REGULAR);
+        w32(row + node::REFERENCES, 0);
+        mark_volatile();
+        ext4_snapshot_touch_new_times(row as *mut u8);
+        Ok(row)
+    }
+}
+
 /// Create an empty regular file under the name and parent that the open
 /// path resolved.
 ///

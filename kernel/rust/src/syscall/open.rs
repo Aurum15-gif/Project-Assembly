@@ -459,6 +459,53 @@ fn open_regular(row_or_parent: u64, flags: u32, mode: u32, creating: bool) -> i6
     publish_descriptor(fd, index, false, flags)
 }
 
+/// `memfd_create(name, flags)`. The name is only checked, because nothing
+/// shows it. Seals cannot be set.
+#[cfg(not(test))]
+pub(super) fn memfd_create(name: u64, flags: u32) -> i64 {
+    const CLOEXEC: u32 = 1;
+    const ALLOW_SEALING: u32 = 2;
+    const NOEXEC_SEAL: u32 = 8;
+    const EXEC: u32 = 0x10;
+    const NAME_MAX: u64 = 249;
+    if flags & !(CLOEXEC | ALLOW_SEALING | NOEXEC_SEAL | EXEC) != 0
+        || flags & (NOEXEC_SEAL | EXEC) == NOEXEC_SEAL | EXEC
+    {
+        return ERRNO_EINVAL;
+    }
+    let mut length = 0;
+    loop {
+        let Some(address) = name.checked_add(length) else { return ERRNO_EFAULT };
+        if super::plan_query::kernel_user_range_readable(address, 1) == 0 {
+            return ERRNO_EFAULT;
+        }
+        // SAFETY: this byte was just checked.
+        if unsafe { (address as *const u8).read() } == 0 {
+            break;
+        }
+        length += 1;
+        if length > NAME_MAX {
+            return ERRNO_EINVAL;
+        }
+    }
+    let fd = fd_table::kernel_user_fd_lowest_free_impl(0);
+    if fd == u64::MAX {
+        return ERRNO_EMFILE;
+    }
+    let Some(index) = first_unused_file() else { return ERRNO_EMFILE };
+    let flags = O_RDWR | if flags & CLOEXEC != 0 { O_CLOEXEC } else { 0 };
+    // SAFETY: the serialized call owns the mounted snapshot. The descriptor
+    // pins the new row before anything else can take it.
+    let row = match unsafe { super::ext4_entries::create_unnamed() } {
+        Ok(row) => row,
+        Err(error) => return error,
+    };
+    if let Err(error) = initialize_file_record(index, row, flags) {
+        return error;
+    }
+    publish_descriptor(fd, index, false, flags)
+}
+
 #[cfg(not(test))]
 fn open_existing(row: u64, flags: u32, mode: u32) -> i64 {
     if row == 0 {

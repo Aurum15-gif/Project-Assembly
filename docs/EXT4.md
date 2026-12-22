@@ -158,8 +158,9 @@ is already in the unsupported metadata-dirty state fails with `EOPNOTSUPP`.
 
 ## Read-only namespace
 
-After the write/readback check, the BSP claims 1,024 contiguous driver
-pages under the paging lock and verifies their ownership and supervisor
+After the write/readback check, the BSP claims 16,384 contiguous driver
+pages (64 MiB) under the paging lock. Without a free range that large it
+halves the number, down to 1,024. It verifies their ownership and supervisor
 direct aliases. It releases the lock before issuing any NVMe commands.
 DMA still uses the page-aligned identity buffer. The reader copies each
 block from there to the verified alias. A failed mount releases the claim
@@ -167,11 +168,11 @@ and halts startup. The completed snapshot remains pinned during user mode.
 
 The reader visits directories breadth first from inode 2. A fixed queue
 holds up to 128 unique inodes. Each row keeps the inode metadata, data
-address, parent and first directory entry. The arena holds 4 MiB, charging whole filesystem blocks for directories,
+address, parent and first directory entry. The arena charges whole filesystem blocks for directories,
 symlinks and materialized regular files. M480's kernel mount initially
 publishes regular-file metadata only: a zero data pointer means the
 original disk inode is still the sole backing. Such files consume no
-arena reservation, may exceed 4 MiB (up to the 32-bit row size limit),
+arena reservation, may exceed the arena (up to the 32-bit row size limit),
 and do not issue data reads during traversal. Hard links reuse one row.
 The reader zero-fills sparse regular-file holes, accepts inline
 symlinks up to 60 bytes and reads longer targets from mapped blocks.

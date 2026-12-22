@@ -2,7 +2,7 @@
 //! filesystem: either blocks appended at its end or blocks released from it.
 //! Nothing reaches the disk until the publish calls.
 
-use super::{intact, supported, Refusal, Result, CACHE_BYTES};
+use super::{intact, supported, Refusal, Result, WRITE_BYTES};
 use super::inode::{self, Inode};
 use super::node::{
     self, put, u16_at, u32_at, Index, Leaf, Walk, EXTENT_MAX, NODE_CAPACITY, PARENT_SLOT,
@@ -14,7 +14,7 @@ use super::super::ext4_checksum::{crc32c, group_zero};
 const BLOCK: u32 = 4096;
 const BLOCK_SECTORS: u32 = 8;
 const DESCRIPTOR: usize = 64;
-const DATA_BLOCKS: u32 = CACHE_BYTES / BLOCK;
+const DATA_BLOCKS: u32 = WRITE_BYTES / BLOCK;
 /// Data blocks, a new leaf and a new parent.
 const MAX_APPENDED: u32 = DATA_BLOCKS + 2;
 const MAX_RELEASED: usize = DATA_BLOCKS as usize + TREE_BLOCKS;

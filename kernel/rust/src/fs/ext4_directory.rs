@@ -147,8 +147,9 @@ pub unsafe extern "sysv64" fn ext4_validate_fd_directory(cookie: u64, row: *cons
 /// `read_block(RDI = inode, ESI = logical block, RDX = scratch) -> EAX`.
 pub type ReadBlockFn = unsafe extern "sysv64" fn(*const u8, u32, *mut u8) -> i32;
 
-/// Largest directory buffer the validator accepts (the 4-MiB ext4 cache).
-pub const EXT4_CACHE_BYTES: u64 = 1024 * 4096;
+/// The most memory that file contents may use, and so the largest directory
+/// buffer the validator accepts.
+pub const EXT4_CACHE_BYTES: u64 = 64 << 20;
 const INODE_MODE: usize = 0x00;
 const INODE_SIZE_LO: usize = 0x04;
 const INODE_SIZE_HI: usize = 0x6C;

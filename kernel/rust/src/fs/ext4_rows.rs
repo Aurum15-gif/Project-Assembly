@@ -755,33 +755,78 @@ pub unsafe extern "sysv64" fn ext4_snapshot_reusable_row() -> u64 {
     let nodes = namespace + NAMESPACE_NODES;
     // SAFETY: the cwd record is a kernel-owned, aligned pointer.
     let cwd = unsafe { kernel_symbol_pointer!(kernel_user_cwd_node, *const u64).read_volatile() };
-    let rows = (0..u64::from(count)).map(|index| nodes + index * NODE_SIZE);
-    for row in rows.clone() {
-        // SAFETY: every address comes from the checked prefix of the fixed
-        // row table. Pointers read from descriptors and parents are compared
-        // for equality only. The syscall owns all three tables.
-        unsafe {
-            let inode = r32(row + node::INODE);
-            if inode == 0 {
-                return row;
-            }
-            if inode < 11 || r32(row + node::NLINK) != 0 || row == cwd
-                || parked_directories().any(|held| held == row)
-                || open_ext4_rows().any(|held| held == row)
-            {
-                continue;
-            }
-            // A detached directory can still reach its ancestors via "..".
-            if r32(row + node::KIND) == KIND_DIRECTORY && rows.clone().any(|child| {
+    let mut rows = (0..u64::from(count)).map(|index| nodes + index * NODE_SIZE);
+    // SAFETY: every address comes from the checked prefix of the row table.
+    rows.find(|&row| unsafe { r32(row + node::INODE) == 0 || is_unused(nodes, count, cwd, row) })
+        .unwrap_or(0)
+}
+
+/// Whether a row belongs to a deleted file that nobody can reach any more.
+///
+/// # Safety
+/// The row is one of the first `count` in the live table at `nodes`, and the
+/// system call owns the namespace, descriptors and working directories.
+#[cfg(not(test))]
+unsafe fn is_unused(nodes: u64, count: u32, cwd: u64, row: u64) -> bool {
+    // SAFETY: the rows are live. Pointers read from descriptors and parents
+    // are compared for equality only.
+    unsafe {
+        if r32(row + node::INODE) < 11 || r32(row + node::NLINK) != 0 || row == cwd
+            || parked_directories().any(|held| held == row)
+            || open_ext4_rows().any(|held| held == row)
+            || super::ext4_user::is_mapped(row)
+        {
+            return false;
+        }
+        // A detached directory can still reach its ancestors via "..".
+        r32(row + node::KIND) != KIND_DIRECTORY
+            || !(0..u64::from(count)).map(|index| nodes + index * NODE_SIZE).any(|child| {
                 child != row && r32(child + node::KIND) == KIND_DIRECTORY
                     && r64(child + node::PARENT) == row
-            }) {
+            })
+    }
+}
+
+/// Release the memory of deleted regular files that nobody uses any more.
+/// Their rows stay free for new files.
+///
+/// # Safety
+/// As for `ext4_snapshot_reusable_row`. No borrow of the allocation map is
+/// live.
+#[cfg(not(test))]
+pub(super) unsafe fn release_unused_files() {
+    let namespace = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64;
+    let capacities = kernel_symbol_pointer!(ext4_snapshot_capacities, *mut u32);
+    let nodes = namespace + NAMESPACE_NODES;
+    // SAFETY: count is checked before any row is read, and each row is
+    // published. An unused row has no other pointer to its data.
+    unsafe {
+        let count = r32(namespace + NAMESPACE_COUNT);
+        if count > MAX_NODES {
+            return;
+        }
+        let cwd = kernel_symbol_pointer!(kernel_user_cwd_node, *const u64).read_volatile();
+        for index in 0..u64::from(count) {
+            let row = nodes + index * NODE_SIZE;
+            if r32(row + node::KIND) != 1 || !is_unused(nodes, count, cwd, row) {
                 continue;
             }
+            let saved = capacities.add(index as usize);
+            let block = r32(namespace + NAMESPACE_BLOCK_SIZE).max(1);
+            let bytes = match saved.read() {
+                0 => r32(row + node::SIZE).div_ceil(block) * block,
+                bytes => bytes,
+            };
+            if r64(row + node::DATA) != 0 && bytes != 0 {
+                super::ext4_growth::release_backing(r64(row + node::DATA), bytes as usize);
+            }
+            saved.write(0);
+            w32(row + node::SIZE, 0);
+            // Like any empty file. Zero would count as a mapping that cannot
+            // be looked up, and the row could never be used again.
+            w64(row + node::DATA, r64(namespace));
         }
-        return row;
     }
-    0
 }
 
 /// Reclaim clean, unbacked metadata rows at a syscall boundary.

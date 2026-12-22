@@ -230,7 +230,8 @@ mod mount {
     use crate::serial::hardware::{arch_serial_write, arch_serial_write_hex64, kernel_halt};
 
     const NAMESPACE_USED: u64 = 12;
-    const PAGES: u64 = CACHE_BYTES as u64 / 4096;
+    const MOST_PAGES: u64 = CACHE_BYTES as u64 / 4096;
+    const FEWEST_PAGES: u64 = 1024;
     const OWNER_DRIVER: u32 = 4;
     const KIND_REGULAR: u32 = 1;
     const KIND_DIRECTORY: u32 = 2;
@@ -291,42 +292,49 @@ mod mount {
     }
 
     /// Return the arena to the allocator. The paging lock is held.
-    fn release(physical: u64) -> bool {
+    fn release(physical: u64, pages: u64) -> bool {
         let allocator = kernel_symbol_pointer!(page_allocator_info_record, *mut u8) as u64;
         // SAFETY: the claim below made this extent ours; nothing uses it now.
-        unsafe { page_allocator_release(allocator, physical, PAGES, OWNER_DRIVER) != 0 }
+        unsafe { page_allocator_release(allocator, physical, pages, OWNER_DRIVER) != 0 }
     }
 
-    /// Claim the arena and return its physical address and checked alias.
+    /// An arena: its physical address, checked alias and number of pages.
+    type Claim = (u64, u64, u64);
+
+    /// Claim an arena, halved until the machine has a free range that large.
     /// The paging lock covers only this; the device is not used meanwhile.
-    fn claim() -> Result<(u64, u64), u32> {
+    fn claim() -> Result<Claim, u32> {
         let allocator = kernel_symbol_pointer!(page_allocator_info_record, *mut u8) as u64;
         let context = kernel_symbol_pointer!(kernel_elf64_direct_alias_context, *const u8) as u64;
         let mut physical = 0u64;
         // SAFETY: startup initialized both records, and the lock is held.
         unsafe {
-            if page_allocator_allocate(allocator, PAGES, 1, OWNER_DRIVER,
-                                       addr_of_mut!(physical) as u64) == 0 {
-                return Err(NO_ARENA);
+            let mut pages = MOST_PAGES;
+            while page_allocator_allocate(allocator, pages, 1, OWNER_DRIVER,
+                                          addr_of_mut!(physical) as u64) == 0 {
+                pages /= 2;
+                if pages < FEWEST_PAGES {
+                    return Err(NO_ARENA);
+                }
             }
             let owned = physical != 0
-                && physical.checked_add(PAGES * 4096).is_some_and(|end| {
+                && physical.checked_add(pages * 4096).is_some_and(|end| {
                     page_access_owner_contains(allocator, physical, end, OWNER_DRIVER) == 0
                 });
             let alias = if owned {
-                page_allocator_mapping_resolve_direct_alias(physical, PAGES, context)
+                page_allocator_mapping_resolve_direct_alias(physical, pages, context)
             } else {
                 0
             };
             if alias == 0 {
-                return Err(if release(physical) { NO_ARENA } else { NOT_RELEASED });
+                return Err(if release(physical, pages) { NO_ARENA } else { NOT_RELEASED });
             }
-            Ok((physical, alias))
+            Ok((physical, alias, pages))
         }
     }
 
     /// Fill the namespace, then check the deferred rows and the file.
-    fn build(namespace: u64, arena: u64, found: &Found) -> Result<(), u32> {
+    fn build(namespace: u64, arena: u64, pages: u64, found: &Found) -> Result<(), u32> {
         let reader = found.geometry.reader;
         let sparse = kernel_symbol_pointer!(ext4_namespace_sparse, *mut u8);
         // SAFETY: startup owns the namespace, which holds the header, all rows
@@ -334,7 +342,7 @@ mod mount {
         unsafe {
             (namespace as *mut Header).write(Header {
                 arena,
-                capacity: CACHE_BYTES as u32,
+                capacity: (pages * 4096) as u32,
                 used: 0,
                 block_size: reader.block_size,
                 inode_count: reader.inode_count,
@@ -384,15 +392,15 @@ mod mount {
         // SAFETY: only the boot processor uses this record.
         let found = unsafe { addr_of_mut!(FOUND).read() }.ok_or(NO_ARENA)?;
         let namespace = kernel_symbol_pointer!(ext4_namespace, *mut u8) as u64;
-        let (physical, arena) = locked(claim).ok_or(NO_ARENA)??;
-        let result = build(namespace, arena, &found);
+        let (physical, arena, pages) = locked(claim).ok_or(NO_ARENA)??;
+        let result = build(namespace, arena, pages, &found);
         // SAFETY: these fields lie in the header written by `build`.
         unsafe {
             let count = (namespace + NAMESPACE_COUNT) as *mut u32;
             let Err(status) = result else { return Ok(count.read()) };
             count.write(0);
             (namespace as *mut u64).write(0);
-            Err(if locked(|| release(physical)) == Some(true) { status } else { NOT_RELEASED })
+            Err(if locked(|| release(physical, pages)) == Some(true) { status } else { NOT_RELEASED })
         }
     }
 

@@ -313,6 +313,13 @@ pub fn current_root(first: u64) -> u64 {
     }
 }
 
+/// Whether a living process maps file contents in this physical range.
+pub fn maps_file(start: u64, end: u64) -> bool {
+    let maps = |root| memory::has_borrowed_mapping(root, start, end);
+    maps(memory::current_root())
+        || table().parked().any(|process| maps(if process.root == 0 { first_root() } else { process.root }))
+}
+
 /// The working directories of the processes that are not running.
 pub fn parked_directories() -> impl Iterator<Item = u64> {
     let table = table();

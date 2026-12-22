@@ -17,7 +17,7 @@ const EXT4_FD_POSITION_OFFSET: usize = 0;
 const EXT4_FD_NODE_OFFSET: usize = 24;
 const NODE_SIZE_OFFSET: u64 = 20;
 const NODE_DATA_OFFSET: u64 = 32;
-const EXT4_CACHE_BYTES: u64 = 4 * 1024 * 1024;
+const EXT4_CACHE_BYTES: u64 = 64 << 20;
 const WRITE_MAX_BYTES: u64 = 4096;
 
 const COMPLETED: u32 = 1;

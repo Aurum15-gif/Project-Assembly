@@ -808,10 +808,13 @@ pub mod kernel {
         alias.checked_sub(offset)
     }
 
-    /// Whether the current process maps any part of this physical range as
-    /// borrowed file backing, including pages protected PROT_NONE.
-    pub fn has_borrowed_mapping(physical_start: u64, physical_end: u64) -> bool {
-        with_current(|space| space.has_borrowed_mapping(physical_start, physical_end))
+    /// Whether the address space with this root maps any part of this physical
+    /// range as borrowed file backing, including pages protected PROT_NONE.
+    pub fn has_borrowed_mapping(root: u64, physical_start: u64, physical_end: u64) -> bool {
+        with_current(|space| {
+            space.root = root;
+            space.has_borrowed_mapping(physical_start, physical_end)
+        })
     }
 
     /// A zeroed frame of the pool, or zero when it is empty.
@@ -935,15 +938,11 @@ pub mod kernel {
 }
 
 /// Host-side ext4 harness builds do not create hardware page tables. Treat
-/// arena pointers as their own addresses and report no process PTE aliases.
+/// arena pointers as their own addresses.
 #[cfg(not(target_os = "none"))]
 pub mod kernel {
     pub fn physical(alias: u64) -> Option<u64> {
         Some(alias)
-    }
-
-    pub fn has_borrowed_mapping(_physical_start: u64, _physical_end: u64) -> bool {
-        false
     }
 }
 

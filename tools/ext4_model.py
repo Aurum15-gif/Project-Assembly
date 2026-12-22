@@ -7,7 +7,7 @@ from dataclasses import dataclass, replace
 import struct
 
 
-EXT4_CACHE_BYTES = 4 * 1024 * 1024
+EXT4_CACHE_BYTES = 64 * 1024 * 1024
 
 
 def ext4_directory_records(
