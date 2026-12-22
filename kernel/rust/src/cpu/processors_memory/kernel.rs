@@ -16,7 +16,7 @@ use crate::mm::walk::{paging_walk_virtual, ERROR_NOT_PRESENT};
 use crate::serial::hardware::{arch_serial_write, arch_serial_write_hex64, kernel_halt};
 use core::arch::asm;
 use core::ffi::CStr;
-use core::mem::{size_of, zeroed};
+use core::mem::{offset_of, size_of, zeroed};
 use core::ptr::{addr_of, addr_of_mut};
 use core::sync::atomic::{AtomicU64, Ordering::SeqCst};
 
@@ -90,16 +90,19 @@ const _: () = {
     assert!(size_of::<Transaction>() == 136);
     assert!(size_of::<Adapter>() == 40);
     assert!(size_of::<InitContext>() == 88);
+    // The mapping code rejects records that are not aligned like this.
+    assert!(offset_of!(Work, transaction) % 16 == 0);
+    assert!(offset_of!(Work, init) % 16 == 0);
 };
 
 /// The records that the mapping code works on.
 #[repr(C, align(16))]
 struct Work {
+    active: PagingInfo,
     transaction: Transaction,
     adapter: Adapter,
-    unmap: PagingSpaceUnmapContext,
     init: InitContext,
-    active: PagingInfo,
+    unmap: PagingSpaceUnmapContext,
 }
 
 // SAFETY: the records hold only integers.
@@ -308,7 +311,7 @@ fn map(slot: u32) -> Result<(), u32> {
         map_page: address!(ap_startup_map_page),
         verify_page: address!(ap_startup_verify_page),
         cookie: record,
-        unmap_context: work.cast::<u8>().wrapping_add(core::mem::offset_of!(Work, unmap)) as u64,
+        unmap_context: work.cast::<u8>().wrapping_add(offset_of!(Work, unmap)) as u64,
         flags: CONTEXT_VALID,
         reserved: 0,
     };
