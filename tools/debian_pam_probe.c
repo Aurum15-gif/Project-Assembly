@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <dlfcn.h>
 
 typedef struct pam_handle pam_handle_t;
 
@@ -45,6 +46,50 @@ extern int pam_get_item(const pam_handle_t *, int, const void **);
 extern int pam_authenticate(pam_handle_t *, int);
 extern int pam_end(pam_handle_t *, int);
 extern const char *pam_strerror(pam_handle_t *, int);
+
+static void inspect_auth_module(const char *name) {
+    char path[256];
+    int length = snprintf(path, sizeof(path),
+        "/lib/x86_64-linux-gnu/security/%s", name);
+    if (length < 0 || (size_t)length >= sizeof(path)) {
+        fprintf(stderr, "PA_PAM_PROBE_PATH_INVALID=%s\n", name);
+        return;
+    }
+
+    dlerror();
+    void *handle = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+    if (handle == NULL) {
+        const char *error = dlerror();
+        fprintf(stderr, "PA_PAM_PROBE_DLOPEN_FAILED=%s %s\n",
+            name, error != NULL ? error : "unknown loader error");
+        return;
+    }
+
+    dlerror();
+    void *function = dlsym(handle, "pam_sm_authenticate");
+    const char *error = dlerror();
+    if (error != NULL || function == NULL) {
+        fprintf(stderr, "PA_PAM_PROBE_SYMBOL_MISSING=%s %s\n",
+            name, error != NULL ? error : "null symbol");
+    } else {
+        fprintf(stderr, "PA_PAM_PROBE_SYMBOL_OK=%s\n", name);
+    }
+
+    dlclose(handle);
+}
+
+static void inspect_auth_modules(void) {
+    static const char *const modules[] = {
+        "pam_faildelay.so",
+        "pam_nologin.so",
+        "pam_unix.so",
+        "pam_deny.so",
+        "pam_permit.so",
+    };
+    for (size_t index = 0; index < sizeof(modules) / sizeof(modules[0]); ++index) {
+        inspect_auth_module(modules[index]);
+    }
+}
 
 static int diagnostic_conversation(
     int count,
@@ -103,6 +148,7 @@ fail:
 }
 
 int main(void) {
+    inspect_auth_modules();
     const char *password = getenv("PA_STAGE7_PROBE_PASSWORD");
     const struct pam_conv conversation = {
         .conv = diagnostic_conversation,
