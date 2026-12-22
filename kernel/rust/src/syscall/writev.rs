@@ -175,6 +175,15 @@ fn write_console_iovecs(address: u64, count: u64, total: u64) -> i64 {
 pub fn kernel_user_writev(frame: &mut IrqFrame) -> u32 {
     let fd = u64::from(frame.rdi as u32);
     let state = fd_table::kernel_user_fd_state_impl(fd);
+    if super::event_files::system_file(state).is_some() {
+        let count = if frame.rdx > IOV_MAX { Err(ERRNO_EINVAL) } else { validate_iovecs(frame.rsi, frame.rdx) };
+        let result = match count {
+            Ok(_) => super::event_files::write_system_file(state, frame.rsi, frame.rdx),
+            Err(error) => error,
+        };
+        frame.rax = result as u64;
+        return COMPLETED;
+    }
     let kind = match classify_writev_descriptor(state) {
         Ok(value) => value,
         Err(error) => {

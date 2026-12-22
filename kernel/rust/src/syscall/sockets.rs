@@ -1,10 +1,11 @@
-//! Linux Unix sockets: connected pairs, and servers with a name.
+//! Linux Unix sockets: connected pairs, and servers with a name. Netlink
+//! sockets for news about devices, which the kernel and programs send.
 //!
 //! Data waits at its receiver in a ring of records. Each record keeps who sent
 //! it and may carry open files. A name is the inode of a file, or abstract.
 //! Other address families do not exist yet.
 
-use super::fd_table;
+use super::{fd_table, packet_filter::{self, Step}};
 
 const SOCKETS: usize = 64;
 const BATCHES: usize = 32;
@@ -16,7 +17,7 @@ const PAGE: u32 = 4096;
 const PAGES: usize = 4;
 const CAPACITY: u32 = PAGE * PAGES as u32;
 /// The size of a record without its data.
-const HEADER: u32 = 20;
+const HEADER: u32 = 28;
 /// A stream takes data when this much fits.
 const PIECE: u32 = 4096;
 const PATH: usize = 108;
@@ -38,6 +39,33 @@ const ECONNREFUSED: i64 = -111;
 /// The process, user and group that sent something.
 type Sender = [u32; 3];
 
+/// A netlink address: the number of one socket, and a bit for every group.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Address {
+    port: u32,
+    groups: u32,
+}
+
+impl Address {
+    /// The kernel, and what a new socket has.
+    const NONE: Self = Self { port: 0, groups: 0 };
+}
+
+/// What a netlink socket has besides its queue.
+#[derive(Clone, Copy)]
+struct Netlink {
+    own: Address,
+    /// Where messages without an address go.
+    to: Address,
+    /// Made as `SOCK_RAW`, which makes no difference.
+    raw: bool,
+    /// A message did not fit. The next call tells.
+    overrun: bool,
+    /// The page of its filter, or zero.
+    filter: u64,
+    steps: usize,
+}
+
 #[derive(Clone, Copy)]
 struct Record {
     /// The bytes that have not been read.
@@ -45,6 +73,7 @@ struct Record {
     /// One more than the number of the batch of files, or zero.
     batch: u32,
     sender: Sender,
+    from: Address,
 }
 
 #[derive(Clone, Copy)]
@@ -106,17 +135,19 @@ impl Queue {
 
     fn put_header(&mut self, record: Record) {
         let [process, user, group] = record.sender;
-        let words = [record.left, record.batch, process, user, group];
+        let Address { port, groups } = record.from;
+        let words = [record.left, record.batch, process, user, group, port, groups];
         self.put(words.as_ptr().cast(), HEADER);
     }
 
     /// The record that is read next.
     fn next(&mut self) -> Option<Record> {
         if self.front.is_none() && self.used >= HEADER {
-            let mut words = [0u32; 5];
+            let mut words = [0u32; 7];
             self.take(words.as_mut_ptr().cast(), HEADER);
-            let [left, batch, process, user, group] = words;
-            self.front = Some(Record { left, batch, sender: [process, user, group] });
+            let [left, batch, process, user, group, port, groups] = words;
+            let from = Address { port, groups };
+            self.front = Some(Record { left, batch, sender: [process, user, group], from });
         }
         self.front
     }
@@ -163,6 +194,7 @@ struct Socket {
     waiting: [usize; WAITING],
     waiting_count: usize,
     backlog: usize,
+    netlink: Option<Netlink>,
     /// Counts everything that a waiting program could notice.
     changes: u32,
 }
@@ -172,7 +204,8 @@ impl Socket {
         used: false, users: 0, kind: 0, nonblocking: false, listening: false, bound: false,
         wants_senders: false, ended_in: false, ended_out: false, connected: false, peer: 0,
         owner: [0; 3], peer_owner: [0; 3], name: Name::NONE, file: 0, queue: Queue::EMPTY,
-        waiting: [0; WAITING], waiting_count: 0, backlog: 0, changes: 0,
+        waiting: [0; WAITING], waiting_count: 0, backlog: 0,
+        netlink: None, changes: 0,
     };
 
     fn note(&mut self) {
@@ -200,6 +233,7 @@ struct Received {
     length: u64,
     batch: u32,
     sender: Sender,
+    from: Address,
 }
 
 struct Sockets {
@@ -383,7 +417,7 @@ impl Sockets {
             }
             total as u32
         };
-        receiver.queue.put_header(Record { left: length, batch, sender });
+        receiver.queue.put_header(Record { left: length, batch, sender, from: Address::NONE });
         fill(&mut receiver.queue, length);
         receiver.note();
         Ok(length)
@@ -393,9 +427,10 @@ impl Sockets {
     fn receive(
         &mut self, index: usize, most: u64, peek: bool, mut store: impl FnMut(&mut Queue, u32),
     ) -> Result<Received, i64> {
+        self.take_overrun(index)?;
         let socket = *self.at(index);
         let mut queue = socket.queue;
-        let mut result = Received { bytes: 0, length: 0, batch: 0, sender: [0; 3] };
+        let mut result = Received { bytes: 0, length: 0, batch: 0, sender: [0; 3], from: Address::NONE };
         if !queue.has_data() {
             return match socket.kind {
                 _ if socket.ended_in => Ok(result),
@@ -433,7 +468,8 @@ impl Sockets {
             queue.skip(record.left - part);
             queue.front = None;
             result = Received {
-                bytes: part.into(), length: record.left.into(), batch: record.batch, sender: record.sender,
+                bytes: part.into(), length: record.left.into(), batch: record.batch,
+                sender: record.sender, from: record.from,
             };
         }
         if peek {
@@ -480,6 +516,9 @@ impl Sockets {
                 free_page(page);
             }
         }
+        if let Some(Netlink { filter: page @ 1.., .. }) = socket.netlink {
+            free_page(page);
+        }
         *self.at(index) = Socket::FREE;
         for other in self.list.iter_mut().filter(|other| other.used && other.peer == index + 1) {
             other.peer = 0;
@@ -498,6 +537,7 @@ impl Sockets {
     fn readiness(&self, index: usize) -> u16 {
         const POLLIN: u16 = 0x001;
         const POLLOUT: u16 = 0x004;
+        const POLLERR: u16 = 0x008;
         const POLLHUP: u16 = 0x010;
         const POLLRDHUP: u16 = 0x2000;
         let Some(socket) = self.list.get(index) else { return 0 };
@@ -511,6 +551,9 @@ impl Sockets {
         if socket.ended_in {
             ready |= POLLRDHUP;
         }
+        if socket.netlink.is_some_and(|netlink| netlink.overrun) {
+            ready |= POLLERR;
+        }
         let ended = socket.ended_in && socket.ended_out;
         if ended || (socket.kind != DATAGRAM && !socket.connected) {
             ready |= POLLHUP;
@@ -520,6 +563,141 @@ impl Sockets {
             ready |= POLLOUT;
         }
         ready
+    }
+
+    /// Give a netlink socket its number and groups. Number zero lets the kernel
+    /// choose, preferably that of the process.
+    fn bind_netlink(&mut self, index: usize, wanted: Address, process: u32) -> Result<(), i64> {
+        let Some(mut netlink) = self.at(index).netlink else { return Err(EINVAL) };
+        if netlink.own.port != 0 {
+            if wanted.port != 0 && wanted.port != netlink.own.port {
+                return Err(EINVAL);
+            }
+        } else if wanted.port != 0 {
+            if self.find_netlink(wanted.port).is_some() {
+                return Err(EADDRINUSE);
+            }
+            netlink.own.port = wanted.port;
+        } else {
+            const LAST: u32 = -4097i32 as u32;
+            netlink.own.port = core::iter::once(process).chain((0..=LAST).rev())
+                .find(|&port| self.find_netlink(port).is_none()).ok_or(EADDRINUSE)?;
+        }
+        netlink.own.groups = wanted.groups;
+        self.at(index).netlink = Some(netlink);
+        Ok(())
+    }
+
+    fn find_netlink(&self, port: u32) -> Option<usize> {
+        self.list.iter().position(|socket| {
+            socket.used && socket.netlink.is_some_and(|netlink| netlink.own.port == port)
+        })
+    }
+
+    /// Report once that a message was lost.
+    fn take_overrun(&mut self, index: usize) -> Result<(), i64> {
+        let socket = self.at(index);
+        match &mut socket.netlink {
+            Some(netlink) if netlink.overrun => {
+                netlink.overrun = false;
+                socket.note();
+                Err(ENOBUFS)
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Put a message into the queue of one netlink socket, as much of it as its
+    /// filter keeps. Returns false if there is no room.
+    fn deliver(
+        &mut self, index: usize, length: u32, sender: Sender, from: Address,
+        fill: &impl Fn(&mut Queue, u32),
+    ) -> bool {
+        if self.add_pages(index).is_err() {
+            return false;
+        }
+        let socket = self.at(index);
+        let Some(netlink) = socket.netlink else { return true };
+        if socket.queue.used + HEADER + length > CAPACITY {
+            return false;
+        }
+        // Behind the used part nobody sees the message until it is counted.
+        let mut queue = socket.queue;
+        queue.put_header(Record { left: length, batch: 0, sender, from });
+        let start = queue.head + queue.used;
+        fill(&mut queue, length);
+        let mut kept = length;
+        if netlink.filter != 0 {
+            let steps = page_address(netlink.filter) as *const Step;
+            // SAFETY: the page holds this many valid steps, and it belongs to
+            // the socket for as long as this call runs.
+            let steps = unsafe { core::slice::from_raw_parts(steps, netlink.steps) };
+            kept = length.min(packet_filter::run(steps, length, |place| {
+                let mut byte = None;
+                if place < length {
+                    // SAFETY: `each_place` gives a byte in a page of the queue.
+                    queue.each_place(start + place, 1, |at, _, _| byte = Some(unsafe { at.read() }));
+                }
+                byte
+            }));
+            if kept == 0 && length != 0 {
+                return true;
+            }
+        }
+        let mut queue = socket.queue;
+        queue.put_header(Record { left: kept, batch: 0, sender, from });
+        queue.used += kept;
+        socket.queue = queue;
+        socket.note();
+        true
+    }
+
+    /// Give a message to everyone who listens to a group. Who has no room is
+    /// told that something is missing.
+    fn tell_group(
+        &mut self, except: Option<usize>, length: u32, sender: Sender, from: Address,
+        fill: &impl Fn(&mut Queue, u32),
+    ) {
+        for index in (0..SOCKETS).filter(|&index| Some(index) != except) {
+            let listens = |netlink: Netlink| netlink.own.groups & from.groups != 0;
+            if !self.at(index).netlink.is_some_and(listens) || self.deliver(index, length, sender, from, fill) {
+                continue;
+            }
+            let socket = self.at(index);
+            if let Some(netlink) = &mut socket.netlink {
+                netlink.overrun = true;
+            }
+            socket.note();
+        }
+    }
+
+    /// Send from a netlink socket to a group, one socket, or both.
+    fn send_netlink(
+        &mut self, index: usize, to: Address, total: u64, sender: Sender, process: u32,
+        fill: &impl Fn(&mut Queue, u32),
+    ) -> Result<u32, i64> {
+        if total > u64::from(CAPACITY - HEADER) {
+            return Err(EMSGSIZE);
+        }
+        let length = total as u32;
+        let own = |sockets: &mut Self| sockets.at(index).netlink.map_or(Address::NONE, |netlink| netlink.own);
+        if own(self).port == 0 {
+            let groups = own(self).groups;
+            self.bind_netlink(index, Address { port: 0, groups }, process)?;
+        }
+        // Like Linux, use only the first of the groups.
+        let from = Address { port: own(self).port, groups: to.groups & to.groups.wrapping_neg() };
+        if from.groups != 0 {
+            self.tell_group(Some(index), length, sender, from, fill);
+        }
+        // The kernel takes messages too, but none that it knows.
+        if to.port != 0 {
+            let target = self.find_netlink(to.port).ok_or(ECONNREFUSED)?;
+            if !self.deliver(target, length, sender, from, fill) {
+                return Err(EAGAIN);
+            }
+        }
+        Ok(length)
     }
 
     fn new_batch(&mut self, states: &[u32]) -> Option<u32> {
@@ -582,6 +760,14 @@ fn sockets() -> &'static mut Sockets {
     // SAFETY: system calls run one at a time, and no caller keeps this
     // reference while it calls something that takes another one.
     unsafe { &mut *core::ptr::addr_of_mut!(TABLE) }
+}
+
+/// Send a message of the kernel about a device to everyone who listens.
+pub(super) fn announce(message: &[u8]) {
+    const KERNEL: Address = Address { port: 0, groups: 1 };
+    sockets().tell_group(None, message.len() as u32, [0; 3], KERNEL, &|queue, length| {
+        queue.put(message.as_ptr(), length);
+    });
 }
 
 /// What `poll` reports, of the asked events and the ones that are always told.
@@ -667,6 +853,9 @@ mod calls {
     const SOL_SOCKET: u32 = 1;
     const SCM_RIGHTS: u32 = 1;
     const SCM_CREDENTIALS: u32 = 2;
+    const AF_NETLINK: u16 = 16;
+    const NETLINK_KOBJECT_UEVENT: u32 = 15;
+    const NETLINK_ADDRESS: u64 = 12;
 
     fn readable(address: u64, length: u64) -> Result<(), i64> {
         if kernel_user_range_readable(address, length) != 0 { Ok(()) } else { Err(EFAULT) }
@@ -750,6 +939,25 @@ mod calls {
         Ok(open(fd, index, flags))
     }
 
+    pub(crate) fn create_netlink(flags: u32, protocol: u32) -> Result<i64, i64> {
+        const EPROTONOSUPPORT: i64 = -93;
+        const ESOCKTNOSUPPORT: i64 = -94;
+        let raw = match flags & 0xf {
+            3 => true,
+            2 => false,
+            _ => return Err(ESOCKTNOSUPPORT),
+        };
+        if protocol != NETLINK_KOBJECT_UEVENT {
+            return Err(EPROTONOSUPPORT);
+        }
+        let fd = free_descriptor(0)?;
+        let index = sockets().create(DATAGRAM, caller())?;
+        sockets().at(index).netlink = Some(Netlink {
+            own: Address::NONE, to: Address::NONE, raw, overrun: false, filter: 0, steps: 0,
+        });
+        Ok(open(fd, index, flags))
+    }
+
     pub(crate) fn create_pair(flags: u32, protocol: u32, fds: u64) -> Result<i64, i64> {
         let kind = kind(flags, protocol)?;
         writable(fds, 8)?;
@@ -792,6 +1000,17 @@ mod calls {
         Ok(name)
     }
 
+    fn read_address(address: u64, length: u64) -> Result<Address, i64> {
+        if u64::from(length as u32) < NETLINK_ADDRESS {
+            return Err(EINVAL);
+        }
+        let [family, port, groups] = load::<[u32; 3]>(address)?;
+        if family as u16 != AF_NETLINK {
+            return Err(EINVAL);
+        }
+        Ok(Address { port, groups })
+    }
+
     /// The path of a name in the filesystem, or nothing if it is abstract.
     fn path(name: &Name) -> Option<&[u8]> {
         let path = name.bytes().split(|&byte| byte == 0).next()?;
@@ -813,23 +1032,39 @@ mod calls {
         if address == 0 {
             return Ok(());
         }
-        let room = u32::try_from(load::<i32>(length_address)?).map_err(|_| EINVAL)? as usize;
         let mut record = [0u8; PATH + 2];
-        let whole = name.length + 2;
         for (slot, byte) in record.iter_mut().zip([1, 0].iter().chain(name.bytes())) {
             *slot = *byte;
         }
-        let stored = whole.min(room);
+        write_record(record.get(..name.length + 2).unwrap_or(&record), address, length_address)
+    }
+
+    fn write_record(record: &[u8], address: u64, length_address: u64) -> Result<(), i64> {
+        let room = u32::try_from(load::<i32>(length_address)?).map_err(|_| EINVAL)? as usize;
+        let stored = record.len().min(room);
         if stored != 0 {
             writable(address, stored as u64)?;
         }
         for (offset, byte) in record.iter().take(stored).enumerate() {
             store(address + offset as u64, *byte)?;
         }
-        store(length_address, whole as u32)
+        store(length_address, record.len() as u32)
+    }
+
+    fn write_address(from: Address, address: u64, length_address: u64) -> Result<(), i64> {
+        if address == 0 {
+            return Ok(());
+        }
+        let mut record = [0u8; NETLINK_ADDRESS as usize];
+        let words = [u32::from(AF_NETLINK), from.port, from.groups];
+        for (slot, byte) in record.iter_mut().zip(words.iter().flat_map(|word| word.to_le_bytes())) {
+            *slot = byte;
+        }
+        write_record(&record, address, length_address)
     }
 
     /// The memory of the program that a message is copied from or to.
+    #[derive(Clone, Copy)]
     struct Buffers {
         list: u64,
         count: u64,
@@ -962,6 +1197,22 @@ mod calls {
     fn send(
         index: usize, address: u64, address_length: u64, mut buffers: Buffers, extra: &Extra,
     ) -> Result<u32, i64> {
+        if let Some(netlink) = sockets().at(index).netlink {
+            let to = if address == 0 || address_length == 0 {
+                netlink.to
+            } else {
+                read_address(address, address_length)?
+            };
+            let [process, user, _] = caller();
+            if to != Address::NONE && user != 0 {
+                return Err(EPERM);
+            }
+            return sockets().send_netlink(index, to, buffers.total, extra.sender, process, &|queue, length| {
+                // Everyone who listens gets a copy.
+                let mut buffers = buffers;
+                buffers.advance(length, |base, part| queue.put(base as *const u8, part));
+            });
+        }
         let mut target = None;
         if address != 0 && address_length != 0 {
             let name = read_name(address, address_length)?;
@@ -1059,7 +1310,9 @@ mod calls {
         };
         sockets().lose(received.batch);
         close_lost_files();
-        if frame.r8 != 0 {
+        if sockets().at(index).netlink.is_some() {
+            write_address(received.from, frame.r8, frame.r9)?;
+        } else if frame.r8 != 0 {
             store(frame.r9, 0u32)?;
         }
         Ok(if flags & MSG_TRUNC != 0 { received.length } else { received.bytes } as i64)
@@ -1095,7 +1348,7 @@ mod calls {
         let index = socket_of(frame.rdi)?;
         let (message, flags) = (frame.rsi, frame.rdx as u32);
         writable(message, 56)?;
-        let [_, _, list, count, control, room, _] = load::<[u64; 7]>(message)?;
+        let [name, _, list, count, control, room, _] = load::<[u64; 7]>(message)?;
         let room = if control == 0 { 0 } else { room };
         if room != 0 {
             writable(control, room)?;
@@ -1104,7 +1357,7 @@ mod calls {
             Ok(received) => received,
             Err(error) => return Err(finish(frame.rdi, flags, error)),
         };
-        let Socket { wants_senders, kind, .. } = *sockets().at(index);
+        let Socket { wants_senders, kind, netlink, .. } = *sockets().at(index);
         let mut used = 0;
         let mut told = 0;
         if wants_senders {
@@ -1129,7 +1382,11 @@ mod calls {
         if kind != STREAM && received.length > received.bytes {
             told |= MSG_TRUNC;
         }
-        store(message + 8, 0u32)?;
+        if netlink.is_some() && name != 0 {
+            write_address(received.from, name, message + 8)?;
+        } else {
+            store(message + 8, 0u32)?;
+        }
         store(message + 40, used)?;
         store(message + 48, told | flags & MSG_CMSG_CLOEXEC)?;
         Ok(if flags & MSG_TRUNC != 0 { received.length } else { received.bytes } as i64)
@@ -1140,6 +1397,9 @@ mod calls {
             return Err(EINVAL);
         }
         let index = socket_of(frame.rdi)?;
+        if sockets().at(index).netlink.is_some() {
+            return Err(EOPNOTSUPP);
+        }
         let fd = free_descriptor(0)?;
         let new = match sockets().accept(index) {
             Ok(new) => new,
@@ -1155,7 +1415,8 @@ mod calls {
     }
 
     fn get_option(frame: &IrqFrame) -> Result<i64, i64> {
-        let socket = *sockets().at(socket_of(frame.rdi)?);
+        let index = socket_of(frame.rdi)?;
+        let socket = *sockets().at(index);
         let (level, option, address, length_address) = (frame.rsi as u32, frame.rdx as u32, frame.r10, frame.r8);
         if level != SOL_SOCKET {
             return Err(EOPNOTSUPP);
@@ -1163,7 +1424,11 @@ mod calls {
         let length = u32::try_from(load::<i32>(length_address)?).map_err(|_| EINVAL)?;
         let [process, user, group] = socket.peer_owner;
         let (words, size) = match option {
+            3 if socket.netlink.is_some_and(|netlink| netlink.raw) => ([3, 0, 0], 4),
             3 => ([u32::from(socket.kind), 0, 0], 4),
+            4 if sockets().take_overrun(index).is_err() => ([-ENOBUFS as u32, 0, 0], 4),
+            38 if socket.netlink.is_some() => ([NETLINK_KOBJECT_UEVENT, 0, 0], 4),
+            39 if socket.netlink.is_some() => ([AF_NETLINK.into(), 0, 0], 4),
             // No error waits, and there is no protocol.
             4 | 38 => ([0; 3], 4),
             7 | 8 => ([CAPACITY, 0, 0], 4),
@@ -1186,9 +1451,15 @@ mod calls {
     }
 
     fn set_option(frame: &IrqFrame) -> Result<i64, i64> {
+        const SOL_NETLINK: u32 = 270;
         let index = socket_of(frame.rdi)?;
-        if frame.rsi as u32 != SOL_SOCKET {
-            return Err(EOPNOTSUPP);
+        let is_netlink = sockets().at(index).netlink.is_some();
+        match (frame.rsi as u32, frame.rdx as u32) {
+            (SOL_SOCKET, 26) if is_netlink => return attach_filter(index, frame.r10, frame.r8 as u32),
+            (SOL_SOCKET, 27) if is_netlink => return detach_filter(index),
+            (SOL_NETLINK, option) if is_netlink => return change_group(index, option, frame),
+            (SOL_SOCKET, _) => {}
+            _ => return Err(EOPNOTSUPP),
         }
         if (frame.r8 as u32) < 4 {
             return Err(EINVAL);
@@ -1199,6 +1470,101 @@ mod calls {
             // Sizes, priorities and reuse of addresses change nothing here.
             2 | 7 | 8 | 9 | 12 | 32 | 33 => {}
             _ => return Err(ENOPROTOOPT),
+        }
+        Ok(0)
+    }
+
+    /// Join or leave one group, counted from one.
+    fn change_group(index: usize, option: u32, frame: &IrqFrame) -> Result<i64, i64> {
+        if !matches!(option, 1 | 2) {
+            return Err(ENOPROTOOPT);
+        }
+        if (frame.r8 as u32) < 4 {
+            return Err(EINVAL);
+        }
+        let group = load::<u32>(frame.r10)?;
+        if !(1..=32).contains(&group) {
+            return Err(EINVAL);
+        }
+        if let Some(netlink) = &mut sockets().at(index).netlink {
+            let bit = 1 << (group - 1);
+            if option == 1 { netlink.own.groups |= bit } else { netlink.own.groups &= !bit }
+        }
+        Ok(0)
+    }
+
+    /// `SO_ATTACH_FILTER`: the count of steps, and where they are.
+    fn attach_filter(index: usize, option: u64, length: u32) -> Result<i64, i64> {
+        if length != 16 {
+            return Err(EINVAL);
+        }
+        let [count, address] = load::<[u64; 2]>(option)?;
+        let count = usize::from(count as u16);
+        if !(1..=packet_filter::MOST).contains(&count) {
+            return Err(EINVAL);
+        }
+        readable(address, (count * core::mem::size_of::<Step>()) as u64)?;
+        let page = new_page();
+        if page == 0 {
+            return Err(ENOBUFS);
+        }
+        let place = page_address(page) as *mut Step;
+        // SAFETY: the source was just checked, and the new page has room for
+        // `MOST` steps. Every combination of bits is a step.
+        let steps = unsafe {
+            core::ptr::copy_nonoverlapping(
+                address as *const u8, place.cast(), count * core::mem::size_of::<Step>(),
+            );
+            core::slice::from_raw_parts(place, count)
+        };
+        if !packet_filter::is_valid(steps) {
+            free_page(page);
+            return Err(EINVAL);
+        }
+        let _ = detach_filter(index);
+        if let Some(netlink) = &mut sockets().at(index).netlink {
+            (netlink.filter, netlink.steps) = (page, count);
+        }
+        Ok(0)
+    }
+
+    fn detach_filter(index: usize) -> Result<i64, i64> {
+        const ENOENT: i64 = -2;
+        match &mut sockets().at(index).netlink {
+            Some(netlink) if netlink.filter != 0 => {
+                free_page(core::mem::take(&mut netlink.filter));
+                Ok(0)
+            }
+            _ => Err(ENOENT),
+        }
+    }
+
+    /// The calls about the address of a netlink socket.
+    fn netlink_call(index: usize, netlink: Netlink, frame: &IrqFrame) -> Result<i64, i64> {
+        let (address, length) = (frame.rsi, frame.rdx);
+        let [process, user, _] = caller();
+        match frame.rax {
+            nr::BIND => sockets().bind_netlink(index, read_address(address, length)?, process)?,
+            nr::CONNECT => {
+                readable(address, 2)?;
+                let to = if length >= 2 && load::<u16>(address)? == 0 {
+                    Address::NONE
+                } else {
+                    read_address(address, length)?
+                };
+                if to != Address::NONE && user != 0 {
+                    return Err(EPERM);
+                }
+                if netlink.own.port == 0 {
+                    sockets().bind_netlink(index, netlink.own, process)?;
+                }
+                if let Some(netlink) = &mut sockets().at(index).netlink {
+                    netlink.to = to;
+                }
+            }
+            nr::GETSOCKNAME => write_address(netlink.own, address, length)?,
+            nr::GETPEERNAME => write_address(netlink.to, address, length)?,
+            _ => return Err(EOPNOTSUPP),
         }
         Ok(0)
     }
@@ -1216,6 +1582,9 @@ mod calls {
             _ => {}
         }
         let index = socket_of(frame.rdi)?;
+        if let Some(netlink) = sockets().at(index).netlink {
+            return netlink_call(index, netlink, frame);
+        }
         match frame.rax {
             nr::BIND => {
                 let name = read_name(address, length)?;
@@ -1254,7 +1623,7 @@ mod calls {
 }
 
 #[cfg(not(test))]
-pub(super) use calls::{call, create, create_pair, is_socket, read_or_write, send_call};
+pub(super) use calls::{call, create, create_netlink, create_pair, is_socket, read_or_write, send_call};
 
 #[cfg(test)]
 mod tests {
@@ -1421,6 +1790,90 @@ mod tests {
         assert_eq!(receive(&mut sockets, other, 8).unwrap().0, b"bye");
         assert_eq!(receive(&mut sockets, other, 8).unwrap().0, b"");
         assert_eq!(send(&mut sockets, other, b"x", 0), Err(EPIPE));
+    }
+
+    fn listener(sockets: &mut Sockets, port: u32, groups: u32) -> usize {
+        let index = sockets.create(DATAGRAM, ME).unwrap();
+        sockets.at(index).netlink = Some(Netlink {
+            own: Address::NONE, to: Address::NONE, raw: true, overrun: false, filter: 0, steps: 0,
+        });
+        sockets.bind_netlink(index, Address { port, groups }, 7).unwrap();
+        index
+    }
+
+    fn tell(sockets: &mut Sockets, from: usize, to: Address, text: &[u8]) -> Result<u32, i64> {
+        sockets.send_netlink(from, to, text.len() as u64, ME, 7, &|queue, length| {
+            queue.put(text.as_ptr(), length);
+        })
+    }
+
+    #[test]
+    fn news_reach_a_group_or_one_socket() {
+        let mut sockets = new();
+        let first = listener(&mut sockets, 0, 1);
+        let second = listener(&mut sockets, 0, 3);
+        let own = |sockets: &mut Sockets, index| sockets.at(index).netlink.unwrap().own;
+        // The first gets the number of its process, the second another one.
+        assert_eq!(own(&mut sockets, first).port, 7);
+        let port = own(&mut sockets, second).port;
+        assert!(port > i32::MAX as u32);
+        assert_eq!(sockets.bind_netlink(first, Address { port, groups: 0 }, 7), Err(EINVAL));
+        // Only the second listens to group 2, and nobody hears itself.
+        tell(&mut sockets, first, Address { port: 0, groups: 2 }, b"group").unwrap();
+        tell(&mut sockets, second, Address { port: 0, groups: 2 }, b"echo").unwrap();
+        tell(&mut sockets, first, Address { port, groups: 0 }, b"you").unwrap();
+        assert_eq!(receive(&mut sockets, first, 9).err(), Some(EAGAIN));
+        for (text, groups) in [(&b"group"[..], 2), (b"you", 0)] {
+            assert_eq!(sockets.readiness(second) & 1, 1);
+            let (bytes, received) = receive(&mut sockets, second, 9).unwrap();
+            assert_eq!((&bytes[..], received.sender), (text, ME));
+            assert_eq!(received.from, Address { port: 7, groups });
+        }
+        let nobody = Address { port: 99, groups: 0 };
+        assert_eq!(tell(&mut sockets, first, nobody, b"x"), Err(ECONNREFUSED));
+        assert_eq!(tell(&mut sockets, first, Address::NONE, b"kernel"), Ok(6));
+    }
+
+    #[test]
+    fn a_slow_listener_learns_that_news_were_lost() {
+        let mut sockets = new();
+        let slow = listener(&mut sockets, 1, 1);
+        let from = listener(&mut sockets, 2, 0);
+        let news = Address { port: 0, groups: 1 };
+        for _ in 0..3 {
+            tell(&mut sockets, from, news, &[1; 7000]).unwrap();
+        }
+        assert_eq!(sockets.readiness(slow) & 9, 9);
+        assert_eq!(receive(&mut sockets, slow, 9).err(), Some(ENOBUFS));
+        assert_eq!(receive(&mut sockets, slow, 9).unwrap().1.length, 7000);
+        assert_eq!(receive(&mut sockets, slow, 9).unwrap().1.length, 7000);
+        assert_eq!(receive(&mut sockets, slow, 9).err(), Some(EAGAIN));
+    }
+
+    #[test]
+    fn a_filter_drops_and_shortens_news() {
+        let mut sockets = new();
+        let picky = listener(&mut sockets, 1, 1);
+        let from = listener(&mut sockets, 2, 0);
+        // Keep three bytes of what starts with an "a".
+        let steps = [(0x30, 0, 0, 0), (0x15, 0, 1, 0x61), (6, 0, 0, 3), (6, 0, 0, 0)]
+            .map(|(code, yes, no, value)| Step { code, yes, no, value });
+        assert!(packet_filter::is_valid(&steps));
+        let page = new_page();
+        // SAFETY: the page is new, aligned and larger than the steps.
+        unsafe { (page as *mut [Step; 4]).write(steps) };
+        let netlink = sockets.at(picky).netlink.as_mut().unwrap();
+        (netlink.filter, netlink.steps) = (page, 4);
+        // Enough to pass the end of the ring.
+        for _ in 0..1000 {
+            for text in [&b"add this"[..], b"remove", b"a"] {
+                tell(&mut sockets, from, Address { port: 0, groups: 1 }, text).unwrap();
+            }
+            assert_eq!(receive(&mut sockets, picky, 9).unwrap().0, b"add");
+            assert_eq!(receive(&mut sockets, picky, 9).unwrap().0, b"a");
+            assert_eq!(receive(&mut sockets, picky, 9).err(), Some(EAGAIN));
+        }
+        sockets.end(picky);
     }
 
     #[test]

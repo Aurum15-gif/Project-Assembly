@@ -437,7 +437,8 @@ blocking reads and writes of pipes and eventfds wait for the other side. Up to
 `epoll` instances, with level, edge and one-shot reports, and also `timerfd`
 and `signalfd` (`kernel/rust/src/syscall/event_files.rs`, 32 in all). Unix
 sockets (`kernel/rust/src/syscall/sockets.rs`, 64 in all) work as pairs and
-with names, which are abstract or files that last until a restart. They pass open files and tell who sent something. The
+with names, which are abstract or files that last until a restart. They pass open files and tell who sent something. Netlink sockets exist for news
+about devices only. The
 CPL3 `/init` probe checks separate and shared memory, a pipe wait and exit
 status collection. Resource usage is reported as zero.
 
@@ -602,9 +603,10 @@ are not paced. How long a copy takes on the target PC has not been measured
 ([docs/SCREEN.md](docs/SCREEN.md)).
 
 Programs look up the screen, keyboards and mice in `/sys`
-([docs/SYS.md](docs/SYS.md)). Missing: the netlink socket that tells of new
-devices, and the udev daemon or something in its place, which marks input devices
-as keyboards and mice for compositors.
+([docs/SYS.md](docs/SYS.md)), and a netlink socket carries news about them, with
+filters. Missing: Debian's udev service, which marks input devices as keyboards
+and mice for compositors. It needs `inotify`, which does not exist yet; what else
+it needs has not been tried.
 
 **Test:** a Wayland compositor (cage or weston) shows a window.
 

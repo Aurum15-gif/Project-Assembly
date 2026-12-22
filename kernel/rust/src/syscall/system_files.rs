@@ -22,7 +22,9 @@ const NAME_BYTES: usize = 20;
 #[cfg(not(test))]
 const LONGEST: usize = 256;
 /// Links and files are at most this long.
-const LINE_BYTES: usize = 128;
+const LINE_BYTES: usize = 512;
+/// The longest announcement.
+const NEWS_BYTES: usize = 1024;
 /// More than the directories above any entry.
 const DEEPEST: usize = 8;
 /// Inode numbers that neither a small disk nor `/dev` has.
@@ -42,6 +44,10 @@ enum Text {
     InputName(u8),
     Event(u8),
     EventNumber(u8),
+    /// The codes of one event kind that it can send.
+    Ability(u8, u8),
+    /// Special abilities, such as being a touchpad.
+    Properties(u8),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -107,7 +113,12 @@ const DRM: usize = 14;
 const CARD: usize = 15;
 /// The first row of the first keyboard or mouse.
 const INPUTS: usize = 25;
-const PER_INPUT: usize = 12;
+const PER_INPUT: usize = 14 + ABILITIES.len();
+/// The kinds of events that Linux tells about, by their numbers.
+const ABILITIES: [(&[u8], u8); 9] = [
+    (b"ev", 0), (b"key", 1), (b"rel", 2), (b"abs", 3), (b"msc", 4), (b"led", 0x11), (b"snd", 0x12),
+    (b"ff", 0x15), (b"sw", 5),
+];
 const ITEMS: usize = INPUTS + DEVICES * PER_INPUT;
 const _: () = assert!(ITEMS <= u8::MAX as usize);
 
@@ -157,6 +168,15 @@ const fn table() -> [Item; ITEMS] {
         items[device + 9] = numbered(CLASS_INPUT, b"input", number, link(device));
         items[device + 10] = numbered(CLASS_INPUT, b"event", number, link(event));
         items[device + 11] = numbered(DEV_CHAR, b"13:", 64 + number, link(event));
+        items[device + 12] = item(device, b"properties", File(Text::Properties(own)));
+        let abilities = device + 13;
+        items[abilities] = item(device, b"capabilities", Directory);
+        let mut index = 0;
+        while index < ABILITIES.len() {
+            let (name, kind) = ABILITIES[index];
+            items[abilities + 1 + index] = item(abilities, name, File(Text::Ability(own, kind)));
+            index += 1;
+        }
         number += 1;
     }
     items
@@ -177,13 +197,13 @@ fn name(row: usize) -> &'static [u8] {
 }
 
 /// The text of a file or link.
-struct Line {
-    bytes: [u8; LINE_BYTES],
+struct Line<const MOST: usize = LINE_BYTES> {
+    bytes: [u8; MOST],
     length: usize,
 }
 
-impl Line {
-    const EMPTY: Self = Self { bytes: [0; LINE_BYTES], length: 0 };
+impl<const MOST: usize> Line<MOST> {
+    const EMPTY: Self = Self { bytes: [0; MOST], length: 0 };
 
     fn text(&self) -> &[u8] {
         self.bytes.get(..self.length).unwrap_or(&[])
@@ -194,6 +214,27 @@ impl Line {
             if let Some(slot) = self.bytes.get_mut(self.length) {
                 *slot = byte;
                 self.length += 1;
+            }
+        }
+    }
+
+    fn push_number(&mut self, number: u64, base: u64) {
+        const DIGITS: &[u8; 16] = b"0123456789abcdef";
+        if number >= base {
+            self.push_number(number / base, base);
+        }
+        if let Some(&digit) = DIGITS.get((number % base) as usize) {
+            self.push(&[digit]);
+        }
+    }
+
+    /// Add a set of bits the way Linux writes them: words, the highest first.
+    fn push_bits(&mut self, bits: &[u64]) {
+        let used = bits.iter().rposition(|&word| word != 0).unwrap_or(0);
+        for (index, &word) in bits.iter().enumerate().take(used + 1).rev() {
+            self.push_number(word, 16);
+            if index != 0 {
+                self.push(b" ");
             }
         }
     }
@@ -219,8 +260,21 @@ fn file_text(text: Text, keyboard: bool) -> Line {
             // The bus and identity that EVIOCGID reports.
             line.push(b"PRODUCT=3/0/0/0\nNAME=\"");
             line.push(name);
-            line.push(b"\"\n");
+            line.push(b"\"\nPROP=0\nEV=");
+            line.push_bits(&input::abilities(keyboard, 0));
+            line.push(b"\nKEY=");
+            line.push_bits(&input::abilities(keyboard, 1));
+            if !keyboard {
+                line.push(b"\nREL=");
+                line.push_bits(&input::abilities(keyboard, 2));
+            }
+            line.push(b"\n");
         }
+        Text::Ability(_, kind) => {
+            line.push_bits(&input::abilities(keyboard, kind.into()));
+            line.push(b"\n");
+        }
+        Text::Properties(_) => line.push(b"0\n"),
         Text::InputName(_) => {
             line.push(name);
             line.push(b"\n");
@@ -257,6 +311,12 @@ fn link_text(directory: usize, target: usize) -> Line {
         line.push(b"../");
         above = parent(above);
     }
+    push_way(&mut line, target);
+    line
+}
+
+/// Add the way from the top down to `target`, without a slash before it.
+fn push_way<const MOST: usize>(line: &mut Line<MOST>, target: usize) {
     let mut way = [ROOT; DEEPEST];
     let mut below = target;
     for slot in way.iter_mut().rev() {
@@ -271,7 +331,89 @@ fn link_text(directory: usize, target: usize) -> Line {
         first = false;
         line.push(name(row));
     }
-    line
+}
+
+/// Whether a file describes a whole device. Writing to it announces the device.
+fn is_description(row: usize) -> bool {
+    matches!(
+        body(row),
+        Some(Body::File(Text::FrameBuffer | Text::Card | Text::Input(_) | Text::Event(_)))
+    )
+}
+
+/// Take the first word off a text.
+fn word<'a>(text: &mut &'a [u8]) -> &'a [u8] {
+    let end = text.iter().position(|&byte| byte == b' ').unwrap_or(text.len());
+    let (word, rest) = text.split_at(end);
+    *text = rest.get(1..).unwrap_or(&[]);
+    word
+}
+
+/// The message that a program asks for: what to say happened, and optionally a
+/// UUID and further facts to pass on. `row` is the file that it wrote to.
+fn news(row: usize, asked: &[u8], number: u64, description: &[u8]) -> Result<Line<NEWS_BYTES>, i64> {
+    const EINVAL: i64 = -22;
+    const ENOMEM: i64 = -12;
+    let mut asked = asked.strip_suffix(b"\n").unwrap_or(asked);
+    let action = word(&mut asked);
+    if !matches!(
+        action, b"add" | b"remove" | b"change" | b"move" | b"online" | b"offline" | b"bind" | b"unbind"
+    ) {
+        return Err(EINVAL);
+    }
+    let device = parent(row);
+    let subsystem = (0..ITEMS).find_map(|row| match body(row) {
+        Some(Body::Link(target)) if parent(row) == device && name(row) == b"subsystem" => {
+            Some(usize::from(target))
+        }
+        _ => None,
+    });
+    let mut line = Line::EMPTY;
+    line.push(action);
+    line.push(b"@/");
+    push_way(&mut line, device);
+    line.push(b"\0ACTION=");
+    line.push(action);
+    line.push(b"\0DEVPATH=/");
+    push_way(&mut line, device);
+    line.push(b"\0SUBSYSTEM=");
+    line.push(name(subsystem.unwrap_or(ROOT)));
+    line.push(b"\0SYNTH_UUID=");
+    if asked.is_empty() {
+        line.push(b"0");
+    } else {
+        let uuid = word(&mut asked);
+        let is_right = |(place, byte): (usize, &u8)| match place {
+            8 | 13 | 18 | 23 => *byte == b'-',
+            _ => byte.is_ascii_hexdigit(),
+        };
+        if uuid.len() != 36 || !uuid.iter().enumerate().all(is_right) {
+            return Err(EINVAL);
+        }
+        line.push(uuid);
+    }
+    line.push(b"\0");
+    while !asked.is_empty() {
+        let fact = word(&mut asked);
+        let place = fact.iter().position(|&byte| byte == b'=').ok_or(EINVAL)?;
+        let is_word = |text: &[u8]| !text.is_empty() && text.iter().all(u8::is_ascii_alphanumeric);
+        let (key, value) = fact.split_at(place);
+        if !is_word(key) || !value.strip_prefix(b"=").is_some_and(is_word) {
+            return Err(EINVAL);
+        }
+        line.push(b"SYNTH_ARG_");
+        line.push(fact);
+        line.push(b"\0");
+    }
+    for part in description.split(|&byte| byte == b'\n').filter(|part| !part.is_empty()) {
+        line.push(part);
+        line.push(b"\0");
+    }
+    line.push(b"SEQNUM=");
+    line.push_number(number, 10);
+    line.push(b"\0");
+    // A full line may have lost its end.
+    if line.length == NEWS_BYTES { Err(ENOMEM) } else { Ok(line) }
 }
 
 /// Follow a path from a row. `None` if it leads out of `/sys`.
@@ -413,10 +555,10 @@ pub fn open(row: usize, flags: u32) -> i64 {
     const EEXIST: i64 = -17;
     const ELOOP: i64 = -40;
     let only_path = flags & O_PATH != 0;
-    let changes = flags & (O_ACCMODE | O_TRUNC) != 0;
+    let changes = flags & (O_ACCMODE | O_TRUNC) != 0 && !(is_description(row) && is_root());
     match body(row) {
         _ if !only_path && flags & O_CREAT_EXCL == O_CREAT_EXCL => return EEXIST,
-        Some(Body::Directory) if !only_path && changes => return EISDIR,
+        Some(Body::Directory) if !only_path && flags & (O_ACCMODE | O_TRUNC) != 0 => return EISDIR,
         Some(Body::Directory) => {}
         _ if flags & O_DIRECTORY != 0 => return ENOTDIR,
         Some(Body::Link(_)) if !only_path => return ELOOP,
@@ -424,7 +566,15 @@ pub fn open(row: usize, flags: u32) -> i64 {
         _ => {}
     }
     let kept = if only_path { O_CLOEXEC } else { O_CLOEXEC | O_NONBLOCK };
-    event_files::open_system_file(row, only_path, flags & kept)
+    event_files::open_system_file(row, only_path, flags & O_ACCMODE, flags & kept)
+}
+
+#[cfg(not(test))]
+fn is_root() -> bool {
+    #[cfg(target_os = "none")]
+    return matches!(super::credentials::effective(), [0, _]);
+    #[cfg(not(target_os = "none"))]
+    true
 }
 
 /// Copy a text to the caller, or the start of it.
@@ -452,19 +602,45 @@ pub fn read(row: usize, position: &mut u64, buffer: u64, room: u64) -> i64 {
         Some(Body::Directory) => return EISDIR,
         _ => return EBADF,
     };
-    let keyboard = match text {
-        Text::Input(device) | Text::InputName(device) => {
-            event_files::is_keyboard(usize::from(device)).unwrap_or(false)
-        }
-        _ => false,
-    };
-    let line = file_text(text, keyboard);
+    let line = current_text(text);
     let rest = usize::try_from(*position).ok().and_then(|start| line.text().get(start..));
     let count = give(rest.unwrap_or(&[]), buffer, room);
     if count > 0 {
         *position += count as u64;
     }
     count
+}
+
+#[cfg(not(test))]
+fn current_text(text: Text) -> Line {
+    let keyboard = match text {
+        Text::Input(device) | Text::InputName(device) | Text::Ability(device, _) => {
+            event_files::is_keyboard(usize::from(device)).unwrap_or(false)
+        }
+        _ => false,
+    };
+    file_text(text, keyboard)
+}
+
+/// `write`: announce the device again. Only files that describe one can be
+/// opened for writing.
+#[cfg(not(test))]
+pub fn write(row: usize, asked: &[u8]) -> i64 {
+    static mut NUMBER: u64 = 0;
+    let Some(Body::File(text)) = body(row) else { return EACCES };
+    // SAFETY: system calls run one at a time.
+    let number = unsafe {
+        let next = core::ptr::addr_of!(NUMBER).read() + 1;
+        core::ptr::addr_of_mut!(NUMBER).write(next);
+        next
+    };
+    match news(row, asked, number, current_text(text).text()) {
+        Ok(message) => {
+            super::sockets::announce(message.text());
+            asked.len() as i64
+        }
+        Err(error) => error,
+    }
 }
 
 /// `readlink`.
@@ -479,16 +655,19 @@ pub fn read_link(row: usize, buffer: u64, room: u64) -> i64 {
     }
 }
 
-/// Everyone can read everything, and nobody can change it.
+/// Everyone can read everything. Only root can announce devices, and nothing
+/// else can be written.
 #[cfg(not(test))]
 pub fn permission(row: usize, requested: u32) -> i64 {
-    if requested & !(mode(row) & 7) != 0 { EACCES } else { 0 }
+    let allowed = mode(row) & 7 | if is_description(row) && is_root() { 2 } else { 0 };
+    if requested & !allowed != 0 { EACCES } else { 0 }
 }
 
 #[cfg(not(test))]
 pub fn mode(row: usize) -> u32 {
     match body(row) {
         Some(Body::Link(_)) => 0o120777,
+        Some(Body::File(_)) if is_description(row) => 0o100644,
         Some(Body::File(_)) => 0o100444,
         _ => 0o040555,
     }
@@ -566,7 +745,6 @@ mod tests {
                 let target = usize::from(target);
                 assert_eq!(body(target), Some(Body::Directory));
                 let line = link_text(parent(row), target);
-                assert!(line.length < LINE_BYTES);
                 assert_eq!(walk(parent(row), line.text(), false, |_| true), Some(Ok(target)));
             }
         }
@@ -582,9 +760,34 @@ mod tests {
             file_text(Text::Event(3), true).text(), b"MAJOR=13\nMINOR=67\nDEVNAME=input/event3\n"
         );
         assert_eq!(
-            file_text(Text::Input(0), true).text(), b"PRODUCT=3/0/0/0\nNAME=\"USB keyboard\"\n"
+            file_text(Text::Input(0), false).text(),
+            b"PRODUCT=3/0/0/0\nNAME=\"USB mouse\"\nPROP=0\nEV=7\nKEY=70000 0 0 0 0\nREL=103\n"
         );
+        // A keyboard has the escape key, whose number is 1, and no wheel.
+        let keys = file_text(Text::Ability(0, 1), true);
+        assert!(keys.text().ends_with(b"e\n"));
+        assert!(file_text(Text::Input(0), true).length < LINE_BYTES);
+        assert_eq!(file_text(Text::Ability(0, 2), true).text(), b"0\n");
+        assert_eq!(all(b"/class/input/event7/device/capabilities/sw", true), Some(Ok(ITEMS - 1)));
         assert_eq!(file_text(Text::InputName(0), false).text(), b"USB mouse\n");
-        assert!(file_text(Text::FrameBuffer, false).length < LINE_BYTES);
+    }
+
+    #[test]
+    fn a_device_is_announced_like_linux_does() {
+        let row = all(b"/class/input/event0/uevent", true).unwrap().unwrap();
+        let ask = |asked: &[u8]| news(row, asked, 12, b"MAJOR=13\nMINOR=64\n").map(|line| line.text().to_vec());
+        assert_eq!(ask(b"add\n").unwrap(), b"add@/devices/virtual/input/input0/event0\0ACTION=add\0\
+            DEVPATH=/devices/virtual/input/input0/event0\0SUBSYSTEM=input\0SYNTH_UUID=0\0\
+            MAJOR=13\0MINOR=64\0SEQNUM=12\0");
+        let long = ask(b"change 01234567-89ab-cdef-0123-456789ABCDEF A=1 B=x2").unwrap();
+        let facts = b"\0SYNTH_UUID=01234567-89ab-cdef-0123-456789ABCDEF\0SYNTH_ARG_A=1\0SYNTH_ARG_B=x2\0MAJOR";
+        assert!(long.windows(facts.len()).any(|part| part == facts));
+        for wrong in [&b""[..], b"added", b"add x", b"add 01234567-89ab-cdef-0123-456789ABCDEF A", b"\n"] {
+            assert_eq!(ask(wrong), Err(-22));
+        }
+        let card = all(b"/class/drm/card0/uevent", true).unwrap().unwrap();
+        let card = news(card, b"remove", 1, b"").unwrap();
+        assert!(card.text().windows(15).any(|part| part == b"\0SUBSYSTEM=drm\0"));
+        assert!(is_description(row) && !is_description(row + 1));
     }
 }

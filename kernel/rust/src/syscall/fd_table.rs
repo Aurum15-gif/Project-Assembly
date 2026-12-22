@@ -601,7 +601,7 @@ pub fn get_status_flags(fd: u64) -> i64 {
     }
     if kind & FD_EVENT_FILE != 0 {
         let nonblocking = super::event_files::is_nonblocking(kind);
-        return O_RDWR | if nonblocking { i64::from(O_NONBLOCK) } else { 0 };
+        return i64::from(super::event_files::access_mode(kind)) | if nonblocking { i64::from(O_NONBLOCK) } else { 0 };
     }
 
     if kind & u32::from(FD_EXT4_READ) != 0 {

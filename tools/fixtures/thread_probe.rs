@@ -609,6 +609,72 @@ fn check_sockets() -> ! {
     exit(0)
 }
 
+/// News about devices: from the kernel when root asks for them, and from other
+/// programs. A filter decides which arrive.
+fn check_news() -> ! {
+    const GETSOCKNAME: u64 = 51;
+    const SETSOCKOPT: u64 = 54;
+    const SENDTO: u64 = 44;
+    const DO_NOT_WAIT: u64 = 0x40;
+    let open = || {
+        let socket = call(SOCKET, [16, 3, 15, 0, 0, 0]);
+        require(socket > 2, 171);
+        let mut address = [16u32, 0, 1];
+        let place = address.as_mut_ptr() as u64;
+        require(call(BIND, [socket as u64, place, 12, 0, 0, 0]) == 0, 172);
+        let mut length = 12u32;
+        require(call(GETSOCKNAME, [socket as u64, place, &raw mut length as u64, 0, 0, 0]) == 0, 173);
+        core::hint::black_box(&mut address);
+        (socket as u64, address[1])
+    };
+    let (listener, port) = open();
+    let (other, other_port) = open();
+    require(u64::from(port) == number(GETPID) && other_port != port && other_port != 0, 174);
+    // Tell who sent something, and keep only what starts with a "c".
+    let yes = 1u32;
+    require(call(SETSOCKOPT, [listener, 1, 16, &raw const yes as u64, 4, 0]) == 0, 175);
+    let steps = [0x30u64, 0x15 | 1 << 24 | 0x63 << 32, 6 | 512 << 32, 6];
+    let filter = [4, steps.as_ptr() as u64];
+    core::hint::black_box((&steps, &yes));
+    require(call(SETSOCKOPT, [listener, 1, 26, filter.as_ptr() as u64, 16, 0]) == 0, 176);
+
+    let mut text = [0u8; 600];
+    let vector = [text.as_mut_ptr() as u64, 600];
+    let mut from = [0u32; 3];
+    let mut control = [0u64; 4];
+    let mut receive = |flags| {
+        let mut message = [
+            from.as_mut_ptr() as u64, 12, vector.as_ptr() as u64, 1, control.as_mut_ptr() as u64, 32, 0u64,
+        ];
+        core::hint::black_box((&mut from, &mut control, &mut text, &vector));
+        let length = call(RECVMSG, [listener, message.as_mut_ptr() as u64, flags, 0, 0, 0]);
+        core::hint::black_box((&mut from, &mut control, &mut text));
+        (length, from, [control[2], control[3] as u32 as u64], text)
+    };
+    require(receive(DO_NOT_WAIT).0 == EAGAIN, 177);
+    let path = b"/sys/class/input/event0/uevent\0";
+    let file = call(OPEN, [path.as_ptr() as u64, 1, 0, 0, 0, 0]);
+    require(file > 2, 178);
+    for asked in [&b"add"[..], b"change\n"] {
+        let written = call(WRITE, [file as u64, asked.as_ptr() as u64, asked.len() as u64, 0, 0, 0]);
+        require(written == asked.len() as i64, 179);
+    }
+    let (length, from, sender, text) = receive(0);
+    let start = b"change@/devices/virtual/input/input0/event0\0ACTION=change\0";
+    require(length > start.len() as i64 && text.starts_with(start), 180);
+    require(from == [16, 0, 1] && sender == [0, 0], 181);
+    require(receive(DO_NOT_WAIT).0 == EAGAIN, 182);
+    // A program tells one other program, or a group.
+    for to in [[16, port, 0], [16, 0, 1]] {
+        let send = [other, b"can you hear me".as_ptr() as u64, 15, 0, to.as_ptr() as u64, 12];
+        core::hint::black_box(&to);
+        require(call(SENDTO, send) == 15, 183);
+        let (length, from, sender, _) = receive(DO_NOT_WAIT);
+        require(length == 15 && from == [16, other_port, to[2]] && sender == [number(GETPID), 0], 184);
+    }
+    exit(0)
+}
+
 /// A timer and a signal wake a program that waits for both.
 fn check_event_files() -> ! {
     const IN: u32 = 1;
@@ -890,6 +956,7 @@ extern "sysv64" fn run(stack: *const u64) -> ! {
         b'w' => check_epoll(),
         b'n' => check_event_files(),
         b's' => check_sockets(),
+        b'i' => check_news(),
         b'o' => open_many_files(),
         b'c' => check_alarm(),
         b'g' => share_deleted_file(),

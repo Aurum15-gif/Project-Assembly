@@ -129,6 +129,21 @@ test ! -e /sys/class/input/event2 && test ! -e /sys/none || exit 88
 test "$(/bin/busybox stat -f -c %t /sys/class)" = 62656572 || exit 90
 test "$(/bin/busybox stat -f -c %t /hello.txt)" = ef53 || exit 91
 test "$(cd / && /bin/busybox cat sys/class/drm/card0/dev)" = 226:0 || exit 92
+(echo change > /sys/class/drm/card0/dev) 2>/dev/null && exit 93
+test "$(/bin/busybox cat /sys/class/input/event1/device/capabilities/rel)" = 103 || exit 94
+# News about devices reach programs that listen.
+/tests/thread input-news
+code=$?
+test $code -eq 0 || { echo "device news check $code failed"; exit 95; }
+/bin/busybox uevent /bin/sh -c 'echo "$ACTION $SUBSYSTEM $DEVNAME" > /news' &
+listener=$!
+/bin/busybox sleep 1
+echo change > /sys/class/drm/card0/uevent || exit 96
+/bin/busybox sleep 1
+kill $listener
+wait $listener
+test "$(/bin/busybox cat /news)" = 'change drm dri/card0' || { echo "wrong news: $(/bin/busybox cat /news)"; exit 97; }
+/bin/busybox rm /news
 # A directory on the disk keeps its files and shows the devices too.
 /bin/busybox mkdir /dev && echo text > /dev/file || exit 78
 case " $(list /dev) " in *' console dri file full input null '*) ;; *) echo "wrong /dev: $(list /dev)"; exit 79 ;; esac

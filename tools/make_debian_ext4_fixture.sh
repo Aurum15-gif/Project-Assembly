@@ -34,8 +34,25 @@ python3 "$ROOT/tools/inspect_debian_elf.py" "$CONTENT"
 printf 'assembly\n' > "$CONTENT/etc/hostname"
 cat > "$CONTENT/etc/inittab" <<'INITTAB'
 id:2:initdefault:
+nw:2:wait:/bin/sh /etc/device-news
 s0:2345:respawn:/sbin/agetty -L 115200 ttyS0 vt100
 INITTAB
+# Debian's own programs announce the devices and listen, as root. The login test
+# looks at the result.
+cat > "$CONTENT/etc/device-news" <<'NEWS'
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+news=/run/device-news
+udevadm monitor --kernel --property --subsystem-match=drm > $news 2>&1 &
+# Wait until it listens, and then until it has written the news.
+for text in KERNEL SEQNUM; do
+    for second in 1 2 3 4 5 6 7 8 9 10; do
+        grep -q $text $news && break
+        sleep 1
+    done
+    test $text = SEQNUM || udevadm trigger --action=change --subsystem-match=input --subsystem-match=drm >> $news 2>&1
+done
+kill $!
+NEWS
 chroot "$CONTENT" /usr/sbin/useradd -m -s /bin/sh stage7
 # Disposable local QEMU-only account; no network or host credentials.
 printf 'stage7:assembly-test\n' | chroot "$CONTENT" /usr/sbin/chpasswd
