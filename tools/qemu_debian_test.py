@@ -23,6 +23,7 @@ from qemu_boot_test import (
 ROOT = Path(__file__).resolve().parents[1]
 IMAGE_SIZE = 512 * 1024 * 1024
 LOGIN = re.compile(rb"(?:^|\n)(?:[^\r\n]* )?login: *$", re.M)
+PASSWORD = re.compile(rb"Password: *$", re.M)
 LOGIN_INCORRECT = re.compile(rb"(?:^|\n)Login incorrect(?:\n|$)", re.M)
 SHELL = re.compile(rb"(?:^|\n)[^\r\n]*\$ *$", re.M)
 MARKER = b"PA_DEBIAN_LOGIN_OK"
@@ -75,9 +76,13 @@ class LoginSession:
     def feed(self, data: bytes) -> bytes | None:
         self.pending += data.replace(b"\r", b"")
         if self.state == "LOGIN_NOT_REACHED":
-            # Queue both terminal lines together. TTY input remains buffered
-            # while getty execs login, avoiding dependence on prompt chunking.
-            pattern, next_state, reply = LOGIN, "SHELL_NOT_REACHED", b"stage7\rassembly-test\r"
+            pattern, next_state, reply = LOGIN, "PASSWORD_NOT_REACHED", b"stage7\r"
+        elif self.state == "PASSWORD_NOT_REACHED":
+            if LOGIN_INCORRECT.search(self.pending):
+                self.state = "AUTHENTICATION_FAILED"
+                self.pending = self.pending[-4096:]
+                return None
+            pattern, next_state, reply = PASSWORD, "SHELL_NOT_REACHED", b"assembly-test\r"
         elif self.state == "SHELL_NOT_REACHED":
             if LOGIN_INCORRECT.search(self.pending):
                 self.state = "AUTHENTICATION_FAILED"
