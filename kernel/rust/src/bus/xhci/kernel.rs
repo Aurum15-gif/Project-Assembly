@@ -204,7 +204,7 @@ impl Controller {
         for (index, context) in contexts {
             // The second word says which contexts to use. They follow the
             // block that this word is in.
-            *input.get_mut(1)? |= 1 << index;
+            *input.get_mut(1)? |= 1u32 << *index;
             let start = (usize::from(*index) + 1) * words;
             input.get_mut(start..start + context.len())?.copy_from_slice(context);
         }
