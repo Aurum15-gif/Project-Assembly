@@ -46,7 +46,11 @@ fn apply(dirfd: i32, path: Option<u64>, flags: u32, change: AttributeChange) -> 
     let target = unsafe { metadata_target(dirfd, path.unwrap_or(0), empty, follow) }?;
     match target {
         // SAFETY: the resolved row stays pinned and the mutation checks its index.
-        Some(row) => unsafe { change_attributes(row, change) },
+        Some(row) => unsafe {
+            change_attributes(row, change)?;
+            super::inotify::about(row, super::inotify::ATTRIB);
+            Ok(())
+        },
         None if change == Owner(u32::MAX, u32::MAX) => Ok(()),
         None => Err(EPERM),
     }

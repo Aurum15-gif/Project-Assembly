@@ -94,7 +94,18 @@ fn update(dirfd: i32, path: u64, address: u64, flags: u32, layout: Layout) -> i6
     // and process credentials. The path walker validates user bytes.
     match unsafe { ext4_path::metadata_target(dirfd, path, empty, follow) } {
         // SAFETY: the resolved row remains pinned during this transaction.
-        Ok(Some(row)) => unsafe { ext4_times::set_user_times(row, times) },
+        Ok(Some(row)) => unsafe {
+            use super::inotify::{about, ACCESS, ATTRIB, MODIFY};
+            let result = ext4_times::set_user_times(row, times);
+            if result == 0 {
+                about(row, match times {
+                    [_, RequestedTime::Omit] => ACCESS,
+                    [RequestedTime::Omit, _] => MODIFY,
+                    _ => ATTRIB,
+                });
+            }
+            result
+        },
         Ok(None) if address == 0 => 0,
         Ok(None) => EOPNOTSUPP,
         Err(error) => error,

@@ -103,11 +103,11 @@ unsafe fn r16(address: u64) -> u16 {
     // SAFETY: see above.
     unsafe { core::ptr::read_unaligned(address as *const u16) }
 }
-pub(super) unsafe fn r32(address: u64) -> u32 {
+pub(crate) unsafe fn r32(address: u64) -> u32 {
     // SAFETY: see above.
     unsafe { core::ptr::read_unaligned(address as *const u32) }
 }
-pub(super) unsafe fn r64(address: u64) -> u64 {
+pub(crate) unsafe fn r64(address: u64) -> u64 {
     // SAFETY: see above.
     unsafe { core::ptr::read_unaligned(address as *const u64) }
 }
@@ -785,6 +785,17 @@ unsafe fn open_ext4_rows() -> impl Iterator<Item = u64> {
             Some(r64(descriptor + offset))
         }
     })
+}
+
+/// Whether a descriptor or a mapping holds this row's file.
+///
+/// # Safety
+/// The row is published, and the caller serializes the namespace and the
+/// descriptor table.
+#[cfg(not(test))]
+pub(crate) unsafe fn in_use(row: u64) -> bool {
+    // SAFETY: guaranteed by the caller.
+    unsafe { open_ext4_rows().any(|held| held == row) || super::ext4_user::is_mapped(row) }
 }
 
 /// The working directories of the processes that are not running.

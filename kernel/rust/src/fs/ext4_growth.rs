@@ -104,8 +104,10 @@ impl Arena {
 #[cfg(not(test))]
 pub(super) use abi::{
     ext4_materialize_row, ext4_snapshot_allocate_growth, ext4_snapshot_plan_directory,
-    ext4_snapshot_resize, has_backing, published_row, release_backing,
+    ext4_snapshot_resize, has_backing, release_backing,
 };
+#[cfg(not(test))]
+pub(crate) use abi::published_row;
 
 #[cfg(not(test))]
 mod abi {

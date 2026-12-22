@@ -373,7 +373,10 @@ fn read_regular_file_at(fd: u64, buffer: u64, count: u64, explicit_offset: Optio
         unsafe { write_record_u64(record, FILE_OFFSET_OFFSET, next_offset) };
     }
     // SAFETY: node remains pinned for the duration of the successful read.
-    unsafe { ext4_snapshot_touch_atime(node as *mut u8) };
+    unsafe {
+        ext4_snapshot_touch_atime(node as *mut u8);
+        super::inotify::about(node, super::inotify::ACCESS);
+    }
     bytes_read as i64
 }
 

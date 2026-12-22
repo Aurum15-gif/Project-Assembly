@@ -349,6 +349,8 @@ pub fn kernel_user_getdents64(frame: &IrqFrame) -> i64 {
     unsafe { row.add(DIR_POSITION_OFFSET).cast::<u64>().write_unaligned(position) };
     if written != 0 {
         ext4_times::ext4_snapshot_touch_atime(node as *mut u8);
+        // SAFETY: the description pins its row.
+        unsafe { super::inotify::about(node, super::inotify::ACCESS) };
         return written as i64;
     }
     result

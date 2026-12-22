@@ -219,6 +219,7 @@ impl Node {
         if let Some(changed) = self.changed() {
             *changed = Some(new);
         }
+        super::inotify::about_device(self);
         Ok(())
     }
 

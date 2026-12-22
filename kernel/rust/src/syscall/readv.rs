@@ -235,7 +235,10 @@ fn readv_regular_file(index: usize, iov: u64, iovcnt: u64) -> i64 {
         // SAFETY: syscall entry serializes updates to this shared open description.
         unsafe { ext4_write_record_u64(record, EXT4_FD_OFFSET_OFFSET, offset) };
         // SAFETY: the pinned node remains valid until its descriptor is closed.
-        unsafe { ext4_snapshot_touch_atime(node as *mut u8) };
+        unsafe {
+            ext4_snapshot_touch_atime(node as *mut u8);
+            super::inotify::about(node, super::inotify::ACCESS);
+        }
         transferred += bytes;
         if bytes < length {
             break;

@@ -12,6 +12,11 @@ use super::ext4_rows::{
 use super::ext4_times::{ext4_snapshot_touch_ctime, ext4_snapshot_touch_data_times};
 use super::ext4_user::{ext4_user_materialize_row, ext4_user_private_lookup};
 
+#[cfg(target_os = "none")]
+use crate::syscall::inotify;
+#[cfg(not(target_os = "none"))]
+use crate::inotify;
+
 const ENOENT: i64 = -2;
 const EIO: i64 = -5;
 const EBUSY: i64 = -16;
@@ -181,7 +186,35 @@ unsafe fn detach(parent: u64, target: u64, name: &[u8], is_dir: bool) -> Result<
     }
     ext4_snapshot_touch_data_times(parent as *mut u8);
     ext4_snapshot_touch_ctime(target as *mut u8);
+    // SAFETY: both rows are still published.
+    unsafe {
+        if !is_dir {
+            inotify::entry(target, inotify::ATTRIB, 0, &[]);
+        }
+        let about = if is_dir { inotify::IS_DIRECTORY } else { 0 };
+        inotify::entry(parent, inotify::DELETE | about, 0, name);
+        inotify::settle(target);
+    }
     Ok(())
+}
+
+/// The name of a file in its directory, if the entries of the directory are in
+/// memory. Of several names it is the one that the file had first.
+///
+/// # Safety
+/// Both rows are published. The name is only valid until the next change.
+pub(crate) unsafe fn own_name<'a>(parent: u64, row: u64) -> Option<&'a [u8]> {
+    // SAFETY: guaranteed by the caller; the entries are only read.
+    unsafe {
+        if r64(parent + node::DATA) == 0 || r32(parent + node::KIND) != KIND_DIRECTORY {
+            return None;
+        }
+        let (inode, cookie) = (r32(row + node::INODE), r64(row + node::ENTRY_COOKIE));
+        let entries = directory(parent).ok()?;
+        let named = move || records(entries).filter(move |record| record.inode == inode);
+        let first = named().find(|record| record.offset as u64 + 1 == cookie);
+        first.or_else(|| named().next()).map(|record| record.name)
+    }
 }
 
 /// # Safety

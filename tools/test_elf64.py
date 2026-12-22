@@ -139,10 +139,6 @@ from elf64_model import (
     LINUX_SYS_PIDFD_OPEN,
     LINUX_SYS_FANOTIFY_INIT,
     LINUX_SYS_FANOTIFY_MARK,
-    LINUX_SYS_INOTIFY_INIT,
-    LINUX_SYS_INOTIFY_INIT1,
-    LINUX_SYS_INOTIFY_ADD_WATCH,
-    LINUX_SYS_INOTIFY_RM_WATCH,
     LINUX_SYS_EPOLL_CREATE,
     LINUX_SYS_EPOLL_CREATE1,
     LINUX_SYS_EPOLL_CTL,
@@ -3065,18 +3061,6 @@ class BootstrapSyscallTests(unittest.TestCase):
             self.assertEqual(d(n, arg0=1, arg2=0), -LINUX_EINVAL)
             self.assertEqual(d(n, arg0=99, arg2=1), -LINUX_EBADF)
             self.assertEqual(d(n, arg0=1, arg2=1), -LINUX_EINVAL)
-
-    def test_inotify_argument_checks(self) -> None:
-        state = BootstrapSyscallState()
-        d = lambda n, **kw: self._dispatch(state, syscall_number=n, **kw).return_value
-        self.assertEqual(d(LINUX_SYS_INOTIFY_INIT), -LINUX_ENOSYS)
-        self.assertEqual(d(LINUX_SYS_INOTIFY_INIT1, arg0=1), -LINUX_EINVAL)
-        self.assertEqual(d(LINUX_SYS_INOTIFY_INIT1, arg0=0), -LINUX_ENOSYS)
-        self.assertEqual(d(LINUX_SYS_INOTIFY_ADD_WATCH, arg0=1, arg2=0x1000), -LINUX_EINVAL)
-        self.assertEqual(d(LINUX_SYS_INOTIFY_ADD_WATCH, arg0=99, arg2=2), -LINUX_EBADF)
-        self.assertEqual(d(LINUX_SYS_INOTIFY_ADD_WATCH, arg0=1, arg2=2), -LINUX_EINVAL)
-        self.assertEqual(d(LINUX_SYS_INOTIFY_RM_WATCH, arg0=99), -LINUX_EBADF)
-        self.assertEqual(d(LINUX_SYS_INOTIFY_RM_WATCH, arg0=1), -LINUX_EINVAL)
 
     def test_fanotify_argument_checks(self) -> None:
         state = BootstrapSyscallState()
@@ -11289,7 +11273,7 @@ class RustUnavailableFacilityTests(_RustDispatchCase):
         self.expect(*((-22, nr, 1, 2, 3) for nr in
                       (30, 31, 65, 66, 67, 69, 70, 71, 136, 216, 220)))
         self.expect(*((-9, nr) for nr in (242, 243, 244, 245)))
-        self.expect((-11, 57), (-11, 58), (-38, 253))
+        self.expect((-11, 57), (-11, 58))
 
     def test_path_calls_scan_the_name_after_their_flags(self):
         name = self.put(0, b"missing\0")
@@ -11402,7 +11386,9 @@ class RustUnavailableFacilityTests(_RustDispatchCase):
 
     def test_epoll_and_inotify_arguments(self):
         self.expect((-22, 213, 0), (-22, 213, 0x80000000), (3, 213, 1), (0, 3, 3),
-                    (-22, 291, 1), (3, 291, 0x80000), (0, 3, 3), (-22, 294, 1), (-38, 294, 0x80800),
+                    (-22, 291, 1), (3, 291, 0x80000), (0, 3, 3), (-22, 294, 1), (3, 294, 0x80800),
+                    (-14, 254, 3, 0, 1), (-22, 255, 3, 1), (-11, 0, 3, self.rw, 64), (0, 3, 3),
+                    (3, 253), (0, 3, 3),
                     (-9, 233, self.CLOSED, 2, 1), (-9, 233, 1, 2, self.CLOSED), (-22, 233, 1, 2, 2),
                     (-14, 233, 1, 1, 2, self.bad))
         # Unix sockets
