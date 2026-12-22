@@ -4,6 +4,10 @@
 //! inside a system call. A call that must wait gives up the processor before
 //! it has changed anything and is made again once another call has completed,
 //! so no process needs a kernel stack of its own.
+//!
+//! Every thread has an entry in the table. The first one of a process leads
+//! it: its number is that of the process, and its entry stays until the
+//! process has ended and was collected.
 
 pub const PROCESSES: usize = 64;
 pub const INIT: u32 = 1;
@@ -23,8 +27,15 @@ pub enum State {
     /// Continue at this processor time. A signal ends the sleep earlier; the
     /// time that was left then goes to this address, unless it is zero.
     Sleeping(u64, u64),
+    /// Waits for a wake-up of the futex at this physical address with one of
+    /// these bits, until this processor time.
+    Futex(u64, u32, u64),
+    /// A wake-up has ended the wait for a futex.
+    Woken,
     /// Lent its memory to this child, until the child ends.
     Lent(u32),
+    /// The leader has ended with this status, but other threads go on.
+    Ended(u32),
     /// Ended with this `wait4` status and not yet collected by its parent.
     Zombie(u32),
 }
@@ -32,24 +43,25 @@ pub enum State {
 #[derive(Clone, Copy, Debug)]
 pub struct Process {
     pub state: State,
+    /// The number of the process, which all its threads share.
     pub pid: u32,
+    pub thread: u32,
     pub parent: u32,
     pub group: u32,
     pub session: u32,
     /// Page-table root.
     pub root: u64,
-    /// Frames holding the registers and the per-process kernel variables
-    /// while another process runs. Zero until they are needed.
+    /// Frames holding what belongs to the thread and the kernel variables of
+    /// the process while another one runs. Zero until they are needed. The
+    /// threads of a process share the second one.
     pub registers: u64,
     pub variables: u64,
     /// The row of the working directory while another process runs.
     pub directory: u64,
-    /// The memory belongs to the parent.
-    pub borrowed: bool,
-    /// Signals that were sent and not yet acted on; signal 1 is bit 0.
-    pub pending: u64,
-    /// Who sent the pending `SIGCHLD`, and the latest of the others.
-    senders: [Sender; 2],
+    /// Signals for this thread alone.
+    own: Signals,
+    /// Signals for any thread of the process. Only the leader's are used.
+    shared: Signals,
     /// The signal for the parent when this process ends, or zero.
     pub exit_signal: u32,
     /// Copies of the process's own variables, valid while others run: the
@@ -85,23 +97,19 @@ impl Sender {
 
 pub const SIGCHLD: u32 = 17;
 
-impl Process {
-    const NONE: Self = Self {
-        state: State::Free, pid: 0, parent: 0, group: 0, session: 0, root: 0, registers: 0,
-        variables: 0, directory: 0, borrowed: false, pending: 0, senders: [Sender::NONE; 2],
-        exit_signal: 0, blocked: 0, real_user: 0, saved_user: 0, forgets_children: false,
-    };
-    const FIRST: Self = Self { state: State::Ready, pid: INIT, group: INIT, session: INIT, ..Self::NONE };
+/// Signals that were sent and not yet acted on.
+#[derive(Clone, Copy, Debug)]
+struct Signals {
+    /// Signal 1 is bit 0.
+    pending: u64,
+    /// Who sent the pending `SIGCHLD`, and the latest of the others.
+    senders: [Sender; 2],
+}
 
-    fn exists(&self) -> bool {
-        self.state != State::Free
-    }
+impl Signals {
+    const NONE: Self = Self { pending: 0, senders: [Sender::NONE; 2] };
 
-    fn alive(&self) -> bool {
-        !matches!(self.state, State::Free | State::Zombie(_))
-    }
-
-    pub fn post(&mut self, signal: u32, sender: Sender) {
+    fn post(&mut self, signal: u32, sender: Sender) {
         let Some(bit) = signal.checked_sub(1).and_then(|bit| 1u64.checked_shl(bit)) else { return };
         // A signal that is already waiting is not sent twice.
         if self.pending & bit == 0 {
@@ -112,7 +120,7 @@ impl Process {
     }
 
     /// Take the lowest waiting signal that is in `wanted`.
-    pub fn take_signal(&mut self, wanted: u64) -> Option<(u32, Sender)> {
+    fn take(&mut self, wanted: u64) -> Option<(u32, Sender)> {
         let ready = self.pending & wanted;
         if ready == 0 {
             return None;
@@ -124,12 +132,43 @@ impl Process {
     }
 }
 
+impl Process {
+    const NONE: Self = Self {
+        state: State::Free, pid: 0, thread: 0, parent: 0, group: 0, session: 0, root: 0, registers: 0,
+        variables: 0, directory: 0, own: Signals::NONE, shared: Signals::NONE,
+        exit_signal: 0, blocked: 0, real_user: 0, saved_user: 0, forgets_children: false,
+    };
+    const FIRST: Self = Self {
+        state: State::Ready, pid: INIT, thread: INIT, group: INIT, session: INIT, ..Self::NONE
+    };
+
+    fn exists(&self) -> bool {
+        self.state != State::Free
+    }
+
+    fn alive(&self) -> bool {
+        !matches!(self.state, State::Free | State::Zombie(_) | State::Ended(_))
+    }
+
+    /// Whether this entry stands for a whole process.
+    fn leads(&self) -> bool {
+        self.exists() && self.thread == self.pid
+    }
+
+    /// Whether this entry stands for a process that has not ended.
+    fn leads_living(&self) -> bool {
+        self.leads() && !matches!(self.state, State::Zombie(_))
+    }
+}
+
 /// Which processes a wait call or `kill` is about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Selection {
     Any,
     Pid(u32),
     Group(u32),
+    /// One thread, whichever process it belongs to.
+    Thread(u32),
 }
 
 impl Selection {
@@ -148,6 +187,7 @@ impl Selection {
             Self::Any => true,
             Self::Pid(pid) => process.pid == pid,
             Self::Group(group) => process.group == group,
+            Self::Thread(thread) => process.thread == thread,
         }
     }
 }
@@ -191,10 +231,15 @@ impl Table {
         if pid == 0 {
             return Some(self.current());
         }
-        self.processes.iter().find(|process| process.exists() && process.pid == pid).copied()
+        self.processes.iter().find(|process| process.leads() && process.pid == pid).copied()
     }
 
-    /// Processes that are not running now but may run again.
+    /// The living thread with this number.
+    pub fn find_thread(&self, thread: u32) -> Option<Process> {
+        self.processes.iter().find(|process| process.alive() && process.thread == thread).copied()
+    }
+
+    /// Threads that are not running now but may run again.
     pub fn parked(&self) -> impl Iterator<Item = &Process> {
         let current = self.current;
         self.processes.iter().enumerate()
@@ -205,7 +250,8 @@ impl Table {
     /// A group or session keeps its number in use after its leader has gone.
     fn pid_in_use(&self, pid: u32) -> bool {
         self.processes.iter().any(|process| {
-            process.exists() && (process.pid == pid || process.group == pid || process.session == pid)
+            process.exists()
+                && [process.pid, process.thread, process.group, process.session].contains(&pid)
         })
     }
 
@@ -214,7 +260,8 @@ impl Table {
     }
 
     /// Add a child of the running process and return its pid. The caller
-    /// fills in the memory fields of `child`; the table does the rest.
+    /// fills in the memory fields of `child`; the table does the rest. With
+    /// the caller's pid the child is another thread of the caller's process.
     pub fn add_child(&mut self, child: Process) -> Option<u32> {
         let parent = self.current();
         let mut pid = self.last_pid;
@@ -227,8 +274,12 @@ impl Table {
         }
         let slot = self.processes.iter_mut().find(|process| !process.exists())?;
         *slot = Process {
-            state: State::Ready, pid, parent: parent.pid, group: parent.group,
-            session: parent.session, ..child
+            state: State::Ready, thread: pid, group: parent.group, session: parent.session,
+            ..if child.pid == parent.pid {
+                Process { parent: parent.parent, ..child }
+            } else {
+                Process { pid, parent: parent.pid, ..child }
+            }
         };
         self.last_pid = pid;
         Some(pid)
@@ -243,19 +294,106 @@ impl Table {
                 process.state = State::Ready;
             }
         }
+    }
+
+    /// Whether another process still uses this memory.
+    pub fn memory_in_use(&self, root: u64) -> bool {
+        let own = self.current().pid;
+        self.processes.iter().any(|process| process.alive() && process.pid != own && process.root == root)
+    }
+
+    /// Whether the running process has other living threads.
+    pub fn has_other_threads(&self) -> bool {
+        let own = self.current().pid;
+        self.parked().any(|process| process.pid == own)
+    }
+
+    /// End a thread of the running process other than the running one and
+    /// return what it was, or `None` when there is no other.
+    pub fn remove_other_thread(&mut self) -> Option<Process> {
+        let own = self.current().pid;
+        let current = self.current;
+        let (_, process) = self.processes.iter_mut().enumerate()
+            .find(|(index, process)| *index != current && process.alive() && process.pid == own)?;
+        let removed = *process;
+        if process.leads() {
+            process.state = State::Ended(0);
+        } else {
+            *process = Process::NONE;
+        }
+        Some(removed)
+    }
+
+    /// End the running thread; the others of its process go on.
+    pub fn end_thread(&mut self, status: u32) {
         if let Some(process) = self.current_mut() {
-            process.borrowed = false;
+            if process.leads() {
+                process.state = State::Ended(status);
+            } else {
+                *process = Process::NONE;
+            }
+        }
+        self.changes = self.changes.wrapping_add(1);
+    }
+
+    /// The status of the running process's leader, if that has already ended.
+    pub fn leader_status(&self) -> Option<u32> {
+        match self.find(self.current().pid)?.state {
+            State::Ended(status) => Some(status),
+            _ => None,
         }
     }
 
-    /// End the running process. Its children go to the first process, and a
-    /// parent that lent it memory continues.
+    /// The running thread, the only one left, takes the leader's place and
+    /// number, because it starts a new program.
+    pub fn lead_process(&mut self) {
+        let own = self.current();
+        if own.leads() {
+            return;
+        }
+        let mut shared = Signals::NONE;
+        for process in &mut self.processes {
+            if process.leads() && process.pid == own.pid {
+                shared = process.shared;
+                *process = Process::NONE;
+            }
+        }
+        if let Some(process) = self.current_mut() {
+            process.thread = own.pid;
+            process.shared = shared;
+        }
+    }
+
+    /// Remove a living thread, to clear the table when the first process has
+    /// ended. Says also whether its memory and its process have other users.
+    pub fn take_any(&mut self) -> Option<(Process, bool, bool)> {
+        let slot = self.processes.iter_mut().find(|process| process.alive())?;
+        let taken = core::mem::replace(slot, Process::NONE);
+        let others = |same: fn(&Process, &Process) -> bool| {
+            self.processes.iter().any(|process| process.alive() && same(process, &taken))
+        };
+        Some((taken, others(|a, b| a.root == b.root), others(|a, b| a.pid == b.pid)))
+    }
+
+    /// Let all threads of the running process know what they have in common.
+    pub fn publish(&mut self) {
+        let own = self.current();
+        for process in self.processes.iter_mut().filter(|process| process.exists()) {
+            if process.pid == own.pid {
+                process.directory = own.directory;
+                process.real_user = own.real_user;
+                process.saved_user = own.saved_user;
+                process.forgets_children = own.forgets_children;
+            }
+        }
+    }
+
+    /// End the running process, whose other threads are gone. Its children go
+    /// to the first process, and a parent that lent it memory continues.
     pub fn end_current(&mut self, status: u32) {
         let ended = self.current().pid;
         self.return_memory();
-        if let Some(process) = self.current_mut() {
-            process.state = State::Zombie(status);
-        }
+        self.leave_zombie(status);
         for index in 0..PROCESSES {
             let Some(process) = self.processes.get_mut(index) else { continue };
             if process.exists() && process.parent == ended {
@@ -264,8 +402,24 @@ impl Table {
                 self.tell_parent(index);
             }
         }
-        self.tell_parent(self.current);
+        if let Some(leader) = self.processes.iter().position(|process| process.leads() && process.pid == ended) {
+            self.tell_parent(leader);
+        }
         self.changes = self.changes.wrapping_add(1);
+    }
+
+    /// Only the leader's entry of the running process remains, as a zombie.
+    fn leave_zombie(&mut self, status: u32) {
+        let own = self.current();
+        if let Some(process) = self.current_mut() {
+            *process = if own.leads() { own } else { Process::NONE };
+        }
+        for process in &mut self.processes {
+            if process.leads() && process.pid == own.pid {
+                process.state = State::Zombie(status);
+                process.real_user = own.real_user;
+            }
+        }
     }
 
     /// If this process has ended, tell its parent. A parent that wants to know
@@ -274,10 +428,10 @@ impl Table {
         let Some(&child) = self.processes.get(index) else { return };
         let State::Zombie(status) = child.state else { return };
         let mut forget = false;
-        for parent in self.processes.iter_mut().filter(|process| process.alive()) {
+        for parent in self.processes.iter_mut().filter(|process| process.leads_living()) {
             if parent.pid == child.parent {
                 forget = parent.forgets_children && child.exit_signal == SIGCHLD;
-                parent.post(child.exit_signal, Sender::child(&child, status));
+                parent.shared.post(child.exit_signal, Sender::child(&child, status));
             }
         }
         if let (true, Some(process)) = (forget, self.processes.get_mut(index)) {
@@ -292,8 +446,12 @@ impl Table {
         allowed: impl Fn(&Process) -> bool,
     ) -> i64 {
         let caller = self.current().pid;
+        let one_thread = matches!(receivers, Selection::Thread(_));
         let mut result = ESRCH;
-        for process in self.processes.iter_mut().filter(|process| process.exists()) {
+        for process in self.processes.iter_mut() {
+            if !(if one_thread { process.alive() } else { process.leads() }) {
+                continue;
+            }
             let excluded = receivers == Selection::Any
                 && (process.pid == INIT || process.pid == caller);
             if excluded || !receivers.include(process) {
@@ -306,27 +464,84 @@ impl Table {
                 continue;
             }
             result = 0;
-            if process.alive() {
-                process.post(signal, sender);
+            if one_thread {
+                process.own.post(signal, sender);
+            } else if process.leads_living() {
+                process.shared.post(signal, sender);
             }
         }
         self.changes = self.changes.wrapping_add(1);
         result
     }
 
+    /// The signals that wait for this thread, blocked or not.
+    fn signals_for(&self, thread: &Process) -> u64 {
+        let leader = self.processes.iter().find(|process| process.leads() && process.pid == thread.pid);
+        thread.own.pending | leader.map_or(0, |leader| leader.shared.pending)
+    }
+
+    /// The signals that wait for the running thread.
+    pub fn pending_signals(&self) -> u64 {
+        self.signals_for(&self.current())
+    }
+
+    /// Take a signal in `wanted` that waits for the running thread.
+    pub fn take_signal(&mut self, wanted: u64) -> Option<(u32, Sender)> {
+        let process = self.current_mut()?;
+        let pid = process.pid;
+        if let Some(taken) = process.own.take(wanted) {
+            return Some(taken);
+        }
+        self.processes.iter_mut().find(|process| process.leads() && process.pid == pid)?
+            .shared.take(wanted)
+    }
+
+    /// Wake up to `count` threads that wait for one of these bits of a futex.
+    pub fn wake(&mut self, futex: u64, bits: u32, count: u32) -> u32 {
+        let mut woken = 0;
+        for step in 1..=PROCESSES {
+            let index = (self.current + step) % PROCESSES;
+            let Some(process) = self.processes.get_mut(index).filter(|_| woken < count) else { break };
+            if matches!(process.state, State::Futex(at, wanted, _) if at == futex && wanted & bits != 0) {
+                process.state = State::Woken;
+                woken += 1;
+            }
+        }
+        woken
+    }
+
+    /// Let up to `count` threads that wait for one futex wait for another.
+    pub fn requeue(&mut self, from: u64, to: u64, count: u32) -> u32 {
+        let mut moved = 0;
+        for process in &mut self.processes {
+            if let State::Futex(at, bits, until) = process.state {
+                if at == from && moved < count {
+                    process.state = State::Futex(to, bits, until);
+                    moved += 1;
+                }
+            }
+        }
+        moved
+    }
+
     /// Choose the next process, in turn, and make it the running one.
     /// Returns the state it was in, or `None` while nobody can run. After
     /// `Retry` it has to make its system call again, and after `Sleeping` it
-    /// may have to go on sleeping.
+    /// may have to go on sleeping. After `Futex` nobody has woken it: its time
+    /// is over or a signal has come.
     pub fn switch(&mut self, now: u64) -> Option<State> {
         for step in 1..=PROCESSES {
             let index = (self.current + step) % PROCESSES;
+            let Some(&thread) = self.processes.get(index) else { continue };
+            let signalled = matches!(thread.state, State::Sleeping(..) | State::Futex(..))
+                && self.signals_for(&thread) & !thread.blocked != 0;
             let Some(process) = self.processes.get_mut(index) else { continue };
             let before = match process.state {
-                State::Ready => State::Ready,
+                State::Ready | State::Woken => process.state,
                 State::Retry(seen, until) if seen != self.changes || now >= until => process.state,
                 State::Sleeping(until, _) if now >= until => State::Ready,
-                State::Sleeping(..) if process.pending & !process.blocked != 0 => process.state,
+                State::Futex(_, _, until) if now >= until => process.state,
+                State::Sleeping(..) | State::Futex(..) if signalled => process.state,
                 _ => continue,
             };
             process.state = State::Ready;
@@ -342,7 +557,7 @@ impl Table {
         let parent = self.current().pid;
         let mut any = false;
         for process in &mut self.processes {
-            if !process.exists() || process.parent != parent || !children.include(process) {
+            if !process.leads() || process.parent != parent || !children.include(process) {
                 continue;
             }
             any = true;
@@ -395,7 +610,7 @@ impl Table {
         if self.processes.iter().any(|process| process.exists() && process.group == pid) {
             return EPERM;
         }
-        if let Some(process) = self.current_mut() {
+        for process in self.processes.iter_mut().filter(|process| process.pid == pid) {
             process.group = pid;
             process.session = pid;
         }
@@ -405,6 +620,8 @@ impl Table {
 
 #[cfg(target_os = "none")]
 pub mod kernel;
+#[cfg(target_os = "none")]
+pub mod threads;
 pub mod fault;
 pub mod signal_frame;
 
@@ -484,7 +701,7 @@ mod tests {
     #[test]
     fn a_parent_that_lent_its_memory_waits_for_the_child_to_end() {
         let mut table = table();
-        table.add_child(Process { borrowed: true, ..Process::NONE });
+        table.add_child(Process::NONE);
         table.current_mut().unwrap().state = State::Lent(2);
         assert_eq!(table.switch(0), Some(State::Ready));
         assert_eq!(table.switch(0), Some(State::Ready));
@@ -497,11 +714,14 @@ mod tests {
     #[test]
     fn a_child_that_starts_a_program_returns_the_memory() {
         let mut table = table();
-        table.add_child(Process { borrowed: true, ..Process::NONE });
+        table.current_mut().unwrap().root = 0x1000;
+        table.add_child(Process { root: 0x1000, ..Process::NONE });
         table.current_mut().unwrap().state = State::Lent(2);
         table.switch(0);
+        assert!(table.memory_in_use(0x1000));
+        table.current_mut().unwrap().root = 0x2000;
+        assert!(!table.memory_in_use(0x2000));
         table.return_memory();
-        assert!(!table.current().borrowed);
         assert_eq!(table.switch(0), Some(State::Ready));
         assert_eq!(table.current().pid, 1);
     }
@@ -559,10 +779,9 @@ mod tests {
         assert_eq!(table.switch(0), None);
         assert_eq!(table.send(Selection::Pid(2), 15, sender, |_| true), 0);
         assert_eq!(table.switch(0), Some(State::Sleeping(50, 0)));
-        let process = table.current_mut().unwrap();
-        assert_eq!(process.take_signal(!process.blocked), Some((15, sender)));
-        assert_eq!(process.take_signal(!process.blocked), None);
-        assert_eq!(process.pending, 1 << 9);
+        assert_eq!(table.take_signal(!(1 << 9)), Some((15, sender)));
+        assert_eq!(table.take_signal(!(1 << 9)), None);
+        assert_eq!(table.pending_signals(), 1 << 9);
     }
 
     #[test]
@@ -577,7 +796,7 @@ mod tests {
         assert_eq!(table.send(Selection::Group(3), 1, Sender::NONE, allowed), EPERM);
         // Everybody: not the first process, which is also the caller here.
         assert_eq!(table.send(Selection::Any, 1, Sender::NONE, allowed), 0);
-        let pending = |pid| table.find(pid).unwrap().pending;
+        let pending = |pid| table.find(pid).unwrap().shared.pending;
         assert_eq!((pending(1), pending(2), pending(3)), (0, 1, 0));
     }
 
@@ -589,14 +808,13 @@ mod tests {
         table.add_child(Process { exit_signal: 0, ..Process::NONE });
         run(&mut table, 3);
         table.end_current(9);
-        assert_eq!(table.find(2).unwrap().pending, 0);
+        assert_eq!(table.find(2).unwrap().shared.pending, 0);
         run(&mut table, 2);
         // The first process also hears of the ended orphan it gets.
         table.end_current(0x300);
         run(&mut table, 1);
-        let first = table.current_mut().unwrap();
-        assert!(matches!(first.take_signal(u64::MAX), Some((SIGCHLD, _))));
-        first.forgets_children = true;
+        assert!(matches!(table.take_signal(u64::MAX), Some((SIGCHLD, _))));
+        table.current_mut().unwrap().forgets_children = true;
         assert_eq!(table.wait(Selection::Any, true), Ok(Some((2, 0x300))));
         assert_eq!(table.wait(Selection::Any, true), Ok(Some((3, 9))));
         table.add_child(Process { exit_signal: SIGCHLD, ..Process::NONE });
@@ -604,5 +822,122 @@ mod tests {
         table.end_current(0);
         run(&mut table, 1);
         assert_eq!(table.wait(Selection::Any, true), Err(ECHILD));
+    }
+
+    /// Processes 1 and 2, and thread 3 of process 2, which is running.
+    fn threads() -> Box<Table> {
+        let mut table = table();
+        table.add_child(Process { exit_signal: SIGCHLD, ..Process::NONE });
+        run(&mut table, 2);
+        assert_eq!(table.add_child(Process { pid: 2, ..Process::NONE }), Some(3));
+        while table.current().thread != 3 {
+            table.switch(0);
+        }
+        table
+    }
+
+    #[test]
+    fn a_thread_belongs_to_the_process_of_its_creator() {
+        let mut table = threads();
+        let thread = table.current();
+        assert_eq!((thread.pid, thread.thread, thread.parent, thread.group), (2, 3, 1, 1));
+        assert!(table.find(3).is_none() && table.has_other_threads());
+        assert_eq!(table.find_thread(3).unwrap().pid, 2);
+        // Its children are those of the process.
+        assert_eq!(table.add_child(Process::NONE), Some(4));
+        assert_eq!(table.find(4).unwrap().parent, 2);
+        assert_eq!(table.set_group(0, 0), 0);
+        assert!([2, 3].iter().all(|&thread| table.find_thread(thread).unwrap().group == 2));
+    }
+
+    #[test]
+    fn a_process_ends_with_its_last_thread() {
+        let mut table = threads();
+        run(&mut table, 1);
+        while table.current().thread != 2 {
+            table.switch(0);
+        }
+        table.end_thread(0x700);
+        assert!(table.find_thread(2).is_none());
+        run(&mut table, 1);
+        assert_eq!(table.wait(Selection::Any, true), Ok(None));
+        assert_eq!(table.send(Selection::Pid(2), 10, Sender::NONE, |_| true), 0);
+        run(&mut table, 2);
+        assert_eq!(table.current().thread, 3);
+        assert_eq!(table.take_signal(u64::MAX), Some((10, Sender::NONE)));
+        assert!(!table.has_other_threads());
+        assert_eq!(table.leader_status(), Some(0x700));
+        table.end_current(0x700);
+        run(&mut table, 1);
+        assert!(matches!(table.take_signal(u64::MAX), Some((SIGCHLD, _))));
+        assert_eq!(table.wait(Selection::Any, true), Ok(Some((2, 0x700))));
+        assert_eq!(table.wait(Selection::Any, true), Err(ECHILD));
+    }
+
+    #[test]
+    fn a_thread_can_end_the_others_and_lead_the_process() {
+        let mut table = threads();
+        table.send(Selection::Pid(2), 12, Sender::NONE, |_| true);
+        assert_eq!(table.remove_other_thread().unwrap().thread, 2);
+        assert!(table.remove_other_thread().is_none());
+        table.lead_process();
+        assert_eq!((table.current().pid, table.current().thread), (2, 2));
+        assert_eq!(table.pending_signals(), 1 << 11);
+        assert_eq!(table.processes.iter().filter(|process| process.exists()).count(), 2);
+    }
+
+    #[test]
+    fn signals_go_to_one_thread_or_to_any_that_does_not_block_them() {
+        let mut table = threads();
+        assert_eq!(table.send(Selection::Thread(2), 10, Sender::NONE, |_| true), 0);
+        assert_eq!(table.pending_signals(), 0);
+        table.send(Selection::Pid(2), 12, Sender::NONE, |_| true);
+        assert_eq!(table.pending_signals(), 1 << 11);
+        table.current_mut().unwrap().blocked = 1 << 11;
+        table.current_mut().unwrap().state = State::Sleeping(50, 0);
+        run(&mut table, 1);
+        table.current_mut().unwrap().state = State::Sleeping(50, 0);
+        assert_eq!(table.switch(0), Some(State::Ready));
+        assert_eq!(table.current().thread, 2);
+        assert_eq!(table.take_signal(!0), Some((10, Sender::NONE)));
+        assert_eq!(table.take_signal(!0), Some((12, Sender::NONE)));
+        assert_eq!(table.send(Selection::Thread(9), 10, Sender::NONE, |_| true), ESRCH);
+    }
+
+    #[test]
+    fn a_futex_wakes_as_many_as_asked_and_moves_the_rest() {
+        let mut table = table();
+        for _ in 0..3 {
+            table.add_child(Process::NONE);
+        }
+        for process in table.processes.iter_mut().filter(|process| process.exists() && process.pid != 1) {
+            process.state = State::Futex(0x40, if process.pid == 4 { 2 } else { 1 }, 90);
+        }
+        assert_eq!(table.wake(0x44, !0, 9), 0);
+        assert_eq!(table.wake(0x40, !0, 0), 0);
+        assert_eq!(table.wake(0x40, 1, 1), 1);
+        assert_eq!(table.find(2).unwrap().state, State::Woken);
+        assert_eq!(table.requeue(0x40, 0x80, 9), 2);
+        assert_eq!(table.wake(0x40, !0, 9), 0);
+        assert_eq!(table.wake(0x80, 2, 9), 1);
+        // The one left gives up when its time is over.
+        table.current_mut().unwrap().state = State::Sleeping(200, 0);
+        for pid in [2, 4] {
+            assert_eq!(table.switch(0), Some(State::Woken));
+            assert_eq!(table.current().pid, pid);
+            table.current_mut().unwrap().state = State::Sleeping(200, 0);
+        }
+        assert_eq!(table.switch(89), None);
+        assert_eq!(table.switch(90), Some(State::Futex(0x80, 1, 90)));
+        assert_eq!(table.current().pid, 3);
+    }
+
+    #[test]
+    fn clearing_the_table_tells_who_was_the_last_user() {
+        let mut table = threads();
+        table.processes.iter_mut().for_each(|process| process.root = u64::from(process.pid));
+        let taken: Vec<_> = core::iter::from_fn(|| table.take_any())
+            .map(|(process, memory, others)| (process.thread, memory, others)).collect();
+        assert_eq!(taken, [(1, false, false), (2, true, true), (3, false, false)]);
     }
 }

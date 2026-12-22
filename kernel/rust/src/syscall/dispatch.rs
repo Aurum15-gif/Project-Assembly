@@ -258,6 +258,9 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         nr::FUTEX_WAITV => {
             futex::kernel_user_futex_waitv_compat(a, b, c, frame.r10, frame.r8)
         }
+        #[cfg(target_os = "none")]
+        nr::FUTEX_WAIT => futex::futex2_wait(frame),
+        #[cfg(not(target_os = "none"))]
         nr::FUTEX_WAIT => {
             futex::kernel_user_futex2_wait_compat(a, b, c, frame.r10, frame.r8, frame.r9)
         }
@@ -340,6 +343,9 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         nr::PERSONALITY => personality::kernel_user_personality(a) as i64,
         #[cfg(not(test))]
         nr::LSEEK => super::lseek::kernel_user_lseek(a, b, c),
+        #[cfg(target_os = "none")]
+        nr::FUTEX => futex::futex(frame),
+        #[cfg(not(target_os = "none"))]
         nr::FUTEX => futex::kernel_user_futex_syscall(a, b, c),
         nr::SET_TID_ADDRESS => set_tid_address::kernel_user_set_tid_address(a) as i64,
         nr::SET_ROBUST_LIST => robust_list::kernel_user_set_robust_list(a, b),

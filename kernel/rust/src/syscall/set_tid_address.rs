@@ -1,10 +1,10 @@
 //! Current-task set_tid_address state.
 
-/// User address to clear when the task exits after thread support is added.
+/// User address to clear when the thread ends.
 ///
 /// A zero-initialized BSS value means no clear-child-TID address is registered.
 #[allow(non_upper_case_globals)]
-#[cfg_attr(target_os = "none", link_section = ".bss.process_state")]
+#[cfg_attr(target_os = "none", link_section = ".bss.thread_state")]
 static mut KERNEL_USER_CLEAR_CHILD_TID: u64 = 0;
 
 /// Store the clear-child-TID address and return the current task's TID.
@@ -20,7 +20,7 @@ pub extern "sysv64" fn kernel_user_set_tid_address(address: u64) -> u64 {
             address,
         );
     }
-    super::task_identity::own_pid()
+    super::task_identity::own_tid()
 }
 
 /// Exchange the registered address, which a new process starts with.

@@ -1,0 +1,311 @@
+//! A program with several threads, for the BusyBox disk. The first letter of
+//! its argument selects what it does; the shell checks how it ended.
+#![no_std]
+#![no_main]
+
+use core::arch::{asm, naked_asm};
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::SeqCst};
+
+const MMAP: u64 = 9;
+const RT_SIGACTION: u64 = 13;
+const RT_SIGRETURN: u64 = 15;
+const SCHED_YIELD: u64 = 24;
+const GETPID: u64 = 39;
+const CLONE: u64 = 56;
+const EXECVE: u64 = 59;
+const EXIT: u64 = 60;
+const UMASK: u64 = 95;
+const ARCH_PRCTL: u64 = 158;
+const GETTID: u64 = 186;
+const FUTEX: u64 = 202;
+const EXIT_GROUP: u64 = 231;
+const TGKILL: u64 = 234;
+const SET_ROBUST_LIST: u64 = 273;
+
+const WAIT: u64 = 0;
+const WAKE: u64 = 1;
+const CMP_REQUEUE: u64 = 4;
+const EINTR: i64 = -4;
+const EAGAIN: i64 = -11;
+const ETIMEDOUT: i64 = -110;
+const SIGUSR1: u64 = 10;
+/// What `pthread_create` asks for.
+const THREAD: u64 = 0x3d_0f00;
+const STACK: u64 = 16384;
+
+/// The number of a running thread, which the kernel clears at its end.
+static RUNNING: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
+static LOCK: AtomicU32 = AtomicU32::new(0);
+static GATE: AtomicU32 = AtomicU32::new(0);
+static OTHER_GATE: AtomicU32 = AtomicU32::new(0);
+static ARRIVED: AtomicU32 = AtomicU32::new(0);
+static COUNT: AtomicU64 = AtomicU64::new(0);
+static CAUGHT_BY: AtomicU64 = AtomicU64::new(0);
+
+fn call(number: u64, arguments: [u64; 6]) -> i64 {
+    let [a, b, c, d, e, f] = arguments;
+    let result;
+    // SAFETY: every caller passes live memory of this program.
+    unsafe {
+        asm!("syscall", inlateout("rax") number => result, in("rdi") a, in("rsi") b, in("rdx") c,
+            in("r10") d, in("r8") e, in("r9") f, lateout("rcx") _, lateout("r11") _,
+            options(nostack));
+    }
+    result
+}
+
+fn exit(code: u64) -> ! {
+    loop {
+        call(EXIT_GROUP, [code, 0, 0, 0, 0, 0]);
+    }
+}
+
+fn require(condition: bool, code: u64) {
+    if !condition {
+        exit(code);
+    }
+}
+
+fn number(call_number: u64) -> u64 {
+    call(call_number, [0; 6]) as u64
+}
+
+fn futex(word: &AtomicU32, operation: u64, value: u32, rest: [u64; 3]) -> i64 {
+    let [a, b, c] = rest;
+    call(FUTEX, [word.as_ptr() as u64, operation, u64::from(value), a, b, c])
+}
+
+/// The first word of the thread's own area, which holds its index.
+fn own_index() -> u64 {
+    let value;
+    // SAFETY: every thread that asks has set FS to a live word.
+    unsafe { asm!("mov {}, fs:[0]", out(reg) value, options(nostack, readonly)) };
+    value
+}
+
+#[unsafe(naked)]
+extern "sysv64" fn clone(
+    _flags: u64, _stack: u64, _parent: *mut u32, _child: *mut u32, _tls: u64, _start: extern "sysv64" fn() -> !,
+) -> i64 {
+    naked_asm!(
+        "mov r10, rcx", "mov eax, {}", "syscall", "test rax, rax", "jz 2f", "ret",
+        "2:", "xor ebp, ebp", "call r9", "ud2", const CLONE,
+    );
+}
+
+/// Start a thread and return its number. Its area lies above its stack.
+fn start(index: usize, run: extern "sysv64" fn() -> !) -> u64 {
+    const PRIVATE_ANONYMOUS: u64 = 0x22;
+    let stack = call(MMAP, [0, STACK, 3, PRIVATE_ANONYMOUS, u64::MAX, 0]);
+    require(stack > 0, 60);
+    let area = stack as u64 + STACK - 64;
+    // SAFETY: inside the new mapping.
+    unsafe { (area as *mut u64).write(index as u64) };
+    let word = RUNNING[index].as_ptr();
+    let thread = clone(THREAD, area, word, word, area, run);
+    require(thread > 0, 61);
+    thread as u64
+}
+
+fn join(index: usize) {
+    loop {
+        let thread = RUNNING[index].load(SeqCst);
+        if thread == 0 {
+            return;
+        }
+        let result = futex(&RUNNING[index], WAIT, thread, [0; 3]);
+        require(result == 0 || result == EAGAIN, 62);
+    }
+}
+
+fn end_thread() -> ! {
+    loop {
+        call(EXIT, [99, 0, 0, 0, 0, 0]);
+    }
+}
+
+fn lock() {
+    if LOCK.compare_exchange(0, 1, SeqCst, SeqCst).is_ok() {
+        return;
+    }
+    while LOCK.swap(2, SeqCst) != 0 {
+        futex(&LOCK, WAIT, 2, [0; 3]);
+    }
+}
+
+fn unlock() {
+    if LOCK.swap(0, SeqCst) == 2 {
+        futex(&LOCK, WAKE, 1, [0; 3]);
+    }
+}
+
+/// Count under the lock, and let others run while it is held.
+extern "sysv64" fn count() -> ! {
+    let index = own_index();
+    require(number(GETTID) == u64::from(RUNNING[index as usize].load(SeqCst)), 63);
+    require(number(GETTID) != number(GETPID), 64);
+    for _ in 0..50 {
+        lock();
+        let value = COUNT.load(SeqCst);
+        number(SCHED_YIELD);
+        COUNT.store(value + 1, SeqCst);
+        unlock();
+        require(own_index() == index, 65);
+    }
+    // The process has one umask; the main thread looks at it.
+    call(UMASK, [0o27, 0, 0, 0, 0, 0]);
+    end_thread()
+}
+
+extern "sysv64" fn wait_at_gate() -> ! {
+    ARRIVED.fetch_add(1, SeqCst);
+    require(futex(&GATE, WAIT, 0, [0; 3]) == 0, 66);
+    COUNT.fetch_add(1, SeqCst);
+    end_thread()
+}
+
+extern "sysv64" fn wait_for_signal() -> ! {
+    ARRIVED.fetch_add(1, SeqCst);
+    // The handler does not ask for the call to be made again.
+    require(futex(&GATE, WAIT, 0, [0; 3]) == EINTR, 67);
+    require(CAUGHT_BY.load(SeqCst) == number(GETTID), 68);
+    end_thread()
+}
+
+extern "sysv64" fn handler(_signal: u64) {
+    CAUGHT_BY.store(number(GETTID), SeqCst);
+}
+
+#[unsafe(naked)]
+extern "sysv64" fn restorer() {
+    naked_asm!("mov eax, {}", "syscall", "ud2", const RT_SIGRETURN);
+}
+
+/// End while holding a lock that is in the thread's robust list.
+extern "sysv64" fn abandon_lock() -> ! {
+    // The head, whose offset leads from a link to its lock, and one link.
+    let mut list = [0u64; 5];
+    let head = list.as_mut_ptr() as u64;
+    let link = head + 24;
+    list = [link, (LOCK.as_ptr() as u64).wrapping_sub(link), 0, head, 0];
+    // SAFETY: the kernel reads the list later, so it has to be stored now.
+    unsafe { (head as *mut [u64; 5]).write_volatile(list) };
+    require(call(SET_ROBUST_LIST, [head, 24, 0, 0, 0, 0]) == 0, 69);
+    LOCK.store(number(GETTID) as u32, SeqCst);
+    end_thread()
+}
+
+fn wait_for_arrivals(count: u32) {
+    while ARRIVED.load(SeqCst) < count {
+        number(SCHED_YIELD);
+    }
+    ARRIVED.store(0, SeqCst);
+}
+
+fn check_all() -> ! {
+    const SET_FS: u64 = 0x1002;
+    let own_area = [77u64];
+    require(call(ARCH_PRCTL, [SET_FS, own_area.as_ptr() as u64, 0, 0, 0, 0]) == 0, 70);
+    require(number(GETTID) == number(GETPID), 71);
+
+    for index in 0..4 {
+        start(index, count);
+    }
+    (0..4).for_each(join);
+    require(COUNT.swap(0, SeqCst) == 200 && own_index() == 77, 72);
+    require(call(UMASK, [0o22, 0, 0, 0, 0, 0]) == 0o27, 73);
+
+    // One is woken, one moves to the other gate and is woken there.
+    start(0, wait_at_gate);
+    start(1, wait_at_gate);
+    wait_for_arrivals(2);
+    require(futex(&GATE, CMP_REQUEUE, 1, [1, OTHER_GATE.as_ptr() as u64, 1]) == EAGAIN, 74);
+    require(futex(&GATE, CMP_REQUEUE, 1, [1, OTHER_GATE.as_ptr() as u64, 0]) == 2, 75);
+    require(futex(&GATE, WAKE, 9, [0; 3]) == 0, 76);
+    require(futex(&OTHER_GATE, WAKE, 9, [0; 3]) == 1, 77);
+    join(0);
+    join(1);
+    require(COUNT.load(SeqCst) == 2, 78);
+
+    let time = [0u64, 20_000_000];
+    require(futex(&GATE, WAIT, 0, [time.as_ptr() as u64, 0, 0]) == ETIMEDOUT, 79);
+    require(futex(&GATE, WAIT, 1, [0; 3]) == EAGAIN, 80);
+
+    // A signal reaches the thread it was sent to.
+    const SA_RESTORER: u64 = 0x0400_0000;
+    let action = [handler as *const () as u64, SA_RESTORER, restorer as *const () as u64, 0];
+    require(call(RT_SIGACTION, [SIGUSR1, action.as_ptr() as u64, 0, 8, 0, 0]) == 0, 81);
+    let thread = start(2, wait_for_signal);
+    wait_for_arrivals(1);
+    require(call(TGKILL, [number(GETPID), thread, SIGUSR1, 0, 0, 0]) == 0, 82);
+    join(2);
+    require(CAUGHT_BY.load(SeqCst) == thread, 83);
+
+    const OWNER_DIED: u32 = 0x4000_0000;
+    start(3, abandon_lock);
+    join(3);
+    require(LOCK.load(SeqCst) == OWNER_DIED, 84);
+    exit(0)
+}
+
+/// End the process while the main thread waits.
+extern "sysv64" fn end_process() -> ! {
+    exit(9)
+}
+
+extern "sysv64" fn start_program() -> ! {
+    let path = c"/bin/busybox";
+    let arguments = [path.as_ptr(), c"sh".as_ptr(), c"-c".as_ptr(), c"exit 8".as_ptr(), core::ptr::null()];
+    call(EXECVE, [path.as_ptr() as u64, arguments.as_ptr() as u64, 0, 0, 0, 0]);
+    exit(85)
+}
+
+/// Outlive the main thread.
+extern "sysv64" fn go_on() -> ! {
+    for _ in 0..20 {
+        number(SCHED_YIELD);
+    }
+    end_thread()
+}
+
+fn wait_forever() -> ! {
+    futex(&GATE, WAIT, 0, [0; 3]);
+    exit(86)
+}
+
+extern "sysv64" fn run(stack: *const u64) -> ! {
+    // SAFETY: the kernel puts the argument count and pointers here.
+    let kind = unsafe {
+        require(stack.read() == 2, 87);
+        (stack.add(2).read() as *const u8).read()
+    };
+    match kind {
+        b'a' => check_all(),
+        b'e' => {
+            start(0, end_process);
+            wait_forever()
+        }
+        b'p' => {
+            start(0, start_program);
+            wait_forever()
+        }
+        b'l' => {
+            start(0, go_on);
+            loop {
+                call(EXIT, [6, 0, 0, 0, 0, 0]);
+            }
+        }
+        _ => exit(88),
+    }
+}
+
+#[unsafe(naked)]
+#[no_mangle]
+extern "sysv64" fn _start() -> ! {
+    naked_asm!("mov rdi, rsp", "and rsp, -16", "call {}", "ud2", sym run);
+}
+
+#[panic_handler]
+fn panic(_: &core::panic::PanicInfo) -> ! {
+    exit(89)
+}

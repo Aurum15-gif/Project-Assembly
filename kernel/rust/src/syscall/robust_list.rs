@@ -13,7 +13,7 @@ extern "sysv64" {
 
 /// The registered robust-futex list head for the current task.
 #[allow(non_upper_case_globals)]
-#[cfg_attr(target_os = "none", link_section = ".bss.process_state")]
+#[cfg_attr(target_os = "none", link_section = ".bss.thread_state")]
 static mut KERNEL_USER_ROBUST_LIST_HEAD: u64 = 0;
 
 #[inline]
@@ -24,7 +24,7 @@ fn valid_head_size(size: u64) -> bool {
 /// Record the robust-futex list head after checking its ABI size.
 ///
 /// The user address is retained without dereferencing it, as in the previous
-/// syscall path. It will be consumed when robust-futex exit handling exists.
+/// syscall path. `process::threads` reads the list when the thread ends.
 #[no_mangle]
 pub extern "sysv64" fn kernel_user_set_robust_list(head: u64, size: u64) -> i64 {
     if !valid_head_size(size) {
@@ -73,6 +73,13 @@ where
         core::ptr::write_unaligned(head_output as *mut u64, current_head);
     }
     0
+}
+
+/// The registered list, for a thread that ends.
+#[cfg(target_os = "none")]
+pub(crate) fn take_head() -> u64 {
+    // SAFETY: the running thread's own word.
+    unsafe { core::ptr::replace(core::ptr::addr_of_mut!(KERNEL_USER_ROBUST_LIST_HEAD), 0) }
 }
 
 /// Return the current task's robust-list head and ABI size.

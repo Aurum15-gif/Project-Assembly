@@ -833,6 +833,17 @@ pub mod kernel {
         with_current(|space| space.free(root));
     }
 
+    /// The physical address behind an aligned word that the running process
+    /// may read. It names the word in every process that maps it.
+    pub fn word(address: u64) -> Option<u64> {
+        with_current(|space| match space.slot(address) {
+            Slot::Page(_, entry) if address % 4 == 0 && space.accessible(address, 4, false) => {
+                Some((entry & FRAME) + address % PAGE)
+            }
+            _ => None,
+        })
+    }
+
     /// Store a word in another process's memory if the process could.
     pub fn write_word(root: u64, address: u64, value: u32) {
         with_current(|space| {

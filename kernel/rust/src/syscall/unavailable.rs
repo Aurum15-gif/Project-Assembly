@@ -122,7 +122,7 @@ fn mseal(start: u64, length: u64, flags: u64) -> Result<i64, i64> {
 }
 
 /// futex_requeue(waiters, flags, nr_wake, nr_requeue): both futex_waitv
-/// entries are checked; with one thread nothing waits on them.
+/// entries are checked, but nobody is woken or moved yet.
 fn futex_requeue(waiters: u64, flags: u32) -> Result<i64, i64> {
     require(flags == 0, EINVAL)?;
     readable(waiters, 48)?;
@@ -133,6 +133,14 @@ fn futex_requeue(waiters: u64, flags: u32) -> Result<i64, i64> {
         };
         require(futex2_u32(u64::from(flags)) && reserved == 0 && address % 4 == 0, EINVAL)?;
     }
+    Ok(0)
+}
+
+#[cfg(target_os = "none")]
+use super::futex::futex2_wake;
+/// Outside the kernel nobody waits.
+#[cfg(not(target_os = "none"))]
+fn futex2_wake(_address: u64, _mask: u32, _count: u32) -> Result<i64, i64> {
     Ok(0)
 }
 
@@ -204,8 +212,7 @@ fn io_uring_setup(entries: u32, params: u64) -> Result<i64, i64> {
     Err(ENOSYS)
 }
 
-/// Create a process. A thread reports the task limit, as do tests outside the
-/// kernel.
+/// Create a process or a thread. Tests outside the kernel reach the task limit.
 fn new_process(_frame: &IrqFrame) -> Result<i64, i64> {
     #[cfg(target_os = "none")]
     return Ok(crate::process::kernel::create(_frame));
@@ -285,9 +292,9 @@ fn answer(frame: &IrqFrame) -> Option<Result<i64, i64>> {
         nr::STATMOUNT => require(d == 0, EINVAL).and_then(|()| mount_request(a)),
         nr::LISTMOUNT => require(d & !1 == 0, EINVAL).and_then(|()| mount_request(a)),
 
-        // The caller is the only thread, so no futex has another waiter.
         nr::FUTEX_WAKE => {
-            require(futex2_u32(d) && a % 4 == 0 && b as u32 != 0, EINVAL).and(Ok(0))
+            require(futex2_u32(d) && a % 4 == 0 && b as u32 != 0, EINVAL)
+                .and_then(|()| futex2_wake(a, b as u32, c as u32))
         }
         nr::FUTEX_REQUEUE => futex_requeue(a, b as u32),
 

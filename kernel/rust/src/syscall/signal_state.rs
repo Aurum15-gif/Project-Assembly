@@ -31,7 +31,7 @@ impl SignalAction {
 
 #[cfg_attr(target_os = "none", link_section = ".bss.process_state")]
 static mut SIGNAL_ACTIONS: [SignalAction; SIGNAL_COUNT] = [SignalAction::DEFAULT; SIGNAL_COUNT];
-#[cfg_attr(target_os = "none", link_section = ".bss.process_state")]
+#[cfg_attr(target_os = "none", link_section = ".bss.thread_state")]
 static mut SIGNAL_MASK: u64 = 0;
 
 extern "sysv64" {
@@ -245,19 +245,22 @@ pub(super) fn send(frame: &IrqFrame) -> Delivery {
     const ESRCH: i64 = -3;
     const SIG_IGN: u64 = 1;
     const SI_TKILL: i32 = -6;
-    let own = super::task_identity::own_pid() as i32;
     let (signal, pid, code) = match frame.rax {
         nr::KILL => (frame.rsi, frame.rdi as i32, 0),
         nr::TKILL => (frame.rsi, frame.rdi as i32, SI_TKILL),
         nr::TGKILL => (frame.rdx, frame.rsi as i32, SI_TKILL),
         _ => return Delivery::Return(ERRNO_EINVAL),
     };
-    // Every thread is a process of its own.
     let one = frame.rax != nr::KILL;
+    let own = if one { super::task_identity::own_tid() } else { super::task_identity::own_pid() } as i32;
     if signal > SIGNAL_COUNT_U64 || (one && pid <= 0) {
         return Delivery::Return(ERRNO_EINVAL);
     }
-    if frame.rax == nr::TGKILL && frame.rdi as i32 != pid {
+    #[cfg(target_os = "none")]
+    let process = crate::process::kernel::find_thread(pid as u32).map(|thread| thread.pid as i32);
+    #[cfg(not(target_os = "none"))]
+    let process = Some(pid);
+    if frame.rax == nr::TGKILL && process != Some(frame.rdi as i32) {
         return Delivery::Return(ESRCH);
     }
 
@@ -277,7 +280,8 @@ pub(super) fn send(frame: &IrqFrame) -> Delivery {
     return Delivery::Return({
         use crate::process::{kernel, Selection};
         let group = super::task_identity::current(super::task_identity::PGID_OFFSET, 0) as u32;
-        kernel::send_signal(Selection::from_argument(pid, group), signal as u32, code)
+        let receivers = if one { Selection::Thread(pid as u32) } else { Selection::from_argument(pid, group) };
+        kernel::send_signal(receivers, signal as u32, code)
     });
     // Outside the kernel there is one process and nothing is delivered.
     #[cfg(not(target_os = "none"))]
@@ -292,8 +296,8 @@ pub(super) fn send(frame: &IrqFrame) -> Delivery {
 pub(super) fn raise_handled(signal: u64) {
     if kernel_user_signal_handler(signal) > 1 {
         use crate::process::{kernel, Selection};
-        let own = super::task_identity::own_pid() as u32;
-        kernel::send_signal(Selection::Pid(own), signal as u32, 0);
+        let own = super::task_identity::own_tid() as u32;
+        kernel::send_signal(Selection::Thread(own), signal as u32, 0);
     }
 }
 
@@ -353,7 +357,7 @@ pub(super) fn forget_handlers() {
 
 /// The mask to return to when a call that brought its own one ends.
 #[cfg(target_os = "none")]
-#[link_section = ".bss.process_state"]
+#[link_section = ".bss.thread_state"]
 static mut SAVED_MASK: Option<u64> = None;
 
 /// What a signal does.

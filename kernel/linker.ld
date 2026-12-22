@@ -76,9 +76,13 @@ SECTIONS
         KEEP(*(.bss.fault_armed))
         KEEP(*(.bss.fault_record))
         fault_diagnostics_end = .;
-        /* One copy per process, saved in a page while another one runs. */
+        /* One copy per process, saved in a page while another one runs. The
+           part in front has one copy per thread. */
         . = ALIGN(16);
         kernel_user_process_state_start = .;
+        KEEP(*(.bss.thread_state))
+        . = ALIGN(16);
+        kernel_user_thread_state_end = .;
         KEEP(*(.bss.process_state))
         kernel_user_process_state_end = .;
         /* tools/verify_artifacts.py checks these ends and their order. */
@@ -118,6 +122,8 @@ SECTIONS
            "fatal UART routine must have a nonempty verified extent")
     ASSERT(kernel_user_process_state_end - kernel_user_process_state_start <= 4096,
            "the state of one process must fit into a page")
+    ASSERT(kernel_user_thread_state_end - kernel_user_process_state_start <= 1024,
+           "the state of one thread must fit behind its registers")
     ASSERT(serial_ready_end - serial_ready == 1,
            "serial readiness must occupy one BSS byte")
     ASSERT(__kernel_header_start == 0,

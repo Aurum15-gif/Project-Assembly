@@ -26,7 +26,7 @@ impl RseqRegistration {
     };
 }
 
-#[cfg_attr(target_os = "none", link_section = ".bss.process_state")]
+#[cfg_attr(target_os = "none", link_section = ".bss.thread_state")]
 static mut RSEQ_STATE: RseqRegistration = RseqRegistration::EMPTY;
 
 fn rseq_with_validator<F>(
@@ -148,7 +148,7 @@ pub extern "sysv64" fn kernel_user_rseq_host(
 }
 
 /// Forget the registration, for a new program.
-pub(super) fn reset() {
+pub(crate) fn reset() {
     // SAFETY: the running system call owns its process's state.
     unsafe {
         core::ptr::write_volatile(

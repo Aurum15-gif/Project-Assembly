@@ -68,7 +68,7 @@ pub(super) use crate::process::kernel::{new_session as setsid, set_group as setp
 pub(super) fn current(field: u32, pid: u32) -> i64 {
     let Some(process) = crate::process::kernel::find(pid) else { return ERRNO_ESRCH };
     let record = TaskIdentity {
-        pid: process.pid, tid: process.pid, ppid: process.parent,
+        pid: process.pid, tid: process.thread, ppid: process.parent,
         pgid: process.group, sid: process.session,
     };
     // SAFETY: the record is live and aligned.
@@ -80,12 +80,17 @@ pub(super) fn own_pid() -> u64 {
     current(PID_OFFSET, 0) as u64
 }
 
+/// The caller's thread number.
+pub(super) fn own_tid() -> u64 {
+    current(TID_OFFSET, 0) as u64
+}
+
 /// Translate a pid argument for the calls that work only on the caller: they
 /// know it as 0 and 1. The first process is out of reach for the others.
 pub(super) fn caller_as_one(pid: u64) -> u64 {
     if pid as u32 == 0 {
         pid
-    } else if pid == own_pid() {
+    } else if pid == own_pid() || pid == own_tid() {
         1
     } else if pid == 1 {
         u64::from(u32::MAX >> 1)

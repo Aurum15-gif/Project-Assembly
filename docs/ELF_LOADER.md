@@ -295,7 +295,8 @@ low errno/status byte.
 
 Before starting `/init`, `kernel_user_process_reset` releases every
 descriptor the smoke left open and zeroes the per-process syscall state
-(`kernel_user_process_state_start` to `kernel_user_process_state_end`):
+(`kernel_user_process_state_start` to `kernel_user_process_state_end`; the part
+up to `kernel_user_thread_state_end` has one copy per thread):
 descriptors 0-2 return to the console, the root directory becomes the working
 directory, signal dispositions return to their defaults and the credentials
 become root's. The terminal gets its usual settings; until then it sends output
