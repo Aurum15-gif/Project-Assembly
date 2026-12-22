@@ -385,7 +385,7 @@ bytes, and `MADV_DONTNEED` reads the pages from the file again. When the table
 is full, further mappings work but cannot grow, and `MADV_DONTNEED` keeps their
 contents.
 
-Frames and new page tables come from one contiguous range of up to 64 MiB,
+Frames and new page tables come from one contiguous range of up to 1 GiB,
 taken from the page allocator before the first process. A new process starts
 with the whole pool free. Frames of the loaded image are not part of it.
 

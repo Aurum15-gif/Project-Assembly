@@ -209,7 +209,7 @@ fn descriptor_record(state: u32) -> Result<*mut u8, i64> {
 }
 
 #[cfg(not(test))]
-fn write_regular_file(
+pub(super) fn write_regular_file(
     state: u32,
     buffer: u64,
     count: u64,

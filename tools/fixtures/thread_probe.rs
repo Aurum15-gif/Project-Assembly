@@ -55,6 +55,7 @@ const MPROTECT: u64 = 10;
 const FCNTL: u64 = 72;
 const FCHMOD: u64 = 91;
 const CHMOD: u64 = 90;
+const WRITEV: u64 = 20;
 const FSTAT: u64 = 5;
 const WAITID: u64 = 247;
 const PIDFD_SEND_SIGNAL: u64 = 424;
@@ -376,9 +377,11 @@ fn share_deleted_file() -> ! {
     require(unnamed > 2 && call(FTRUNCATE, [unnamed as u64, 4096, 0, 0, 0, 0]) == 0, 201);
     let shared = call(MMAP, [0, 4096, 3, SHARED, unnamed as u64, 0]);
     require(shared > 0, 202);
-    write_byte(unnamed as u64);
+    let pieces = [c"\x01".as_ptr() as u64, 1, 0, 0, c"ab".as_ptr() as u64, 2];
+    core::hint::black_box(&pieces);
+    require(call(WRITEV, [unnamed as u64, pieces.as_ptr() as u64, 3, 0, 0, 0]) == 3, 239);
     // SAFETY: the mapping has one page and stays until the end.
-    require(unsafe { &*(shared as *const AtomicU32) }.load(SeqCst) == 1, 203);
+    require(unsafe { &*(shared as *const AtomicU32) }.load(SeqCst) == 0x62_61_01, 203);
     // It can grow again as soon as nobody has it mapped.
     let grow = || call(FTRUNCATE, [unnamed as u64, 8192, 0, 0, 0, 0]);
     require(grow() == -16 && call(MUNMAP, [shared as u64, 4096, 0, 0, 0, 0]) == 0, 205);

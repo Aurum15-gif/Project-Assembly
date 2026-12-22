@@ -1,4 +1,4 @@
-//! Linux writev(2) for console and pipe descriptors.
+//! Linux writev(2) for console, pipe and regular-file descriptors.
 
 #[cfg(not(test))]
 use super::plan_query::kernel_user_range_readable;
@@ -28,6 +28,7 @@ pub(super) struct IoVec {
 enum WritevKind {
     Console,
     Pipe,
+    Regular,
     Device(u32),
 }
 
@@ -41,6 +42,9 @@ fn classify_writev_descriptor(state: u32) -> Result<WritevKind, i64> {
     }
     if let Some(index) = fd_table::device_index(kind) {
         return Ok(WritevKind::Device(index));
+    }
+    if kind & fd_table::FD_EXT4_READ != 0 {
+        return Ok(WritevKind::Regular);
     }
     if kind & fd_table::FD_EVENTFD != 0 {
         return Err(ERRNO_EINVAL);
@@ -170,6 +174,28 @@ fn write_console_iovecs(address: u64, count: u64, total: u64) -> i64 {
     total as i64
 }
 
+/// Write the pieces one after another. After an error, tell how much was
+/// written before it.
+#[cfg(not(test))]
+fn write_file_iovecs(state: u32, address: u64, count: u64) -> i64 {
+    let mut written = 0;
+    for index in 0..count {
+        // SAFETY: the complete array was validated, and system calls run one at a time.
+        let Some(piece) = (unsafe { read_iovec(address, index) }) else {
+            return ERRNO_EFAULT;
+        };
+        if piece.len == 0 {
+            continue;
+        }
+        let result = super::write::write_regular_file(state, piece.base, piece.len, None);
+        if result < 0 {
+            return if written == 0 { result } else { written };
+        }
+        written += result;
+    }
+    written
+}
+
 /// Dispatch writev(2), returning COMPLETED or EXIT for the normal SIGPIPE path.
 #[cfg(not(test))]
 pub fn kernel_user_writev(frame: &mut IrqFrame) -> u32 {
@@ -191,6 +217,15 @@ pub fn kernel_user_writev(frame: &mut IrqFrame) -> u32 {
             return COMPLETED;
         }
     };
+
+    if kind == WritevKind::Regular {
+        // An empty write tells whether the file is open for writing.
+        let allowed = super::write::write_regular_file(state, 0, 0, None);
+        if allowed < 0 {
+            frame.rax = allowed as u64;
+            return COMPLETED;
+        }
+    }
 
     let count = frame.rdx;
     if count == 0 {
@@ -217,6 +252,10 @@ pub fn kernel_user_writev(frame: &mut IrqFrame) -> u32 {
     match kind {
         WritevKind::Console => {
             frame.rax = write_console_iovecs(frame.rsi, count, total) as u64;
+            COMPLETED
+        }
+        WritevKind::Regular => {
+            frame.rax = write_file_iovecs(state, frame.rsi, count) as u64;
             COMPLETED
         }
         WritevKind::Device(index) => {
@@ -310,7 +349,7 @@ mod tests {
         );
         assert_eq!(
             classify_writev_descriptor(fd_table::FD_EXT4_READ | 4),
-            Err(ERRNO_EBADF)
+            Ok(WritevKind::Regular)
         );
     }
 

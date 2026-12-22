@@ -2935,10 +2935,11 @@ class SnapshotStatSyscallTests(SnapshotPathFixture):
 
     def test_statx_basic_mask_timestamp_order_and_zero_reserved_bytes(self):
         expected = bytearray(256)
-        struct.pack_into("<II8xIIIH2xQQQ", expected, 0, 0x7ff, 1024, 2, 0xabcd1234,
+        struct.pack_into("<II8xIIIH2xQQQ", expected, 0, 0x17ff, 1024, 2, 0xabcd1234,
                          0x98765432, 0o100640, 11, 0x80000001, 1 << 35)
         for offset, pair in zip((64, 112, 96), ((-5, 901), (202, 87), (303, 65))):
             struct.pack_into("<qI", expected, offset, *pair)
+        struct.pack_into("<Q", expected, 144, 1)  # The mount with the disk.
         self.check_record(expected, self.STATX, 3, self.request(), self.AT_EMPTY_PATH, 0, self.dest)
         # An absolute path ignores the bad dirfd. Both sync modes are legal separately.
         for flags in (0x2000, 0x4000):
@@ -2982,9 +2983,10 @@ class SnapshotStatSyscallTests(SnapshotPathFixture):
             struct.pack_into("<Q8xQ", stat, 40, major << 8 | minor, block)
             self.check_record(stat, self.FSTAT, 5, self.dest)
             statx = bytearray(256)
-            struct.pack_into("<II8xI8xH", statx, 0, 0x7ff, block, 1, mode)
+            struct.pack_into("<II8xI8xH", statx, 0, 0x17ff, block, 1, mode)
             struct.pack_into("<Q", statx, 32, inode)
             struct.pack_into("<II", statx, 128, major, minor)
+            struct.pack_into("<Q", statx, 144, 1)
             self.check_record(statx, self.STATX, 5, empty, self.AT_EMPTY_PATH, 0, self.dest)
 
     def test_flag_path_descriptor_and_buffer_error_order(self):

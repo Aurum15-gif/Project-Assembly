@@ -53,7 +53,11 @@ for text in KERNEL SEQNUM; do
 done
 kill $!
 # Debian's service for devices stays, and looks at each device once.
-/lib/systemd/systemd-udevd --daemon --debug > /run/device-log 2>&1
+/lib/systemd/systemd-udevd --debug > /run/device-log 2>&1 &
+for second in 1 2 3 4 5 6 7 8 9 10; do
+    udevadm control --ping >> $news 2>&1 && break
+    sleep 1
+done
 udevadm trigger --action=add --subsystem-match=input --subsystem-match=drm >> $news 2>&1
 udevadm settle --timeout=60 >> $news 2>&1
 NEWS

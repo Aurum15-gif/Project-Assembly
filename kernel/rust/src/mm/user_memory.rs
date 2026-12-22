@@ -112,9 +112,15 @@ impl<const WORDS: usize> FramePool<WORDS> {
         if self.free == 0 {
             return None;
         }
-        for step in 0..self.count {
+        let mut step = 0;
+        while step < self.count {
             let index = self.next.wrapping_add(step) % self.count;
             let word = self.used.get_mut((index / 64) as usize)?;
+            if *word == u64::MAX {
+                step += 64 - index % 64;
+                continue;
+            }
+            step += 1;
             let bit = 1u64 << (index % 64);
             if *word & bit == 0 {
                 *word |= bit;
@@ -694,8 +700,8 @@ pub mod kernel {
     use crate::mm::allocator_mapping::page_allocator_mapping_resolve_direct_alias;
     use core::arch::asm;
 
-    /// 64 MiB, halved until the machine has a free range that large.
-    const POOL_WORDS: usize = 256;
+    /// 1 GiB, halved until the machine has a free range that large.
+    const POOL_WORDS: usize = 4096;
     const SMALLEST_POOL: u64 = 256;
     const OWNER_USER_IMAGE: u32 = crate::elf64::initial_stack::PAGE_OWNER_USER_IMAGE;
 

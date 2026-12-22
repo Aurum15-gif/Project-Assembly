@@ -19,6 +19,7 @@ const AT_EMPTY_PATH: u32 = 0x1000;
 const AT_STATX_SYNC_TYPE: u32 = 0x6000;
 const STATX_RESERVED: u32 = 0x8000_0000;
 const STATX_BASIC_STATS: u32 = 0x7ff;
+const STATX_MOUNT: u32 = 0x1000;
 
 // Every byte, including ABI padding, is an initialized integer field. The
 // statx timestamp's upper nanosecond word is reserved and stays zero.
@@ -63,7 +64,10 @@ struct Statx {
     mtime: [u64; 2],
     rdev_major: u32,
     rdev_minor: u32,
-    remaining: [u32; 30],
+    dev_major: u32,
+    dev_minor: u32,
+    mount: u64,
+    remaining: [u32; 26],
 }
 
 const _: () = {
@@ -74,6 +78,7 @@ const _: () = {
     assert!(offset_of!(Statx, mode) == 28);
     assert!(offset_of!(Statx, atime) == 64);
     assert!(offset_of!(Statx, rdev_major) == 128);
+    assert!(offset_of!(Statx, mount) == 144);
 };
 
 impl Stat {
@@ -133,7 +138,7 @@ impl Stat {
 
     fn extended(self) -> Statx {
         Statx {
-            mask: STATX_BASIC_STATS,
+            mask: STATX_BASIC_STATS | STATX_MOUNT,
             block_size: self.block_size as u32,
             nlink: self.nlink as u32,
             uid: self.uid,
@@ -147,6 +152,9 @@ impl Stat {
             ctime: self.ctime,
             rdev_major: (self.rdev >> 8) as u32,
             rdev_minor: self.rdev as u32 & 0xff,
+            dev_minor: self.dev as u32,
+            // Each mounted file system has another device number.
+            mount: self.dev + 1,
             ..Statx::default()
         }
     }
