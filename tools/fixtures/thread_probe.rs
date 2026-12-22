@@ -772,6 +772,9 @@ fn draw() -> ! {
                 unsafe { (place as *mut u32).write_volatile(color) };
             }
         }
+        if index == 1 {
+            share(file, handle, bytes, 0xFF0000);
+        }
         let mut description = [0, width, height, pitch, 32, 24, handle];
         card(file, 0xAE, &mut description, 217);
         *frame = description[0];
@@ -804,6 +807,29 @@ fn draw() -> ! {
         }
     }
     exit(0)
+}
+
+/// Hand a buffer to another open file of the card through a descriptor, and find
+/// its first pixel there.
+fn share(file: u64, handle: u32, bytes: u32, color: u32) {
+    const READ_ONLY: u64 = 1;
+    const SHARED: u64 = 1;
+    let mut export = [handle, 0x80002, 0];
+    card(file, 0x2D, &mut export, 230);
+    let fd = u64::from(export[2]);
+    let mut again = [0, 0, export[2]];
+    card(file, 0x2E, &mut again, 231);
+    require(again[0] == handle, 232);
+    let other = call(OPEN, [c"/dev/dri/card0".as_ptr() as u64, 2, 0, 0, 0, 0]);
+    require(other > 2, 233);
+    card(other as u64, 0x2E, &mut [0, 0, export[2]], 234);
+    let address = call(MMAP, [0, u64::from(bytes), READ_ONLY, SHARED, fd, 0]);
+    require(address > 0, 235);
+    // SAFETY: a pixel of the buffer that was just mapped.
+    require(unsafe { (address as *const u32).read_volatile() } == color, 236);
+    for fd in [fd, other as u64] {
+        require(call(CLOSE, [fd, 0, 0, 0, 0, 0]) == 0, 237);
+    }
 }
 
 /// Compositors look for a plane this way. It has to show this picture.

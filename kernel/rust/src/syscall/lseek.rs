@@ -178,6 +178,15 @@ where
         };
     }
 
+    // Programs learn the size of a buffer for pictures this way.
+    if let Some(size) = super::event_files::buffer_size(state) {
+        return match (whence as u32, offset) {
+            (SEEK_END, 0) => size as i64,
+            (SEEK_SET, 0) => 0,
+            _ => ERRNO_EINVAL,
+        };
+    }
+
     if fd_table::device_index(kind).is_some() {
         return 0; // As on Linux, these devices have no position.
     }

@@ -591,13 +591,14 @@ devices that are plugged in at boot are found. Missing: hubs, plugging in
 later, the keyboard lights, more than the simple reports (extra keys of the SK-8165 keyboard and
 buttons of the AW720M mouse).
 
-Programs can draw through `/dev/dri/card0`: dumb buffers, the one mode that the
-firmware set, one plane, page flips and partial updates (`make busybox-test` looks at the
-picture). The kernel copies each picture to the firmware's frame buffer at once.
-Missing: sharing buffers between programs, atomic mode setting, a way to
-tell when the screen is refreshed, so flips can tear and are not paced. How long
-a copy takes on the target PC has not been measured
-([docs/SCREEN.md](docs/SCREEN.md)).
+Programs can draw through `/dev/dri/card0`: dumb buffers, also shared through
+descriptors, the one mode that the firmware set, one plane, page flips and
+partial updates (`make busybox-test` looks at the picture). The kernel copies
+each picture to the firmware's frame buffer at once. Missing: atomic mode
+setting, and a way to tell when the screen is refreshed, so flips can tear and
+are not paced. How long a copy takes on the target PC has not been measured
+([docs/SCREEN.md](docs/SCREEN.md)). Programs cannot look up devices in `/sys`
+yet, which compositors do at their start.
 
 **Test:** a Wayland compositor (cage or weston) shows a window.
 
