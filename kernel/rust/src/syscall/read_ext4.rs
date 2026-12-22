@@ -104,7 +104,7 @@ unsafe extern "sysv64" {
     fn ext4_user_read_range(row: u64, offset: u64, count: u64, destination: u64) -> i64;
     fn ext4_user_materialize_row(row: u64) -> i64;
     fn ext4_user_shared_mapping(row: u64, offset: u64, length: u64) -> u64;
-    fn ext4_user_mark_data_dirty(row: u64) -> i64;
+    fn ext4_user_mark_shared_mapping(row: u64, writable: u64) -> i64;
     fn ext4_snapshot_touch_atime(row: *mut u8);
     fn ext4_snapshot_touch_data_times(row: *mut u8);
 }
@@ -228,12 +228,14 @@ pub(super) fn shared_mapping(node: u64, offset: u64, length: u64) -> Result<u64,
     if physical == 0 { Err(ERRNO_ENODEV) } else { Ok(physical) }
 }
 
-/// Mark shared file data dirty before a writable PTE can be stored through.
+/// Permanently pin the file's arena reservation after a MAP_SHARED mapping.
+/// Writable maps also remain scheduled for writeback after every sync, because
+/// stores through already-writable PTEs cannot trap to re-arm dirty bits.
 #[cfg(target_os = "none")]
-pub(super) fn mark_shared_dirty(node: u64) -> i64 {
-    // SAFETY: the open description pins this row for the mapping syscall.
-    let status = unsafe { ext4_user_mark_data_dirty(node) };
-    if status == 0 {
+pub(super) fn mark_shared_mapping(node: u64, writable: bool) -> i64 {
+    // SAFETY: the open description pins the row for the mapping syscall.
+    let status = unsafe { ext4_user_mark_shared_mapping(node, u64::from(writable)) };
+    if status == 0 && writable {
         // SAFETY: the same published row remains pinned during the syscall.
         unsafe { ext4_snapshot_touch_data_times(node as *mut u8) };
     }

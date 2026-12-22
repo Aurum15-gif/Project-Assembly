@@ -10,7 +10,8 @@ use super::ext4_reference::ext4_namespace_inode_referenced;
 use super::ext4_rows::{
     ext4_namespace, ext4_namespace_sparse, ext4_read_original_range, ext4_snapshot_dirty_rows,
     ext4_writeback_failed, kernel_symbol_pointer, kernel_user_snapshot_dirty, namespace_find, node,
-    r32, r64, read_uses_disk, row_index, DIRTY_DATA, DIRTY_SHARED_MAPPING,
+    r32, r64, read_uses_disk, row_index, DIRTY_DATA,
+    DIRTY_SHARED_MAPPING_DATA, DIRTY_SHARED_MAPPING_PIN,
     NAMESPACE_BLOCK_SIZE, NAMESPACE_NODES, KIND_DIRECTORY,
 };
 #[cfg(target_os = "none")]
@@ -154,7 +155,7 @@ pub unsafe extern "sysv64" fn ext4_user_shared_mapping(
 /// The caller holds the published regular-file row pinned and serializes
 /// snapshot mutation for the duration of this update.
 #[no_mangle]
-pub unsafe extern "sysv64" fn ext4_user_mark_data_dirty(row: u64) -> i64 {
+pub unsafe extern "sysv64" fn ext4_user_mark_shared_mapping(row: u64, writable: u64) -> i64 {
     // SAFETY: reject stale or out-of-table pointers before deriving the slot.
     if !unsafe { published_row(row) } {
         return -5;
@@ -171,15 +172,21 @@ pub unsafe extern "sysv64" fn ext4_user_mark_data_dirty(row: u64) -> i64 {
     // SAFETY: index is bounded by row_index to the fixed MAX_NODES table.
     // Both dirty-state globals are resident kernel-owned BSS.
     unsafe {
-        match state.read_volatile() {
-            0 | 2 => {}
-            1 => return -95, // EOPNOTSUPP: the snapshot already has unsupported metadata.
-            _ => return -5,
+        if writable != 0 {
+            match state.read_volatile() {
+                0 | 2 => {}
+                1 => return -95, // EOPNOTSUPP: the snapshot already has unsupported metadata.
+                _ => return -5,
+            }
         }
         let dirty = kernel_symbol_pointer!(ext4_snapshot_dirty_rows, *mut u8);
         let slot = dirty.add(index);
-        slot.write_volatile(slot.read_volatile() | DIRTY_DATA | DIRTY_SHARED_MAPPING);
-        state.write_volatile(2);
+        let mut flags = slot.read_volatile() | DIRTY_SHARED_MAPPING_PIN;
+        if writable != 0 {
+            flags |= DIRTY_DATA | DIRTY_SHARED_MAPPING_DATA;
+            state.write_volatile(2);
+        }
+        slot.write_volatile(flags);
     }
     0
 }
@@ -203,27 +210,22 @@ pub unsafe extern "sysv64" fn ext4_user_resize_file(row: u64, size: usize) -> i6
     // SAFETY: both calls use the same pinned row. The process root is
     // restored before the resize, including after a failed materialization.
     unsafe {
+        let namespace = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64;
+        let Some(nodes) = namespace.checked_add(NAMESPACE_NODES) else {
+            return -5;
+        };
+        let Some(index) = row_index(nodes, row) else {
+            return -5;
+        };
+        let shared = kernel_symbol_pointer!(ext4_snapshot_dirty_rows, *const u8);
+        if shared.add(index).read_volatile() & DIRTY_SHARED_MAPPING_PIN != 0 {
+            return -16; // EBUSY: another (possibly dormant) process may map the row.
+        }
         let status = ext4_user_materialize_row(row);
         if status != 0 {
             return status;
         }
-        let data = r64(row + node::DATA);
-        let old_size = u64::from(r32(row + node::SIZE));
-        if data != 0 && old_size != 0 {
-            const PAGE: u64 = 4096;
-            let Some(mapped_bytes) = old_size.checked_add(PAGE - 1).map(|end| end & !(PAGE - 1)) else {
-                return -5;
-            };
-            let Some(physical) = crate::mm::user_memory::kernel::physical(data) else {
-                return -5;
-            };
-            let Some(physical_end) = physical.checked_add(mapped_bytes) else {
-                return -5;
-            };
-            if crate::mm::user_memory::kernel::has_borrowed_mapping(physical, physical_end) {
-                return -16; // EBUSY: keep all mapped shared pages at a stable address.
-            }
-        }
+        ext4_snapshot_resize(row, size)
         ext4_snapshot_resize(row, size)
     }
 }

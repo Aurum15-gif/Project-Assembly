@@ -272,8 +272,8 @@ mod kernel {
                 );
                 if node != 0 && result >= 0 {
                     read_ext4::accessed(node);
-                    if frame.r10 & MAP_TYPE == MAP_SHARED && writable {
-                        let status = read_ext4::mark_shared_dirty(node);
+                    if frame.r10 & MAP_TYPE == MAP_SHARED {
+                        let status = read_ext4::mark_shared_mapping(node, writable);
                         if status != 0 {
                             if let Some(size) = round_up(frame.rsi) {
                                 space.unmap(result as u64, result as u64 + size);
