@@ -168,7 +168,7 @@ mod scalar_tests {
     }
 }
 
-// Summary layouts from include/aml_info.inc. The shallow walk returns
+// Summary layouts. The shallow walk returns
 // its stopping cursor, while the namespace walk returns its summary.
 #[repr(C)]
 #[derive(Default, Clone, Copy, Debug)]
@@ -382,14 +382,14 @@ const DSDT_FOUND: u32 = 1;
 const SSDT_FOUND: u32 = 2;
 const TRUNCATED: u32 = 4;
 const BYTE_LIMIT: u32 = 8;
-const PARTIAL: u32 = 16;
+pub(super) const PARTIAL: u32 = 16;
 const MAX_BYTES: u32 = 4 * 1024 * 1024;
 
 #[repr(C)]
 #[derive(Default)]
 pub struct System {
-    flags: u32,
-    tables: u32,
+    pub(super) flags: u32,
+    pub(super) tables: u32,
     complete: u32,
     unsupported: u32,
     malformed: u32,

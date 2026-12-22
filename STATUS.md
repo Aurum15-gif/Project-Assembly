@@ -61,7 +61,8 @@ aligned first-fit allocation, release, owner validation, table allocation
 and rollback, process-root release, writable identity and direct-map alias
 verification, access-registry refresh, and the allocator, inactive-root and
 four-page inactive-mapping startup checks. Also ported are page-access ledger checks, verified mappings and owned-page zeroing,
-ACPI, MCFG, FADT and MADT parsers; AML inventory; UEFI memory
+ACPI, MCFG, FADT and MADT parsers; AML inventory; the start-up report of
+the MCFG, FADT and AML tables; UEFI memory
 inventory and usable-memory planner; COM1 serial output and the terminal kernel-halt diagnostic; CPUID discovery and current-CPU APIC ID selection; APIC
 startup command planning; owner-aware SMP global page-table mutation lock;
 write-once BSP installation of the TLB IPI sender; page-table alias guard and firmware manifest;

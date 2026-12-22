@@ -1,7 +1,4 @@
 //! ACPI MCFG / PCIe ECAM inventory filled by `mcfg_parse`.
-//!
-//! Mirrors `MCFG_INFO` and `MCFG_ALLOCATION` in include/mcfg_info.inc; the
-//! compile-time assertions fail the build if the layouts diverge.
 
 use core::mem::{offset_of, size_of};
 

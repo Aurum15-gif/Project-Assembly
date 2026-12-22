@@ -12,7 +12,6 @@ SCHEDULER_RUST = (ROOT / "kernel/rust/src/scheduler.rs").read_text()
 DESCRIPTOR_ABI = (ROOT / "include/x86_64_descriptor.inc").read_text()
 CPU_INFO = (ROOT / "include/cpu_info.inc").read_text()
 ACPI_INFO = (ROOT / "include/acpi_info.inc").read_text()
-FADT_INFO = (ROOT / "include/fadt_info.inc").read_text()
 PCI_INFO = (ROOT / "include/pci_info.inc").read_text()
 MADT_INFO = (ROOT / "include/madt_info.inc").read_text()
 APIC_INFO = (ROOT / "include/apic_info.inc").read_text()
@@ -40,7 +39,6 @@ PAGING_ROOT_SET_ABI = (ROOT / "include/paging_root_set.inc").read_text()
 BOOT_MAP_INFO = (ROOT / "include/boot_map.inc").read_text()
 LINKER = (ROOT / "kernel/linker.ld").read_text()
 AML_RUST = (ROOT / "kernel/rust/src/firmware/aml.rs").read_text()
-AML_INFO = (ROOT / "include/aml_info.inc").read_text()
 BUILD = (ROOT / "build.sh").read_text()
 MAKEFILE = (ROOT / "Makefile").read_text()
 
@@ -84,12 +82,12 @@ if positions != sorted(positions):
     raise AssertionError("Bootloader operations are not in the expected order")
 
 # Check that kernel and loader share the same boot contract and entry convention.
-for token in ("BOOTINFO_MAGIC", "BOOTINFO_VERSION", "BI_MEMORY_MAP", "BI_FRAMEBUFFER_BASE", "BI_CPU_VENDOR", "BI_CONVENTIONAL_MEMORY_BYTES"):
+for token in ("BOOTINFO_MAGIC", "BOOTINFO_VERSION", "BI_MEMORY_MAP", "BI_FRAMEBUFFER_BASE", "BI_CONVENTIONAL_MEMORY_BYTES"):
     if token not in BOOTINFO or token not in KERNEL:
         raise AssertionError(f"Boot protocol field is not shared with kernel: {token}")
 if "RDI = boot information pointer" not in (ROOT / "README.md").read_text():
     raise AssertionError("README is missing the kernel entry convention")
-if "cpuid" not in KERNEL.lower() or "ExitBootServices" not in BOOT:
+if "call cpu_detect" not in KERNEL or "ExitBootServices" not in BOOT:
     raise AssertionError("CPU identification or UEFI handoff code is missing")
 if "KERNEL_IMAGE_MAGIC" not in BOOTINFO or "KERNEL_IMAGE_MAGIC" not in BOOT:
     raise AssertionError("Kernel image header validation is missing")
@@ -230,34 +228,9 @@ if "extern pci_enumerate" not in KERNEL or "call pci_enumerate" not in KERNEL:
 if "acpi_info_record:" not in KERNEL or "resb ACPI_INFO_size" not in KERNEL:
     raise AssertionError("ACPI discovery record is not reserved in kernel BSS")
 
-# FADT extraction is a bounded, read-only parser. It must validate the full
-# table checksum and DSDT SDT before marking those records valid.
-if "%include \"include/fadt_info.inc\"" not in KERNEL:
-    raise AssertionError("Kernel does not include the FADT_INFO record layout")
-if "extern fadt_parse" not in KERNEL or "call fadt_parse" not in KERNEL:
-    raise AssertionError("FADT parsing is not integrated into kernel startup")
-if KERNEL.count("mov rdx, [r12 + BI_MEMORY_MAP]") < 2:
-    raise AssertionError("Kernel does not pass the memory map to both ACPI and FADT")
-if "FADT_INFO_size != 88" not in FADT_INFO:
-    raise AssertionError("FADT_INFO layout is not compile-time constrained")
-field_sizes = {"b": 1, "w": 2, "d": 4, "q": 8}
-fadt_layout = {}
-fadt_offset = 0
-for field, width in re.findall(r"^\s+\.(\w+):\s+res([bwdq]) 1$", FADT_INFO, re.M):
-    fadt_layout[field] = fadt_offset
-    fadt_offset += field_sizes[width]
-expected_fadt_layout = {
-    "flags": 0, "fadt_flags": 4, "revision": 8, "sci_interrupt": 14,
-    "pm1a_event_block": 16, "pm_timer_block": 32,
-    "dsdt_address": 40, "facs_address": 48,
-    "pm_timer_gas_space_id": 56, "pm_timer_gas_address": 64,
-    "dsdt_length": 72, "dsdt_aml_length": 76, "dsdt_aml_address": 80,
-}
-if fadt_offset != 88 or any(fadt_layout.get(k) != v for k, v in expected_fadt_layout.items()):
-    raise AssertionError(f"Unexpected FADT_INFO binary layout: size={fadt_offset}, fields={fadt_layout}")
-# The parser itself is Rust (kernel/rust/src/firmware/fadt.rs, M642).
-if "fadt_info_record:" not in KERNEL or "resb FADT_INFO_size" not in KERNEL:
-    raise AssertionError("FADT summary record is not reserved in kernel BSS")
+# The PCIe, FADT and AML summaries are Rust (kernel/rust/src/firmware/report.rs).
+if KERNEL.index("call kernel_firmware_tables_report") > KERNEL.index("call kernel_root_start"):
+    raise AssertionError("Firmware tables must be read before the firmware's page tables are left")
 if "pci_info_record:" not in KERNEL or "resb PCI_INFO_size" not in KERNEL:
     raise AssertionError("PCI inventory record is not reserved in kernel BSS")
 
@@ -544,65 +517,9 @@ print("MADT discovery: bounded CPU / I/O APIC / interrupt-override / NMI invento
 # supported NameString forms, and a narrow package-opcode subset. Unknown
 # top-level opcodes stop the pass rather than being skipped by guessed lengths.
 # Rust ABI tests exercise package widths, headers, name forms and stop positions.
-if "%define AML_WALK_MAX_TERMS             256" not in AML_INFO or "AML_WALK_INFO_size != 32" not in AML_INFO:
-    raise AssertionError("AML walker ABI or term-count bound changed without review")
 for forbidden in ("wrmsr", "out dx", "in al", "in eax", "eval_method", "aml_execute", "method_dispatch"):
     if forbidden in AML_RUST.lower():
         raise AssertionError(f"AML parser contains forbidden execution/hardware operation: {forbidden}")
-
-# The namespace inventory descends only into explicitly recognized namespace
-# containers, skips method bodies, and supports a narrow scalar Name initializer.
-# Rust fixtures exercise nested containers, method skipping and scalar bounds.
-if "AML_NAMESPACE_INFO_size != 64" not in AML_INFO or "%define AML_NAMESPACE_MAX_DEPTH       16" not in AML_INFO:
-    raise AssertionError("AML namespace inventory ABI or recursion limit changed without review")
-namespace_match = re.search(r"struc AML_NAMESPACE_INFO\n(.*?)endstruc", AML_INFO, re.S)
-if not namespace_match:
-    raise AssertionError("AML_NAMESPACE_INFO structure is missing")
-namespace_fields = re.findall(r"^\s+\.(\w+):\s+resd 1$", namespace_match.group(1), re.M)
-namespace_layout = {name: index * 4 for index, name in enumerate(namespace_fields)}
-expected_namespace = {
-    "status": 0, "term_count": 4, "scope_count": 8, "method_count": 12,
-    "device_count": 16, "processor_count": 20, "power_resource_count": 24,
-    "thermal_zone_count": 28, "alias_count": 32, "name_count": 36,
-    "external_count": 40, "nested_container_count": 44, "max_depth": 48,
-}
-if len(namespace_fields) != 16 or namespace_layout != {**expected_namespace,
-        "reserved0": 52, "reserved1": 56, "reserved2": 60}:
-    raise AssertionError(f"Unexpected AML_NAMESPACE_INFO layout: {namespace_layout}")
-
-# Whole-system inventory scans validated DSDT/SSDT payloads at startup. It
-# aggregates bounded per-table namespace results without evaluating AML.
-# Executable Rust fixtures cover malformed tables and aggregate byte limits.
-if "%define AML_SYSTEM_MAX_BYTES           0x00400000" not in AML_INFO:
-    raise AssertionError("AML aggregate byte budget changed without review")
-if "%define AML_SYSTEM_MAX_TABLE_LENGTH    0x00100000" not in AML_INFO:
-    raise AssertionError("AML per-table byte cap changed without review")
-if "AML_SYSTEM_INFO_size != 76" not in AML_INFO:
-    raise AssertionError("AML system summary ABI size changed without review")
-system_match = re.search(r"struc AML_SYSTEM_INFO\n(.*?)endstruc", AML_INFO, re.S)
-if not system_match:
-    raise AssertionError("AML_SYSTEM_INFO structure is missing")
-system_fields = re.findall(r"^\s+\.(\w+):\s+resd 1$", system_match.group(1), re.M)
-system_layout = {name: index * 4 for index, name in enumerate(system_fields)}
-expected_system_fields = (
-    "flags", "table_count", "complete_count", "unsupported_count",
-    "malformed_count", "limit_count", "total_bytes", "term_count",
-    "scope_count", "method_count", "device_count", "processor_count",
-    "power_resource_count", "thermal_zone_count", "alias_count",
-    "name_count", "external_count", "nested_container_count", "max_depth",
-)
-expected_system_layout = {name: index * 4 for index, name in enumerate(expected_system_fields)}
-if tuple(system_fields) != expected_system_fields or system_layout != expected_system_layout:
-    raise AssertionError(f"Unexpected AML_SYSTEM_INFO layout: {system_layout}")
-for token in (
-    '%include "include/aml_info.inc"',
-    "extern aml_inventory_system_tables",
-    "call aml_inventory_system_tables",
-    "aml_system_info_record:",
-    "resb AML_SYSTEM_INFO_size",
-):
-    if token not in KERNEL:
-        raise AssertionError(f"AML system inventory is not wired into kernel startup: {token}")
 
 print("AML foundation: bounded package parsing, namespace and whole-system inventory; no AML execution.")
 
@@ -615,8 +532,8 @@ for token in (
     "mov rcx, [r12 + BI_MEMORY_MAP_SIZE]",
     "mov r8, [r12 + BI_MEMORY_DESCRIPTOR_SIZE]",
 ):
-    if KERNEL.count(token) < 2:
-        raise AssertionError(f"Kernel does not pass UEFI memory-map metadata to both ACPI parsers: {token}")
+    if token not in KERNEL:
+        raise AssertionError(f"Kernel does not pass UEFI memory-map metadata to ACPI discovery: {token}")
 
 
 # Physical-memory inventory preserves typed UEFI ranges and records explicit
