@@ -9,7 +9,7 @@ if [[ "$EUID" != 0 ]]; then
     echo 'Run sudo make debian-fixture (root is required to preserve Debian file ownership).' >&2
     exit 1
 fi
-for tool in mmdebstrap mkfs.ext4 debugfs chroot truncate openssl mknod; do
+for tool in mmdebstrap mkfs.ext4 debugfs chroot truncate openssl mknod cc; do
     command -v "$tool" >/dev/null || { echo "Missing $tool" >&2; exit 1; }
 done
 if [[ -L "$CACHE" || ( -e "$CACHE" && ! -d "$CACHE" ) ]]; then
@@ -152,18 +152,17 @@ if [ "$#" -ne 1 ]; then
     echo PA_DEBIAN_LOGIN_ARGUMENT_COUNT_INVALID
     exit 1
 fi
-# Trace the dynamic loader while stock login loads its PAM modules. This
-# distinguishes an authentication failure from a missing module dependency
-# without changing the PAM stack or bypassing credential verification.
-export LD_DEBUG=files,libs
 # PAM conversation opens /dev/tty, not merely stdin. If getty left the
 # terminal attached to a different/no session, create a session leader and
 # acquire the already-open serial terminal before starting stock login.
 if (exec 9<>/dev/tty && /usr/bin/stty -echo <&9 && /usr/bin/stty echo <&9) 2>/dev/null; then
     echo PA_DEBIAN_CONTROLLING_TTY_RDWR_OK
+    PA_STAGE7_PROBE_PASSWORD=assembly-test /usr/local/sbin/pa-stage7-pam-probe
+    export LD_DEBUG=files,libs
     exec /bin/login "$@"
 else
     echo PA_DEBIAN_CONTROLLING_TTY_RDWR_MISSING
+    export LD_DEBUG=files,libs
     exec /usr/bin/setsid --ctty --wait /bin/login "$@"
 fi
 LOGIN
@@ -239,6 +238,18 @@ if [[ "$(chroot "$CONTENT" /usr/bin/passwd -S stage7 | awk '{print $2}')" != "P"
     echo 'The Debian fixture account does not have an active password.' >&2
     exit 1
 fi
+
+# Build a diagnostic-only PAM client against the fixture's exact runtime
+# libpam. It supplies the disposable test password through PAM's conversation
+# callback and proves whether the unmodified login service accepts the account.
+# Stock /bin/login still runs afterward and remains the end-to-end test.
+cc -std=c11 -O2 -Wall -Wextra -Werror \
+    -L "$CONTENT/lib/x86_64-linux-gnu" \
+    -Wl,-rpath,/lib/x86_64-linux-gnu \
+    "$ROOT/tools/debian_pam_probe.c" \
+    -o "$CONTENT/usr/local/sbin/pa-stage7-pam-probe" \
+    -l:libpam.so.0
+chmod 0755 "$CONTENT/usr/local/sbin/pa-stage7-pam-probe"
 ln -s sbin/init "$CONTENT/init"
 printf 'Hello from the Project Assembly ext4 test image.\n' > "$CONTENT/hello.txt"
 chmod 0644 "$CONTENT/hello.txt"
