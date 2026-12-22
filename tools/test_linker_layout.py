@@ -13,7 +13,7 @@ from check_linker_layout import ROOT, audit
 class LinkerLayoutAuditTests(unittest.TestCase):
     def _fixture(self, temporary: str) -> Path:
         root = Path(temporary)
-        for relative in ("kernel/linker.ld", "kernel/entry.asm", "boot/uefi/bootloader.asm", "build.sh"):
+        for relative in ("kernel/linker.ld", "kernel/rust/src/startup/kernel.rs", "boot/uefi/bootloader.asm", "build.sh"):
             target = root / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / relative, target)
@@ -49,9 +49,9 @@ class LinkerLayoutAuditTests(unittest.TestCase):
     def test_wrong_kernel_entry_field_is_detected(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = self._fixture(temporary)
-            path = root / "kernel/entry.asm"
-            path.write_text(path.read_text().replace("dq kernel_entry", "dq kernel_start"))
-            self.assertTrue(any("dq kernel_entry" in error for error in audit(root)))
+            path = root / "kernel/rust/src/startup/kernel.rs"
+            path.write_text(path.read_text().replace(".quad kernel_entry", ".quad kernel_start"))
+            self.assertTrue(any(".quad kernel_entry" in error for error in audit(root)))
 
     def test_invalid_loader_entry_transfer_is_detected(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

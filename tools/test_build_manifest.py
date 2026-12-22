@@ -13,11 +13,10 @@ nasm -f bin -I "$ROOT/" "$ROOT/boot/ap_trampoline.asm" -o "$BUILD/obj/ap-trampol
 TRAMPOLINE_BYTES="$(wc -c < "$BUILD/obj/ap-trampoline.bin")"
 if (( TRAMPOLINE_BYTES != 4096 )); then exit 1; fi
 cp "$BUILD/obj/ap-trampoline.bin" "$ESP/EFI/PROJECT/APTRAMP.BIN"
-nasm -f elf64 -I "$ROOT/" "$ROOT/kernel/entry.asm" -o "$BUILD/obj/kernel-entry.o"
 lld-link /subsystem:efi_application /out:"$ESP/EFI/BOOT/BOOTX64.EFI" "$BUILD/obj/bootloader.obj"
 (cd "$ROOT/kernel/rust" && CARGO_TARGET_DIR="$BUILD/rust-target" cargo build --release --locked --target x86_64-unknown-none)
-ld.lld -T "$ROOT/kernel/linker.ld" --oformat=binary -Map "$BUILD/kernel.map" -o "$ESP/EFI/PROJECT/KERNEL.BIN" "$BUILD/obj/kernel-entry.o" "$BUILD/obj/kernel-rust.a"
-ld.lld -T "$ROOT/kernel/linker.ld" --emit-relocs -Map "$BUILD/kernel-reloc.map" -o "$BUILD/kernel-reloc.elf" "$BUILD/obj/kernel-entry.o" "$BUILD/obj/kernel-rust.a"
+ld.lld -T "$ROOT/kernel/linker.ld" --oformat=binary -Map "$BUILD/kernel.map" -o "$ESP/EFI/PROJECT/KERNEL.BIN" "$BUILD/obj/kernel-rust.a"
+ld.lld -T "$ROOT/kernel/linker.ld" --emit-relocs -Map "$BUILD/kernel-reloc.map" -o "$BUILD/kernel-reloc.elf" "$BUILD/obj/kernel-rust.a"
 python3 "$ROOT/tools/check_relocations.py" "$BUILD/kernel-reloc.elf"
 python3 "$ROOT/tools/verify_artifacts.py"
 '''
@@ -34,7 +33,7 @@ class BuildManifestTests(unittest.TestCase):
         (root / "include").mkdir()
         (root / "tools").mkdir()
         (root / "kernel/rust").mkdir()
-        for path in ("boot/uefi/bootloader.asm", "kernel/entry.asm", "kernel/linker.ld",
+        for path in ("boot/uefi/bootloader.asm", "kernel/linker.ld",
                      "kernel/rust/Cargo.toml", "kernel/rust/rust-toolchain.toml"):
             (root / path).write_text("; fixture\n")
         return root
@@ -45,14 +44,14 @@ class BuildManifestTests(unittest.TestCase):
 
     def test_missing_source_is_reported(self) -> None:
         root = self.make_root()
-        (root / "kernel/entry.asm").unlink()
+        (root / "boot/uefi/bootloader.asm").unlink()
         errors = audit_build_manifest(root, VALID_BUILD)
-        self.assertTrue(any("kernel/entry.asm" in item for item in errors))
+        self.assertTrue(any("boot/uefi/bootloader.asm" in item for item in errors))
 
     def test_unlinked_assembled_object_is_reported(self) -> None:
         root = self.make_root()
         script = "\n".join(
-            line.replace(' "$BUILD/obj/kernel-entry.o"', "") if line.startswith("ld.lld ") else line
+            line.replace(' "$BUILD/obj/bootloader.obj"', "") if line.startswith("lld-link ") else line
             for line in VALID_BUILD.splitlines()
         )
         errors = audit_build_manifest(root, script)
@@ -61,8 +60,8 @@ class BuildManifestTests(unittest.TestCase):
     def test_kernel_links_must_include_the_rust_archive(self) -> None:
         root = self.make_root()
         script = VALID_BUILD.replace(
-            '"$BUILD/obj/kernel-entry.o" "$BUILD/obj/kernel-rust.a"\npython3',
-            '"$BUILD/obj/kernel-entry.o"\npython3',
+            '"$BUILD/obj/kernel-rust.a"\npython3',
+            '\npython3',
         )
         self.assertNotEqual(script, VALID_BUILD)
         errors = audit_build_manifest(root, script)
@@ -85,8 +84,8 @@ class BuildManifestTests(unittest.TestCase):
     def test_unproduced_linker_object_is_reported(self) -> None:
         root = self.make_root()
         script = VALID_BUILD.replace(
-            '"$BUILD/obj/kernel-entry.o" "$BUILD/obj/kernel-rust.a"\npython3 "$ROOT/tools/check_relocations.py"',
-            '"$BUILD/obj/kernel-entry.o" "$BUILD/obj/kernel-rust.a" "$BUILD/obj/missing.o"\npython3 "$ROOT/tools/check_relocations.py"',
+            '"$BUILD/obj/kernel-rust.a"\npython3 "$ROOT/tools/check_relocations.py"',
+            '"$BUILD/obj/kernel-rust.a" "$BUILD/obj/missing.o"\npython3 "$ROOT/tools/check_relocations.py"',
         )
         errors = audit_build_manifest(root, script)
         self.assertTrue(any("not produced by NASM" in item for item in errors))
@@ -96,7 +95,7 @@ class BuildManifestTests(unittest.TestCase):
         (root / "boot/uefi/bootloader.asm").write_text('%include "bootinfo.inc"\n')
         (root / "boot/uefi/bootinfo.inc").write_text('%include "nested.inc"\n')
         (root / "boot/uefi/nested.inc").write_text("; nested fixture\n")
-        (root / "kernel/entry.asm").write_text('%include "include/pci_info.inc"\n')
+        (root / "boot/ap_trampoline.asm").write_text('%include "include/pci_info.inc"\n')
         (root / "include/pci_info.inc").write_text("; ABI fixture\n")
         self.assertEqual(audit_build_manifest(root, VALID_BUILD), [])
 

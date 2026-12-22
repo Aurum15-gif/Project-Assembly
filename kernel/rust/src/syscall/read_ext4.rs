@@ -265,7 +265,7 @@ pub unsafe extern "sysv64" fn kernel_user_read_ext4_compat(frame: *mut IrqFrame)
     if frame.is_null() {
         return 0;
     }
-    // SAFETY: entry.asm passes the current mutable IRQ frame.
+    // SAFETY: the dispatcher passes the current mutable IRQ frame.
     let frame = unsafe { &mut *frame };
     frame.rax = read_regular_file(frame.rdi, frame.rsi, frame.rdx) as u64;
     0
@@ -281,7 +281,7 @@ pub unsafe extern "sysv64" fn kernel_user_pread_ext4_compat(frame: *mut IrqFrame
     if frame.is_null() {
         return 0;
     }
-    // SAFETY: entry.asm passes the current mutable IRQ frame.
+    // SAFETY: the dispatcher passes the current mutable IRQ frame.
     let frame = unsafe { &mut *frame };
     frame.rax = read_regular_file_at(
         frame.rdi,

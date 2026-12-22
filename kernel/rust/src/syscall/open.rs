@@ -550,7 +550,7 @@ fn decode_openat2_fields(
     Ok((flags, mode))
 }
 
-/// SysV adapter for the open/openat/creat syscall branches in entry.asm.
+/// SysV adapter for the open/openat/creat syscall branches.
 ///
 /// # Safety
 /// frame must point to the current writable, kernel-owned IRQ frame.

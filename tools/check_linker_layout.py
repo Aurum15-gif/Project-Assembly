@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def audit(root: Path = ROOT) -> list[str]:
     errors: list[str] = []
     linker_path = root / "kernel/linker.ld"
-    entry_path = root / "kernel/entry.asm"
+    entry_path = root / "kernel/rust/src/startup/kernel.rs"
     boot_path = root / "boot/uefi/bootloader.asm"
     build_path = root / "build.sh"
     try:
@@ -69,7 +69,7 @@ def audit(root: Path = ROOT) -> list[str]:
     # The transport format is exactly five fields and 32 bytes. The entry
     # address is an image-relative offset because the linker origin is zero.
     header_match = re.search(
-        r"(?ms)^section\s+\.kernel_header\s+progbits\s+alloc\s+noexec\s+nowrite\s+align=8\s*\n(?P<body>.*?)(?=^section\s)",
+        r'(?s)"\.pushsection \.kernel_header, \\"a\\", @progbits",\n(?P<body>.*?)"\.popsection"',
         entry,
     )
     if not header_match:
@@ -77,16 +77,16 @@ def audit(root: Path = ROOT) -> list[str]:
     else:
         body = header_match.group("body")
         fields = (
-            "dq KERNEL_IMAGE_MAGIC",
-            "dd KERNEL_IMAGE_VERSION",
-            "dd KERNEL_IMAGE_HEADER_SIZE",
-            "dq kernel_entry",
-            "dq __kernel_memory_size",
+            ".quad {magic}",
+            ".long {version}",
+            ".long {header_bytes}",
+            ".quad kernel_entry",
+            ".quad __kernel_memory_size",
         )
         for field in fields:
             if field not in body:
                 errors.append(f"kernel image header is missing field: {field}")
-        if sum(1 for line in body.splitlines() if re.match(r"\s*(?:dq|dd)\s+", line)) != 5:
+        if sum(1 for line in body.splitlines() if re.match(r'\s*"\.(?:quad|long)\s+', line)) != 5:
             errors.append("kernel image header must contain exactly five integer fields (32 bytes)")
 
     # The bootloader adds the header's entry offset to the allocated image base
