@@ -262,3 +262,49 @@ mod device_records {
         assert_eq!(control_packet(Speed::High, &descriptor(64)[..7]), None);
     }
 }
+
+mod input_reports {
+    use super::super::reports::*;
+
+    fn typed(keyboard: &mut Keyboard, report: [u8; 8]) -> Vec<(u16, i32)> {
+        let mut events = Vec::new();
+        keyboard.report(&report, |event| events.push(event));
+        if let Some(end) = events.pop() {
+            assert_eq!(end, Event { kind: EV_SYN, code: 0, value: 0 });
+        }
+        assert!(events.iter().all(|event| event.kind == EV_KEY));
+        events.iter().map(|event| (event.code, event.value)).collect()
+    }
+
+    #[test]
+    fn keys_are_reported_when_they_go_down_and_up() {
+        let mut keyboard = Keyboard::default();
+        assert_eq!(typed(&mut keyboard, [2, 0, 4, 0, 0, 0, 0, 0]), [(42, 1), (30, 1)]);
+        // Held keys may change places without an event.
+        assert_eq!(typed(&mut keyboard, [2, 0, 0x28, 4, 0, 0, 0, 0]), [(28, 1)]);
+        assert_eq!(typed(&mut keyboard, [2, 0, 4, 0x28, 0, 0, 0, 0]), []);
+        assert_eq!(typed(&mut keyboard, [2, 0, 1, 1, 1, 1, 1, 1]), []);
+        assert_eq!(typed(&mut keyboard, [0; 8]), [(42, 0), (30, 0), (28, 0)]);
+    }
+
+    #[test]
+    fn the_last_and_unknown_key_codes_are_safe() {
+        let mut keyboard = Keyboard::default();
+        assert_eq!(typed(&mut keyboard, [0, 0, 0x65, 0x66, 0xFF, 0x52, 0, 0]), [(127, 1), (103, 1)]);
+        keyboard.report(&[0; 7], |_| panic!());
+        assert_eq!(keys().count(), 0x66 - 4 + 8);
+    }
+
+    #[test]
+    fn a_mouse_reports_buttons_movement_and_its_wheel() {
+        let mut mouse = Mouse::default();
+        let mut events = Vec::new();
+        for report in [&[5, 0xFF, 2][..], &[4, 0, 0, 0xFF], &[4, 0, 0], &[4, 0]] {
+            mouse.report(report, |event| events.push((event.kind, event.code, event.value)));
+        }
+        assert_eq!(events, [
+            (EV_KEY, 0x110, 1), (EV_KEY, 0x112, 1), (EV_REL, REL_X, -1), (EV_REL, REL_Y, 2), (0, 0, 0),
+            (EV_KEY, 0x110, 0), (EV_REL, REL_WHEEL, -1), (0, 0, 0),
+        ]);
+    }
+}

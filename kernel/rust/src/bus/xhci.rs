@@ -2,6 +2,7 @@
 //! devices on its ports. The boot processor polls; no interrupts are used.
 
 pub mod device;
+pub mod reports;
 #[cfg(target_os = "none")]
 pub(crate) mod kernel;
 #[cfg(test)]
