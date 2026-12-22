@@ -57,7 +57,7 @@ pub(super) struct File {
     pub writable: bool,
 }
 
-const FILE_MAPPING_LIMIT: usize = 16;
+const FILE_MAPPING_LIMIT: usize = 22;
 
 #[derive(Clone, Copy)]
 pub(crate) struct FileMapping {
@@ -126,10 +126,52 @@ impl FileMappings {
         true
     }
 
-    fn insert(&mut self, mapping: FileMapping) -> bool {
+    fn insert(&mut self, mut mapping: FileMapping) -> bool {
         if mapping.node == 0 || mapping.start >= mapping.end {
             return false;
         }
+
+        // PT_LOAD ranges from one file often arrive as adjacent mappings.
+        // Their protections live in the page tables, so adjacent file-offset
+        // ranges can share one backing record without losing per-page rights.
+        loop {
+            let mut merged = false;
+            for slot in &mut self.entries {
+                let existing = *slot;
+                if existing.node == 0 || existing.node != mapping.node
+                    || existing.file_size != mapping.file_size
+                {
+                    continue;
+                }
+
+                let mapping_file_end = u64::from(mapping.offset)
+                    .checked_add(mapping.end - mapping.start);
+                if mapping.end == existing.start
+                    && mapping_file_end == Some(u64::from(existing.offset))
+                {
+                    mapping.end = existing.end;
+                    *slot = FileMapping::EMPTY;
+                    merged = true;
+                    break;
+                }
+
+                let existing_file_end = u64::from(existing.offset)
+                    .checked_add(existing.end - existing.start);
+                if existing.end == mapping.start
+                    && existing_file_end == Some(u64::from(mapping.offset))
+                {
+                    mapping.start = existing.start;
+                    mapping.offset = existing.offset;
+                    *slot = FileMapping::EMPTY;
+                    merged = true;
+                    break;
+                }
+            }
+            if !merged {
+                break;
+            }
+        }
+
         if let Some(slot) = self.entries.iter_mut().find(|slot| slot.node == 0) {
             *slot = mapping;
             true
@@ -944,6 +986,43 @@ mod tests {
         mremap(space, &IrqFrame {
             rdi: old, rsi: sizes.0, rdx: sizes.1, r10: flags, r8: target, ..IrqFrame::default()
         }, ARENA)
+    }
+
+    #[test]
+    fn adjacent_file_mappings_with_contiguous_offsets_share_one_record() {
+        let mut mappings = FileMappings::EMPTY;
+        let start = 0x2000_0000;
+        let first = FileMapping {
+            start, end: start + PAGE, node: LIBRARY.node, offset: 0,
+            file_size: LIBRARY.size as u32,
+        };
+        let second = FileMapping {
+            start: start + PAGE, end: start + 2 * PAGE, node: LIBRARY.node,
+            offset: PAGE as u32, file_size: LIBRARY.size as u32,
+        };
+        assert!(mappings.insert(first));
+        assert!(mappings.insert(second));
+        assert_eq!(mappings.exact(start, start + 2 * PAGE).map(|mapping| mapping.offset), Some(0));
+        assert_eq!(mappings.entries.iter().filter(|mapping| mapping.node != 0).count(), 1);
+    }
+
+    #[test]
+    fn private_file_mapping_bookkeeping_fails_cleanly_after_all_slots_are_used() {
+        let mut mappings = FileMappings::EMPTY;
+        for index in 0..FILE_MAPPING_LIMIT {
+            let start = 0x2000_0000 + index as u64 * 2 * PAGE;
+            assert!(mappings.insert(FileMapping {
+                start, end: start + PAGE, node: index as u64 + 1,
+                offset: 0, file_size: PAGE as u32,
+            }));
+        }
+        let start = 0x3000_0000;
+        assert!(!mappings.insert(FileMapping {
+            start, end: start + PAGE, node: u64::MAX, offset: 0,
+            file_size: PAGE as u32,
+        }));
+        assert_eq!(mappings.entries.iter().filter(|mapping| mapping.node != 0).count(),
+            FILE_MAPPING_LIMIT);
     }
 
     #[test]
