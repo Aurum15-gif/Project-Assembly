@@ -10,7 +10,8 @@ use super::ext4_reference::ext4_namespace_inode_referenced;
 use super::ext4_rows::{
     ext4_namespace, ext4_namespace_sparse, ext4_read_original_range, ext4_snapshot_dirty_rows,
     ext4_writeback_failed, kernel_symbol_pointer, kernel_user_snapshot_dirty, namespace_find, node,
-    r32, r64, read_uses_disk, row_index, NAMESPACE_BLOCK_SIZE, NAMESPACE_NODES, KIND_DIRECTORY,
+    r32, r64, read_uses_disk, row_index, DIRTY_DATA, DIRTY_SHARED_MAPPING,
+    NAMESPACE_BLOCK_SIZE, NAMESPACE_NODES, KIND_DIRECTORY,
 };
 #[cfg(target_os = "none")]
 use crate::{elf64::process_map::ProcessState, mm::records::{PagingRootSetInfo, PagingSpaceInfo}};
@@ -170,12 +171,15 @@ pub unsafe extern "sysv64" fn ext4_user_mark_data_dirty(row: u64) -> i64 {
     // SAFETY: index is bounded by row_index to the fixed MAX_NODES table.
     // Both dirty-state globals are resident kernel-owned BSS.
     unsafe {
-        if state.read_volatile() != 1 {
-            let dirty = kernel_symbol_pointer!(ext4_snapshot_dirty_rows, *mut u8);
-            let slot = dirty.add(index);
-            slot.write_volatile(slot.read_volatile() | 1);
-            state.write_volatile(2);
+        match state.read_volatile() {
+            0 | 2 => {}
+            1 => return -95, // EOPNOTSUPP: the snapshot already has unsupported metadata.
+            _ => return -5,
         }
+        let dirty = kernel_symbol_pointer!(ext4_snapshot_dirty_rows, *mut u8);
+        let slot = dirty.add(index);
+        slot.write_volatile(slot.read_volatile() | DIRTY_DATA | DIRTY_SHARED_MAPPING);
+        state.write_volatile(2);
     }
     0
 }

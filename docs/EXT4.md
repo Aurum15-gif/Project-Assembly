@@ -146,6 +146,14 @@ The restriction ends when the mapping is removed. Shared mappings are
 coherent with ordinary file I/O and snapshot writeback, but resizing a file
 while any of its shared pages remain mapped is not supported.
 
+Writable shared rows remain scheduled for data writeback after a successful
+sync. User stores through an already-writable mapping do not trap, so the
+kernel cannot observe a later store to re-arm the dirty bit after `fsync`.
+As a correctness-first policy, each later sync writes those mapped file rows
+again until the system is restarted; other rows have their dirty flags cleared
+normally. Creating a writable shared mapping while the snapshot is already in
+the unsupported metadata-dirty state fails with `EOPNOTSUPP`.
+
 ## Read-only namespace
 
 After the write/readback check, the BSP claims 1,024 contiguous driver

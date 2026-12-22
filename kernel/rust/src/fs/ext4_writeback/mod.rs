@@ -15,7 +15,8 @@ mod node;
 pub(crate) mod volume;
 
 use super::ext4_rows::{
-    ext4_namespace, ext4_snapshot_dirty_rows, ext4_writeback_failed, kernel_symbol_pointer,
+    reschedule_shared_mapping_rows, ext4_namespace, ext4_snapshot_dirty_rows,
+    ext4_writeback_failed, kernel_symbol_pointer,
     kernel_user_snapshot_dirty, node as row_field, r32, r64, symlink_target_valid, w64,
     KIND_DIRECTORY, KIND_SYMLINK, MAX_NODES, NAMESPACE_COUNT, NAMESPACE_NODES,
     NAMESPACE_RO_COMPAT, NAMESPACE_TIMES, NODE_SIZE, NODE_TIMES_BYTES,
@@ -551,8 +552,8 @@ pub unsafe extern "sysv64" fn ext4_snapshot_sync() -> i64 {
         }
         match (*work).run() {
             Ok(()) => {
-                rows.write([0; ROWS]);
-                state.write_volatile(0);
+                let shared = reschedule_shared_mapping_rows(&mut *rows);
+                state.write_volatile(if shared { 2 } else { 0 });
                 0
             }
             Err(Refusal::NoSpace) => ENOSPC,
