@@ -14,11 +14,17 @@ use core::sync::atomic::{fence, Ordering};
 // the superblock read has completed and been consumed.
 static mut IO: Queue = Queue::after_superblock();
 
-#[no_mangle]
-pub static mut ext4_read_cache_tags: [u64; 4] = [0; 4];
+/// The most blocks that the read cache holds, 8 MiB of them.
+pub const CACHE_BLOCKS: u64 = 2048;
+static mut CACHE_TAGS: [u64; CACHE_BLOCKS as usize] = [0; CACHE_BLOCKS as usize];
+
+/// The cache until there is memory for a larger one.
 #[repr(C, align(16))]
-struct Cache([u8; 4 * 4096]);
-static mut CACHE: Cache = Cache([0; 4 * 4096]);
+struct Cache([u8; FIRST_BLOCKS as usize * 4096]);
+const FIRST_BLOCKS: u64 = 4;
+static mut CACHE: Cache = Cache([0; FIRST_BLOCKS as usize * 4096]);
+/// Where the larger cache is and how many blocks it holds, or zeros.
+static mut CACHE_MEMORY: (u64, u64) = (0, 0);
 
 extern "sysv64" {
     static mut ext4_inode_reader: InodeReader;
@@ -45,6 +51,26 @@ macro_rules! field {
         // SAFETY: an aligned ext4 geometry field initialized by the BSP.
         unsafe { (addr as *const $ty).read() }
     }};
+}
+
+/// Forget every cached block. Zero is never the number of a cached block.
+fn forget_blocks() {
+    // SAFETY: the serialized BSP reader and writer owns the tags.
+    unsafe { core::ptr::write_bytes(address!(CACHE_TAGS) as *mut u64, 0, CACHE_BLOCKS as usize) };
+}
+
+/// Keep the read cache in this memory from now on.
+///
+/// # Safety
+/// Every page-table root maps `blocks` pages at `alias`, and nothing else uses
+/// them. No read is under way. `blocks` is a power of two.
+pub unsafe fn give_cache_memory(alias: u64, blocks: u64) {
+    if blocks > CACHE_BLOCKS {
+        return;
+    }
+    forget_blocks();
+    // SAFETY: the BSP owns this record, and no read is under way.
+    unsafe { (address!(CACHE_MEMORY) as *mut (u64, u64)).write((alias, blocks)) };
 }
 
 /// The pages the controller transfers. Startup clears them during the reset.
@@ -92,14 +118,11 @@ impl Device {
 
 impl Transport for Device {
     fn invalidate(&mut self) {
-        let tags = address!(ext4_read_cache_tags) as *mut [u64; 4];
+        forget_blocks();
         let reader = address!(ext4_inode_reader) as *mut InodeReader;
-        // SAFETY: the serialized BSP writer owns both clean caches. Zero is
-        // the invalid block tag, including for the GDT descriptor page.
-        unsafe {
-            tags.write([0; 4]);
-            core::ptr::addr_of_mut!((*reader).cached_gdt).write(0);
-        }
+        // SAFETY: the serialized BSP writer owns the reader. Zero also marks
+        // its descriptor page as invalid.
+        unsafe { core::ptr::addr_of_mut!((*reader).cached_gdt).write(0) };
     }
 
     fn stage(&mut self, index: u32, command: Command) {
@@ -223,8 +246,11 @@ unsafe extern "sysv64" fn cached(page: *mut u8, block: u64, bar: u64) -> u32 {
     if block == 0 || block >= field!(ext4_block_count, u64) {
         return 1;
     }
-    let tags = address!(ext4_read_cache_tags) as *mut u64;
-    let slots = address!(CACHE) as *mut u8;
+    let tags = address!(CACHE_TAGS) as *mut u64;
+    let (slots, count) = match field!(CACHE_MEMORY, (u64, u64)) {
+        (0, _) => (address!(CACHE), FIRST_BLOCKS),
+        memory => memory,
+    };
     let size = field!(ext4_block_size, u32);
     let raw: ReadFn;
     // SAFETY: the callback has the reader's exact ABI. Its trampoline
@@ -232,7 +258,7 @@ unsafe extern "sysv64" fn cached(page: *mut u8, block: u64, bar: u64) -> u32 {
     unsafe {
         asm!("lea {}, [rip + {}]", out(reg) raw, sym ext4_read_block,
             options(nomem, nostack, preserves_flags));
-        u32::from(!read_cached_block(page, block, tags, slots, size, Some(raw), bar))
+        u32::from(!read_cached_block(page, block, (tags, slots as *mut u8, count), size, Some(raw), bar))
     }
 }
 

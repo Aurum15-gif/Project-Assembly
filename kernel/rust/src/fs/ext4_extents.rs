@@ -25,7 +25,6 @@ const ENTRY_SIZE: usize = 12;
 const ROOT_MAX: u32 = 4;
 const MAX_DEPTH: u32 = 5;
 const INITIALIZED_MAX: u64 = 0x8000;
-const READ_CACHE_SLOTS: u64 = 4;
 const READ_CACHE_SLOT_BYTES: usize = 4096;
 const BG_INODE_TABLE_LO: usize = 0x08;
 const BG_INODE_TABLE_HI: usize = 0x28;
@@ -342,32 +341,31 @@ pub unsafe fn read_inode_record(
     Some(offset as usize)
 }
 
-/// Read `block` into `destination` through a four-slot cache keyed by the
-/// low block bits. A failed read leaves the slot invalid; the cache is never
+/// Read `block` into `destination` through a cache of `count` slots keyed by
+/// the low block bits. A failed read leaves the slot invalid; the cache is never
 /// a transfer target.
 ///
 /// # Safety
 /// `destination` must be 4-KiB aligned and writable for `block_size` bytes,
-/// `tags` must hold four qwords and `slots` four 4-KiB pages; `read` must
+/// `tags` must hold `count` qwords and `slots` as many 4-KiB pages; `read` must
 /// honor the callback contract.
 pub unsafe fn read_cached_block(
     destination: *mut u8,
     block: u64,
-    tags: *mut u64,
-    slots: *mut u8,
+    (tags, slots, count): (*mut u64, *mut u8, u64),
     block_size: u32,
     read: Option<ReadFn>,
     rbx: u64,
 ) -> bool {
     let Some(read) = read else { return false };
-    if destination.is_null() || block == 0 || tags.is_null() || slots.is_null() {
+    if destination.is_null() || block == 0 || !count.is_power_of_two() || tags.is_null() || slots.is_null() {
         return false;
     }
     if destination as usize & 4095 != 0 || !block_size_valid(block_size) {
         return false;
     }
-    let slot = (block & (READ_CACHE_SLOTS - 1)) as usize;
-    // SAFETY: four tags and four slot pages per the caller.
+    let slot = (block & (count - 1)) as usize;
+    // SAFETY: the slot is below `count`, and the caller has that many.
     unsafe {
         let tag = tags.add(slot);
         let cached = slots.add(slot * READ_CACHE_SLOT_BYTES);
@@ -463,7 +461,7 @@ unsafe extern "sysv64" fn read_inode_entry(
 /// callback; RBX is passed through. EAX = 0 success, 1 failure.
 ///
 /// # Safety
-/// As for [`read_cached_block`].
+/// As for [`read_cached_block`] with four slots.
 #[no_mangle]
 #[unsafe(naked)]
 pub unsafe extern "sysv64" fn ext4_read_cached_block(
@@ -488,7 +486,7 @@ unsafe extern "sysv64" fn read_cached_entry(
     rbx: u64,
 ) -> u32 {
     // SAFETY: caller contract.
-    let ok = unsafe { read_cached_block(destination, block, tags, slots, block_size, read, rbx) };
+    let ok = unsafe { read_cached_block(destination, block, (tags, slots, 4), block_size, read, rbx) };
     u32::from(!ok)
 }
 
@@ -620,7 +618,7 @@ mod tests {
         let mut read = |block: u64| {
             // SAFETY: valid test buffers.
             unsafe {
-                read_cached_block(dest.0.as_mut_ptr(), block, tags.as_mut_ptr(), slots.as_mut_ptr(), 1024, Some(disk_read), 0)
+                read_cached_block(dest.0.as_mut_ptr(), block, (tags.as_mut_ptr(), slots.as_mut_ptr(), 4), 1024, Some(disk_read), 0)
             }
         };
         assert!(read(1));
@@ -632,6 +630,29 @@ mod tests {
         assert_eq!(DISK.with(|d| d.borrow().1.clone()), vec![1, 5, 9, 1]);
         assert_eq!(tags, [0, 1, 0, 0]);
         assert_eq!(&dest.0[..1024], &[b'A'; 1024][..]);
+    }
+
+    #[test]
+    fn more_slots_keep_more_blocks() {
+        DISK.with(|d| {
+            let mut d = d.borrow_mut();
+            d.0 = (1..=9).map(|block| (block, vec![block as u8; 1024])).collect();
+            d.1.clear();
+        });
+        let mut dest = Box::new(Page([0; 4096]));
+        let mut tags = [0u64; 8];
+        let mut slots = vec![0u8; 8 * 4096];
+        let mut read = |block: u64, count: u64| {
+            let cache = (tags.as_mut_ptr(), slots.as_mut_ptr(), count);
+            // SAFETY: valid test buffers, and no count is above eight.
+            let ok = unsafe { read_cached_block(dest.0.as_mut_ptr(), block, cache, 1024, Some(disk_read), 0) };
+            ok.then_some(dest.0[1023])
+        };
+        for block in [1, 5, 1, 5, 9, 5, 1] {
+            assert_eq!(read(block, 8), Some(block as u8));
+        }
+        assert_eq!((read(1, 0), read(1, 3)), (None, None));
+        assert_eq!(DISK.with(|d| d.borrow().1.clone()), vec![1, 5, 9, 1]);
     }
 
     #[test]
