@@ -37,7 +37,10 @@ the ELF loader places it and its `libcrypt` dependency in the global link
 namespace before libpam dispatches the authentication stack. The diagnostic
 client records both `pam_authenticate` and `pam_acct_mgmt` results using the
 same stock `login` PAM service, so password verification can be distinguished
-from account-policy rejection. Stock login, PAM configuration, and credential
+from account-policy rejection. A fixture-only ELF interposer also records the
+numeric return codes from stock login's PAM authenticate, account, credential,
+and session calls while forwarding each call unchanged; it never inspects
+credential contents. Stock login, PAM configuration, and credential
 verification remain unchanged. If the custom getty login hook inherits the serial
 descriptor without a controlling session, it uses util-linux
 `setsid --ctty --wait` to establish a session and acquire that already-open
