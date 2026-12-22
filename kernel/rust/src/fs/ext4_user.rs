@@ -221,8 +221,11 @@ pub(super) unsafe fn is_mapped(row: u64) -> bool {
     } else {
         false
     };
+    #[cfg(target_os = "none")]
     let private = flags & PRIVATE_MAPPING_PIN != 0
         && crate::process::kernel::maps_private_file(row);
+    #[cfg(not(target_os = "none"))]
+    let private = false;
     shared || private
 }
 
