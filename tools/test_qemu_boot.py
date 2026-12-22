@@ -359,9 +359,6 @@ class QemuBootHarnessTests(unittest.TestCase):
             "serial_address_space_activation_ready",
             "serial_kernel_root_inventory_preflight_ready",
             "serial_mcfg_discovery",
-            "serial_kernel_root_activated",
-            "serial_kernel_root_walk_ready",
-            "serial_kernel_root_isolation_ready",
         )
         # The user program, not the kernel, prints ELF64_USER_HELLO_OUTPUT and
         # ELF64_USER_EXT4_READ_MARKER (M385).
@@ -374,6 +371,10 @@ class QemuBootHarnessTests(unittest.TestCase):
             ELF64_PROCESS_MAP_READY_MARKER, ELF64_USER_STACK_READY_MARKER,
             ELF64_CPL3_READY_MARKER, ELF64_USER_HELLO_READY_MARKER,
             "Project Assembly: init: no /init in the ext4 snapshot; skipped",
+            # Rust also switches to the kernel's page tables and checks them.
+            "Project Assembly: CR3 handed off to sealed kernel root (PCID 0, full TLB flush); firmware root inactive",
+            "Project Assembly: kernel root self-walk via high direct map verified code RX, stack RW+NX, and root-table alias",
+            "Project Assembly: firmware root page and null page are not present in the live kernel root",
             # Rust also checks the interrupt path.
             "Project Assembly: recoverable breakpoint exception preserved all GPRs, RSP, and DF/IF RFLAGS through IRETQ",
             "Project Assembly: software interrupt vector 32 frame, error-code, IF-clear, dispatch, duplicate-registration, and IRET smoke passed",

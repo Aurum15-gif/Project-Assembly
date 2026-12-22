@@ -54,6 +54,7 @@ EXTERN kernel_first_programs_run
 EXTERN kernel_interrupts_check
 EXTERN kernel_processors_launch
 EXTERN kernel_processors_online
+EXTERN kernel_root_start
 EXTERN kernel_processors_memory_map
 EXTERN kernel_device_registers_map
 global nvme_mapping_status
@@ -99,6 +100,7 @@ global paging_uefi_resolver_context
 global apic_info_record
 global lapic_mapping_status
 global paging_smp_info_record
+global direct_map_install_info
 global apic_init_target_id
 global direct_map_info_record
 global boot_map_install_info_record
@@ -254,8 +256,6 @@ extern paging_uefi_resolver_diag_descriptor_attributes
 extern paging_uefi_resolver_diag_cover_attributes
 extern paging_root_set_init_active
 extern paging_root_set_prepare_kernel_activation
-extern paging_root_set_activate_kernel_root
-extern direct_map_resolve_table
 extern paging_validate_uefi_table_owner
 extern paging_alias_guard_callback
 extern mmio_registry_init
@@ -263,7 +263,6 @@ extern mmio_registry_claim
 extern mmio_registry_authorize_mapping
 extern cache_policy_range_is_uc
 extern paging_smp_init
-extern paging_smp_bsp_root_handoff
 extern paging_global_lock_try_acquire
 extern paging_global_lock_release
 extern paging_smp_init_failure_stage
@@ -2116,156 +2115,10 @@ kernel_entry:
 
 kernel_idle:
     ; Firmware-backed startup work (ACPI/PCI parsing, framebuffer drawing) is
-    ; complete. Hand the CPU over to the sealed kernel root exactly once. After
+    ; complete. Switch to the sealed kernel page tables and check them. After
     ; this point only kernel-root mappings (image, stacks, descriptors, fault
     ; path, allocator RAM via the high direct map) may be touched.
-    cmp dword [rel kernel_root_activation_attempted], 0
-    jne .idle_loop
-    mov dword [rel kernel_root_activation_attempted], 1
-    lea rdi, [rel paging_root_set_info_record]
-    mov rsi, [rel inactive_root_smoke_target_info + PAGING_INFO.root_physical]
-    mov rdx, [rel paging_root_set_info_record + PAGING_ROOT_SET_INFO.generation]
-    lea rcx, [rel inactive_root_smoke_space_info]
-    call paging_root_set_activate_kernel_root
-    mov [rel kernel_root_activation_status], eax
-    test eax, eax
-    jnz .kernel_root_activation_failed
-
-    ; Root activation changes CR3 and root-set flags. Rebase the sole online
-    ; BSP's SMP descriptor under the mutation lock before enabling any IPI path.
-    call paging_global_lock_try_acquire
-    test eax, eax
-    jz .kernel_root_activation_failed
-    lea rdi, [rel paging_smp_info_record]
-    mov esi, [rel apic_info_record + APIC_INFO.bsp_apic_id]
-    mov rdx, [rel inactive_root_smoke_target_info + PAGING_INFO.root_physical]
-    mov rcx, [rel paging_root_set_info_record + PAGING_ROOT_SET_INFO.generation]
-    call paging_smp_bsp_root_handoff
-    call paging_global_lock_release
-    cmp qword [rel paging_global_mutation_lock], 0
-    jne .kernel_root_activation_failed
-    test eax, eax
-    jnz .kernel_root_activation_failed
-
-    ; The verified access rows above were identity aliases in the UEFI root.
-    ; CR3 handoff invalidates that alias evidence; the AP resources themselves
-    ; remain mapped at their dedicated VAs in the now-active kernel root.
-    mov dword [rel page_access_info_record + PAGE_ACCESS_INFO.flags], 0
-    mov dword [rel page_access_info_record + PAGE_ACCESS_INFO.mapping_count], 0
-    mov qword [rel page_access_info_record + PAGE_ACCESS_INFO.allocator_generation], 0
-
-    lea rdi, [rel serial_kernel_root_activated]
-    call arch_serial_write
-    lea rdi, [rel serial_kernel_root_cr3]
-    call arch_serial_write
-    mov rdi, cr3
-    call arch_serial_write_hex64
-
-    ; M180: walk the live kernel root from inside itself. Table pages are
-    ; reached only through the high-half direct map, which the resolver
-    ; accepts solely because the live CR3 is the root it was installed into.
-    lea rax, [rel direct_map_info_record]
-    mov [rel kernel_root_resolver_context + DIRECT_MAP_RESOLVER_CONTEXT.plan_info], rax
-    lea rax, [rel direct_map_install_info]
-    mov [rel kernel_root_resolver_context + DIRECT_MAP_RESOLVER_CONTEXT.install_info], rax
-    mov dword [rel kernel_root_resolver_context + DIRECT_MAP_RESOLVER_CONTEXT.flags], DIRECT_MAP_RESOLVER_CONTEXT_VALID
-    mov dword [rel kernel_root_resolver_context + DIRECT_MAP_RESOLVER_CONTEXT.reserved], 0
-    mov dword [rel kernel_root_walk_stage], 1
-    lea rsi, [rel kernel_idle]
-    mov [rel kernel_root_walk_va], rsi
-    lea rdi, [rel inactive_root_smoke_target_info]
-    lea rdx, [rel direct_map_resolve_table]
-    lea rcx, [rel kernel_root_resolver_context]
-    lea r8, [rel kernel_root_walk_result]
-    call paging_walk_virtual
-    test eax, eax
-    jnz .kernel_root_walk_failed
-    test qword [rel kernel_root_walk_result + PAGING_RESULT.effective_flags], PAGING_RESULT_PRESENT
-    jz .kernel_root_walk_failed
-    mov rax, [rel kernel_root_walk_va]
-    cmp [rel kernel_root_walk_result + PAGING_RESULT.physical_address], rax
-    jne .kernel_root_walk_failed
-    test qword [rel kernel_root_walk_result + PAGING_RESULT.effective_flags], PAGING_RESULT_WRITABLE
-    jnz .kernel_root_walk_failed
-    test qword [rel kernel_root_walk_result + PAGING_RESULT.effective_flags], PAGING_RESULT_NO_EXECUTE
-    jnz .kernel_root_walk_failed
-    mov dword [rel kernel_root_walk_stage], 2
-    mov rsi, rsp
-    and rsi, -16
-    mov [rel kernel_root_walk_va], rsi
-    lea rdi, [rel inactive_root_smoke_target_info]
-    lea rdx, [rel direct_map_resolve_table]
-    lea rcx, [rel kernel_root_resolver_context]
-    lea r8, [rel kernel_root_walk_result]
-    call paging_walk_virtual
-    test eax, eax
-    jnz .kernel_root_walk_failed
-    test qword [rel kernel_root_walk_result + PAGING_RESULT.effective_flags], PAGING_RESULT_PRESENT
-    jz .kernel_root_walk_failed
-    mov rax, [rel kernel_root_walk_va]
-    cmp [rel kernel_root_walk_result + PAGING_RESULT.physical_address], rax
-    jne .kernel_root_walk_failed
-    test qword [rel kernel_root_walk_result + PAGING_RESULT.effective_flags], PAGING_RESULT_WRITABLE
-    jz .kernel_root_walk_failed
-    test qword [rel kernel_root_walk_result + PAGING_RESULT.effective_flags], PAGING_RESULT_NO_EXECUTE
-    jz .kernel_root_walk_failed
-    mov dword [rel kernel_root_walk_stage], 3
-    mov rdi, [rel inactive_root_smoke_target_info + PAGING_INFO.root_physical]
-    lea rsi, [rel kernel_root_resolver_context]
-    call direct_map_resolve_table
-    test rax, rax
-    jz .kernel_root_walk_failed
-    bt rax, 63
-    jnc .kernel_root_walk_failed
-    mov dword [rel kernel_root_walk_stage], 4
-    mov rsi, rax
-    mov [rel kernel_root_walk_va], rsi
-    lea rdi, [rel inactive_root_smoke_target_info]
-    lea rdx, [rel direct_map_resolve_table]
-    lea rcx, [rel kernel_root_resolver_context]
-    lea r8, [rel kernel_root_walk_result]
-    call paging_walk_virtual
-    test eax, eax
-    jnz .kernel_root_walk_failed
-    test qword [rel kernel_root_walk_result + PAGING_RESULT.effective_flags], PAGING_RESULT_PRESENT
-    jz .kernel_root_walk_failed
-    mov rax, [rel inactive_root_smoke_target_info + PAGING_INFO.root_physical]
-    cmp [rel kernel_root_walk_result + PAGING_RESULT.physical_address], rax
-    jne .kernel_root_walk_failed
-    test qword [rel kernel_root_walk_result + PAGING_RESULT.effective_flags], PAGING_RESULT_WRITABLE
-    jz .kernel_root_walk_failed
-    test qword [rel kernel_root_walk_result + PAGING_RESULT.effective_flags], PAGING_RESULT_NO_EXECUTE
-    jz .kernel_root_walk_failed
-    lea rdi, [rel serial_kernel_root_walk_ready]
-    call arch_serial_write
-    ; M181: firmware isolation. The retired firmware root page (at its former
-    ; identity address) and the null page must be absent from the kernel root.
-    mov dword [rel kernel_root_walk_stage], 5
-    mov rsi, [rel paging_info_record + PAGING_INFO.root_physical]
-    test rsi, rsi
-    jz .kernel_root_walk_failed
-    cmp rsi, [rel inactive_root_smoke_target_info + PAGING_INFO.root_physical]
-    je .kernel_root_walk_failed
-    mov [rel kernel_root_walk_va], rsi
-    lea rdi, [rel inactive_root_smoke_target_info]
-    lea rdx, [rel direct_map_resolve_table]
-    lea rcx, [rel kernel_root_resolver_context]
-    lea r8, [rel kernel_root_walk_result]
-    call paging_walk_virtual
-    cmp eax, PAGING_ERROR_NOT_PRESENT
-    jne .kernel_root_walk_failed
-    mov dword [rel kernel_root_walk_stage], 6
-    xor esi, esi
-    mov [rel kernel_root_walk_va], rsi
-    lea rdi, [rel inactive_root_smoke_target_info]
-    lea rdx, [rel direct_map_resolve_table]
-    lea rcx, [rel kernel_root_resolver_context]
-    lea r8, [rel kernel_root_walk_result]
-    call paging_walk_virtual
-    cmp eax, PAGING_ERROR_NOT_PRESENT
-    jne .kernel_root_walk_failed
-    lea rdi, [rel serial_kernel_root_isolation_ready]
-    call arch_serial_write
+    call kernel_root_start
 
     ; With the kernel root live, start the disk and check its filesystem.
     call kernel_storage_start
@@ -2301,23 +2154,6 @@ kernel_idle:
     call arch_serial_write
     jmp kernel_halt
 
-.kernel_root_walk_failed:
-    lea rdi, [rel serial_kernel_root_walk_failed]
-    call arch_serial_write
-    mov edi, [rel kernel_root_walk_stage]
-    call arch_serial_write_hex64
-    mov rdi, [rel kernel_root_walk_va]
-    call arch_serial_write_hex64
-    mov rdi, [rel kernel_root_walk_result + PAGING_RESULT.effective_flags]
-    call arch_serial_write_hex64
-    jmp kernel_halt
-.kernel_root_activation_failed:
-    lea rdi, [rel serial_kernel_root_activation_failed]
-    call arch_serial_write
-    mov edi, [rel kernel_root_activation_status]
-    call arch_serial_write_hex64
-    jmp kernel_halt
-
 section .rdata progbits alloc noexec nowrite align=8
 align 8, db 0
 serial_kernel_start:
@@ -2326,18 +2162,6 @@ kernel_load_base_diagnostic:
     db 'Project Assembly: kernel load base (hex): ', 0
 serial_user_descriptors_ready:
     db 'Project Assembly: ring-3 GDT descriptors, DPL3 exit gate and BSP TSS RSP0 stack verified', 13, 10, 0
-serial_kernel_root_activated:
-    db 'Project Assembly: CR3 handed off to sealed kernel root (PCID 0, full TLB flush); firmware root inactive', 13, 10, 0
-serial_kernel_root_cr3:
-    db 'Project Assembly: live CR3 (hex): ', 0
-serial_kernel_root_walk_ready:
-    db 'Project Assembly: kernel root self-walk via high direct map verified code RX, stack RW+NX, and root-table alias', 13, 10, 0
-serial_kernel_root_isolation_ready:
-    db 'Project Assembly: firmware root page and null page are not present in the live kernel root', 13, 10, 0
-serial_kernel_root_walk_failed:
-    db 'Project Assembly: kernel root self-walk failed; stage, VA, flags (hex): ', 0
-serial_kernel_root_activation_failed:
-    db 'Project Assembly: kernel-root CR3 activation failed; status (hex): ', 0
 serial_scheduler_failed:
     db 'Project Assembly: kernel scheduler initialization failed', 13, 10, 0
 serial_cpu_discovery:
@@ -3134,16 +2958,10 @@ kernel_process_address_space_build_info:
     resb ADDRESS_SPACE_BUILD_INFO_size
 alignb 16
 kernel_root_inventory_preflight_status: resd 1
-kernel_root_activation_status: resd 1
-kernel_root_activation_attempted: resd 1
-kernel_root_walk_stage: resd 1
 alignb 8
-kernel_root_walk_va: resq 1
 kernel_root_resolver_context:
     resb DIRECT_MAP_RESOLVER_CONTEXT_size
 alignb 8
-kernel_root_walk_result:
-    resb PAGING_RESULT_size
 address_space_activation_stage_record:
     resd 1
 alignb 16

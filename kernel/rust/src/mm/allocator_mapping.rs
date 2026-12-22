@@ -174,7 +174,7 @@ struct PagingInfo {
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub(crate) struct PageAccessInfo {
-    flags: u32,
+    pub(crate) flags: u32,
     pub(crate) last_error: u32,
     pub(crate) mapping_count: u32,
     pub(crate) mapping_capacity: u32,

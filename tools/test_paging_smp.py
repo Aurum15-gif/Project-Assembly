@@ -757,11 +757,9 @@ class SourceContractTests(unittest.TestCase):
 
 
     def test_bsp_root_handoff_precedes_sender_installation(self):
-        handoff = ENTRY.index("call paging_root_set_activate_kernel_root")
-        rebase = ENTRY.index("call paging_smp_bsp_root_handoff")
+        handoff = ENTRY.index("call kernel_root_start")
         sender = ENTRY.index("call kernel_processors_online")
-        self.assertLess(handoff, rebase)
-        self.assertLess(rebase, sender)
+        self.assertLess(handoff, sender)
 
     def test_all_protected_modules_use_owner_aware_helpers(self):
         for rel in (
