@@ -292,13 +292,13 @@ impl FileMappings {
 
     fn overlaps(&self, start: u64, end: u64) -> bool {
         self.entries.iter().any(|mapping| {
-            mapping.end() != 0 && mapping.start() < end && start < mapping.end()()
+            mapping.end() != 0 && mapping.start() < end && start < mapping.end()
         })
     }
 
     fn at(&self, page: u64) -> Option<FileMapping> {
         self.entries.iter().copied()
-            .find(|mapping| mapping.end() != 0 && mapping.start() <= page && page < mapping.end()())
+            .find(|mapping| mapping.end() != 0 && mapping.start() <= page && page < mapping.end())
     }
 
     fn has_node(&self, node_index: u8) -> bool {
@@ -671,7 +671,10 @@ fn mremap_tracked<M: Memory, const WORDS: usize>(
             return ENOMEM;
         }
         if let Some(backing) = backing {
-            if !next.insert(backing.with_range(old, old + new_size).unwrap_or(FileMapping::EMPTY)) {
+            let Some(resized) = backing.with_range(old, old + new_size) else {
+                return ENOMEM;
+            };
+            if !next.insert(resized) {
                 return ENOMEM;
             }
         }
@@ -701,7 +704,10 @@ fn mremap_tracked<M: Memory, const WORDS: usize>(
                 return ENOMEM;
             }
             if let Some(backing) = backing {
-                if !next.insert(backing.with_range(old, end).unwrap_or(FileMapping::EMPTY)) {
+                let Some(resized) = backing.with_range(old, end) else {
+                    return ENOMEM;
+                };
+                if !next.insert(resized) {
                     return ENOMEM;
                 }
             }
@@ -737,7 +743,10 @@ fn mremap_tracked<M: Memory, const WORDS: usize>(
         return ENOMEM;
     }
     if let Some(backing) = backing {
-        if !next.insert(backing.with_range(start, end).unwrap_or(FileMapping::EMPTY)) {
+        let Some(resized) = backing.with_range(start, end) else {
+            return ENOMEM;
+        };
+        if !next.insert(resized) {
             return ENOMEM;
         }
     }
@@ -1115,6 +1124,12 @@ mod tests {
         assert_eq!(past_eof.node_index(), 127);
         assert_eq!(past_eof.file_size(), LIBRARY.size);
         assert!(past_eof.beyond_eof());
+
+        let high = FileMapping::new(
+            USER_END - 2 * PAGE, USER_END, 126, 0, LIBRARY.size,
+        ).unwrap();
+        assert_eq!(high.start(), USER_END - 2 * PAGE);
+        assert_eq!(high.end(), USER_END);
     }
 
     #[test]
