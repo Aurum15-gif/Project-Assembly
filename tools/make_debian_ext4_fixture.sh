@@ -152,17 +152,21 @@ if [ "$#" -ne 1 ]; then
     echo PA_DEBIAN_LOGIN_ARGUMENT_COUNT_INVALID
     exit 1
 fi
+# The diagnostic PAM client proved the stock login service authenticates
+# stage7 when pam_unix is already loaded. Preload that same unmodified module
+# into stock login's ELF namespace so libpam reuses it instead of triggering
+# the failing nested dlopen path for pam_unix and libcrypt.
+export LD_PRELOAD=/lib/x86_64-linux-gnu/security/pam_unix.so
+echo PA_DEBIAN_PAM_UNIX_PRELOAD_SET
 # PAM conversation opens /dev/tty, not merely stdin. If getty left the
 # terminal attached to a different/no session, create a session leader and
 # acquire the already-open serial terminal before starting stock login.
 if (exec 9<>/dev/tty && /usr/bin/stty -echo <&9 && /usr/bin/stty echo <&9) 2>/dev/null; then
     echo PA_DEBIAN_CONTROLLING_TTY_RDWR_OK
     PA_STAGE7_PROBE_PASSWORD=assembly-test /usr/local/sbin/pa-stage7-pam-probe
-    export LD_DEBUG=files,libs
     exec /bin/login "$@"
 else
     echo PA_DEBIAN_CONTROLLING_TTY_RDWR_MISSING
-    export LD_DEBUG=files,libs
     exec /usr/bin/setsid --ctty --wait /bin/login "$@"
 fi
 LOGIN
