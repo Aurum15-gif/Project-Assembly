@@ -28,6 +28,7 @@ POST_BOOT_TEST_STEPS = (
     "qemu-mce-test",
     "qemu-double-fault-test",
     "qemu-busybox-test",
+    "debian-test",
 )
 VALID_OUTCOMES = {"success", "failure", "cancelled", "skipped"}
 

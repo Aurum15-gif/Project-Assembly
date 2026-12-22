@@ -247,7 +247,7 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         nr::IOPERM => super::io_port::kernel_user_ioperm_compat(a, b, c),
         nr::POLL => super::poll::kernel_user_poll(a, b, c as i32),
         #[cfg(not(test))]
-        nr::PPOLL => super::poll::ppoll(a, b, c),
+        nr::PPOLL => super::poll::ppoll(frame),
         #[cfg(not(test))]
         nr::SELECT => super::poll::select(frame, 1000),
         #[cfg(not(test))]
@@ -272,6 +272,19 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         nr::RT_SIGACTION => super::signal_state::kernel_user_rt_sigaction(a, b, c, frame.r10),
         nr::RT_SIGPROCMASK => super::signal_state::kernel_user_rt_sigprocmask(a, b, c, frame.r10),
         nr::RT_SIGPENDING => super::rt_sigpending::pending(a, b),
+        #[cfg(target_os = "none")]
+        nr::RT_SIGSUSPEND => super::signal_state::suspend(a, b),
+        #[cfg(target_os = "none")]
+        nr::RT_SIGTIMEDWAIT => super::signal_state::timed_wait(a, b, c, frame.r10),
+        #[cfg(target_os = "none")]
+        nr::RT_SIGRETURN => {
+            if crate::process::kernel::return_from_handler(frame) {
+                return COMPLETED; // With the old registers, RAX included.
+            }
+            const SIGSEGV: u64 = 11;
+            frame.rdi = 128 + SIGSEGV;
+            return EXIT;
+        }
         nr::SIGALTSTACK => super::sigaltstack::kernel_user_sigaltstack(a, b),
 
         #[cfg(target_os = "none")]

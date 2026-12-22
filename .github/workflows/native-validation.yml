@@ -174,9 +174,9 @@ jobs:
           make busybox-fixture
           python3 tools/qemu_busybox_test.py --timeout 120
 
-      # Shows how far the stock Debian system gets. It does not block a change
-      # until Debian reaches a login shell. PA_DEBIAN_IMAGE can name a
-      # prebuilt image on the runner.
+      # Log in to the stock Debian system and run a command. The last step
+      # requires this to succeed. PA_DEBIAN_IMAGE can name a prebuilt image on
+      # the runner.
       - name: Reuse the built Debian disk image
         if: ${{ !cancelled() && steps.qemu-boot.outcome == 'success' && vars.PA_DEBIAN_IMAGE == '' }}
         continue-on-error: true
@@ -185,7 +185,7 @@ jobs:
           path: .debian-fixture/nvme-ext4-debian.img
           key: debian-image-${{ hashFiles('tools/make_debian_ext4_fixture.sh') }}
 
-      - name: Measure how far Debian starts
+      - name: Log in to Debian
         id: debian-test
         if: ${{ !cancelled() && steps.qemu-boot.outcome == 'success' }}
         continue-on-error: true
@@ -292,6 +292,7 @@ jobs:
           NATIVE_STEP_QEMU_MCE_TEST: ${{ steps.qemu-mce-test.outcome }}
           NATIVE_STEP_QEMU_DOUBLE_FAULT_TEST: ${{ steps.qemu-double-fault-test.outcome }}
           NATIVE_STEP_QEMU_BUSYBOX_TEST: ${{ steps.qemu-busybox-test.outcome }}
+          NATIVE_STEP_DEBIAN_TEST: ${{ steps.debian-test.outcome }}
           NATIVE_HOST_RESULT: ${{ steps.host-validation.outcome }}
           NATIVE_SCOPE_HOST: ${{ steps.scope.outputs.host }}
           NATIVE_SCOPE_BOOT: ${{ steps.scope.outputs.boot }}

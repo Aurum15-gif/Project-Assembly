@@ -268,6 +268,15 @@ macro_rules! kernel_symbol_pointer {
     }};
 }
 
+/// The real, effective and saved user of the running process.
+#[cfg(target_os = "none")]
+pub(crate) fn users() -> [u32; 3] {
+    let ids = kernel_symbol_pointer!(kernel_user_ids, *const [u32; 6]);
+    // SAFETY: six words that belong to the running process.
+    let [real, effective, saved, ..] = unsafe { ids.read() };
+    [real, effective, saved]
+}
+
 #[cfg(all(not(target_os = "none"), not(test)))]
 macro_rules! kernel_symbol_pointer {
     ($symbol:ident, $pointer:ty) => {{

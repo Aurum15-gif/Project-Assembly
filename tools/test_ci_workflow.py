@@ -196,7 +196,7 @@ class NativeValidationWorkflowTests(unittest.TestCase):
 
     def test_debian_stage7_diagnostic_uses_guarded_fixture_bootstrap(self) -> None:
         step = self.source.split(
-            "      - name: Measure how far Debian starts", 1
+            "      - name: Log in to Debian", 1
         )[1].split("      - name:", 1)[0]
         self.assertIn("id: debian-test", step)
         self.assertIn("steps.qemu-boot.outcome == 'success'", step)

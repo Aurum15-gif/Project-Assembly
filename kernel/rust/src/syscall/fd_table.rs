@@ -328,7 +328,7 @@ unsafe fn write_u8(base: *mut u8, offset: usize, value: u8) {
 /// selection is encoded in the second argument, just as in the old helper.
 #[no_mangle]
 pub extern "sysv64" fn kernel_user_fd_acquire_impl(_fd: u64, state: u32) {
-    if (device_index(state).is_some() || is_terminal(state)) {
+    if device_index(state).is_some() || is_terminal(state) {
         return;
     }
     // Classify resource kinds before interpreting index bits: the ext4
@@ -401,7 +401,7 @@ pub extern "sysv64" fn kernel_user_fd_release_impl(fd: u64) {
         return;
     }
     kernel_user_fd_store_impl(fd, 0);
-    if (device_index(state).is_some() || is_terminal(state)) {
+    if device_index(state).is_some() || is_terminal(state) {
         return;
     }
 

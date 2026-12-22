@@ -32,6 +32,14 @@ test "$(echo pipe | /bin/busybox cat)" = pipe || exit 43
 test $? -eq 7 || exit 44
 /tests/missing 2>/dev/null
 test $? -eq 127 || exit 45
+# Signals: a handler in this shell, and one that ends a sleeping child.
+trap 'caught=yes' USR1
+kill -USR1 $$
+test "$caught" = yes || exit 46
+/bin/busybox sleep 60 &
+kill $!
+wait $!
+test $? -eq 143 || exit 47
 echo PA_BUSYBOX_SCRIPT_DONE
 SCRIPT
 cat > "$CONTENT/tests/child.sh" <<'SCRIPT'
