@@ -34,6 +34,7 @@ const _: () = {
 
 const FIXED_ENABLED: u32 = 1 << 2;
 const UC: u32 = 0;
+const WC: u32 = 1;
 const WT: u32 = 4;
 const WB: u32 = 6;
 
@@ -128,6 +129,7 @@ const OVERFLOW: u32 = 5;
 const MTRR: u32 = 8;
 const LEDGER: u32 = 10;
 const NOT_UC: u32 = 11;
+const NOT_WC: u32 = 12;
 const REQUIRED: u32 = 1 | (1 << 1) | (1 << 3);
 const KNOWN: u32 = REQUIRED | FIXED_ENABLED | (1 << 4);
 const PAGING: u64 = 1 << 31;
@@ -155,6 +157,14 @@ fn prove_uc(
     policy: &CachePolicyInfo, base: u64, len: u64,
     read_cr0: impl FnOnce() -> u64, read_pat: impl FnOnce() -> u64,
 ) -> u32 {
+    prove_entry(policy, base, len, (3, UC, NOT_UC), read_cr0, read_pat)
+}
+
+/// Check that this entry of the PAT has this type, or return the error.
+fn prove_entry(
+    policy: &CachePolicyInfo, base: u64, len: u64, (entry, kind, error): (u32, u32, u32),
+    read_cr0: impl FnOnce() -> u64, read_pat: impl FnOnce() -> u64,
+) -> u32 {
     if len == 0 || (base | len) & 4095 != 0 {
         return INPUT;
     }
@@ -166,13 +176,13 @@ fn prove_uc(
     if end > limit {
         return OVERFLOW;
     }
-    // Compare the full PAT before trusting the PCD|PWT selection at index 3.
+    // Compare the full PAT before trusting one of its entries.
     let pat = read_pat();
     if pat != policy.pat_msr || pat & 0xff != u64::from(WB) {
         return LEDGER;
     }
-    if (pat >> 24) & 0xff != u64::from(UC) {
-        return NOT_UC;
+    if (pat >> (8 * entry)) & 0xff != u64::from(kind) {
+        return error;
     }
     0
 }
@@ -193,6 +203,45 @@ pub unsafe extern "sysv64" fn cache_policy_range_is_uc(
     // SAFETY: the caller keeps the aligned snapshot live throughout the proof.
     let policy = unsafe { &*info };
     prove_uc(policy, base, len, live_cr0, live_pat)
+}
+
+/// The same for the frame buffer, whose pages select entry 1.
+///
+/// # Safety
+/// As for `cache_policy_range_is_uc`.
+#[cfg(not(test))]
+pub unsafe fn cache_policy_range_is_wc(info: *const CachePolicyInfo, base: u64, len: u64) -> u32 {
+    if info.is_null() || !info.is_aligned() {
+        return INPUT;
+    }
+    // SAFETY: the caller keeps the aligned snapshot live throughout the proof.
+    prove_entry(unsafe { &*info }, base, len, (1, WC, NOT_WC), live_cr0, live_pat)
+}
+
+/// The PAT with write combining in entry 1, which the frame buffer uses. The
+/// other entries stay as the firmware set them.
+const fn with_write_combining(pat: u64) -> u64 {
+    pat & !0xff00 | (WC as u64) << 8
+}
+
+/// Let page tables ask for write combining with their PWT bit alone. The other
+/// processors take the PAT over from the snapshot.
+///
+/// # Safety
+/// Runs once at CPL0 with interrupts off, before the snapshot is captured and
+/// while no page in use selects entry 1.
+#[cfg(target_os = "none")]
+pub unsafe fn enable_write_combining() {
+    let pat = with_write_combining(live_pat());
+    // SAFETY: the target has a PAT. Caches and translations are flushed around
+    // the change, as the processor's manual asks for.
+    unsafe {
+        core::arch::asm!(
+            "wbinvd", "wrmsr", "wbinvd", "mov {root}, cr3", "mov cr3, {root}",
+            root = out(reg) _, in("ecx") 0x277, in("eax") pat as u32, in("edx") (pat >> 32) as u32,
+            options(nostack, preserves_flags),
+        );
+    }
 }
 
 #[cfg(not(test))]
@@ -734,6 +783,20 @@ mod uc_tests {
         assert_eq!(check(&p), NOT_UC);
         p.pat_msr &= !0xff;
         assert_eq!(check(&p), LEDGER);
+    }
+
+    #[test]
+    fn only_entry_one_changes_for_write_combining() {
+        assert_eq!(with_write_combining(0x0007_0406_0007_0406), 0x0007_0406_0007_0106);
+        let mut p = snapshot();
+        let check = |p: &CachePolicyInfo| {
+            prove_entry(p, 0, 4096, (1, WC, NOT_WC), || PAGING, || p.pat_msr)
+        };
+        p.pat_msr = 0x0007_0406_0007_0406;
+        assert_eq!(check(&p), NOT_WC);
+        p.pat_msr = with_write_combining(p.pat_msr);
+        assert_eq!(check(&p), 0);
+        assert_eq!(prove_uc(&p, 0, 4096, || PAGING, || p.pat_msr), 0);
     }
 
     #[test]

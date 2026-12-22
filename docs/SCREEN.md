@@ -25,8 +25,9 @@ they return, and the event of a flip is there at once. Nothing waits for a
 refresh, because nothing reports one. So a picture is never held back or queued,
 but it can tear, and a program that draws after each event is not paced.
 
-The copy is the cost. The frame buffer is mapped uncached, so each store goes to
-the device on its own. `DIRTYFB` with rectangles copies only what changed. The
+The copy is the cost. The frame buffer is mapped write-combining: the processor
+collects neighboring stores and sends them together, and a fence after each copy
+sends what is left, so nothing waits in the processor. `DIRTYFB` with rectangles copies only what changed. The
 cost on the target PC has not been measured.
 
 Planes, atomic mode setting, a hardware pointer and modifiers are not offered,

@@ -10,7 +10,7 @@ use crate::boot_map::{
     boot_map_plan_tables_diag, BootMapContext,
 };
 use crate::bus::pci::{pci_enumerate, pci_find_nvme, pci_find_xhci};
-use crate::cache_policy::cache_policy_capture;
+use crate::cache_policy::{cache_policy_capture, enable_write_combining};
 use crate::firmware::acpi::acpi_discover;
 use crate::boot_info::BootInfo;
 use crate::firmware::inventory::memory_map_inventory;
@@ -146,8 +146,12 @@ fn plan_direct_map() -> bool {
     let cpu = address!(cpu_info_record);
     let cache = address!(cache_policy_info_record);
     let cache_ranges = address!(cache_mtrr_ranges);
-    // SAFETY: as above.
-    let status = unsafe { cache_policy_capture(cpu, paging, cache, cache_ranges, MAX_CACHE_RANGES) };
+    // SAFETY: as above. This is the only capture on this processor, and the
+    // kernel's own page tables, which use the changed entry, do not exist yet.
+    let status = unsafe {
+        enable_write_combining();
+        cache_policy_capture(cpu, paging, cache, cache_ranges, MAX_CACHE_RANGES)
+    };
     if status != 0 {
         print_value(c"Project Assembly: PAT/MTRR snapshot capture failed; error code (hex): ", status.into());
         return false;

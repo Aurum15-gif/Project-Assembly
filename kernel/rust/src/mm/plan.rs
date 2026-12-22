@@ -98,9 +98,9 @@ unsafe fn run<P: PlanPlatform>(
         if info.flags & PAGING_FLAG_VALID == 0 || edit.table_resolver == 0 || edit.target_validator == 0 || edit.target_owner_id == 0 {
             return Err(ERROR_MAP_CONTEXT);
         }
-        // Only W/U/NX, a 2-MiB leaf, and PAT index 0 (WB) or 3 (UC).
+        // Only W/U/NX, a 2-MiB leaf, and PAT index 0 (WB), 1 (WC) or 3 (UC).
         let cache = flags & MAP_FLAG_CACHE_MASK;
-        if flags & !MAP_FLAG_MASK != 0 || (cache != 0 && cache != MAP_FLAG_CACHE_MASK) {
+        if flags & !MAP_FLAG_MASK != 0 || cache == MAP_FLAG_PCD {
             return Err(ERROR_INPUT);
         }
         let large = flags & MAP_FLAG_LARGE_2M != 0;
@@ -464,7 +464,7 @@ mod tests {
     fn rejects_bad_requests_and_reports_registry_errors() {
         let mut w = world();
         assert_eq!(run(&w, &mut fake(), 0x55_5000, 0x40).0, ERROR_INPUT);
-        assert_eq!(run(&w, &mut fake(), 0x55_5000, MAP_FLAG_PWT).0, ERROR_INPUT);
+        assert_eq!(run(&w, &mut fake(), 0x55_5000, MAP_FLAG_PCD).0, ERROR_INPUT);
         assert_eq!(run(&w, &mut fake(), 0x55_5800, 0).0, ERROR_ALIGNMENT);
         assert_eq!(run(&w, &mut fake(), 0x10_0000, MAP_FLAG_LARGE_2M).0, ERROR_ALIGNMENT);
         let mut f = fake();

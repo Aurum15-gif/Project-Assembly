@@ -595,9 +595,9 @@ Programs can draw through `/dev/dri/card0`: dumb buffers, the one mode that the
 firmware set, page flips and partial updates (`make busybox-test` looks at the
 picture). The kernel copies each picture to the firmware's frame buffer at once.
 Missing: planes and atomic mode setting, a way to
-tell when the screen is refreshed, so flips can tear and are not paced, and a
-write-combining mapping of the frame buffer: it is uncached, so a copy of a
-whole picture is slow on the target PC ([docs/SCREEN.md](docs/SCREEN.md)).
+tell when the screen is refreshed, so flips can tear and are not paced. How long
+a copy takes on the target PC has not been measured
+([docs/SCREEN.md](docs/SCREEN.md)).
 
 **Test:** a Wayland compositor (cage or weston) shows a window.
 
