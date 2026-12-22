@@ -32,12 +32,23 @@ mmdebstrap --mode=root --architectures=amd64 --variant=minbase \
 python3 "$ROOT/tools/inspect_debian_elf.py" "$CONTENT"
 # Configure stock init/getty/login; do not replace or patch Debian executables.
 printf 'assembly\n' > "$CONTENT/etc/hostname"
+mkdir -p "$CONTENT/usr/local/sbin"
+cat > "$CONTENT/usr/local/sbin/pa-stage7-init" <<'INIT'
+#!/bin/sh
+# Keep Debian's normal boot initialization; the account probe is additional.
+if ! /etc/init.d/rcS; then
+    echo PA_DEBIAN_RCS_FAILED
+    exit 1
+fi
+exec /usr/local/sbin/pa-stage7-nss-check
+INIT
+chmod 0755 "$CONTENT/usr/local/sbin/pa-stage7-init"
 cat > "$CONTENT/etc/inittab" <<'INITTAB'
 id:2:initdefault:
-si::sysinit:/usr/local/sbin/pa-stage7-nss-check
+si::sysinit:/usr/local/sbin/pa-stage7-init
+l2:2:wait:/etc/init.d/rc 2
 s0:2345:respawn:/sbin/agetty -L 115200 ttyS0 vt100
 INITTAB
-mkdir -p "$CONTENT/usr/local/sbin"
 cat > "$CONTENT/usr/local/sbin/pa-stage7-nss-check" <<'CHECK'
 #!/bin/sh
 echo PA_DEBIAN_NSS_PROBE_STARTED
