@@ -901,6 +901,8 @@ pub(crate) mod tests {
 
     pub(crate) type Space<'a> = AddressSpace<'a, Fake, 2>;
     pub(crate) const ROOT: u64 = 0x9000;
+    pub(crate) const FRAME_MASK: u64 = super::FRAME;
+    pub(crate) const BORROWED_FLAG: u64 = super::BORROWED;
     const POOL: u64 = 0x10_0000;
     const AT: u64 = 0x7000_0000_0000;
     pub(crate) const RW: Access = Access { read: true, write: true, execute: false };
@@ -918,7 +920,7 @@ pub(crate) mod tests {
         AddressSpace { memory: Fake::default(), pool, root: ROOT, levels: 4 }
     }
 
-    fn entry(space: &Space<'_>, address: u64) -> u64 {
+    pub(crate) fn entry(space: &Space<'_>, address: u64) -> u64 {
         match space.slot(address) {
             Slot::Page(_, entry) => entry,
             _ => 0,

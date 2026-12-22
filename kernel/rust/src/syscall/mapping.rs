@@ -294,7 +294,7 @@ mod kernel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mm::user_memory::tests::{pool, space, Space, RW};
+    use crate::mm::user_memory::tests::{entry, pool, space, Space, FRAME_MASK, BORROWED_FLAG, RW};
     use std::vec::Vec;
 
     const ANONYMOUS: u64 = MAP_PRIVATE | MAP_ANONYMOUS;
@@ -406,7 +406,7 @@ mod tests {
         let (at, _) = with_file(&mut space, call(0, 1, 1, MAP_SHARED, 0), Ok(LIBRARY));
         assert_eq!(mprotect(&mut space, at as u64, PAGE, PROT_READ | PROT_WRITE), EACCES);
         let (at, _) = with_file(&mut space, call(0, PAGE, 1, MAP_SHARED, PAGE), Ok(both));
-        assert_eq!(entry(&space, at as u64) & FRAME, SHARED_DATA + PAGE);
+        assert_eq!(entry(&space, at as u64) & FRAME_MASK, SHARED_DATA + PAGE);
         assert_eq!(mprotect(&mut space, at as u64, PAGE, PROT_READ | PROT_WRITE), 0);
         assert!(space.accessible(at as u64, PAGE, true));
         assert!(space.has_borrowed_mapping(SHARED_DATA + PAGE, SHARED_DATA + 2 * PAGE));
@@ -427,7 +427,7 @@ mod tests {
         );
         assert_eq!(reads, Vec::<(u64, u64)>::new());
         assert_eq!(at as u64, TOP - PAGE);
-        assert_eq!(entry(&space, at as u64) & (FRAME | BORROWED), SHARED_DATA + PAGE | BORROWED);
+        assert_eq!(entry(&space, at as u64) & (FRAME_MASK | BORROWED_FLAG), SHARED_DATA + PAGE | BORROWED_FLAG);
         assert!(space.accessible(at as u64, PAGE, true));
         assert_eq!(space.pool.free, free - 3);
         assert!(space.has_borrowed_mapping(SHARED_DATA + PAGE, SHARED_DATA + 2 * PAGE));
