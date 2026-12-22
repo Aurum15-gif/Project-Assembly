@@ -3,7 +3,7 @@
 pub(crate) use crate::elf64::{plan, plan_query};
 #[cfg(not(test))]
 pub(crate) use crate::fs::{
-    ext4_directory, ext4_entries, ext4_path, ext4_permissions, ext4_rows, ext4_stream, ext4_times,
+    ext4_directory, ext4_entries, ext4_growth, ext4_mutation, ext4_path, ext4_permissions, ext4_rows, ext4_stream, ext4_times,
     ext4_user,
 };
 pub(crate) use crate::irq_frame::IrqFrame;
@@ -82,6 +82,7 @@ pub mod input;
 pub mod screen;
 mod packet_filter;
 mod sockets;
+pub(crate) mod inotify;
 pub mod readv;
 pub mod positional_io;
 pub mod reboot;

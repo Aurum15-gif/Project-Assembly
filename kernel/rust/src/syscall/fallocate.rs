@@ -209,7 +209,13 @@ fn fallocate_file(fd: u64, mode: u64, offset: u64, length: u64) -> i64 {
     };
     // SAFETY: target is bounded by the existing snapshot allocator's capacity
     // check; the resize helper returns ENOSPC without publishing a partial size.
-    unsafe { ext4_user_resize_file(node, target) }
+    unsafe {
+        let result = ext4_user_resize_file(node, target);
+        if result == 0 {
+            super::inotify::about(node, super::inotify::MODIFY);
+        }
+        result
+    }
 }
 
 /// SysV adapter for fallocate(fd, mode, offset, len).

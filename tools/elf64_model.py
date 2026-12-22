@@ -1401,10 +1401,6 @@ LINUX_SYS_EPOLL_CTL = 233
 LINUX_SYS_EPOLL_WAIT = 232
 LINUX_SYS_EPOLL_PWAIT = 281
 LINUX_SYS_EPOLL_PWAIT2 = 441
-LINUX_SYS_INOTIFY_INIT = 253
-LINUX_SYS_INOTIFY_INIT1 = 294
-LINUX_SYS_INOTIFY_ADD_WATCH = 254
-LINUX_SYS_INOTIFY_RM_WATCH = 255
 LINUX_SYS_FANOTIFY_INIT = 300
 LINUX_SYS_FANOTIFY_MARK = 301
 LINUX_SYS_PIDFD_OPEN = 434
@@ -5267,17 +5263,6 @@ class BootstrapSyscallState:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
             return BootstrapSyscallResult(True, return_value=-LINUX_ENOSYS)
         if syscall_number == LINUX_SYS_FANOTIFY_MARK:
-            if arg0 not in self.fds:
-                return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
-            return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
-        if syscall_number in (LINUX_SYS_INOTIFY_INIT, LINUX_SYS_INOTIFY_INIT1):
-            # M361: argument checks; instances not implemented yet.
-            if syscall_number == LINUX_SYS_INOTIFY_INIT1 and arg0 & 0xFFFFFFFF & ~(LINUX_O_CLOEXEC | LINUX_O_NONBLOCK):
-                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
-            return BootstrapSyscallResult(True, return_value=-LINUX_ENOSYS)
-        if syscall_number in (LINUX_SYS_INOTIFY_ADD_WATCH, LINUX_SYS_INOTIFY_RM_WATCH):
-            if syscall_number == LINUX_SYS_INOTIFY_ADD_WATCH and not arg2 & 0xFFF:
-                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
             if arg0 not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)

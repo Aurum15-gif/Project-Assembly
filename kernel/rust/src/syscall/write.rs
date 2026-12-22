@@ -323,7 +323,10 @@ fn write_regular_file(
         return dirty;
     }
     // SAFETY: the complete published node remains pinned during this syscall.
-    unsafe { ext4_snapshot_touch_data_times(node as *mut u8) };
+    unsafe {
+        ext4_snapshot_touch_data_times(node as *mut u8);
+        super::inotify::about(node, super::inotify::MODIFY);
+    }
 
     if explicit_offset.is_none() {
         // SAFETY: the open description is pinned and syscall mutation serialized.

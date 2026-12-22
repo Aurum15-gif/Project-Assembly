@@ -410,15 +410,8 @@ fn answer(frame: &IrqFrame) -> Option<Result<i64, i64>> {
         nr::FANOTIFY_INIT => capability(CAP_SYS_ADMIN)
             .and_then(|()| require(a as u32 & !0x3fff == 0, EINVAL))
             .and(Err(ENOSYS)),
-        nr::INOTIFY_INIT => Err(ENOSYS),
-        nr::INOTIFY_INIT1 => {
-            require(a as u32 & !(O_CLOEXEC | O_NONBLOCK) == 0, EINVAL).and(Err(ENOSYS))
-        }
-        // No open descriptor is an inotify or fanotify instance.
-        nr::INOTIFY_ADD_WATCH => require(c as u32 & 0xfff != 0, EINVAL)
-            .and_then(|()| open_fd(a))
-            .and(Err(EINVAL)),
-        nr::INOTIFY_RM_WATCH | nr::FANOTIFY_MARK => open_fd(a).and(Err(EINVAL)),
+        // No open descriptor is a fanotify instance.
+        nr::FANOTIFY_MARK => open_fd(a).and(Err(EINVAL)),
         _ => return None,
     })
 }

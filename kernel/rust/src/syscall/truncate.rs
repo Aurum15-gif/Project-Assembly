@@ -142,6 +142,19 @@ pub(super) fn writable_file_node(state: u32) -> Result<u64, i64> {
     writable_descriptor_result(state, in_use, flags, node)
 }
 
+/// # Safety
+/// The row is a published regular file.
+unsafe fn resize(row: u64, size: usize) -> i64 {
+    // SAFETY: guaranteed by the caller.
+    unsafe {
+        let result = ext4_user_resize_file(row, size);
+        if result == 0 {
+            super::inotify::about(row, super::inotify::MODIFY);
+        }
+        result
+    }
+}
+
 /// Linux truncate(path, length). The lookup follows the final symlink just
 /// as the former syscall path did, and permissions are checked before resize.
 #[no_mangle]
@@ -176,7 +189,7 @@ pub extern "sysv64" fn kernel_user_truncate(path: u64, length: u64) -> i64 {
     }
 
     // SAFETY: the row remains pinned and mutation is serialized by syscall entry.
-    unsafe { ext4_user_resize_file(row, size) }
+    unsafe { resize(row, size) }
 }
 
 /// Linux ftruncate(fd, length). Invalid descriptors take precedence over a
@@ -199,7 +212,7 @@ pub extern "sysv64" fn kernel_user_ftruncate(fd: u64, length: u64) -> i64 {
 
     // SAFETY: the descriptor table retains the open file's pinned node row;
     // snapshot mutation is serialized by syscall entry.
-    unsafe { ext4_user_resize_file(row, size) }
+    unsafe { resize(row, size) }
 }
 
 #[cfg(test)]

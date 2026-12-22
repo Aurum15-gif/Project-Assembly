@@ -148,6 +148,19 @@ test "$(/bin/busybox cat /news)" = 'change drm dri/card0' || { echo "wrong news:
 (echo one >> /log; echo two) >> /log && echo three >> /log || exit 98
 test "$(/bin/busybox tr '\n' ' ' < /log)" = 'one two three ' || { echo "wrong log: $(/bin/busybox cat /log)"; exit 99; }
 /bin/busybox rm /log
+# A program that watches a directory hears of everything that happens there.
+/bin/busybox mkdir /watched || exit 100
+/bin/busybox inotifyd - /watched:nwmydD > /seen &
+listener=$!
+/bin/busybox sleep 1
+echo text > /watched/a && /bin/busybox mv /watched/a /watched/b || exit 101
+/bin/busybox rm /watched/b && /bin/busybox rmdir /watched || exit 102
+/bin/busybox sleep 1
+kill $listener 2>/dev/null
+wait $listener
+seen='n /watched a w /watched a m /watched a y /watched b d /watched b D /watched x /watched '
+test "$(/bin/busybox tr '\t\n' '  ' < /seen)" = "$seen" || { echo "wrong events: $(/bin/busybox cat /seen)"; exit 103; }
+/bin/busybox rm /seen
 # A directory on the disk keeps its files and shows the devices too.
 /bin/busybox mkdir /dev && echo text > /dev/file || exit 78
 case " $(list /dev) " in *' console dri file full input null '*) ;; *) echo "wrong /dev: $(list /dev)"; exit 79 ;; esac

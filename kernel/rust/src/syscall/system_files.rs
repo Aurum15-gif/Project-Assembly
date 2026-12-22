@@ -570,6 +570,11 @@ pub fn open(row: usize, flags: u32) -> i64 {
 }
 
 #[cfg(not(test))]
+pub fn is_directory(row: usize) -> bool {
+    matches!(body(row), Some(Body::Directory))
+}
+
+#[cfg(not(test))]
 fn is_root() -> bool {
     #[cfg(target_os = "none")]
     return matches!(super::credentials::effective(), [0, _]);

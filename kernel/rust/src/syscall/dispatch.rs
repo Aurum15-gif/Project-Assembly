@@ -264,6 +264,16 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         #[cfg(not(test))]
         nr::SIGNALFD4 => super::event_files::signals(a, b, c, frame.r10 as u32),
         #[cfg(not(test))]
+        nr::INOTIFY_INIT => super::inotify::create(0),
+        #[cfg(not(test))]
+        nr::INOTIFY_INIT1 => super::inotify::create(a as u32),
+        #[cfg(not(test))]
+        nr::INOTIFY_ADD_WATCH => {
+            super::inotify::add_watch(a, b, c as u32).unwrap_or_else(|error| error)
+        }
+        #[cfg(not(test))]
+        nr::INOTIFY_RM_WATCH => super::inotify::remove_watch(a, b as i32).unwrap_or_else(|error| error),
+        #[cfg(not(test))]
         nr::EPOLL_CREATE => super::epoll::create_sized(a),
         #[cfg(not(test))]
         nr::EPOLL_CREATE1 => super::epoll::create(a as u32),

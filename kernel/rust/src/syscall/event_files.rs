@@ -145,6 +145,8 @@ enum Kind {
     Directory(u32, u64),
     /// A file, directory or link of `/sys`.
     System(System),
+    /// The instance of `inotify` with this number.
+    Watcher(usize),
 }
 
 #[derive(Clone, Copy)]
@@ -251,6 +253,7 @@ pub(super) fn open_system_file(row: usize, only_path: bool, access: u32, flags: 
 pub(super) fn access_mode(state: u32) -> u32 {
     match file(state).map(|file| file.kind) {
         Some(Kind::System(file)) => file.access,
+        Some(Kind::Watcher(_)) => 0,
         _ => 2,
     }
 }
@@ -283,6 +286,23 @@ pub(super) fn write_system_file(state: u32, vectors: u64, count: u64) -> i64 {
         return 0;
     }
     super::system_files::write(row, bytes.get(..used).unwrap_or(&[]))
+}
+
+/// Open an instance of `inotify`.
+#[cfg(not(test))]
+pub(super) fn open_watcher(index: usize, flags: u32) -> i64 {
+    create(Kind::Watcher(index), flags)
+}
+
+/// The instance of `inotify` that a descriptor stands for.
+pub(super) fn watcher(state: u32) -> Option<usize> {
+    if state & super::fd_table::FD_EVENT_FILE == 0 {
+        return None;
+    }
+    match file(state)?.kind {
+        Kind::Watcher(index) => Some(index),
+        _ => None,
+    }
 }
 
 /// Open a directory of device files.
@@ -576,6 +596,7 @@ pub(super) fn is_ready(state: u32) -> bool {
         Some(Kind::Screen) => {
             super::screen::kernel::card().has_event(super::fd_table::object_index(state))
         }
+        Some(Kind::Watcher(index)) => super::inotify::is_ready(index),
         // They do not change on their own, so there is nothing to wait for.
         Some(Kind::Buffer(_) | Kind::System(_)) => true,
         _ => false,
@@ -590,6 +611,7 @@ pub(super) fn activity(state: u32) -> u32 {
         Kind::Input(_) | Kind::Screen | Kind::Buffer(_) | Kind::Directory(..) | Kind::System(_) => {
             file.changes
         }
+        Kind::Watcher(index) => super::inotify::changes(index),
         _ => file.changes.wrapping_add(sent_signals()),
     }
 }
@@ -625,6 +647,9 @@ pub(super) fn release(state: u32) {
             if let Some(device) = inputs().devices.get_mut(device) {
                 device.owner = device.owner.filter(|&owner| owner != row);
             }
+        }
+        if let Kind::Watcher(index) = file.kind {
+            super::inotify::close(index);
         }
         #[cfg(target_os = "none")]
         if matches!(file.kind, Kind::Screen) {
@@ -857,6 +882,7 @@ pub(super) fn read(fd: u64, buffer: u64, length: u64) -> i64 {
         Kind::Buffer(_) => return EINVAL,
         Kind::System(file) if file.only_path || file.access == 1 => EBADF,
         Kind::System(file) => super::system_files::read(file.row, &mut file.position, buffer, length),
+        Kind::Watcher(index) => super::inotify::read(*index, buffer, length),
         Kind::Free => EBADF,
     };
     fd_table::wait_if_blocking(fd, result)

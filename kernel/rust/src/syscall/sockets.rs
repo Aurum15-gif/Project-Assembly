@@ -15,7 +15,7 @@ const BATCH: usize = 28;
 const WAITING: usize = 16;
 const PAGE: u32 = 4096;
 const PAGES: usize = 4;
-const CAPACITY: u32 = PAGE * PAGES as u32;
+pub(super) const CAPACITY: u32 = PAGE * PAGES as u32;
 /// The size of a record without its data.
 const HEADER: u32 = 28;
 /// A stream takes data when this much fits.
@@ -77,16 +77,37 @@ struct Record {
 }
 
 #[derive(Clone, Copy)]
-struct Queue {
+pub(super) struct Queue {
     pages: [u64; PAGES],
     head: u32,
-    used: u32,
+    pub(super) used: u32,
     /// The record that is being read, without its header.
     front: Option<Record>,
 }
 
 impl Queue {
-    const EMPTY: Self = Self { pages: [0; PAGES], head: 0, used: 0, front: None };
+    pub(super) const EMPTY: Self = Self { pages: [0; PAGES], head: 0, used: 0, front: None };
+
+    /// Get the memory that it still needs. False if there is not enough.
+    pub(super) fn add_pages(&mut self) -> bool {
+        for page in &mut self.pages {
+            if *page == 0 {
+                *page = new_page();
+            }
+            if *page == 0 {
+                return false;
+            }
+        }
+        true
+    }
+
+    pub(super) fn free_pages(&mut self) {
+        for page in core::mem::take(&mut self.pages) {
+            if page != 0 {
+                free_page(page);
+            }
+        }
+    }
 
     fn has_data(&self) -> bool {
         self.used != 0 || self.front.is_some()
@@ -110,7 +131,7 @@ impl Queue {
     }
 
     /// Append `length` readable bytes, which must fit.
-    fn put(&mut self, source: *const u8, length: u32) {
+    pub(super) fn put(&mut self, source: *const u8, length: u32) {
         self.each_place(self.head + self.used, length, |place, done, part| {
             // SAFETY: the caller vouches for the source, and the place is in
             // a page of this queue.
@@ -119,12 +140,17 @@ impl Queue {
         self.used += length;
     }
 
-    /// Remove `length` bytes, which must be there, and store them.
-    fn take(&mut self, target: *mut u8, length: u32) {
-        self.each_place(self.head, length, |place, done, part| {
+    /// Store `length` bytes from `offset` on, which must be there.
+    pub(super) fn copy(&self, offset: u32, target: *mut u8, length: u32) {
+        self.each_place(self.head + offset, length, |place, done, part| {
             // SAFETY: as for `put`.
             unsafe { core::ptr::copy_nonoverlapping(place, target.add(done), part) };
         });
+    }
+
+    /// Remove `length` bytes, which must be there, and store them.
+    pub(super) fn take(&mut self, target: *mut u8, length: u32) {
+        self.copy(0, target, length);
         self.skip(length);
     }
 
@@ -263,15 +289,7 @@ impl Sockets {
     }
 
     fn add_pages(&mut self, index: usize) -> Result<(), i64> {
-        for page in &mut self.at(index).queue.pages {
-            if *page == 0 {
-                *page = new_page();
-            }
-            if *page == 0 {
-                return Err(ENOBUFS);
-            }
-        }
-        Ok(())
+        if self.at(index).queue.add_pages() { Ok(()) } else { Err(ENOBUFS) }
     }
 
     fn join(&mut self, one: usize, other: usize) -> Result<(), i64> {
@@ -511,11 +529,7 @@ impl Sockets {
             queue.skip(record.left);
             queue.front = None;
         }
-        for page in queue.pages {
-            if page != 0 {
-                free_page(page);
-            }
-        }
+        queue.free_pages();
         if let Some(Netlink { filter: page @ 1.., .. }) = socket.netlink {
             free_page(page);
         }

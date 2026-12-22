@@ -371,9 +371,15 @@ before a name is published. The sync family checks its descriptor in Rust and
 enters the kernel root only for data that can be written; the ext4 writeback
 code is Rust too. Its host tests write the snapshot into real filesystem images,
 including growing and shrinking extent trees, and check them with e2fsck.
-Calls whose facility does not exist yet, such as inotify,
+Calls whose facility does not exist yet, such as
 System V IPC, extended attributes, kernel modules and new tasks, check
 privileges, flags, user memory and descriptors before returning their errno.
+
+Programs can watch files and directories of the disk with `inotify`. Without a
+watch, file operations only look at one counter. Missing: news about files that
+appear in `/dev` or change in `/sys`, about programs that start, and
+`IN_DELETE_SELF` for a deleted file that is still mapped, which comes only when
+its inode is used again. A file with several names is reported under one of them.
 
 Rust handles chmod, fchmod, fchmodat, fchmodat2, chown, lchown, fchown
 and fchownat. The shared inode is updated after ownership, capability and
@@ -607,8 +613,8 @@ are not paced. How long a copy takes on the target PC has not been measured
 Programs look up the screen, keyboards and mice in `/sys`
 ([docs/SYS.md](docs/SYS.md)), and a netlink socket carries news about them, with
 filters. Missing: Debian's udev service, which marks input devices as keyboards
-and mice for compositors. It needs `inotify`, which does not exist yet; what else
-it needs has not been tried.
+and mice for compositors. It needs `pidfd_open` for its child processes (only a
+process itself works now), `/proc/self/fd` and `O_PATH` for device files.
 
 **Test:** a Wayland compositor (cage or weston) shows a window.
 

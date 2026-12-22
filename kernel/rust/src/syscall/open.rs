@@ -410,7 +410,12 @@ fn open_directory(row: u64, flags: u32) -> i64 {
     if let Err(error) = initialize_directory_record(index, row, flags) {
         return error;
     }
-    publish_descriptor(fd, index, true, flags)
+    let fd = publish_descriptor(fd, index, true, flags);
+    if flags & O_PATH == 0 {
+        // SAFETY: the new descriptor pins the row.
+        unsafe { super::inotify::about(row, super::inotify::OPEN) };
+    }
+    fd
 }
 
 #[cfg(not(test))]
@@ -452,6 +457,8 @@ fn open_regular(row_or_parent: u64, flags: u32, mode: u32, creating: bool) -> i6
             if status < 0 {
                 return status;
             }
+            // SAFETY: as above.
+            unsafe { super::inotify::about(row_or_parent, super::inotify::MODIFY) };
         }
         row_or_parent
     };
@@ -459,7 +466,10 @@ fn open_regular(row_or_parent: u64, flags: u32, mode: u32, creating: bool) -> i6
     if let Err(error) = initialize_file_record(index, row, flags) {
         return error;
     }
-    publish_descriptor(fd, index, false, flags)
+    let fd = publish_descriptor(fd, index, false, flags);
+    // SAFETY: the new descriptor pins the row.
+    unsafe { super::inotify::about(row, super::inotify::OPEN) };
+    fd
 }
 
 /// `memfd_create(name, flags)`. The name is only checked, because nothing

@@ -655,6 +655,14 @@ pub fn ioctl(frame: &IrqFrame) -> i64 {
     if super::event_files::buffer(state).is_some() && frame.rsi as u32 != FIONBIO as u32 {
         return super::event_files::control_buffer(frame.rsi as u32, frame.rdx);
     }
+    if let (Some(index), true) = (super::event_files::watcher(state), frame.rsi as u32 == FIONREAD as u32) {
+        if kernel_user_range_writable(frame.rdx, 4) == 0 {
+            return ERRNO_EFAULT;
+        }
+        // SAFETY: the whole word was just checked; it may be unaligned.
+        unsafe { (frame.rdx as *mut u32).write_unaligned(super::inotify::waiting(index)) };
+        return 0;
+    }
     let mut user = User {
         readable: |address, length| kernel_user_range_readable(address, length) != 0,
         writable: |address, length| kernel_user_range_writable(address, length) != 0,

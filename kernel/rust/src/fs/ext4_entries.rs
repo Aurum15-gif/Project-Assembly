@@ -33,6 +33,11 @@ use crate::{elf64::plan_query::user_readable_span, syscall::umask::current_umask
 #[cfg(not(target_os = "none"))]
 use crate::{plan_query::user_readable_span, umask::current_umask};
 
+#[cfg(target_os = "none")]
+use crate::syscall::inotify;
+#[cfg(not(target_os = "none"))]
+use crate::inotify;
+
 const EPERM: i64 = -1;
 const ENOENT: i64 = -2;
 const EIO: i64 = -5;
@@ -291,6 +296,7 @@ unsafe fn create(parent: u64, mode: u32, kind: u32, target: &[u8]) -> Result<u64
         }
 
         // Nothing below can fail.
+        inotify::gone(inode); // Nobody may take this for the file that had the number.
         let offset = claim_slot(parent, slot);
         write_record(parent, offset, inode, kind, name);
         if reused == 0 {
@@ -346,6 +352,8 @@ unsafe fn create(parent: u64, mode: u32, kind: u32, target: &[u8]) -> Result<u64
         ext4_snapshot_touch_data_times(parent as *mut u8);
         ext4_snapshot_touch_new_times(row as *mut u8);
         set_seals(row, 0);
+        let about = if kind == KIND_DIRECTORY { inotify::IS_DIRECTORY } else { 0 };
+        inotify::entry(parent, inotify::CREATE | about, 0, name);
         Ok(row)
     }
 }
@@ -389,6 +397,7 @@ pub(crate) unsafe fn create_unnamed(seals: u8, executable: bool) -> Result<u64, 
         };
 
         // Nothing below can fail.
+        inotify::gone(inode);
         if reused == 0 {
             w32(ns + NAMESPACE_COUNT, count + 1);
         }
@@ -584,6 +593,8 @@ pub(crate) unsafe fn link(
         mark_volatile();
         ext4_snapshot_touch_data_times(parent as *mut u8);
         ext4_snapshot_touch_ctime(source as *mut u8);
+        inotify::entry(source, inotify::ATTRIB, 0, &[]);
+        inotify::entry(parent, inotify::CREATE, 0, name);
     }
     Ok(())
 }
@@ -745,6 +756,16 @@ pub(crate) unsafe fn rename(
             };
             (None, place)
         };
+        let mut old_name = [0u8; 255];
+        let mut old_length = 0;
+        if inotify::is_active() {
+            if let Some(record) = records(directory(from)?).find(|r| r.offset == old_offset) {
+                for (slot, byte) in old_name.iter_mut().zip(record.name) {
+                    *slot = *byte;
+                }
+                old_length = record.name.len();
+            }
+        }
 
         // Nothing below can fail.
         let offset = match place {
@@ -791,6 +812,20 @@ pub(crate) unsafe fn rename(
         ext4_snapshot_touch_ctime(source as *mut u8);
         if let Some(victim) = victim {
             ext4_snapshot_touch_ctime(victim as *mut u8);
+        }
+        if inotify::is_active() {
+            let about = if is_dir { inotify::IS_DIRECTORY } else { 0 };
+            let cookie = inotify::new_cookie();
+            let old_name = old_name.get(..old_length).unwrap_or(&[]);
+            inotify::entry(from, inotify::MOVED_FROM | about, cookie, old_name);
+            inotify::entry(to, inotify::MOVED_TO | about, cookie, name);
+            if let Some(victim) = victim {
+                if !is_dir {
+                    inotify::entry(victim, inotify::ATTRIB, 0, &[]);
+                }
+                inotify::settle(victim);
+            }
+            inotify::entry(source, inotify::MOVE_SELF, 0, &[]);
         }
     }
     Ok(())
