@@ -25,14 +25,27 @@ cat > "$CONTENT/tests/busybox.sh" <<'SCRIPT'
 echo PA_BUSYBOX_SCRIPT_BEGIN
 test 41 -eq 41 || exit 41
 echo PA_BUSYBOX_SCRIPT_TEST_OK
+# Other programs: one by path, one in a pipeline and another script.
+/bin/busybox echo PA_BUSYBOX_SCRIPT_EXEC_OK || exit 42
+test "$(echo pipe | /bin/busybox cat)" = pipe || exit 43
+/tests/child.sh one 'two words'
+test $? -eq 7 || exit 44
+/tests/missing 2>/dev/null
+test $? -eq 127 || exit 45
 echo PA_BUSYBOX_SCRIPT_DONE
 SCRIPT
-chmod 0755 "$CONTENT/tests/busybox.sh"
+cat > "$CONTENT/tests/child.sh" <<'SCRIPT'
+#!/bin/sh -e
+test "$0" = /tests/child.sh
+test "$2" = 'two words'
+exit 7
+SCRIPT
+chmod 0755 "$CONTENT/tests/busybox.sh" "$CONTENT/tests/child.sh"
 # The kernel starts /init; its #!/bin/sh line runs the script under BusyBox ash.
 ln -s tests/busybox.sh "$CONTENT/init"
 touch -h -d @1700000000 "$CONTENT/init"
 touch -d @1700000000 "$CONTENT/hello.txt" "$CONTENT/bin/busybox" \
-    "$CONTENT/tests/busybox.sh" "$CONTENT/bin" "$CONTENT/tests" "$CONTENT"
+    "$CONTENT/tests/busybox.sh" "$CONTENT/tests/child.sh" "$CONTENT/bin" "$CONTENT/tests" "$CONTENT"
 
 mkdir -p "$(dirname "$IMAGE")"
 truncate -s 16M "$WORK/nvme-ext4-busybox.img"
@@ -44,7 +57,7 @@ mkfs.ext4 -q -F -b 4096 -L PA-STAGE5 \
 
 # mkfs.ext4 -d copies the build user's uid/gid and wall-clock ctime.
 # Set ownership inside the disposable image, including the symlink itself.
-for path in /hello.txt /bin/busybox /bin/sh /tests/busybox.sh /init /bin /tests; do
+for path in /hello.txt /bin/busybox /bin/sh /tests/busybox.sh /tests/child.sh /init /bin /tests; do
     for field in "uid 0" "gid 0" "ctime 20231114221320"; do
         debugfs -w -R "set_inode_field $path $field" \
             "$WORK/nvme-ext4-busybox.img" >/dev/null 2>&1

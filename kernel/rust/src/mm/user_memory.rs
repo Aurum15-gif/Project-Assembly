@@ -419,6 +419,69 @@ impl<M: Memory, const WORDS: usize> AddressSpace<'_, M, WORDS> {
         Ok(entry & !FRAME | to)
     }
 
+    /// A new root with the kernel's mappings and an empty user part.
+    pub fn without_user_pages(&mut self) -> Result<u64, Error> {
+        match self.copy_kernel_part(self.root, self.levels)? {
+            0 => self.new_frame(),
+            root => Ok(root),
+        }
+    }
+
+    /// Copy a table without the process's pages, or return zero if nothing
+    /// else is in it.
+    fn copy_kernel_part(&mut self, table: u64, level: u32) -> Result<u64, Error> {
+        let mut copy = 0;
+        for offset in (0..PAGE).step_by(8) {
+            let entry = self.memory.read(table + offset);
+            let kept = if !is_user(entry, level) {
+                Ok(entry)
+            } else if level == 1 {
+                Ok(0)
+            } else {
+                self.copy_kernel_part(entry & FRAME, level - 1)
+                    .map(|part| if part == 0 { 0 } else { entry & !FRAME | part })
+            };
+            let kept = match kept {
+                Ok(0) => continue,
+                Ok(kept) if copy == 0 => self.new_frame().map(|frame| {
+                    copy = frame;
+                    kept
+                }).inspect_err(|_| self.free_entry(kept, level)),
+                kept => kept,
+            };
+            match kept {
+                Ok(kept) => self.memory.write(copy + offset, kept),
+                Err(error) => {
+                    if copy != 0 {
+                        self.free_table(copy, level);
+                    }
+                    return Err(error);
+                }
+            }
+        }
+        Ok(copy)
+    }
+
+    /// Free the process's pages but keep the root and its tables.
+    pub fn empty(&mut self, root: u64) {
+        self.empty_table(root, self.levels);
+    }
+
+    fn empty_table(&mut self, table: u64, level: u32) {
+        for offset in (0..PAGE).step_by(8) {
+            let entry = self.memory.read(table + offset);
+            if !is_user(entry, level) {
+                continue;
+            }
+            if level == 1 {
+                self.memory.write(table + offset, 0);
+                self.pool.release(entry & FRAME);
+            } else {
+                self.empty_table(entry & FRAME, level - 1);
+            }
+        }
+    }
+
     /// Free an address space that no processor uses any more, with its root.
     pub fn free(&mut self, root: u64) {
         self.free_table(root, self.levels);
@@ -427,16 +490,21 @@ impl<M: Memory, const WORDS: usize> AddressSpace<'_, M, WORDS> {
     fn free_table(&mut self, table: u64, level: u32) {
         for offset in (0..PAGE).step_by(8) {
             let entry = self.memory.read(table + offset);
-            if !is_user(entry, level) {
-                continue;
-            }
-            if level == 1 {
-                self.pool.release(entry & FRAME);
-            } else {
-                self.free_table(entry & FRAME, level - 1);
-            }
+            self.free_entry(entry, level);
         }
         self.pool.release(table);
+    }
+
+    /// Free what an entry of a table at `level` leads to.
+    fn free_entry(&mut self, entry: u64, level: u32) {
+        if !is_user(entry, level) {
+            return;
+        }
+        if level == 1 {
+            self.pool.release(entry & FRAME);
+        } else {
+            self.free_table(entry & FRAME, level - 1);
+        }
     }
 
     fn new_frame(&mut self) -> Result<u64, Error> {
@@ -607,7 +675,15 @@ pub mod kernel {
     }
 
     pub fn current_root() -> u64 {
-        with_current(|space| space.root)
+        let cr3: u64;
+        // SAFETY: reads a control register at CPL0.
+        unsafe { asm!("mov {}, cr3", out(reg) cr3, options(nomem, nostack, preserves_flags)) };
+        cr3 & FRAME
+    }
+
+    /// Free the user pages of the first process's root, which stays.
+    pub fn empty_space(root: u64) {
+        with_current(|space| space.empty(root));
     }
 
     /// Switch to another page-table root.
@@ -768,6 +844,55 @@ pub(crate) mod tests {
         space.free(root);
         assert_eq!(space.pool.free, free);
         assert_eq!(entry(&space, AT), first);
+    }
+
+    #[test]
+    fn a_new_program_starts_without_the_old_pages() {
+        let mut pool = pool();
+        let mut space = space(&mut pool);
+        space.memory.write(ROOT + 511 * 8, 0x5000 | PRESENT | WRITE);
+        let before = space.pool.free;
+        // One table holds a kernel page too, the other only user pages.
+        space.map_zero(AT, AT + PAGE, RW).unwrap();
+        space.map_zero(AT + (1 << 30), AT + (1 << 30) + PAGE, RW).unwrap();
+        let Slot::Page(slot, _) = space.slot(AT) else { panic!() };
+        let kernel_page = 0x6000 | PRESENT | WRITE;
+        space.memory.write(slot + 8, kernel_page);
+        let free = space.pool.free;
+
+        let root = space.without_user_pages().unwrap();
+        // The root and the three tables down to the kernel page.
+        assert_eq!(space.pool.free, free - 4);
+        let original = core::mem::replace(&mut space.root, root);
+        assert_eq!(entry(&space, AT), 0);
+        assert_eq!(entry(&space, AT + PAGE), kernel_page);
+        assert!(matches!(space.slot(AT + (1 << 30)), Slot::Hole(_)));
+        assert_eq!(space.memory.read(root + 511 * 8), 0x5000 | PRESENT | WRITE);
+        space.root = original;
+        space.free(root);
+        assert_eq!(space.pool.free, free);
+
+        space.empty(original);
+        assert_eq!(entry(&space, AT), 0);
+        assert_eq!(entry(&space, AT + PAGE), kernel_page);
+        // Only the tables are still in use: three and two.
+        assert_eq!(space.pool.free, before - 5);
+    }
+
+    #[test]
+    fn an_empty_pool_stops_a_new_program_without_a_leak() {
+        for spare in 0..4 {
+            let mut pool = pool();
+            let mut space = space(&mut pool);
+            space.map_zero(AT, AT + PAGE, RW).unwrap();
+            let Slot::Page(slot, _) = space.slot(AT) else { panic!() };
+            space.memory.write(slot + 8, 0x6000 | PRESENT | WRITE);
+            while space.pool.free > spare {
+                space.pool.allocate().unwrap();
+            }
+            assert_eq!(space.without_user_pages(), Err(Error::NoMemory));
+            assert_eq!(space.pool.free, spare);
+        }
     }
 
     #[test]

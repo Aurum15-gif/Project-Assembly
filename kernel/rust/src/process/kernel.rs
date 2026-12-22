@@ -30,12 +30,6 @@ static mut TABLE: Table = Table::EMPTY;
 static mut REQUEST: Request = Request::None;
 static mut TURN_START: u64 = 0;
 
-extern "C" {
-    static mut kernel_user_process_state_start: u8;
-    static mut kernel_user_process_state_end: u8;
-    static mut kernel_user_cwd_node: u64;
-}
-
 macro_rules! address {
     ($symbol:path) => {{
         let value: u64;
@@ -46,6 +40,67 @@ macro_rules! address {
         }
         value
     }};
+}
+
+/// The root the first process was loaded into. The paging code knows only this
+/// one, so it stays until the first process ends.
+fn first_root() -> u64 {
+    extern "C" {
+        static kernel_elf64_process_state: crate::elf64::process_map::ProcessState;
+    }
+    // SAFETY: the loader filled in this record before any process ran.
+    unsafe {
+        let state = address!(kernel_elf64_process_state)
+            as *const crate::elf64::process_map::ProcessState;
+        core::ptr::addr_of!((*state).root_physical).read_volatile()
+    }
+}
+
+/// Give the running process a new address space for `execve`, and make it the
+/// active one.
+///
+/// # Safety
+/// `root` is a complete root made from the current one, and the caller has
+/// finished with the process's old memory.
+pub unsafe fn replace_memory(root: u64) {
+    let table = table();
+    let Some(process) = table.current_mut() else { return };
+    let old = Process { root: if process.root == 0 { first_root() } else { process.root }, ..*process };
+    process.root = root;
+    table.return_memory();
+    // SAFETY: guaranteed by the caller.
+    unsafe { memory::set_root(root) };
+    if !old.borrowed {
+        release_memory(old.root);
+    }
+}
+
+fn release_memory(root: u64) {
+    if root == first_root() {
+        memory::empty_space(root);
+    } else {
+        memory::free_space(root);
+    }
+}
+
+/// Start a new program's floating-point registers.
+///
+/// # Safety
+/// `area` is the kernel address of a zeroed page.
+pub unsafe fn reset_floating_point(area: u64) {
+    // The defaults of the x87 control word and MXCSR: no exceptions.
+    // SAFETY: a page is large enough and aligned for the whole area.
+    unsafe {
+        (area as *mut u16).write(0x37F);
+        ((area + 24) as *mut u32).write(0x1F80);
+        load_floating_point(&*(area as *const FloatingPoint));
+    }
+}
+
+extern "C" {
+    static mut kernel_user_process_state_start: u8;
+    static mut kernel_user_process_state_end: u8;
+    static mut kernel_user_cwd_node: u64;
 }
 
 /// The saved registers of a process that is not running, in one frame. The
@@ -312,6 +367,12 @@ pub fn finish_call(frame: &mut IrqFrame, number: u64, ended: bool) -> Next {
 /// address space and the shared files are cleared before the next one starts.
 fn end_all(table: &mut Table) {
     let first = table.current();
+    // SAFETY: the first root is live until the next program is loaded, and
+    // the way back to the loader needs it.
+    unsafe { memory::set_root(first_root()) };
+    if first.root != 0 && first.root != first_root() {
+        memory::free_space(first.root);
+    }
     for process in table.parked() {
         if !process.borrowed {
             memory::free_space(process.root);

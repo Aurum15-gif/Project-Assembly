@@ -318,6 +318,17 @@ pub extern "sysv64" fn kernel_user_rt_sigprocmask_host(
     }
 }
 
+/// `execve` keeps ignored signals and the mask, and forgets handlers.
+#[cfg(target_os = "none")]
+pub(super) fn forget_handlers() {
+    // SAFETY: the running system call owns its process's state.
+    let actions = unsafe { &mut *core::ptr::addr_of_mut!(SIGNAL_ACTIONS) };
+    for action in actions.iter_mut() {
+        let handler = if action.handler == 1 { 1 } else { 0 };
+        *action = SignalAction { handler, ..SignalAction::DEFAULT };
+    }
+}
+
 /// Clear all dispositions and the blocked mask before entering a fresh task.
 #[no_mangle]
 pub extern "sysv64" fn kernel_user_signal_state_reset() {

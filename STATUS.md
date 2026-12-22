@@ -39,6 +39,7 @@ Each area lists what works today and the test that shows it.
 | User mode | Ring 3 entry, `syscall`/`sysret`, static ELF loading | `make qemu-user-write-return-test`, `make qemu-user-exit-status-test` |
 | Storage | NVMe and PCI discovery; ext4 reading and in-place overwrite with on-demand inode, directory, extent and symlink reads | `make qemu-ext4-test` |
 | Linux syscalls | Files, directories, paths, symlinks, `stat` family, memory mapping, process identity, enough to run a BusyBox shell script | `make busybox-test` |
+| Starting programs | `execve` and `execveat` replace the running program: static and PIE ELF files, `PT_INTERP`, nested `#!` scripts, arguments and environment | boot test (`/init` probe), `make busybox-test` |
 | Dynamic executables (partial) | Loads a PIE main program and its `PT_INTERP` interpreter, builds the initial stack with `AT_BASE`/`AT_ENTRY` and enters the interpreter, which applies the relocations | boot test (synthetic interpreter fixture) |
 | Rust | Kernel crate `kernel/rust` is the whole kernel, and the UEFI loader is a second Rust program (see the Rust port below) | `cargo test` in `make check-boot`, boot test |
 | CI | Path-selected host checks, native build and QEMU boot tests on every PR; the repository owner reviews and merges validated PRs | GitHub Actions |
@@ -530,13 +531,14 @@ Already in place: the test and its pinned image; on-demand ext4 metadata and
 data reads at Debian scale; PIE and interpreter loading with `AT_BASE`;
 file-backed `mmap`, `mprotect` and `munmap` for the dynamic linker; the device
 files `/dev/console`, `tty`, `ttyS0`, `null`, `zero`, `full`, `random` and
-`urandom`; `fork`, `vfork`, process `clone`, `wait4` and `waitid`.
+`urandom`; `fork`, `vfork`, process `clone`, `wait4`, `waitid` and `execve`.
 
 Still missing:
 
 - **Memory:** writable `MAP_SHARED` files, `mremap`, `MADV_DONTNEED`, a heap
   over 1 MiB, and page faults that end the program instead of the kernel.
-- **Processes:** `execve` from a running process; copy-on-write memory;
+- **Processes:** `execve` of non-PIE dynamic programs and of set-user-ID
+  files with their owner's rights; copy-on-write memory;
   interrupting a process that makes no system calls; user processes on the
   scheduler and the other processors; `poll` and `select` that wait; more than
   four regular files open at once in the whole system.

@@ -147,17 +147,22 @@ pub extern "sysv64" fn kernel_user_rseq_host(
     }
 }
 
-/// Reset the host-only registration state between tests.
-#[cfg(not(target_os = "none"))]
-#[no_mangle]
-pub extern "sysv64" fn kernel_user_rseq_reset() {
-    // SAFETY: the host harness serializes tests of this single-task state.
+/// Forget the registration, for a new program.
+pub(super) fn reset() {
+    // SAFETY: the running system call owns its process's state.
     unsafe {
         core::ptr::write_volatile(
             core::ptr::addr_of_mut!(RSEQ_STATE),
             RseqRegistration::EMPTY,
         );
     }
+}
+
+/// Reset the registration state between host tests.
+#[cfg(not(target_os = "none"))]
+#[no_mangle]
+pub extern "sysv64" fn kernel_user_rseq_reset() {
+    reset();
 }
 
 #[cfg(test)]

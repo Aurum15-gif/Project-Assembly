@@ -16,10 +16,12 @@ NVME_IMAGE_SIZE = 16 * 1024 * 1024
 
 BUSYBOX_SCRIPT_BEGIN = "PA_BUSYBOX_SCRIPT_BEGIN"
 BUSYBOX_SCRIPT_TEST_OK = "PA_BUSYBOX_SCRIPT_TEST_OK"
+BUSYBOX_SCRIPT_EXEC_OK = "PA_BUSYBOX_SCRIPT_EXEC_OK"
 BUSYBOX_SCRIPT_DONE = "PA_BUSYBOX_SCRIPT_DONE"
 BUSYBOX_SCRIPT_MARKERS = (
     BUSYBOX_SCRIPT_BEGIN,
     BUSYBOX_SCRIPT_TEST_OK,
+    BUSYBOX_SCRIPT_EXEC_OK,
     BUSYBOX_SCRIPT_DONE,
 )
 
@@ -34,7 +36,7 @@ class BusyBoxTestResult:
 
 
 def validate_busybox_output(output: str) -> tuple[bool, str]:
-    """Require the three ordered markers emitted only by the ext4 shell script."""
+    """Require the ordered markers emitted only by the ext4 shell script."""
     positions = [output.find(marker) for marker in BUSYBOX_SCRIPT_MARKERS]
     missing = [
         marker for marker, position in zip(BUSYBOX_SCRIPT_MARKERS, positions)

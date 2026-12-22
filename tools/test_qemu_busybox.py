@@ -11,6 +11,7 @@ from qemu_boot_test import BootTestResult
 from qemu_busybox_test import (
     BUSYBOX_SCRIPT_BEGIN,
     BUSYBOX_SCRIPT_DONE,
+    BUSYBOX_SCRIPT_EXEC_OK,
     BUSYBOX_SCRIPT_TEST_OK,
     run_busybox_test,
     validate_busybox_output,
@@ -22,6 +23,7 @@ class BusyBoxQemuTests(unittest.TestCase):
         output = "\r\n".join((
             BUSYBOX_SCRIPT_BEGIN,
             BUSYBOX_SCRIPT_TEST_OK,
+            BUSYBOX_SCRIPT_EXEC_OK,
             BUSYBOX_SCRIPT_DONE,
         ))
         self.assertEqual(
@@ -34,11 +36,13 @@ class BusyBoxQemuTests(unittest.TestCase):
         self.assertFalse(passed)
         self.assertIn(BUSYBOX_SCRIPT_BEGIN, detail)
         self.assertIn(BUSYBOX_SCRIPT_TEST_OK, detail)
+        self.assertIn(BUSYBOX_SCRIPT_EXEC_OK, detail)
         self.assertIn(BUSYBOX_SCRIPT_DONE, detail)
 
     def test_out_of_order_script_output_is_rejected(self) -> None:
         output = "\n".join((
             BUSYBOX_SCRIPT_BEGIN,
+            BUSYBOX_SCRIPT_EXEC_OK,
             BUSYBOX_SCRIPT_DONE,
             BUSYBOX_SCRIPT_TEST_OK,
         ))
@@ -86,6 +90,7 @@ class BusyBoxQemuTests(unittest.TestCase):
             serial.write_text("\n".join((
                 BUSYBOX_SCRIPT_BEGIN,
                 BUSYBOX_SCRIPT_TEST_OK,
+                BUSYBOX_SCRIPT_EXEC_OK,
                 BUSYBOX_SCRIPT_DONE,
             )), encoding="utf-8")
             boot = BootTestResult(True, "READY", "kernel reached its idle loop", serial, stderr)

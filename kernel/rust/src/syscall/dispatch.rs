@@ -183,6 +183,13 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         nr::SETPGID => task::setpgid(a as u32, b as i32),
         nr::SETSID => task::setsid(),
 
+        #[cfg(target_os = "none")]
+        nr::EXECVE | nr::EXECVEAT => match super::exec::execute(frame) {
+            // The frame now holds the new program's first registers.
+            Ok(super::exec::Outcome::Started) => return COMPLETED,
+            Ok(super::exec::Outcome::Lost) => return EXIT,
+            Err(error) => error,
+        },
         nr::EXIT | nr::EXIT_GROUP => return EXIT,
         nr::PIDFD_SEND_SIGNAL => match super::pidfd::kernel_user_pidfd_send_signal(frame) {
             super::signal_state::Delivery::Return(result) => result,
