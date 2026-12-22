@@ -11,7 +11,7 @@ use super::ext4_rows::{
     ext4_namespace, ext4_namespace_sparse, ext4_read_original_range, ext4_snapshot_dirty_rows,
     ext4_writeback_failed, kernel_symbol_pointer, kernel_user_snapshot_dirty, namespace_find, node,
     r32, r64, read_uses_disk, row_index, DIRTY_DATA, DIRTY_SHARED_MAPPING_DATA,
-    NAMESPACE_BLOCK_SIZE, NAMESPACE_NODES, KIND_DIRECTORY,
+    MAX_NODES, NAMESPACE_BLOCK_SIZE, NAMESPACE_NODES, KIND_DIRECTORY,
 };
 #[cfg(target_os = "none")]
 use crate::{elf64::process_map::ProcessState, mm::records::{PagingRootSetInfo, PagingSpaceInfo}};
@@ -248,8 +248,8 @@ pub unsafe extern "sysv64" fn ext4_user_resize_file(row: u64, size: usize) -> i6
     if unsafe { r32(row + node::SIZE) as usize } == size {
         return 0;
     }
-    // SAFETY: both calls use the same pinned row. The process root is
-    // restored before the resize, including after a failed materialization.
+    // SAFETY: the BSP serializes access to the validated row, its shared-map
+    // pin table, and the snapshot's allocation metadata.
     unsafe {
         let namespace = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64;
         let Some(nodes) = namespace.checked_add(NAMESPACE_NODES) else {
