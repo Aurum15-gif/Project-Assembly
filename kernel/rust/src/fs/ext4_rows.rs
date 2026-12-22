@@ -452,7 +452,22 @@ unsafe fn reclaim_metadata_rows_inner(
             return 0;
         };
         // SAFETY: row and protected[index] are inside their validated arrays.
-        let pinned = unsafe { r8(protected + index) } != 0;
+        let pinned = unsafe { r8(protected + index) } != 0
+            || {
+                // A private mapping may outlive its descriptor and directory
+                // entry. The normal descriptor pin map therefore does not
+                // cover every live row that the process still reads.
+                #[cfg(target_os = "none")]
+                {
+                    // SAFETY: the namespace is serialized; is_mapped checks
+                    // the per-row mapping pins and all current/saved VMAs.
+                    unsafe { super::ext4_user::is_mapped(row) }
+                }
+                #[cfg(not(target_os = "none"))]
+                {
+                    false
+                }
+            };
         if !pinned {
             let (inode, kind, data, links, references) = unsafe {
                 (
