@@ -30,7 +30,7 @@ struct pam_conv {
 
 enum {
     PAM_SUCCESS = 0,
-    PAM_CONV_ERR = -2,
+    PAM_CONV_ERR = 19,
     PAM_USER = 2,
     PAM_TTY = 3,
     PAM_PROMPT_ECHO_OFF = 1,
