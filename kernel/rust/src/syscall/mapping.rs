@@ -898,6 +898,136 @@ mod tests {
     }
 
     #[test]
+    fn private_file_mapping_growth_keeps_the_file_offset_and_zero_fills_past_eof() {
+        let mut pool = pool();
+        let mut space = space(&mut pool);
+        let mut mappings = FileMappings::EMPTY;
+        let at = 0x2000_0000;
+        let mut reads = Vec::new();
+        let mapped = mmap_tracked(
+            &mut space, &mut mappings, &call(at, PAGE, PROT_READ, MAP_PRIVATE, 0), ARENA,
+            Some(Ok(LIBRARY)),
+            |node, from, count, _| { reads.push((node, from, count)); Ok(()) },
+            |_, _, _| Err(ENODEV),
+        );
+        assert_eq!(mapped as u64, at);
+        assert_eq!(reads, [(LIBRARY.node, 0, PAGE)].to_vec());
+
+        let grown = mremap_tracked(
+            &mut space, &mut mappings,
+            &IrqFrame { rdi: at, rsi: PAGE, rdx: 3 * PAGE, ..IrqFrame::default() },
+            ARENA,
+            |node, from, count, _| { reads.push((node, from, count)); Ok(()) },
+        );
+        assert_eq!(grown as u64, at);
+        assert_eq!(reads, [
+            (LIBRARY.node, 0, PAGE),
+            (LIBRARY.node, PAGE, 0x804),
+            (LIBRARY.node, 2 * PAGE, 0),
+        ].to_vec());
+        assert!(space.is_mapped(at, at + 3 * PAGE));
+        assert_eq!(mappings.exact(at, at + 3 * PAGE).unwrap().offset, 0);
+        assert_eq!(mappings.at(at + 2 * PAGE).unwrap().offset, 0);
+    }
+
+    #[test]
+    fn a_private_file_mapping_can_move_while_growing() {
+        let mut pool = pool();
+        let mut space = space(&mut pool);
+        let mut mappings = FileMappings::EMPTY;
+        let at = 0x2000_0000;
+        let mut reads = Vec::new();
+        assert_eq!(mmap_tracked(
+            &mut space, &mut mappings, &call(at, PAGE, PROT_READ, MAP_PRIVATE, PAGE), ARENA,
+            Some(Ok(LIBRARY)),
+            |node, from, count, _| { reads.push((node, from, count)); Ok(()) },
+            |_, _, _| Err(ENODEV),
+        ) as u64, at);
+        space.map_zero(at + PAGE, at + 2 * PAGE, RW).unwrap();
+
+        let moved = mremap_tracked(
+            &mut space, &mut mappings,
+            &IrqFrame {
+                rdi: at, rsi: PAGE, rdx: 2 * PAGE, r10: MREMAP_MAYMOVE,
+                ..IrqFrame::default()
+            },
+            ARENA,
+            |node, from, count, _| { reads.push((node, from, count)); Ok(()) },
+        );
+        let new = TOP - 2 * PAGE;
+        assert_eq!(moved as u64, new);
+        assert_eq!(reads, [
+            (LIBRARY.node, PAGE, PAGE),
+            (LIBRARY.node, 2 * PAGE, 0x804),
+        ].to_vec());
+        assert!(space.is_free(at, at + PAGE));
+        assert!(space.is_mapped(new, new + 2 * PAGE));
+        assert_eq!(mappings.exact(new, new + 2 * PAGE).unwrap().offset, PAGE);
+    }
+
+    #[test]
+    fn partial_unmap_splits_private_file_backing_with_the_correct_offset() {
+        let mut pool = pool();
+        let mut space = space(&mut pool);
+        let mut mappings = FileMappings::EMPTY;
+        let at = 0x2000_0000;
+        assert_eq!(mmap_tracked(
+            &mut space, &mut mappings, &call(at, 3 * PAGE, PROT_READ, MAP_PRIVATE, 0), ARENA,
+            Some(Ok(LIBRARY)), |_, _, _, _| Ok(()), |_, _, _| Err(ENODEV),
+        ) as u64, at);
+        assert_eq!(munmap_tracked(&mut space, &mut mappings, at + PAGE, PAGE), 0);
+        assert!(mappings.at(at).is_some());
+        assert!(mappings.at(at + PAGE).is_none());
+        let right = mappings.at(at + 2 * PAGE).unwrap();
+        assert_eq!((right.start, right.offset), (at + 2 * PAGE, 2 * PAGE));
+        assert!(space.is_mapped(at, at + PAGE));
+        assert!(space.is_free(at + PAGE, at + 2 * PAGE));
+        assert!(space.is_mapped(at + 2 * PAGE, at + 3 * PAGE));
+    }
+
+    #[test]
+    fn madvise_dontneed_reloads_private_file_pages() {
+        let mut pool = pool();
+        let mut space = space(&mut pool);
+        let mut mappings = FileMappings::EMPTY;
+        let at = 0x2000_0000;
+        let mut reads = Vec::new();
+        assert_eq!(mmap_tracked(
+            &mut space, &mut mappings, &call(at, PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE, 0), ARENA,
+            Some(Ok(LIBRARY)),
+            |node, from, count, _| { reads.push((node, from, count)); Ok(()) },
+            |_, _, _| Err(ENODEV),
+        ) as u64, at);
+        let original_frame = entry(&space, at) & FRAME_MASK;
+        assert_eq!(discard_tracked(
+            &mut space, &mappings, at, PAGE,
+            |node, from, count, _| { reads.push((node, from, count)); Ok(()) },
+        ), 0);
+        let restored_frame = entry(&space, at) & FRAME_MASK;
+        assert_ne!(restored_frame, original_frame);
+        assert_eq!(reads, [
+            (LIBRARY.node, 0, PAGE),
+            (LIBRARY.node, 0, PAGE),
+        ].to_vec());
+    }
+
+    #[test]
+    fn failed_private_file_restore_preserves_the_mapping_and_reports_the_read_error() {
+        let mut pool = pool();
+        let mut space = space(&mut pool);
+        let mut mappings = FileMappings::EMPTY;
+        let at = 0x2000_0000;
+        assert_eq!(mmap_tracked(
+            &mut space, &mut mappings, &call(at, PAGE, PROT_READ, MAP_PRIVATE, 0), ARENA,
+            Some(Ok(LIBRARY)), |_, _, _, _| Ok(()), |_, _, _| Err(ENODEV),
+        ) as u64, at);
+        let before = entry(&space, at);
+        assert_eq!(discard_tracked(&mut space, &mappings, at, PAGE, |_, _, _, _| Err(-5)), -5);
+        assert_eq!(entry(&space, at), before);
+        assert_eq!(mappings.exact(at, at + PAGE).unwrap().node, LIBRARY.node);
+    }
+
+    #[test]
     fn a_mapping_shrinks_grows_in_place_or_moves() {
         let mut pool = pool();
         let mut space = space(&mut pool);
