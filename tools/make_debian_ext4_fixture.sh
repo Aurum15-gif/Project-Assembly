@@ -53,6 +53,15 @@ E2FSPROGS_FAKE_TIME="$SOURCE_DATE_EPOCH" mkfs.ext4 -q -F -b 4096 \
     -L PA-STAGE7 -U 5041534d-0000-4000-8000-000000000007 \
     -E hash_seed=5041534d-0000-4000-8000-000000000008,root_owner=0:0 \
     -d "$CONTENT" "$WORK/debian.img"
+# Verify the account database records were included in the completed image.
+account_info="$(debugfs -R 'cat /etc/passwd' "$WORK/debian.img" 2>/dev/null \
+    | awk -F: '$1 == "stage7" { print $2 ":" $7; exit }')"
+shadow_stat="$(debugfs -R 'stat /etc/shadow' "$WORK/debian.img" 2>/dev/null)"
+if [[ "$account_info" != "x:/bin/sh" || -z "$shadow_stat" ]] \
+    || ! grep -q 'Type: regular' <<< "$shadow_stat"; then
+    echo 'The packaged Debian image is missing the stage7 account records.' >&2
+    exit 1
+fi
 # ext4 root i_links_count is two plus its immediate child directories.
 # mkfs.ext4 creates lost+found itself; all other root directories come from
 # the mmdebstrap tree. Cross-check the on-disk inode against that entry set.
