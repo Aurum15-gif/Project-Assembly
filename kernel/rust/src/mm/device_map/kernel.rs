@@ -281,8 +281,7 @@ fn map(page: &mut Page) -> bool {
 /// # Safety
 /// Only the boot processor runs, with interrupts off, once per boot, after
 /// the new page tables were built with status `build`.
-#[no_mangle]
-pub unsafe extern "sysv64" fn kernel_device_registers_map(build: u32) -> u32 {
+pub unsafe fn kernel_device_registers_map(build: u32) -> u32 {
     let mut refreshed = false;
     let records = address!(RECORDS) as *mut Records;
     // SAFETY: this once-only function is the record's only user.

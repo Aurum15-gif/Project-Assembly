@@ -54,6 +54,8 @@ fn ranges_use(ranges: impl Iterator<Item = (u64, u64)>, page: u64) -> Use {
 
 #[cfg(target_os = "none")]
 mod kernel;
+#[cfg(target_os = "none")]
+pub(crate) use kernel::kernel_processors_memory_map;
 
 #[cfg(test)]
 mod tests {

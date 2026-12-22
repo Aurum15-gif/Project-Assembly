@@ -70,12 +70,12 @@ struct UefiResolverContext {
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
-struct AliasContext {
-    active_paging_info: u64,
-    resolver_cookie: u64,
-    cache_policy_info: u64,
-    flags: u32,
-    reserved: u32,
+pub(crate) struct AliasContext {
+    pub(crate) active_paging_info: u64,
+    pub(crate) resolver_cookie: u64,
+    pub(crate) cache_policy_info: u64,
+    pub(crate) flags: u32,
+    pub(crate) reserved: u32,
 }
 
 #[repr(C)]
@@ -186,13 +186,13 @@ pub(crate) struct PageAccessInfo {
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
-struct PageAllocatorTableCookie {
-    allocator_info: u64,
-    table_pages_pointer: u64,
-    table_capacity: u32,
-    table_count: u32,
-    flags: u32,
-    reserved: u32,
+pub(crate) struct PageAllocatorTableCookie {
+    pub(crate) allocator_info: u64,
+    pub(crate) table_pages_pointer: u64,
+    pub(crate) table_capacity: u32,
+    pub(crate) table_count: u32,
+    pub(crate) flags: u32,
+    pub(crate) reserved: u32,
 }
 
 const _: () = {

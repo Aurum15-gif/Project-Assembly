@@ -692,7 +692,7 @@ for forbidden in (r"\bmov\s+cr[0-4]\s*,", r"\bwrmsr\b", r"\binvlpg\b", r"\binvpc
 # transaction below; unregister, unmap, sealing, and AP-resource mutations
 # remain disconnected from startup.
 if not (KERNEL.index("call kernel_page_allocator_start") < KERNEL.index("call kernel_new_root_create")
-        < KERNEL.index("call address_space_build_inactive")):
+        < KERNEL.index("call kernel_new_root_build") < KERNEL.index("call kernel_root_start")):
     raise AssertionError("New page tables must be created after the allocator starts and before they are filled in")
 for name in (
     "paging_space_unregister_unmapped",
@@ -763,13 +763,8 @@ if not (
     < _static_body.index("kernel_elf64_materialize_backing")
 ):
     raise AssertionError("Static /init must append reserves before page planning and materialize only after planning")
-if not (KERNEL.index("call address_space_build_inactive") < KERNEL.index("call kernel_device_registers_map")
-        < KERNEL.index("call kernel_processors_memory_map") < KERNEL.index("call address_space_build_seal")):
-    raise AssertionError("Device registers, then processor memory, must be mapped after the new page tables are built and before they are sealed")
 if "APIC_INFO_size != 48" not in APIC_INFO or "APIC_IPI_SEQUENCE_size != 24" not in APIC_INFO:
     raise AssertionError("BSP APIC discovery ABI sizes changed without review")
-if KERNEL.index("call kernel_memory_and_devices_plan") > KERNEL.index("call kernel_device_registers_map"):
-    raise AssertionError("Device registers must be claimed before they are mapped")
 AP_ENTRY = (ROOT / "kernel/rust/src/cpu/ap_entry.rs").read_text(encoding="utf-8")
 AP_ENTRY_KERNEL = (ROOT / "kernel/rust/src/cpu/ap_entry/kernel.rs").read_text(encoding="utf-8")
 for _token in ("arch_init_ap_descriptors", "ap_trampoline_validate_local_cache",

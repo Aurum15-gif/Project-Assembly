@@ -85,6 +85,8 @@ fn registry_rows(tables: u32) -> Option<u32> {
 
 #[cfg(target_os = "none")]
 mod kernel;
+#[cfg(target_os = "none")]
+pub(super) use kernel::kernel_device_registers_map;
 
 #[cfg(test)]
 mod tests {
