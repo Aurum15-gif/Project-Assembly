@@ -68,9 +68,41 @@ The common saved-frame offsets are:
 
 Fatal exceptions record the exception vector, error code, saved RIP, CS,
 RFLAGS, and CR2 register value in kernel data symbols, then halt. Breakpoint
-vector 3 is the sole normal resumable exception and returns through IRETQ. CR2 is most
+vector 3 is the sole resumable exception in kernel mode and returns through IRETQ. CR2 is most
 useful for page faults; for other exceptions it is retained as a raw register
 snapshot rather than interpreted. No recovery or resume is attempted for fatal exceptions.
+
+## Faults of a program
+
+An exception with a ring-3 CS goes to the same handler as a system call. If
+the frame belongs to the active process, `process::fault` turns it into a
+signal:
+
+| Vector | Signal | `si_code` |
+|---|---|---|
+| 0 (#DE) | `SIGFPE` | `FPE_INTDIV` |
+| 1 (#DB) | `SIGTRAP` | `TRAP_TRACE` |
+| 5 (#BR), 13 (#GP) | `SIGSEGV` | `SI_KERNEL` |
+| 6 (#UD) | `SIGILL` | `ILL_ILLOPN` |
+| 11 (#NP), 12 (#SS) | `SIGBUS` | `SI_KERNEL` |
+| 14 (#PF) | `SIGSEGV` | `SEGV_ACCERR` for a mapped user page, else `SEGV_MAPERR` |
+| 16 (#MF), 19 (#XM) | `SIGFPE` | the unmasked cause |
+| 17 (#AC) | `SIGBUS` | `BUS_ADRALN` |
+
+A handler runs at once and finds the address, the vector, the error code and
+CR2 in its `siginfo_t` and context. Returning from it makes the instruction
+again. If the signal has no handler, is blocked or is ignored, the process
+ends with it and another process continues.
+
+These stay fatal for the whole system: every exception in kernel mode; NMI,
+double fault and machine check in any mode; a page fault with a reserved-bit
+error or without the user bit; and a fault of the first process that it does
+not handle, because nothing can run without that process. `INT3` in a program
+raises #GP, as gate 3 is not open to ring 3, and so gives `SIGSEGV`.
+
+`make busybox-test` runs `tools/fixtures/fault_probe.rs`, which ends by each
+kind of fault and repairs one in a handler. The negative boot tests below
+cover the first process.
 
 ## M211/M212 CPL3 bootstrap write and exit
 
@@ -99,7 +131,8 @@ root-inventory handoff.
 
 This remains a bounded boot-fixture ABI, not Linux `write(1,...)`, a general
 syscall dispatcher, a general user-buffer copy routine, or process scheduling.
-Other user exceptions remain fatal and AP/SMP process-root switching is not
+Exceptions of this first process remain fatal and AP/SMP process-root
+switching is not
 supported. QEMU readiness requires the actual `hello\r\n` serial bytes
 before the successful CPL3/exit markers.
 
@@ -143,9 +176,9 @@ negative test of the fixed bootstrap ABI, not a general process-exit policy.
 - PIC/APIC/x2APIC programming and interrupt routing are not implemented.
 - The current TSS and IST stacks are for the bootstrap processor only. Each
   additional logical processor will require its own TSS and stack allocation.
-- CPU exceptions remain fatal except for the kernel breakpoint vector 3. The
+- Kernel exceptions remain fatal except for breakpoint vector 3. The
   one-shot vector-0x80 bootstrap exit is the only user-callable gate; it does
-  not establish a general user syscall or exception-recovery ABI. NMI nesting
+  not establish a general user syscall ABI. NMI nesting
   and recoverable machine checks remain unsupported.
 - The kernel has not yet installed paging or established a higher-half virtual
   memory layout; TSS and IST pointers are currently physical/identity addresses.
@@ -153,8 +186,8 @@ negative test of the fixed bootstrap ABI, not a general process-exit policy.
   optional COM1 console, followed by hexadecimal fault details.
 
 Before general user-mode execution, the kernel still needs a syscall ABI,
-process lifecycle and scheduler integration, recoverable user exception policy,
-and per-CPU address-space activation. The current M211 path is restricted to
+process lifecycle and scheduler integration, and per-CPU address-space
+activation. The current M211 path is restricted to
 one online BSP and one test exit.
 
 ## Validation status
@@ -183,7 +216,7 @@ described above.
 ## Fatal diagnostic output
 
 The Rust dispatcher in `kernel/rust/src/cpu/exception.rs` resumes a
-breakpoint, a validated user call, a TLB interrupt or the single test-armed
+breakpoint, a validated user call or fault, a TLB interrupt or the single test-armed
 NMI. The TLB path records the receiving CPU's mailbox status before EOI,
 including a missing-CPU error. A self-IPI consumes the test flag only on the
 BSP and bypasses the mailbox.

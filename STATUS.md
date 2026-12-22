@@ -40,7 +40,7 @@ Each area lists what works today and the test that shows it.
 | Storage | NVMe and PCI discovery; ext4 reading and in-place overwrite with on-demand inode, directory, extent and symlink reads | `make qemu-ext4-test` |
 | Linux syscalls | Files, directories, paths, symlinks, `stat` family, memory mapping, process identity, enough to run a BusyBox shell script | `make busybox-test` |
 | Terminal | Serial input and output with line editing, echo, termios settings, a controlled session, and waiting `read`, `poll` and `select` | Rust `cargo test`, boot test (`/init` probe) |
-| Signals | Sending, handlers, masks, interrupted waits, `SIGCHLD` and terminal signals | Rust `cargo test`, boot test (BusyBox `trap`, `kill` and `wait`) |
+| Signals | Sending, handlers, masks, interrupted waits, `SIGCHLD` and terminal signals; page faults and other processor exceptions of a program run its handler or end it, not the kernel | Rust `cargo test`, `make busybox-test` (`trap`, `kill`, `wait` and a program that faults) |
 | Debian | An unmodified Debian starts its own `init`, asks for name and password on the serial console and runs commands in the login shell | `make debian-test` |
 | Starting programs | `execve` and `execveat` replace the running program: static and PIE ELF files, `PT_INTERP`, nested `#!` scripts, arguments and environment | boot test (`/init` probe), `make busybox-test` |
 | Dynamic executables (partial) | Loads a PIE main program and its `PT_INTERP` interpreter, builds the initial stack with `AT_BASE`/`AT_ENTRY` and enters the interpreter, which applies the relocations | boot test (synthetic interpreter fixture) |
@@ -544,15 +544,14 @@ them, so each is built with the first item that does:
 - **Memory:** `MAP_SHARED` aliases 4 KiB-block ext4 snapshot frames for
   coherent shared I/O and writeback; once a file is shared-mapped, resizing
   it returns `EBUSY` until restart. Still missing: `mremap`,
-  `MADV_DONTNEED`, a heap over
-  1 MiB, and page faults that end the program instead of the kernel.
+  `MADV_DONTNEED` and a heap over 1 MiB.
 - **Processes:** `execve` of non-PIE dynamic programs and of set-user-ID
   files with their owner's rights; copy-on-write memory;
   interrupting a process that makes no system calls; user processes on the
   scheduler and the other processors; `epoll`; more than
   four regular files open at once in the whole system.
 - **Signals and terminals:** stopping and continuing processes (job control),
-  `alarm` and `setitimer`, faults as `SIGSEGV`, `vhangup`.
+  `alarm` and `setitimer`, `int3` as `SIGTRAP`, `vhangup`.
 - **`/dev`, `/proc`, `/sys`:** `ptmx`, listing the built-in
   device files; `/proc/self`, per-PID directories, `mounts`, `cpuinfo`, `meminfo`
   and `stat`; a minimal `/sys`; `mount` for all three.

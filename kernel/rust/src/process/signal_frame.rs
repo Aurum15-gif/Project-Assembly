@@ -1,5 +1,6 @@
 //! What a signal handler finds on its stack: the `rt_sigframe` of Linux.
 
+use super::fault::Fault;
 use super::Sender;
 use crate::irq_frame::IrqFrame;
 use crate::mm::user_memory::USER_END;
@@ -90,6 +91,14 @@ impl SignalFrame {
         }
     }
 
+    /// Tell the handler about the processor exception that caused the signal.
+    pub fn describe(&mut self, fault: &Fault) {
+        (self.error, self.trap, self.fault_address) = (fault.error, fault.trap, fault.page_address);
+        // `si_addr` is where other signals name their sender.
+        let [_, _, _, _, low, high, ..] = &mut self.info;
+        (*low, *high) = (fault.address as u32, (fault.address >> 32) as u32);
+    }
+
     /// Let the process continue in its handler, with this frame at `address`.
     pub fn enter(frame: &mut IrqFrame, address: u64, handler: u64, signal: u32) {
         const CONTEXT: u64 = 8;
@@ -167,6 +176,19 @@ mod tests {
             assert!(state + 836 <= top && frame + FRAME_SIZE <= state);
         }
         assert_eq!(places(900, 836), None);
+    }
+
+    #[test]
+    fn a_fault_is_described_in_the_information_and_the_context() {
+        let fault = Fault {
+            signal: 11, code: 2, address: 0x7f12_3456_7000, trap: 14, error: 7,
+            page_address: 0x7f12_3456_7000,
+        };
+        let sender = Sender { code: fault.code, ..Sender::KERNEL };
+        let mut saved = SignalFrame::new(11, sender, &IrqFrame::default(), 0, 0, [0; 3], 0);
+        saved.describe(&fault);
+        assert_eq!(saved.info.get(..7), Some(&[11, 0, 2, 0, 0x3456_7000, 0x7f12, 0][..]));
+        assert_eq!((saved.error, saved.trap, saved.fault_address), (7, 14, 0x7f12_3456_7000));
     }
 
     #[test]

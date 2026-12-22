@@ -47,8 +47,10 @@ fn shootdown(events: &mut impl Events) {
     events.end_interrupt();
 }
 
+/// The user handler also takes the faults of a program, and refuses those that
+/// say something about the kernel or the machine.
 #[inline(always)]
-fn resume(vector: u64, events: &mut impl Events) -> bool {
+fn resume(vector: u64, from_user: bool, events: &mut impl Events) -> bool {
     if vector == TLB_IPI_VECTOR as u64 {
         shootdown(events);
         true
@@ -57,8 +59,10 @@ fn resume(vector: u64, events: &mut impl Events) -> bool {
     } else if vector == 3 {
         events.breakpoint();
         true
+    } else if vector == 2 {
+        events.take_test_nmi()
     } else {
-        vector == 2 && events.take_test_nmi()
+        from_user && events.user_call() == 0
     }
 }
 
@@ -131,12 +135,12 @@ mod tests {
     #[test]
     fn only_the_bsp_can_consume_the_armed_self_ipi() {
         let mut m = Mock { id: 9, armed: true, row: 123, ..Default::default() };
-        assert!(resume(0xf1, &mut m));
+        assert!(resume(0xf1, false, &mut m));
         assert!(m.armed);
         assert_eq!(m.calls, [("status", 13), ("eoi", 0)]);
         m.id = 7;
         m.calls.clear();
-        assert!(resume(0xf1, &mut m));
+        assert!(resume(0xf1, false, &mut m));
         assert!(!m.armed);
         assert_eq!(m.calls, [("smoke", 1), ("status", 0), ("eoi", 0)]);
     }
@@ -144,30 +148,45 @@ mod tests {
     #[test]
     fn live_ipi_completes_after_mailbox_status_even_on_error() {
         let mut m = Mock { id: 9, row: 0, ..Default::default() };
-        assert!(resume(0xf1, &mut m));
+        assert!(resume(0xf1, false, &mut m));
         assert_eq!(m.calls, [("status", 6), ("eoi", 0)]);
         m.row = 0x1234;
         m.calls.clear();
-        assert!(resume(0xf1, &mut m));
+        assert!(resume(0xf1, false, &mut m));
         assert_eq!(m.calls, [("mailbox", 0x1234), ("status", 17), ("eoi", 0)]);
     }
 
     #[test]
     fn user_validation_controls_return_and_only_nmi_consumes_the_wakeup() {
         let mut m = Mock { nmi: true, ..Default::default() };
-        assert!(resume(0x80, &mut m));
+        assert!(resume(0x80, false, &mut m));
         m.user_status = 1;
-        assert!(!resume(0x80, &mut m));
-        assert!(resume(3, &mut m));
+        assert!(!resume(0x80, false, &mut m));
+        assert!(resume(3, false, &mut m));
         assert_eq!(m.calls, [("user", 0), ("user", 0), ("breakpoint", 0)]);
         for n in 0..=255 {
             if !matches!(n, 2 | 3 | 0x80 | 0xf1) {
-                assert!(!resume(n, &mut m));
+                assert!(!resume(n, false, &mut m));
             }
         }
-        assert!(!resume(0x103, &mut m));
-        assert!(resume(2, &mut m));
-        assert!(!resume(2, &mut m));
+        assert!(!resume(0x103, false, &mut m));
+        assert!(resume(2, false, &mut m));
+        assert!(!resume(2, false, &mut m));
+    }
+
+    #[test]
+    fn only_a_fault_in_user_mode_reaches_the_user_handler() {
+        let mut m = Mock::default();
+        assert!(!resume(14, false, &mut m));
+        assert!(m.calls.is_empty());
+        assert!(resume(14, true, &mut m));
+        assert_eq!(m.calls, [("user", 0)]);
+        // The handler refuses it.
+        m.user_status = 1;
+        assert!(!resume(14, true, &mut m));
+        // An NMI says nothing about the program it interrupted.
+        m.user_status = 0;
+        assert!(!resume(2, true, &mut m));
     }
 
     #[test]

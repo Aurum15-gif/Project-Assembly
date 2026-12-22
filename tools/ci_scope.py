@@ -22,7 +22,7 @@ BOOT_PREFIXES = ("kernel/", "boot/", ".github/workflows/")
 BOOT_FILES = {
     "build.sh", "Makefile", "tools/test_elf64.py", "tools/elf64_model.py",
     "tools/inspect_debian_elf.py", "tools/dynamic_elf_inspector.py",
-    "tools/fixtures/init_probe.asm", "tools/fixtures/dynamic_interpreter_entry.asm",
+    "tools/fixtures/fault_probe.rs", "tools/fixtures/init_probe.asm", "tools/fixtures/dynamic_interpreter_entry.asm",
 }
 BOOT_TOOL_PREFIXES = ("tools/qemu_", "tools/run_qemu", "tools/ovmf_", "tools/make_", "tools/build_busybox",
                       "tools/bootstrap_toolchain", "tools/check_ci_outcomes",
