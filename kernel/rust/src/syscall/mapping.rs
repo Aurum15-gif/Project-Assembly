@@ -164,6 +164,12 @@ impl FileMappings {
 #[cfg_attr(target_os = "none", link_section = ".bss.process_state")]
 pub(crate) static mut kernel_user_file_mappings: FileMappings = FileMappings::EMPTY;
 
+/// Clear the active process's private VMA table when exec replaces its mm.
+pub(crate) fn reset_private_mappings() {
+    // SAFETY: exec runs as the sole owner of this process's syscall state.
+    unsafe { core::ptr::addr_of_mut!(kernel_user_file_mappings).write(FileMappings::EMPTY) };
+}
+
 #[cfg(target_os = "none")]
 pub(crate) fn private_mappings_offset() -> u64 {
     extern "C" {
@@ -985,7 +991,7 @@ mod tests {
         ].to_vec());
         assert!(space.is_free(at, at + PAGE));
         assert!(space.is_mapped(new, new + 2 * PAGE));
-        assert_eq!(mappings.exact(new, new + 2 * PAGE).unwrap().offset, PAGE);
+        assert_eq!(u64::from(mappings.exact(new, new + 2 * PAGE).unwrap().offset), PAGE);
     }
 
     #[test]
