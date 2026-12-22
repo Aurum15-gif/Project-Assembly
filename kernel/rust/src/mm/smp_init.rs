@@ -18,14 +18,14 @@ const DUPLICATE: u32 = 5;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Context {
-    madt: u64,
-    info: u64,
-    cpus: u64,
-    capacity: u32,
-    flags: u32,
-    roots: u64,
-    reserved: u64,
+pub(super) struct Context {
+    pub(super) madt: u64,
+    pub(super) info: u64,
+    pub(super) cpus: u64,
+    pub(super) capacity: u32,
+    pub(super) flags: u32,
+    pub(super) roots: u64,
+    pub(super) reserved: u64,
 }
 const _: [(); 48] = [(); size_of::<Context>()];
 

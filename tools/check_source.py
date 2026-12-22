@@ -839,11 +839,9 @@ if "APIC_INFO_size != 48" not in APIC_INFO or "APIC_IPI_SEQUENCE_size != 24" not
 for earlier, later in (
     ("call memory_map_plan_usable", "call acpi_discover"),
     ("call acpi_discover", "call madt_parse"),
-    ("call madt_parse", "call paging_smp_init"),
-    ("call paging_smp_init", "call apic_probe_bsp"),
-    ("call apic_probe_bsp", "call lapic_validate_resource_ownership"),
-    ("call lapic_validate_resource_ownership", "call mmio_registry_init"),
-    ("call mmio_registry_init", "call mmio_registry_claim"),
+    ("call madt_parse", "call kernel_device_registers_claim"),
+    ("call pci_find_nvme", "call kernel_device_registers_claim"),
+    ("call kernel_device_registers_claim", "call kernel_device_registers_map"),
 ):
     if earlier not in KERNEL or later not in KERNEL or KERNEL.index(earlier) >= KERNEL.index(later):
         raise AssertionError(f"BSP APIC startup ordering is invalid: {earlier} must precede {later}")

@@ -339,8 +339,6 @@ class QemuBootHarnessTests(unittest.TestCase):
             "serial_madt_discovery",
             "serial_pci_discovery",
             "serial_nvme_found",
-            "serial_paging_root_inventory_ready",
-            "serial_nvme_claim_ready",
             "serial_boot_map_planned",
             "serial_page_allocator_ready",
             "serial_page_allocator_runtime_smoke_ready",
@@ -370,6 +368,9 @@ class QemuBootHarnessTests(unittest.TestCase):
             ELF64_PROCESS_MAP_READY_MARKER, ELF64_USER_STACK_READY_MARKER,
             ELF64_CPL3_READY_MARKER, ELF64_USER_HELLO_READY_MARKER,
             "Project Assembly: init: no /init in the ext4 snapshot; skipped",
+            # Rust also claims the device registers.
+            "Project Assembly: complete inherited page-table root inventory sealed",
+            "Project Assembly: NVMe BAR0 register pages claimed as exclusive UC MMIO; not mapped",
             # Rust also reads the remaining firmware tables.
             "Project Assembly: PCIe ECAM allocation inventory complete; windows not mapped",
             # Rust also switches to the kernel's page tables and checks them.

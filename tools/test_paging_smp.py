@@ -797,14 +797,6 @@ class SourceContractTests(unittest.TestCase):
         section = ENTRY.split("paging_smp_cpu_records:", 1)[0]
         self.assertTrue(section.rstrip().endswith("alignb 128"))
 
-    def test_startup_initializes_smp_after_root_scan_and_before_mmio_registry(self):
-        alias = ENTRY.index("call paging_alias_guard_callback")
-        smp = ENTRY.index("call paging_smp_init")
-        mmio = ENTRY.index("call mmio_registry_init")
-        self.assertLess(alias, smp)
-        self.assertLess(smp, mmio)
-        self.assertIn(".paging_smp_unavailable:", ENTRY)
-
     def test_allocator_and_map_policy_are_gated_by_smp_barriers(self):
         self.assertIn("paging_smp_reclamation_allowed", ALLOCATOR_CLAIM)
         self.assertIn("paging_global_lock_is_owned", ALLOCATOR_CLAIM)

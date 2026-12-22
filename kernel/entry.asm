@@ -51,6 +51,7 @@ EXTERN kernel_first_programs_run
 EXTERN kernel_interrupts_check
 EXTERN kernel_processors_launch
 EXTERN kernel_processors_online
+EXTERN kernel_device_registers_claim
 EXTERN kernel_firmware_tables_report
 EXTERN kernel_root_start
 EXTERN kernel_processors_memory_map
@@ -98,6 +99,11 @@ global paging_uefi_resolver_context
 global apic_info_record
 global lapic_mapping_status
 global paging_smp_info_record
+global mmio_registry_entries
+global paging_smp_cpu_records
+global paging_root_descriptors
+global apic_probe_status
+global madt_info_record
 global direct_map_install_info
 global apic_init_target_id
 global direct_map_info_record
@@ -249,20 +255,11 @@ extern paging_uefi_resolver_diag_cover_type
 extern paging_uefi_resolver_diag_page
 extern paging_uefi_resolver_diag_descriptor_attributes
 extern paging_uefi_resolver_diag_cover_attributes
-extern paging_root_set_init_active
 extern paging_root_set_prepare_kernel_activation
 extern paging_validate_uefi_table_owner
-extern paging_alias_guard_callback
-extern mmio_registry_init
-extern mmio_registry_claim
-extern mmio_registry_authorize_mapping
-extern cache_policy_range_is_uc
 extern paging_smp_init
 extern paging_global_lock_try_acquire
 extern paging_global_lock_release
-extern paging_smp_init_failure_stage
-extern apic_probe_bsp
-extern lapic_validate_resource_ownership
 
 section .kernel_header progbits alloc noexec nowrite align=8
     dq KERNEL_IMAGE_MAGIC
@@ -628,335 +625,9 @@ kernel_entry:
     call arch_serial_write
 .nvme_discovery_done:
 
-    ; Construct the initial closed-world page-table root inventory from the
-    ; firmware-inherited CR3 root. The UEFI memory-map owner callback accepts
-    ; only retained LoaderData/BootServicesData table pages; if firmware used
-    ; any other provenance, initialization fails closed and MMIO stays off.
-    lea rax, [rel paging_root_set_info_record]
-    mov [rel paging_root_set_init_context_record + PAGING_ROOT_SET_INIT_CONTEXT.root_set], rax
-    lea rax, [rel paging_root_descriptors]
-    mov [rel paging_root_set_init_context_record + PAGING_ROOT_SET_INIT_CONTEXT.roots_pointer], rax
-    lea rax, [rel paging_info_record]
-    mov [rel paging_root_set_init_context_record + PAGING_ROOT_SET_INIT_CONTEXT.paging_info], rax
-    lea rax, [rel paging_resolve_uefi_identity]
-    mov [rel paging_root_set_init_context_record + PAGING_ROOT_SET_INIT_CONTEXT.table_resolver], rax
-    lea rax, [rel paging_uefi_resolver_context]
-    mov [rel paging_root_set_init_context_record + PAGING_ROOT_SET_INIT_CONTEXT.resolver_cookie], rax
-    lea rax, [rel paging_validate_uefi_table_owner]
-    mov [rel paging_root_set_init_context_record + PAGING_ROOT_SET_INIT_CONTEXT.table_owner_validator], rax
-    lea rax, [rel memory_map_info_record]
-    mov [rel paging_root_set_init_context_record + PAGING_ROOT_SET_INIT_CONTEXT.owner_cookie], rax
-    mov dword [rel paging_root_set_init_context_record + PAGING_ROOT_SET_INIT_CONTEXT.flags], PAGING_ROOT_SET_INIT_CONTEXT_VALID
-    lea rdi, [rel serial_paging_root_inventory_init_start]
-    call arch_serial_write
-    lea rdi, [rel paging_root_set_init_context_record]
-    call paging_root_set_init_active
-    mov [rel paging_root_set_init_status], eax
-    test eax, eax
-    jnz .paging_root_set_init_unavailable
-
-    ; The validate-only alias-guard operation walks every present page-table
-    ; structure and proves each table page's ownership before sealing the root
-    ; inventory. [0,0) is used as an empty scan interval: no mapping is claimed.
-    lea rax, [rel paging_root_set_info_record]
-    mov [rel paging_alias_guard_context_record + PAGING_ALIAS_GUARD_CONTEXT.root_set], rax
-    mov dword [rel paging_alias_guard_context_record + PAGING_ALIAS_GUARD_CONTEXT.visit_limit], PAGING_ALIAS_GUARD_MAX_TABLES
-    mov dword [rel paging_alias_guard_context_record + PAGING_ALIAS_GUARD_CONTEXT.flags], PAGING_ALIAS_GUARD_CONTEXT_VALID
-    lea rdi, [rel serial_paging_root_inventory_scanning]
-    call arch_serial_write
-    mov edi, 3
-    xor esi, esi
-    xor edx, edx
-    lea rcx, [rel cache_policy_info_record]
-    lea r8, [rel paging_alias_guard_context_record]
-    call paging_alias_guard_callback
-    mov [rel paging_root_set_scan_status], eax
-    cmp eax, 1
-    jne .paging_root_set_scan_unavailable
-
-    ; The validated MADT and sealed root inventory seed an owner-aware CPU
-    ; coordinator. Only the BSP is online; APs stay offline until a separate
-    ; local-APIC/IDT bring-up path installs the TLB IPI transport.
-    lea rax, [rel madt_info_record]
-    mov [rel paging_smp_init_context_record + PAGING_SMP_INIT_CONTEXT.madt_info], rax
-    lea rax, [rel paging_smp_info_record]
-    mov [rel paging_smp_init_context_record + PAGING_SMP_INIT_CONTEXT.smp_info], rax
-    lea rax, [rel paging_smp_cpu_records]
-    mov [rel paging_smp_init_context_record + PAGING_SMP_INIT_CONTEXT.cpus_pointer], rax
-    mov dword [rel paging_smp_init_context_record + PAGING_SMP_INIT_CONTEXT.capacity], PAGING_SMP_MAX_CPUS
-    mov dword [rel paging_smp_init_context_record + PAGING_SMP_INIT_CONTEXT.flags], PAGING_SMP_INIT_CONTEXT_VALID
-    lea rax, [rel paging_root_set_info_record]
-    mov [rel paging_smp_init_context_record + PAGING_SMP_INIT_CONTEXT.root_set], rax
-    lea rdi, [rel paging_smp_init_context_record]
-    call paging_smp_init
-    mov [rel paging_smp_init_status], eax
-    test eax, eax
-    jz .paging_smp_initialized
-    lea rdi, [rel serial_paging_smp_init_failed]
-    call arch_serial_write
-    mov edi, [rel paging_smp_init_status]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_paging_smp_init_stage]
-    call arch_serial_write
-    mov edi, [rel paging_smp_init_failure_stage]
-    call arch_serial_write_hex64
-    jmp .paging_smp_unavailable
-.paging_smp_initialized:
-
-    ; Read-only BSP APIC preflight: verify CPUID APIC/MSR features, IA32_APIC_BASE,
-    ; current APIC mode, the MADT local-APIC address, and exactly one enabled BSP
-    ; processor record. This does not enable the APIC, map its registers, or send IPIs.
-    lea rdi, [rel cpu_info_record]
-    lea rsi, [rel madt_info_record]
-    lea rdx, [rel apic_info_record]
-    call apic_probe_bsp
-    mov [rel apic_probe_status], eax
-    test eax, eax
-    jnz .apic_probe_unavailable
-    lea rdi, [rel serial_apic_probe_ready]
-    call arch_serial_write
-
-    ; Prove that the MADT's LAPIC register page has one exclusive UC MMIO
-    ; owner in the complete UEFI inventory. The validator itself is
-    ; metadata-only; the later guarded transaction separately publishes the
-    ; exclusive registry claim. No page-table mapping or APIC register access
-    ; is performed in this startup stage.
-    lea rdi, [rel madt_info_record]
-    lea rsi, [rel memory_map_info_record]
-    call lapic_validate_resource_ownership
-    mov [rel lapic_ownership_status], eax
-    test eax, eax
-    jz .lapic_ownership_unavailable
-    lea rdi, [rel serial_lapic_ownership_ready]
-    call arch_serial_write
-    jmp .apic_probe_done
-.lapic_ownership_unavailable:
-    lea rdi, [rel serial_lapic_ownership_unavailable]
-    call arch_serial_write
-    jmp .apic_probe_done
-.apic_probe_unavailable:
-    mov dword [rel lapic_ownership_status], 0
-    lea rdi, [rel serial_apic_probe_unavailable]
-    call arch_serial_write
-.apic_probe_done:
-
-    ; Only after both the complete root scan and SMP coordinator publication
-    ; succeed is the MMIO ownership registry initialized. The BSP LAPIC page
-    ; is claimed below under the alias guard; no ECAM/device aperture is mapped.
-    lea rdi, [rel mmio_registry_info_record]
-    lea rsi, [rel mmio_registry_entries]
-    mov edx, MMIO_REGISTRY_MAX_ENTRIES
-    call mmio_registry_init
-    mov [rel mmio_registry_init_status], eax
-    test eax, eax
-    jnz .mmio_registry_unavailable
-    lea rdi, [rel serial_paging_root_inventory_ready]
-    call arch_serial_write
-    lea rdi, [rel serial_mmio_registry_ready]
-    call arch_serial_write
-
-    ; Claim the BSP Local APIC page only after the metadata ownership proof
-    ; and registry initialization. BEGIN scans every sealed root and retains
-    ; the global mutation lock; the registry claim is published under that
-    ; exact no-alias transaction, then END releases the lock.
-    cmp dword [rel lapic_ownership_status], 1
-    jne .lapic_claim_skipped
-    cmp dword [rel apic_info_record + APIC_INFO.mode], APIC_MODE_XAPIC
-    jne .lapic_claim_x2apic
-    mov edi, 1
-    mov rsi, [rel apic_info_record + APIC_INFO.local_apic_base]
-    mov edx, 4096
-    lea rcx, [rel cache_policy_info_record]
-    lea r8, [rel paging_alias_guard_context_record]
-    call paging_alias_guard_callback
-    mov [rel lapic_alias_guard_begin_status], eax
-    cmp eax, 1
-    jne .lapic_claim_unavailable
-
-    lea rdi, [rel mmio_registry_info_record]
-    mov rsi, [rel apic_info_record + APIC_INFO.local_apic_base]
-    mov edx, 4096
-    mov ecx, 0x4C415049             ; stable BSP Local APIC owner key ("LAPI")
-    mov r8d, MMIO_RESOURCE_KIND_LAPIC
-    lea r9, [rel lapic_mmio_handle]
-    call mmio_registry_claim
-    mov [rel lapic_registry_claim_status], eax
-
-    ; Pre-authorize the exact future 4-KiB supervisor RW/NX PAT-index-3
-    ; mapping while the same guard transaction is held. The registry verifies
-    ; the live handle; the cache-policy verifier independently proves PAT[3]
-    ; and MTRR resolve the complete leaf to UC. No PTE is written here.
-    cmp dword [rel lapic_registry_claim_status], MMIO_REGISTRY_STATUS_OK
-    jne .lapic_mapping_policy_done
-    lea rdi, [rel mmio_registry_info_record]
-    lea rsi, [rel lapic_mmio_handle]
-    mov rdx, [rel apic_info_record + APIC_INFO.local_apic_base]
-    mov ecx, 4096
-    mov r8d, (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX | PAGING_MAP_FLAG_PWT | PAGING_MAP_FLAG_PCD)
-    lea r9, [rel cache_policy_info_record]
-    call mmio_registry_authorize_mapping
-    mov [rel lapic_mapping_authorization_status], eax
-    test eax, eax
-    jnz .lapic_mapping_policy_done
-    lea rdi, [rel cache_policy_info_record]
-    mov rsi, [rel apic_info_record + APIC_INFO.local_apic_base]
-    mov edx, 4096
-    call cache_policy_range_is_uc
-    mov [rel lapic_cache_uc_status], eax
-    test eax, eax
-    jnz .lapic_mapping_policy_done
-    mov dword [rel lapic_mapping_policy_status], 1
-.lapic_mapping_policy_done:
-
-    ; END must match the exact BEGIN tuple even when the registry claim fails.
-    mov edi, 2
-    mov rsi, [rel apic_info_record + APIC_INFO.local_apic_base]
-    mov edx, 4096
-    lea rcx, [rel cache_policy_info_record]
-    lea r8, [rel paging_alias_guard_context_record]
-    call paging_alias_guard_callback
-    mov [rel lapic_alias_guard_end_status], eax
-    cmp eax, 1
-    jne .lapic_claim_transaction_fatal
-    cmp dword [rel lapic_registry_claim_status], MMIO_REGISTRY_STATUS_OK
-    jne .lapic_claim_unavailable
-    mov dword [rel lapic_claim_status], 1
-    lea rdi, [rel serial_lapic_claim_ready]
-    call arch_serial_write
-    cmp dword [rel lapic_mapping_policy_status], 1
-    jne .lapic_mapping_policy_unavailable
-    lea rdi, [rel serial_lapic_mapping_policy_ready]
-    call arch_serial_write
-    jmp .paging_root_set_done
-
-.lapic_mapping_policy_unavailable:
-    lea rdi, [rel serial_lapic_mapping_policy_unavailable]
-    call arch_serial_write
-    jmp .paging_root_set_done
-
-.lapic_claim_transaction_fatal:
-    ; A failed END deliberately retains the global lock. Continuing could
-    ; deadlock or violate the serialized page-table/registry mutation model.
-    lea rdi, [rel serial_lapic_claim_fatal]
-    call arch_serial_write
-    cli
-.lapic_claim_fatal_halt:
-    hlt
-    jmp .lapic_claim_fatal_halt
-
-.lapic_claim_unavailable:
-    mov dword [rel lapic_claim_status], 0
-    lea rdi, [rel serial_lapic_claim_unavailable]
-    call arch_serial_write
-    jmp .paging_root_set_done
-
-.lapic_claim_x2apic:
-    ; x2APIC uses MSR access and must not claim or map the legacy MMIO page.
-    mov dword [rel lapic_claim_status], 0
-    mov dword [rel lapic_mapping_policy_status], 0
-    lea rdi, [rel serial_lapic_x2apic_no_mmio]
-    call arch_serial_write
-    jmp .paging_root_set_done
-
-.lapic_claim_skipped:
-    mov dword [rel lapic_claim_status], 0
-    lea rdi, [rel serial_lapic_claim_skipped]
-    call arch_serial_write
-    jmp .paging_root_set_done
-.paging_root_set_init_unavailable:
-    lea rdi, [rel serial_paging_root_inventory_unavailable]
-    call arch_serial_write
-    jmp .paging_root_set_done
-.paging_root_set_scan_unavailable:
-    lea rdi, [rel serial_paging_root_inventory_unavailable]
-    call arch_serial_write
-    jmp .paging_root_set_done
-.paging_smp_unavailable:
-    lea rdi, [rel serial_paging_smp_unavailable]
-    call arch_serial_write
-    jmp .paging_root_set_done
-.mmio_registry_unavailable:
-    lea rdi, [rel serial_mmio_registry_unavailable]
-    call arch_serial_write
-.paging_root_set_done:
-
-    ; M219: claim the first two NVMe BAR0 pages (controller registers and the
-    ; admin doorbells) as exclusive UC MMIO. Like the LAPIC claim, the registry
-    ; entry is published inside an exact alias-guard transaction and the future
-    ; supervisor RW/NX/UC mapping is pre-authorized. Nothing is mapped and no
-    ; controller register is touched here.
-    mov dword [rel nvme_claim_status], 0
-    test dword [rel mmio_registry_info_record + MMIO_REGISTRY_INFO.flags], MMIO_REGISTRY_FLAG_READY
-    jz .nvme_claim_skipped
-    mov rax, [rel nvme_info_record + PCI_NVME_INFO.bar0_physical]
-    test rax, rax
-    jz .nvme_claim_skipped
-    test eax, 0xFFF
-    jnz .nvme_claim_unavailable_no_guard
-    mov edi, 1
-    mov rsi, [rel nvme_info_record + PCI_NVME_INFO.bar0_physical]
-    mov edx, NVME_CLAIM_BYTES
-    lea rcx, [rel cache_policy_info_record]
-    lea r8, [rel paging_alias_guard_context_record]
-    call paging_alias_guard_callback
-    mov [rel nvme_guard_begin_status], eax
-    cmp eax, 1
-    jne .nvme_claim_unavailable_no_guard
-
-    lea rdi, [rel mmio_registry_info_record]
-    mov rsi, [rel nvme_info_record + PCI_NVME_INFO.bar0_physical]
-    mov edx, NVME_CLAIM_BYTES
-    mov ecx, 0x454D564E             ; stable NVMe controller owner key ("NVME")
-    mov r8d, MMIO_RESOURCE_KIND_OTHER
-    lea r9, [rel nvme_mmio_handle]
-    call mmio_registry_claim
-    mov [rel nvme_registry_claim_status], eax
-    test eax, eax
-    jnz .nvme_claim_end
-    lea rdi, [rel mmio_registry_info_record]
-    lea rsi, [rel nvme_mmio_handle]
-    mov rdx, [rel nvme_info_record + PCI_NVME_INFO.bar0_physical]
-    mov ecx, NVME_CLAIM_BYTES
-    mov r8d, (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX | PAGING_MAP_FLAG_PWT | PAGING_MAP_FLAG_PCD)
-    lea r9, [rel cache_policy_info_record]
-    call mmio_registry_authorize_mapping
-    mov [rel nvme_mapping_authorization_status], eax
-    test eax, eax
-    jnz .nvme_claim_end
-    lea rdi, [rel cache_policy_info_record]
-    mov rsi, [rel nvme_info_record + PCI_NVME_INFO.bar0_physical]
-    mov edx, NVME_CLAIM_BYTES
-    call cache_policy_range_is_uc
-    mov [rel nvme_mapping_authorization_status], eax
-.nvme_claim_end:
-    mov edi, 2
-    mov rsi, [rel nvme_info_record + PCI_NVME_INFO.bar0_physical]
-    mov edx, NVME_CLAIM_BYTES
-    lea rcx, [rel cache_policy_info_record]
-    lea r8, [rel paging_alias_guard_context_record]
-    call paging_alias_guard_callback
-    cmp eax, 1
-    jne .lapic_claim_transaction_fatal
-    cmp dword [rel nvme_registry_claim_status], MMIO_REGISTRY_STATUS_OK
-    jne .nvme_claim_unavailable_no_guard
-    cmp dword [rel nvme_mapping_authorization_status], MMIO_REGISTRY_STATUS_OK
-    jne .nvme_claim_unavailable_no_guard
-    mov dword [rel nvme_claim_status], 1
-    lea rdi, [rel serial_nvme_claim_ready]
-    call arch_serial_write
-    jmp .nvme_claim_done
-.nvme_claim_unavailable_no_guard:
-    lea rdi, [rel serial_nvme_claim_unavailable]
-    call arch_serial_write
-    mov edi, [rel nvme_registry_claim_status]
-    shl rdi, 32
-    or edi, [rel nvme_guard_begin_status]
-    call arch_serial_write_hex64
-    jmp .nvme_claim_done
-.nvme_claim_skipped:
-    lea rdi, [rel serial_nvme_claim_skipped]
-    call arch_serial_write
-.nvme_claim_done:
+    ; Record the inherited page tables and the processors, then claim the
+    ; interrupt-controller and NVMe registers. Nothing is mapped here.
+    call kernel_device_registers_claim
 
     ; Construct a page-granular identity plan for everything required to keep
     ; executing after a future CR3 transition: W^X kernel sections, boot-info,
@@ -2063,12 +1734,6 @@ serial_nvme_bar0:
     db 'Project Assembly: NVMe BAR0 physical address (hex): ', 0
 serial_nvme_absent:
     db 'Project Assembly: no NVMe controller with a 64-bit memory BAR0 was found', 13, 10, 0
-serial_nvme_claim_ready:
-    db 'Project Assembly: NVMe BAR0 register pages claimed as exclusive UC MMIO; not mapped', 13, 10, 0
-serial_nvme_claim_unavailable:
-    db 'Project Assembly: NVMe BAR0 claim unavailable; registry/guard status (hex): ', 0
-serial_nvme_claim_skipped:
-    db 'Project Assembly: NVMe BAR0 claim skipped (no controller or no MMIO registry)', 13, 10, 0
 serial_syscall_ready:
     db 'Project Assembly: SYSCALL entry enabled (EFER.SCE, STAR, LSTAR, SFMASK)', 13, 10, 0
 serial_madt_discovery:
@@ -2103,8 +1768,6 @@ serial_direct_map_cache_inner_error:
     db 'Project Assembly: nested cache/address validation error (hex): ', 0
 serial_acpi_discovery_start:
     db 'Project Assembly: ACPI discovery starting', 13, 10, 0
-serial_paging_root_inventory_init_start:
-    db 'Project Assembly: initial page-table root inventory initialization starting', 13, 10, 0
 serial_direct_map_unavailable:
     db 'Project Assembly: allocator-RAM direct-map layout unavailable', 13, 10, 0
 serial_direct_map_cache_verified:
@@ -2141,44 +1804,6 @@ serial_boot_map_descriptor_candidate_length:
     db 'Project Assembly: overlapping descriptor length (hex): ', 0
 serial_boot_map_descriptor_candidate_flags:
     db 'Project Assembly: overlapping descriptor flags (hex): ', 0
-serial_paging_root_inventory_scanning:
-    db 'Project Assembly: validating inherited page-table root inventory', 13, 10, 0
-serial_paging_root_inventory_ready:
-    db 'Project Assembly: complete inherited page-table root inventory sealed', 13, 10, 0
-serial_paging_root_inventory_unavailable:
-    db 'Project Assembly: page-table root inventory unavailable; MMIO stays disabled', 13, 10, 0
-serial_mmio_registry_ready:
-    db 'Project Assembly: empty MMIO ownership registry initialized', 13, 10, 0
-serial_paging_smp_unavailable:
-    db 'Project Assembly: SMP paging coordinator unavailable; allocator mutations and MMIO mappings remain disabled', 13, 10, 0
-serial_paging_smp_init_failed:
-    db 'Project Assembly: paging_smp_init status (hex): ', 0
-serial_paging_smp_init_stage:
-    db 'Project Assembly: paging_smp_init failure stage (hex): ', 0
-serial_apic_probe_ready:
-    db 'Project Assembly: BSP Local APIC mode and MADT identity verified; AP startup remains offline', 13, 10, 0
-serial_apic_probe_unavailable:
-    db 'Project Assembly: BSP APIC preflight unavailable; all application processors remain offline', 13, 10, 0
-serial_lapic_ownership_ready:
-    db 'Project Assembly: BSP Local APIC MMIO ownership preflight passed; page is not claimed or mapped', 13, 10, 0
-serial_lapic_ownership_unavailable:
-    db 'Project Assembly: BSP Local APIC MMIO ownership preflight unavailable; LAPIC access remains disabled', 13, 10, 0
-serial_lapic_claim_ready:
-    db 'Project Assembly: BSP Local APIC MMIO page exclusively claimed under the global alias guard; mapping remains disabled', 13, 10, 0
-serial_lapic_claim_unavailable:
-    db 'Project Assembly: BSP Local APIC MMIO claim unavailable; register mapping and access remain disabled', 13, 10, 0
-serial_lapic_claim_skipped:
-    db 'Project Assembly: BSP Local APIC MMIO claim skipped because ownership preflight did not pass', 13, 10, 0
-serial_lapic_claim_fatal:
-    db 'Project Assembly: fatal BSP Local APIC alias-guard END failure; halting with mutation lock retained', 13, 10, 0
-serial_lapic_mapping_policy_ready:
-    db 'Project Assembly: BSP Local APIC future RW/NX UC mapping policy authorized; no page-table entry installed', 13, 10, 0
-serial_lapic_mapping_policy_unavailable:
-    db 'Project Assembly: BSP Local APIC mapping policy proof unavailable; page remains claimed but unmapped', 13, 10, 0
-serial_lapic_x2apic_no_mmio:
-    db 'Project Assembly: x2APIC mode selected; legacy Local APIC MMIO page is not claimed or mapped', 13, 10, 0
-serial_mmio_registry_unavailable:
-    db 'Project Assembly: MMIO ownership registry initialization failed', 13, 10, 0
 serial_page_allocator_ready:
     db 'Project Assembly: physical page allocator metadata initialized', 13, 10, 0
 serial_page_allocator_runtime_smoke_ready:
@@ -2419,12 +2044,6 @@ ext4_inode_block:
 ext4_data_block:
     resb 4096
 alignb 16
-nvme_guard_begin_status:
-    resd 1
-nvme_registry_claim_status:
-    resd 1
-nvme_mapping_authorization_status:
-    resd 1
 alignb 16
 madt_info_record:
     resb MADT_INFO_size
@@ -2446,19 +2065,7 @@ alignb 16
 apic_probe_status:
     resd 1
 alignb 16
-lapic_ownership_status:
-    resd 1
-lapic_alias_guard_begin_status:
-    resd 1
-lapic_registry_claim_status:
-    resd 1
-lapic_alias_guard_end_status:
-    resd 1
 lapic_claim_status:
-    resd 1
-lapic_mapping_authorization_status:
-    resd 1
-lapic_cache_uc_status:
     resd 1
 lapic_mapping_policy_status:
     resd 1
@@ -2506,8 +2113,6 @@ alignb 16
 paging_root_descriptors:
     resb PAGING_ROOT_SET_MAX_ROOTS * PAGING_ROOT_DESCRIPTOR_size
 alignb 16
-paging_root_set_init_context_record:
-    resb PAGING_ROOT_SET_INIT_CONTEXT_size
 alignb 16
 paging_alias_guard_context_record:
     resb PAGING_ALIAS_GUARD_CONTEXT_size
@@ -2518,11 +2123,7 @@ alignb 16
 paging_smp_info_record:
     resb PAGING_SMP_INFO_size
 alignb 16
-paging_smp_init_context_record:
-    resb PAGING_SMP_INIT_CONTEXT_size
 alignb 16
-paging_smp_init_status:
-    resd 1
 alignb 16
 boot_map_plan_status:
     resd 1
@@ -2533,12 +2134,6 @@ alignb 16
 mmio_registry_entries:
     resb MMIO_REGISTRY_MAX_ENTRIES * MMIO_REGISTRY_ENTRY_size
 alignb 16
-paging_root_set_init_status:
-    resd 1
-paging_root_set_scan_status:
-    resd 1
-mmio_registry_init_status:
-    resd 1
 alignb 16
 page_allocator_runtime_smoke_status:
     resd 1
