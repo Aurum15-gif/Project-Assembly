@@ -22,10 +22,12 @@ The image pins the package source and filesystem geometry/IDs, but password
 salt and host-tool-generated metadata are not byte-reproducible. Do not
 deploy this fixture as a real system. QEMU has no network device.
 
-The harness copies the disk and firmware variable store before booting;
-it never modifies the source image. It responds to login and password
-prompts, waits for a shell prompt, then sends a printf command whose literal
-text does not contain the expected output marker. Only a complete
+The fixture builder verifies that the provisioned account has an active
+password before it creates the image. The harness copies the disk and firmware
+variable store before booting; it never modifies the source image. It responds
+to login and password prompts using carriage returns, as a terminal Enter key
+does, waits for a shell prompt, then sends a printf command whose literal text
+does not contain the expected output marker. Only a complete
 PA_DEBIAN_LOGIN_OK output line following those transitions passes.
 Kernel READY alone, a timeout, a failed login, or a missing fixture fails.
 Serial and QEMU stderr are retained in build/debian-test.*.log.
