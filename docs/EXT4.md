@@ -121,6 +121,31 @@ atime. Original regular files with no RAM backing use inode-backed reads
 even when unrelated rows are dirty. Short disk reads copy only their valid
 prefix and stop without a speculative next chunk.
 
+## Shared regular-file mappings
+
+For a regular file opened read/write, `mmap(MAP_SHARED)` maps the file's
+existing 4 KiB ext4 snapshot frames directly into the process page tables.
+It does not copy file data into process-owned frames. Stores through the
+mapping therefore update the same RAM bytes observed by `read`, `write`
+and ext4 snapshot writeback. A writable shared map marks its row dirty
+before it is returned, so `fsync`/sync writes the changed frames.
+
+Shared mappings are supported only with a 4 KiB ext4 block size and when
+the page-rounded requested range lies within the file's page-rounded EOF.
+This keeps the mapping inside allocated backing while page-fault handling
+is not yet available. The final partial page uses the zero-filled tail of
+the ext4 allocation. A read-only descriptor cannot create a writable shared
+mapping or make one writable later with `mprotect`.
+
+The PTE records that these frames belong to the ext4 arena, not the process
+frame pool. Address-space duplication retains the same file frames, while
+unmap/free never returns them to the process pool. Extending or truncating a
+file with any page of its shared backing mapped returns `EBUSY`; this keeps
+the allocator from moving or reusing bytes still visible through a PTE.
+The restriction ends when the mapping is removed. Shared mappings are
+coherent with ordinary file I/O and snapshot writeback, but resizing a file
+while any of its shared pages remain mapped is not supported.
+
 ## Read-only namespace
 
 After the write/readback check, the BSP claims 1,024 contiguous driver

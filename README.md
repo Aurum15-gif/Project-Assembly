@@ -4,7 +4,7 @@ An x86-64 operating system for one computer: the HP Pavilion Gaming Desktop TG01
 
 ## Where things stand
 
-[`STATUS.md`](STATUS.md) lists what exists, what is being built now and what is still missing, with the test that decides each item. In short: the kernel boots under QEMU, runs on all CPUs, loads programs from ext4 and runs a BusyBox shell script. It also boots an unmodified Debian to a login shell on the serial console. The next work is keyboard, mouse and display.
+[`STATUS.md`](STATUS.md) lists what exists, what is being built now and what is still missing, with the test that decides each item. In short: the kernel boots under QEMU, runs on all CPUs, loads programs from ext4 and runs a BusyBox shell script. It also boots an unmodified Debian to a login shell on the serial console. Remaining userland memory and process features precede keyboard, mouse and display.
 
 ## Where to look
 

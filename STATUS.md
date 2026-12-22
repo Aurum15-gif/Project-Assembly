@@ -541,8 +541,10 @@ requires it for every change to the kernel.
 These parts of a Linux userland are still missing. Later items need most of
 them, so each is built with the first item that does:
 
-- **Memory:** writable `MAP_SHARED` files, `mremap`, `MADV_DONTNEED`, a heap
-  over 1 MiB, and page faults that end the program instead of the kernel.
+- **Memory:** `MAP_SHARED` aliases 4 KiB-block ext4 snapshot frames for
+  coherent shared I/O and writeback; resizing a file with live shared pages
+  returns `EBUSY`. Still missing: `mremap`, `MADV_DONTNEED`, a heap over
+  1 MiB, and page faults that end the program instead of the kernel.
 - **Processes:** `execve` of non-PIE dynamic programs and of set-user-ID
   files with their owner's rights; copy-on-write memory;
   interrupting a process that makes no system calls; user processes on the
