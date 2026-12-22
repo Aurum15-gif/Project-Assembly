@@ -138,6 +138,8 @@ BOOT_PROGRESS_MARKERS = (
     EXT4_SUPERBLOCK_MARKER,
     EXT4_FILE_MARKER,
     EXT4_WRITE_MARKER,
+    "Project Assembly: USB controller started and answered a command",
+    "Project Assembly: USB devices found (hex): 0000000000000002",
     ELF64_PLAN_READY_MARKER,
     ELF64_PAGE_PLAN_READY_MARKER,
     EXT4_NAMESPACE_PREFIX,
@@ -761,6 +763,9 @@ def build_qemu_command(
         # M224: an ext4 image (prepared by the runner) with an LBA 0 signature.
         "-drive", f"if=none,id=pa-nvme0,format=raw,file={nvme_image_path(serial_log.parent)}",
         "-device", "nvme,serial=PA000001,drive=pa-nvme0",
+        "-device", "qemu-xhci,id=usb",
+        "-device", "usb-kbd,bus=usb.0",
+        "-device", "usb-mouse,bus=usb.0",
         "-display", "none",
         "-monitor", "none",
         "-serial", f"file:{serial_log}",

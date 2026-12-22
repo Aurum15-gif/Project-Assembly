@@ -9,7 +9,7 @@ use crate::boot_map::{
     boot_map_plan_helper_status, boot_map_plan_pages_diag, boot_map_plan_ranges_diag,
     boot_map_plan_tables_diag, BootMapContext,
 };
-use crate::bus::pci::{pci_enumerate, pci_find_nvme};
+use crate::bus::pci::{pci_enumerate, pci_find_nvme, pci_find_xhci};
 use crate::cache_policy::cache_policy_capture;
 use crate::firmware::acpi::acpi_discover;
 use crate::boot_info::BootInfo;
@@ -54,6 +54,7 @@ extern "sysv64" {
     static madt_info_record: u8;
     static pci_info_record: u8;
     static nvme_info_record: u64;
+    static xhci_info_record: u64;
     static boot_map_context_record: u8;
     static boot_map_plan_info_record: u8;
     static boot_map_ranges: u8;
@@ -201,6 +202,10 @@ fn list_devices(boot: *const BootInfo) {
         print_value(c"Project Assembly: NVMe BAR0 physical address (hex): ", base);
     } else {
         print(c"Project Assembly: no NVMe controller with a 64-bit memory BAR0 was found\r\n");
+    }
+    // SAFETY: both records are resident. No driver uses the controller yet.
+    if unsafe { pci_find_xhci(pci, address!(xhci_info_record) as *mut _) } {
+        print(c"Project Assembly: USB controller found\r\n");
     }
 }
 

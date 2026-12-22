@@ -5,6 +5,7 @@ use crate::cpu::apic::ApicInfo;
 use crate::mm::alias_guard::Context as GuardContext;
 use crate::mm::root_set_init::InitContext as RootContext;
 use crate::mm::smp_init::Context as ProcessorContext;
+use crate::pci_info::PciXhciInfo;
 use crate::paging_flags::{
     PAGING_MAP_FLAG_NX, PAGING_MAP_FLAG_PCD, PAGING_MAP_FLAG_PWT, PAGING_MAP_FLAG_WRITE,
 };
@@ -17,9 +18,10 @@ const PAGE: u64 = 4096;
 /// The controller registers and the doorbells.
 const NVME_BYTES: u64 = 2 * PAGE;
 const XAPIC: u32 = 1;
-/// "LAPI" and "NVME" as the registry spells its owners.
+/// "LAPI", "NVME" and "XHCI" as the registry spells its owners.
 const OWNER_LAPIC: u64 = 0x4C41_5049;
 const OWNER_NVME: u64 = 0x454D_564E;
+const OWNER_XHCI: u64 = 0x4943_4858;
 /// `MMIO_RESOURCE_KIND_*`.
 const KIND_LAPIC: u32 = 3;
 const KIND_OTHER: u32 = 6;
@@ -43,6 +45,9 @@ extern "sysv64" {
     static apic_info_record: u8;
     static mut apic_probe_status: u32;
     static nvme_info_record: u64;
+    static xhci_info_record: PciXhciInfo;
+    static xhci_mmio_handle: u8;
+    static mut xhci_claim_status: u32;
     static paging_info_record: u8;
     static paging_uefi_resolver_context: u8;
     static mut paging_alias_guard_context_record: u8;
@@ -318,6 +323,29 @@ fn claim_nvme() {
     }
 }
 
+fn claim_xhci() {
+    // SAFETY: the record is resident and complete.
+    let info = unsafe { (address!(xhci_info_record) as *const PciXhciInfo).read() };
+    if word!(mmio_registry_info_record, u32) & REGISTRY_READY == 0 || info.base == 0 {
+        return;
+    }
+    let mut registers = Registers {
+        base: info.base,
+        length: info.bytes,
+        owner: OWNER_XHCI,
+        kind: KIND_OTHER,
+        handle: address!(xhci_mmio_handle),
+        guard_status: 0,
+        claim_status: 0,
+    };
+    if claim_or_halt(&mut registers) == Some(true) {
+        publish!(xhci_claim_status, 1);
+    } else {
+        let statuses = u64::from(registers.claim_status) << 32 | u64::from(registers.guard_status);
+        print_value(c"Project Assembly: USB controller claim unavailable; registry/guard status (hex): ", statuses);
+    }
+}
+
 /// Set up the records that every claim needs, then claim the interrupt
 /// controller's registers.
 fn prepare() {
@@ -355,4 +383,5 @@ fn prepare() {
 pub unsafe fn kernel_device_registers_claim() {
     prepare();
     claim_nvme();
+    claim_xhci();
 }

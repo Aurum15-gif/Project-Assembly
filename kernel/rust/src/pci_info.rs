@@ -8,6 +8,10 @@ pub const PCI_DEVICE_RECORD_SIZE: u32 = 16;
 pub const PCI_DEVICE_FLAG_PRESENT: u16 = 1 << 0;
 /// Class 01h (mass storage), subclass 08h (NVM), prog-IF 02h (NVMe).
 pub const PCI_CLASS_NVME: u32 = 0x01_0802;
+/// Class 0Ch (serial bus), subclass 03h (USB), prog-IF 30h (xHCI).
+pub const PCI_CLASS_XHCI: u32 = 0x0C_0330;
+/// The most xHCI register bytes that are mapped.
+pub const XHCI_CLAIM_BYTES: u64 = 0x1_0000;
 /// NVMe BAR0 bytes claimed: controller registers and admin doorbells.
 pub const NVME_CLAIM_BYTES: u64 = 0x2000;
 
@@ -43,6 +47,18 @@ pub struct PciNvmeInfo {
     pub device: u8,
     pub function: u8,
     pub reserved: u8,
+}
+
+/// A USB controller and the size of its registers.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PciXhciInfo {
+    pub base: u64,
+    pub bytes: u64,
+    pub bus: u8,
+    pub device: u8,
+    pub function: u8,
+    pub reserved: [u8; 5],
 }
 
 const _: () = {

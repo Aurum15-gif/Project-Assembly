@@ -21,7 +21,7 @@ use crate::mm::{
     smp_membership, uefi_resolver,
 };
 use crate::bus::pcie_ecam_claim;
-use crate::pci_info::{PciInfo, PciNvmeInfo};
+use crate::pci_info::{PciInfo, PciNvmeInfo, PciXhciInfo};
 use crate::syscall::fd_table;
 use crate::{address_space_build, boot_map, cache_policy};
 use core::mem::MaybeUninit;
@@ -145,6 +145,14 @@ pub static mut nvme_mmio_handle: Record<pcie_ecam_claim::Handle> = Record::ZERO;
 pub static mut nvme_claim_status: u32 = 0;
 #[no_mangle]
 pub static mut nvme_mapping_status: u32 = 0;
+#[no_mangle]
+pub static mut xhci_info_record: Record<PciXhciInfo> = Record::ZERO;
+#[no_mangle]
+pub static mut xhci_mmio_handle: Record<pcie_ecam_claim::Handle> = Record::ZERO;
+#[no_mangle]
+pub static mut xhci_claim_status: u32 = 0;
+#[no_mangle]
+pub static mut xhci_mapping_status: u32 = 0;
 
 // The mounted disk.
 #[no_mangle]

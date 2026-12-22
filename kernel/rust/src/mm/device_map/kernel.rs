@@ -7,6 +7,7 @@ use crate::mm::allocator_mapping::{page_allocator_mapping_refresh_access, PageAc
 use crate::mm::direct_map_install::{PageAllocatorInfo, TableAllocCookie};
 use crate::mm::records::{PagingCommitContext, PagingEditContext, PagingEditPlan, PagingSpaceInfo};
 use crate::mm::space_ops::MapRequest;
+use crate::pci_info::PciXhciInfo;
 use crate::paging_flags::{
     PAGING_MAP_FLAG_NX, PAGING_MAP_FLAG_PCD, PAGING_MAP_FLAG_PWT, PAGING_MAP_FLAG_WRITE,
 };
@@ -20,9 +21,10 @@ const PAGE: u64 = 4096;
 /// The controller registers, then the doorbells.
 const NVME_PAGES: u64 = 2;
 const XAPIC: u32 = 1;
-/// "LAPI" and "NVME" as the page-table ledger spells them.
+/// "LAPI", "NVME" and "XHCI" as the page-table ledger spells them.
 const OWNER_LAPIC: u32 = 0x4C41_5049;
 const OWNER_NVME: u32 = 0x454D_564E;
+const OWNER_XHCI: u32 = 0x4943_4858;
 const OWNER_PAGE_TABLE: u32 = 2;
 const CONTEXT_VALID: u32 = 1;
 const LEDGER_FLAGS: u32 = PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX;
@@ -54,6 +56,10 @@ static mut RECORDS: Records = unsafe { zeroed() };
 extern "sysv64" {
     static apic_info_record: u8;
     static nvme_info_record: u64;
+    static xhci_info_record: PciXhciInfo;
+    static xhci_claim_status: u32;
+    static mut xhci_mapping_status: u32;
+    static xhci_mmio_handle: u8;
     static lapic_claim_status: u32;
     static lapic_mapping_policy_status: u32;
     static nvme_claim_status: u32;
@@ -324,6 +330,25 @@ pub unsafe fn kernel_device_registers_map(build: u32) -> u32 {
         } else {
             c"Project Assembly: NVMe BAR0 register page mapping unavailable\r\n"
         });
+    }
+
+    if build == 0 && word!(xhci_claim_status, u32) == 1 {
+        // SAFETY: the record is resident and complete.
+        let info = unsafe { (address!(xhci_info_record) as *const PciXhciInfo).read() };
+        let mapped = (0..info.bytes / PAGE).all(|index| {
+            map(&mut Page {
+                address: info.base.wrapping_add(index * PAGE),
+                owner: OWNER_XHCI,
+                validator: address!(nvme_mapping_target_validate),
+                handle: address!(xhci_mmio_handle),
+                records: &mut *records,
+                refreshed: &mut refreshed,
+            })
+        });
+        publish(address!(xhci_mapping_status), mapped);
+        if !mapped {
+            print(c"Project Assembly: USB controller register mapping unavailable\r\n");
+        }
     }
 
     // Without a mapping the registry is still stale, because building the

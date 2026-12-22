@@ -395,6 +395,8 @@ class QemuBootHarnessTests(unittest.TestCase):
             NVME_LBA0_MARKER,
             "Project Assembly: NVMe wrote LBA 1 and read it back identical",
             EXT4_SUPERBLOCK_MARKER, EXT4_FILE_MARKER, EXT4_WRITE_MARKER,
+            "Project Assembly: USB controller started and answered a command",
+            "Project Assembly: USB devices found (hex): 0000000000000002",
             EXT4_NAMESPACE_PREFIX, EXT4_DIRECTORIES_DEFERRED_MARKER,
         }
         kernel_markers = tuple(m for m in BOOT_PROGRESS_MARKERS if m not in elsewhere)
