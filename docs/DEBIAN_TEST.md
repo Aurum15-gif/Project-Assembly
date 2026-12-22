@@ -33,10 +33,12 @@ deploy this fixture as a real system. QEMU has no network device.
 
 The fixture builder installs a fixed SHA-512-crypt password hash for the
 disposable account, disables password/account expiry for the fixture user,
-and verifies that the account is active in the source tree,
-and compares the exact passwd and shadow records in the completed ext4 image
-against the expected fixture values. The harness copies the disk and firmware variable
-store before booting; it never modifies the source image. After the login
+and verifies the exact passwd and shadow records in the completed ext4 image.
+It also writes the `ttyS0` entry to `/etc/securetty` before creating the
+filesystem and verifies that entry in the packed image; creating a new file
+inside Debian's large `/etc` directory during boot is not supported yet.
+The harness copies the disk and firmware variable store before booting; it never
+modifies the source image. After the login
 prompt, it queues the username and password as separate carriage-return-
 terminated lines, allowing getty to hand off to login before the password is
 consumed. It then waits for a shell prompt and sends a printf command whose
