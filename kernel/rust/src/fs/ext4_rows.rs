@@ -569,7 +569,7 @@ pub unsafe extern "sysv64" fn ext4_reclaim_metadata_rows(
     #[cfg(target_os = "none")]
     unsafe {
         reclaim_metadata_rows_inner(namespace, protected, desired,
-            |row| super::ext4_user::is_mapped(row))
+            |row| unsafe { super::ext4_user::is_mapped(row) })
     }
     #[cfg(not(target_os = "none"))]
     unsafe { reclaim_metadata_rows_inner(namespace, protected, desired, |_| false) }
@@ -591,7 +591,7 @@ pub unsafe extern "sysv64" fn ext4_reclaim_regular_rows(
     #[cfg(target_os = "none")]
     unsafe {
         reclaim_metadata_rows_inner(namespace, protected, desired,
-            |row| super::ext4_user::is_mapped(row))
+            |row| unsafe { super::ext4_user::is_mapped(row) })
     }
     #[cfg(not(target_os = "none"))]
     unsafe { reclaim_metadata_rows_inner(namespace, protected, desired, |_| false) }
