@@ -70,12 +70,15 @@ def picture_fault(ppm: bytes) -> str | None:
 
 
 def program_output(output: str, lines: int = 20) -> str:
-    """The last lines that programs wrote, or the kernel wrote about init."""
+    """The last lines that programs wrote, or the kernel wrote about init or
+    the fault that stopped it."""
     _, begin, rest = output.partition(BUSYBOX_SCRIPT_BEGIN)
     kept = [
         line for line in (begin + rest).splitlines()
         if line.strip() not in ("", "A", "B")
-        and (not line.startswith("Project Assembly:") or ": init:" in line)
+        and (not line.startswith("Project Assembly:") or any(
+            word in line for word in (": init:", "fatal", "exception", "fault-frame")
+        ))
     ]
     return "\n".join(kept[-lines:])
 

@@ -3862,10 +3862,9 @@ class SyscallBoundaryReclaimTests(unittest.TestCase):
         for index in range(1, 6):
             self.assertNotEqual(self.inode_at(index), 0, index)
             self.assertEqual(self.protected[index], 1, index)
-        # The first two eligible unpinned rows are reclaimed to make room.
-        self.assertEqual(self.inode_at(6), 0)
-        self.assertEqual(self.inode_at(7), 0)
-        self.assertNotEqual(self.inode_at(8), 0)
+        # The first eligible unpinned rows make room for the paths of one call.
+        self.assertEqual([self.inode_at(index) for index in range(6, 22)], [0] * 16)
+        self.assertNotEqual(self.inode_at(22), 0)
 
     def test_reclamation_is_disabled_for_sparse_dirty_writeback_failed_or_low_water_state(self):
         gates = (
@@ -3882,7 +3881,7 @@ class SyscallBoundaryReclaimTests(unittest.TestCase):
                 self.assertNotEqual(self.inode_at(2), 0)
 
         self.setUp()
-        c.c_uint32.from_address(self.namespace_base + 48).value = 126
+        c.c_uint32.from_address(self.namespace_base + 48).value = 112
         self.reclaim()
         self.assertNotEqual(self.inode_at(1), 0)
         self.assertNotEqual(self.inode_at(2), 0)

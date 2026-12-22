@@ -482,8 +482,9 @@ capacity are eligible, and reclamation is disabled for dirty namespaces
 or uncertain writeback. It clears the row and timestamps; volatile atime
 may be lost on eviction. A zero inode denotes a hole beneath the table's
 high-water count. Discovery and creation reuse holes without moving other
-rows, and failed discovery leaves the slot unpublished. Two slots cover
-the existing multi-name operations without eviction inside a syscall.
+rows, and failed discovery leaves the slot unpublished. Sixteen free
+slots cover the directories, links and files on the way of one path, or of the
+two paths of a rename, without eviction inside a syscall.
 If all candidates are pinned, further discovery can still fail.
 
 M482 adds lookup flag bit 4 for streaming original directory blocks.

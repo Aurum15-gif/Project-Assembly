@@ -627,6 +627,11 @@ macro_rules! kernel_symbol_pointer {
 #[cfg(not(test))]
 pub(super) use kernel_symbol_pointer;
 
+/// The rows that are free when a system call starts. A path needs one for every
+/// directory, link and file on its way that has none yet: `/lib` alone is a link
+/// to two directories on Debian.
+#[cfg(not(test))]
+const ROWS_PER_CALL: u32 = 16;
 const RECLAIM_FD_IN_USE: u64 = 12;
 const RECLAIM_FD_DIR_NODE: u64 = 0;
 const RECLAIM_FD_NODE: u64 = 24;
@@ -870,7 +875,7 @@ pub unsafe extern "sysv64" fn ext4_reclaim_at_syscall_boundary() {
     let namespace = namespace_pointer as u64;
     // SAFETY: the count word lies in the fixed namespace header.
     let count = unsafe { r32(namespace + NAMESPACE_COUNT) };
-    if count < MAX_NODES - 1 {
+    if count <= MAX_NODES - ROWS_PER_CALL {
         return;
     }
 
@@ -919,7 +924,7 @@ pub unsafe extern "sysv64" fn ext4_reclaim_at_syscall_boundary() {
     // SAFETY: the namespace, 128-byte pin map and desired free-row count
     // satisfy the established ext4_reclaim_metadata_rows ABI.
     let _free_rows = unsafe {
-        ext4_reclaim_metadata_rows(namespace, protected as u64, 2)
+        ext4_reclaim_metadata_rows(namespace, protected as u64, ROWS_PER_CALL)
     };
 }
 

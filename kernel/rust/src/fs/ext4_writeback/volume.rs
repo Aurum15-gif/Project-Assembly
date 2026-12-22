@@ -81,7 +81,9 @@ impl Space {
         let page = unsafe { &mut *page };
         // Blocks of 1 KiB leave block zero to a boot loader.
         let (block, start) = if volume.block_size as usize == START { (1, 0) } else { (0, START) };
-        volume.read(block, page)?;
+        // The device is mapped only in the kernel's address space.
+        // SAFETY: the read touches only the static page and the device.
+        unsafe { super::super::ext4_user::with_kernel_root(|| volume.read(block, page)) }?;
         let word = |offset: usize| {
             let bytes = page.0.get(start + offset..).and_then(|bytes| bytes.first_chunk());
             bytes.map(|bytes| u32::from_le_bytes(*bytes)).ok_or(Refusal::Damaged)
