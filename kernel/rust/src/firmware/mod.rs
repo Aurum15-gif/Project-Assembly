@@ -7,6 +7,7 @@ pub mod fadt;
 pub mod inventory;
 pub mod madt;
 pub mod mcfg;
+pub mod report;
 pub mod uefi;
 pub mod usable;
 

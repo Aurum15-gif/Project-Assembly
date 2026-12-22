@@ -11,12 +11,9 @@ default rel
 %include "bootinfo.inc"
 %include "include/cpu_info.inc"
 %include "include/acpi_info.inc"
-%include "include/fadt_info.inc"
 %include "include/pci_info.inc"
 %include "include/ext4_info.inc"
 %include "include/madt_info.inc"
-%include "include/mcfg_info.inc"
-%include "include/aml_info.inc"
 %include "include/memory_info.inc"
 %include "include/page_allocator.inc"
 %include "include/page_access.inc"
@@ -54,6 +51,7 @@ EXTERN kernel_first_programs_run
 EXTERN kernel_interrupts_check
 EXTERN kernel_processors_launch
 EXTERN kernel_processors_online
+EXTERN kernel_firmware_tables_report
 EXTERN kernel_root_start
 EXTERN kernel_processors_memory_map
 EXTERN kernel_device_registers_map
@@ -197,12 +195,9 @@ extern arch_serial_write_hex64
 extern kernel_scheduler_init
 extern cpu_detect
 extern acpi_discover
-extern fadt_parse
 extern pci_enumerate
 extern pci_find_nvme
 extern madt_parse
-extern mcfg_parse
-extern aml_inventory_system_tables
 extern memory_map_inventory
 extern memory_map_plan_usable
 extern direct_map_plan_build
@@ -1994,118 +1989,10 @@ kernel_entry:
 .memory_map_done:
 
 
-    ; Inventory checksum-validated PCIe ECAM apertures from the ACPI MCFG.
-    ; This is metadata-only: no aperture is mapped or accessed at this stage.
-    mov rdi, [rel acpi_info_record + ACPI_INFO.mcfg_address]
-    test rdi, rdi
-    jz .mcfg_unavailable
-    lea rsi, [rel mcfg_info_record]
-    call mcfg_parse
-    test eax, eax
-    jnz .mcfg_invalid
-    cmp dword [rel mcfg_info_record + MCFG_INFO.entry_count], 0
-    je .mcfg_empty
-    test dword [rel mcfg_info_record + MCFG_INFO.flags], (1 << MCFG_FLAG_PARTIAL)
-    jnz .mcfg_partial
-    lea rdi, [rel serial_mcfg_discovery]
-    call arch_serial_write
-    jmp .mcfg_done
-.mcfg_partial:
-    lea rdi, [rel serial_mcfg_partial]
-    call arch_serial_write
-    jmp .mcfg_done
-.mcfg_empty:
-    lea rdi, [rel serial_mcfg_empty]
-    call arch_serial_write
-    jmp .mcfg_done
-.mcfg_invalid:
-    lea rdi, [rel serial_mcfg_invalid]
-    call arch_serial_write
-    jmp .mcfg_done
-.mcfg_unavailable:
-    lea rdi, [rel serial_mcfg_unavailable]
-    call arch_serial_write
-.mcfg_done:
-
-    ; Parse selected FADT power-management metadata. The FADT was range-checked
-    ; during ACPI discovery; its DSDT is independently checked against the same
-    ; saved map before its header or AML payload is read.
-    mov rdi, [rel acpi_info_record + ACPI_INFO.fadt_address]
-    test rdi, rdi
-    jz .fadt_unavailable
-    lea rsi, [rel fadt_info_record]
-    mov rdx, [r12 + BI_MEMORY_MAP]
-    mov rcx, [r12 + BI_MEMORY_MAP_SIZE]
-    mov r8, [r12 + BI_MEMORY_DESCRIPTOR_SIZE]
-    call fadt_parse
-    test eax, eax
-    jnz .fadt_invalid
-    lea rdi, [rel serial_fadt_discovery]
-    call arch_serial_write
-    jmp .fadt_done
-.fadt_invalid:
-    lea rdi, [rel serial_fadt_invalid]
-    call arch_serial_write
-    jmp .fadt_done
-.fadt_unavailable:
-    lea rdi, [rel serial_fadt_unavailable]
-    call arch_serial_write
-.fadt_done:
-
-    ; Inventory the validated DSDT and SSDT AML byte ranges. This pass is
-    ; strictly read-only, bounded to 4 MiB total, and never evaluates AML.
+    ; Read and report the PCIe, power-management and AML firmware tables.
     lea rdi, [rel acpi_info_record]
-    lea rsi, [rel fadt_info_record]
-    lea rdx, [rel aml_system_info_record]
-    call aml_inventory_system_tables
-    test eax, eax
-    jnz .aml_unavailable
-    cmp dword [rel aml_system_info_record + AML_SYSTEM_INFO.table_count], 0
-    je .aml_unavailable
-    test dword [rel aml_system_info_record + AML_SYSTEM_INFO.flags], (1 << AML_SYSTEM_FLAG_PARTIAL)
-    jnz .aml_partial
-    lea rdi, [rel serial_aml_complete]
-    call arch_serial_write
-    jmp .aml_done
-.aml_partial:
-    lea rdi, [rel serial_aml_partial]
-    call arch_serial_write
-    jmp .aml_done
-.aml_unavailable:
-    lea rdi, [rel serial_aml_unavailable]
-    call arch_serial_write
-.aml_done:
-
-
-
-    ; Capture basic processor identity and feature information directly from
-    ; CPUID. These fields are diagnostic hints; feature use remains gated by
-    ; later architecture initialization.
-    xor eax, eax
-    cpuid
-    mov [r12 + BI_CPU_VENDOR], ebx
-    mov [r12 + BI_CPU_VENDOR + 4], edx
-    mov [r12 + BI_CPU_VENDOR + 8], ecx
-    mov r10d, eax                       ; highest supported basic CPUID leaf
-    mov eax, 1
-    xor ecx, ecx
-    cpuid
-    mov [r12 + BI_CPU_SIGNATURE], eax
-    mov [r12 + BI_CPU_FEATURES_ECX], ecx
-    mov [r12 + BI_CPU_FEATURES_EDX], edx
-    shr ebx, 16
-    and ebx, 0xFF
-    mov [r12 + BI_CPU_LOGICAL_HINT], ebx
-    cmp r10d, 7
-    jb .no_leaf7
-    mov eax, 7
-    xor ecx, ecx
-    cpuid
-    mov [r12 + BI_CPU_EXT_FEATURES_EBX], ebx
-    jmp .cpu_done
-.no_leaf7:
-    mov dword [r12 + BI_CPU_EXT_FEATURES_EBX], 0
-.cpu_done:
+    mov rsi, r12
+    call kernel_firmware_tables_report
 
     ; The borrowed GOP mapping is available until the root handoff.
     lea rdi, [r12 + BI_FRAMEBUFFER_BASE]
@@ -2168,16 +2055,6 @@ serial_cpu_discovery:
     db 'Project Assembly: CPU capability discovery complete', 13, 10, 0
 serial_acpi_discovery:
     db 'Project Assembly: ACPI root tables validated', 13, 10, 0
-serial_mcfg_discovery:
-    db 'Project Assembly: PCIe ECAM allocation inventory complete; windows not mapped', 13, 10, 0
-serial_mcfg_partial:
-    db 'Project Assembly: PCIe ECAM inventory partial; invalid/overlapping or excess windows excluded', 13, 10, 0
-serial_mcfg_empty:
-    db 'Project Assembly: ACPI MCFG table has no valid ECAM windows', 13, 10, 0
-serial_mcfg_invalid:
-    db 'Project Assembly: ACPI MCFG table failed validation', 13, 10, 0
-serial_mcfg_unavailable:
-    db 'Project Assembly: ACPI MCFG table not present', 13, 10, 0
 serial_pci_discovery:
     db 'Project Assembly: PCI configuration scan complete', 13, 10, 0
 serial_nvme_found:
@@ -2200,18 +2077,6 @@ serial_madt_invalid:
     db 'Project Assembly: MADT parse failed validation', 13, 10, 0
 serial_madt_unavailable:
     db 'Project Assembly: MADT not present', 13, 10, 0
-serial_fadt_discovery:
-    db 'Project Assembly: FADT metadata parsed', 13, 10, 0
-serial_fadt_invalid:
-    db 'Project Assembly: FADT parse failed validation', 13, 10, 0
-serial_fadt_unavailable:
-    db 'Project Assembly: FADT not present', 13, 10, 0
-serial_aml_complete:
-    db 'Project Assembly: AML namespace inventory complete', 13, 10, 0
-serial_aml_partial:
-    db 'Project Assembly: AML namespace inventory partial or limited', 13, 10, 0
-serial_aml_unavailable:
-    db 'Project Assembly: no validated AML tables available', 13, 10, 0
 serial_memory_map_complete:
     db 'Project Assembly: physical memory inventory complete', 13, 10, 0
 serial_memory_map_partial:
@@ -2501,8 +2366,6 @@ alignb 16
 acpi_info_record:
     resb ACPI_INFO_size
 alignb 16
-fadt_info_record:
-    resb FADT_INFO_size
 alignb 16
 pci_info_record:
     resb PCI_INFO_size
@@ -2605,11 +2468,7 @@ alignb 8
 lapic_mmio_handle:
     resb MMIO_REGISTRY_HANDLE_size
 alignb 16
-mcfg_info_record:
-    resb MCFG_INFO_size
 alignb 16
-aml_system_info_record:
-    resb AML_SYSTEM_INFO_size
 alignb 16
 memory_map_info_record:
     resb MEMORY_MAP_INFO_size

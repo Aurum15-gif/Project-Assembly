@@ -1,5 +1,4 @@
-//! FADT summary shared with NASM callers. Mirrors `FADT_INFO` in
-//! include/fadt_info.inc; compile-time assertions keep the layouts in step.
+//! FADT summary filled by `fadt_parse`.
 
 use core::mem::{offset_of, size_of};
 

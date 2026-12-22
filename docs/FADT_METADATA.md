@@ -49,7 +49,7 @@ ready for use.
 
 ## ABI
 
-`include/fadt_info.inc` defines an 88-byte `FADT_INFO` record. Its `flags` field
+`kernel/rust/src/fadt_info.rs` defines an 88-byte `FADT_INFO` record. Its `flags` field
 contains parser results (`VALID`, `HW_REDUCED`, `DSDT_VALID`, `PM_TIMER_GAS`, and
 `PM_TIMER_GAS_INVALID`). The distinct `fadt_flags` field retains the raw 32-bit flags
 from the firmware table. The FADT and referenced DSDT ranges are checked against the preserved UEFI
