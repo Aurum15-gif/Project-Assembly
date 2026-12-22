@@ -126,6 +126,10 @@ for policy in /etc/pam.d/login /etc/pam.d/common-auth /etc/pam.d/common-account;
     fi
 done
 echo PA_DEBIAN_LOGIN_DIAGNOSTICS_END
+# Trace the dynamic loader while stock login loads its PAM modules. This
+# distinguishes an authentication failure from a missing module dependency
+# without changing the PAM stack or bypassing credential verification.
+export LD_DEBUG=libs
 # PAM conversation opens /dev/tty, not merely stdin. If getty left the
 # terminal attached to a different/no session, create a session leader and
 # acquire the already-open serial terminal before starting stock login.
