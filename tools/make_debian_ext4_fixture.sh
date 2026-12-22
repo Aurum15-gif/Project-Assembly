@@ -140,10 +140,10 @@ if [[ ! -f "$LOGIN_PAM" ]]; then
     echo 'Debian PAM login policy is missing.' >&2
     exit 1
 fi
-sed -i '/^auth[[:space:]].*pam_nologin\\.so$/a auth optional pam_exec.so stdout /usr/bin/echo PA_DEBIAN_PAM_PRE' "$LOGIN_PAM"
-sed -i '/^auth[[:space:]].*pam_nologin\\.so$/a auth optional pam_exec.so stdout /usr/bin/printenv PAM_USER' "$LOGIN_PAM"
-sed -i '/^auth[[:space:]].*pam_nologin\\.so$/a auth optional pam_exec.so stdout /usr/bin/printenv PAM_TTY' "$LOGIN_PAM"
-sed -i '/^auth[[:space:]].*pam_nologin\\.so$/a auth optional pam_exec.so stdout /usr/bin/getent passwd stage7' "$LOGIN_PAM"
+sed -i '/^auth[[:space:]].*pam_nologin\.so$/a auth optional pam_exec.so stdout /usr/bin/echo PA_DEBIAN_PAM_PRE' "$LOGIN_PAM"
+sed -i '/^auth[[:space:]].*pam_nologin\.so$/a auth optional pam_exec.so stdout /usr/bin/printenv PAM_USER' "$LOGIN_PAM"
+sed -i '/^auth[[:space:]].*pam_nologin\.so$/a auth optional pam_exec.so stdout /usr/bin/printenv PAM_TTY' "$LOGIN_PAM"
+sed -i '/^auth[[:space:]].*pam_nologin\.so$/a auth optional pam_exec.so stdout /usr/bin/getent passwd stage7' "$LOGIN_PAM"
 sed -i '/^@include common-auth$/a auth optional pam_exec.so stdout /usr/bin/echo PA_DEBIAN_COMMON_AUTH_OK' "$LOGIN_PAM"
 grep -Fxq 'auth optional pam_exec.so stdout /usr/bin/echo PA_DEBIAN_PAM_PRE' "$LOGIN_PAM"
 grep -Fxq 'auth optional pam_exec.so stdout /usr/bin/printenv PAM_USER' "$LOGIN_PAM"
