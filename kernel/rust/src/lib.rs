@@ -32,6 +32,7 @@ pub mod mm;
 mod nasm;
 pub mod paging_flags;
 pub mod pci_info;
+pub mod process;
 pub mod scheduler;
 pub mod syscall;
 pub mod user_capabilities;

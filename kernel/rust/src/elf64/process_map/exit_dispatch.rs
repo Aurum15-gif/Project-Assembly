@@ -3,6 +3,8 @@
 use super::{ProcessState, PROCESS_STATE_RETAINED_FLAGS};
 use crate::cpu::user_descriptors::{USER_CS_SELECTOR, USER_DS_SELECTOR, USER_SYSCALL_VECTOR};
 use crate::irq_frame::IrqFrame;
+#[cfg(target_os = "none")]
+use crate::process::kernel as process;
 use crate::mm::records::{
     PagingSpaceInfo, PAGING_SPACE_FLAG_EVER_ACTIVATED, PAGING_SPACE_FLAG_SEALED,
     PAGING_SPACE_FLAG_VALID,
@@ -21,6 +23,7 @@ fn exit_preflight_valid(
     frame: &IrqFrame,
     state: &ProcessState,
     cr3: u64,
+    process_root: u64,
     exit_count: u64,
     space_flags: Option<u32>,
 ) -> bool {
@@ -29,7 +32,7 @@ fn exit_preflight_valid(
         && frame.ss == u64::from(USER_DS_SELECTOR)
         && exit_count == 0
         && state.flags == PROCESS_STATE_RETAINED_FLAGS
-        && cr3 & !0xfff == state.root_physical
+        && cr3 & !0xfff == process_root
         && state.space_info != 0
         && space_flags == Some(ACTIVE_SPACE_FLAGS)
         && state.root_set != 0
@@ -43,8 +46,9 @@ unsafe extern "sysv64" {
 }
 
 /// Validate the normalized CPL3 syscall frame and the active process root,
-/// reclaim ext4 rows at the syscall boundary, then run the system call. An
-/// exit rewrites the frame to resume on the kernel-root trampoline.
+/// reclaim ext4 rows at the syscall boundary, then run the system call. The
+/// frame then belongs to whichever process continues. The end of the first
+/// process rewrites it to resume on the kernel-root trampoline.
 ///
 /// # Safety
 /// frame must be the writable, kernel-owned normalized IRQ frame passed by
@@ -85,19 +89,27 @@ pub unsafe extern "sysv64" fn kernel_user_exit_handler(frame: *mut IrqFrame) -> 
     let exit_count = unsafe {
         core::ptr::read_volatile(crate::syscall::process_reset::exit_count_pointer())
     };
-    if !exit_preflight_valid(frame_ref, state, cr3, exit_count, space_flags) {
+    let process_root = process::current_root(state.root_physical);
+    if !exit_preflight_valid(frame_ref, state, cr3, process_root, exit_count, space_flags) {
         return INVALID;
     }
 
-    // SAFETY: the reclaimer operates only on the pinned kernel ext4 snapshot
-    // and descriptor rows at the serialized syscall boundary.
-    unsafe { ext4_reclaim_at_syscall_boundary() };
-
     // SAFETY: the frame pointer was checked above and the entry stub
     // exclusively owns this normalized interrupt frame.
-    let result = crate::syscall::dispatch::kernel_user_dispatch(unsafe { &mut *frame });
-    if result != crate::syscall::dispatch::EXIT {
-        return HANDLED;
+    let registers = unsafe { &mut *frame };
+    loop {
+        // SAFETY: the reclaimer operates only on the pinned kernel ext4
+        // snapshot and descriptor rows at the serialized syscall boundary.
+        unsafe { ext4_reclaim_at_syscall_boundary() };
+
+        let number = registers.rax;
+        let result = crate::syscall::dispatch::kernel_user_dispatch(registers);
+        let ended = result == crate::syscall::dispatch::EXIT;
+        match process::finish_call(registers, number, ended) {
+            process::Next::Return => return HANDLED,
+            process::Next::Call => {}
+            process::Next::Stop => break,
+        }
     }
 
     let trampoline: u64;
@@ -149,6 +161,7 @@ mod tests {
             &valid_frame(),
             &valid_state(),
             0x2abc,
+            0x2000,
             0,
             Some(ACTIVE_SPACE_FLAGS),
         ));
@@ -164,6 +177,7 @@ mod tests {
             &frame,
             &state,
             0x2000,
+            0x2000,
             0,
             Some(ACTIVE_SPACE_FLAGS),
         ));
@@ -174,6 +188,7 @@ mod tests {
             &frame,
             &state,
             0x2000,
+            0x2000,
             0,
             Some(ACTIVE_SPACE_FLAGS),
         ));
@@ -183,6 +198,7 @@ mod tests {
         assert!(!exit_preflight_valid(
             &frame,
             &state,
+            0x2000,
             0x2000,
             0,
             Some(ACTIVE_SPACE_FLAGS),
@@ -198,6 +214,7 @@ mod tests {
             &frame,
             &state,
             0x2000,
+            0x2000,
             1,
             Some(ACTIVE_SPACE_FLAGS),
         ));
@@ -206,6 +223,7 @@ mod tests {
         assert!(!exit_preflight_valid(
             &frame,
             &state,
+            0x2000,
             0x2000,
             0,
             Some(ACTIVE_SPACE_FLAGS),
@@ -221,14 +239,16 @@ mod tests {
             &frame,
             &state,
             0x5000,
+            0x2000,
             0,
             Some(ACTIVE_SPACE_FLAGS),
         ));
 
-        assert!(!exit_preflight_valid(&frame, &state, 0x2000, 0, None));
+        assert!(!exit_preflight_valid(&frame, &state, 0x2000, 0x2000, 0, None));
         assert!(!exit_preflight_valid(
             &frame,
             &state,
+            0x2000,
             0x2000,
             0,
             Some(PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_SEALED),
@@ -238,6 +258,7 @@ mod tests {
         assert!(!exit_preflight_valid(
             &frame,
             &state,
+            0x2000,
             0x2000,
             0,
             Some(ACTIVE_SPACE_FLAGS),
@@ -249,6 +270,7 @@ mod tests {
             &frame,
             &state,
             0x2000,
+            0x2000,
             0,
             Some(ACTIVE_SPACE_FLAGS),
         ));
@@ -258,6 +280,7 @@ mod tests {
         assert!(!exit_preflight_valid(
             &frame,
             &state,
+            0x2000,
             0x2000,
             0,
             Some(ACTIVE_SPACE_FLAGS),

@@ -2,10 +2,12 @@
 
 #[allow(non_upper_case_globals)]
 #[no_mangle]
+#[cfg_attr(target_os = "none", link_section = ".bss.process_state")]
 pub static mut kernel_user_sched_policy: u8 = 0;
 
 #[allow(non_upper_case_globals)]
 #[no_mangle]
+#[cfg_attr(target_os = "none", link_section = ".bss.process_state")]
 pub static mut kernel_user_nice: i32 = 0;
 
 #[cfg(target_os = "none")]

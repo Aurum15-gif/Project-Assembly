@@ -16,6 +16,7 @@ const ESRCH: i64 = -3;
 const E2BIG: i64 = -7;
 const ENOEXEC: i64 = -8;
 const EBADF: i64 = -9;
+#[cfg(not(target_os = "none"))]
 const EAGAIN: i64 = -11;
 const ENOMEM: i64 = -12;
 const EFAULT: i64 = -14;
@@ -86,10 +87,12 @@ fn mknod(mode: u32, path: u64) -> Result<i64, i64> {
     }
 }
 
-/// kcmp(pid1, pid2, type, fd1, fd2) for the single process. Only descriptors
+/// kcmp(pid1, pid2, type, fd1, fd2) for the calling process. Only descriptors
 /// can differ; unequal ones get a fixed order.
 fn kcmp(pid1: u32, pid2: u32, kind: u32, fd1: u64, fd2: u64) -> Result<i64, i64> {
+    let caller = |pid| super::task_identity::caller_as_one(u64::from(pid)) as u32;
     let own = |pid| pid == 0 || pid == INIT_PID;
+    let (pid1, pid2) = (caller(pid1), caller(pid2));
     require(own(pid1) && own(pid2), ESRCH)?;
     match kind {
         0 => {
@@ -201,9 +204,17 @@ fn io_uring_setup(entries: u32, params: u64) -> Result<i64, i64> {
     Err(ENOSYS)
 }
 
-/// clone rejects the same flag combinations as Linux. No second task can be
-/// created yet, so valid requests report the task limit.
-fn clone(flags: u32) -> Result<i64, i64> {
+/// Create a process. A thread reports the task limit, as do tests outside the
+/// kernel.
+fn new_process(_frame: &IrqFrame) -> Result<i64, i64> {
+    #[cfg(target_os = "none")]
+    return Ok(crate::process::kernel::create(_frame));
+    #[cfg(not(target_os = "none"))]
+    Err(EAGAIN)
+}
+
+/// clone rejects the same flag combinations as Linux.
+fn clone_flags(flags: u32) -> Result<(), i64> {
     const VM: u32 = 0x100;
     const FS: u32 = 0x200;
     const SIGHAND: u32 = 0x800;
@@ -212,8 +223,7 @@ fn clone(flags: u32) -> Result<i64, i64> {
     let has = |bits| flags & bits != 0;
     require(!has(THREAD) || has(SIGHAND), EINVAL)?;
     require(!has(SIGHAND) || has(VM), EINVAL)?;
-    require(!has(FS) || !has(NEWNS_OR_NEWUSER), EINVAL)?;
-    Err(EAGAIN)
+    require(!has(FS) || !has(NEWNS_OR_NEWUSER), EINVAL)
 }
 
 /// Consoles, pipes and eventfds carry no extended attributes.
@@ -370,8 +380,8 @@ fn answer(frame: &IrqFrame) -> Option<Result<i64, i64>> {
             fd_xattr(a, frame.rax == nr::FLISTXATTR)
         }
 
-        nr::FORK | nr::VFORK => Err(EAGAIN),
-        nr::CLONE => clone(a as u32),
+        nr::FORK | nr::VFORK => new_process(frame),
+        nr::CLONE => clone_flags(a as u32).and_then(|()| new_process(frame)),
         nr::CLONE3 => require(b >= 64, EINVAL)
             .and_then(|()| require(b <= PAGE_SIZE, E2BIG))
             .and_then(|()| readable(a, b))

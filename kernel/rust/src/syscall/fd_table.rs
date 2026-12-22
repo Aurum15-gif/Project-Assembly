@@ -531,6 +531,19 @@ pub fn get_status_flags(fd: u64) -> i64 {
     O_RDWR
 }
 
+/// Finish a read or write that found a pipe or eventfd not ready: unless the
+/// open file is non-blocking, the call is made again when another process has
+/// done something.
+#[cfg(not(test))]
+pub(crate) fn wait_if_blocking(fd: u64, result: i64) -> i64 {
+    #[cfg(target_os = "none")]
+    if result == -11 && get_status_flags(fd) & i64::from(O_NONBLOCK) == 0 {
+        crate::process::kernel::wait_for_others();
+    }
+    let _ = fd;
+    result
+}
+
 /// Linux fcntl(F_SETFL): update only the mutable O_NONBLOCK status bit.
 pub fn set_status_flags(fd: u64, flags: u64) -> i64 {
     // The syscall ABI supplies an unsigned-int descriptor.

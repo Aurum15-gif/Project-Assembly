@@ -1,6 +1,6 @@
 ; /init probe: a static x86-64 ELF executable started from the ext4 snapshot.
 ; Assemble with `nasm -f bin`. It checks the Linux entry stack, process
-; memory syscalls, descriptor behavior and pidfd self-process operations,
+; memory syscalls, child processes, descriptor behavior and pidfd self-process operations,
 ; prints PA_INIT_PROBE_OK and exits with status 6 + argc. As /init, argv is
 ; {"/init"} (status 7); as a script interpreter, argv is
 ; {"/init-link", "-x  y", "/init"} (status 9). A failed check prints
@@ -26,7 +26,12 @@ org 0x400000
 %define SYS_MPROTECT     10
 %define SYS_MUNMAP       11
 %define SYS_BRK          12
+%define SYS_PIPE         22
+%define SYS_SCHED_YIELD  24
 %define SYS_GETPID       39
+%define SYS_FORK         57
+%define SYS_VFORK        58
+%define SYS_WAIT4        61
 %define SYS_GETPPID      110
 %define SYS_GETPGRP      111
 %define SYS_GETPGID      121
@@ -624,6 +629,93 @@ _start:
     cmp rax, -22                    ; -EINVAL
     jne fail
 
+    ; A child has its own memory, waits for the pipe and reports its status.
+    lea rdi, [pipe_ends]
+    mov eax, SYS_PIPE
+    syscall
+    mov edi, 65
+    test rax, rax
+    jnz fail
+    mov eax, SYS_FORK
+    syscall
+    test rax, rax
+    jz .child
+    mov rbp, rax
+    mov edi, 66
+    cmp rax, 1
+    jle fail
+    mov eax, SYS_SCHED_YIELD          ; The child now waits for the pipe.
+    syscall
+    mov edi, [pipe_ends + 4]
+    lea rsi, [str_home]
+    mov edx, 1
+    mov eax, SYS_WRITE
+    syscall
+    mov edi, 67
+    cmp rax, 1
+    jne fail
+    call wait_child
+    mov edi, 68
+    cmp rax, rbp
+    jne fail
+    mov edi, 69
+    cmp dword [child_status], 42 << 8
+    jne fail
+    mov edi, 70
+    cmp dword [shared_word], 0
+    jne fail
+
+    ; A vfork child borrows the memory; the parent continues after it ends.
+    mov eax, SYS_VFORK
+    syscall
+    test rax, rax
+    jnz .vfork_parent
+    inc dword [shared_word]
+    mov edi, 3
+    mov eax, SYS_EXIT_GROUP
+    syscall
+    ud2
+.child:
+    inc dword [shared_word]
+    mov eax, SYS_GETPID
+    syscall
+    mov edi, 1
+    cmp rax, 1
+    je .child_exit
+    mov eax, SYS_GETPPID
+    syscall
+    mov edi, 2
+    cmp rax, 1
+    jne .child_exit
+    mov edi, [pipe_ends]
+    lea rsi, [child_status]
+    mov edx, 1
+    mov eax, SYS_READ
+    syscall
+    mov edi, 3
+    cmp rax, 1
+    jne .child_exit
+    mov edi, 4
+    cmp byte [child_status], 'H'
+    jne .child_exit
+    mov edi, 42
+.child_exit:
+    mov eax, SYS_EXIT_GROUP
+    syscall
+    ud2
+.vfork_parent:
+    mov edi, 71
+    cmp dword [shared_word], 1
+    jne fail
+    call wait_child
+    mov edi, 72
+    cmp dword [child_status], 3 << 8
+    jne fail
+    call wait_child
+    mov edi, 73
+    cmp rax, -10                    ; -ECHILD
+    jne fail
+
     mov edi, 1
     lea rsi, [msg_ok]
     mov edx, msg_ok_len
@@ -634,6 +726,16 @@ _start:
     mov eax, SYS_EXIT_GROUP
     syscall
     ud2
+
+; wait4(-1, &child_status, 0, NULL)
+wait_child:
+    mov rdi, -1
+    lea rsi, [child_status]
+    xor edx, edx
+    xor r10d, r10d
+    mov eax, SYS_WAIT4
+    syscall
+    ret
 
 ; EDI = number of the failed check, used as the exit status.
 fail:
@@ -689,5 +791,8 @@ auxv_table: times 64 dq 0
 aux_seen: dq 0
 rlimit: dq 0, 0
 tls: dq 0x1122334455667788
+pipe_ends: dd 0, 0
+child_status: dd 0
+shared_word: dd 0
 data_end:
 tcb equ data + 0x1000

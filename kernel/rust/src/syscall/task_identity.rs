@@ -6,6 +6,7 @@ pub const PPID_OFFSET: u32 = 8;
 pub const PGID_OFFSET: u32 = 12;
 pub const SID_OFFSET: u32 = 16;
 
+#[cfg(not(target_os = "none"))]
 const ERRNO_EPERM: i64 = -1;
 const ERRNO_ESRCH: i64 = -3;
 const ERRNO_EINVAL: i64 = -22;
@@ -31,6 +32,8 @@ const _: () = {
     assert!(offset_of!(TaskIdentity, sid) == SID_OFFSET as usize);
 };
 
+/// The only process outside the kernel, where these calls are tested.
+#[cfg(not(target_os = "none"))]
 static INIT: TaskIdentity = TaskIdentity {
     pid: 1,
     tid: 1,
@@ -39,11 +42,13 @@ static INIT: TaskIdentity = TaskIdentity {
     sid: 1,
 };
 
+#[cfg(not(target_os = "none"))]
 pub(super) fn current(field: u32, pid: u32) -> i64 {
     // SAFETY: INIT is an aligned immutable record with static lifetime.
     unsafe { kernel_user_task_identity_read(pid, field, 1, &INIT) }
 }
 
+#[cfg(not(target_os = "none"))]
 pub(super) fn setpgid(pid: u32, pgid: i32) -> i64 {
     if pgid < 0 {
         ERRNO_EINVAL
@@ -55,6 +60,41 @@ pub(super) fn setpgid(pid: u32, pgid: i32) -> i64 {
     }
 }
 
+#[cfg(target_os = "none")]
+pub(super) use crate::process::kernel::{new_session as setsid, set_group as setpgid};
+
+/// One identity word of the process `pid`, or of the caller if that is zero.
+#[cfg(target_os = "none")]
+pub(super) fn current(field: u32, pid: u32) -> i64 {
+    let Some(process) = crate::process::kernel::find(pid) else { return ERRNO_ESRCH };
+    let record = TaskIdentity {
+        pid: process.pid, tid: process.pid, ppid: process.parent,
+        pgid: process.group, sid: process.session,
+    };
+    // SAFETY: the record is live and aligned.
+    unsafe { kernel_user_task_identity_read(0, field, 0, &record) }
+}
+
+/// The caller's pid.
+pub(super) fn own_pid() -> u64 {
+    current(PID_OFFSET, 0) as u64
+}
+
+/// Translate a pid argument for the calls that work only on the caller: they
+/// know it as 0 and 1. The first process is out of reach for the others.
+pub(super) fn caller_as_one(pid: u64) -> u64 {
+    if pid as u32 == 0 {
+        pid
+    } else if pid == own_pid() {
+        1
+    } else if pid == 1 {
+        u64::from(u32::MAX >> 1)
+    } else {
+        pid
+    }
+}
+
+#[cfg(not(target_os = "none"))]
 pub(super) fn setsid() -> i64 {
     // The initial task already leads its process group.
     ERRNO_EPERM

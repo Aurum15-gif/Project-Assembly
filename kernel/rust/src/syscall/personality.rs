@@ -2,6 +2,7 @@
 
 const PERSONALITY_QUERY: u32 = u32::MAX;
 
+#[cfg_attr(target_os = "none", link_section = ".bss.process_state")]
 static mut PERSONALITY: u32 = 0;
 
 /// Return the previous personality and store the requested 32-bit value.

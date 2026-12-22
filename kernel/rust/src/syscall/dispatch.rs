@@ -35,7 +35,10 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         nr::SETHOSTNAME | nr::SETDOMAINNAME => utsname::set_utsname_dispatch(frame),
         #[cfg(not(test))]
         nr::REBOOT => reboot::read_from_frame(frame),
-        nr::GETRLIMIT | nr::SETRLIMIT | nr::PRLIMIT64 => rlimit::read_from_frame(frame),
+        nr::PRLIMIT64 => {
+            rlimit::read_from_frame(&IrqFrame { rdi: task::caller_as_one(a), ..*frame })
+        }
+        nr::GETRLIMIT | nr::SETRLIMIT => rlimit::read_from_frame(frame),
         #[cfg(not(test))]
         nr::IOCTL => ioctl_readonly::read_from_frame(frame),
         #[cfg(not(test))]
@@ -102,10 +105,10 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
             }
         }
         nr::UNAME => utsname::kernel_user_uname(a),
-        nr::WAIT4 => wait::wait4(c),
+        nr::WAIT4 => wait::wait4(a, b, c, frame.r10),
         #[cfg(not(test))]
         nr::BRK => super::brk::kernel_user_brk_syscall(a),
-        nr::WAITID => wait::waitid(a, frame.r10),
+        nr::WAITID => wait::waitid(a, b, c, frame.r10, frame.r8),
         #[cfg(not(test))]
         nr::WRITE => return super::write::kernel_user_write(frame),
         #[cfg(not(test))]
@@ -258,10 +261,15 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         nr::RT_SIGPENDING => super::rt_sigpending::pending(a, b),
         nr::SIGALTSTACK => super::sigaltstack::kernel_user_sigaltstack(a, b),
 
-        nr::SCHED_YIELD => 0, // No other runnable user task.
+        #[cfg(target_os = "none")]
+        nr::SCHED_YIELD => crate::process::kernel::give_way(),
+        #[cfg(not(target_os = "none"))]
+        nr::SCHED_YIELD => 0,
+        #[cfg(target_os = "none")]
+        nr::PAUSE => crate::process::kernel::pause(),
         nr::SCHED_SETPARAM | nr::SCHED_SETSCHEDULER => {
             let packed = sched_policy_update::kernel_user_sched_policy_update(
-                frame.rax, a, b, c, sched_policy_state::current_policy(),
+                frame.rax, task::caller_as_one(a), b, c, sched_policy_state::current_policy(),
             );
             sched_policy_state::set_policy((packed >> 32) as u32);
             (packed as u32 as i32) as i64
@@ -270,14 +278,17 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
             // SAFETY: the helper validates its complete output range before writing.
             unsafe {
                 sched_policy_query::kernel_user_sched_policy_query(
-                    a, frame.rax, u64::from(sched_policy_state::current_policy()), b,
+                    task::caller_as_one(a), frame.rax,
+                    u64::from(sched_policy_state::current_policy()), b,
                 )
             }
         }
-        nr::IOPRIO_GET | nr::IOPRIO_SET => super::ioprio::read_from_frame(frame),
+        nr::IOPRIO_GET | nr::IOPRIO_SET => {
+            super::ioprio::read_from_frame(&IrqFrame { rsi: task::caller_as_one(b), ..*frame })
+        },
         nr::GETPRIORITY | nr::SETPRIORITY => {
             let packed = priority::kernel_user_priority_syscall(
-                frame.rax, a, b, c as u32, sched_policy_state::current_nice(),
+                frame.rax, a, task::caller_as_one(b), c as u32, sched_policy_state::current_nice(),
             );
             sched_policy_state::set_nice((packed >> 32) as u32 as i32);
             (packed as u32 as i32) as i64
@@ -286,10 +297,14 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
             sched_priority_range::kernel_user_sched_priority_range(frame.rax, a)
         }
         nr::SCHED_RR_GET_INTERVAL => {
-            sched_rr_interval::kernel_user_sched_rr_interval(a as i64, b)
+            sched_rr_interval::kernel_user_sched_rr_interval(task::caller_as_one(a) as i64, b)
         }
-        nr::SCHED_SETAFFINITY => sched_setaffinity::kernel_user_sched_setaffinity(a, b, c),
-        nr::SCHED_GETAFFINITY => sched_getaffinity::kernel_user_sched_getaffinity(a, b, c),
+        nr::SCHED_SETAFFINITY => sched_setaffinity::kernel_user_sched_setaffinity(
+            task::caller_as_one(a), b, c,
+        ),
+        nr::SCHED_GETAFFINITY => sched_getaffinity::kernel_user_sched_getaffinity(
+            task::caller_as_one(a), b, c,
+        ),
         nr::GETCPU => getcpu::kernel_user_getcpu(a, b),
         nr::GETRUSAGE => getrusage::kernel_user_getrusage(a as i64, b),
         nr::GETITIMER => itimer::kernel_user_getitimer(a, b),
@@ -300,7 +315,9 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         nr::FUTEX => futex::kernel_user_futex_syscall(a, b, c),
         nr::SET_TID_ADDRESS => set_tid_address::kernel_user_set_tid_address(a) as i64,
         nr::SET_ROBUST_LIST => robust_list::kernel_user_set_robust_list(a, b),
-        nr::GET_ROBUST_LIST => robust_list::kernel_user_get_robust_list(a as u32, b, c),
+        nr::GET_ROBUST_LIST => robust_list::kernel_user_get_robust_list(
+            task::caller_as_one(a) as u32, b, c,
+        ),
         nr::RSEQ => rseq::kernel_user_rseq(a, b, c, frame.r10),
         #[cfg(not(test))]
         nr::MKDIR | nr::MKDIRAT | nr::RMDIR | nr::UNLINK | nr::UNLINKAT | nr::RENAME

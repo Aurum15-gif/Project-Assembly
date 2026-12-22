@@ -52,9 +52,19 @@ pub(super) unsafe fn with_kernel_root<T>(operation: impl FnOnce() -> T) -> T {
             }
         }
     };
+    // Only the first process's root is registered with the paging code. Every
+    // other root has the same kernel mappings, so pass through that one.
+    #[cfg(target_os = "none")]
+    let own_root = crate::process::kernel::current_root(user_root);
+    #[cfg(target_os = "none")]
+    // SAFETY: the first process's root stays valid while any process exists.
+    unsafe { crate::mm::user_memory::kernel::set_root(user_root) };
     switch(kernel_root, kernel, user);
     let result = operation();
     switch(user_root, user, kernel);
+    #[cfg(target_os = "none")]
+    // SAFETY: the running process's own root, which was active before.
+    unsafe { crate::mm::user_memory::kernel::set_root(own_root) };
     result
 }
 

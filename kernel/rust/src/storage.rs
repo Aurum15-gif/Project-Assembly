@@ -80,8 +80,17 @@ pub static mut kernel_user_stack_bytes: u64 = 0;
 #[no_mangle]
 pub static mut kernel_user_image_segments: u32 = 0;
 
-// The running program's own state. Zero is the Linux default everywhere, and
-// the whole section is cleared when a program ends (`syscall::process_reset`).
+// The files, pipes and event counters that processes may share.
+#[no_mangle]
+pub static mut kernel_user_pipes: Record<[u8; fd_table::PIPE_COUNT * fd_table::PIPE_SIZE]> = Record::ZERO;
+#[no_mangle]
+pub static mut kernel_user_eventfds: Record<[u8; fd_table::EVENTFD_COUNT * fd_table::EVENTFD_SIZE]> = Record::ZERO;
+#[no_mangle]
+pub static mut kernel_user_ext4_files: Record<[u8; fd_table::EXT4_FD_COUNT * fd_table::EXT4_FD_SIZE]> = Record::ZERO;
+
+// The running process's own state, exchanged when another process runs. Zero
+// is the default everywhere, and the whole section is cleared before a new
+// first process starts (`syscall::process_reset`).
 #[no_mangle]
 #[link_section = ".bss.process_state"]
 pub static mut kernel_user_saved_fs_base: u64 = 0;
@@ -91,15 +100,6 @@ pub static mut kernel_user_fs_saved: u8 = 0;
 #[no_mangle]
 #[link_section = ".bss.process_state"]
 pub static mut kernel_user_fd_xor: Record<[u8; fd_table::NOFILE_LIMIT]> = Record::ZERO;
-#[no_mangle]
-#[link_section = ".bss.process_state"]
-pub static mut kernel_user_pipes: Record<[u8; fd_table::PIPE_COUNT * fd_table::PIPE_SIZE]> = Record::ZERO;
-#[no_mangle]
-#[link_section = ".bss.process_state"]
-pub static mut kernel_user_eventfds: Record<[u8; fd_table::EVENTFD_COUNT * fd_table::EVENTFD_SIZE]> = Record::ZERO;
-#[no_mangle]
-#[link_section = ".bss.process_state"]
-pub static mut kernel_user_ext4_files: Record<[u8; fd_table::EXT4_FD_COUNT * fd_table::EXT4_FD_SIZE]> = Record::ZERO;
 #[no_mangle]
 #[link_section = ".bss.process_state"]
 pub static mut kernel_user_cwd_node: u64 = 0;

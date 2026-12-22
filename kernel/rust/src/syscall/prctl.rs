@@ -48,6 +48,10 @@ struct Controls {
 }
 
 impl Controls {
+    /// All zero, as the kernel's per-process variables start. `reset` comes
+    /// before the first program that uses these controls.
+    const UNSET: Self = Self { timer_slack: 0, dumpable: false, ..Self::INITIAL };
+
     const INITIAL: Self = Self {
         timer_slack: TIMER_SLACK_NS,
         name: [0; TASK_COMM_LEN],
@@ -122,10 +126,13 @@ fn put_int(ptr: u64, value: u32) -> i64 {
     0
 }
 
-static mut CONTROLS: Controls = Controls::INITIAL;
+#[cfg_attr(target_os = "none", link_section = ".bss.process_state")]
+static mut CONTROLS: Controls =
+    if cfg!(target_os = "none") { Controls::UNSET } else { Controls::INITIAL };
 
 // UID changes also read this flag. Keep the single-byte ABI for the host harness.
 #[cfg_attr(not(target_os = "none"), export_name = "kernel_user_keepcaps")]
+#[cfg_attr(target_os = "none", link_section = ".bss.process_state")]
 static KEEP_CAPS: AtomicU8 = AtomicU8::new(0);
 
 pub(super) fn keep_caps() -> bool {

@@ -2,6 +2,7 @@
 
 use core::sync::atomic::{AtomicU32, Ordering};
 
+#[cfg_attr(target_os = "none", link_section = ".bss.process_state")]
 static REGISTERED: AtomicU32 = AtomicU32::new(0);
 
 pub(super) fn reset() {

@@ -698,6 +698,14 @@ unsafe fn open_ext4_rows() -> impl Iterator<Item = u64> {
     })
 }
 
+/// The working directories of the processes that are not running.
+#[cfg(target_os = "none")]
+use crate::process::kernel::parked_directories;
+#[cfg(all(not(target_os = "none"), not(test)))]
+fn parked_directories() -> impl Iterator<Item = u64> {
+    core::iter::empty()
+}
+
 /// Select a stable slot without clearing its metadata or moving its backing.
 /// Creation publishes the replacement only after all reservations succeed.
 ///
@@ -728,6 +736,7 @@ pub unsafe extern "sysv64" fn ext4_snapshot_reusable_row() -> u64 {
                 return row;
             }
             if inode < 11 || r32(row + node::NLINK) != 0 || row == cwd
+                || parked_directories().any(|held| held == row)
                 || open_ext4_rows().any(|held| held == row)
             {
                 continue;
@@ -802,6 +811,11 @@ pub unsafe extern "sysv64" fn ext4_reclaim_at_syscall_boundary() {
     let cwd = unsafe { kernel_symbol_pointer!(kernel_user_cwd_node, *const u64).read_volatile() };
     // SAFETY: protected and nodes refer to the validated fixed-size tables.
     unsafe { pin_reclamation_pointer(nodes, protected, cwd) };
+
+    for directory in parked_directories() {
+        // SAFETY: the destination pin map and node table are fixed-size.
+        unsafe { pin_reclamation_pointer(nodes, protected, directory) };
+    }
 
     // SAFETY: descriptors are stable while the syscall builds its pin map.
     for row in unsafe { open_ext4_rows() } {

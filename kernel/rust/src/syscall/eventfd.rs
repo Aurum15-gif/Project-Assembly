@@ -245,7 +245,7 @@ pub unsafe extern "sysv64" fn kernel_user_eventfd_read_compat(
         }
         Err(error) => error,
     };
-    frame.rax = result as u64;
+    frame.rax = fd_table::wait_if_blocking(frame.rdi, result) as u64;
     0
 }
 
@@ -273,7 +273,7 @@ pub unsafe extern "sysv64" fn kernel_user_eventfd_write_compat(
         }
         Err(error) => error,
     };
-    frame.rax = result as u64;
+    frame.rax = fd_table::wait_if_blocking(frame.rdi, result) as u64;
     0
 }
 

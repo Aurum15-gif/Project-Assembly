@@ -124,12 +124,15 @@ mod tests {
 /// Kernel-owned capability state consumed by the assembly ABI leaf above.
 #[allow(non_upper_case_globals)]
 #[no_mangle]
+#[cfg_attr(target_os = "none", link_section = ".bss.process_state")]
 pub static mut kernel_user_cap_effective_dropped: u64 = 0;
 #[allow(non_upper_case_globals)]
 #[no_mangle]
+#[cfg_attr(target_os = "none", link_section = ".bss.process_state")]
 pub static mut kernel_user_cap_permitted_dropped: u64 = 0;
 #[allow(non_upper_case_globals)]
 #[no_mangle]
+#[cfg_attr(target_os = "none", link_section = ".bss.process_state")]
 pub static mut kernel_user_cap_inheritable: u64 = 0;
 
 #[repr(C)]

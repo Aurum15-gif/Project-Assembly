@@ -4,6 +4,7 @@
 ///
 /// A zero-initialized BSS value means no clear-child-TID address is registered.
 #[allow(non_upper_case_globals)]
+#[cfg_attr(target_os = "none", link_section = ".bss.process_state")]
 static mut KERNEL_USER_CLEAR_CHILD_TID: u64 = 0;
 
 /// Store the clear-child-TID address and return the current task's TID.
@@ -19,7 +20,14 @@ pub extern "sysv64" fn kernel_user_set_tid_address(address: u64) -> u64 {
             address,
         );
     }
-    1
+    super::task_identity::own_pid()
+}
+
+/// Exchange the registered address, which a new process starts with.
+#[cfg(target_os = "none")]
+pub(crate) fn replace(address: u64) -> u64 {
+    // SAFETY: as above.
+    unsafe { core::ptr::replace(core::ptr::addr_of_mut!(KERNEL_USER_CLEAR_CHILD_TID), address) }
 }
 
 /// Host-harness inspection of the current task's registered clear-child-TID address.

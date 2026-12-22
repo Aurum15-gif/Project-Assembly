@@ -29,7 +29,9 @@ impl SignalAction {
     const DEFAULT: Self = Self { handler: 0, flags: 0, restorer: 0, mask: 0 };
 }
 
+#[cfg_attr(target_os = "none", link_section = ".bss.process_state")]
 static mut SIGNAL_ACTIONS: [SignalAction; SIGNAL_COUNT] = [SignalAction::DEFAULT; SIGNAL_COUNT];
+#[cfg_attr(target_os = "none", link_section = ".bss.process_state")]
 static mut SIGNAL_MASK: u64 = 0;
 
 extern "sysv64" {
@@ -231,27 +233,36 @@ pub(super) enum Delivery {
     Terminate(u64),
 }
 
-/// Resolve kill, tkill and tgkill against the one live process and thread.
+/// kill, tkill and tgkill. Only the calling process can be sent a signal yet;
+/// signal zero finds any process.
 pub(super) fn send(frame: &IrqFrame) -> Delivery {
     const ESRCH: i64 = -3;
     const ENOSYS: i64 = -38;
     const SIG_IGN: u64 = 1;
-    const INIT_PID: u64 = 1;
+    let own = super::task_identity::own_pid();
+    let exists = |pid: u64| {
+        super::task_identity::current(super::task_identity::PID_OFFSET, pid as u32) == pid as i64
+    };
 
-    let (signal, found) = match frame.rax {
-        nr::KILL => (frame.rsi, frame.rdi == 0 || frame.rdi == INIT_PID),
-        nr::TKILL => (frame.rsi, frame.rdi == INIT_PID),
-        nr::TGKILL => (frame.rdx, frame.rdi == INIT_PID && frame.rsi == INIT_PID),
+    let (signal, pid) = match frame.rax {
+        nr::KILL => (frame.rsi, if frame.rdi == 0 { own } else { frame.rdi }),
+        nr::TKILL => (frame.rsi, frame.rdi),
+        nr::TGKILL if frame.rdi != frame.rsi => (frame.rdx, 0),
+        nr::TGKILL => (frame.rdx, frame.rdi),
         _ => return Delivery::Return(ERRNO_EINVAL),
     };
     if signal > SIGNAL_COUNT_U64 {
         return Delivery::Return(ERRNO_EINVAL);
     }
-    if !found {
+    if pid == 0 || !exists(pid) {
         return Delivery::Return(ESRCH);
     }
     if signal == 0 {
         return Delivery::Return(0);
+    }
+
+    if pid != own {
+        return Delivery::Return(ENOSYS);
     }
 
     match kernel_user_signal_handler(signal) {
