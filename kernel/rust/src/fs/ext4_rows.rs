@@ -58,6 +58,8 @@ pub(super) const DIRTY_SHARED_MAPPING_DATA: u8 = 1 << 6;
 /// Bits in the separate per-row MAP_SHARED pin table.
 pub(super) const SHARED_MAPPING_PIN: u8 = 1;
 pub(super) const SHARED_MAPPING_WRITABLE: u8 = 2;
+/// Pins a private file while any process retains a private file VMA.
+pub(super) const PRIVATE_MAPPING_PIN: u8 = 4;
 
 /// Re-arm writable shared rows immediately before an explicit snapshot sync.
 /// Writable PTEs do not trap on stores, so their rows must be marked dirty
