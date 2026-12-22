@@ -22,6 +22,37 @@ static void write_bytes(const char *buffer, size_t length) {
     }
 }
 
+typedef void *(*pam_dlopen_function)(const char *, int);
+
+void *dlopen(const char *filename, int flags) {
+    static pam_dlopen_function next;
+    if (next == NULL) {
+        dlerror();
+        next = (pam_dlopen_function)dlsym(RTLD_NEXT, "dlopen");
+        const char *error = dlerror();
+        if (error != NULL || next == NULL) {
+            static const char marker[] = "PA_LOGIN_DLOPEN_RESOLVE_FAILED\\n";
+            write_bytes(marker, sizeof(marker) - 1);
+            return NULL;
+        }
+    }
+
+    void *handle = next(filename, flags);
+    if (handle == NULL) {
+        char line[384];
+        int length = snprintf(line, sizeof(line), "PA_LOGIN_DLOPEN_FAILED=%s\\n",
+            filename != NULL ? filename : "(null)");
+        if (length > 0) {
+            size_t count = (size_t)length;
+            if (count >= sizeof(line)) {
+                count = sizeof(line) - 1;
+            }
+            write_bytes(line, count);
+        }
+    }
+    return handle;
+}
+
 static void record_status(const char *operation, int status) {
     char line[112];
     int length = snprintf(line, sizeof(line),
