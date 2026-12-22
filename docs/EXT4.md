@@ -1699,15 +1699,14 @@ reclamation. Its theorems establish:
   references are represented in the protection map instead of a global
   dirty-snapshot gate.
 
-This is a machine-checked proof of the abstract model, not of the NASM
-implementation. It assumes the stored reference count matches all actual
+This is a machine-checked proof of the abstract row model, not of
+the running kernel. It assumes the stored reference count matches all actual
 directory links and that the protection map includes dirty rows, reservations,
 open descriptors, cwd, and live parent chains. The equality predicate allows
-an unlinked detached row when both nlink and references are zero. M503 must connect those
-assumptions to the ext4 record parser, assembly reference updates, pin-map
-construction, pointer arithmetic, and reclaim loop. No whole-kernel formal
-verification claim is permitted until those refinement obligations are
-discharged.
+an unlinked detached row when both nlink and references are zero. The runtime
+refinement still depends on the ext4 record parser, reference updates, pin-map
+construction, pointer arithmetic, and reclaim loop; no whole-kernel formal
+verification claim is made.
 
 
 ## M503 machine-checked directory-record parser model
