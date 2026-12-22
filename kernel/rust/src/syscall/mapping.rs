@@ -295,18 +295,18 @@ pub(crate) fn private_mappings_offset() -> u64 {
 }
 
 #[cfg(target_os = "none")]
-pub(crate) fn has_private_file_mapping_at(node: u64, state: u64) -> bool {
+pub(crate) fn has_private_file_mapping_at(node_index: u8, state: u64) -> bool {
     if state == 0 {
         return false;
     }
     // SAFETY: state points into the aligned process-state copy of a live process.
-    unsafe { (*(state as *const FileMappings)).has_node(node) }
+    unsafe { (*(state as *const FileMappings)).has_node(node_index) }
 }
 
 #[cfg(target_os = "none")]
-pub(crate) fn has_private_file_mapping(node: u64) -> bool {
+pub(crate) fn has_private_file_mapping(node_index: u8) -> bool {
     // SAFETY: the BSP serializes syscalls and owns the current process state.
-    unsafe { (&*active_private_mappings_ptr()).has_node(node) }
+    unsafe { (&*active_private_mappings_ptr()).has_node(node_index) }
 }
 
 const fn access(protection: u64) -> Access {
@@ -845,7 +845,7 @@ mod kernel {
                         space, mappings, frame,
                         (word!(kernel_user_mmap_base), word!(kernel_user_mmap_limit)),
                         |node, from, count, frame| unsafe {
-                            read_ext4::read_exact(node, from, count, frame.wrapping_add(offset))
+                            read_ext4::read_private_exact(node as u8, from, count, frame.wrapping_add(offset))
                         },
                     )
                 }
@@ -853,7 +853,7 @@ mod kernel {
                     let offset = space.memory.alias(0);
                     discard_tracked(space, mappings, frame.rdi, frame.rsi,
                         |node, from, count, frame| unsafe {
-                            read_ext4::read_exact(node, from, count, frame.wrapping_add(offset))
+                            read_ext4::read_private_exact(node as u8, from, count, frame.wrapping_add(offset))
                         })
                 }
                 nr::PKEY_MPROTECT if frame.r10 as u32 != u32::MAX => EINVAL,
