@@ -3,14 +3,26 @@
 use super::{
     ext4_path::{metadata_target, AT_FDCWD},
     ext4_permissions::{change_attributes, AttributeChange, AttributeChange::{Mode, Owner}},
-    nr, plan_query::kernel_user_range_readable, IrqFrame,
+    nr, own_files::{self, Target}, plan_query::kernel_user_range_readable, IrqFrame,
 };
 
 const AT_SYMLINK_NOFOLLOW: u32 = 0x100;
 const AT_EMPTY_PATH: u32 = 0x1000;
+const EBADF: i64 = -9;
 const EFAULT: i64 = -14;
 const EINVAL: i64 = -22;
 const EPERM: i64 = -1;
+
+/// # Safety
+/// The row is published and pinned by the serialized system call.
+unsafe fn change_row(row: u64, change: AttributeChange) -> Result<(), i64> {
+    // SAFETY: guaranteed by the caller.
+    unsafe {
+        change_attributes(row, change)?;
+        super::inotify::about(row, super::inotify::ATTRIB);
+    }
+    Ok(())
+}
 
 fn apply(dirfd: i32, path: Option<u64>, flags: u32, change: AttributeChange) -> Result<(), i64> {
     if flags & !(AT_EMPTY_PATH | AT_SYMLINK_NOFOLLOW) != 0 {
@@ -27,30 +39,35 @@ fn apply(dirfd: i32, path: Option<u64>, flags: u32, change: AttributeChange) -> 
         }
         _ => false,
     };
+    let follow = flags & AT_SYMLINK_NOFOLLOW == 0;
+    if let Some(found) = path.filter(|_| !empty && follow).and_then(own_files::lookup) {
+        return match found? {
+            Target::Device(node) => node.change(change),
+            Target::System(_) => Err(EPERM),
+            // SAFETY: the open file pins its row.
+            Target::Disk(row) => unsafe { change_row(row, change) },
+        };
+    }
     let named = path.filter(|_| !empty).and_then(|path| super::devices::lookup(dirfd, path));
     let descriptor = u64::from(dirfd as u32);
-    let opened = || {
-        super::devices::of_descriptor(super::fd_table::kernel_user_fd_state_impl(descriptor))
-    };
+    let state = super::fd_table::kernel_user_fd_state_impl(descriptor);
+    if path.is_none() && super::event_files::named_device(state).is_some() {
+        return Err(EBADF); // `O_PATH` descriptors only work with an empty path.
+    }
+    let opened = || super::devices::of_descriptor(state);
     if let Some(node) = named.or_else(|| if path.is_none() || empty { opened() } else { None }) {
         return node.change(change);
     }
     if let Some(path) = path.filter(|_| !empty) {
-        if let Some(found) = super::system_files::lookup(dirfd, path, flags & AT_SYMLINK_NOFOLLOW == 0) {
+        if let Some(found) = super::system_files::lookup(dirfd, path, follow) {
             return found.and(Err(EPERM));
         }
     }
-    // A direct fd never selects cwd, even if its low word is AT_FDCWD.
-    let follow = flags & AT_SYMLINK_NOFOLLOW == 0;
     // SAFETY: the serialized syscall pins the mount, descriptors and user plan.
     let target = unsafe { metadata_target(dirfd, path.unwrap_or(0), empty, follow) }?;
     match target {
         // SAFETY: the resolved row stays pinned and the mutation checks its index.
-        Some(row) => unsafe {
-            change_attributes(row, change)?;
-            super::inotify::about(row, super::inotify::ATTRIB);
-            Ok(())
-        },
+        Some(row) => unsafe { change_row(row, change) },
         None if change == Owner(u32::MAX, u32::MAX) => Ok(()),
         None => Err(EPERM),
     }

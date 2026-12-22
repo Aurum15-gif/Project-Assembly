@@ -295,6 +295,9 @@ fn find(path: &[u8], base: Option<&Node>) -> Option<&'static Node> {
 /// The device an open descriptor stands for. A descriptor of the terminal
 /// does not record the name it was opened by.
 pub fn of_descriptor(state: u32) -> Option<&'static Node> {
+    if let Some(number) = event_files::named_device(state) {
+        return NODES.get(number);
+    }
     let kind = match event_files::input_device(state) {
         Some(device) => INPUT | device as u32,
         None if event_files::directory(state).is_some() => event_files::directory(state)?,
@@ -400,6 +403,14 @@ pub unsafe fn read(index: u32, buffer: u64, count: u64) -> i64 {
 /// Writes are thrown away, except that `/dev/full` has no room for them.
 pub const fn write(index: u32, count: u64) -> i64 {
     if index == FULL && count != 0 { ENOSPC } else { count as i64 }
+}
+
+/// Open the file with `O_PATH`: the descriptor names it, and the device does not
+/// notice.
+#[cfg(not(test))]
+pub fn open_name(node: &Node, flags: u32) -> i64 {
+    const ENXIO: i64 = -6;
+    node.index().map_or(ENXIO, |number| event_files::name_device(number, flags))
 }
 
 /// Open the device: a new descriptor on the lowest free number.

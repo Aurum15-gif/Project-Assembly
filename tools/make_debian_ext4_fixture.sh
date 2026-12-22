@@ -52,7 +52,27 @@ for text in KERNEL SEQNUM; do
     test $text = SEQNUM || udevadm trigger --action=change --subsystem-match=input --subsystem-match=drm >> $news 2>&1
 done
 kill $!
+# Debian's service for devices stays, and looks at each device once.
+/lib/systemd/systemd-udevd --debug > /run/device-log 2>&1 &
+for second in 1 2 3 4 5 6 7 8 9 10; do
+    udevadm control --ping >> $news 2>&1 && break
+    sleep 1
+done
+udevadm trigger --action=add --subsystem-match=input --subsystem-match=drm >> $news 2>&1
+udevadm settle --timeout=60 >> $news 2>&1
 NEWS
+# Window systems ask for these to tell a keyboard from a mouse. The login test
+# runs this.
+cat > "$CONTENT/etc/device-check" <<'CHECK'
+for input in event0:KEYBOARD event1:MOUSE; do
+    udevadm info -q property -n /dev/input/${input%:*} | grep -qx ID_INPUT_${input#*:}=1 && continue
+    echo "$input is not known"
+    udevadm info -q property -n /dev/input/${input%:*}
+    ls -l /run/udev /run/udev/data
+    tail -n 60 /run/device-log
+    exit 1
+done
+CHECK
 chroot "$CONTENT" /usr/sbin/useradd -m -s /bin/sh stage7
 # Disposable local QEMU-only account; no network or host credentials.
 printf 'stage7:assembly-test\n' | chroot "$CONTENT" /usr/sbin/chpasswd

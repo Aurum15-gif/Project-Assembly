@@ -90,9 +90,16 @@ fn update(dirfd: i32, path: u64, address: u64, flags: u32, layout: Layout) -> i6
         false
     };
     let follow = flags & AT_SYMLINK_NOFOLLOW == 0;
-    // SAFETY: the syscall gate serializes the descriptor table, namespace
-    // and process credentials. The path walker validates user bytes.
-    match unsafe { ext4_path::metadata_target(dirfd, path, empty, follow) } {
+    let open_file = if path == 0 || empty || !follow { None } else { super::own_files::lookup(path) };
+    let target = match open_file {
+        Some(Ok(super::own_files::Target::Disk(row))) => Ok(Some(row)),
+        Some(Ok(_)) => Ok(None),
+        Some(Err(error)) => Err(error),
+        // SAFETY: the syscall gate serializes the descriptor table, namespace
+        // and process credentials. The path walker validates user bytes.
+        None => unsafe { ext4_path::metadata_target(dirfd, path, empty, follow) },
+    };
+    match target {
         // SAFETY: the resolved row remains pinned during this transaction.
         Ok(Some(row)) => unsafe {
             use super::inotify::{about, ACCESS, ATTRIB, MODIFY};

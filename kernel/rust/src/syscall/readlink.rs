@@ -50,6 +50,23 @@ unsafe extern "sysv64" {
     fn ext4_snapshot_touch_atime(row: *mut u8);
 }
 
+/// The link in `/sys` that `dirfd` names (`O_PATH`), if the path is empty.
+#[cfg(not(test))]
+fn opened_link(path: u64, dirfd: i32) -> Option<usize> {
+    const TYPE: u32 = 0o170000;
+    const LINK: u32 = 0o120000;
+    if super::plan_query::kernel_user_range_readable(path, 1) == 0 {
+        return None;
+    }
+    // SAFETY: this byte was just checked, and system calls run one at a time.
+    if unsafe { (path as *const u8).read_volatile() } != 0 {
+        return None;
+    }
+    let state = super::fd_table::kernel_user_fd_state_impl(u64::from(dirfd as u32));
+    let (row, _) = super::event_files::system_file(state)?;
+    (super::system_files::mode(row) & TYPE == LINK).then_some(row)
+}
+
 /// Linux readlink/readlinkat implementation. The final component is not
 /// followed, the result is never NUL-terminated, and a short buffer returns
 /// the available prefix.
@@ -64,6 +81,9 @@ fn readlink(path: u64, dirfd: i32, buffer: u64, count: u64) -> i64 {
         Err(error) => return error,
     };
 
+    if let Some(row) = opened_link(path, dirfd) {
+        return super::system_files::read_link(row, buffer, u64::from(requested));
+    }
     if let Some(found) = super::system_files::lookup(dirfd, path, false) {
         return found.map_or_else(
             |error| error, |row| super::system_files::read_link(row, buffer, u64::from(requested)),

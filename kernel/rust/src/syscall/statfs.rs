@@ -50,7 +50,8 @@ fn kind_of(fd: u32) -> Result<u64, i64> {
     let has = |bits| state & bits != 0;
     let is_device = event_files::input_device(state).is_some()
         || event_files::directory(state).is_some()
-        || event_files::is_screen(state);
+        || event_files::is_screen(state)
+        || event_files::named_device(state).is_some();
     Ok(if event_files::system_file(state).is_some() {
         SYSTEM_FILES
     } else if has(fd_table::FD_SOCKET) {

@@ -230,14 +230,11 @@ The Rust syscall dispatcher reads the validated interrupt frame and routes
 task identity, CPU affinity, priority bounds, round-robin interval, yield,
 resource usage, interval timer queries, personality and thread registration
 and futex calls. The process table answers and enforces the PID and session
-leader rules for getpgid, getsid, setpgid and setsid. Rust
-implements self-process `pidfd_open`, `pidfd_send_signal`, `pidfd_getfd` and
-`process_mrelease`. Pidfds are real descriptor-table entries for the
-calling process; signal delivery uses the existing process signal policy and
-`pidfd_getfd` returns a close-on-exec duplicate. A live self-target for
-`process_mrelease` correctly returns `EINVAL` because it is not exiting.
-Cross-process pidfds, custom siginfo payloads and process-exit readiness are
-not implemented. The CPL3 `/init` probe checks pidfd creation,
+leader rules for getpgid, getsid, setpgid and setsid.
+`pidfd_open` works for every process: the descriptor becomes readable when the
+process ends, `waitid` and `pidfd_send_signal` take it, and it never stands for
+a later process with the same number. Missing: `pidfd_getfd` from another
+process, custom siginfo payloads, and handles for single threads. The CPL3 `/init` probe checks pidfd creation,
 close-on-exec, self-signal zero, self-`getfd`, live-target `process_mrelease`
 and invalid pidfd arguments.
 
@@ -539,11 +536,11 @@ The readv syscall dispatch, iovec validation, console EOF behavior, pipe scatter
 
 Files can be opened for appending (`O_APPEND`): each write goes to the end.
 
-The `writev(2)` dispatch is Rust for console and pipe descriptors. It validates
+The `writev(2)` dispatch is Rust for console, pipe and regular-file descriptors. It validates
 the complete iovec array and every non-empty source span before any output,
 writes console vectors in order, and gathers pipe vectors while preserving
-PIPE_BUF atomicity, short writes and SIGPIPE behavior. Eventfd and regular-file
-writev remain unsupported. Rust also dispatches preadv, pwritev, preadv2 and pwritev2. The v2 position=-1 forms reuse the Rust readv/writev implementations; other positional-vector requests preserve signed-offset and descriptor error ordering, returning EOPNOTSUPP for regular-file descriptors and ESPIPE for other open descriptor kinds.
+PIPE_BUF atomicity, short writes and SIGPIPE behavior. Eventfd
+writev remains unsupported. Rust also dispatches preadv, pwritev, preadv2 and pwritev2. The v2 position=-1 forms reuse the Rust readv/writev implementations; other positional-vector requests preserve signed-offset and descriptor error ordering, returning EOPNOTSUPP for regular-file descriptors and ESPIPE for other open descriptor kinds.
 
 The Linux `getrandom` flags, zero-count handling, RDRAND feature gate, capped user-range validation, bounded retries, partial-read behavior and little-endian buffer filling are Rust.
 
@@ -569,7 +566,7 @@ requires it for every change to the kernel.
 These parts of a Linux userland are still missing. Later items need most of
 them, so each is built with the first item that does:
 
-- **Memory:** `MAP_SHARED` aliases 4 KiB-block ext4 snapshot frames for
+- **Memory:** All programs together get up to 1 GiB. `MAP_SHARED` aliases 4 KiB-block ext4 snapshot frames for
   coherent shared I/O and writeback; resizing a
   file that a process has shared-mapped returns `EBUSY`. File contents
   share up to 64 MiB of memory; a changed file over 4 MiB cannot be written
@@ -612,9 +609,10 @@ are not paced. How long a copy takes on the target PC has not been measured
 
 Programs look up the screen, keyboards and mice in `/sys`
 ([docs/SYS.md](docs/SYS.md)), and a netlink socket carries news about them, with
-filters. Missing: Debian's udev service, which marks input devices as keyboards
-and mice for compositors. It needs `pidfd_open` for its child processes (only a
-process itself works now), `/proc/self/fd` and `O_PATH` for device files.
+filters. Debian's udev service runs and marks input devices as keyboards and mice
+for compositors (`make debian-test`). A device file can be opened with `O_PATH`,
+and `/proc/self/fd/N` leads to an open file; the rest of `/proc` is missing, and
+so is `O_PATH` for ordinary files. No compositor has been tried yet.
 
 **Test:** a Wayland compositor (cage or weston) shows a window.
 

@@ -8,7 +8,7 @@
 
 use super::fd_table::{self, FD_CONSOLE, FD_EPOLL, FD_EVENTFD, FD_PIPE_READ, FD_PIPE_WRITE, FD_TYPE_MASK};
 
-const INSTANCES: usize = 16;
+const INSTANCES: usize = 32;
 const WATCHES: usize = 512;
 
 const POLLIN: u16 = 0x001;

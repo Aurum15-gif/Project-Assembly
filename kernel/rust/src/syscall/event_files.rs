@@ -9,7 +9,7 @@ use super::plan_query::{kernel_user_range_readable, kernel_user_range_writable};
 
 use super::input::{self, Device, Queue};
 
-const FILES: usize = 32;
+const FILES: usize = 64;
 const SECOND: u64 = 1_000_000_000;
 /// Later times count as this one, about 290 years after 1970.
 const LAST_SECOND: u64 = i64::MAX as u64 / SECOND;
@@ -147,6 +147,10 @@ enum Kind {
     System(System),
     /// The instance of `inotify` with this number.
     Watcher(usize),
+    /// A process.
+    Process(super::pidfd::Handle),
+    /// A device file, opened with `O_PATH` only to name it.
+    Named(usize),
 }
 
 #[derive(Clone, Copy)]
@@ -254,6 +258,7 @@ pub(super) fn access_mode(state: u32) -> u32 {
     match file(state).map(|file| file.kind) {
         Some(Kind::System(file)) => file.access,
         Some(Kind::Watcher(_)) => 0,
+        Some(Kind::Named(_)) => super::open::O_PATH,
         _ => 2,
     }
 }
@@ -286,6 +291,39 @@ pub(super) fn write_system_file(state: u32, vectors: u64, count: u64) -> i64 {
         return 0;
     }
     super::system_files::write(row, bytes.get(..used).unwrap_or(&[]))
+}
+
+#[cfg(not(test))]
+pub(super) fn open_process(process: super::pidfd::Handle, flags: u32) -> i64 {
+    create(Kind::Process(process), flags)
+}
+
+/// The process that a descriptor stands for.
+pub(super) fn process(state: u32) -> Option<super::pidfd::Handle> {
+    if state & super::fd_table::FD_EVENT_FILE == 0 {
+        return None;
+    }
+    match file(state)?.kind {
+        Kind::Process(process) => Some(process),
+        _ => None,
+    }
+}
+
+/// Name a device file, by its number among them, without opening the device.
+#[cfg(not(test))]
+pub(super) fn name_device(number: usize, flags: u32) -> i64 {
+    create(Kind::Named(number), flags)
+}
+
+/// The number of the device file that a descriptor only names.
+pub(super) fn named_device(state: u32) -> Option<usize> {
+    if state & super::fd_table::FD_EVENT_FILE == 0 {
+        return None;
+    }
+    match file(state)?.kind {
+        Kind::Named(number) => Some(number),
+        _ => None,
+    }
 }
 
 /// Open an instance of `inotify`.
@@ -597,6 +635,7 @@ pub(super) fn is_ready(state: u32) -> bool {
             super::screen::kernel::card().has_event(super::fd_table::object_index(state))
         }
         Some(Kind::Watcher(index)) => super::inotify::is_ready(index),
+        Some(Kind::Process(process)) => process.has_ended(),
         // They do not change on their own, so there is nothing to wait for.
         Some(Kind::Buffer(_) | Kind::System(_)) => true,
         _ => false,
@@ -612,6 +651,7 @@ pub(super) fn activity(state: u32) -> u32 {
             file.changes
         }
         Kind::Watcher(index) => super::inotify::changes(index),
+        Kind::Process(process) => u32::from(process.has_ended()),
         _ => file.changes.wrapping_add(sent_signals()),
     }
 }
@@ -879,11 +919,11 @@ pub(super) fn read(fd: u64, buffer: u64, length: u64) -> i64 {
             read_screen(row, buffer, length)
         }
         Kind::Directory(..) => EISDIR,
-        Kind::Buffer(_) => return EINVAL,
+        Kind::Buffer(_) | Kind::Process(_) => return EINVAL,
         Kind::System(file) if file.only_path || file.access == 1 => EBADF,
         Kind::System(file) => super::system_files::read(file.row, &mut file.position, buffer, length),
         Kind::Watcher(index) => super::inotify::read(*index, buffer, length),
-        Kind::Free => EBADF,
+        Kind::Named(_) | Kind::Free => EBADF,
     };
     fd_table::wait_if_blocking(fd, result)
 }

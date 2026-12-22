@@ -83,6 +83,7 @@ pub mod screen;
 mod packet_filter;
 mod sockets;
 pub(crate) mod inotify;
+mod own_files;
 pub mod readv;
 pub mod positional_io;
 pub mod reboot;

@@ -286,7 +286,7 @@ mod calls {
     use super::*;
     use super::super::{
         devices, event_files, ext4_growth::published_row, ext4_mutation, ext4_path, ext4_permissions::ext4_node_permission,
-        ext4_rows::{in_use, node, r32, r64, KIND_DIRECTORY}, fd_table, open::O_PATH, plan_query::kernel_user_range_writable,
+        ext4_rows::{in_use, node, r32, r64, KIND_DIRECTORY}, fd_table, open::O_PATH, own_files, plan_query::kernel_user_range_writable,
         system_files,
     };
 
@@ -332,7 +332,18 @@ mod calls {
             return Err(EFAULT);
         }
         let follow = mask & DO_NOT_FOLLOW == 0;
-        let (place, is_directory) = if let Some(node) = devices::lookup(ext4_path::AT_FDCWD, path) {
+        let open_file = if follow { own_files::lookup(path).transpose()? } else { None };
+        let (place, is_directory) = if let Some(file) = open_file {
+            match file {
+                own_files::Target::Device(node) => {
+                    check(node.permission(4))?;
+                    (u64::from(node.inode()), node.is_directory())
+                }
+                own_files::Target::System(row) => (SYSTEM + row as u64, system_files::is_directory(row)),
+                // SAFETY: the open file pins its row.
+                own_files::Target::Disk(row) => unsafe { watched_row(row) }?,
+            }
+        } else if let Some(node) = devices::lookup(ext4_path::AT_FDCWD, path) {
             check(node.permission(4))?;
             (u64::from(node.inode()), node.is_directory())
         } else if let Some(found) = system_files::lookup(ext4_path::AT_FDCWD, path, follow) {
@@ -343,15 +354,26 @@ mod calls {
             // published row, which stays where it is during this call.
             unsafe {
                 let row = ext4_path::metadata_target(ext4_path::AT_FDCWD, path, false, follow)?.ok_or(EINVAL)?;
-                check(ext4_node_permission(row as *const u8, 4, 0))?;
-                let is_directory = r32(row + node::KIND) == KIND_DIRECTORY;
-                (u64::from(r32(row + node::INODE)), is_directory)
+                watched_row(row)?
             }
         };
         if mask & ONLY_DIRECTORY != 0 && !is_directory {
             return Err(ENOTDIR);
         }
         watcher().add(index, place, mask).map(i64::from)
+    }
+
+    /// The place of a file that the caller may watch, and whether it is a
+    /// directory.
+    ///
+    /// # Safety
+    /// The row is published.
+    unsafe fn watched_row(row: u64) -> Result<(u64, bool), i64> {
+        // SAFETY: guaranteed by the caller.
+        unsafe {
+            check(ext4_node_permission(row as *const u8, 4, 0))?;
+            Ok((u64::from(r32(row + node::INODE)), r32(row + node::KIND) == KIND_DIRECTORY))
+        }
     }
 
     fn check(result: i64) -> Result<(), i64> {

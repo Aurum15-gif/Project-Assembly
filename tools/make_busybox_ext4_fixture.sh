@@ -96,6 +96,9 @@ test $code -eq 0 || { echo "timer and signal check $code failed"; exit 64; }
 /tests/thread sockets
 code=$?
 test $code -eq 0 || { echo "socket check $code failed"; exit 65; }
+/tests/thread handles
+code=$?
+test $code -eq 0 || { echo "process handle check $code failed"; exit 104; }
 test -S /check.sock && /bin/busybox rm /check.sock && test ! -e /check.sock || exit 66
 # The timer interrupts programs that make no system calls.
 /tests/thread turns || exit 60

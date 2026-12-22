@@ -68,6 +68,8 @@ mod packet_filter;
 mod sockets;
 #[path = "../../src/syscall/inotify.rs"]
 mod inotify;
+#[path = "../../src/syscall/own_files.rs"]
+mod own_files;
 #[path = "../../src/syscall/eventfd.rs"]
 pub mod eventfd;
 #[path = "../../src/syscall/open.rs"]
