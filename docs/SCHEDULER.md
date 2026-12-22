@@ -52,6 +52,11 @@ interrupted thread's complete frame pointer and publishes the next thread's
 complete frame. The timer ISR changes its restore stack to that frame before
 restoring registers and executing IRETQ.
 
+Before this scheduler starts, the same timer ends the turns of user programs
+about every ten milliseconds. A tick from user mode goes to the process table
+in `kernel/rust/src/process/kernel.rs` instead of the kernel threads. Kernel
+code runs with interrupts off, so a tick during a system call waits for its end.
+
 The first timer interrupt switches from the bootstrap HLT loop to thread A.
 Subsequent ticks alternate between A and B. Synthetic frames use the shared
 IRQ_FRAME offsets, kernel CS selector, and RFLAGS with IF clear so a new

@@ -446,9 +446,10 @@ mod kernel {
             frame.rdi = KILLED;
             return Ok(Outcome::Lost);
         };
+        const INTERRUPTS: u64 = 1 << 9;
         *frame = IrqFrame {
             vector: frame.vector, error: frame.error, cs: frame.cs, ss: frame.ss,
-            rflags: 2, rip: start, rsp, ..IrqFrame::default()
+            rflags: frame.rflags & INTERRUPTS | 2, rip: start, rsp, ..IrqFrame::default()
         };
         Ok(Outcome::Started)
     }

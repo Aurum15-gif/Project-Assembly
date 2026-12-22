@@ -248,6 +248,38 @@ fn check_all() -> ! {
     exit(0)
 }
 
+/// Wait for a value without any system call, with a register that only the
+/// timer's interrupt could damage. This ends only if other threads get to run.
+fn spin_until(word: &AtomicU32, wanted: u32) {
+    let kept = 0x1234_5678_0000_0000 | u64::from(wanted);
+    let found: u64;
+    // SAFETY: reads a live word. This target never uses vector registers itself.
+    unsafe {
+        asm!("movq xmm7, {kept}", "2:", "pause", "cmp dword ptr [{word}], {wanted:e}", "jne 2b",
+            "movq {found}, xmm7", kept = in(reg) kept, word = in(reg) word.as_ptr(),
+            wanted = in(reg) wanted, found = lateout(reg) found, options(nostack));
+    }
+    require(found == kept, 90);
+}
+
+extern "sysv64" fn answer() -> ! {
+    for round in 0..5 {
+        spin_until(&GATE, 2 * round + 1);
+        GATE.store(2 * round + 2, SeqCst);
+    }
+    end_thread()
+}
+
+/// Two threads take turns although neither calls the kernel.
+fn take_turns() -> ! {
+    start(0, answer);
+    for round in 0..5 {
+        GATE.store(2 * round + 1, SeqCst);
+        spin_until(&GATE, 2 * round + 2);
+    }
+    exit(0)
+}
+
 /// End the process while the main thread waits.
 extern "sysv64" fn end_process() -> ! {
     exit(9)
@@ -281,6 +313,10 @@ extern "sysv64" fn run(stack: *const u64) -> ! {
     };
     match kind {
         b'a' => check_all(),
+        b't' => take_turns(),
+        b'f' => loop {
+            core::hint::spin_loop();
+        },
         b'e' => {
             start(0, end_process);
             wait_forever()

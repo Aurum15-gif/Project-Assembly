@@ -87,6 +87,7 @@ mod kernel {
 
     extern "sysv64" {
         fn kernel_timer_irq_dispatch(frame: u64);
+        fn kernel_exception_dispatch(frame: u64);
         static mut kernel_scheduler_switch_frame: u64;
     }
 
@@ -94,6 +95,16 @@ mod kernel {
     /// Called with IF clear and a complete vector-32 frame on the BSP stack.
     #[no_mangle]
     pub unsafe extern "sysv64" fn bsp_timer_return(frame: u64) -> u64 {
+        // SAFETY: the saved code segment tells whom the tick interrupted. The
+        // handler for user programs edits the live frame in place, and the
+        // tick is acknowledged on the stack for interrupts from user mode.
+        unsafe {
+            if core::ptr::addr_of!((*(frame as *const IrqFrame)).cs).read_volatile() & 3 == 3 {
+                crate::cpu::bsp_timer::kernel::acknowledge_user_tick();
+                kernel_exception_dispatch(frame);
+                return frame;
+            }
+        }
         let slot: *mut u64;
         // SAFETY: the BSP exclusively owns this RIP-relative switch slot.
         unsafe {

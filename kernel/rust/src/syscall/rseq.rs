@@ -147,6 +147,52 @@ pub extern "sysv64" fn kernel_user_rseq_host(
     }
 }
 
+/// A critical section of the program: version and flags, start, length, and
+/// where to go on when it was interrupted.
+#[cfg(any(test, target_os = "none"))]
+fn abort_address(sequence: [u64; 4], instruction: u64) -> Option<u64> {
+    let [version, start, length, abort] = sequence;
+    (version as u32 == 0 && instruction.wrapping_sub(start) < length).then_some(abort)
+}
+
+/// The thread was interrupted and others may run: if it was in a restartable
+/// sequence, it goes on at the sequence's abort address.
+#[cfg(target_os = "none")]
+pub(crate) fn leave_sequence(frame: &mut super::IrqFrame) {
+    use super::plan_query::kernel_user_range_readable as readable;
+    const SEQUENCE: u64 = 8;
+    // SAFETY: the running thread's own record.
+    let state = unsafe { core::ptr::addr_of!(RSEQ_STATE).read() };
+    // SAFETY: the checker only looks at the range.
+    if !state.registered || unsafe { kernel_user_range_writable(state.pointer, u64::from(RSEQ_MIN_SIZE)) } == 0 {
+        return;
+    }
+    let word = (state.pointer + SEQUENCE) as *mut u64;
+    // SAFETY: inside the range just checked. The word is cleared because the
+    // sequence is over in any case.
+    let sequence = unsafe { word.read_volatile() };
+    if sequence == 0 {
+        return;
+    }
+    // SAFETY: as above.
+    unsafe { word.write_volatile(0) };
+    if readable(sequence, 32) == 0 {
+        return;
+    }
+    // SAFETY: just checked; user memory may be unaligned.
+    let Some(abort) = abort_address(unsafe { (sequence as *const [u64; 4]).read_unaligned() }, frame.rip) else {
+        return;
+    };
+    // The signature in front of it shows that the address is meant for this.
+    let signature = abort.wrapping_sub(4);
+    if readable(signature, 5) != 0
+        // SAFETY: just checked.
+        && unsafe { (signature as *const u32).read_unaligned() } == state.signature
+    {
+        frame.rip = abort;
+    }
+}
+
 /// Forget the registration, for a new program.
 pub(crate) fn reset() {
     // SAFETY: the running system call owns its process's state.
@@ -168,6 +214,16 @@ pub extern "sysv64" fn kernel_user_rseq_reset() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_instruction_inside_the_sequence_aborts_it() {
+        let sequence = [0, 0x1000, 0x20, 0x3000];
+        assert_eq!(abort_address(sequence, 0x1000), Some(0x3000));
+        assert_eq!(abort_address(sequence, 0x101f), Some(0x3000));
+        assert_eq!(abort_address(sequence, 0x1020), None);
+        assert_eq!(abort_address(sequence, 0xfff), None);
+        assert_eq!(abort_address([1, 0x1000, 0x20, 0x3000], 0x1000), None);
+    }
 
     #[repr(align(32))]
     struct AlignedArea([u8; 64]);

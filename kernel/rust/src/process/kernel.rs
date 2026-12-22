@@ -459,6 +459,15 @@ pub fn finish_call(frame: &mut IrqFrame, number: u64, ended: bool) -> Next {
     go_on(table, frame, fate, may_go_on)
 }
 
+/// The timer interrupted the running thread between two instructions. Unless
+/// its turn has just begun, let others run and act on signals.
+pub fn end_turn(frame: &mut IrqFrame) -> Next {
+    rseq::leave_sequence(frame);
+    // SAFETY: only `go_on` changes the word.
+    let started = unsafe { (address!(TURN_START) as *const u64).read() };
+    go_on(table(), frame, Ok(State::Ready), time().wrapping_sub(started) < TURN / 2)
+}
+
 /// Describe the exception that the running process caused, or return `None`
 /// if it is not the process's fault.
 pub fn read_fault(frame: &IrqFrame) -> Option<Fault> {

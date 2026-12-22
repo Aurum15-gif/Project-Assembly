@@ -322,6 +322,11 @@ fn report(failure: Failure) {
 /// `kernel_storage_start` and before any other process.
 #[no_mangle]
 pub unsafe extern "sysv64" fn kernel_first_programs_run() {
+    use crate::cpu::bsp_timer::kernel::{start_user_turns, stop_user_turns};
+    // SAFETY: forwarded caller contract.
+    if !unsafe { start_user_turns() } {
+        print!("no timer; programs are interrupted only in system calls\r\n");
+    }
     if let Err(failure) = run_built_in() {
         report(failure);
         // SAFETY: stops this processor for good.
@@ -329,6 +334,8 @@ pub unsafe extern "sysv64" fn kernel_first_programs_run() {
     }
     // The low half is the loader's status, the high half the exit status.
     let result = kernel_elf64_run_init_packed();
+    // SAFETY: the last program has ended, so this is the kernel root again.
+    unsafe { stop_user_turns() };
     match result as u32 {
         0 => print!("init: /init exited with status (hex): ", result >> 32),
         INIT_ABSENT => print!("init: no /init in the ext4 snapshot; skipped\r\n"),
