@@ -7,6 +7,7 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <stdio.h>
+#include <string.h>
 #include <unistd.h>
 
 typedef struct pam_handle pam_handle_t;
@@ -24,14 +25,31 @@ static void write_bytes(const char *buffer, size_t length) {
 }
 
 typedef void *(*pam_dlopen_function)(const char *, int);
+typedef char *(*pam_dlerror_function)(void);
+
+static pam_dlerror_function next_dlerror;
+static _Thread_local char pending_dlerror[768];
+static _Thread_local int pending_dlerror_valid;
+
+char *dlerror(void) {
+    if (pending_dlerror_valid) {
+        pending_dlerror_valid = 0;
+        return pending_dlerror;
+    }
+    if (next_dlerror == NULL) {
+        next_dlerror = (pam_dlerror_function)dlsym(RTLD_NEXT, "dlerror");
+        if (next_dlerror == NULL) {
+            return NULL;
+        }
+    }
+    return next_dlerror();
+}
 
 void *dlopen(const char *filename, int flags) {
     static pam_dlopen_function next;
     if (next == NULL) {
-        dlerror();
         next = (pam_dlopen_function)dlsym(RTLD_NEXT, "dlopen");
-        const char *error = dlerror();
-        if (error != NULL || next == NULL) {
+        if (next == NULL) {
             static const char marker[] = "PA_LOGIN_DLOPEN_RESOLVE_FAILED\n";
             write_bytes(marker, sizeof(marker) - 1);
             return NULL;
@@ -41,10 +59,25 @@ void *dlopen(const char *filename, int flags) {
     void *handle = next(filename, flags);
     int saved_errno = errno;
     if (handle == NULL) {
-        char line[384];
+        const char *error = NULL;
+        if (next_dlerror == NULL) {
+            next_dlerror = (pam_dlerror_function)dlsym(RTLD_NEXT, "dlerror");
+        }
+        if (next_dlerror != NULL) {
+            error = next_dlerror();
+        }
+        size_t error_length = error != NULL ? strnlen(error, sizeof(pending_dlerror) - 1) : 0;
+        if (error_length != 0) {
+            memcpy(pending_dlerror, error, error_length);
+        }
+        pending_dlerror[error_length] = '\0';
+        pending_dlerror_valid = error != NULL;
+
+        char line[1024];
         int length = snprintf(line, sizeof(line),
-            "PA_LOGIN_DLOPEN_FAILED=%s errno=%d\n",
-            filename != NULL ? filename : "(null)", saved_errno);
+            "PA_LOGIN_DLOPEN_FAILED=%s errno=%d error=%s\n",
+            filename != NULL ? filename : "(null)", saved_errno,
+            error != NULL ? pending_dlerror : "(no dlerror text)");
         if (length > 0) {
             size_t count = (size_t)length;
             if (count >= sizeof(line)) {
