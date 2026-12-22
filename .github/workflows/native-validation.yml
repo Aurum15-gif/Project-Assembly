@@ -155,6 +155,25 @@ jobs:
         continue-on-error: true
         run: python3 tools/qemu_double_fault_delivery_test.py --timeout 90
 
+      # The fixture script checks the archive's pinned SHA-256 either way; the
+      # cache only avoids depending on the download server for every run.
+      - name: Reuse the downloaded BusyBox source
+        if: ${{ !cancelled() && steps.qemu-boot.outcome == 'success' }}
+        continue-on-error: true
+        uses: actions/cache@v4
+        with:
+          path: build/downloads/busybox-*.tar.bz2
+          key: busybox-source-${{ hashFiles('tools/build_busybox_fixture.sh') }}
+
+      - name: Run a BusyBox shell script from the ext4 disk
+        id: qemu-busybox-test
+        if: ${{ !cancelled() && steps.qemu-boot.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 12
+        run: |
+          make busybox-fixture
+          python3 tools/qemu_busybox_test.py --timeout 120
+
       # Optional Stage 7 diagnostic. A prebuilt image can be supplied with
       # PA_DEBIAN_IMAGE; PA_BUILD_DEBIAN_FIXTURE opts into guarded mmdebstrap
       # provisioning. M595 remeasured the post-M590 baseline; M609 captures the
@@ -190,6 +209,7 @@ jobs:
           NATIVE_STEP_QEMU_NMI_TEST: ${{ steps.qemu-nmi-test.outcome }}
           NATIVE_STEP_QEMU_MCE_TEST: ${{ steps.qemu-mce-test.outcome }}
           NATIVE_STEP_QEMU_DOUBLE_FAULT_TEST: ${{ steps.qemu-double-fault-test.outcome }}
+          NATIVE_STEP_QEMU_BUSYBOX_TEST: ${{ steps.qemu-busybox-test.outcome }}
           NATIVE_STEP_DEBIAN_TEST: ${{ steps.debian-test.outcome }}
         run: python3 tools/native_validation_report.py --build-dir build --output build/native-validation-report.json
 
@@ -235,6 +255,8 @@ jobs:
             build/init-test-dynamic-interpreter-not-executable.qemu.stderr.log
             build/init-test-dynamic-interpreter-valid.serial.log
             build/init-test-dynamic-interpreter-valid.qemu.stderr.log
+            build/busybox-test.serial.log
+            build/busybox-test.qemu.stderr.log
             build/debian-test.serial.log
             build/debian-test.qemu.stderr.log
             build/native-validation-report.json
@@ -258,6 +280,7 @@ jobs:
           NATIVE_STEP_QEMU_NMI_TEST: ${{ steps.qemu-nmi-test.outcome }}
           NATIVE_STEP_QEMU_MCE_TEST: ${{ steps.qemu-mce-test.outcome }}
           NATIVE_STEP_QEMU_DOUBLE_FAULT_TEST: ${{ steps.qemu-double-fault-test.outcome }}
+          NATIVE_STEP_QEMU_BUSYBOX_TEST: ${{ steps.qemu-busybox-test.outcome }}
           NATIVE_HOST_RESULT: ${{ steps.host-validation.outcome }}
           NATIVE_SCOPE_HOST: ${{ steps.scope.outputs.host }}
           NATIVE_SCOPE_BOOT: ${{ steps.scope.outputs.boot }}

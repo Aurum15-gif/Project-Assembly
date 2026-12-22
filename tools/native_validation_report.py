@@ -38,6 +38,7 @@ STEP_ENV = {
     "qemu_nmi_test": "NATIVE_STEP_QEMU_NMI_TEST",
     "qemu_mce_test": "NATIVE_STEP_QEMU_MCE_TEST",
     "qemu_double_fault_test": "NATIVE_STEP_QEMU_DOUBLE_FAULT_TEST",
+    "qemu_busybox_test": "NATIVE_STEP_QEMU_BUSYBOX_TEST",
     "debian_login_shell_test": "NATIVE_STEP_DEBIAN_TEST",
 }
 
@@ -70,6 +71,8 @@ ARTIFACT_PATHS = (
     "user-write-return-test.qemu.stderr.log",
     "user-exit-status-test.serial.log",
     "user-exit-status-test.qemu.stderr.log",
+    "busybox-test.serial.log",
+    "busybox-test.qemu.stderr.log",
     "debian-test.serial.log",
     "debian-test.qemu.stderr.log",
 )
