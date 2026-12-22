@@ -141,14 +141,14 @@ struct Transaction {
 
 #[repr(C)]
 #[derive(Default)]
-struct Context {
-    root_set: u64,
-    visit_limit: u32,
-    flags: u32,
-    last_error: u32,
-    last_root_index: u32,
-    tables_scanned: u64,
-    reserved: u64,
+pub(super) struct Context {
+    pub(super) root_set: u64,
+    pub(super) visit_limit: u32,
+    pub(super) flags: u32,
+    pub(super) last_error: u32,
+    pub(super) last_root_index: u32,
+    pub(super) tables_scanned: u64,
+    pub(super) reserved: u64,
 }
 
 const _: () = {
