@@ -39,6 +39,11 @@ INITTAB
 chroot "$CONTENT" /usr/sbin/useradd -m -s /bin/sh stage7
 # Disposable local QEMU-only account; no network or host credentials.
 printf 'stage7:assembly-test\n' | chroot "$CONTENT" /usr/sbin/chpasswd
+# Fail fixture construction rather than ship a locked or missing test account.
+if [[ "$(chroot "$CONTENT" /usr/bin/passwd -S stage7 | awk '{print $2}')" != "P" ]]; then
+    echo 'The Debian fixture account does not have an active password.' >&2
+    exit 1
+fi
 ln -s sbin/init "$CONTENT/init"
 printf 'Hello from the Project Assembly ext4 test image.\n' > "$CONTENT/hello.txt"
 chmod 0644 "$CONTENT/hello.txt"
