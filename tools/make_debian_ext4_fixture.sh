@@ -34,12 +34,13 @@ python3 "$ROOT/tools/inspect_debian_elf.py" "$CONTENT"
 printf 'assembly\n' > "$CONTENT/etc/hostname"
 cat > "$CONTENT/etc/inittab" <<'INITTAB'
 id:2:initdefault:
-n1:S:sysinit:/usr/local/sbin/pa-stage7-nss-check
+si::sysinit:/usr/local/sbin/pa-stage7-nss-check
 s0:2345:respawn:/sbin/agetty -L 115200 ttyS0 vt100
 INITTAB
 mkdir -p "$CONTENT/usr/local/sbin"
 cat > "$CONTENT/usr/local/sbin/pa-stage7-nss-check" <<'CHECK'
 #!/bin/sh
+echo PA_DEBIAN_NSS_PROBE_STARTED
 if ! /usr/bin/getent passwd stage7 >/dev/null; then
     echo PA_DEBIAN_PASSWD_LOOKUP_FAILED
     exit 1
