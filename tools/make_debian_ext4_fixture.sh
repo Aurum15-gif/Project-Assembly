@@ -70,7 +70,10 @@ if ! /sbin/runuser -u stage7 -- /usr/bin/id >/dev/null 2>&1; then
     echo PA_DEBIAN_RUNUSER_FAILED
     exit 1
 fi
-case "$shadow_line" in stage7:\\$6\\$*) echo PA_DEBIAN_SHADOW_SHA512 ;; *) echo PA_DEBIAN_SHADOW_HASH_UNEXPECTED ;; esac
+shadow_aging=$(printf '%s\n' "$shadow_line" | cut -d: -f3-8)
+printf 'PA_DEBIAN_UTC_EPOCH=%s\n' "$(/usr/bin/date -u +%s)"
+printf 'PA_DEBIAN_SHADOW_AGING=%s\n' "$shadow_aging"
+case "$shadow_line" in stage7:\$6\$*) echo PA_DEBIAN_SHADOW_SHA512 ;; *) echo PA_DEBIAN_SHADOW_HASH_UNEXPECTED ;; esac
 echo PA_DEBIAN_NSS_OK
 CHECK
 chmod 0755 "$CONTENT/usr/local/sbin/pa-stage7-nss-check"
@@ -80,6 +83,9 @@ chroot "$CONTENT" /usr/sbin/useradd -m -s /bin/sh stage7
 password_hash="$(openssl passwd -6 -salt stage7fixture 'assembly-test')"
 chroot "$CONTENT" /usr/sbin/usermod --password "$password_hash" stage7
 unset password_hash
+# Keep this disposable account valid even if the guest clock starts behind
+# the host clock used to build the ext4 image.
+chroot "$CONTENT" /usr/bin/chage -d 1 -m 0 -M 99999 -I -1 -E -1 stage7
 # Fail fixture construction rather than ship a locked or missing test account.
 if [[ "$(chroot "$CONTENT" /usr/bin/passwd -S stage7 | awk '{print $2}')" != "P" ]]; then
     echo 'The Debian fixture account does not have an active password.' >&2
