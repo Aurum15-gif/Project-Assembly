@@ -108,6 +108,16 @@ test $? -eq 143 || exit 61
 /tests/thread draw
 code=$?
 test $code -eq 0 || { echo "screen check $code failed"; exit 73; }
+# Programs find the devices by listing directories.
+list() { set -- $(/bin/busybox ls "$1"); echo "$*"; }
+test "$(list /dev/input)" = 'event0 event1' || exit 74
+test "$(list /dev/dri/)" = card0 || exit 75
+test -d /dev/input && test ! -e /dev/input/event7 || exit 76
+case " $(list /dev) " in *' console dri full input null '*) ;; *) echo "wrong /dev: $(list /dev)"; exit 77 ;; esac
+# A directory on the disk keeps its files and shows the devices too.
+/bin/busybox mkdir /dev && echo text > /dev/file || exit 78
+case " $(list /dev) " in *' console dri file full input null '*) ;; *) echo "wrong /dev: $(list /dev)"; exit 79 ;; esac
+/bin/busybox rm /dev/file && /bin/busybox rmdir /dev || exit 80
 # Input: the test presses the A key, whose number is 30.
 test -c /dev/input/event1 && test ! -e /dev/input/event2 || exit 70
 exec 3</dev/input/event0 || exit 71

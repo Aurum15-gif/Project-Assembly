@@ -2971,18 +2971,19 @@ class SnapshotStatSyscallTests(SnapshotPathFixture):
 
     def test_special_descriptors_do_not_follow_overlapping_slot_bits(self):
         empty = self.request()
-        for state, mode, major, minor, block in ((0x81, 0o020620, 4, 64, 4096),
-                                           (0x14, 0o010600, 0, 0, 4096),
-                                           (0x24, 0o010600, 0, 0, 4096),
-                                           (0x31, 0o020666, 1, 5, 4096),
-                                           (0xc4, 0o600, 0, 0, 4096)):
+        for state, mode, major, minor, block, inode in ((0x81, 0o020620, 4, 64, 4096, 0xffff0005),
+                                           (0x14, 0o010600, 0, 0, 4096, 0),
+                                           (0x24, 0o010600, 0, 0, 4096, 0),
+                                           (0x31, 0o020666, 1, 5, 4096, 0xffff0001),
+                                           (0xc4, 0o600, 0, 0, 4096, 0)):
             self.fds[5] = state
             stat = bytearray(144)
-            struct.pack_into("<QI", stat, 16, 1, mode)
+            struct.pack_into("<QQI", stat, 8, inode, 1, mode)
             struct.pack_into("<Q8xQ", stat, 40, major << 8 | minor, block)
             self.check_record(stat, self.FSTAT, 5, self.dest)
             statx = bytearray(256)
             struct.pack_into("<II8xI8xH", statx, 0, 0x7ff, block, 1, mode)
+            struct.pack_into("<Q", statx, 32, inode)
             struct.pack_into("<II", statx, 128, major, minor)
             self.check_record(statx, self.STATX, 5, empty, self.AT_EMPTY_PATH, 0, self.dest)
 
