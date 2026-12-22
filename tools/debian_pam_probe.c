@@ -44,6 +44,7 @@ extern int pam_start(const char *, const char *, const struct pam_conv *, pam_ha
 extern int pam_set_item(pam_handle_t *, int, const void *);
 extern int pam_get_item(const pam_handle_t *, int, const void **);
 extern int pam_authenticate(pam_handle_t *, int);
+extern int pam_acct_mgmt(pam_handle_t *, int);
 extern int pam_end(pam_handle_t *, int);
 extern const char *pam_strerror(pam_handle_t *, int);
 
@@ -178,6 +179,14 @@ int main(void) {
     status = pam_authenticate(handle, 0);
     fprintf(stderr, "PA_PAM_PROBE_AUTH_STATUS=%d\n", status);
     fprintf(stderr, "PA_PAM_PROBE_AUTH_RESULT=%s\n", pam_strerror(handle, status));
+
+    if (status == PAM_SUCCESS) {
+        status = pam_acct_mgmt(handle, 0);
+        fprintf(stderr, "PA_PAM_PROBE_ACCOUNT_STATUS=%d\n", status);
+        fprintf(stderr, "PA_PAM_PROBE_ACCOUNT_RESULT=%s\n", pam_strerror(handle, status));
+    } else {
+        fprintf(stderr, "PA_PAM_PROBE_ACCOUNT_SKIPPED\n");
+    }
 
     int end_status = pam_end(handle, status);
     fprintf(stderr, "PA_PAM_PROBE_END_STATUS=%d\n", end_status);
