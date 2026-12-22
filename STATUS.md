@@ -285,7 +285,7 @@ running process's mappings. Mappings can be anonymous or hold a regular file,
 at a chosen, hinted or free address, with enforced read, write and execute
 rights. Private file mappings keep their inode and offset across descriptor
 closure and fork; they can grow or move with `mremap`, and `MADV_DONTNEED`
-reloads the original file bytes. Their bookkeeping currently holds 22 VMAs per
+reloads the original file bytes. Their bookkeeping currently holds 18 VMAs per
 process. `MAP_SHARED` mappings alias ext4 snapshot frames for coherent I/O and
 writeback. Resizing a file with any live file mapping returns `EBUSY`.
 
