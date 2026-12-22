@@ -539,6 +539,13 @@ fn is_disk_root(dirfd: i32) -> bool {
     row.is_ok_and(|row| devices::disk_file(b"/") == Some(row))
 }
 
+/// The row that an absolute path names, as for `lookup`.
+#[cfg(not(test))]
+pub fn named(path: &[u8]) -> Option<Result<usize, i64>> {
+    let (top, rest) = start(path)?;
+    walk(top, rest, true, is_there)
+}
+
 /// The row that a path of the caller names. `None` if the path does not lead to
 /// `/sys` or `/proc/net`, so that the disk has to look for it.
 #[cfg(not(test))]

@@ -335,6 +335,12 @@ fn may_name_device(offset: usize, byte: u8) -> bool {
     }
 }
 
+/// The device or directory of devices that an absolute path names.
+#[cfg(not(test))]
+pub fn named(path: &[u8]) -> Option<&'static Node> {
+    find(path, None).filter(|node| node.is_there())
+}
+
 /// The device or directory of devices that a user path names, relative to an
 /// open directory. Any other path, an unreadable one included, is left to the
 /// file system.

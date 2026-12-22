@@ -226,14 +226,16 @@ fn query(frame: &IrqFrame) -> Result<(), i64> {
             if path == 0 {
                 return Err(EFAULT);
             }
-            if let Some(found) = own_files::lookup(path).filter(|_| follow) {
-                let target = found?;
+            let of_target = |target| {
                 check_output(output, extended)?;
-                match target {
+                Ok::<Stat, i64>(match target {
                     own_files::Target::Device(node) => Stat::device(node),
                     own_files::Target::System(row) => Stat::system_file(row),
                     own_files::Target::Disk(row) => Stat::from_inode(row)?,
-                }
+                })
+            };
+            if let Some(found) = own_files::lookup(path).filter(|_| follow) {
+                of_target(found?)?
             } else if let Some(node) = devices::lookup(dirfd, path) {
                 check_output(output, extended)?;
                 Stat::device(node)
@@ -244,9 +246,12 @@ fn query(frame: &IrqFrame) -> Result<(), i64> {
             } else {
                 // SAFETY: resolve the entire user pathname before any output.
                 // The snapshot adapter restores the process root before returning.
-                let row = unsafe { metadata_target(dirfd, path, false, follow) }?.ok_or(EIO)?;
-                check_output(output, extended)?;
-                Stat::from_inode(row)?
+                match unsafe { metadata_target(dirfd, path, false, follow) } {
+                    Err(ENOENT) if follow => {
+                        of_target(own_files::behind_link(dirfd, path).unwrap_or(Err(ENOENT))?)?
+                    }
+                    found => of_target(own_files::Target::Disk(found?.ok_or(EIO)?))?,
+                }
             }
         }
         Target::Descriptor(fd) => {

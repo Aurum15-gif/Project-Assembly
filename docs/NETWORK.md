@@ -15,8 +15,8 @@
 ## Settings
 
 The kernel gets its address, router and name servers with DHCP. Programs find the
-name servers in `/proc/net/pnp`, in the format of Linux; that file can be copied
-to `/etc/resolv.conf`. It is empty until there is an address. Nothing else in
+name servers in `/proc/net/pnp`, in the format of Linux; `/etc/resolv.conf` can
+be a link to that file. It is empty until there is an address. Nothing else in
 `/proc/net` exists.
 
 ## UDP

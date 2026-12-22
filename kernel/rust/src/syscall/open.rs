@@ -607,17 +607,25 @@ fn open_device(node: &super::devices::Node, flags: u32) -> i64 {
 }
 
 #[cfg(not(test))]
+fn open_target(target: super::own_files::Target, flags: u32, mode: u32) -> i64 {
+    use super::own_files::Target;
+    match target {
+        Target::Device(node) => open_device(node, flags),
+        Target::System(row) => super::system_files::open(row, flags),
+        Target::Disk(row) => open_existing(row, flags, mode),
+    }
+}
+
+#[cfg(not(test))]
 fn open_request(request: OpenRequest) -> i64 {
-    use super::own_files::{self, Target};
+    use super::own_files;
     if let Some(found) = own_files::lookup(request.path) {
         const ERRNO_ELOOP: i64 = -40;
         return match found {
             Err(error) => error,
             Ok(_) if request.flags & O_CREAT_EXCL == O_CREAT_EXCL => ERRNO_EEXIST,
             Ok(_) if request.flags & O_NOFOLLOW != 0 => ERRNO_ELOOP,
-            Ok(Target::Device(node)) => open_device(node, request.flags),
-            Ok(Target::System(row)) => super::system_files::open(row, request.flags),
-            Ok(Target::Disk(row)) => open_existing(row, request.flags, request.mode),
+            Ok(target) => open_target(target, request.flags, request.mode),
         };
     }
     if let Some(node) = super::devices::lookup(request.dirfd, request.path) {
@@ -632,8 +640,18 @@ fn open_request(request: OpenRequest) -> i64 {
         request.dirfd,
         path_lookup_flags(request.flags),
     ) {
-        Ok(row) => open_existing(row, request.flags, request.mode),
-        Err(ERRNO_ENOENT) if request.flags & O_CREAT != 0 => {
+        Ok(row) => return open_existing(row, request.flags, request.mode),
+        Err(ERRNO_ENOENT) => {}
+        Err(error) => return error,
+    }
+    if follow {
+        if let Some(found) = own_files::behind_link(request.dirfd, request.path) {
+            return found.map_or_else(|error| error, |target| open_target(target, request.flags, request.mode));
+        }
+    }
+    match request.flags & O_CREAT {
+        0 => ERRNO_ENOENT,
+        _ => {
             match lookup_path(request.path, request.dirfd, PATH_PARENT) {
                 Ok(parent) => {
                     if parent == 0 {
@@ -654,7 +672,6 @@ fn open_request(request: OpenRequest) -> i64 {
                 Err(error) => error,
             }
         }
-        Err(error) => error,
     }
 }
 

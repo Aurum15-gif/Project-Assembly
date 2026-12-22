@@ -37,6 +37,11 @@ the message.
 checks. For the disk they read the free space from its superblock.
 
 A path like `sys/class` works from the root directory and from descriptors of it.
+A link on the disk may lead to a file or directory in `/sys`, `/dev`, `/proc/net`
+or `/proc/self/fd`, if it is the last part of the path and holds an absolute path.
+This is looked up only after the disk did not find a path, so only paths that do
+not exist take longer: the disk is asked a second time.
+
 Descriptors opened with `O_PATH` exist for directories of the disk and for
 everything in `/sys`; they give no right to read.
 
