@@ -5,6 +5,7 @@ use super::fd_table;
 #[cfg(not(test))]
 use super::{plan_query::kernel_user_range_readable, IrqFrame};
 
+const ERRNO_EPERM: i64 = -1;
 const ERRNO_EIO: i64 = -5;
 const ERRNO_EBADF: i64 = -9;
 const ERRNO_EFAULT: i64 = -14;
@@ -96,6 +97,14 @@ fn file_write_end(offset: u64, count: u64) -> Result<u64, i64> {
     Ok(end)
 }
 
+/// Whether a file with these seals of `memfd_create` can be written to.
+const fn seals_allow(seals: u32, grows: bool) -> bool {
+    const GROW: u32 = 4;
+    const WRITE: u32 = 8;
+    const FUTURE_WRITE: u32 = 0x10;
+    seals & (WRITE | FUTURE_WRITE) == 0 && !(grows && seals & GROW != 0)
+}
+
 const fn console_write_length(count: u64) -> u64 {
     if count > WRITE_MAX_BYTES { WRITE_MAX_BYTES } else { count }
 }
@@ -115,6 +124,7 @@ unsafe extern "sysv64" {
     fn ext4_user_materialize_row(row: u64) -> i64;
     fn ext4_user_resize_file(row: u64, size: usize) -> i64;
     fn ext4_user_mark_data_dirty(row: u64) -> i64;
+    fn ext4_user_seals(row: u64) -> u32;
     fn ext4_snapshot_touch_data_times(row: *mut u8);
 }
 
@@ -258,6 +268,10 @@ fn write_regular_file(
     let old_size = u64::from(unsafe {
         core::ptr::read_unaligned(size_address as *const u32)
     });
+    // SAFETY: the row is pinned and published.
+    if !seals_allow(unsafe { ext4_user_seals(node) }, end > old_size) {
+        return ERRNO_EPERM;
+    }
     if end > old_size {
         let Ok(target_size) = usize::try_from(end) else {
             return ERRNO_ENOSPC;
@@ -517,6 +531,12 @@ mod tests {
         assert_eq!(file_write_end(EXT4_CACHE_BYTES, 1), Err(ERRNO_ENOSPC));
         assert_eq!(file_write_end(u64::MAX, 1), Err(ERRNO_ENOSPC));
         assert_eq!(file_write_end(0, u64::MAX), Err(ERRNO_ENOSPC));
+    }
+
+    #[test]
+    fn seals_stop_writes_and_growth() {
+        assert!(seals_allow(0, true) && seals_allow(4, false));
+        assert!(!seals_allow(4, true) && !seals_allow(8, false) && !seals_allow(16, false));
     }
 
     #[test]

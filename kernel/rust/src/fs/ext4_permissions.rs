@@ -326,6 +326,7 @@ pub(crate) unsafe fn change_attributes(row: u64, change: AttributeChange) -> Res
     };
     const CAP_CHOWN: u64 = 1;
     const CAP_FSETID: u64 = 1 << 4;
+    const SEAL_EXEC: u8 = 0x20;
     const DIRTY_MODE: u8 = 2;
     const DIRTY_OWNER: u8 = 4;
     const OMIT: u32 = u32::MAX;
@@ -355,6 +356,11 @@ pub(crate) unsafe fn change_attributes(row: u64, change: AttributeChange) -> Res
             let mut new = (mode & !0o7777) | (bits & 0o7777);
             if new & 0o2000 != 0 && caps & CAP_FSETID == 0 && !in_group(gid)? {
                 new &= !0o2000;
+            }
+            // SAFETY: the row is published, and the caller serializes changes.
+            let sealed = unsafe { super::ext4_user::seals(row) } & SEAL_EXEC != 0;
+            if sealed && (mode ^ new) & 0o111 != 0 {
+                return Err(-LINUX_EPERM);
             }
             (new, uid, gid, DIRTY_MODE)
         }

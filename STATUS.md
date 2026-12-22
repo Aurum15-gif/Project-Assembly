@@ -561,7 +561,7 @@ them, so each is built with the first item that does:
   coherent shared I/O and writeback; resizing a
   file that a process has shared-mapped returns `EBUSY`. File contents
   share up to 64 MiB of memory; a changed file over 4 MiB cannot be written
-  back. Still missing: sealing the files of `memfd_create`;
+  back. Still missing:
   growing a mapped file with `mremap`, and `MADV_DONTNEED` for
   private file pages, which keep their contents.
 - **Processes:** `execve` of non-PIE dynamic programs and of set-user-ID

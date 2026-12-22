@@ -218,6 +218,52 @@ pub(super) unsafe fn is_mapped(row: u64) -> bool {
     }
 }
 
+/// Whether a process maps this row's file and some mapping could write to it.
+///
+/// # Safety
+/// As for [`is_mapped`].
+#[cfg(target_os = "none")]
+pub(crate) unsafe fn is_mapped_writable(row: u64) -> bool {
+    let nodes = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64 + NAMESPACE_NODES;
+    let Some(index) = row_index(nodes, row) else { return false };
+    let pins = kernel_symbol_pointer!(EXT4_SHARED_MAPPING_PINS, *const u8);
+    // SAFETY: row_index bounds the index; the rest is the caller's contract.
+    unsafe { pins.add(index).read_volatile() & SHARED_MAPPING_WRITABLE != 0 && is_mapped(row) }
+}
+
+/// The seals of each row's file, as `syscall::seals` defines them.
+#[no_mangle]
+pub static mut EXT4_SEALS: [u8; MAX_NODES as usize] = [0; MAX_NODES as usize];
+const SEAL_SHRINK: u8 = 2;
+const SEAL_GROW: u8 = 4;
+
+/// # Safety
+/// The caller serializes the namespace.
+pub(crate) unsafe fn seals(row: u64) -> u8 {
+    let nodes = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64 + NAMESPACE_NODES;
+    let Some(index) = row_index(nodes, row) else { return 0 };
+    // SAFETY: row_index bounds the index.
+    unsafe { kernel_symbol_pointer!(EXT4_SEALS, *const u8).add(index).read_volatile() }
+}
+
+/// # Safety
+/// The caller serializes the namespace.
+#[no_mangle]
+pub unsafe extern "sysv64" fn ext4_user_seals(row: u64) -> u32 {
+    // SAFETY: forwarded caller contract.
+    u32::from(unsafe { seals(row) })
+}
+
+/// # Safety
+/// The caller serializes the namespace.
+pub(crate) unsafe fn set_seals(row: u64, seals: u8) {
+    let nodes = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64 + NAMESPACE_NODES;
+    if let Some(index) = row_index(nodes, row) {
+        // SAFETY: row_index bounds the index.
+        unsafe { kernel_symbol_pointer!(EXT4_SEALS, *mut u8).add(index).write_volatile(seals) }
+    }
+}
+
 /// Pin an ext4 row for MAP_SHARED. Writable mappings also record that the
 /// row must be marked dirty before every later sync.
 #[no_mangle]
@@ -286,8 +332,14 @@ pub unsafe extern "sysv64" fn ext4_user_resize_file(row: u64, size: usize) -> i6
         return -5;
     }
     // SAFETY: the checked row stays pinned throughout this syscall.
-    if unsafe { r32(row + node::SIZE) as usize } == size {
+    let old = unsafe { r32(row + node::SIZE) as usize };
+    if old == size {
         return 0;
+    }
+    let sealed = if size < old { SEAL_SHRINK } else { SEAL_GROW };
+    // SAFETY: as above.
+    if unsafe { seals(row) } & sealed != 0 {
+        return -1; // EPERM
     }
     // SAFETY: the BSP serializes access to the validated row, its shared-map
     // pin table, and the snapshot's allocation metadata.

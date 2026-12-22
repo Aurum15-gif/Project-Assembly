@@ -27,7 +27,7 @@ use super::ext4_rows::{
 use super::ext4_times::{
     ext4_snapshot_touch_ctime, ext4_snapshot_touch_data_times, ext4_snapshot_touch_new_times,
 };
-use super::ext4_user::{ext4_user_find_row, ext4_user_inode_referenced, sparse_mount};
+use super::ext4_user::{ext4_user_find_row, ext4_user_inode_referenced, set_seals, sparse_mount};
 #[cfg(target_os = "none")]
 use crate::{elf64::plan_query::user_readable_span, syscall::umask::current_umask};
 #[cfg(not(target_os = "none"))]
@@ -345,6 +345,7 @@ unsafe fn create(parent: u64, mode: u32, kind: u32, target: &[u8]) -> Result<u64
         mark_volatile();
         ext4_snapshot_touch_data_times(parent as *mut u8);
         ext4_snapshot_touch_new_times(row as *mut u8);
+        set_seals(row, 0);
         Ok(row)
     }
 }
@@ -354,7 +355,7 @@ unsafe fn create(parent: u64, mode: u32, kind: u32, target: &[u8]) -> Result<u64
 ///
 /// # Safety
 /// The serialized syscall owns the mounted snapshot.
-pub(crate) unsafe fn create_unnamed() -> Result<u64, i64> {
+pub(crate) unsafe fn create_unnamed(seals: u8, executable: bool) -> Result<u64, i64> {
     let ns = namespace();
     let capacities = kernel_symbol_pointer!(ext4_snapshot_capacities, *mut u32);
     // SAFETY: the row is a free one of the fixed table, and nothing visible
@@ -396,7 +397,7 @@ pub(crate) unsafe fn create_unnamed() -> Result<u64, i64> {
         core::ptr::write_bytes(times as *mut u8, 0, NODE_TIMES_BYTES as usize);
         let (uid, gid) = filesystem_ids();
         w32(row + node::INODE, inode);
-        w32(row + node::MODE, S_IFREG | 0o777);
+        w32(row + node::MODE, S_IFREG | if executable { 0o777 } else { 0o666 });
         w32(row + node::UID, uid);
         w32(row + node::GID, gid);
         w32(row + node::NLINK, 0);
@@ -409,6 +410,7 @@ pub(crate) unsafe fn create_unnamed() -> Result<u64, i64> {
         w32(row + node::REFERENCES, 0);
         mark_volatile();
         ext4_snapshot_touch_new_times(row as *mut u8);
+        set_seals(row, seals);
         Ok(row)
     }
 }
