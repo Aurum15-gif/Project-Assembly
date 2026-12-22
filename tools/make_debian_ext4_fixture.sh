@@ -110,6 +110,12 @@ if /usr/bin/stty -a >/dev/null 2>&1; then
 else
     echo PA_DEBIAN_TCGETS_FAILED
 fi
+if /usr/bin/stty -echo && /usr/bin/stty echo; then
+    echo PA_DEBIAN_TCSETS_OK
+else
+    echo PA_DEBIAN_TCSETS_FAILED
+    exit 1
+fi
 /usr/bin/stat -c 'PA_DEBIAN_STAT=%a %u:%g %n' /bin/login /dev/ttyS0 /dev/tty /dev/console 2>&1
 for policy in /etc/pam.d/login /etc/pam.d/common-auth /etc/pam.d/common-account; do
     echo "PA_DEBIAN_PAM_FILE=$policy"
@@ -132,24 +138,9 @@ else
 fi
 LOGIN
 chmod 0755 "$CONTENT/usr/local/sbin/pa-stage7-login"
-# Observe PAM identity and whether the unchanged common-auth stack succeeds.
-# pam_exec runs its helper in a detached session. Use the shell's built-in echo
-# through -c for PAM items, avoiding helper scripts and external echo/printenv.
-LOGIN_PAM="$CONTENT/etc/pam.d/login"
-if [[ ! -f "$LOGIN_PAM" ]]; then
-    echo 'Debian PAM login policy is missing.' >&2
-    exit 1
-fi
-sed -i '/^auth[[:space:]].*pam_nologin\.so$/a auth optional pam_exec.so stdout /bin/sh -c echo${IFS}PA_DEBIAN_PAM_PRE' "$LOGIN_PAM"
-sed -i '/^auth[[:space:]].*pam_nologin\.so$/a auth optional pam_exec.so stdout /bin/sh -c echo${IFS}PA_DEBIAN_PAM_USER=$PAM_USER' "$LOGIN_PAM"
-sed -i '/^auth[[:space:]].*pam_nologin\.so$/a auth optional pam_exec.so stdout /bin/sh -c echo${IFS}PA_DEBIAN_PAM_TTY=$PAM_TTY' "$LOGIN_PAM"
-sed -i '/^auth[[:space:]].*pam_nologin\.so$/a auth optional pam_exec.so stdout /usr/bin/getent passwd stage7' "$LOGIN_PAM"
-sed -i '/^@include common-auth$/a auth optional pam_exec.so stdout /bin/sh -c echo${IFS}PA_DEBIAN_COMMON_AUTH_OK' "$LOGIN_PAM"
-grep -Fxq 'auth optional pam_exec.so stdout /bin/sh -c echo${IFS}PA_DEBIAN_PAM_PRE' "$LOGIN_PAM"
-grep -Fxq 'auth optional pam_exec.so stdout /bin/sh -c echo${IFS}PA_DEBIAN_PAM_USER=$PAM_USER' "$LOGIN_PAM"
-grep -Fxq 'auth optional pam_exec.so stdout /bin/sh -c echo${IFS}PA_DEBIAN_PAM_TTY=$PAM_TTY' "$LOGIN_PAM"
-grep -Fxq 'auth optional pam_exec.so stdout /usr/bin/getent passwd stage7' "$LOGIN_PAM"
-grep -Fxq 'auth optional pam_exec.so stdout /bin/sh -c echo${IFS}PA_DEBIAN_COMMON_AUTH_OK' "$LOGIN_PAM"
+# Keep Debian's authentication policy stock: the acceptance test must
+# exercise the unmodified PAM stack and /bin/login end to end. The login
+# wrapper above prints the policy for diagnosis without changing it.
 cat > "$CONTENT/etc/inittab" <<'INITTAB'
 id:2:initdefault:
 si::sysinit:/usr/local/sbin/pa-stage7-init
