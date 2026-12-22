@@ -109,7 +109,8 @@ cache validation, and the direct-map installer (preflight, budget estimate,
 leaf target validator and verified leaf commits into an inactive root); the
 whole page-table root inventory (firmware owner check, initialization,
 locked validation, inactive-root registration, retirement, removal and
-finalization, and the BSP CR3 handoffs to and between kernel roots); the
+finalization, the BSP CR3 handoffs to and between kernel roots, and the
+start-up switch with its check of the live tables); the
 paging-space pair, live-snapshot, owned-table resolver and disjointness checks,
 and the paging-space lifecycle (initialization, ledger validation, verified
 registration, absent-page removal and sealing). The NASM paging-space source is retired. The AP stack guard registry storage, integrity validator and public entry point, canonical-range
