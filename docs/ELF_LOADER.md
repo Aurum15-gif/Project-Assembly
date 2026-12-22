@@ -378,7 +378,7 @@ its frame and contents when it is mapped. A page without rights keeps a
 non-present entry with a software bit set, which holds its address and frame.
 
 A separate per-process table keeps the source inode, file offset and original
-size for up to 16 private-file VMAs. It survives descriptor closure, is copied
+size for up to 22 private-file VMAs. It survives descriptor closure, is copied
 with process state on `fork`, and is cleared when `exec` replaces the address
 space. Partial unmaps and fixed replacements split or remove these records.
 `mremap` can extend or move a private-file mapping by reading the additional
