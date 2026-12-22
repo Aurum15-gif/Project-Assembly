@@ -822,7 +822,9 @@ pub(super) unsafe fn release_unused_files() {
             }
             saved.write(0);
             w32(row + node::SIZE, 0);
-            w64(row + node::DATA, 0);
+            // Like any empty file. Zero would count as a mapping that cannot
+            // be looked up, and the row could never be used again.
+            w64(row + node::DATA, r64(namespace));
         }
     }
 }
