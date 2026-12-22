@@ -5,6 +5,7 @@
  * or logs usernames, prompts, responses, or password bytes.
  */
 #include <dlfcn.h>
+#include <errno.h>
 #include <stdio.h>
 #include <unistd.h>
 
@@ -31,17 +32,19 @@ void *dlopen(const char *filename, int flags) {
         next = (pam_dlopen_function)dlsym(RTLD_NEXT, "dlopen");
         const char *error = dlerror();
         if (error != NULL || next == NULL) {
-            static const char marker[] = "PA_LOGIN_DLOPEN_RESOLVE_FAILED\\n";
+            static const char marker[] = "PA_LOGIN_DLOPEN_RESOLVE_FAILED\n";
             write_bytes(marker, sizeof(marker) - 1);
             return NULL;
         }
     }
 
     void *handle = next(filename, flags);
+    int saved_errno = errno;
     if (handle == NULL) {
         char line[384];
-        int length = snprintf(line, sizeof(line), "PA_LOGIN_DLOPEN_FAILED=%s\\n",
-            filename != NULL ? filename : "(null)");
+        int length = snprintf(line, sizeof(line),
+            "PA_LOGIN_DLOPEN_FAILED=%s errno=%d\n",
+            filename != NULL ? filename : "(null)", saved_errno);
         if (length > 0) {
             size_t count = (size_t)length;
             if (count >= sizeof(line)) {
@@ -50,6 +53,7 @@ void *dlopen(const char *filename, int flags) {
             write_bytes(line, count);
         }
     }
+    errno = saved_errno;
     return handle;
 }
 
