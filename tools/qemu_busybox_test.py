@@ -18,6 +18,8 @@ BUSYBOX_SCRIPT_BEGIN = "PA_BUSYBOX_SCRIPT_BEGIN"
 BUSYBOX_SCRIPT_TEST_OK = "PA_BUSYBOX_SCRIPT_TEST_OK"
 BUSYBOX_SCRIPT_EXEC_OK = "PA_BUSYBOX_SCRIPT_EXEC_OK"
 BUSYBOX_SCRIPT_DONE = "PA_BUSYBOX_SCRIPT_DONE"
+# The script has opened the keyboard and waits for this key.
+BUSYBOX_KEY_PRESS = ("PA_BUSYBOX_WAITS_FOR_KEY", "a")
 BUSYBOX_SCRIPT_MARKERS = (
     BUSYBOX_SCRIPT_BEGIN,
     BUSYBOX_SCRIPT_TEST_OK,
@@ -113,6 +115,7 @@ def run_busybox_test(
         nvme_image=image,
         required_followup_markers=BUSYBOX_SCRIPT_MARKERS,
         followup_timeout_seconds=10.0,
+        key_press=BUSYBOX_KEY_PRESS,
     )
     if not boot.success:
         return BusyBoxTestResult(

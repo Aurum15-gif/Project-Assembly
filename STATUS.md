@@ -583,8 +583,7 @@ them, so each is built with the first item that does:
 
 The USB controller starts, and programs can read keyboards and mice from
 `/dev/input/event0` to `event7`. Only the first controller is started, and only
-devices that are plugged in at boot are found. Missing: an end-to-end test of
-key presses, hubs, plugging in later, `/dev/input` as a directory, the keyboard
+devices that are plugged in at boot are found. Missing: hubs, plugging in later, `/dev/input` as a directory, the keyboard
 lights, more than the simple reports (extra keys of the SK-8165 keyboard and
 buttons of the AW720M mouse), and DRM dumb buffers. **Test:** a Wayland compositor (cage or weston) shows a window.
 

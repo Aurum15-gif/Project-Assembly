@@ -104,6 +104,13 @@ test -S /check.sock && /bin/busybox rm /check.sock && test ! -e /check.sock || e
 kill $!
 wait $!
 test $? -eq 143 || exit 61
+# Input: the test presses the A key, whose number is 30.
+test -c /dev/input/event1 && test ! -e /dev/input/event2 || exit 70
+exec 3</dev/input/event0 || exit 71
+echo PA_BUSYBOX_WAITS_FOR_KEY
+set -- $(/bin/busybox dd bs=24 count=1 <&3 2>/dev/null | /bin/busybox od -An -v -tu2 -j16)
+test "$*" = '1 30 1 0' || { echo "wrong key event: $*"; exit 72; }
+exec 3<&-
 echo PA_BUSYBOX_SCRIPT_DONE
 SCRIPT
 cat > "$CONTENT/tests/child.sh" <<'SCRIPT'
