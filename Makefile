@@ -42,7 +42,6 @@ check-build-transaction:
 	python3 tools/test_build_transaction.py
 
 check-memory:
-	python3 tools/test_page_allocator.py
 	python3 tools/test_paging_guard.py
 
 doctor:

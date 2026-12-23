@@ -25,7 +25,7 @@ class CiScopeTests(unittest.TestCase):
                          {"host": False, "boot": False})
 
     def test_host_tool_change_skips_boot(self):
-        self.assertEqual(classify(["tools/test_page_allocator.py"]),
+        self.assertEqual(classify(["tools/test_ext4_writeback.py"]),
                          {"host": True, "boot": False})
 
     def test_qemu_tool_change_runs_boot(self):
@@ -40,7 +40,7 @@ class CiScopeTests(unittest.TestCase):
         with TemporaryDirectory() as root:
             for paths, expected in [
                 (["README.md"], {"host": "false", "boot": "false"}),
-                (["tools/test_page_allocator.py"], {"host": "true", "boot": "false"}),
+                (["tools/test_ext4_writeback.py"], {"host": "true", "boot": "false"}),
                 (None, {"host": "true", "boot": "true"}),
             ]:
                 out = Path(root) / "output"

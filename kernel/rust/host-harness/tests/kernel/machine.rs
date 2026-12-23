@@ -96,6 +96,68 @@ impl<T: Copy> Shared<T> {
         // SAFETY: as above, and nobody holds a reference.
         unsafe { self.0.get().write_volatile(value) };
     }
+
+    pub fn change(&self, change: impl FnOnce(&mut T)) {
+        let mut value = self.get();
+        change(&mut value);
+        self.set(value);
+    }
+}
+
+/// Set what the stand-ins for the hardware and other modules answer:
+/// `set!(paging_guard_host_lock_available = 0; …)`.
+macro_rules! set {
+    ($($name:ident = $value:expr;)+) => {{
+        #[allow(unused_imports)]
+        use project_rust_host_harness::{allocator_mapping::*, paging_smp_lock::*, *};
+        // SAFETY: the machine's lock is held.
+        $(unsafe { (&raw mut $name).write_volatile($value) };)+
+    }};
+}
+pub(crate) use set;
+
+/// Read one of the variables that [`set`] sets, or that a stand-in filled in.
+macro_rules! seen {
+    ($name:ident) => {{
+        #[allow(unused_imports)]
+        use project_rust_host_harness::{allocator_mapping::*, paging_smp_lock::*, *};
+        // SAFETY: the machine's lock is held.
+        unsafe { (&raw const $name).read_volatile() }
+    }};
+}
+pub(crate) use seen;
+
+/// Paging as the kernel finds it: nothing mapped, the lock free.
+fn reset_paging() {
+    let lock = &kernel::paging_smp_lock::paging_smp_host_mutation_lock.0;
+    lock.store(0, std::sync::atomic::Ordering::SeqCst);
+    set! {
+        paging_smp_host_interrupts_enabled = 0;
+        paging_smp_host_apic_id = 0;
+        paging_guard_host_lock_available = 1;
+        paging_guard_host_lock_owned = 0;
+        page_allocator_host_reclamation_allowed = 1;
+        page_allocator_host_walk_status = 0;
+        page_allocator_host_walk_any_present = 0;
+        page_allocator_host_walk_page_size = 4096;
+        page_allocator_host_walk_leaf_entry = 1;
+        page_allocator_host_walk_effective_flags = 0b0011;
+        page_allocator_host_cache_policy_status = 0;
+        page_allocator_host_direct_plan_status = 0;
+        page_allocator_host_root_register_status = 0;
+        page_allocator_host_root_unregister_status = 0;
+        page_allocator_host_root_validate_result = 1;
+        page_allocator_host_mapping_target_info = 0;
+        page_allocator_host_mapping_leaf_count = 0;
+        page_allocator_host_mapping_plan_status = 0;
+        page_allocator_host_mapping_unmap_status = 0;
+        page_allocator_host_mapping_plan_calls = 0;
+        page_allocator_host_mapping_commit_calls = 0;
+        page_allocator_host_mapping_register_calls = 0;
+        page_allocator_host_mapping_unmap_calls = 0;
+        page_allocator_host_mapping_table_fail_after = u32::MAX;
+        page_allocator_inactive_mapping_data_base = 0;
+    }
 }
 
 /// An entry of the array that `readv` and `writev` take.
@@ -146,6 +208,7 @@ impl Machine {
         );
         // SAFETY: the lock is held. Two means that changed rows are listed.
         unsafe { kernel::kernel_user_snapshot_dirty = 2 };
+        reset_paging();
         Self { _alone: alone }
     }
 
