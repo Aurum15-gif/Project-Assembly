@@ -267,14 +267,14 @@ unsafe fn run<P: CommitPlatform>(p: &mut P, state: &mut State, context: u64, pla
 pub(super) mod kernel {
     use super::*;
 
+    use crate::mm::alias_guard::paging_global_mutation_lock;
+    use crate::mm::aperture_registry::paging_aperture_authorize_commit;
+    use crate::mm::map_policy::kernel::paging_mapping_policy_validate;
+    use crate::mm::plan::kernel::paging_plan_map_4k;
+    use crate::mm::walk::kernel::paging_walk_virtual;
     extern "sysv64" {
-        static paging_global_mutation_lock: u64;
         fn paging_global_lock_try_acquire() -> u32;
         fn paging_global_lock_release();
-        fn paging_plan_map_4k(edit: u64, virtual_address: u64, physical: u64, flags: u32, out: *mut PagingEditPlan) -> u32;
-        fn paging_walk_virtual(info: u64, virtual_address: u64, resolver: u64, cookie: u64, out: *mut PagingResult) -> u32;
-        fn paging_mapping_policy_validate(context: u64, plan: u64) -> u32;
-        fn paging_aperture_authorize_commit(context: u64, plan: u64) -> u32;
     }
 
     type Validator = unsafe extern "sysv64" fn(u64, u32, u64) -> u32;
@@ -340,7 +340,7 @@ pub(super) mod kernel {
 
         fn walk(&mut self, info: u64, virtual_address: u64, resolver: u64, cookie: u64, out: *mut PagingResult) -> u32 {
             // SAFETY: read-only walk into a local result.
-            unsafe { paging_walk_virtual(info, virtual_address, resolver, cookie, out) }
+            unsafe { paging_walk_virtual(info as *mut _, virtual_address, resolver, cookie, out) }
         }
 
         fn policy(&mut self, context: u64, plan: u64) -> u32 {

@@ -460,30 +460,30 @@ unsafe fn seal_locked(p: &mut impl OpsPlatform, info: u64, context: u64, generat
 }
 
 #[cfg(not(test))]
-mod kernel {
+pub(crate) mod kernel {
     use core::arch::naked_asm;
 
     use super::{OpsPlatform, TargetCall};
     use crate::mm::records::PagingResult;
 
+    use crate::mm::alias_guard::paging_alias_guard_held_for_range;
+    use crate::mm::aperture_registry::paging_aperture_check_range;
+    use crate::mm::guard_registry::paging_guard_check_range;
+    use crate::mm::space_checks::kernel::{
+        paging_space_check_active_snapshot, paging_space_checked_table_resolver,
+        paging_space_validate_pair,
+    };
+    use crate::mm::space_ledger::kernel::paging_space_validate_ledger;
+    use crate::mm::walk::kernel::paging_walk_virtual;
+    use crate::storage::{
+        address_space_ledger_cookie_seen, address_space_ledger_flags_seen,
+        address_space_ledger_owner_seen, address_space_ledger_pa_seen,
+        address_space_ledger_return_seen, address_space_ledger_validator_seen,
+    };
     extern "sysv64" {
-        static address_space_ledger_validator_seen: u64;
-        static address_space_ledger_cookie_seen: u64;
-        static address_space_ledger_pa_seen: u64;
-        static address_space_ledger_owner_seen: u32;
-        static address_space_ledger_flags_seen: u32;
-        static address_space_ledger_return_seen: u32;
-        fn paging_space_validate_pair(info: u64, context: u64) -> u32;
-        fn paging_space_validate_ledger(info: u64, context: u64) -> u32;
-        fn paging_space_check_active_snapshot(info: u64) -> u32;
-        fn paging_space_checked_table_resolver(table: u64, context: u64) -> u64;
         fn paging_global_lock_try_acquire() -> u32;
         fn paging_global_lock_is_owned() -> u32;
         fn paging_global_lock_release();
-        fn paging_alias_guard_held_for_range(base: u64, length: u64) -> u32;
-        fn paging_guard_check_range(root: u64, va: u64, length: u64) -> u32;
-        fn paging_aperture_check_range(root: u64, va: u64, length: u64) -> u32;
-        fn paging_walk_virtual(info: u64, virtual_address: u64, resolver: u64, cookie: u64, out: *mut PagingResult) -> u32;
     }
 
     type TargetValidator = unsafe extern "sysv64" fn(u64, u32, u32, u64) -> u32;
@@ -526,12 +526,9 @@ mod kernel {
             unsafe { paging_alias_guard_held_for_range(physical, length) == 1 }
         }
         fn reservations(&mut self, root: u64, va: u64, length: u64) -> u32 {
-            // SAFETY: read-only registry queries under the held lock.
-            unsafe {
-                match paging_guard_check_range(root, va, length) {
-                    0 => paging_aperture_check_range(root, va, length),
-                    status => status,
-                }
+            match paging_guard_check_range(root, va, length) {
+                0 => paging_aperture_check_range(root, va, length),
+                status => status,
             }
         }
         fn target_valid(&mut self, call: TargetCall) -> u32 {
@@ -552,7 +549,7 @@ mod kernel {
         fn walk(&mut self, info: u64, va: u64, context: u64, out: &mut PagingResult) -> u32 {
             let resolver = address!(paging_space_checked_table_resolver);
             // SAFETY: the validated target record and checked resolver.
-            unsafe { paging_walk_virtual(info, va, resolver, context, out) }
+            unsafe { paging_walk_virtual(info as *mut _, va, resolver, context, out) }
         }
     }
 

@@ -2056,10 +2056,8 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_validate_space_p
     if !dispatch_space_pair_extents_valid(space_info, space_context) {
         return STATUS_INVALID;
     }
-    unsafe extern "sysv64" {
-        fn paging_space_validate_pair(space_info: u64, space_context: u64) -> u32;
-        fn paging_space_validate_ledger(space_info: u64, space_context: u64) -> u32;
-    }
+    use crate::mm::space_checks::kernel::paging_space_validate_pair;
+    use crate::mm::space_ledger::kernel::paging_space_validate_ledger;
     // SAFETY: both records have checked extents and the paging APIs validate
     // their complete root/context identity and mapping ledger.
     unsafe {
@@ -2114,17 +2112,9 @@ pub unsafe fn verify_unmap_page_state(
             return 2;
         }
 
-        extern "sysv64" {
-            fn paging_space_validate_pair(space_info: u64, space_context: u64) -> u32;
-            fn paging_space_validate_ledger(space_info: u64, space_context: u64) -> u32;
-            fn paging_walk_virtual(
-                paging_info: u64,
-                address: u64,
-                resolver: u64,
-                cookie: u64,
-                result: *mut PagingResult,
-            ) -> u32;
-        }
+        use crate::mm::space_checks::kernel::paging_space_validate_pair;
+        use crate::mm::space_ledger::kernel::paging_space_validate_ledger;
+        use crate::mm::walk::kernel::paging_walk_virtual;
 
         if paging_space_validate_pair(space_info, space_context) != STATUS_OK
             || paging_space_validate_ledger(space_info, space_context) != STATUS_OK
@@ -2169,7 +2159,7 @@ pub unsafe fn verify_unmap_page_state(
 
         let mut result = PagingResult::default();
         let walk_status = paging_walk_virtual(
-            paging_info,
+            paging_info as *mut _,
             virtual_address,
             resolver,
             resolver_cookie,
@@ -2342,11 +2332,7 @@ pub unsafe fn release_ap_owned_extent(
     // SAFETY: the dispatcher has validated exact ownership and holds the lock;
     // this helper independently validates the record and physical extent.
     unsafe {
-        extern "sysv64" {
-            fn page_allocator_release(
-                allocator: u64, base: u64, pages: u64, owner: u32,
-            ) -> u32;
-        }
+        use crate::mm::allocator_claim::page_allocator_release;
         page_allocator_release(allocator, base, pages, owner)
     }
 }
@@ -2427,14 +2413,7 @@ pub unsafe fn classify_release_extent(
     // SAFETY: the external page-access APIs validate allocator ledger headers;
     // caller guarantees that allocator storage remains stable.
     unsafe {
-        extern "sysv64" {
-            fn page_access_owner_contains(
-                allocator: u64, start: u64, end: u64, owner: u32,
-            ) -> u32;
-            fn page_access_free_contains(
-                allocator: u64, start: u64, end: u64,
-            ) -> u32;
-        }
+        use crate::mm::page_access::{page_access_free_contains, page_access_owner_contains};
 
         let (owner_status, free_status) = if after_release == 0 {
             let owner_status = page_access_owner_contains(allocator, start, end, owner);
@@ -2854,11 +2833,7 @@ pub unsafe fn verify_allocated_resource_ownership(
             return 0;
         };
 
-        extern "sysv64" {
-            fn page_access_owner_contains(
-                allocator: u64, start: u64, end: u64, owner: u32,
-            ) -> u32;
-        }
+        use crate::mm::page_access::page_access_owner_contains;
         if page_access_owner_contains(
             allocator, stack_base, stack_end, DISPATCH_PAGE_OWNER_AP_STACK,
         ) != 0
@@ -3981,45 +3956,15 @@ mod kernel {
             return u64::MAX;
         }
 
-        unsafe extern "sysv64" {
-            fn ap_trampoline_resources_map(
-                transaction: u64,
-                record: u64,
-                request: u64,
-                space: u64,
-                space_context: u64,
-                map_context: u64,
-            ) -> u64;
-            fn ap_trampoline_resources_map_recover(
-                transaction: u64,
-                record: u64,
-                request: u64,
-                space: u64,
-                space_context: u64,
-                map_context: u64,
-            ) -> u64;
-            fn ap_trampoline_resources_ledger_recover(
-                transaction: u64,
-                record: u64,
-                request: u64,
-                space: u64,
-                space_context: u64,
-                map_context: u64,
-            ) -> u64;
-            fn ap_trampoline_resources_map_rollback_recover(
-                transaction: u64,
-                record: u64,
-                request: u64,
-                space: u64,
-                space_context: u64,
-                map_context: u64,
-            ) -> u64;
-        }
+        use crate::cpu::ap_resources_map::kernel::{
+            ap_trampoline_resources_ledger_recover, ap_trampoline_resources_map,
+            ap_trampoline_resources_map_recover, ap_trampoline_resources_map_rollback_recover,
+        };
 
         // SAFETY: the action came from select_map_dispatch_action and all
         // six exact mapper arguments have complete validated extents.
         unsafe {
-            match action {
+            u64::from(match action {
                 DISPATCH_MAP_ACTION_INITIAL => ap_trampoline_resources_map(
                     transaction, record, request, space, space_context, map_context,
                 ),
@@ -4032,8 +3977,8 @@ mod kernel {
                 DISPATCH_MAP_ACTION_ROLLBACK => ap_trampoline_resources_map_rollback_recover(
                     transaction, record, request, space, space_context, map_context,
                 ),
-                _ => u64::MAX,
-            }
+                _ => return u64::MAX,
+            })
         }
     }
 
@@ -4102,17 +4047,10 @@ mod kernel {
             );
         }
 
-        unsafe extern "sysv64" {
-            fn ap_trampoline_resources_bind(record: u64, request: u64, validate_context: u64) -> u64;
-            fn ap_trampoline_resources_initialize(
-                record: u64,
-                request: u64,
-                transaction: u64,
-                initialize_context: u64,
-            ) -> u64;
-        }
+        use crate::cpu::ap_resources_bind::kernel::ap_trampoline_resources_bind;
+        use crate::cpu::ap_resources_initialize::ap_trampoline_resources_initialize;
 
-        let raw_result = match operation {
+        let raw_status = match operation {
             LIFE_BIND if validate_context != 0
                 && validate_context & 7 == 0
                 && validate_context.checked_add(8).is_some() =>
@@ -4140,11 +4078,10 @@ mod kernel {
                     )
                 }
             }
-            _ => u64::from(STATUS_INVALID),
+            _ => STATUS_INVALID,
         };
         // SAFETY: the same live ownership slot records the lock acquired above.
         let lock_released = unsafe { dispatch_release_lock(lock_flag_address) } == 1;
-        let raw_status = raw_result as u32;
         let classified = match operation {
             LIFE_BIND => classify_bind_result(raw_status),
             LIFE_INITIALIZE => {
@@ -4224,9 +4161,7 @@ mod kernel {
             let valid = unsafe { verify_allocated_resource_ownership(lifecycle, record) };
             (valid, 0u32, DISPATCH_RESOURCE_ACTION_COMPLETE)
         } else {
-            unsafe extern "sysv64" {
-                fn ap_trampoline_resources_allocate(record: u64, request: u64) -> u64;
-            }
+            use crate::cpu::ap_resources_allocate::kernel::ap_trampoline_resources_allocate;
             // SAFETY: the existing allocation API receives its unchanged ABI
             // arguments while the BSP owns the IF=0 mutation lock.
             let raw = unsafe { ap_trampoline_resources_allocate(record, request) } as u32;
@@ -4331,14 +4266,7 @@ mod kernel {
             return unmap_callback_result(super::DISPATCH_UNMAP_ACTION_FATAL, super::STATUS_STATE);
         }
 
-        unsafe extern "sysv64" {
-            fn paging_space_unmap_page(
-                space_info: u64,
-                unmap_context: u64,
-                virtual_address: u64,
-                owner: u32,
-            ) -> u64;
-        }
+        use crate::mm::unmap::kernel::paging_space_unmap_page;
         // SAFETY: page evidence established the exact current mapping and the
         // launch proof succeeded; the unmap context is the validated child.
         let api_status = unsafe {
@@ -4820,9 +4748,7 @@ mod kernel {
         } else {
             // SAFETY: the teardown context has a complete aligned extent and
             // remains stable while the bounded executor performs one step.
-            unsafe extern "sysv64" {
-                fn paging_space_teardown_step(context: u64) -> u32;
-            }
+            use crate::mm::teardown::kernel::paging_space_teardown_step;
             // SAFETY: the pointer and context ABI were validated above.
             let raw_status = unsafe { paging_space_teardown_step(teardown_context) };
             super::classify_teardown_status(raw_status)
@@ -5040,9 +4966,7 @@ mod kernel {
         }
 
         // SAFETY: root_set is a complete aligned root-set descriptor.
-        unsafe extern "sysv64" {
-            fn paging_root_set_validate_locked(root_set: u64) -> u32;
-        }
+        use crate::mm::root_set_validate::kernel::paging_root_set_validate_locked;
         let root_set_valid = unsafe { paging_root_set_validate_locked(root_set) };
         // SAFETY: inventory verification checks the full root set and all descriptors.
         let root_absent = if root_set_valid != 0 {
@@ -5281,14 +5205,7 @@ mod kernel {
         if !already_retiring {
             // SAFETY: the root set and paging-space records have complete,
             // aligned, disjoint extents. The root-set API owns its lock protocol.
-            unsafe extern "sysv64" {
-                fn paging_root_set_retire_inactive(
-                    root_set: u64,
-                    root_physical: u64,
-                    space_info: u64,
-                    space_context: u64,
-                ) -> u32;
-            }
+            use crate::mm::root_set_lifecycle::kernel::paging_root_set_retire_inactive;
             // SAFETY: arguments match the existing SysV64 root-set retirement ABI.
             retire_status = unsafe {
                 paging_root_set_retire_inactive(

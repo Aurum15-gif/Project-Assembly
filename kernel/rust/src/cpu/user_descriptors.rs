@@ -74,10 +74,8 @@ pub fn verify(state: &Snapshot) -> bool {
 mod kernel {
     use super::*;
 
+    use crate::cpu::descriptor_storage::{gdt64, idt_table, tss64};
     extern "C" {
-        static gdt64: u8;
-        static idt_table: u8;
-        static tss64: u8;
         static privilege_stack_top: u8;
     }
 

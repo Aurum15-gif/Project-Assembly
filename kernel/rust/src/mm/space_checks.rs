@@ -174,14 +174,12 @@ pub unsafe fn checked_table_resolver(p: &mut impl SpacePlatform, table: u64, con
 }
 
 #[cfg(not(test))]
-mod kernel {
+pub(crate) mod kernel {
     use core::arch::naked_asm;
 
     use super::{ControlState, SpacePlatform};
 
-    extern "sysv64" {
-        static paging_global_mutation_lock: u64;
-    }
+    use crate::mm::alias_guard::paging_global_mutation_lock;
 
     type Validator = unsafe extern "sysv64" fn(u64, u32, u64) -> u32;
     type Resolver = unsafe extern "sysv64" fn(u64, u64) -> u64;

@@ -45,15 +45,19 @@ const _: () = {
     assert!(core::mem::size_of::<PageAccessInfo>() == 40);
 };
 
+use crate::elf64::process_map::kernel::{
+    kernel_elf64_process_map_context, kernel_elf64_process_state,
+};
+use crate::elf64::records::{kernel_init_env_home, kernel_init_env_term, kernel_init_path};
+use crate::fs::ext4_mutation::ext4_path_scratch;
+use crate::fs::ext4_path::ext4_path_buffer;
+use crate::storage::{
+    cpu_info_record, ext4_namespace, kernel_user_heap_base, kernel_user_heap_limit,
+    kernel_user_image_segments, kernel_user_stack_bytes, page_access_info_record,
+    page_allocator_info_record,
+};
+use crate::syscall::mapping::{kernel_user_mmap_base, kernel_user_mmap_limit};
 extern "C" {
-    static mut ext4_namespace: u8;
-    static mut ext4_path_buffer: u8;
-    static mut ext4_path_scratch: u8;
-    static mut kernel_elf64_process_state: u8;
-    static mut kernel_elf64_process_map_context: u8;
-    static kernel_init_path: u8;
-    static kernel_init_env_home: u8;
-    static kernel_init_env_term: u8;
     static mut kernel_init_interp_name: u64;
     static mut kernel_init_interp_arg: u64;
     static mut kernel_init_argv: [u64; 3];
@@ -69,38 +73,29 @@ extern "C" {
     static mut kernel_elf64_test_page_plan: PagePlan;
     static mut kernel_elf64_test_backing_plan: BackingPlan;
     static mut kernel_elf64_backing_context: BackingContext;
-    static mut kernel_user_heap_base: u64;
-    static mut kernel_user_heap_limit: u64;
-    static mut kernel_user_mmap_base: u64;
-    static mut kernel_user_mmap_limit: u64;
-    static mut kernel_user_stack_bytes: u64;
-    static mut kernel_user_image_segments: u32;
-    static mut page_access_info_record: PageAccessInfo;
-    static mut page_allocator_info_record: PageAllocatorInfo;
     static kernel_elf64_direct_alias_context: u8;
-    static cpu_info_record: CpuInfo;
 }
 
+use crate::elf64::dynamic_self_test::kernel_elf64_test_dynamic_plan;
+use crate::elf64::interpreter::kernel_elf64_place_interpreter_plan;
+use crate::elf64::linux_stack::kernel_elf64_prepare_linux_stack;
+use crate::elf64::materialize::kernel_elf64_materialize_backing;
+use crate::elf64::page_plan::{kernel_elf64_build_page_plan, kernel_elf64_combine_page_plans};
+use crate::elf64::parse::kernel_elf64_build_plan;
+use crate::elf64::plan_query::{
+    kernel_elf64_copy_interpreter_path, kernel_elf64_interpreter_plan_is_acceptable,
+    kernel_elf64_phdr_address,
+};
+use crate::elf64::process_map::kernel::kernel_elf64_map_backing_smoke;
+use crate::elf64::reserves::kernel_elf64_append_process_reserves;
+use crate::elf64::script::kernel_init_parse_script;
+use crate::fs::ext4_growth::abi::ext4_materialize_row;
+use crate::fs::ext4_lookup::ext4_namespace_lookup;
+use crate::fs::ext4_permissions::ext4_node_permission;
+use crate::mm::root_set_lifecycle::kernel::paging_root_set_unregister_inactive;
+use crate::mm::space_ops::kernel::paging_space_seal_for_activation;
+use crate::syscall::process_reset::kernel_user_process_reset;
 extern "sysv64" {
-    fn ext4_namespace_lookup(namespace:u64,start:u64,path:u64,flags:u32,scratch:u64,output:u64,permission_callback:u64)->u32;
-    fn ext4_node_permission(node:*const u8,requested:u32,real_ids:u32)->i64;
-    fn ext4_materialize_row(row:u64)->i64;
-    fn kernel_init_parse_script(row:*const u8)->u32;
-    fn kernel_user_process_reset();
-    fn kernel_elf64_test_dynamic_plan()->u32;
-    fn kernel_elf64_build_plan(image:u64,size:u64,plan:u64)->u32;
-    fn kernel_elf64_copy_interpreter_path(image:u64,plan:u64,destination:u64,capacity:u64)->u32;
-    fn kernel_elf64_interpreter_plan_is_acceptable(main:u64,interpreter:u64)->u32;
-    fn kernel_elf64_place_interpreter_plan(main:u64,interpreter:u64)->u32;
-    fn kernel_elf64_append_process_reserves(plan:u64,layout:u64)->u32;
-    fn kernel_elf64_build_page_plan(plan:u64,output:u64)->u32;
-    fn kernel_elf64_combine_page_plans(main:u64,interpreter:u64,output:u64)->u32;
-    fn kernel_elf64_materialize_backing(image:u64,pages:u64,backing:u64,context:u64,sources:u64)->u32;
-    fn kernel_elf64_phdr_address(image:u64,plan:u64,image_segments:u32)->u64;
-    fn kernel_elf64_prepare_linux_stack(pages:u64,backing:u64,context:u64,args:u64)->u32;
-    fn kernel_elf64_map_backing_smoke(pages:u64,backing:u64,context:u64)->u32;
-    fn paging_root_set_unregister_inactive(root_set:u64,root_physical:u64)->u32;
-    fn paging_space_seal_for_activation(info:u64,context:u64,generation:u64)->u32;
     fn kernel_enter_user_smoke()->u32;
 }
 
@@ -233,7 +228,7 @@ fn note(program:u64,interpreter:Option<u64>,layout:&ProcessLayout){
 }
 fn prepare_and_enter(
     rows:(u64,Option<u64>),
-    argc:u32,pages:u64,backing:u64,layout:&ProcessLayout,main_entry:u64,process_entry:u64,
+    argc:u32,pages:*const PagePlan,backing:*const BackingPlan,layout:&ProcessLayout,main_entry:u64,process_entry:u64,
     phdr:u64,phnum:u64,interp_base:u64,require_phdr:bool,
     stack_stage:u32,map_stage:u32,seal_stage:u32,
 )->u64{
@@ -244,7 +239,7 @@ fn prepare_and_enter(
     write_exec_args(argc,layout.stack_segment_index,main_entry,phdr,phnum,interp_base);
     // SAFETY: all page plans and stack inputs are pinned validated kernel records.
     let rc=unsafe{kernel_elf64_prepare_linux_stack(pages,backing,
-        address!(kernel_elf64_backing_context),address!(kernel_init_exec_args))};
+        address!(kernel_elf64_backing_context, *const _),address!(kernel_init_exec_args, *const _))};
     if rc!=0{return packed_result(failure_status(stack_stage,rc),0);}
     // SAFETY: this process-map context is a pinned static record.
     unsafe{
@@ -253,7 +248,7 @@ fn prepare_and_enter(
             layout.stack_segment_index);
     }
     // SAFETY: plans, backing and context have already been validated.
-    let rc=unsafe{kernel_elf64_map_backing_smoke(pages,backing,address!(kernel_elf64_process_map_context))};
+    let rc=unsafe{kernel_elf64_map_backing_smoke(pages,backing,address!(kernel_elf64_process_map_context, *const _))};
     if rc!=0{return packed_result(failure_status(map_stage,rc),0);}
     let state=process_state();
     if state.flags!=RETAINED_FLAGS{return packed_result(failure_status(map_stage,0xff),0);}
@@ -274,11 +269,10 @@ fn prepare_and_enter(
 #[no_mangle]
 pub extern "sysv64" fn kernel_elf64_run_init_packed()->u64{
     // Keep the linked dynamic-loader fixture ahead of the mounted /init.
-    let fixture_status=unsafe{kernel_elf64_test_dynamic_plan()};
+    let fixture_status=kernel_elf64_test_dynamic_plan();
     if fixture_status!=0{return packed_result(failure_status(0x3f0,fixture_status),0);}
     if namespace_empty(){return packed_result(1,0);}
-    // SAFETY: the CPL3 smoke has exited; BSP owns process state.
-    unsafe{kernel_user_process_reset();}
+    kernel_user_process_reset();
     crate::syscall::terminal::reset();
 
     let (mut main_row,argc)=match lookup_main(){
@@ -329,15 +323,15 @@ pub extern "sysv64" fn kernel_elf64_run_init_packed()->u64{
 
     if let Err(rc)=unregister_smoke_root(){return packed_result(failure_status(0x300,rc),0);}
     if !prepare_user_memory(){return packed_result(failure_status(0x310,ENOMEM),0);}
-    let main_plan_addr=address!(kernel_elf64_test_plan);
+    let main_plan_addr=address!(kernel_elf64_test_plan, *mut LoadPlan);
     // SAFETY: main file bytes are resident in the ext4 snapshot.
-    let rc=unsafe{kernel_elf64_build_plan(main_node.data,u64::from(main_node.size),main_plan_addr)};
+    let rc=unsafe{kernel_elf64_build_plan(main_node.data as *const u8,u64::from(main_node.size),main_plan_addr)};
     if rc!=0{return packed_result(failure_status(0x400,rc),0);}
-    let main_plan=unsafe{ptr::read(main_plan_addr as *const LoadPlan)};
+    let main_plan=unsafe{ptr::read(main_plan_addr)};
 
     if main_plan.image_type==ET_DYN&&main_plan.interpreter_size!=0{
         let rc=unsafe{kernel_elf64_copy_interpreter_path(
-            main_node.data,main_plan_addr,address!(ext4_path_buffer),PATH_MAX as u64)};
+            main_node.data as *const u8,main_plan_addr,address!(ext4_path_buffer, *mut _),PATH_MAX as u64)};
         if rc!=0{return packed_result(failure_status(0x420,rc),0);}
         let interpreter_row=match lookup_path_buffer(){
             Ok(r)=>r,Err(rc)=>return packed_result(failure_status(0x420,rc),0),
@@ -351,26 +345,26 @@ pub extern "sysv64" fn kernel_elf64_run_init_packed()->u64{
         let Some(interpreter_node)=row_at(interpreter_row) else{
             return packed_result(failure_status(0x440,EACCES),0);
         };
-        let interp_plan_addr=address!(kernel_elf64_interpreter_plan);
+        let interp_plan_addr=address!(kernel_elf64_interpreter_plan, *mut LoadPlan);
         let rc=unsafe{kernel_elf64_build_plan(
-            interpreter_node.data,u64::from(interpreter_node.size),interp_plan_addr)};
+            interpreter_node.data as *const u8,u64::from(interpreter_node.size),interp_plan_addr)};
         if rc!=0{return packed_result(failure_status(0x450,rc),0);}
         let acceptable=unsafe{kernel_elf64_interpreter_plan_is_acceptable(main_plan_addr,interp_plan_addr)};
         if acceptable==0{return packed_result(failure_status(0x450,STATUS_UNSUPPORTED),0);}
         let rc=unsafe{kernel_elf64_place_interpreter_plan(main_plan_addr,interp_plan_addr)};
         if rc!=0{return packed_result(failure_status(0x470,rc),0);}
-        let rc=unsafe{kernel_elf64_build_page_plan(interp_plan_addr,address!(kernel_elf64_interpreter_page_plan))};
+        let rc=unsafe{kernel_elf64_build_page_plan(interp_plan_addr,address!(kernel_elf64_interpreter_page_plan, *mut _))};
         if rc!=0{return packed_result(failure_status(0x470,rc),0);}
 
-        let layout_addr=address!(kernel_init_layout);
+        let layout_addr=address!(kernel_init_layout, *mut ProcessLayout);
         let rc=unsafe{kernel_elf64_append_process_reserves(main_plan_addr,layout_addr)};
         if rc!=0{return packed_result(failure_status(0x480,rc),0);}
-        let layout=unsafe{ptr::read(layout_addr as *const ProcessLayout)};
-        let rc=unsafe{kernel_elf64_build_page_plan(main_plan_addr,address!(kernel_elf64_test_page_plan))};
+        let layout=unsafe{ptr::read(layout_addr)};
+        let rc=unsafe{kernel_elf64_build_page_plan(main_plan_addr,address!(kernel_elf64_test_page_plan, *mut _))};
         if rc!=0{return packed_result(failure_status(0x481,rc),0);}
         let rc=unsafe{kernel_elf64_combine_page_plans(
-            address!(kernel_elf64_test_page_plan),address!(kernel_elf64_interpreter_page_plan),
-            address!(kernel_elf64_combined_page_plan))};
+            address!(kernel_elf64_test_page_plan, *const _),address!(kernel_elf64_interpreter_page_plan, *const _),
+            address!(kernel_elf64_combined_page_plan, *mut _))};
         if rc!=0{return packed_result(failure_status(0x482,rc),0);}
         let sources=BackingSourceTable{
             source_count:2,flags:SOURCE_TABLE_VALID,reserved:0,
@@ -382,9 +376,9 @@ pub extern "sysv64" fn kernel_elf64_run_init_packed()->u64{
         // SAFETY: BSP owns the fixed aligned backing-source table.
         unsafe{ptr::write(address!(kernel_elf64_backing_sources, *mut BackingSourceTable),sources);}
         let rc=unsafe{kernel_elf64_materialize_backing(
-            main_node.data,address!(kernel_elf64_combined_page_plan),
-            address!(kernel_elf64_combined_backing_plan),address!(kernel_elf64_backing_context),
-            address!(kernel_elf64_backing_sources))};
+            main_node.data,address!(kernel_elf64_combined_page_plan, *const _),
+            address!(kernel_elf64_combined_backing_plan, *mut _),address!(kernel_elf64_backing_context, *const _),
+            address!(kernel_elf64_backing_sources, *const _))};
         if rc!=0{return packed_result(failure_status(0x484,rc),0);}
 
         let pages=unsafe{ptr::read(address!(kernel_elf64_combined_page_plan, *const PagePlan))};
@@ -401,9 +395,9 @@ pub extern "sysv64" fn kernel_elf64_run_init_packed()->u64{
         }
         // Both images are mapped as they are on disk. Like Linux, the kernel
         // leaves every relocation to the interpreter.
-        let phdr=unsafe{kernel_elf64_phdr_address(main_node.data,main_plan_addr,layout.image_segment_count)};
+        let phdr=unsafe{kernel_elf64_phdr_address(main_node.data as *const u8,main_plan_addr,layout.image_segment_count)};
         let phnum=unsafe{ptr::read_unaligned((main_node.data+56) as *const u16) as u64};
-        let interp_plan=unsafe{ptr::read(interp_plan_addr as *const LoadPlan)};
+        let interp_plan=unsafe{ptr::read(interp_plan_addr)};
         let interp_pages=unsafe{ptr::read(address!(kernel_elf64_interpreter_page_plan, *const PagePlan))};
         if phdr==0||interp_plan.load_bias==0||interp_plan.load_bias&(DYN_ALIGNMENT-1)!=0
             ||interp_pages.entry_point==0{
@@ -411,7 +405,7 @@ pub extern "sysv64" fn kernel_elf64_run_init_packed()->u64{
         }
         return prepare_and_enter(
             (main_row,Some(interpreter_row)),
-            argc,address!(kernel_elf64_combined_page_plan),address!(kernel_elf64_combined_backing_plan),
+            argc,address!(kernel_elf64_combined_page_plan, *const PagePlan),address!(kernel_elf64_combined_backing_plan, *const BackingPlan),
             &layout,main_plan.entry_point,interp_pages.entry_point,phdr,phnum,interp_plan.load_bias,
             true,0x486,0x487,0x488);
     }
@@ -419,21 +413,21 @@ pub extern "sysv64" fn kernel_elf64_run_init_packed()->u64{
     if main_plan.image_type!=ET_EXEC||main_plan.interpreter_size!=0{
         return packed_result(failure_status(0x410,STATUS_UNSUPPORTED),0);
     }
-    let phdr=unsafe{kernel_elf64_phdr_address(main_node.data,main_plan_addr,main_plan.segment_count)};
+    let phdr=unsafe{kernel_elf64_phdr_address(main_node.data as *const u8,main_plan_addr,main_plan.segment_count)};
     let phnum=unsafe{ptr::read_unaligned((main_node.data+56) as *const u16) as u64};
-    let layout_addr=address!(kernel_init_layout);
+    let layout_addr=address!(kernel_init_layout, *mut ProcessLayout);
     let rc=unsafe{kernel_elf64_append_process_reserves(main_plan_addr,layout_addr)};
     if rc!=0{return packed_result(failure_status(0x500,rc),0);}
-    let layout=unsafe{ptr::read(layout_addr as *const ProcessLayout)};
-    let rc=unsafe{kernel_elf64_build_page_plan(main_plan_addr,address!(kernel_elf64_test_page_plan))};
+    let layout=unsafe{ptr::read(layout_addr)};
+    let rc=unsafe{kernel_elf64_build_page_plan(main_plan_addr,address!(kernel_elf64_test_page_plan, *mut _))};
     if rc!=0{return packed_result(failure_status(0x600,rc),0);}
     let rc=unsafe{kernel_elf64_materialize_backing(
-        main_node.data,address!(kernel_elf64_test_page_plan),address!(kernel_elf64_test_backing_plan),
-        address!(kernel_elf64_backing_context),0)};
+        main_node.data,address!(kernel_elf64_test_page_plan, *const _),address!(kernel_elf64_test_backing_plan, *mut _),
+        address!(kernel_elf64_backing_context, *const _),core::ptr::null())};
     if rc!=0{return packed_result(failure_status(0x700,rc),0);}
     prepare_and_enter(
         (main_row,None),
-        argc,address!(kernel_elf64_test_page_plan),address!(kernel_elf64_test_backing_plan),
+        argc,address!(kernel_elf64_test_page_plan, *const PagePlan),address!(kernel_elf64_test_backing_plan, *const BackingPlan),
         &layout,main_plan.entry_point,main_plan.entry_point,phdr,phnum,0,false,
         0x800,0x900,0xa00)
 }

@@ -133,7 +133,7 @@ pub(super) use abi::{has_backing, make_room, mark_range, page_marks, release_bac
 pub(crate) use abi::published_row;
 
 #[cfg(not(test))]
-mod abi {
+pub(crate) mod abi {
     use super::{Arena, FreeMap, CACHE_BYTES, PAGE};
     use super::super::ext4_rows::{
         dirty, ext4_materialize_snapshot_row, ext4_namespace, ext4_snapshot_capacities, 

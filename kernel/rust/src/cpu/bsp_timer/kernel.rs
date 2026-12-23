@@ -7,11 +7,9 @@ use crate::scheduler::IrqFrame;
 use core::arch::asm;
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
-extern "sysv64" {
-    static kernel_scheduler_enabled: u8;
-    fn kernel_scheduler_tick(frame: u64);
-    fn kernel_scheduler_ap_timer_tick(frame: u64);
-}
+use crate::scheduler::kernel::{
+    kernel_scheduler_ap_timer_tick, kernel_scheduler_enabled, kernel_scheduler_tick,
+};
 
 #[no_mangle]
 pub static kernel_irq_smoke_count: AtomicU64 = AtomicU64::new(0);
@@ -84,9 +82,7 @@ fn local_apic() -> (u32, u64, bool) {
 }
 
 fn probe_status() -> u32 {
-    extern "C" {
-        static apic_probe_status: u32;
-    }
+    use crate::storage::apic_probe_status;
     // SAFETY: a resident word, set before any program runs.
     unsafe { (address!(apic_probe_status, *const u32)).read_volatile() }
 }
@@ -114,9 +110,7 @@ pub(crate) unsafe fn stop_user_turns() {
 /// BSP only, with IF clear, on the stack for interrupts from user mode.
 pub(in crate::cpu) unsafe fn acknowledge_user_tick() {
     use crate::elf64::process_map::ProcessState;
-    extern "C" {
-        static kernel_elf64_process_state: ProcessState;
-    }
+    use crate::elf64::process_map::kernel::kernel_elf64_process_state;
     let record = Kernel.record_address();
     let state = address!(kernel_elf64_process_state, *const ProcessState);
     // SAFETY: a program was running, so the loader has filled in the kernel's

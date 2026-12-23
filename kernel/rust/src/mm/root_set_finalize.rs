@@ -256,20 +256,20 @@ unsafe fn locked(p: &mut impl FinalizePlatform, c: &PagingRootSetFinalizeContext
 }
 
 #[cfg(not(test))]
-mod kernel {
+pub(crate) mod kernel {
     use super::FinalizePlatform;
     use crate::mm::root_set_lifecycle::LifecyclePlatform;
 
+    use crate::mm::aperture_registry::paging_aperture_root_has_reservation;
+    use crate::mm::guard_registry::paging_guard_forget_root;
+    use crate::mm::smp_lookup::paging_smp_root_quiescent;
+    use crate::mm::space_checks::kernel::{
+        paging_space_checked_table_resolver, paging_space_validate_pair,
+    };
+    use crate::mm::space_ledger::kernel::paging_space_validate_ledger;
     extern "sysv64" {
         fn paging_global_lock_try_acquire() -> u32;
         fn paging_global_lock_release();
-        fn paging_aperture_root_has_reservation(root: u64) -> u32;
-        fn paging_space_validate_pair(info: u64, space: u64) -> u32;
-        fn paging_space_validate_ledger(info: u64, space: u64) -> u32;
-        fn paging_space_checked_table_resolver(table: u64, space: u64) -> u64;
-        /// RSI = root; RDI is unused.
-        fn paging_smp_root_quiescent(unused: u64, root: u64) -> u32;
-        fn paging_guard_forget_root(root: u64) -> u32;
     }
 
     type Release = unsafe extern "sysv64" fn(u64, u32, u64) -> u32;
@@ -306,8 +306,7 @@ mod kernel {
             cr3
         }
         fn root_has_reservation(&mut self, root: u64) -> bool {
-            // SAFETY: queries the aperture ledger under the held lock.
-            unsafe { paging_aperture_root_has_reservation(root) != 0 }
+            paging_aperture_root_has_reservation(root) != 0
         }
         fn validate_space_pair(&mut self, info: u64, space: u64) -> u32 {
             // SAFETY: aligned, disjoint paging-space records.
@@ -325,12 +324,10 @@ mod kernel {
             unsafe { paging_space_checked_table_resolver(root, space_context) }
         }
         fn root_quiescent(&mut self, root: u64) -> bool {
-            // SAFETY: read-only SMP inventory query under the held lock.
-            unsafe { paging_smp_root_quiescent(0, root) != 0 }
+            paging_smp_root_quiescent(0, root) != 0
         }
         fn forget_root(&mut self, root: u64) -> bool {
-            // SAFETY: drops the alias guard's record of a quiescent root.
-            unsafe { paging_guard_forget_root(root) != 0 }
+            paging_guard_forget_root(root) != 0
         }
         fn release_root(&mut self, callback: u64, root: u64, owner: u32, cookie: u64) -> bool {
             // SAFETY: a nonzero release callback with the documented ABI.

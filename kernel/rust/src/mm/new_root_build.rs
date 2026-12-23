@@ -34,7 +34,7 @@ fn is_ready(report: &ActivationReportView, root: u64, space: &PagingSpaceInfo, a
 }
 
 #[cfg(target_os = "none")]
-mod kernel;
+pub(crate) mod kernel;
 
 #[cfg(test)]
 mod tests {

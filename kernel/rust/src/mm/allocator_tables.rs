@@ -78,7 +78,7 @@ fn release_root(a: &impl Allocator, root: u64, owner: u32, info: u64) -> u32 {
 }
 
 // Use identical allocator callbacks in the host harness and kernel.
-mod kernel {
+pub(crate) mod kernel {
     use super::*;
 
     extern "sysv64" {

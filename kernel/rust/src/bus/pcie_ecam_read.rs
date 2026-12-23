@@ -123,7 +123,7 @@ pub fn request_valid(c: &ReadContext, segment: u32, bus: u32, device: u32, funct
 }
 
 #[cfg(not(test))]
-mod kernel {
+pub(crate) mod kernel {
     use super::*;
     use crate::bus::pcie_ecam_context::{pcie_ecam_read_checked, pcie_ecam_records_disjoint, Request};
     use crate::bus::pcie_ecam_leaf::ReadResult;

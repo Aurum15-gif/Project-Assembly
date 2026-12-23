@@ -151,23 +151,19 @@ unsafe fn validate(
 }
 
 #[cfg(target_os = "none")]
-mod kernel {
+pub(crate) mod kernel {
     use super::*;
     use core::arch::asm;
     use crate::mm::allocator_owner_validation::{
         page_allocator_validate_mapping_owner, page_allocator_validate_mapping_owner_claim,
     };
 
-    extern "sysv64" {
-        fn boot_map_target_validate(page: u64, owner: u32, flags: u32, row: u64) -> u32;
-        static mut address_space_build_stage: u32;
-        static mut address_space_build_owner_detail: u32;
-        static mut address_space_build_owner_call_count: u32;
-        static mut address_space_build_owner_callback_result: u32;
-        static mut address_space_build_owner_pa: u64;
-        static mut address_space_build_owner_owner: u32;
-        static mut address_space_build_owner_flags: u32;
-    }
+    use crate::boot_map::boot_map_target_validate;
+    use crate::storage::{
+        address_space_build_owner_call_count, address_space_build_owner_callback_result,
+        address_space_build_owner_detail, address_space_build_owner_flags,
+        address_space_build_owner_owner, address_space_build_owner_pa, address_space_build_stage,
+    };
 
     /// # Safety
     /// The caller serializes the build diagnostics and pins all referenced

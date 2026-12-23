@@ -53,48 +53,28 @@ struct Records {
 // SAFETY: the records hold only integers.
 static mut RECORDS: Records = unsafe { zeroed() };
 
-extern "sysv64" {
-    static apic_info_record: u8;
-    static nvme_info_record: u64;
-    static xhci_info_record: PciXhciInfo;
-    static xhci_claim_status: u32;
-    static mut xhci_mapping_status: u32;
-    static xhci_mmio_handle: u8;
-    static lapic_claim_status: u32;
-    static lapic_mapping_policy_status: u32;
-    static nvme_claim_status: u32;
-    static mut lapic_mapping_status: u32;
-    static mut nvme_mapping_status: u32;
-    static lapic_mmio_handle: u8;
-    static nvme_mmio_handle: u8;
-    static mmio_registry_info_record: u8;
-    static cache_policy_info_record: u8;
-    static paging_info_record: u8;
-    static paging_uefi_resolver_context: u8;
-    static paging_alias_guard_context_record: u8;
-    static paging_global_mutation_lock: u64;
-    static address_space_mapping_owner_context_record: u8;
-    static inactive_root_smoke_target_info: u8;
-    static inactive_root_smoke_space_info: u8;
-    static inactive_root_smoke_space_context: u8;
-    static page_allocator_info_record: u8;
-    static page_allocator_root_smoke_context: u8;
-    static page_allocator_inactive_mapping_data_base: u64;
-    static page_access_info_record: u8;
-    static direct_map_alias_context: u8;
-    static direct_map_table_cookie: u8;
-    static direct_map_table_alloc_context: u8;
-    static boot_map_install_info_record: u8;
-    fn paging_resolve_uefi_identity();
-    fn lapic_mapping_target_validate();
-    fn nvme_mapping_target_validate();
-    fn page_allocator_validate_table_owner_claim();
-    fn page_allocator_mapping_resolve_writable_alias();
-    fn paging_alias_guard_callback(operation: u64, base: u64, length: u64, cache: u64, context: u64) -> u32;
-    fn paging_plan_map_4k(edit: u64, virtual_address: u64, physical: u64, flags: u32, plan: *mut PagingEditPlan) -> u32;
-    fn paging_commit_map_4k_guarded(commit: u64, plan: u64, allocate: u64) -> u32;
-    fn paging_space_register_verified(info: u64, context: u64, request: u64) -> u32;
-}
+use crate::bus::lapic_ownership::lapic_mapping_target_validate;
+use crate::bus::pci::nvme_mapping_target_validate;
+use crate::mm::alias_guard::{paging_alias_guard_callback, paging_global_mutation_lock};
+use crate::mm::allocator_mapping::{
+    page_allocator_inactive_mapping_data_base, page_allocator_mapping_resolve_writable_alias,
+};
+use crate::mm::allocator_owner_validation::page_allocator_validate_table_owner_claim;
+use crate::mm::full::kernel::paging_commit_map_4k_guarded;
+use crate::mm::plan::kernel::paging_plan_map_4k;
+use crate::mm::space_ops::kernel::paging_space_register_verified;
+use crate::mm::uefi_resolver::kernel::paging_resolve_uefi_identity;
+use crate::storage::{
+    address_space_mapping_owner_context_record, apic_info_record, boot_map_install_info_record,
+    cache_policy_info_record, direct_map_alias_context, direct_map_table_alloc_context,
+    direct_map_table_cookie, inactive_root_smoke_space_context, inactive_root_smoke_space_info,
+    inactive_root_smoke_target_info, lapic_claim_status, lapic_mapping_policy_status,
+    lapic_mapping_status, lapic_mmio_handle, mmio_registry_info_record, nvme_claim_status,
+    nvme_info_record, nvme_mapping_status, nvme_mmio_handle, page_access_info_record,
+    page_allocator_info_record, page_allocator_root_smoke_context,
+    paging_alias_guard_context_record, paging_info_record, paging_uefi_resolver_context,
+    xhci_claim_status, xhci_info_record, xhci_mapping_status, xhci_mmio_handle,
+};
 
 /// Read one field of a kernel record.
 macro_rules! field {

@@ -151,12 +151,10 @@ pub unsafe fn write_idtr(cpu: u64, idt: u64) {
 }
 
 #[cfg(target_os = "none")]
-mod kernel {
+pub(crate) mod kernel {
     use super::*;
 
-    extern "C" {
-        static idt_table: u8;
-    }
+    use crate::cpu::descriptor_storage::idt_table;
 
     /// See the module documentation.
     ///

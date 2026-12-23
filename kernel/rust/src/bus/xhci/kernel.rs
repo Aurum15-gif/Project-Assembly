@@ -22,10 +22,7 @@ const PAGE: usize = 4096;
 const MAX_DEVICES: usize = 8;
 const MAX_SCRATCHPADS: usize = 64;
 
-extern "sysv64" {
-    static xhci_info_record: PciXhciInfo;
-    static xhci_mapping_status: u32;
-}
+use crate::storage::{xhci_info_record, xhci_mapping_status};
 
 /// The pages the controller uses. Their addresses are also their physical
 /// addresses, and they are zero until the controller starts.

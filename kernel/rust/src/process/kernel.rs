@@ -53,9 +53,7 @@ static mut DISK_ATTEMPTS: u32 = 0;
 /// The root the first process was loaded into. The paging code knows only this
 /// one, so it stays until the first process ends.
 fn first_root() -> u64 {
-    extern "C" {
-        static kernel_elf64_process_state: crate::elf64::process_map::ProcessState;
-    }
+    use crate::elf64::process_map::kernel::kernel_elf64_process_state;
     // SAFETY: the loader filled in this record before any process ran.
     unsafe {
         let state = address!(kernel_elf64_process_state)
@@ -112,11 +110,11 @@ pub unsafe fn reset_floating_point(area: u64) {
     }
 }
 
+use crate::storage::kernel_user_cwd_node;
 extern "C" {
     static mut kernel_user_process_state_start: u8;
     static mut kernel_user_thread_state_end: u8;
     static mut kernel_user_process_state_end: u8;
-    static mut kernel_user_cwd_node: u64;
 }
 
 /// The saved registers and variables of a thread that is not running, in one

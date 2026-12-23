@@ -155,15 +155,11 @@ mod kernel {
 
     static mut NEW_STRINGS: Strings = Strings::EMPTY;
 
-    extern "C" {
-        static cpu_info_record: CpuInfo;
-        static mut kernel_user_ids: [u32; 6];
-        static mut kernel_user_heap_base: u64;
-        static mut kernel_user_heap_limit: u64;
-        static mut kernel_user_mmap_base: u64;
-        static mut kernel_user_mmap_limit: u64;
-        static mut kernel_user_stack_bytes: u64;
-    }
+    use crate::storage::{
+        cpu_info_record, kernel_user_heap_base, kernel_user_heap_limit, kernel_user_ids,
+        kernel_user_stack_bytes,
+    };
+    use crate::syscall::mapping::{kernel_user_mmap_base, kernel_user_mmap_limit};
 
     /// A page of kernel memory, freed at the end of its scope.
     struct Page(u64);

@@ -81,10 +81,7 @@ fn valid_device(segment: u32, bus: u32, device: u32) -> bool {
 }
 
 #[cfg(not(test))]
-extern "sysv64" {
-    fn pcie_ecam_read32(context: u64, segment: u32, bus: u32, device: u32,
-                        function: u32, offset: u32) -> Registers;
-}
+use crate::bus::pcie_ecam_read::kernel::pcie_ecam_read32;
 
 /// # Safety
 /// The entry shim has checked the caller storage. The caller holds the global
@@ -96,8 +93,8 @@ unsafe fn reader(context: u64, segment: u32, bus: u32, device: u32)
     move |function, offset| {
         // SAFETY: the caller maintains the read context and lock throughout.
         // Only validated BDFs and aligned standard header offsets reach here.
-        let r = unsafe { pcie_ecam_read32(context, segment, bus, device, function, offset) };
-        if r.ax == 0 { Ok(r.dx as u32) } else { Err(r.ax as u32) }
+        let r = unsafe { pcie_ecam_read32(context as *const _, segment, bus, device, function, offset) };
+        if r.status == 0 { Ok(r.value as u32) } else { Err(r.status as u32) }
     }
 }
 

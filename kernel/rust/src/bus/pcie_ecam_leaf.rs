@@ -108,8 +108,8 @@ const _: () = {
 #[repr(C)]
 #[derive(Debug, PartialEq, Eq)]
 pub struct ReadResult {
-    status: u64,
-    value: u64,
+    pub(super) status: u64,
+    pub(super) value: u64,
 }
 
 #[cfg(not(test))]

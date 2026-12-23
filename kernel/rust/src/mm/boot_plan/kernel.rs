@@ -35,31 +35,17 @@ const ROOT_VALID: u32 = 1 << 1;
 /// The boot-map planner stopped at the screen's memory.
 const STAGE_FRAMEBUFFER: u32 = 8;
 
-extern "sysv64" {
-    static memory_map_info_record: u8;
-    static memory_map_ranges: u8;
-    static memory_reservations: u8;
-    static memory_usable_info_record: u8;
-    static memory_usable_ranges: u8;
-    static paging_info_record: u8;
-    static cpu_info_record: u8;
-    static cache_policy_info_record: u8;
-    static cache_mtrr_ranges: u8;
-    static direct_map_info_record: u8;
-    static direct_map_ranges: u8;
-    static direct_map_cache_failure_stage: u32;
-    static direct_map_cache_inner_error: u32;
-    static acpi_info_record: u8;
-    static madt_info_record: u8;
-    static pci_info_record: u8;
-    static nvme_info_record: u64;
-    static xhci_info_record: u64;
-    static boot_map_context_record: u8;
-    static boot_map_plan_info_record: u8;
-    static boot_map_ranges: u8;
-    fn direct_map_plan_build(paging: u64, usable: u64, info: u64, rows: u64, capacity: u32) -> u32;
-    fn direct_map_validate_cache(info: u64, policy: u64) -> u32;
-}
+use crate::mm::direct_map_build::kernel::direct_map_plan_build;
+use crate::mm::direct_map_cache::kernel::{
+    direct_map_cache_failure_stage, direct_map_cache_inner_error, direct_map_validate_cache,
+};
+use crate::storage::{
+    acpi_info_record, boot_map_context_record, boot_map_plan_info_record, boot_map_ranges,
+    cache_mtrr_ranges, cache_policy_info_record, cpu_info_record, direct_map_info_record,
+    direct_map_ranges, madt_info_record, memory_map_info_record, memory_map_ranges,
+    memory_reservations, memory_usable_info_record, memory_usable_ranges, nvme_info_record,
+    paging_info_record, pci_info_record, xhci_info_record,
+};
 
 macro_rules! word {
     ($symbol:path, $kind:ty) => {{

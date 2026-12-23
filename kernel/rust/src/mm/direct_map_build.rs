@@ -263,7 +263,7 @@ unsafe fn plan(
 }
 
 #[cfg(not(test))]
-mod kernel {
+pub(crate) mod kernel {
     use super::Trace;
     use crate::serial::hardware::{arch_serial_write, arch_serial_write_hex64};
 

@@ -126,10 +126,9 @@ fn transaction(mut run: impl FnMut(Step) -> u32) -> u32 {
 }
 
 #[cfg(not(test))]
-extern "sysv64" {
-    fn paging_alias_guard_callback(op: u64, base: u64, len: u64, cache: u64, cookie: u64) -> u32;
-    fn mmio_registry_claim(reg: u64, base: u64, len: u64, owner: u64, kind: u64, out: u64) -> u32;
-}
+use crate::mm::alias_guard::paging_alias_guard_callback;
+#[cfg(not(test))]
+use crate::mm::mmio_registry::mmio_registry_claim;
 
 /// # Safety
 /// The caller supplies resident, initialized inputs and backing arrays, a
@@ -140,7 +139,6 @@ extern "sysv64" {
 pub unsafe extern "sysv64" fn pcie_ecam_authorize_resource(ctx: *const AuthContext) -> u32 {
     use super::pcie_ecam_ownership::pcie_ecam_validate_resource_ownership;
     use super::pcie_ecam_uc::pcie_ecam_validate_uc_aperture;
-    use crate::direct_call::direct_call;
 
     let guard = address!(paging_alias_guard_callback);
     // SAFETY: the caller guarantees resident records and stable configuration.
@@ -158,10 +156,9 @@ pub unsafe extern "sysv64" fn pcie_ecam_authorize_resource(ctx: *const AuthConte
             ) as u32,
             Step::Begin | Step::End => {
                 let op = if step == Step::Begin { 1 } else { 2 };
-                direct_call!(paging_alias_guard_callback, op, base, len, c.cache, c.cookie) as u32
+                paging_alias_guard_callback(op, base, len, c.cache, c.cookie)
             }
-            Step::Claim => direct_call!(mmio_registry_claim, c.registry, base, len,
-                                     c.owner, 1, c.output) as u32,
+            Step::Claim => mmio_registry_claim(c.registry, base, len, c.owner, 1, c.output),
         }
     })
 }

@@ -269,15 +269,15 @@ unsafe fn checks(p: &mut impl InitPlatform, info: u64, rows: u64, capacity: u32,
 }
 
 #[cfg(not(test))]
-mod kernel {
+pub(crate) mod kernel {
     use core::arch::naked_asm;
 
     use super::InitPlatform;
 
+    use crate::mm::alias_guard::paging_global_mutation_lock;
+    use crate::mm::space_checks::kernel::paging_space_check_active_snapshot;
     extern "sysv64" {
-        static paging_global_mutation_lock: u64;
         fn paging_global_lock_try_acquire() -> u32;
-        fn paging_space_check_active_snapshot(info: u64) -> u32;
     }
 
     type Validator = unsafe extern "sysv64" fn(u64, u32, u64) -> u32;

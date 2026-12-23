@@ -22,7 +22,7 @@ pub const fn star() -> u64 {
 }
 
 #[cfg(target_os = "none")]
-mod kernel {
+pub(crate) mod kernel {
     use super::*;
 
     extern "sysv64" {

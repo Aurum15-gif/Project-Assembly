@@ -107,58 +107,37 @@ struct Work {
 // SAFETY: the records hold only integers.
 static mut WORK: Work = unsafe { zeroed() };
 
+use crate::cpu::ap_resources_map::kernel::ap_trampoline_resources_map;
+use crate::cpu::ap_startup_pages::kernel::{ap_startup_map_page, ap_startup_verify_page};
+use crate::mm::alias_guard::paging_global_mutation_lock;
+use crate::mm::allocator_mapping::{
+    page_allocator_inactive_mapping_data_base, page_allocator_mapping_resolve_writable_alias,
+};
+use crate::mm::allocator_owner_validation::page_allocator_validate_table_owner;
+use crate::mm::allocator_tables::kernel::page_allocator_mapping_table_release;
+use crate::mm::direct_map_estimate::kernel::direct_map_install_target_validate;
+use crate::mm::uefi_resolver::kernel::paging_resolve_uefi_identity;
+use crate::storage::{
+    ap_startup_resource_record, ap_startup_resource_records, ap_startup_resource_request,
+    ap_startup_resource_requests, ap_startup_resource_slot_count,
+    ap_trampoline_resources_init_debug_effective_flags,
+    ap_trampoline_resources_init_debug_leaf_entry, ap_trampoline_resources_init_debug_owner_check,
+    ap_trampoline_resources_init_debug_page_size, ap_trampoline_resources_init_debug_ranges_pointer,
+    ap_trampoline_resources_init_debug_row_address, ap_trampoline_resources_init_debug_row_flags,
+    ap_trampoline_resources_init_debug_row_index, ap_trampoline_resources_init_debug_row_owner,
+    ap_trampoline_resources_init_debug_row_pages, ap_trampoline_resources_init_debug_row_physical,
+    ap_trampoline_resources_init_debug_row_virtual, ap_trampoline_resources_init_debug_stage,
+    ap_trampoline_resources_init_debug_zero_actual,
+    ap_trampoline_resources_init_debug_zero_expected, ap_trampoline_resources_init_debug_zero_index,
+    apic_info_record, apic_init_target_id, cache_policy_info_record, cpu_info_record,
+    direct_map_alias_context, direct_map_edit_context, direct_map_info_record,
+    direct_map_table_cookie, inactive_root_smoke_space_context, inactive_root_smoke_space_info,
+    inactive_root_smoke_target_info, kernel_stack_bottom, page_access_info_record,
+    page_allocator_info_record, page_allocator_root_smoke_context, paging_root_set_info_record,
+    paging_uefi_resolver_context,
+};
 extern "sysv64" {
-    static apic_info_record: u8;
-    static cpu_info_record: u8;
-    static cache_policy_info_record: u8;
-    static page_allocator_info_record: u8;
-    static page_allocator_root_smoke_context: u8;
-    static page_allocator_inactive_mapping_data_base: u64;
-    static page_access_info_record: u8;
-    static paging_root_set_info_record: u8;
-    static paging_uefi_resolver_context: u8;
-    static paging_global_mutation_lock: AtomicU64;
-    static inactive_root_smoke_target_info: u8;
-    static inactive_root_smoke_space_info: u8;
-    static mut inactive_root_smoke_space_context: u8;
-    static direct_map_alias_context: u8;
-    static direct_map_table_cookie: u8;
-    static direct_map_info_record: u8;
-    static mut direct_map_edit_context: u8;
-    static kernel_stack_bottom: u8;
     static kernel_stack_top: u8;
-    static mut apic_init_target_id: u32;
-    static ap_startup_resource_slot_count: u32;
-    static mut ap_startup_resource_records: u8;
-    static mut ap_startup_resource_requests: u8;
-    static mut ap_startup_resource_record: u8;
-    static mut ap_startup_resource_request: u8;
-    static ap_trampoline_resources_init_debug_stage: u32;
-    static ap_trampoline_resources_init_debug_effective_flags: u32;
-    static ap_trampoline_resources_init_debug_page_size: u64;
-    static ap_trampoline_resources_init_debug_leaf_entry: u64;
-    static ap_trampoline_resources_init_debug_owner_check: u32;
-    static ap_trampoline_resources_init_debug_zero_expected: u32;
-    static ap_trampoline_resources_init_debug_zero_actual: u32;
-    static ap_trampoline_resources_init_debug_zero_index: u32;
-    static ap_trampoline_resources_init_debug_row_index: u32;
-    static ap_trampoline_resources_init_debug_row_virtual: u64;
-    static ap_trampoline_resources_init_debug_row_physical: u64;
-    static ap_trampoline_resources_init_debug_row_pages: u64;
-    static ap_trampoline_resources_init_debug_row_owner: u32;
-    static ap_trampoline_resources_init_debug_row_flags: u32;
-    static ap_trampoline_resources_init_debug_row_address: u64;
-    static ap_trampoline_resources_init_debug_ranges_pointer: u64;
-    fn ap_startup_map_page();
-    fn ap_startup_verify_page();
-    fn paging_resolve_uefi_identity();
-    fn direct_map_install_target_validate();
-    fn page_allocator_validate_table_owner();
-    fn page_allocator_mapping_resolve_writable_alias();
-    fn page_allocator_mapping_table_release();
-    fn ap_trampoline_resources_map(
-        transaction: u64, record: u64, request: u64, space_info: u64, space_context: u64, adapter: u64,
-    ) -> u32;
     fn paging_global_lock_try_acquire() -> u32;
     fn paging_global_lock_release();
 }

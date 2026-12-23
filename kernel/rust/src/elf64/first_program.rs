@@ -169,7 +169,7 @@ pub fn process_ready(state: &ProcessState, kernel_root: u64) -> bool {
 }
 
 #[cfg(target_os = "none")]
-mod kernel;
+pub(crate) mod kernel;
 
 #[cfg(test)]
 mod tests {

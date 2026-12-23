@@ -37,7 +37,7 @@ fn bytecode(tables: Option<u32>, partial: bool) -> &'static CStr {
 }
 
 #[cfg(target_os = "none")]
-mod kernel {
+pub(crate) mod kernel {
     use super::*;
     use crate::acpi_info::AcpiInfo;
     use crate::fadt_info::FadtInfo;

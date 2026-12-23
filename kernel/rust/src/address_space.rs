@@ -1,6 +1,6 @@
 //! Address-space build records shared by the builder and its owner callback.
 
-mod owner;
+pub(crate) mod owner;
 
 use core::mem::{offset_of, size_of};
 

@@ -30,7 +30,7 @@ fn was_refused(status: u32, info: &PagingSpaceInfo, mapping: &PagingSpaceMapping
 }
 
 #[cfg(target_os = "none")]
-mod kernel;
+pub(crate) mod kernel;
 
 #[cfg(test)]
 mod tests {

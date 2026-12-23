@@ -248,14 +248,11 @@ fn check(status: u32) -> Result<(), u32> {
 pub(crate) use kernel::paging_plan_map_4k;
 
 #[cfg(not(test))]
-mod kernel {
+pub(crate) mod kernel {
     use super::*;
 
-    extern "sysv64" {
-        fn paging_guard_check_range(root: u64, virtual_address: u64, length: u64) -> u32;
-        fn paging_aperture_check_range(root: u64, virtual_address: u64, length: u64) -> u32;
-        fn paging_aperture_authorize_plan(edit: u64, virtual_address: u64, physical: u64, flags: u32, length: u64) -> u32;
-    }
+    use crate::mm::aperture_registry::{paging_aperture_authorize_plan, paging_aperture_check_range};
+    use crate::mm::guard_registry::paging_guard_check_range;
 
     type Validator = unsafe extern "sysv64" fn(u64, u32, u32, u64) -> u32;
     type Resolver = unsafe extern "sysv64" fn(u64, u64) -> u64;
@@ -264,12 +261,10 @@ mod kernel {
 
     impl PlanPlatform for Kernel {
         fn guard_check(&mut self, root: u64, virtual_address: u64, length: u64) -> u32 {
-            // SAFETY: read-only registry check.
-            unsafe { paging_guard_check_range(root, virtual_address, length) }
+            paging_guard_check_range(root, virtual_address, length)
         }
         fn aperture_check(&mut self, root: u64, virtual_address: u64, length: u64) -> u32 {
-            // SAFETY: read-only registry check.
-            unsafe { paging_aperture_check_range(root, virtual_address, length) }
+            paging_aperture_check_range(root, virtual_address, length)
         }
         fn aperture_authorize(&mut self, edit: u64, virtual_address: u64, physical: u64, flags: u32, length: u64) -> u32 {
             // SAFETY: capability check over the validated edit context.

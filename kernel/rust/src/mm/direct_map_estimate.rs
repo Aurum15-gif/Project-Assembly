@@ -177,7 +177,7 @@ pub unsafe fn target_valid(
 }
 
 #[cfg(not(test))]
-mod kernel {
+pub(crate) mod kernel {
     /// Kernel ABI (unchanged): RDI = `DIRECT_MAP_INFO*`, RSI =
     /// `DIRECT_MAP_INSTALL_INFO*`; EAX = `DIRECT_MAP_INSTALL_ERROR_*`. Only
     /// the three estimate fields of the install record are written.

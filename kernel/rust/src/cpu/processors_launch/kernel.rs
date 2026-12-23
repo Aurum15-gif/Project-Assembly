@@ -104,61 +104,38 @@ static mut VALIDATE: ValidateContext = unsafe { zeroed() };
 // SAFETY: as above.
 static mut CAPTURED: Captured = unsafe { zeroed() };
 
+use crate::cpu::ap_entry::kernel::kernel_ap_entry_rust;
+use crate::cpu::ap_resources_bind::kernel::ap_trampoline_resources_bind;
+use crate::cpu::ap_trampoline_prepare::kernel::ap_trampoline_prepare;
+use crate::cpu::ap_trampoline_validate::kernel::{
+    ap_trampoline_validate_page, ap_trampoline_validate_root,
+};
+use crate::cpu::apic::apic_prepare_startup_sequence;
+use crate::cpu::apic_ipi::kernel::{apic_send_init_sequence, apic_send_startup_sequence};
+use crate::mm::alias_guard::paging_global_mutation_lock;
+use crate::mm::direct_map_resolver::kernel::direct_map_resolve_table;
+use crate::scheduler::kernel::kernel_scheduler_ap_idle;
+use crate::storage::{
+    ap_startup_code_physical, ap_startup_code_range_stage, ap_startup_kernel_reservation_base,
+    ap_startup_kernel_reservation_count, ap_startup_kernel_reservation_length,
+    ap_startup_kernel_reservation_match_count, ap_startup_local_cache_context,
+    ap_startup_local_cache_stage, ap_startup_mailbox_state_first, ap_startup_mailbox_state_second,
+    ap_startup_mtrr_raw, ap_startup_owned_actual_physical, ap_startup_owned_expected_physical,
+    ap_startup_owned_owner, ap_startup_owned_owner_status, ap_startup_owned_virtual_page,
+    ap_startup_page_descriptor_attributes, ap_startup_page_descriptor_base,
+    ap_startup_page_descriptor_flags, ap_startup_page_descriptor_index,
+    ap_startup_page_descriptor_length, ap_startup_page_descriptor_type,
+    ap_startup_page_validate_stage, ap_startup_page_walk_flags, ap_startup_page_walk_physical,
+    ap_startup_page_walk_size, ap_startup_page_walk_status, ap_startup_resource_record,
+    ap_startup_resource_records, ap_startup_resource_request, ap_startup_resource_requests,
+    ap_startup_resource_slot_count, ap_startup_root_validate_stage, apic_info_record,
+    cache_policy_info_record, inactive_root_smoke_target_info, kernel_root_resolver_context,
+    memory_map_info_record, page_allocator_info_record, paging_root_set_info_record,
+    paging_smp_info_record,
+};
 extern "sysv64" {
-    static apic_info_record: u8;
-    static paging_smp_info_record: u8;
-    static memory_map_info_record: u8;
-    static cache_policy_info_record: u8;
-    static page_allocator_info_record: u8;
-    static paging_root_set_info_record: u8;
-    static inactive_root_smoke_target_info: u8;
-    static kernel_root_resolver_context: u8;
-    static paging_global_mutation_lock: AtomicU64;
-    static ap_startup_resource_slot_count: u32;
-    static ap_startup_resource_records: u8;
-    static ap_startup_resource_requests: u8;
-    static mut ap_startup_resource_record: u8;
-    static mut ap_startup_resource_request: u8;
-    static mut ap_startup_local_cache_context: u8;
-    static mut ap_startup_mtrr_raw: u8;
-    static mut ap_startup_local_cache_stage: u32;
-    static mut ap_startup_root_validate_stage: u32;
-    static ap_startup_mailbox_state_first: u32;
-    static ap_startup_mailbox_state_second: u32;
-    static ap_startup_page_validate_stage: u32;
-    static ap_startup_page_descriptor_index: u32;
-    static ap_startup_page_descriptor_flags: u32;
-    static ap_startup_page_descriptor_type: u32;
-    static ap_startup_page_descriptor_base: u64;
-    static ap_startup_page_descriptor_length: u64;
-    static ap_startup_page_descriptor_attributes: u64;
-    static ap_startup_page_walk_status: u32;
-    static ap_startup_page_walk_physical: u64;
-    static ap_startup_page_walk_size: u64;
-    static ap_startup_page_walk_flags: u64;
-    static ap_startup_code_range_stage: u32;
-    static ap_startup_code_physical: u64;
-    static ap_startup_kernel_reservation_count: u32;
-    static ap_startup_kernel_reservation_base: u64;
-    static ap_startup_kernel_reservation_length: u64;
-    static ap_startup_kernel_reservation_match_count: u32;
-    static ap_startup_owned_virtual_page: u64;
-    static ap_startup_owned_actual_physical: u64;
-    static ap_startup_owned_expected_physical: u64;
-    static ap_startup_owned_owner: u32;
-    static ap_startup_owned_owner_status: u32;
-    fn kernel_ap_entry_rust();
     fn ap_entry();
     fn ap_entry_end();
-    fn kernel_scheduler_ap_idle();
-    fn direct_map_resolve_table();
-    fn ap_trampoline_validate_page(request: u64) -> u32;
-    fn ap_trampoline_validate_root(request: u64) -> u32;
-    fn ap_trampoline_resources_bind(record: u64, request: u64, context: u64) -> u32;
-    fn ap_trampoline_prepare(request: u64) -> u32;
-    fn apic_prepare_startup_sequence(info: *const ApicInfo, target: u32, out: *mut Sequence) -> u32;
-    fn apic_send_init_sequence(info: u64, sequence: u64) -> u32;
-    fn apic_send_startup_sequence(info: u64, sequence: u64, request: u64) -> u32;
     fn paging_global_lock_try_acquire() -> u32;
     fn paging_global_lock_release();
 }

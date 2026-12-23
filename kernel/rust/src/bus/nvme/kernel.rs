@@ -26,14 +26,10 @@ static mut CACHE: Cache = Cache([0; FIRST_BLOCKS as usize * 4096]);
 /// Where the larger cache is and how many blocks it holds, or zeros.
 static mut CACHE_MEMORY: (u64, u64) = (0, 0);
 
-extern "sysv64" {
-    static mut ext4_inode_reader: InodeReader;
-    static ext4_block_count: u64;
-    static ext4_block_size: u32;
-    static mut ext4_data_block: u8;
-    static nvme_mapping_status: u32;
-    static nvme_info_record: PciNvmeInfo;
-}
+use crate::storage::{
+    ext4_block_count, ext4_block_size, ext4_data_block, ext4_inode_reader, nvme_info_record,
+    nvme_mapping_status,
+};
 
 macro_rules! field {
     ($symbol:path, $ty:ty) => {{

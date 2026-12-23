@@ -19,11 +19,11 @@ use crate::mm::direct_map_install::{
 use crate::paging_flags::{PAGING_MAP_FLAG_NX, PAGING_MAP_FLAG_USER, PAGING_MAP_FLAG_WRITE};
 
 #[cfg(target_os = "none")]
-pub(super) mod kernel;
+pub(crate) mod kernel;
 #[cfg(target_os = "none")]
 mod exit_return;
 #[cfg(any(target_os = "none", test))]
-mod exit_dispatch;
+pub(crate) mod exit_dispatch;
 #[cfg(test)]
 mod tests;
 

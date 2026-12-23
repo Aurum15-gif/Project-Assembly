@@ -12,20 +12,16 @@ use core::ffi::CStr;
 use core::ptr::{addr_of, addr_of_mut};
 use core::sync::atomic::{AtomicU64, Ordering::SeqCst};
 
+use crate::mm::alias_guard::paging_global_mutation_lock;
+use crate::mm::root_set_activation::kernel::paging_root_set_activate_kernel_root;
+use crate::mm::smp_membership::kernel::paging_smp_bsp_root_handoff;
+use crate::storage::{
+    apic_info_record, direct_map_info_record, direct_map_install_info,
+    inactive_root_smoke_space_info, inactive_root_smoke_target_info, kernel_root_resolver_context,
+    page_access_info_record, paging_info_record, paging_root_set_info_record,
+    paging_smp_info_record,
+};
 extern "sysv64" {
-    static apic_info_record: u8;
-    static paging_info_record: u8;
-    static paging_smp_info_record: u8;
-    static paging_root_set_info_record: u8;
-    static paging_global_mutation_lock: AtomicU64;
-    static mut page_access_info_record: u8;
-    static inactive_root_smoke_target_info: u8;
-    static inactive_root_smoke_space_info: u8;
-    static direct_map_info_record: u8;
-    static direct_map_install_info: u8;
-    static mut kernel_root_resolver_context: u8;
-    fn paging_root_set_activate_kernel_root(set: u64, root: u64, generation: u64, space: u64) -> u32;
-    fn paging_smp_bsp_root_handoff(info: u64, apic_id: u32, root: u64, generation: u64) -> u32;
     fn paging_global_lock_try_acquire() -> u32;
     fn paging_global_lock_release();
 }

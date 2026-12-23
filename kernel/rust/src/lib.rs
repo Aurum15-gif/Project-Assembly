@@ -6,6 +6,7 @@
 
 #![cfg_attr(not(test), no_std)]
 #![deny(unsafe_op_in_unsafe_fn)]
+#![cfg_attr(target_os = "none", deny(warnings))]
 // Tests leave out the parts that need the machine, and with them the only
 // users of some code. They also change records that are read by address.
 #![cfg_attr(test, allow(dead_code, unused_assignments, unused_imports, unused_macros))]
@@ -34,7 +35,6 @@ mod mcfg_info;
 mod memory_info;
 mod memory_ownership;
 mod mm;
-mod direct_call;
 mod net;
 mod paging_flags;
 mod pci_info;

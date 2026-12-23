@@ -134,13 +134,11 @@ unsafe fn handle(local: &impl Local, row: u64) -> u32 {
 }
 
 #[cfg(target_os = "none")]
-mod kernel {
+pub(crate) mod kernel {
     use super::*;
 
-    extern "sysv64" {
-        fn paging_smp_current_apic_id() -> u32;
-        fn paging_smp_invalidate_local(scope: u32, address: u64) -> u32;
-    }
+    use crate::cpu::cpuid::paging_smp_current_apic_id;
+    use crate::mm::smp_invalidate::kernel::paging_smp_invalidate_local;
 
     struct Kernel;
     impl Local for Kernel {
@@ -151,8 +149,7 @@ mod kernel {
             flags & 0x200 != 0
         }
         fn id(&self) -> u32 {
-            // SAFETY: read-only CPUID query.
-            unsafe { paging_smp_current_apic_id() }
+            paging_smp_current_apic_id()
         }
         fn published(&self) -> u64 { crate::mm::smp_lookup::published() }
         fn cr3(&self) -> u64 {

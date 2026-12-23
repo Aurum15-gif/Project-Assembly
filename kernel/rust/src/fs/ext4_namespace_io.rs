@@ -26,16 +26,10 @@ fn namespace_copy_result(mapped: i64, read_status: Option<i32>) -> i32 {
 use crate::pci_info::PciNvmeInfo;
 
 #[cfg(target_os = "none")]
-unsafe extern "C" {
-    static nvme_info_record: PciNvmeInfo;
-    static ext4_block_count: u64;
-    static ext4_block_size: u32;
-
-    static mut ext4_inode_reader: InodeReader;
-    static mut ext4_gdt_block: [u8; 4096];
-    static mut ext4_inode_block: [u8; 4096];
-    static mut ext4_data_block: [u8; 4096];
-}
+use crate::storage::{
+    ext4_block_count, ext4_block_size, ext4_data_block, ext4_gdt_block, ext4_inode_block,
+    ext4_inode_reader, nvme_info_record,
+};
 
 #[cfg(target_os = "none")]
 struct NamespaceSymbols {

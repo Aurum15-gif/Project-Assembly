@@ -99,7 +99,7 @@ fn verify_page(backend: &mut impl Backend, page: Page) -> u32 {
 }
 
 #[cfg(target_os = "none")]
-mod kernel {
+pub(crate) mod kernel {
     use super::*;
     use crate::cache_policy::{cache_policy_range_is_wb, CachePolicyInfo};
     use crate::mm::full::paging_commit_map_full;
@@ -107,22 +107,14 @@ mod kernel {
     use crate::mm::records::{PagingEditContext, PagingEditPlan, PagingInfo};
     use crate::mm::walk::paging_walk_virtual;
 
-    extern "sysv64" {
-        static ap_startup_resource_record: ResourceRecord;
-        static ap_startup_resource_request: Request;
-        static inactive_root_smoke_target_info: PagingInfo;
-        static mut direct_map_edit_context: PagingEditContext;
-        static mut direct_map_install_plan_scratch: PagingEditPlan;
-        static mut direct_map_commit_context: u8;
-        static mut direct_map_table_alloc_context: u8;
-        static address_space_mapping_owner_context_record: u8;
-        static cache_policy_info_record: CachePolicyInfo;
-        static paging_uefi_resolver_context: u8;
-        fn paging_resolve_uefi_identity(page: u64, context: u64) -> u64;
-        fn address_space_build_validate_mapping_owner(
-            page: u64, owner: u32, flags: u32, context: u64,
-        ) -> u32;
-    }
+    use crate::address_space::owner::kernel::address_space_build_validate_mapping_owner;
+    use crate::mm::uefi_resolver::kernel::paging_resolve_uefi_identity;
+    use crate::storage::{
+        address_space_mapping_owner_context_record, ap_startup_resource_record,
+        ap_startup_resource_request, cache_policy_info_record, direct_map_commit_context,
+        direct_map_edit_context, direct_map_install_plan_scratch, direct_map_table_alloc_context,
+        inactive_root_smoke_target_info, paging_uefi_resolver_context,
+    };
 
     struct Startup;
 

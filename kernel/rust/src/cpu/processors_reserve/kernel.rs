@@ -23,19 +23,14 @@ const LOCAL_BYTES: u64 = 336;
 /// offset within the page, which must be a multiple of 16, is used.
 const LOCAL_PLACEHOLDER: u64 = 0xFFFF_C000_0001_0120;
 
+use crate::cpu::ap_resources_allocate::kernel::ap_trampoline_resources_allocate;
+use crate::mm::alias_guard::paging_global_mutation_lock;
+use crate::storage::{
+    ap_startup_resource_record, ap_startup_resource_records, ap_startup_resource_request,
+    ap_startup_resource_requests, ap_startup_resource_slot_count, apic_info_record,
+    apic_init_target_id, page_access_info_record, page_access_ranges, page_allocator_info_record,
+};
 extern "sysv64" {
-    static apic_info_record: u8;
-    static page_allocator_info_record: u8;
-    static page_access_info_record: u8;
-    static page_access_ranges: u8;
-    static paging_global_mutation_lock: u64;
-    static mut apic_init_target_id: u32;
-    static mut ap_startup_resource_record: u8;
-    static mut ap_startup_resource_request: u8;
-    static mut ap_startup_resource_records: u8;
-    static mut ap_startup_resource_requests: u8;
-    static mut ap_startup_resource_slot_count: u32;
-    fn ap_trampoline_resources_allocate(record: u64, request: u64) -> u64;
     fn paging_global_lock_try_acquire() -> u32;
     fn paging_global_lock_release();
 }

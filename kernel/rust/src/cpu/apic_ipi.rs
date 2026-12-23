@@ -18,6 +18,8 @@
 //! Every send waits for the ICR to go idle before writing and again after,
 //! with a bounded poll. All entry points keep every register except RAX.
 
+use super::apic::Sequence;
+
 pub const STATUS_OK: u32 = 0;
 pub const STATUS_INVALID: u32 = 1;
 pub const STATUS_UNSUPPORTED: u32 = 2;
@@ -85,18 +87,6 @@ const SMP_CPU_REQUEST_GENERATION: u64 = 24;
 const SMP_CPU_FLAG_MASK: u32 = 0x0F;
 /// VALID | PRESENT | ONLINE.
 const SMP_CPU_FLAGS_REQUIRED: u32 = 0x0B;
-
-/// `APIC_IPI_SEQUENCE`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Sequence {
-    pub mode: u32,
-    pub destination_id: u32,
-    pub destination_high: u32,
-    pub init_assert_low: u32,
-    pub init_deassert_low: u32,
-    pub startup_low_base: u32,
-}
 
 /// The `AP_TRAMPOLINE_MAILBOX` fields the SIPI sender compares.
 #[repr(C)]
@@ -482,22 +472,18 @@ unsafe fn sipi_checked(
 }
 
 #[cfg(not(test))]
-pub(super) mod kernel {
+pub(crate) mod kernel {
     use super::{
         send_fixed_ipi, send_init_sequence, send_startup_sequence, send_tlb_ipi, tlb_ipi_eoi, Mailbox, Platform,
         Sequence,
     };
     use core::arch::naked_asm;
 
-    extern "C" {
-        static apic_info_record: u8;
-        static lapic_mapping_status: u8;
-        static paging_smp_info_record: u8;
-    }
+    use crate::storage::{apic_info_record, lapic_mapping_status, paging_smp_info_record};
 
+    use crate::cpu::apic::apic_prepare_startup_sequence;
     extern "sysv64" {
         fn paging_global_lock_is_owned() -> u32;
-        fn apic_prepare_startup_sequence(info: u64, target: u32, out: *mut Sequence) -> u32;
     }
 
     const SMP_INFO_ONLINE_COUNT: u64 = 12;
@@ -567,7 +553,7 @@ pub(super) mod kernel {
         }
         fn prepare(&mut self, record: u64, destination: u32, out: &mut Sequence) -> u32 {
             // SAFETY: the published APIC record and a local output.
-            unsafe { apic_prepare_startup_sequence(record, destination, out) }
+            unsafe { apic_prepare_startup_sequence(record as *const _, destination, out) }
         }
         fn mailbox(&mut self, address: u64) -> Mailbox {
             // SAFETY: the identity-mapped, 64-byte-aligned trampoline mailbox.
@@ -643,38 +629,53 @@ pub(super) mod kernel {
     }
 
     /// `apic_send_fixed_ipi(RDI=APIC_INFO*, ESI=destination, EDX=vector)`.
+    ///
+    /// # Safety
+    /// Each record is null or a live record of its kind.
     #[no_mangle]
     #[unsafe(naked)]
-    pub extern "sysv64" fn apic_send_fixed_ipi() {
+    pub unsafe extern "sysv64" fn apic_send_fixed_ipi(record: u64, destination: u32, vector: u32) -> u32 {
         preserving_shim!(fixed_body)
     }
 
     /// `apic_send_tlb_ipi(EDI, ESI, RDX, RCX=PAGING_SMP_CPU*, R8=APIC_INFO*)`.
+    ///
+    /// # Safety
+    /// Each record is null or a live record of its kind.
     #[no_mangle]
     #[unsafe(naked)]
-    pub extern "sysv64" fn apic_send_tlb_ipi() {
+    pub unsafe extern "sysv64" fn apic_send_tlb_ipi(destination: u32, vector: u32, generation: u64, cpu: u64, record: u64) -> u32 {
         preserving_shim!(tlb_body)
     }
 
     /// `apic_tlb_ipi_eoi(RDI=APIC_INFO*)`.
+    ///
+    /// # Safety
+    /// Each record is null or a live record of its kind.
     #[no_mangle]
     #[unsafe(naked)]
-    pub extern "sysv64" fn apic_tlb_ipi_eoi() {
+    pub unsafe extern "sysv64" fn apic_tlb_ipi_eoi(record: u64) {
         preserving_shim!(eoi_body)
     }
 
     /// `apic_send_init_sequence(RDI=APIC_INFO*, RSI=APIC_IPI_SEQUENCE*)`.
+    ///
+    /// # Safety
+    /// Each record is null or a live record of its kind.
     #[no_mangle]
     #[unsafe(naked)]
-    pub extern "sysv64" fn apic_send_init_sequence() {
+    pub unsafe extern "sysv64" fn apic_send_init_sequence(record: u64, sequence: u64) -> u32 {
         preserving_shim!(init_body, "rdx")
     }
 
     /// `apic_send_startup_sequence(RDI=APIC_INFO*, RSI=APIC_IPI_SEQUENCE*,
     /// RDX=AP_TRAMPOLINE_REQUEST*)`.
+    ///
+    /// # Safety
+    /// Each record is null or a live record of its kind.
     #[no_mangle]
     #[unsafe(naked)]
-    pub extern "sysv64" fn apic_send_startup_sequence() {
+    pub unsafe extern "sysv64" fn apic_send_startup_sequence(record: u64, sequence: u64, request: u64) -> u32 {
         preserving_shim!(startup_body, "rcx")
     }
 }

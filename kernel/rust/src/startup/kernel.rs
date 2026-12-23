@@ -55,45 +55,40 @@ unsafe extern "sysv64" fn kernel_entry() -> ! {
     )
 }
 
+use crate::boot_screen::kernel_draw_boot_screen;
+use crate::bus::nvme::kernel::kernel_storage_start;
+use crate::cpu::bsp_descriptors::kernel::arch_init_descriptors;
+use crate::cpu::cpuid::cpu_detect;
+use crate::cpu::interrupt_check::kernel::kernel_interrupts_check;
+use crate::cpu::processors_launch::kernel::kernel_processors_launch;
+use crate::cpu::processors_online::kernel::kernel_processors_online;
+use crate::cpu::syscall_msr::kernel::arch_init_syscall;
+use crate::cpu::timekeeping::{time_calibrate_tsc, time_read_rtc};
+use crate::cpu::user_descriptors::arch_verify_user_descriptors;
+use crate::elf64::first_program::kernel::kernel_first_programs_run;
+use crate::firmware::report::kernel::kernel_firmware_tables_report;
+use crate::mm::allocator_start::kernel_page_allocator_start;
+use crate::mm::boot_plan::kernel::kernel_memory_and_devices_plan;
+use crate::mm::kernel_root_start::kernel::kernel_root_start;
+use crate::mm::new_root_build::kernel::kernel_new_root_build;
+use crate::mm::new_root_check::kernel::kernel_new_root_create;
+use crate::mm::uefi_resolver::kernel::{
+    paging_resolve_uefi_identity, paging_uefi_resolver_diag_cover_attributes,
+    paging_uefi_resolver_diag_cover_found, paging_uefi_resolver_diag_cover_type,
+    paging_uefi_resolver_diag_descriptor_attributes, paging_uefi_resolver_diag_descriptor_type,
+    paging_uefi_resolver_diag_page, paging_uefi_resolver_diag_stage,
+};
+use crate::mm::walk::kernel::{paging_capture_context, paging_walk_virtual};
+use crate::scheduler::kernel::kernel_scheduler_init;
+use crate::storage::{
+    acpi_info_record, apic_probe_status, cpu_info_record, paging_info_record,
+    paging_uefi_resolver_context,
+};
 extern "sysv64" {
     static __kernel_header_start: u8;
     static __bss_start: u8;
     static __bss_end: u8;
     static kernel_stack_top: u8;
-    static cpu_info_record: u8;
-    static paging_info_record: u8;
-    static paging_uefi_resolver_context: u8;
-    static acpi_info_record: u8;
-    static apic_probe_status: u32;
-    static paging_uefi_resolver_diag_stage: u32;
-    static paging_uefi_resolver_diag_page: u64;
-    static paging_uefi_resolver_diag_descriptor_type: u32;
-    static paging_uefi_resolver_diag_descriptor_attributes: u64;
-    static paging_uefi_resolver_diag_cover_found: u32;
-    static paging_uefi_resolver_diag_cover_type: u32;
-    static paging_uefi_resolver_diag_cover_attributes: u64;
-    fn arch_init_descriptors();
-    fn arch_verify_user_descriptors() -> u32;
-    fn arch_init_syscall() -> u32;
-    fn time_calibrate_tsc();
-    fn time_read_rtc();
-    fn cpu_detect(info: *mut CpuInfo) -> u64;
-    fn paging_capture_context(info: *mut PagingInfo, cpu: *const CpuInfo) -> u32;
-    fn paging_walk_virtual(info: *mut PagingInfo, address: u64, resolver: u64, cookie: u64, out: *mut PagingResult) -> u32;
-    fn paging_resolve_uefi_identity(page: u64, context: u64) -> u64;
-    fn kernel_memory_and_devices_plan(boot: *const BootInfo) -> u32;
-    fn kernel_page_allocator_start() -> u32;
-    fn kernel_new_root_create() -> u32;
-    fn kernel_new_root_build();
-    fn kernel_firmware_tables_report(acpi: u64, boot: *const BootInfo);
-    fn kernel_draw_boot_screen(record: u64) -> u32;
-    fn kernel_root_start();
-    fn kernel_storage_start();
-    fn kernel_first_programs_run();
-    fn kernel_interrupts_check(probe: u32);
-    fn kernel_processors_launch(boot: *const BootInfo);
-    fn kernel_processors_online();
-    fn kernel_scheduler_init() -> u32;
 }
 
 macro_rules! word {
@@ -133,13 +128,11 @@ unsafe fn start_processor() {
     }
     print(c"Project Rust: kernel entry reached\r\n");
     print_value(c"Project Rust: kernel load base (hex): ", address!(__kernel_header_start));
-    // SAFETY: the descriptor tables are installed.
-    if unsafe { arch_verify_user_descriptors() } != 0 {
+    if arch_verify_user_descriptors() != 0 {
         halt();
     }
     print(c"Project Rust: ring-3 GDT descriptors, DPL3 exit gate and BSP TSS RSP0 stack verified\r\n");
-    // SAFETY: the descriptor tables hold the segments this entry uses.
-    unsafe { arch_init_syscall() };
+    arch_init_syscall();
     print(c"Project Rust: SYSCALL entry enabled (EFER.SCE, STAR, LSTAR, SFMASK)\r\n");
     let cpu = address!(cpu_info_record, *mut CpuInfo);
     // SAFETY: only this processor runs, so nothing else uses the clock ports
@@ -258,7 +251,7 @@ unsafe extern "sysv64" fn kernel_start(boot: *const BootInfo) -> ! {
     let drawn = unsafe {
         check_firmware_tables(boot);
         prepare_memory(boot);
-        kernel_firmware_tables_report(acpi, boot);
+        kernel_firmware_tables_report(acpi as *const _, boot);
         kernel_draw_boot_screen(addr_of!(info.framebuffer) as u64)
     };
     if drawn != 0 {
@@ -277,7 +270,7 @@ unsafe extern "sysv64" fn kernel_start(boot: *const BootInfo) -> ! {
         crate::net::kernel::kernel_network_start();
         kernel_first_programs_run();
         kernel_interrupts_check(probe);
-        kernel_processors_launch(boot);
+        kernel_processors_launch(boot as u64);
         kernel_processors_online();
         asm!("cli", options(nomem, nostack));
         kernel_scheduler_init()

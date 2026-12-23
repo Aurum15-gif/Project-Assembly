@@ -199,15 +199,15 @@ unsafe fn check(
 }
 
 #[cfg(not(test))]
-mod kernel {
+pub(crate) mod kernel {
     use core::ptr;
 
     use super::{CacheServices, Diagnostics};
 
     #[no_mangle]
-    static mut direct_map_cache_failure_stage: u32 = 0;
+    pub static mut direct_map_cache_failure_stage: u32 = 0;
     #[no_mangle]
-    static mut direct_map_cache_inner_error: u32 = 0;
+    pub static mut direct_map_cache_inner_error: u32 = 0;
 
     struct Kernel;
 

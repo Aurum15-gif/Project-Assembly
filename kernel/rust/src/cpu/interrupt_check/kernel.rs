@@ -9,14 +9,13 @@ use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 // SAFETY: the record holds only integers.
 static mut RETURNED: Returned = unsafe { zeroed() };
 
+use crate::cpu::bsp_timer::kernel::{
+    kernel_apic_timer_ticks, kernel_irq_smoke_count, kernel_irq_smoke_frame_error,
+    kernel_irq_smoke_handler, kernel_measure_bsp_timer,
+};
+use crate::cpu::descriptor_storage::kernel_breakpoint_count;
+use crate::cpu::timer_irq::kernel::arch_register_timer_irq_handler;
 extern "sysv64" {
-    static kernel_breakpoint_count: AtomicU64;
-    static kernel_irq_smoke_count: AtomicU64;
-    static kernel_irq_smoke_frame_error: AtomicU64;
-    static kernel_apic_timer_ticks: AtomicU64;
-    fn kernel_irq_smoke_handler(frame: u64);
-    fn arch_register_timer_irq_handler(handler: u64) -> u32;
-    fn kernel_measure_bsp_timer(probe: u32) -> u32;
     fn interrupt_check_breakpoint();
 }
 
@@ -111,12 +110,10 @@ fn breakpoint_returns() -> bool {
 /// a software interrupt reaches it once with a correct frame.
 fn callback_runs() -> bool {
     let handler = address!(kernel_irq_smoke_handler);
-    // SAFETY: the handler is resident kernel code for this vector.
-    if unsafe { arch_register_timer_irq_handler(handler) } != 0 {
+    if arch_register_timer_irq_handler(handler) != 0 {
         return false;
     }
-    // SAFETY: as above; the second registration must fail.
-    if unsafe { arch_register_timer_irq_handler(handler) } != 1 {
+    if arch_register_timer_irq_handler(handler) != 1 {
         return false;
     }
     // SAFETY: the vector restores all registers and flags.

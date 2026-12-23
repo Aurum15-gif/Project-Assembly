@@ -8,18 +8,14 @@ use crate::serial::hardware::{arch_serial_write, arch_serial_write_hex64};
 use core::arch::asm;
 use core::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering::Relaxed};
 
-extern "sysv64" {
-    static kernel_breakpoint_count: AtomicU64;
-    static paging_smp_ipi_smoke_armed: AtomicU8;
-    static paging_smp_ipi_smoke_count: AtomicU64;
-    static paging_smp_ipi_last_error: AtomicU32;
-    static apic_info_record: u8;
-    static paging_smp_info_record: u8;
-    static address_space_build_stage: u32;
-    fn paging_smp_handle_tlb_ipi(cpu: u64) -> u32;
-    fn apic_tlb_ipi_eoi(info: u64);
-    fn kernel_user_exit_handler(frame: u64) -> u32;
-}
+use crate::cpu::apic_ipi::kernel::apic_tlb_ipi_eoi;
+use crate::cpu::descriptor_storage::kernel_breakpoint_count;
+use crate::elf64::process_map::exit_dispatch::kernel_user_exit_handler;
+use crate::mm::smp_ipi::kernel::paging_smp_handle_tlb_ipi;
+use crate::storage::{
+    address_space_build_stage, apic_info_record, paging_smp_info_record, paging_smp_ipi_last_error,
+    paging_smp_ipi_smoke_armed, paging_smp_ipi_smoke_count,
+};
 
 #[no_mangle]
 #[link_section = ".bss.fault_armed"]
@@ -45,7 +41,7 @@ impl Events for Kernel {
     fn user_call(&mut self) -> u32 {
         // SAFETY: the handler validates the interrupted state before editing
         // the live frame. No reference to the frame spans this call.
-        unsafe { kernel_user_exit_handler(self.frame) }
+        unsafe { kernel_user_exit_handler(self.frame as *mut _) }
     }
     #[inline(always)]
     fn breakpoint(&mut self) {

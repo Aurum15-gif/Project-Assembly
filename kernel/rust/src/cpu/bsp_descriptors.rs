@@ -89,16 +89,12 @@ pub fn tss(rsp0: u64, ist: [u64; 3]) -> [u8; 104] {
 }
 
 #[cfg(target_os = "none")]
-mod kernel {
+pub(crate) mod kernel {
     use super::*;
 
+    use crate::cpu::descriptor_storage::{gdt64, gdtr, idt_table, idtr, tss64};
     extern "C" {
-        static tss64: u8;
         static gdt_tss_descriptor: u8;
-        static gdtr: u8;
-        static idtr: u8;
-        static gdt64: u8;
-        static idt_table: u8;
         static privilege_stack_top: u8;
         static double_fault_stack_top: u8;
         static nmi_stack_top: u8;

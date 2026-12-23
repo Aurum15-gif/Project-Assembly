@@ -249,7 +249,7 @@ unsafe fn walk_inner(info: &PagingInfo, address: u64, resolve: &mut impl FnMut(u
 }
 
 #[cfg(not(test))]
-mod kernel {
+pub(crate) mod kernel {
     use super::*;
 
     struct Live;

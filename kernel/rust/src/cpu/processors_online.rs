@@ -60,7 +60,7 @@ pub fn acknowledged(flags: u32, request: u64, acknowledgement: u64, error: u32, 
 }
 
 #[cfg(target_os = "none")]
-mod kernel;
+pub(crate) mod kernel;
 
 #[cfg(test)]
 mod tests {

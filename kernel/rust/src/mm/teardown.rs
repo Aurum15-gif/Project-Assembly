@@ -367,19 +367,18 @@ unsafe fn run<P: TeardownPlatform>(
 }
 
 #[cfg(not(test))]
-mod kernel {
+pub(crate) mod kernel {
     use super::*;
 
+    use crate::mm::alias_guard::paging_global_mutation_lock;
+    use crate::mm::root_set_finalize::kernel::paging_root_set_finalize_retired;
+    use crate::mm::root_set_validate::kernel::paging_root_set_validate_locked;
+    use crate::mm::space_checks::kernel::{paging_space_ranges_disjoint, paging_space_validate_pair};
+    use crate::mm::space_ledger::kernel::paging_space_validate_ledger;
+    use crate::mm::unmap::kernel::paging_space_unmap_page;
     extern "sysv64" {
-        static paging_global_mutation_lock: u64;
         fn paging_global_lock_try_acquire() -> u32;
         fn paging_global_lock_release();
-        fn paging_space_ranges_disjoint(a: u64, a_len: u64, b: u64, b_len: u64) -> u32;
-        fn paging_space_validate_pair(info: u64, space: u64) -> u32;
-        fn paging_space_validate_ledger(info: u64, space: u64) -> u32;
-        fn paging_root_set_validate_locked(info: *const PagingRootSetInfo) -> u32;
-        fn paging_space_unmap_page(info: u64, unmap: u64, virtual_address: u64, owner: u32) -> u32;
-        fn paging_root_set_finalize_retired(finalize: u64) -> u32;
     }
 
     struct Kernel;
@@ -423,7 +422,7 @@ mod kernel {
 
         fn root_set_valid(&mut self, root_set: u64) -> bool {
             // SAFETY: read-only validation under the lock.
-            unsafe { paging_root_set_validate_locked(root_set as *const PagingRootSetInfo) != 0 }
+            unsafe { paging_root_set_validate_locked(root_set as *const PagingRootSetInfo as u64) != 0 }
         }
 
         fn unmap_page(&mut self, info: u64, unmap: u64, virtual_address: u64, owner: u32) -> u32 {

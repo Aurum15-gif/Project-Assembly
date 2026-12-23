@@ -43,12 +43,10 @@ pub fn route(slot: &AtomicU64, vector: u64) -> Option<u64> {
 }
 
 #[cfg(target_os = "none")]
-mod kernel {
+pub(crate) mod kernel {
     use super::*;
 
-    extern "sysv64" {
-        fn kernel_exception_dispatch(frame: u64);
-    }
+    use crate::cpu::exception::kernel::kernel_exception_dispatch;
 
     fn slot() -> &'static AtomicU64 {
         let address = address!(SLOT, *const AtomicU64);

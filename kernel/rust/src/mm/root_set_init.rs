@@ -249,14 +249,12 @@ unsafe fn init(p: &mut impl InitPlatform, context: u64) -> Result<(), u32> {
 }
 
 #[cfg(not(test))]
-mod kernel {
+pub(crate) mod kernel {
     use super::InitPlatform;
 
-    extern "sysv64" {
-        static paging_global_mutation_lock: u64;
-        fn paging_space_check_active_snapshot(active: u64) -> u32;
-        fn paging_resolve_uefi_identity(page: u64, context: u64) -> u64;
-    }
+    use crate::mm::alias_guard::paging_global_mutation_lock;
+    use crate::mm::space_checks::kernel::paging_space_check_active_snapshot;
+    use crate::mm::uefi_resolver::kernel::paging_resolve_uefi_identity;
 
     struct Kernel;
 
