@@ -951,7 +951,7 @@ mod tests {
         assert_eq!(entry(&space, at as u64) & FRAME_MASK, SHARED_DATA + PAGE);
         assert_eq!(mprotect(&mut space, at as u64, PAGE, PROT_READ | PROT_WRITE), 0);
         assert!(space.accessible(at as u64, PAGE, true));
-        assert!(space.has_borrowed_mapping(SHARED_DATA + PAGE, SHARED_DATA + 2 * PAGE));
+        assert!(space.pool.borrowed.is_mapped(SHARED_DATA + PAGE, SHARED_DATA + 2 * PAGE));
         let at = with_file(&mut space, call(0, 1, 1, MAP_PRIVATE, 0), Ok(LIBRARY));
         assert_eq!(mprotect(&mut space, at as u64, PAGE, PROT_READ | PROT_WRITE), 0);
         assert!(space.accessible(at as u64, PAGE, true));
@@ -972,10 +972,10 @@ mod tests {
         assert_eq!(entry(&space, at as u64) & (FRAME_MASK | BORROWED_FLAG), SHARED_DATA + PAGE | BORROWED_FLAG);
         assert!(space.accessible(at as u64, PAGE, true));
         assert_eq!(space.pool.free_count(), free - 3);
-        assert!(space.has_borrowed_mapping(SHARED_DATA + PAGE, SHARED_DATA + 2 * PAGE));
+        assert!(space.pool.borrowed.is_mapped(SHARED_DATA + PAGE, SHARED_DATA + 2 * PAGE));
         assert_eq!(munmap(&mut space, at as u64, PAGE), 0);
         assert_eq!(space.pool.free_count(), free - 3);
-        assert!(!space.has_borrowed_mapping(SHARED_DATA + PAGE, SHARED_DATA + 2 * PAGE));
+        assert!(!space.pool.borrowed.is_mapped(SHARED_DATA + PAGE, SHARED_DATA + 2 * PAGE));
     }
 
     #[test]

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import bisect
+import collections
 import hashlib
 import http.server
 import math
@@ -265,6 +267,36 @@ def standstill(monitor: Path) -> str:
     return "\n".join(facts)
 
 
+class Profile:
+    """Where the first processor is, seen many times."""
+
+    def __init__(self) -> None:
+        self.seen: list[int | None] = []
+
+    def look(self, monitor: Path) -> None:
+        registers = tell_qemu(monitor, "info registers")
+        at, level = re.search(r"RIP=([0-9a-f]+)", registers), re.search(r"CPL=(\d)", registers)
+        if at and level:
+            self.seen.append(int(at[1], 16) if level[1] == "0" else None)
+
+    def report(self, symbols: str, serial: str) -> str:
+        """How often each function of the kernel was seen."""
+        table = sorted((int(found[1], 16), found[2]) for found in re.finditer(
+            r"^ *([0-9a-f]+) +[0-9a-f]+ +[1-9a-f][0-9a-f]* +\d+ {17}(\S.*)$", symbols, re.MULTILINE))
+        base = re.search(r"kernel load base \(hex\): ([0-9A-F]+)", serial)
+        start = int(base[1], 16) if base else 0
+        places: collections.Counter[str] = collections.Counter()
+        for address in self.seen:
+            index = bisect.bisect_right(table, (0 if address is None else address - start, "~")) - 1
+            if address is None:
+                places["programs"] += 1
+            elif index >= 0 and address - start < 1 << 23:
+                places[table[index][1]] += 1
+            else:
+                places[f"{address:#x}"] += 1
+        return "\n".join(f"{100 * count / len(self.seen):5.1f} % {place}" for place, count in places.most_common(40))
+
+
 def take_picture(monitor: Path, picture: Path) -> bytes:
     """What QEMU's screen shows, or nothing if it does not answer."""
     picture.unlink(missing_ok=True)
@@ -445,11 +477,18 @@ def run(args: argparse.Namespace) -> str:
                         request = BROWSE.replace("{port}", str(server.server_address[1])).encode()
                         start = time.monotonic()
                         fault = "the shell did not answer"
+                        profile = Profile()
+                        # A real processor needs about 15 seconds.
+                        patience = min(args.page_timeout, 90) if accelerator == "kvm" else args.page_timeout
                         if answers(request, [b"PA_DEBIAN_BROWSE"], 20):
-                            while fault is not None and time.monotonic() < start + args.page_timeout:
-                                time.sleep(2)
+                            while fault is not None and time.monotonic() < start + patience:
+                                for _ in range(40):
+                                    time.sleep(0.05)
+                                    profile.look(monitor)
                                 fault = page_fault(take_picture(monitor, directory / "screen.ppm"), PageServer.color)
                         server.shutdown()
+                    print(f"Firefox started. The first processor was here:")
+                    print(profile.report((ROOT / "build/kernel.map").read_text(), args.serial_log.read_text("utf-8", "replace")))
                     if fault is not None:
                         print(f"Firefox does not show the page: {fault}")
                         show_window_log()

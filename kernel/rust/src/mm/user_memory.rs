@@ -121,6 +121,69 @@ pub trait Memory {
     fn read_file(&mut self, file: u16, page: u64, frame: u64, patience: Patience) -> Option<Result<(), i64>>;
 }
 
+/// How often each page that belongs to a file or picture is mapped.
+pub struct Borrowed {
+    /// The part of memory that each group of counts is for, plus one.
+    areas: [u64; AREAS],
+    counts: [[u16; AREA_PAGES]; AREAS],
+    /// Mappings of pages that no group had room for.
+    others: u64,
+}
+
+/// The files' and pictures' memory is 256 MiB and 32 MiB long at most.
+const AREAS: usize = 8;
+const AREA_PAGES: usize = 1 << 14;
+
+impl Borrowed {
+    const EMPTY: Self = Self { areas: [0; AREAS], counts: [[0; AREA_PAGES]; AREAS], others: 0 };
+
+    fn clear(&mut self) {
+        self.areas.fill(0);
+        self.counts.fill([0; AREA_PAGES]);
+        self.others = 0;
+    }
+
+    fn find(&self, frame: u64) -> (Option<usize>, u64, usize) {
+        let page = frame / PAGE;
+        let area = page / AREA_PAGES as u64 + 1;
+        (self.areas.iter().position(|&own| own == area), area, (page % AREA_PAGES as u64) as usize)
+    }
+
+    fn add(&mut self, frame: u64) {
+        let (place, area, page) = self.find(frame);
+        let place = place.or_else(|| {
+            let place = self.areas.iter().position(|&own| own == 0)?;
+            *self.areas.get_mut(place)? = area;
+            Some(place)
+        });
+        match place.and_then(|place| self.counts.get_mut(place)?.get_mut(page)) {
+            Some(count) => *count = count.saturating_add(1),
+            None => self.others += 1,
+        }
+    }
+
+    fn remove(&mut self, frame: u64) {
+        let (place, _, page) = self.find(frame);
+        match place.and_then(|place| self.counts.get_mut(place)?.get_mut(page)) {
+            // Nobody knows how many there are. The page stays in use.
+            Some(&mut u16::MAX) => {}
+            Some(count) => *count = count.saturating_sub(1),
+            None => self.others = self.others.saturating_sub(1),
+        }
+    }
+
+    /// Whether a process maps any part of this physical range, with any rights.
+    pub fn is_mapped(&self, start: u64, end: u64) -> bool {
+        (start & !(PAGE - 1)..end).step_by(PAGE as usize).any(|frame| {
+            let (place, _, page) = self.find(frame);
+            match place.and_then(|place| self.counts.get(place)?.get(page)) {
+                Some(&count) => count != 0,
+                None => self.others != 0,
+            }
+        })
+    }
+}
+
 /// The frames processes may use, one bit each; a set bit is in use.
 pub struct FramePool<const WORDS: usize> {
     base: u64,
@@ -132,11 +195,12 @@ pub struct FramePool<const WORDS: usize> {
     shares: [[u16; 64]; WORDS],
     /// How many `IN_FILE` entries name each file. It must stay known for them.
     waiting: [u32; MOST_FILES],
+    pub borrowed: Borrowed,
 }
 
 impl<const WORDS: usize> FramePool<WORDS> {
     pub const EMPTY: Self = Self { base: 0, count: 0, free: 0, next: 0, used: [0; WORDS],
-        shares: [[0; 64]; WORDS], waiting: [0; MOST_FILES] };
+        shares: [[0; 64]; WORDS], waiting: [0; MOST_FILES], borrowed: Borrowed::EMPTY };
     pub const CAPACITY: u64 = WORDS as u64 * 64;
 
     /// Take over `count` frames from `base`, all free.
@@ -152,6 +216,7 @@ impl<const WORDS: usize> FramePool<WORDS> {
         self.used.fill(0);
         self.shares.fill([0; 64]);
         self.waiting.fill(0);
+        self.borrowed.clear();
     }
 
     /// Whether some page that was not read yet belongs to this file.
@@ -445,7 +510,9 @@ impl<M: Memory, const WORDS: usize> AddressSpace<'_, M, WORDS> {
     fn forget(&mut self, entry: u64) {
         if entry & IN_FILE != 0 {
             self.pool.count_waiting(place_in_file(entry).0, -1);
-        } else if entry & BORROWED == 0 {
+        } else if entry & BORROWED != 0 {
+            self.pool.borrowed.remove(entry & FRAME);
+        } else {
             self.pool.release(entry & FRAME);
         }
     }
@@ -518,6 +585,7 @@ impl<M: Memory, const WORDS: usize> AddressSpace<'_, M, WORDS> {
             let old = self.memory.read(slot);
             let physical = physical_start + index * PAGE;
             self.replace(page, slot, leaf(physical, access, marks));
+            self.pool.borrowed.add(physical);
             self.forget(old);
         }
         Ok(())
@@ -630,32 +698,6 @@ impl<M: Memory, const WORDS: usize> AddressSpace<'_, M, WORDS> {
                 Slot::Hole(size) | Slot::Large(size) => (page & !(size - 1)) + size,
             };
         }
-    }
-
-    /// Whether a user PTE refers to borrowed backing in this physical range.
-    /// Non-present PROT_NONE entries are included.
-    pub fn has_borrowed_mapping(&self, physical_start: u64, physical_end: u64) -> bool {
-        physical_start < physical_end
-            && self.borrowed_in_table(self.root, self.levels, physical_start, physical_end)
-    }
-
-    fn borrowed_in_table(&self, table: u64, level: u32, start: u64, end: u64) -> bool {
-        for offset in (0..PAGE).step_by(8) {
-            let entry = self.memory.read(table + offset);
-            if level == 1 {
-                if entry & (MAPPED | BORROWED) == (MAPPED | BORROWED) {
-                    let frame = entry & FRAME;
-                    if frame < end && frame.checked_add(PAGE).is_some_and(|page_end| page_end > start) {
-                        return true;
-                    }
-                }
-            } else if entry & (PRESENT | USER) == (PRESENT | USER) && entry & LARGE == 0
-                && self.borrowed_in_table(entry & FRAME, level - 1, start, end)
-            {
-                return true;
-            }
-        }
-        false
     }
 
     /// Change the rights of the page-aligned range. As on Linux, pages before
@@ -833,7 +875,11 @@ impl<M: Memory, const WORDS: usize> AddressSpace<'_, M, WORDS> {
             self.pool.count_waiting(place_in_file(entry).0, 1);
             return Ok(entry);
         }
-        if from == 0 || level == 1 && entry & BORROWED != 0 {
+        if from == 0 {
+            return Ok(entry);
+        }
+        if level == 1 && entry & BORROWED != 0 {
+            self.pool.borrowed.add(from);
             return Ok(entry);
         }
         if level == 1 && self.pool.share(from) {
@@ -1118,13 +1164,10 @@ pub mod kernel {
         alias.checked_sub(offset)
     }
 
-    /// Whether the address space with this root maps any part of this physical
-    /// range as borrowed file backing, including pages protected PROT_NONE.
-    pub fn has_borrowed_mapping(root: u64, physical_start: u64, physical_end: u64) -> bool {
-        with_current(|space| {
-            space.root = root;
-            space.has_borrowed_mapping(physical_start, physical_end)
-        })
+    /// Whether a process maps any part of this physical range, which belongs to
+    /// a file or picture.
+    pub fn is_borrowed(start: u64, end: u64) -> bool {
+        with_current(|space| space.pool.borrowed.is_mapped(start, end))
     }
 
     /// A zeroed frame of the pool, or zero when it is empty.
@@ -1799,11 +1842,11 @@ pub(crate) mod tests {
         assert_eq!(mapped_free, before - 3);
         assert_eq!(entry(&space, AT) & (FRAME | BORROWED), FILE_DATA | BORROWED);
         assert_eq!(entry(&space, AT + PAGE) & (FRAME | BORROWED), FILE_DATA + PAGE | BORROWED);
-        assert!(space.has_borrowed_mapping(FILE_DATA + PAGE, FILE_DATA + 2 * PAGE));
-        assert!(!space.has_borrowed_mapping(FILE_DATA + 2 * PAGE, FILE_DATA + 3 * PAGE));
+        assert!(space.pool.borrowed.is_mapped(FILE_DATA + PAGE, FILE_DATA + 2 * PAGE));
+        assert!(!space.pool.borrowed.is_mapped(FILE_DATA + 2 * PAGE, FILE_DATA + 3 * PAGE));
 
         space.protect(AT, AT + 2 * PAGE, NONE).unwrap();
-        assert!(space.has_borrowed_mapping(FILE_DATA, FILE_DATA + PAGE));
+        assert!(space.pool.borrowed.is_mapped(FILE_DATA, FILE_DATA + PAGE));
         assert_eq!(entry(&space, AT) & (FRAME | BORROWED), FILE_DATA | BORROWED);
         space.protect(AT, AT + 2 * PAGE, R).unwrap();
         space.protect(AT, AT + 2 * PAGE, RW).unwrap();
@@ -1812,13 +1855,83 @@ pub(crate) mod tests {
         let original = core::mem::replace(&mut space.root, child);
         assert_eq!(entry(&space, AT) & (FRAME | BORROWED), FILE_DATA | BORROWED);
         assert_eq!(entry(&space, AT + PAGE) & (FRAME | BORROWED), FILE_DATA + PAGE | BORROWED);
+        // The child keeps a page that its parent gives up.
         space.root = original;
+        space.unmap(AT, AT + PAGE);
+        assert!(space.pool.borrowed.is_mapped(FILE_DATA, FILE_DATA + PAGE));
         space.free(child);
+        assert!(!space.pool.borrowed.is_mapped(FILE_DATA, FILE_DATA + PAGE));
+        assert!(space.pool.borrowed.is_mapped(FILE_DATA, FILE_DATA + 2 * PAGE));
         assert_eq!(space.pool.free, mapped_free);
 
         space.unmap(AT, AT + 2 * PAGE);
         assert_eq!(space.pool.free, mapped_free);
-        assert!(!space.has_borrowed_mapping(FILE_DATA, FILE_DATA + 2 * PAGE));
+        assert!(!space.pool.borrowed.is_mapped(FILE_DATA, FILE_DATA + 2 * PAGE));
+    }
+
+    #[test]
+    fn counts_of_borrowed_pages_agree_with_the_page_tables() {
+        const FILE_DATA: u64 = 0x9000_0000 - 8 * PAGE;
+        const PAGES: u64 = 16;
+        let mut pool = pool();
+        let mut space = space(&mut pool);
+        let mut roots = std::vec![ROOT];
+        let mut random = 7u64;
+        let mut next = |limit: u64| {
+            random = random.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (random >> 33) % limit
+        };
+        for _ in 0..3000 {
+            space.root = roots[next(roots.len() as u64) as usize];
+            let (page, count) = (next(PAGES), next(4) + 1);
+            let (start, end) = (AT + page * PAGE, AT + (page + count) * PAGE);
+            match next(8) {
+                0..=2 => space.map_borrowed(start, end, FILE_DATA + next(PAGES) * PAGE, RW, false).unwrap(),
+                3 => space.unmap(start, end),
+                4 => space.map_zero(start, end, RW).unwrap(),
+                5 => space.protect(start, end, NONE).unwrap_or(()),
+                6 => space.relocate(start, AT + 64 * PAGE + page * PAGE, count * PAGE).unwrap(),
+                _ if roots.len() < 3 => roots.push(space.duplicate().unwrap()),
+                _ => {
+                    let root = roots.pop().unwrap();
+                    space.free(root);
+                }
+            }
+            let mut mapped = [false; 2 * PAGES as usize];
+            for &root in &roots {
+                space.root = root;
+                for page in 0..128 {
+                    let entry = entry(&space, AT + page * PAGE);
+                    if entry & BORROWED != 0 {
+                        mapped[(((entry & FRAME) - FILE_DATA) / PAGE) as usize] = true;
+                    }
+                }
+            }
+            for (page, &mapped) in mapped.iter().enumerate() {
+                let frame = FILE_DATA + page as u64 * PAGE;
+                assert_eq!(space.pool.borrowed.is_mapped(frame, frame + 1), mapped);
+            }
+        }
+    }
+
+    #[test]
+    fn pages_beyond_the_counts_stay_in_use_together() {
+        let mut borrowed = std::boxed::Box::new(Borrowed::EMPTY);
+        let area = |number: u64| number * AREA_PAGES as u64 * PAGE;
+        for number in 0..=AREAS as u64 {
+            borrowed.add(area(number));
+        }
+        assert!(borrowed.is_mapped(area(3), area(3) + 1) && !borrowed.is_mapped(area(3) + PAGE, area(4)));
+        assert!(borrowed.is_mapped(area(20), area(20) + 1));
+        borrowed.remove(area(AREAS as u64));
+        assert!(!borrowed.is_mapped(area(8), area(20)));
+        for _ in 0..70_000 {
+            borrowed.add(area(3));
+        }
+        for _ in 0..70_001 {
+            borrowed.remove(area(3));
+        }
+        assert!(borrowed.is_mapped(area(3), area(3) + 1));
     }
 
     #[test]
@@ -1831,7 +1944,7 @@ pub(crate) mod tests {
         assert_eq!(space.protect(AT, AT + PAGE, RW), Err(Error::Denied));
         assert_eq!(entry(&space, AT) & (FRAME | BORROWED | NO_WRITE), FILE_DATA | BORROWED | NO_WRITE);
         space.unmap(AT, AT + PAGE);
-        assert!(!space.has_borrowed_mapping(FILE_DATA, FILE_DATA + PAGE));
+        assert!(!space.pool.borrowed.is_mapped(FILE_DATA, FILE_DATA + PAGE));
         assert!(space.pool.free < before);
     }
 

@@ -405,7 +405,8 @@ pub struct Missed {
 }
 
 /// Do something that reads through the cache, but fail where that would have to
-/// wait. The missing block is then on its way, if there was room.
+/// wait. The missing block is then on its way after `announce`, if there was
+/// room.
 pub fn without_waiting<T>(operation: impl FnOnce() -> T) -> (T, Option<Missed>) {
     // SAFETY: the BSP owns these records, and operations do not nest.
     unsafe {
@@ -417,6 +418,12 @@ pub fn without_waiting<T>(operation: impl FnOnce() -> T) -> (T, Option<Missed>) 
         let began = (address!(BEGAN) as *const bool).read();
         (result, (block != 0).then_some(Missed { block, began }))
     }
+}
+
+/// Tell the device about the reads that have begun. The kernel's page root is
+/// live.
+pub fn announce() {
+    queue().announce(&mut Device::io(ext4_device_registers()));
 }
 
 /// Whether this block is on its way to the cache.

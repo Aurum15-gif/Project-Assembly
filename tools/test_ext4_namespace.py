@@ -1750,24 +1750,13 @@ class SnapshotIOFixture(unittest.TestCase):
 
     def install_roots(self):
         self.process = self.record(c.c_uint64 * 13, "kernel_elf64_process_state")
-        self.kernel_space = self.record(c.c_uint64 * 8, "inactive_root_smoke_space_info")
-        self.user_space = (c.c_uint64 * 8)()
-        self.root_set = (c.c_uint64 * 5)()
-        self.root_set[2] = 47
         self.process[1], self.process[11] = 0x3000, 0x1000
-        self.process[8] = c.addressof(self.root_set)
-        self.process[9] = c.addressof(self.user_space)
         self.switches = self.record(c.c_uint32, "ext4_host_switch_count")
-        self.trace = self.record((c.c_uint64 * 5) * 16, "ext4_host_switch_trace")
+        self.trace = self.record(c.c_uint64 * 16, "ext4_host_switch_trace")
 
     def assert_root_pairs(self, pairs):
         self.assertEqual(self.switches.value, 2 * pairs)
-        kernel, user = c.addressof(self.kernel_space), c.addressof(self.user_space)
-        for index in range(2 * pairs):
-            root, target, current = ((0x1000, kernel, user) if index % 2 == 0
-                                     else (0x3000, user, kernel))
-            self.assertEqual(tuple(self.trace[index]), (
-                c.addressof(self.root_set), root, 47 + index, target, current))
+        self.assertEqual(self.trace[:2 * pairs], [0x1000, 0x3000] * pairs)
 
     def original(self, size, *, kind=1, block=1024, capacity=8192):
         self.reads = []

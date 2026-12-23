@@ -126,6 +126,8 @@ pub struct Queue {
     /// The status bits of all writes that have failed. They stay.
     pub failed: u32,
     pub reads: [Read; READS],
+    /// The device has not heard of the last reads yet.
+    is_silent: bool,
     /// The last block that could not be read in this way.
     pub unreadable: u64,
 }
@@ -136,7 +138,7 @@ impl Queue {
         Self {
             tail: 4, head: 4, phase: 1, next_cid: 8, flush: Flush::Ended(0),
             writes: [Write { going: None, lba: 0, nlb: 0 }; WRITES], failed: 0,
-            reads: [Read { going: None, block: 0, lba: 0, nlb: 0, fresh: false }; READS], unreadable: 0,
+            reads: [Read { going: None, block: 0, lba: 0, nlb: 0, fresh: false }; READS], is_silent: false, unreadable: 0,
         }
     }
 
@@ -166,14 +168,33 @@ impl Queue {
     }
 
     fn submit(&mut self, io: &mut impl Transport, command: Command) {
+        self.stage(io, command);
+        self.announce(io);
+    }
+
+    fn stage(&mut self, io: &mut impl Transport, command: Command) {
         io.stage(self.tail, command);
         self.next_cid = self.next_cid.wrapping_add(1);
         self.tail = (self.tail + 1) & (IO_ENTRIES - 1);
-        io.submit(IO_SQ, self.tail);
+        self.is_silent = true;
+    }
+
+    /// Tell the device about all new commands at once, as each time is slow.
+    pub fn announce(&mut self, io: &mut impl Transport) {
+        if core::mem::take(&mut self.is_silent) {
+            io.submit(IO_SQ, self.tail);
+        }
     }
 
     /// Consume the next completion, if there is one.
     fn take(&mut self, io: &mut impl Transport) -> Option<u32> {
+        let word = self.look(io)?;
+        io.consume(self.head);
+        Some(word)
+    }
+
+    /// The next completion, which the device does not know to be consumed.
+    fn look(&mut self, io: &mut impl Transport) -> Option<u32> {
         let word = io.completion(self.head);
         if word >> 16 & 1 != self.phase {
             return None;
@@ -182,7 +203,6 @@ impl Queue {
         if self.head == 0 {
             self.phase ^= 1;
         }
-        io.consume(self.head);
         Some(word)
     }
 
@@ -227,10 +247,15 @@ impl Queue {
 
     /// Note everything that has ended.
     pub fn poll(&mut self, io: &mut impl Transport) {
+        self.announce(io);
+        let before = self.head;
         while self.is_writing() || matches!(self.flush, Flush::Going(_)) || self.reads.iter().any(|read| read.going.is_some()) {
-            let Some(word) = self.take(io) else { return };
+            let Some(word) = self.look(io) else { break };
             // Another one is of a transfer that took too long.
             self.settle(io, word);
+        }
+        if self.head != before {
+            io.consume(self.head);
         }
     }
 
@@ -245,13 +270,14 @@ impl Queue {
     }
 
     /// Begin to read a block into its slot of the cache, which belongs to the
-    /// device until the read ends. Says whether there was room.
+    /// device until the read ends. The device hears of it with the next
+    /// `announce`. Says whether there was room.
     pub fn start_read(&mut self, io: &mut impl Transport, block: u64, request: Request) -> bool {
         let cid = self.next_cid as u16;
         let (true, Some(command)) = (self.is_usable(), request.command(cid)) else { return false };
         let Some(read) = self.reads.iter_mut().find(|read| read.going.is_none()) else { return false };
         *read = Read { going: Some(cid), block, lba: request.lba, nlb: request.nlb, fresh: true };
-        self.submit(io, command);
+        self.stage(io, command);
         true
     }
 

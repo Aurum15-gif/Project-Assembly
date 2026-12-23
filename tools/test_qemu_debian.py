@@ -3,6 +3,7 @@
 import unittest
 
 from qemu_debian_test import (
+    Profile,
     COMMAND, INIT_FAILED_MARKER,
     LoginSession, MARKER, classify_debian_output, page_fault, window_fault,
 )
@@ -66,6 +67,20 @@ class LoginSessionTest(unittest.TestCase):
         self.assertEqual(session.state, "COMMAND_NOT_CONFIRMED")
         session.feed(b"\n")
         self.assertEqual(session.state, "READY")
+
+
+class ProfileTest(unittest.TestCase):
+    def test_places_are_named_and_counted(self):
+        symbols = """
+            1000             1000       31     1                 kernel_entry
+            1034             1034        0     1                 a_label
+            2000             2000       40     1                 <a::Queue>::poll
+"""
+        profile = Profile()
+        profile.seen = [0x7D002010, 0x7D002000, 0x7D001035, None]
+        self.assertEqual(profile.report(symbols, "kernel load base (hex): 000000007D000000\r\n").splitlines(),
+                         [" 50.0 % <a::Queue>::poll", " 25.0 % kernel_entry", " 25.0 % programs"])
+        self.assertEqual(Profile().report(symbols, ""), "")
 
 
 class WindowPictureTest(unittest.TestCase):
