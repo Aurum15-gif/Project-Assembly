@@ -65,6 +65,6 @@ only after switching back.
 
 ## Tests
 
-`make check-memory` and `cargo test` run the real code on tables in normal memory.
+`make check-boot` runs the real code on tables in normal memory.
 During the start the kernel walks its new tables and compares every range with
 the plan. `make boot-test` requires these messages.
