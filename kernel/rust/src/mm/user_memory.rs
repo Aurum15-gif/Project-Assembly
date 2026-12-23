@@ -206,6 +206,19 @@ impl Borrowed {
         }
     }
 
+    /// How often processes map the pages of this physical range together, or `None`
+    /// if that is not known.
+    pub fn count(&self, start: u64, end: u64) -> Option<u64> {
+        (start..end).step_by(PAGE as usize).try_fold(0, |sum, frame| {
+            let (place, _, page) = self.find(frame);
+            match place.and_then(|place| self.counts.get(place)?.get(page)) {
+                Some(&u16::MAX) => None,
+                Some(&count) => Some(sum + u64::from(count)),
+                None => (self.others == 0).then_some(sum),
+            }
+        })
+    }
+
     /// Whether a process maps any part of this physical range, with any rights.
     pub fn is_mapped(&self, start: u64, end: u64) -> bool {
         (start & !(PAGE - 1)..end).step_by(PAGE as usize).any(|frame| {
@@ -1232,6 +1245,37 @@ impl<M: Memory> AddressSpace<'_, M> {
         }
     }
 
+    /// Let every mapping of the physical range `old` show the one of the same
+    /// length from `new` on. `left` is how many pages are still to be found, and
+    /// the search ends with the last one. The ranges may overlap, so each address
+    /// space must have its turn only once.
+    pub fn move_borrowed(&mut self, old: &core::ops::Range<u64>, new: u64, left: &mut u64) {
+        self.move_in_table(self.root, self.levels, old, new, left);
+        self.memory.flush_all();
+    }
+
+    fn move_in_table(&mut self, table: u64, level: u32, old: &core::ops::Range<u64>, new: u64, left: &mut u64) {
+        for slot in (table..table + PAGE).step_by(8) {
+            if *left == 0 {
+                return;
+            }
+            let entry = self.memory.read(slot);
+            if !is_user(entry, level) || level != 1 && is_area(entry) {
+                continue;
+            }
+            let from = entry & FRAME;
+            if level != 1 {
+                self.move_in_table(from, level - 1, old, new, left);
+            } else if entry & (BORROWED | IN_FILE) == BORROWED && old.contains(&from) {
+                let to = from - old.start + new;
+                self.memory.write(slot, entry & !FRAME | to);
+                self.pool.borrowed.remove(from);
+                self.pool.borrowed.add(to);
+                *left -= 1;
+            }
+        }
+    }
+
     fn new_frame(&mut self) -> Result<u64, Error> {
         let frame = self.pool.allocate().ok_or(Error::NoMemory)?;
         self.memory.zero_frame(frame);
@@ -1396,6 +1440,21 @@ pub mod kernel {
     /// a file or picture.
     pub fn is_borrowed(start: u64, end: u64) -> bool {
         with_current(|space| space.pool.borrowed.is_mapped(start, end))
+    }
+
+    /// The contents of a file have moved from the physical range `old` to one from
+    /// `new` on. `roots` has every address space once.
+    pub fn move_borrowed(old: core::ops::Range<u64>, new: u64, roots: impl Iterator<Item = u64>) {
+        let mut left = with_current(|space| space.pool.borrowed.count(old.start, old.end)).unwrap_or(u64::MAX);
+        for root in roots {
+            if left == 0 {
+                return;
+            }
+            with_current(|space| {
+                space.root = root;
+                space.move_borrowed(&old, new, &mut left);
+            });
+        }
     }
 
     /// A zeroed frame of the pool, or zero when it is empty.
@@ -2220,8 +2279,34 @@ pub(crate) mod tests {
             space.root = roots[next(roots.len() as u64) as usize];
             let (page, count) = (next(PAGES), next(4) + 1);
             let (start, end) = (AT + page * PAGE, AT + (page + count) * PAGE);
-            match next(8) {
+            match next(9) {
                 0..=2 => space.map_borrowed(start, end, FILE_DATA + next(PAGES) * PAGE, RW, false).unwrap(),
+                8 => {
+                    let (from, to) = (next(PAGES), next(PAGES));
+                    let old = FILE_DATA + from * PAGE..FILE_DATA + (from + count) * PAGE;
+                    let mut left = space.pool.borrowed.count(old.start, old.end).unwrap();
+                    let mut expected = std::vec![];
+                    for &root in &roots {
+                        space.root = root;
+                        expected.extend((0..128).map(|page| match entry(&space, AT + page * PAGE) {
+                            entry if entry & BORROWED != 0 && old.contains(&(entry & FRAME)) => {
+                                (entry & !FRAME) | ((entry & FRAME) - old.start + FILE_DATA + to * PAGE)
+                            }
+                            entry => entry,
+                        }));
+                    }
+                    for &root in &roots {
+                        space.root = root;
+                        space.move_borrowed(&old, FILE_DATA + to * PAGE, &mut left);
+                    }
+                    assert_eq!(left, 0);
+                    for (place, &root) in roots.iter().enumerate() {
+                        space.root = root;
+                        for page in 0..128 {
+                            assert_eq!(entry(&space, AT + page as u64 * PAGE), expected[place * 128 + page]);
+                        }
+                    }
+                }
                 3 => space.unmap(start, end).unwrap(),
                 4 => space.map_zero(start, end, RW).unwrap(),
                 5 => space.protect(start, end, NONE).unwrap_or(()),

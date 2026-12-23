@@ -4,7 +4,7 @@
 QEMU's disk does few transfers a second here. While one process reads a file,
 uses the pages of another one and waits for a third one to be saved, another
 process measures the longest time that it does not run. A file in `/dev/shm` stays
-in memory.
+in memory, and one that is mapped gets longer.
 """
 from __future__ import annotations
 
@@ -22,12 +22,15 @@ JOBS = ("READ", "MAP", "SAVE")
 # A single write takes 200 ms. The rest is for a busy host.
 LONGEST_PAUSE = 150
 CONTENTS = b"slowly" * 20000
+GROWN = struct.pack("<QQ4080xQ", 3, 5, 6).ljust(200 * 4096, b"\0")
 NUMBERS = struct.pack("<131072Q", *range(131072))
 
 
 def output_fault(output: str) -> str | None:
     if "PA_MEMORY_KEPT" not in output:
         return "MEMORY: a file in /dev/shm does not work"
+    if "PA_GROWTH_KEPT" not in output:
+        return "GROWTH: a mapped file and its mappings differ after it grew"
     for job in JOBS:
         found = re.search(rf"PA_{job}_PAUSE (\d+) of (\d+) ms", output)
         if found is None:
@@ -49,6 +52,8 @@ def run(args: argparse.Namespace, directory: Path) -> str | None:
     fault = output_fault(output) or fault
     if not fault and qemu_power_test.debugfs(nvme_image_path(directory), "-R", "cat /slow") != CONTENTS:
         fault = "the file on the disk is wrong"
+    if not fault and qemu_power_test.debugfs(nvme_image_path(directory), "-R", "cat /grown") != GROWN:
+        fault = "the mapped file on the disk is wrong"
     names = qemu_power_test.debugfs(nvme_image_path(directory), "-R", "ls -p /dev/shm")
     # An entry that was removed has no inode number.
     if not fault and re.findall(rb"^/[1-9]\d*/.*/([^/]+)/\d*/$", names, re.MULTILINE) != [b".", b".."]:
