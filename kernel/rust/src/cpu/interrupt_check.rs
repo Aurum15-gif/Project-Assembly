@@ -33,7 +33,7 @@ impl Returned {
 }
 
 #[cfg(target_os = "none")]
-mod kernel;
+pub(crate) mod kernel;
 
 #[cfg(test)]
 mod tests {

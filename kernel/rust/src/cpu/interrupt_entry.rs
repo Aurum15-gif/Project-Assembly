@@ -85,11 +85,9 @@ mod kernel {
     use crate::cpu::{bsp_descriptors, user_descriptors};
     use crate::scheduler::IrqFrame;
 
-    extern "sysv64" {
-        fn kernel_timer_irq_dispatch(frame: u64);
-        fn kernel_exception_dispatch(frame: u64);
-        static mut kernel_scheduler_switch_frame: u64;
-    }
+    use crate::cpu::exception::kernel::kernel_exception_dispatch;
+    use crate::cpu::timer_irq::kernel::kernel_timer_irq_dispatch;
+    use crate::scheduler::kernel::kernel_scheduler_switch_frame;
 
     /// # Safety
     /// Called with IF clear and a complete vector-32 frame on the BSP stack.

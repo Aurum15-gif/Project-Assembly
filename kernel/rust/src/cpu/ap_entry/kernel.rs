@@ -13,16 +13,11 @@ use super::{
 use core::ptr;
 use core::sync::atomic::{fence, Ordering};
 
-extern "sysv64" {
-    fn arch_init_ap_descriptors(cpu_local: u64, stack_top: u64) -> u32;
-    fn ap_trampoline_validate_local_cache(context: u64) -> u32;
-    fn kernel_scheduler_ap_init(cpu_local: u64) -> u32;
-}
+use crate::cpu::ap_descriptors::kernel::arch_init_ap_descriptors;
+use crate::cpu::ap_local_cache::kernel::ap_trampoline_validate_local_cache;
+use crate::scheduler::kernel::kernel_scheduler_ap_init;
 
-extern "C" {
-    static mut ap_startup_local_cache_stage: u32;
-    static mut ap_startup_local_cache_context: u8;
-}
+use crate::storage::{ap_startup_local_cache_context, ap_startup_local_cache_stage};
 
 #[cold]
 fn halt_ap() -> ! {

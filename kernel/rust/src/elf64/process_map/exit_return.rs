@@ -50,25 +50,16 @@ const _: () = {
     assert!(SPACE_FLAGS_OFFSET == 0);
 };
 
+use crate::elf64::process_map::kernel::kernel_elf64_process_state;
+use crate::serial::hardware::kernel_halt;
+use crate::storage::inactive_root_smoke_space_info;
 extern "C" {
-    static kernel_elf64_process_state: u8;
-    static inactive_root_smoke_space_info: PagingSpaceInfo;
     static mut kernel_user_return_rsp: u64;
     static mut kernel_user_exit_status: u64;
     static mut kernel_user_exit_count: u64;
-
-    fn kernel_halt() -> !;
 }
 
-extern "sysv64" {
-    fn paging_root_set_switch_active_root(
-        set: u64,
-        root: u64,
-        generation: u64,
-        target_space: u64,
-        current_space: u64,
-    ) -> u32;
-}
+use crate::mm::root_set_activation::kernel::paging_root_set_switch_active_root;
 
 
 // Enter the retained user root from the single BSP.

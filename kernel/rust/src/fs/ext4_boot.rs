@@ -223,7 +223,7 @@ pub unsafe extern "sysv64" fn ext4_boot_rewrite(
 }
 
 #[cfg(target_os = "none")]
-mod mount {
+pub(crate) mod mount {
     use super::*;
     use super::super::ext4_growth::CACHE_BYTES;
     use super::super::ext4_rows::{

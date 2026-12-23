@@ -19,7 +19,7 @@ fn memory_list(flags: Option<u32>) -> (&'static CStr, bool) {
 }
 
 #[cfg(target_os = "none")]
-mod kernel;
+pub(crate) mod kernel;
 
 #[cfg(test)]
 mod tests {

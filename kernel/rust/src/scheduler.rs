@@ -366,24 +366,18 @@ impl Default for BspScheduler {
 }
 
 #[cfg(not(test))]
-mod kernel {
+pub(crate) mod kernel {
     use core::arch::naked_asm;
     use core::cell::UnsafeCell;
 
     use super::{ap_admit, ap_tick, local, write_entry_frame, AdmitPlatform, ApEntries, BspScheduler, IrqFrame, Local};
-    use crate::direct_call::direct_call;
     use crate::serial::hardware::arch_serial_write;
 
-    extern "sysv64" {
-        static paging_smp_info_record: u8;
-        static apic_info_record: u8;
-        static ap_startup_resource_request: u8;
-        fn apic_enable_local() -> u32;
-        fn apic_start_local_timer() -> u32;
-        fn apic_tlb_ipi_eoi(info: u64);
-        fn paging_smp_cpu_online(info: u64, id: u32, root: u64, epoch: u64) -> u32;
-        fn paging_smp_current_apic_id() -> u32;
-    }
+    use crate::cpu::apic_ipi::kernel::apic_tlb_ipi_eoi;
+    use crate::cpu::apic_local::kernel::{apic_enable_local, apic_start_local_timer};
+    use crate::cpu::cpuid::paging_smp_current_apic_id;
+    use crate::mm::smp_membership::kernel::paging_smp_cpu_online;
+    use crate::storage::{ap_startup_resource_request, apic_info_record, paging_smp_info_record};
 
     fn report_ready() {
         // SAFETY: both messages are static NUL-terminated byte strings.
@@ -395,10 +389,10 @@ mod kernel {
 
     /// Published frame for the vector-32 return path in `cpu::interrupt_entry`.
     #[no_mangle]
-    static mut kernel_scheduler_switch_frame: u64 = 0;
+    pub static mut kernel_scheduler_switch_frame: u64 = 0;
     /// Nonzero once `kernel_scheduler_init` has built both BSP frames.
     #[no_mangle]
-    static mut kernel_scheduler_enabled: u8 = 0;
+    pub static mut kernel_scheduler_enabled: u8 = 0;
 
     const STACK_BYTES: usize = 16384;
 
@@ -495,8 +489,7 @@ mod kernel {
 
     impl AdmitPlatform for Kernel {
         fn enable_local_apic(&mut self) -> u32 {
-            // SAFETY: the executing AP's local APIC, IF clear.
-            unsafe { direct_call!(apic_enable_local) as u32 }
+            apic_enable_local()
         }
         fn cr3(&self) -> u64 {
             let cr3: u64;
@@ -510,8 +503,7 @@ mod kernel {
             unsafe { paging_smp_cpu_online(info, apic_id, root, generation) }
         }
         fn start_local_timer(&mut self) -> u32 {
-            // SAFETY: the executing AP's local APIC, enabled above.
-            unsafe { direct_call!(apic_start_local_timer) as u32 }
+            apic_start_local_timer()
         }
         fn pause(&mut self) {
             core::hint::spin_loop();
@@ -538,12 +530,11 @@ mod kernel {
         let request = address!(ap_startup_resource_request);
         // SAFETY: AP_TRAMPOLINE_REQUEST.cpu_local is at byte offset 56.
         let fallback = unsafe { core::ptr::read_volatile((request + 56) as *const u64) };
-        // SAFETY: CPUID-based APIC ID query.
-        let apic_id = unsafe { paging_smp_current_apic_id() };
+        let apic_id = paging_smp_current_apic_id();
         ap_tick(frame, interrupted_r12, apic_id, fallback);
         let apic = address!(apic_info_record);
         // SAFETY: completes this AP's local timer interrupt.
-        let _ = unsafe { direct_call!(apic_tlb_ipi_eoi, apic) };
+        unsafe { apic_tlb_ipi_eoi(apic) };
     }
 
     /// Saves every general register except RAX around a System V body.

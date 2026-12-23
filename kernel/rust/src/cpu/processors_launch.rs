@@ -132,7 +132,7 @@ impl Launch {
 }
 
 #[cfg(target_os = "none")]
-mod kernel;
+pub(crate) mod kernel;
 #[cfg(target_os = "none")]
 pub(crate) use kernel::LocalCacheContext;
 

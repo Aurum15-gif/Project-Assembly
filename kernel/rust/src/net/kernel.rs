@@ -14,9 +14,7 @@ use crate::pci_info::{NetworkCard, PciInfo};
 use crate::serial::hardware::arch_serial_write;
 use crate::syscall::{adjtimex, clock_entry, getrandom};
 
-extern "C" {
-    static pci_info_record: u8;
-}
+use crate::storage::pci_info_record;
 
 const SEND_BUFFERS: usize = 64;
 const BUFFER: usize = 2048;

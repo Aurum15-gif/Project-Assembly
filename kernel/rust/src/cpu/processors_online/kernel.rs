@@ -27,23 +27,18 @@ const DISPATCH_WAKEUPS: u32 = 1000;
 /// The start-up stage that an admission failure reports.
 const ADMISSION_STAGE: u64 = 9;
 
+use crate::cpu::apic_ipi::kernel::{apic_send_fixed_ipi, apic_send_tlb_ipi};
+use crate::mm::alias_guard::paging_global_mutation_lock;
+use crate::mm::smp_sender::kernel::paging_smp_set_ipi_sender;
+use crate::mm::smp_shootdown::kernel::paging_smp_tlb_shootdown;
+use crate::storage::{
+    ap_startup_resource_records, ap_startup_resource_request, ap_startup_resource_requests,
+    ap_startup_resource_slot_count, apic_info_record, paging_smp_info_record,
+    paging_smp_ipi_last_error, paging_smp_ipi_smoke_armed, paging_smp_ipi_smoke_count,
+};
 extern "sysv64" {
-    static apic_info_record: u8;
-    static paging_smp_info_record: u8;
-    static ap_startup_resource_slot_count: u32;
-    static ap_startup_resource_requests: u8;
-    static mut ap_startup_resource_request: u8;
-    static ap_startup_resource_records: u8;
-    static paging_global_mutation_lock: AtomicU64;
-    static paging_smp_ipi_last_error: AtomicU32;
-    static paging_smp_ipi_smoke_count: AtomicU64;
-    static paging_smp_ipi_smoke_armed: AtomicU8;
     fn paging_global_lock_try_acquire() -> u32;
     fn paging_global_lock_release();
-    fn paging_smp_set_ipi_sender(info: u64, sender: u64, cookie: u64) -> u32;
-    fn paging_smp_tlb_shootdown(info: u64, root: u64, epoch: u64, address: u64, scope: u32, budget: u32) -> u32;
-    fn apic_send_tlb_ipi();
-    fn apic_send_fixed_ipi(info: u64, destination: u32, vector: u32) -> u32;
 }
 
 macro_rules! atomic {

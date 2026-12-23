@@ -141,9 +141,9 @@ unsafe fn retry(
 mod kernel {
     use super::*;
 
+    use crate::cpu::cpuid::paging_smp_current_apic_id;
     extern "sysv64" {
         fn paging_global_lock_is_owned() -> u32;
-        fn paging_smp_current_apic_id() -> u32;
     }
 
     /// # Safety
@@ -155,8 +155,7 @@ mod kernel {
     ) -> u32 {
         // SAFETY: the owner query also requires IF=0.
         let owned = unsafe { paging_global_lock_is_owned() != 0 };
-        // SAFETY: read-only CPUID query on the polling processor.
-        let current = || unsafe { paging_smp_current_apic_id() };
+        let current = || paging_smp_current_apic_id();
         let send = |address: u64, id: u32, epoch: u64, row: u64, cookie: u64| {
             // SAFETY: the installed transport and descriptor remain pinned.
             unsafe { dispatch(address, id, epoch, row, cookie) }

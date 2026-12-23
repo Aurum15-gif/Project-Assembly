@@ -28,22 +28,23 @@ pub struct ApicInfo {
     reserved: u64,
 }
 
+/// The commands that start one processor.
 #[repr(C)]
-#[derive(Default, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Sequence {
-    mode: u32,
-    destination: u32,
-    high: u32,
-    assert: u32,
-    deassert: u32,
-    startup: u32,
+    pub mode: u32,
+    pub destination_id: u32,
+    pub destination_high: u32,
+    pub init_assert_low: u32,
+    pub init_deassert_low: u32,
+    pub startup_low_base: u32,
 }
 
 const _: () = {
     assert!(size_of::<ApicInfo>() == 48);
     assert!(offset_of!(ApicInfo, madt) == 32);
     assert!(size_of::<Sequence>() == 24);
-    assert!(offset_of!(Sequence, startup) == 20);
+    assert!(offset_of!(Sequence, startup_low_base) == 20);
 };
 
 fn destination_high(info: &ApicInfo, target: u32) -> Result<u32, u32> {
@@ -101,8 +102,8 @@ fn sequence(info: &ApicInfo, madt: &MadtInfo, target: u32, high: u32) -> Result<
     if !bsp { return Err(ID_MISMATCH); }
     if eligible != info.eligible || eligible - 1 != info.candidates { return Err(STATE); }
     Ok(Sequence {
-        mode: info.mode, destination: target, high,
-        assert: 0xc500, deassert: 0x8500, startup: 0x600,
+        mode: info.mode, destination_id: target, destination_high: high,
+        init_assert_low: 0xc500, init_deassert_low: 0x8500, startup_low_base: 0x600,
     })
 }
 
@@ -167,11 +168,11 @@ mod tests {
 
     fn prepare(info: &mut ApicInfo, madt: &MadtInfo, target: u32) -> Result<Sequence, u32> {
         info.madt = madt as *const _ as u64;
-        let mut out = Sequence { startup: 77, ..Default::default() };
+        let mut out = Sequence { startup_low_base: 77, ..Default::default() };
         // SAFETY: aligned independent fixtures live for the entire call.
         let status = unsafe { apic_prepare_startup_sequence(info, target, &mut out) };
         if status == 0 { return Ok(out); }
-        assert_eq!(out, Sequence { startup: 77, ..Default::default() });
+        assert_eq!(out, Sequence { startup_low_base: 77, ..Default::default() });
         Err(status)
     }
 
@@ -179,14 +180,14 @@ mod tests {
     fn encode_both_destination_formats_and_leave_vector_zero() {
         let (mut info, madt) = fixture(2);
         assert_eq!(prepare(&mut info, &madt, 2), Ok(Sequence {
-            mode: 1, destination: 2, high: 2 << 24,
-            assert: 0xc500, deassert: 0x8500, startup: 0x600,
+            mode: 1, destination_id: 2, destination_high: 2 << 24,
+            init_assert_low: 0xc500, init_deassert_low: 0x8500, startup_low_base: 0x600,
         }));
         assert_eq!(prepare(&mut info, &madt, 255), Err(UNSUPPORTED));
         let (mut info, madt) = fixture(0x1234_5678);
         info.mode = X2APIC;
         info.flags |= X2_FLAG;
-        assert_eq!(prepare(&mut info, &madt, 0x1234_5678).unwrap().high, 0x1234_5678);
+        assert_eq!(prepare(&mut info, &madt, 0x1234_5678).unwrap().destination_high, 0x1234_5678);
     }
 
     #[test]

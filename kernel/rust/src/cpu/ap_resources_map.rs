@@ -906,20 +906,17 @@ fn rollback(t: u64, info: u64, adapter: u64, status: u32, platform: &mut impl Pl
 }
 
 #[cfg(not(test))]
-mod kernel {
+pub(crate) mod kernel {
     use super::{
         map, GuardReservation, MapRequest, Platform, MODE_INITIAL, MODE_LEDGER_RECOVERY, MODE_MAPPING_RECOVERY,
         MODE_ROLLBACK,
     };
 
-    extern "sysv64" {
-        fn paging_space_validate_pair(info: u64, context: u64) -> u32;
-        fn paging_space_validate_ledger(info: u64, context: u64) -> u32;
-        fn paging_space_register_verified(info: u64, context: u64, request: *const MapRequest) -> u32;
-        fn paging_space_unmap_page(info: u64, unmap: u64, virtual_address: u64, owner: u32) -> u32;
-        fn paging_guard_reserve(info: u64, context: u64, reservation: *const GuardReservation) -> u32;
-        fn paging_guard_release(info: u64, context: u64, reservation: *const GuardReservation) -> u32;
-    }
+    use crate::mm::guard_registry::{paging_guard_release, paging_guard_reserve};
+    use crate::mm::space_checks::kernel::paging_space_validate_pair;
+    use crate::mm::space_ledger::kernel::paging_space_validate_ledger;
+    use crate::mm::space_ops::kernel::paging_space_register_verified;
+    use crate::mm::unmap::kernel::paging_space_unmap_page;
 
     type Adapter = unsafe extern "sysv64" fn(u64, u64, u64, u32, u64) -> u32;
 
@@ -948,7 +945,7 @@ mod kernel {
         }
         fn register(&mut self, info: u64, context: u64, request: &MapRequest) -> u32 {
             // SAFETY: validated paging space; one verified page.
-            unsafe { paging_space_register_verified(info, context, request) }
+            unsafe { paging_space_register_verified(info, context, request as *const _ as u64) }
         }
         fn unmap(&mut self, info: u64, unmap: u64, va: u64, owner: u32) -> u32 {
             // SAFETY: validated paging space and unmap context.
@@ -956,11 +953,11 @@ mod kernel {
         }
         fn guard_reserve(&mut self, info: u64, context: u64, reservation: &GuardReservation) -> u32 {
             // SAFETY: validated paging space.
-            unsafe { paging_guard_reserve(info, context, reservation) }
+            unsafe { paging_guard_reserve(info, context, reservation as *const _ as u64) }
         }
         fn guard_release(&mut self, info: u64, context: u64, reservation: &GuardReservation) -> u32 {
             // SAFETY: validated paging space.
-            unsafe { paging_guard_release(info, context, reservation) }
+            unsafe { paging_guard_release(info, context, reservation as *const _ as u64) }
         }
     }
 

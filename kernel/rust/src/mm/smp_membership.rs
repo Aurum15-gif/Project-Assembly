@@ -245,16 +245,16 @@ unsafe fn remove_locked(p: &impl Platform, info: u64, id: u32) -> u32 {
 }
 
 #[cfg(target_os = "none")]
-mod kernel {
+pub(crate) mod kernel {
     use super::*;
 
+    use crate::cpu::cpuid::paging_smp_current_apic_id;
+    use crate::mm::root_set_validate::kernel::paging_smp_find_root_info_locked;
+    use crate::mm::smp_gate::kernel::paging_smp_reclamation_allowed;
     extern "sysv64" {
         fn paging_global_lock_is_owned() -> u32;
-        fn paging_smp_find_root_info_locked(info: u64, root: u64, epoch: u64) -> u64;
         fn paging_global_lock_try_acquire() -> u32;
         fn paging_global_lock_release();
-        fn paging_smp_current_apic_id() -> u32;
-        fn paging_smp_reclamation_allowed() -> u32;
     }
 
     struct Kernel;
@@ -283,8 +283,7 @@ mod kernel {
         }
 
         fn current_id(&self) -> u32 {
-            // SAFETY: read-only CPUID query.
-            unsafe { paging_smp_current_apic_id() }
+            paging_smp_current_apic_id()
         }
 
         fn acquire(&self) -> bool {
@@ -302,8 +301,7 @@ mod kernel {
         }
 
         fn idle(&self) -> bool {
-            // SAFETY: this CPU holds the mutation lock during validation.
-            unsafe { paging_smp_reclamation_allowed() != 0 }
+            paging_smp_reclamation_allowed() != 0
         }
 
         fn cr3(&self) -> u64 {

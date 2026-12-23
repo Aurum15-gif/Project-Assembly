@@ -51,20 +51,15 @@ const SEALED_FLAGS: u32 =
 /// The loader's status when `/init` does not exist.
 const INIT_ABSENT: u32 = 1;
 
+use crate::fs::ext4_boot::mount::kernel_storage_mount;
+use crate::mm::direct_map_resolver::kernel::direct_map_resolve_table;
+use crate::storage::{
+    address_space_build_stage, cache_policy_info_record, inactive_root_smoke_target_info,
+    kernel_process_address_space_build_info, kernel_process_direct_map_install_info,
+    kernel_root_resolver_context, mmio_registry_info_record, page_access_info_record,
+    page_access_ranges, page_allocator_info_record, paging_root_set_info_record,
+};
 extern "sysv64" {
-    static mut page_allocator_info_record: u8;
-    static mut page_access_info_record: u8;
-    static mut page_access_ranges: u8;
-    static mut inactive_root_smoke_target_info: u8;
-    static mut kernel_root_resolver_context: u8;
-    static mut cache_policy_info_record: u8;
-    static mut paging_root_set_info_record: u8;
-    static mut mmio_registry_info_record: u8;
-    static mut address_space_build_stage: u32;
-    static mut kernel_process_address_space_build_info: u8;
-    static mut kernel_process_direct_map_install_info: u8;
-    fn direct_map_resolve_table(page: u64, context: u64) -> u64;
-    fn kernel_storage_mount();
     fn kernel_enter_user_smoke() -> u32;
 }
 

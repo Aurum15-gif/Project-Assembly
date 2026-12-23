@@ -193,24 +193,24 @@ unsafe fn lookup(page: u64, boot: u64, paging: &PagingInfo, diag: &mut Diagnosti
 
 #[cfg(not(test))]
 #[allow(non_upper_case_globals)]
-mod kernel {
+pub(crate) mod kernel {
     use super::*;
 
     // The startup failure path reads these by name.
     #[no_mangle]
-    static mut paging_uefi_resolver_diag_stage: u32 = 0;
+    pub static mut paging_uefi_resolver_diag_stage: u32 = 0;
     #[no_mangle]
-    static mut paging_uefi_resolver_diag_descriptor_type: u32 = 0;
+    pub static mut paging_uefi_resolver_diag_descriptor_type: u32 = 0;
     #[no_mangle]
-    static mut paging_uefi_resolver_diag_cover_found: u32 = 0;
+    pub static mut paging_uefi_resolver_diag_cover_found: u32 = 0;
     #[no_mangle]
-    static mut paging_uefi_resolver_diag_cover_type: u32 = 0;
+    pub static mut paging_uefi_resolver_diag_cover_type: u32 = 0;
     #[no_mangle]
-    static mut paging_uefi_resolver_diag_page: u64 = 0;
+    pub static mut paging_uefi_resolver_diag_page: u64 = 0;
     #[no_mangle]
-    static mut paging_uefi_resolver_diag_descriptor_attributes: u64 = 0;
+    pub static mut paging_uefi_resolver_diag_descriptor_attributes: u64 = 0;
     #[no_mangle]
-    static mut paging_uefi_resolver_diag_cover_attributes: u64 = 0;
+    pub static mut paging_uefi_resolver_diag_cover_attributes: u64 = 0;
 
     /// Kernel ABI (unchanged): RDI = physical page base, RSI =
     /// `PAGING_UEFI_RESOLVER_CONTEXT*`; RAX = identity alias or zero.

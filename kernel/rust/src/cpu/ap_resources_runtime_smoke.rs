@@ -143,12 +143,14 @@ unsafe fn access_matches(address: u64, mappings: u64, generation: u64) -> bool {
 }
 
 #[cfg(not(test))]
-extern "sysv64" {
-    fn ap_trampoline_resources_allocate(record: u64, request: u64) -> u32;
-    fn ap_trampoline_resources_runtime_smoke_try_acquire_lock() -> u32;
-    fn ap_trampoline_resources_runtime_smoke_release_lock(owned: u32) -> u32;
-    fn arch_serial_write(data: *const u8);
-}
+use crate::cpu::ap_resources_allocate::kernel::ap_trampoline_resources_allocate;
+#[cfg(not(test))]
+use crate::cpu::ap_resources_lifecycle_begin::{
+    ap_trampoline_resources_runtime_smoke_release_lock,
+    ap_trampoline_resources_runtime_smoke_try_acquire_lock,
+};
+#[cfg(not(test))]
+use crate::serial::hardware::arch_serial_write;
 
 #[cfg(not(test))]
 fn serial(message: &'static [u8]) {
@@ -212,7 +214,7 @@ unsafe fn release_and_reconcile(
     }
 
     // Release is deliberately conditional on the successful acquisition bit.
-    let _ = unsafe { ap_trampoline_resources_runtime_smoke_release_lock(lock_owned) };
+    let _ = ap_trampoline_resources_runtime_smoke_release_lock(lock_owned);
 }
 
 /// The BSP AP resource runtime smoke.
@@ -297,7 +299,7 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_runtime_smoke(
     unsafe { write(record_address, rec); write(request_address, req); }
 
     // The helper enforces IF=0 and the shared BSP mutation-lock policy.
-    let lock_owned = unsafe { ap_trampoline_resources_runtime_smoke_try_acquire_lock() };
+    let lock_owned = ap_trampoline_resources_runtime_smoke_try_acquire_lock();
     if lock_owned == 0 { return LOCK_FAILURE; }
     serial(b"Project Rust: AP smoke lock acquired\r\n\0");
 

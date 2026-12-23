@@ -11,10 +11,13 @@
 //! wrapping record. A naked function keeps the exact call-boundary values.
 
 /// See the module documentation.
+///
+/// # Safety
+/// The record is null or writable for 144 bytes.
 #[cfg(target_os = "none")]
 #[no_mangle]
 #[unsafe(naked)]
-pub extern "sysv64" fn arch_capture_transition_state() {
+pub unsafe extern "sysv64" fn arch_capture_transition_state(state: u64) -> u32 {
     core::arch::naked_asm!(
         // Save flags before any test or arithmetic changes them.
         "pushfq",

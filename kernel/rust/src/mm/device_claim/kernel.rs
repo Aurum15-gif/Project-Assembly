@@ -37,46 +37,27 @@ const GUARD_BEGIN: u64 = 1;
 const GUARD_END: u64 = 2;
 const GUARD_CHECK_ALL: u64 = 3;
 
-extern "sysv64" {
-    static cpu_info_record: u8;
-    static madt_info_record: u8;
-    static memory_map_info_record: u8;
-    static cache_policy_info_record: u8;
-    static apic_info_record: u8;
-    static mut apic_probe_status: u32;
-    static nvme_info_record: u64;
-    static xhci_info_record: PciXhciInfo;
-    static xhci_mmio_handle: u8;
-    static mut xhci_claim_status: u32;
-    static paging_info_record: u8;
-    static paging_uefi_resolver_context: u8;
-    static mut paging_alias_guard_context_record: u8;
-    static paging_root_set_info_record: u8;
-    static paging_root_descriptors: u8;
-    static paging_smp_info_record: u8;
-    static paging_smp_cpu_records: u8;
-    static paging_smp_init_failure_stage: u32;
-    static mmio_registry_info_record: u32;
-    static mmio_registry_entries: u8;
-    static lapic_mmio_handle: u8;
-    static nvme_mmio_handle: u8;
-    static mut lapic_claim_status: u32;
-    static mut lapic_mapping_policy_status: u32;
-    static mut nvme_claim_status: u32;
-    fn paging_resolve_uefi_identity(page: u64, context: u64) -> u64;
-    fn paging_validate_uefi_table_owner(table: u64, owner: u32, map: u64) -> u32;
-    fn paging_root_set_init_active(context: u64) -> u32;
-    fn paging_alias_guard_callback(operation: u64, base: u64, length: u64, cache: u64, context: u64) -> u32;
-    fn paging_smp_init(context: u64) -> u32;
-    fn apic_probe_bsp(cpu: u64, madt: u64, out: u64) -> u32;
-    fn lapic_validate_resource_ownership(madt: u64, map: u64) -> u64;
-    fn mmio_registry_init(registry: u64, entries: u64, capacity: u32) -> u32;
-    fn mmio_registry_claim(registry: u64, base: u64, length: u64, owner: u64, kind: u32, out: u64) -> u32;
-    fn mmio_registry_authorize_mapping(
-        registry: u64, handle: u64, base: u64, length: u64, flags: u32, cache: u64,
-    ) -> u32;
-    fn cache_policy_range_is_uc(info: u64, base: u64, length: u64) -> u32;
-}
+use crate::bus::lapic_ownership::lapic_validate_resource_ownership;
+use crate::cache_policy::cache_policy_range_is_uc;
+use crate::cpu::apic_local::kernel::apic_probe_bsp;
+use crate::mm::alias_guard::paging_alias_guard_callback;
+use crate::mm::mmio_registry::{
+    mmio_registry_authorize_mapping, mmio_registry_claim, mmio_registry_init,
+};
+use crate::mm::root_set_init::kernel::{
+    paging_root_set_init_active, paging_validate_uefi_table_owner,
+};
+use crate::mm::smp_init::kernel::{paging_smp_init, paging_smp_init_failure_stage};
+use crate::mm::uefi_resolver::kernel::paging_resolve_uefi_identity;
+use crate::storage::{
+    apic_info_record, apic_probe_status, cache_policy_info_record, cpu_info_record,
+    lapic_claim_status, lapic_mapping_policy_status, lapic_mmio_handle, madt_info_record,
+    memory_map_info_record, mmio_registry_entries, mmio_registry_info_record, nvme_claim_status,
+    nvme_info_record, nvme_mmio_handle, paging_alias_guard_context_record, paging_info_record,
+    paging_root_descriptors, paging_root_set_info_record, paging_smp_cpu_records,
+    paging_smp_info_record, paging_uefi_resolver_context, xhci_claim_status, xhci_info_record,
+    xhci_mmio_handle,
+};
 
 macro_rules! word {
     ($symbol:path, $kind:ty) => {{
@@ -184,7 +165,7 @@ fn check_interrupt_controller() -> bool {
     print(c"Project Rust: BSP Local APIC mode and MADT identity verified; AP startup remains offline\r\n");
     let map = address!(memory_map_info_record);
     // SAFETY: both records are resident and complete.
-    let owned = unsafe { lapic_validate_resource_ownership(madt, map) } as u32 != 0;
+    let owned = unsafe { lapic_validate_resource_ownership(madt as *const _, map as *const _) } as u32 != 0;
     print(if owned {
         c"Project Rust: BSP Local APIC MMIO ownership preflight passed; page is not claimed or mapped\r\n"
     } else {
@@ -230,7 +211,7 @@ impl Steps for Registers {
     fn is_uncached(&mut self) -> bool {
         let cache = address!(cache_policy_info_record);
         // SAFETY: the record is resident and complete.
-        unsafe { cache_policy_range_is_uc(cache, self.base, self.length) == 0 }
+        unsafe { cache_policy_range_is_uc(cache as *const _, self.base, self.length) == 0 }
     }
 
     fn end(&mut self) -> bool {

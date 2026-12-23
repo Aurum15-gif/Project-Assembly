@@ -6,7 +6,7 @@ use super::bsp_descriptors::{TLB_IPI_VECTOR, USER_SYSCALL_VECTOR};
 use crate::scheduler::IrqFrame;
 
 #[cfg(target_os = "none")]
-mod kernel;
+pub(crate) mod kernel;
 
 const NOT_FOUND: u32 = 6;
 const WRONG_OWNER: u32 = 13;

@@ -130,15 +130,15 @@ unsafe fn initiate(p: &impl Platform, info: u64, r: Request) -> u32 {
 }
 
 #[cfg(target_os = "none")]
-mod kernel {
+pub(crate) mod kernel {
     use super::*;
 
+    use crate::cpu::cpuid::paging_smp_current_apic_id;
+    use crate::mm::root_set_validate::kernel::paging_smp_find_root_info_locked;
+    use crate::mm::smp_gate::kernel::paging_smp_reclamation_allowed;
+    use crate::mm::smp_ipi::kernel::paging_smp_handle_tlb_ipi;
     extern "sysv64" {
         fn paging_global_lock_is_owned() -> u32;
-        fn paging_smp_current_apic_id() -> u32;
-        fn paging_smp_reclamation_allowed() -> u32;
-        fn paging_smp_find_root_info_locked(info: u64, root: u64, epoch: u64) -> u64;
-        fn paging_smp_handle_tlb_ipi(cpu: u64) -> u32;
     }
 
     struct Kernel;
@@ -149,8 +149,7 @@ mod kernel {
         }
         fn published(&self) -> u64 { crate::mm::smp_lookup::published() }
         fn idle(&self) -> bool {
-            // SAFETY: ownership has already been checked.
-            unsafe { paging_smp_reclamation_allowed() != 0 }
+            paging_smp_reclamation_allowed() != 0
         }
         fn mode(&self, info: u64, r: Request) -> Option<PagingInfo> {
             // SAFETY: the singleton and root set remain locked during lookup.
@@ -160,8 +159,7 @@ mod kernel {
             Some(unsafe { (address as *const PagingInfo).read() })
         }
         fn current(&self) -> u32 {
-            // SAFETY: read-only processor discovery.
-            unsafe { paging_smp_current_apic_id() }
+            paging_smp_current_apic_id()
         }
         fn local(&self, row: u64) -> u32 {
             // SAFETY: this is the executing CPU's freshly published mailbox.

@@ -335,16 +335,16 @@ pub unsafe fn retire_inactive(p: &mut impl LifecyclePlatform, set: u64, root: u6
 }
 
 #[cfg(not(test))]
-mod kernel {
+pub(crate) mod kernel {
     use super::LifecyclePlatform;
 
+    use crate::mm::aperture_registry::paging_aperture_root_has_reservation;
+    use crate::mm::smp_gate::kernel::paging_smp_mutations_allowed;
+    use crate::mm::space_checks::kernel::paging_space_validate_pair;
+    use crate::mm::space_ledger::kernel::paging_space_validate_ledger;
     extern "sysv64" {
         fn paging_global_lock_try_acquire() -> u32;
         fn paging_global_lock_release();
-        fn paging_smp_mutations_allowed() -> u32;
-        fn paging_aperture_root_has_reservation(root: u64) -> u32;
-        fn paging_space_validate_pair(info: u64, space: u64) -> u32;
-        fn paging_space_validate_ledger(info: u64, space: u64) -> u32;
     }
 
     struct Kernel;
@@ -369,8 +369,7 @@ mod kernel {
             unsafe { super::super::root_set_validate::validate(&super::super::root_set_validate::kernel::Kernel, set) }
         }
         fn mutations_allowed(&mut self) -> bool {
-            // SAFETY: queries the SMP coordinator.
-            unsafe { paging_smp_mutations_allowed() != 0 }
+            paging_smp_mutations_allowed() != 0
         }
         fn cr3(&self) -> u64 {
             let cr3: u64;
@@ -379,8 +378,7 @@ mod kernel {
             cr3
         }
         fn root_has_reservation(&mut self, root: u64) -> bool {
-            // SAFETY: queries the aperture ledger under the held lock.
-            unsafe { paging_aperture_root_has_reservation(root) != 0 }
+            paging_aperture_root_has_reservation(root) != 0
         }
         fn validate_space_pair(&mut self, info: u64, space: u64) -> u32 {
             // SAFETY: aligned, disjoint paging-space records.

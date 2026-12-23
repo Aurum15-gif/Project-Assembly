@@ -397,21 +397,18 @@ unsafe fn same_policy(ap: u64, bsp: u64, capacity: u32) -> bool {
 }
 
 #[cfg(not(test))]
-mod kernel {
+pub(crate) mod kernel {
     use super::{validate_local_cache, Platform};
 
+    use crate::cache_policy::cache_policy_capture;
+    use crate::cpu::ap_trampoline_validate::kernel::ap_trampoline_validate_root;
+    use crate::cpu::cpuid::cpu_detect;
+    use crate::mm::walk::kernel::paging_capture_context;
     extern "sysv64" {
         fn paging_global_lock_is_held_by(apic_id: u64) -> u32;
-        fn cpu_detect(info: u64) -> u64;
-        fn paging_capture_context(info: u64, cpu: u64) -> u32;
-        fn cache_policy_capture(cpu: u64, paging: u64, output: u64, storage: u64, capacity: u32) -> u32;
-        fn ap_trampoline_validate_root(request: u64) -> u32;
     }
 
-    extern "C" {
-        static mut ap_startup_local_cache_stage: u32;
-        static mut ap_startup_mtrr_raw: u8;
-    }
+    use crate::storage::{ap_startup_local_cache_stage, ap_startup_mtrr_raw};
 
     struct Kernel;
 
@@ -427,7 +424,7 @@ mod kernel {
         }
         fn cpu_detect(&mut self, cpu: u64) -> u64 {
             // SAFETY: `cpu` is the validated, writable CPU_INFO scratch record.
-            unsafe { cpu_detect(cpu) }
+            unsafe { cpu_detect(cpu as *mut _) }
         }
         fn rdmsr(&mut self, msr: u32) -> u64 {
             let (low, high): (u32, u32);
@@ -478,7 +475,7 @@ mod kernel {
         }
         fn capture_paging(&mut self, paging: u64, cpu: u64) -> u32 {
             // SAFETY: validated, disjoint scratch records.
-            unsafe { paging_capture_context(paging, cpu) }
+            unsafe { paging_capture_context(paging as *mut _, cpu as *const _) }
         }
         fn capture_cache_policy(&mut self, cpu: u64, paging: u64, policy: u64, ranges: u64, capacity: u32) -> u32 {
             // SAFETY: validated, disjoint scratch records and range table.

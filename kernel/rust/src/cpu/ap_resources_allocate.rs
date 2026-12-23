@@ -422,14 +422,13 @@ unsafe fn roll_back_stack(rec: u64, plan: Plan, error: u32, platform: &mut impl 
 }
 
 #[cfg(not(test))]
-mod kernel {
+pub(crate) mod kernel {
     use super::{allocate, Platform};
 
+    use crate::mm::allocator_claim::{page_allocator_claim, page_allocator_release};
+    use crate::mm::smp_gate::kernel::paging_smp_reclamation_allowed;
     extern "sysv64" {
         fn paging_global_lock_is_owned() -> u32;
-        fn paging_smp_reclamation_allowed() -> u32;
-        fn page_allocator_claim(info: u64, base: u64, pages: u64, owner: u32) -> u32;
-        fn page_allocator_release(info: u64, base: u64, pages: u64, owner: u32) -> u32;
     }
 
     struct Kernel;
@@ -446,8 +445,7 @@ mod kernel {
             unsafe { paging_global_lock_is_owned() != 0 }
         }
         fn reclamation_allowed(&mut self) -> bool {
-            // SAFETY: read-only SMP state query.
-            unsafe { paging_smp_reclamation_allowed() != 0 }
+            paging_smp_reclamation_allowed() != 0
         }
         fn claim(&mut self, info: u64, base: u64, pages: u64, owner: u32) -> u32 {
             // SAFETY: validated allocator under the owned mutation lock.

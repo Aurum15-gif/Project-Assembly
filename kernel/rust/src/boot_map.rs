@@ -2192,27 +2192,11 @@ const _: () = {
 };
 
 #[cfg(not(test))]
-unsafe extern "sysv64" {
-    fn paging_plan_map_4k(
-        edit_context: u64,
-        virtual_address: u64,
-        physical_address: u64,
-        map_flags: u32,
-        out_plan: *mut PagingEditPlan,
-    ) -> u32;
-    fn paging_commit_map_full(
-        commit_context: u64,
-        plan: *const PagingEditPlan,
-        table_alloc_context: u64,
-    ) -> u32;
-    fn paging_walk_virtual(
-        paging_info: u64,
-        virtual_address: u64,
-        table_resolver: u64,
-        resolver_cookie: u64,
-        out_result: *mut PagingResult,
-    ) -> u32;
-}
+use crate::mm::full::kernel::paging_commit_map_full;
+#[cfg(not(test))]
+use crate::mm::plan::kernel::paging_plan_map_4k;
+#[cfg(not(test))]
+use crate::mm::walk::kernel::paging_walk_virtual;
 
 trait BootMapInstallPlatform {
     fn interrupts_enabled(&self) -> bool;
@@ -2290,7 +2274,7 @@ impl BootMapInstallPlatform for NativeBootMapInstallPlatform {
         unsafe {
             paging_commit_map_full(
                 commit_context,
-                plan as *const PagingEditPlan,
+                plan as *const PagingEditPlan as u64,
                 table_alloc_context,
             )
         }
@@ -2307,7 +2291,7 @@ impl BootMapInstallPlatform for NativeBootMapInstallPlatform {
         // SAFETY: The paging and resolver records remain live for the call.
         unsafe {
             paging_walk_virtual(
-                paging_info,
+                paging_info as *mut _,
                 virtual_address,
                 table_resolver,
                 resolver_cookie,

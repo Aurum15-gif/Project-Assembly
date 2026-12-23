@@ -49,7 +49,7 @@ fn supports_invpcid(max_leaf: u32, leaf7_ebx: impl FnOnce() -> u32) -> bool {
 }
 
 #[cfg(not(test))]
-mod kernel {
+pub(crate) mod kernel {
     use super::*;
     use core::arch::{asm, x86_64::__cpuid_count};
 

@@ -36,7 +36,7 @@ pub fn entry_inputs_valid(cpu_local:u64,launch_generation:u64,root_generation:u6
  && launch_generation!=0 && root_generation!=0
 }
 #[cfg(target_os="none")]
-mod kernel;
+pub(crate) mod kernel;
 #[cfg(test)]
 mod tests{
  use super::*;

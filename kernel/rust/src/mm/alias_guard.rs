@@ -331,9 +331,7 @@ impl Backend for Kernel {
     }
 
     fn active(&self, info: &PagingInfo) -> bool {
-        extern "sysv64" {
-            fn paging_space_check_active_snapshot(active: u64) -> u32;
-        }
+        use crate::mm::space_checks::kernel::paging_space_check_active_snapshot;
         // SAFETY: the locked descriptor has a live checked snapshot.
         unsafe { paging_space_check_active_snapshot(info as *const _ as u64) == 0 }
     }
@@ -356,11 +354,11 @@ use super::manifest;
 
 #[cfg(not(test))]
 #[repr(C, align(64))]
-struct LockWord(u64);
+pub struct LockWord(u64);
 
 #[cfg(not(test))]
 #[no_mangle]
-static mut paging_global_mutation_lock: LockWord = LockWord(0);
+pub static mut paging_global_mutation_lock: LockWord = LockWord(0);
 
 #[cfg(not(test))]
 #[no_mangle]

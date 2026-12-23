@@ -121,9 +121,7 @@ pub mod kernel {
     const TYPE: u16 = 7 << 10;
     const GO: u16 = 1 << 13;
 
-    extern "C" {
-        static kernel_tsc_hz: u64;
-    }
+    use crate::cpu::timekeeping::kernel_tsc_hz;
 
     fn print(text: &'static CStr) {
         // SAFETY: the serial port is ready, and the text ends in a zero.

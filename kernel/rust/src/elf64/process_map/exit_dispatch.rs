@@ -44,8 +44,9 @@ fn exit_preflight_valid(
 }
 
 #[cfg(target_os = "none")]
+use crate::fs::ext4_rows::ext4_reclaim_at_syscall_boundary;
+#[cfg(target_os = "none")]
 unsafe extern "sysv64" {
-    fn ext4_reclaim_at_syscall_boundary();
     fn kernel_user_exit_return();
 }
 

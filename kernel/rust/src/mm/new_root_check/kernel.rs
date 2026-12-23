@@ -17,26 +17,17 @@ const MAX_MAPPINGS: u32 = 256;
 /// Where the check maps its pages, 1 GiB from the start.
 const CHECK_ADDRESS: u64 = 0x4000_0000;
 
-extern "sysv64" {
-    static paging_info_record: u8;
-    static paging_uefi_resolver_context: u8;
-    static paging_global_mutation_lock: u8;
-    static memory_map_info_record: u8;
-    static page_allocator_info_record: u8;
-    static page_access_info_record: u8;
-    static cache_policy_info_record: u8;
-    static mmio_registry_info_record: u8;
-    static paging_root_set_info_record: u8;
-    static inactive_root_smoke_target_info: u8;
-    static inactive_root_smoke_descriptor: u8;
-    static inactive_root_smoke_space_info: u8;
-    static inactive_root_smoke_space_context: u8;
-    static inactive_root_smoke_mappings: u8;
-    static page_allocator_root_smoke_context: u8;
-    fn paging_resolve_uefi_identity(page: u64, context: u64) -> u64;
-    fn paging_validate_uefi_table_owner(table: u64, owner: u32, map: u64) -> u32;
-    fn paging_space_init(info: u64, rows: u64, capacity: u32, context: u64) -> u32;
-}
+use crate::mm::alias_guard::paging_global_mutation_lock;
+use crate::mm::root_set_init::kernel::paging_validate_uefi_table_owner;
+use crate::mm::space_ledger::kernel::paging_space_init;
+use crate::mm::uefi_resolver::kernel::paging_resolve_uefi_identity;
+use crate::storage::{
+    cache_policy_info_record, inactive_root_smoke_descriptor, inactive_root_smoke_mappings,
+    inactive_root_smoke_space_context, inactive_root_smoke_space_info,
+    inactive_root_smoke_target_info, memory_map_info_record, mmio_registry_info_record,
+    page_access_info_record, page_allocator_info_record, page_allocator_root_smoke_context,
+    paging_info_record, paging_root_set_info_record, paging_uefi_resolver_context,
+};
 
 fn print(text: &'static CStr) {
     // SAFETY: the serial port is ready, and the text ends in a zero.

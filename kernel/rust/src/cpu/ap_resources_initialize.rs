@@ -168,45 +168,26 @@ pub fn verify_active_alias_extent(
 }
 
 #[cfg(not(test))]
+use crate::mm::page_access::{
+    page_access_owner_contains, page_access_register_verified, page_access_zero_owned,
+};
+#[cfg(not(test))]
+use crate::mm::smp_gate::kernel::paging_smp_reclamation_allowed;
+#[cfg(not(test))]
+use crate::mm::space_checks::kernel::paging_space_validate_pair;
+#[cfg(not(test))]
+use crate::mm::space_ledger::kernel::paging_space_validate_ledger;
+#[cfg(not(test))]
+use crate::mm::walk::kernel::{paging_capture_context, paging_walk_virtual};
+#[cfg(not(test))]
+use crate::storage::{
+    ap_trampoline_resources_init_debug_effective_flags,
+    ap_trampoline_resources_init_debug_leaf_entry, ap_trampoline_resources_init_debug_owner_check,
+    ap_trampoline_resources_init_debug_page_size, ap_trampoline_resources_init_debug_stage,
+};
+#[cfg(not(test))]
 unsafe extern "sysv64" {
-    fn paging_capture_context(info: *mut PagingInfo, cpu: *const CpuInfo) -> u32;
     fn paging_global_lock_is_owned() -> u32;
-    fn paging_smp_reclamation_allowed() -> u32;
-    fn page_access_register_verified(
-        access_info: u64,
-        allocator: u64,
-        virtual_base: u64,
-        physical_base: u64,
-        page_count: u64,
-        owner: u32,
-    ) -> u32;
-    fn page_access_zero_owned(
-        access_info: u64,
-        allocator: u64,
-        physical_base: u64,
-        page_count: u64,
-        owner: u32,
-    ) -> u32;
-    fn page_access_owner_contains(
-        allocator: u64,
-        physical_start: u64,
-        physical_end: u64,
-        owner: u32,
-    ) -> u32;
-    fn paging_space_validate_pair(info: u64, context: u64) -> u32;
-    fn paging_space_validate_ledger(info: u64, context: u64) -> u32;
-    fn paging_walk_virtual(
-        info: *mut PagingInfo,
-        address: u64,
-        resolver: u64,
-        cookie: u64,
-        out: *mut PagingResult,
-    ) -> u32;
-    static mut ap_trampoline_resources_init_debug_stage: u32;
-    static mut ap_trampoline_resources_init_debug_effective_flags: u32;
-    static mut ap_trampoline_resources_init_debug_page_size: u64;
-    static mut ap_trampoline_resources_init_debug_leaf_entry: u64;
-    static mut ap_trampoline_resources_init_debug_owner_check: u32;
 }
 
 #[cfg(not(test))]
@@ -1338,8 +1319,7 @@ pub extern "sysv64" fn ap_trampoline_resources_init_validate_lock() -> u32 {
 
     // SAFETY: both helpers are existing, read-only kernel lock/barrier queries.
     let lock_owned = unsafe { paging_global_lock_is_owned() };
-    // SAFETY: the query reports whether SMP reclamation is currently safe.
-    let reclamation_allowed = unsafe { paging_smp_reclamation_allowed() };
+    let reclamation_allowed = paging_smp_reclamation_allowed();
     u32::from(!initializer_lock_gate_is_valid(
         rflags,
         lock_owned,
@@ -2741,15 +2721,12 @@ fn accumulate_registry_row_matches(
 }
 
 #[cfg(not(test))]
-unsafe extern "sysv64" {
-    static mut ap_trampoline_resources_init_debug_row_index: u32;
-    static mut ap_trampoline_resources_init_debug_row_address: u64;
-    static mut ap_trampoline_resources_init_debug_row_virtual: u64;
-    static mut ap_trampoline_resources_init_debug_row_physical: u64;
-    static mut ap_trampoline_resources_init_debug_row_pages: u64;
-    static mut ap_trampoline_resources_init_debug_row_owner: u32;
-    static mut ap_trampoline_resources_init_debug_row_flags: u32;
-}
+use crate::storage::{
+    ap_trampoline_resources_init_debug_row_address, ap_trampoline_resources_init_debug_row_flags,
+    ap_trampoline_resources_init_debug_row_index, ap_trampoline_resources_init_debug_row_owner,
+    ap_trampoline_resources_init_debug_row_pages, ap_trampoline_resources_init_debug_row_physical,
+    ap_trampoline_resources_init_debug_row_virtual,
+};
 
 /// Publish a bounded initializer diagnostic stage in its cell.
 ///

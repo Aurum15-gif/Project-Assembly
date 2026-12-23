@@ -282,18 +282,18 @@ pub unsafe fn switch_active_root(
 }
 
 #[cfg(not(test))]
-mod kernel {
+pub(crate) mod kernel {
     use super::ActivationPlatform;
     use crate::mm::root_set_lifecycle::LifecyclePlatform;
 
+    use crate::cpu::cpuid::paging_smp_current_apic_id;
+    use crate::mm::root_set_init::kernel::paging_validate_uefi_table_owner;
+    use crate::mm::smp_gate::kernel::paging_smp_mutations_allowed;
+    use crate::mm::smp_membership::kernel::paging_smp_bsp_root_handoff;
+    use crate::storage::paging_smp_info_record;
     extern "sysv64" {
-        static paging_smp_info_record: [u32; 4];
-        fn paging_validate_uefi_table_owner(table: u64, owner: u32, map: u64) -> u32;
-        fn paging_smp_current_apic_id() -> u32;
-        fn paging_smp_bsp_root_handoff(info: u64, apic_id: u32, root: u64, generation: u64) -> u32;
         fn paging_global_lock_try_acquire() -> u32;
         fn paging_global_lock_release();
-        fn paging_smp_mutations_allowed() -> u32;
     }
 
     struct Kernel;
@@ -318,8 +318,7 @@ mod kernel {
             unsafe { crate::mm::root_set_validate::validate(&crate::mm::root_set_validate::kernel::Kernel, set) }
         }
         fn mutations_allowed(&mut self) -> bool {
-            // SAFETY: queries the SMP coordinator.
-            unsafe { paging_smp_mutations_allowed() != 0 }
+            paging_smp_mutations_allowed() != 0
         }
         fn cr3(&self) -> u64 {
             let cr3: u64;

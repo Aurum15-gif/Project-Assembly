@@ -636,41 +636,26 @@ pub extern "sysv64" fn ap_trampoline_validate_canonical() {
 }
 
 #[cfg(not(test))]
-mod kernel {
+pub(crate) mod kernel {
     use super::{validate_page, validate_root, Note, Platform, PAGING_ERROR_INPUT, PAGING_INFO_SIZE};
     use crate::mm::records::PagingResult;
 
-    extern "sysv64" {
-        fn paging_walk_virtual(info: u64, address: u64, resolver: u64, cookie: u64, out: *mut PagingResult) -> u32;
-        fn cache_policy_range_is_wb(info: u64, base: u64, length: u64) -> u32;
-        fn page_access_owner_contains(allocator: u64, start: u64, end: u64, owner: u32) -> u32;
-    }
+    use crate::cache_policy::cache_policy_range_is_wb;
+    use crate::mm::page_access::page_access_owner_contains;
+    use crate::mm::walk::kernel::paging_walk_virtual;
 
-    extern "C" {
-        static mut ap_startup_root_validate_stage: u32;
-        static mut ap_startup_page_validate_stage: u32;
-        static mut ap_startup_code_range_stage: u32;
-        static mut ap_startup_page_descriptor_index: u32;
-        static mut ap_startup_page_descriptor_flags: u32;
-        static mut ap_startup_page_descriptor_type: u32;
-        static mut ap_startup_page_descriptor_base: u64;
-        static mut ap_startup_page_descriptor_length: u64;
-        static mut ap_startup_page_descriptor_attributes: u64;
-        static mut ap_startup_page_walk_status: u32;
-        static mut ap_startup_page_walk_physical: u64;
-        static mut ap_startup_page_walk_size: u64;
-        static mut ap_startup_page_walk_flags: u64;
-        static mut ap_startup_owned_actual_physical: u64;
-        static mut ap_startup_owned_virtual_page: u64;
-        static mut ap_startup_owned_owner: u32;
-        static mut ap_startup_owned_expected_physical: u64;
-        static mut ap_startup_owned_owner_status: u32;
-        static mut ap_startup_code_physical: u64;
-        static mut ap_startup_kernel_reservation_count: u32;
-        static mut ap_startup_kernel_reservation_base: u64;
-        static mut ap_startup_kernel_reservation_length: u64;
-        static mut ap_startup_kernel_reservation_match_count: u32;
-    }
+    use crate::storage::{
+        ap_startup_code_physical, ap_startup_code_range_stage, ap_startup_kernel_reservation_base,
+        ap_startup_kernel_reservation_count, ap_startup_kernel_reservation_length,
+        ap_startup_kernel_reservation_match_count, ap_startup_owned_actual_physical,
+        ap_startup_owned_expected_physical, ap_startup_owned_owner, ap_startup_owned_owner_status,
+        ap_startup_owned_virtual_page, ap_startup_page_descriptor_attributes,
+        ap_startup_page_descriptor_base, ap_startup_page_descriptor_flags,
+        ap_startup_page_descriptor_index, ap_startup_page_descriptor_length,
+        ap_startup_page_descriptor_type, ap_startup_page_validate_stage, ap_startup_page_walk_flags,
+        ap_startup_page_walk_physical, ap_startup_page_walk_size, ap_startup_page_walk_status,
+        ap_startup_root_validate_stage,
+    };
 
     fn put32(address: u64, value: u32) {
         // SAFETY: a 4-byte diagnostic global exported by the startup code.
@@ -697,7 +682,7 @@ mod kernel {
             let mut result = PagingResult::default();
             // SAFETY: private records; the resolver comes from the validated context.
             let status =
-                unsafe { paging_walk_virtual(copy.as_mut_ptr() as u64, address, resolver, cookie, &mut result) };
+                unsafe { paging_walk_virtual(copy.as_mut_ptr().cast(), address, resolver, cookie, &mut result) };
             if status == 0 {
                 Ok(result)
             } else {
@@ -706,7 +691,7 @@ mod kernel {
         }
         fn range_is_wb(&mut self, policy: u64, base: u64, length: u64) -> u32 {
             // SAFETY: `policy` is the validated cache-policy snapshot.
-            unsafe { cache_policy_range_is_wb(policy, base, length) }
+            unsafe { cache_policy_range_is_wb(policy as *const _, base, length) }
         }
         fn owner_contains(&mut self, allocator: u64, start: u64, end: u64, owner: u32) -> u32 {
             // SAFETY: `allocator` is the validated allocator record.

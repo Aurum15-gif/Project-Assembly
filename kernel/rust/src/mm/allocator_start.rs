@@ -15,15 +15,11 @@ const MAX_FREE_RANGES: u32 = 1024;
 const MAX_OWNERS: u32 = 256;
 const MAX_ACCESSES: u32 = 256;
 
-extern "sysv64" {
-    static memory_usable_info_record: u8;
-    static page_allocator_info_record: u8;
-    static page_allocator_free_ranges: u8;
-    static page_allocator_owners: u8;
-    static page_access_info_record: u8;
-    static page_access_ranges: u8;
-    static paging_info_record: u8;
-}
+use crate::storage::{
+    memory_usable_info_record, page_access_info_record, page_access_ranges,
+    page_allocator_free_ranges, page_allocator_info_record, page_allocator_owners,
+    paging_info_record,
+};
 
 fn print(text: &'static CStr) {
     // SAFETY: the serial port is ready, and the text ends in a zero.

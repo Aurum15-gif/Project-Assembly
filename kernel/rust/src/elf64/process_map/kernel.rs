@@ -8,7 +8,6 @@ use crate::mm::{
     allocator_claim::page_allocator_allocate,
     allocator_mapping::{page_allocator_mapping_resolve_direct_alias, page_allocator_mapping_resolve_direct_alias_one},
     allocator_owner_validation::{page_allocator_validate_mapping_owner_claim, page_allocator_validate_table_owner_claim},
-    allocator_tables::Allocation,
     direct_map_install::{
         InstallContext as DirectMapInstallContext, InstallInfo as DirectMapInstallInfo,
         PageAllocatorInfo, TableAllocContext, TableAllocCookie,
@@ -32,35 +31,31 @@ const MAX_TABLES: usize = 256;
 const ACCESS_CAPACITY: u32 = 256;
 const DESTROYED: u32 = 1 << 5;
 
+use crate::mm::alias_guard::paging_global_mutation_lock;
+use crate::mm::allocator_tables::kernel::{
+    page_allocator_mapping_table_allocate, page_allocator_mapping_table_release,
+    page_allocator_process_root_release,
+};
+use crate::mm::direct_map_resolver::kernel::direct_map_resolve_table;
+use crate::mm::plan::kernel::paging_plan_map_4k;
+use crate::mm::root_set_finalize::kernel::paging_root_set_finalize_retired;
+use crate::mm::root_set_lifecycle::kernel::{
+    paging_root_set_register_inactive, paging_root_set_retire_inactive,
+};
+use crate::mm::space_checks::kernel::paging_space_validate_pair;
+use crate::mm::space_ledger::kernel::{paging_space_init, paging_space_validate_ledger};
+use crate::mm::space_ops::kernel::paging_space_register_verified;
 extern "sysv64" {
-    static paging_global_mutation_lock: u64;
     fn paging_global_lock_try_acquire() -> u32;
     fn paging_global_lock_release();
-    fn direct_map_resolve_table(page: u64, context: u64) -> u64;
-    fn page_allocator_mapping_table_allocate(owner: u32, cookie: u64) -> Allocation;
-    fn page_allocator_mapping_table_release(page: u64, owner: u32, cookie: u64) -> u32;
-    fn page_allocator_process_root_release(root: u64, owner: u32, info: u64) -> u32;
-    fn paging_root_set_register_inactive(set: u64, source: u64) -> u32;
-    fn paging_space_init(info: u64, rows: u64, capacity: u32, context: u64) -> u32;
-    fn paging_plan_map_4k(edit: u64, va: u64, pa: u64, flags: u32, out: *mut PagingEditPlan) -> u32;
-    fn paging_space_register_verified(info: u64, context: u64, request: u64) -> u32;
-    fn paging_root_set_retire_inactive(set: u64, root: u64, info: u64, context: u64) -> u32;
-    fn paging_root_set_finalize_retired(context: u64) -> u32;
-    fn paging_space_validate_pair(info: u64, context: u64) -> u32;
-    fn paging_space_validate_ledger(info: u64, context: u64) -> u32;
 }
 
-extern "C" {
-    static mut direct_map_edit_context: PagingEditContext;
-    static mut direct_map_commit_context: PagingCommitContext;
-    static mut direct_map_install_context: DirectMapInstallContext;
-    static mut boot_map_edit_context: PagingEditContext;
-    static mut boot_map_commit_context: PagingCommitContext;
-    static mut boot_map_context_record: ProcessBootMapContext;
-    static mut address_space_mapping_owner_context_record: MappingOwnerContext;
-    static mut kernel_process_direct_map_install_info: DirectMapInstallInfo;
-    static mut kernel_process_address_space_build_info: KernelMapBuildInfo;
-}
+use crate::storage::{
+    address_space_mapping_owner_context_record, boot_map_commit_context, boot_map_context_record,
+    boot_map_edit_context, direct_map_commit_context, direct_map_edit_context,
+    direct_map_install_context, kernel_process_address_space_build_info,
+    kernel_process_direct_map_install_info,
+};
 
 #[repr(C, align(16))]
 struct Workspace {

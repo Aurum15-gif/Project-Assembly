@@ -65,13 +65,13 @@ unsafe fn install(p: &impl Platform, info: u64, sender: u64, cookie: u64) -> u32
 }
 
 #[cfg(target_os = "none")]
-mod kernel {
+pub(crate) mod kernel {
     use super::*;
 
+    use crate::cpu::cpuid::paging_smp_current_apic_id;
+    use crate::mm::smp_gate::kernel::paging_smp_reclamation_allowed;
     extern "sysv64" {
         fn paging_global_lock_is_owned() -> u32;
-        fn paging_smp_current_apic_id() -> u32;
-        fn paging_smp_reclamation_allowed() -> u32;
     }
 
     struct Kernel;
@@ -85,12 +85,10 @@ mod kernel {
             unsafe { paging_global_lock_is_owned() != 0 }
         }
         fn apic_id(&self) -> u32 {
-            // SAFETY: read-only discovery on the executing CPU.
-            unsafe { paging_smp_current_apic_id() }
+            paging_smp_current_apic_id()
         }
         fn idle(&self) -> bool {
-            // SAFETY: the caller owns the lock and the gate only reads inventory.
-            unsafe { paging_smp_reclamation_allowed() != 0 }
+            paging_smp_reclamation_allowed() != 0
         }
     }
 

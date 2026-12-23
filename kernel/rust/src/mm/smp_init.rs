@@ -209,7 +209,7 @@ unsafe fn write_inventory(c: Context, cpus: &Inventory, bsp: u32, mode: &PagingI
 }
 
 #[cfg(target_os = "none")]
-mod kernel {
+pub(crate) mod kernel {
     use super::*;
     use core::sync::atomic::AtomicU64;
 
@@ -220,11 +220,11 @@ mod kernel {
     #[no_mangle]
     pub static paging_smp_global_info_pointer: AtomicU64 = AtomicU64::new(0);
 
+    use crate::cpu::cpuid::paging_smp_current_apic_id;
+    use crate::mm::root_set_validate::kernel::paging_root_set_validate_locked;
     extern "sysv64" {
-        fn paging_smp_current_apic_id() -> u32;
         fn paging_global_lock_try_acquire() -> u32;
         fn paging_global_lock_release();
-        fn paging_root_set_validate_locked(set: u64) -> u32;
     }
 
     // Keep references to the three exported ABI words RIP-relative.
@@ -246,8 +246,7 @@ mod kernel {
         }
         fn published(&self) -> u64 { crate::mm::smp_lookup::published() }
         fn current_id(&self) -> u32 {
-            // SAFETY: read-only identification of the executing CPU.
-            unsafe { paging_smp_current_apic_id() }
+            paging_smp_current_apic_id()
         }
         fn cr3(&self) -> u64 {
             let value: u64;

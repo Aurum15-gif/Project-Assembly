@@ -233,16 +233,22 @@ core::arch::global_asm!(
 );
 
 #[cfg(not(test))]
+use crate::cpu::transition_capture::arch_capture_transition_state;
+#[cfg(not(test))]
+use crate::mm::root_set_lifecycle::kernel::paging_root_set_register_inactive;
+#[cfg(not(test))]
+use crate::mm::root_set_validate::kernel::paging_root_set_validate_locked;
+#[cfg(not(test))]
+use crate::mm::space_checks::kernel::paging_space_validate_pair;
+#[cfg(not(test))]
+use crate::mm::space_ledger::kernel::paging_space_validate_ledger;
+#[cfg(not(test))]
+use crate::mm::space_ops::kernel::paging_space_seal_for_activation;
+#[cfg(not(test))]
 unsafe extern "sysv64" {
     fn address_space_build_range_set_stage(stage: u32);
-    fn paging_space_validate_pair(info: u64, context: u64) -> u32;
-    fn paging_space_validate_ledger(info: u64, context: u64) -> u32;
     fn paging_global_lock_try_acquire() -> u32;
     fn paging_global_lock_release();
-    fn paging_root_set_validate_locked(set: u64) -> u32;
-    fn paging_root_set_register_inactive(set: u64, source: u64) -> u32;
-    fn arch_capture_transition_state(out_state: u64) -> u32;
-    fn paging_space_seal_for_activation(info: u64, context: u64, generation: u64) -> u32;
 }
 
 
@@ -4731,21 +4737,16 @@ trait LedgerChunkPlatform {
 }
 
 #[cfg(not(test))]
-unsafe extern "sysv64" {
-    fn address_space_build_validate_mapping_owner(
-        page: u64, owner: u32, flags: u32, context: u64,
-    ) -> u32;
-    fn paging_space_register_verified(info: u64, context: u64, request: u64) -> u32;
-    static mut address_space_build_stage: u32;
-    static mut address_space_build_ledger_range: u32;
-    static mut address_space_build_ledger_error: u32;
-    static mut address_space_ledger_validator_seen: u64;
-    static mut address_space_ledger_cookie_seen: u64;
-    static mut address_space_ledger_pa_seen: u64;
-    static mut address_space_ledger_owner_seen: u32;
-    static mut address_space_ledger_flags_seen: u32;
-    static mut address_space_ledger_return_seen: u32;
-}
+use crate::address_space::owner::kernel::address_space_build_validate_mapping_owner;
+#[cfg(not(test))]
+use crate::mm::space_ops::kernel::paging_space_register_verified;
+#[cfg(not(test))]
+use crate::storage::{
+    address_space_build_ledger_error, address_space_build_ledger_range, address_space_build_stage,
+    address_space_ledger_cookie_seen, address_space_ledger_flags_seen,
+    address_space_ledger_owner_seen, address_space_ledger_pa_seen, address_space_ledger_return_seen,
+    address_space_ledger_validator_seen,
+};
 
 #[cfg(not(test))]
 struct NativeLedgerChunkPlatform;
@@ -5101,9 +5102,7 @@ trait LedgerOwnerProbePlatform {
 }
 
 #[cfg(not(test))]
-unsafe extern "sysv64" {
-    static mut address_space_build_owner_probe_status: u32;
-}
+use crate::storage::address_space_build_owner_probe_status;
 
 #[cfg(not(test))]
 struct NativeLedgerOwnerProbePlatform;

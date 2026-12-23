@@ -265,13 +265,13 @@ unsafe fn owned_extent(
 }
 
 #[cfg(not(test))]
-mod kernel {
+pub(crate) mod kernel {
     use super::{bind, Platform};
 
+    use crate::cpu::ap_trampoline_validate::kernel::ap_trampoline_validate_root;
+    use crate::mm::page_access::page_access_owner_contains;
     extern "sysv64" {
         fn paging_global_lock_is_owned() -> u32;
-        fn page_access_owner_contains(allocator: u64, start: u64, end: u64, owner: u32) -> u32;
-        fn ap_trampoline_validate_root(request: u64) -> u32;
     }
 
     struct Kernel;

@@ -216,16 +216,16 @@ pub unsafe fn validate(platform: &mut impl PolicyPlatform, context: u64, plan: u
 }
 
 #[cfg(not(test))]
-mod kernel {
+pub(crate) mod kernel {
     use super::*;
 
+    use crate::boot_map::boot_map_target_validate;
+    use crate::mm::alias_guard::paging_global_mutation_lock;
+    use crate::mm::root_set_validate::kernel::paging_root_set_validate_locked;
+    use crate::mm::smp_gate::kernel::paging_smp_mutations_allowed;
+    use crate::storage::paging_root_set_info_record;
     extern "sysv64" {
-        static paging_global_mutation_lock: u64;
-        static paging_root_set_info_record: PagingRootSetInfo;
-        fn boot_map_target_validate(page: u64, owner: u32, flags: u32, row: u64) -> u32;
         fn paging_global_lock_is_owned() -> u32;
-        fn paging_smp_mutations_allowed() -> u32;
-        fn paging_root_set_validate_locked(info: *const PagingRootSetInfo) -> u32;
     }
 
     struct Kernel;
@@ -249,14 +249,13 @@ mod kernel {
         }
 
         fn smp_mutations_allowed(&mut self) -> bool {
-            // SAFETY: reads SMP shootdown state; no side effects.
-            unsafe { paging_smp_mutations_allowed() != 0 }
+            paging_smp_mutations_allowed() != 0
         }
 
         fn root_descriptors(&mut self) -> Option<&[PagingRootDescriptor]> {
             let info = root_set_address();
             // SAFETY: validates the kernel's root-set record under the lock.
-            if unsafe { paging_root_set_validate_locked(info) } == 0 {
+            if unsafe { paging_root_set_validate_locked(info as u64) } == 0 {
                 return None;
             }
             // SAFETY: a validated root set names `count` readable descriptors.

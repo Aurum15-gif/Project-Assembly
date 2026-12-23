@@ -161,11 +161,10 @@ fn capture_for_read(
 }
 
 #[cfg(not(test))]
+use crate::mm::walk::kernel::{paging_capture_context, paging_walk_virtual};
+#[cfg(not(test))]
 extern "sysv64" {
     fn paging_global_lock_is_owned() -> u32;
-    fn paging_capture_context(snapshot: *mut u64, cpu: u64) -> u32;
-    fn paging_walk_virtual(snapshot: *const u64, address: u64, resolver: u64, cookie: u64,
-                           result: *mut super::pcie_ecam_leaf::Walk) -> u32;
 }
 
 /// # Safety
@@ -181,7 +180,6 @@ pub unsafe extern "sysv64" fn pcie_ecam_read_checked(
     use super::pcie_ecam_claim::pcie_ecam_matches_claim;
     use super::pcie_ecam_leaf::{authorize_mapping, pcie_ecam_finish_read, ReadResult, Walk};
     use super::pcie_ecam_uc::pcie_ecam_validate_uc_aperture;
-    use crate::direct_call::direct_call;
 
     let flags: u64;
     // SAFETY: balanced push/pop reads RFLAGS without modifying IF.
@@ -191,9 +189,9 @@ pub unsafe extern "sysv64" fn pcie_ecam_read_checked(
     let snapshot = capture_for_read(
         flags,
         // SAFETY: read-only lock ownership query with no arguments.
-        || unsafe { direct_call!(paging_global_lock_is_owned) as u32 != 0 },
+        || unsafe { paging_global_lock_is_owned() != 0 },
         // SAFETY: PAGING_INFO is 64 bytes and the CPU snapshot is live.
-        |out| unsafe { direct_call!(paging_capture_context, out.as_mut_ptr(), c.cpu) as u32 == 0 },
+        |out| unsafe { paging_capture_context(out.as_mut_ptr().cast(), c.cpu as *const _) == 0 },
         // SAFETY: the checked inventory, CPU and cache records are stable.
         || unsafe {
             pcie_ecam_validate_uc_aperture(
@@ -229,8 +227,9 @@ pub unsafe extern "sysv64" fn pcie_ecam_read_checked(
     let mut walk = Walk::default();
     // SAFETY: live captured root, trusted resolver and writable PAGING_RESULT.
     let status = unsafe {
-        direct_call!(paging_walk_virtual, snapshot.as_ptr(), address, c.resolver,
-                   c.cookie, &mut walk as *mut Walk) as u32
+        paging_walk_virtual(
+            snapshot.as_ptr().cast_mut().cast(), address, c.resolver, c.cookie, (&raw mut walk).cast(),
+        )
     };
     if status != 0 {
         return ReadResult::error(6);

@@ -97,7 +97,7 @@ unsafe fn check(info: &Info, active: u64) -> bool {
 }
 
 #[cfg(target_os = "none")]
-mod kernel {
+pub(crate) mod kernel {
     use super::*;
     use crate::mm::root_set_validate::{active_physical, kernel::Kernel, ValidatePlatform};
 

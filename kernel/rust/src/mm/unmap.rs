@@ -471,19 +471,19 @@ unsafe fn update_ledger(info: u64, index: u64, row_address: u64, row: &PagingSpa
 pub(crate) use kernel::paging_space_unmap_page;
 
 #[cfg(not(test))]
-mod kernel {
+pub(crate) mod kernel {
     use super::*;
 
+    use crate::mm::alias_guard::paging_global_mutation_lock;
+    use crate::mm::space_checks::kernel::{
+        paging_space_check_active_snapshot, paging_space_checked_table_resolver,
+        paging_space_ranges_disjoint, paging_space_validate_pair,
+    };
+    use crate::mm::space_ledger::kernel::paging_space_validate_ledger;
+    use crate::mm::walk::kernel::paging_walk_virtual;
     extern "sysv64" {
-        static paging_global_mutation_lock: u64;
         fn paging_global_lock_try_acquire() -> u32;
         fn paging_global_lock_release();
-        fn paging_space_ranges_disjoint(a: u64, a_len: u64, b: u64, b_len: u64) -> u32;
-        fn paging_space_validate_pair(info: u64, space: u64) -> u32;
-        fn paging_space_validate_ledger(info: u64, space: u64) -> u32;
-        fn paging_space_check_active_snapshot(active: u64) -> u32;
-        fn paging_space_checked_table_resolver(table: u64, space: u64) -> u64;
-        fn paging_walk_virtual(info: u64, virtual_address: u64, resolver: u64, cookie: u64, out: *mut PagingResult) -> u32;
     }
 
     type TargetValidator = unsafe extern "sysv64" fn(u64, u32, u32, u64) -> u32;
@@ -545,7 +545,7 @@ mod kernel {
 
         fn walk(&mut self, info: u64, virtual_address: u64, resolver: u64, cookie: u64, out: *mut PagingResult) -> u32 {
             // SAFETY: read-only walk into a local result.
-            unsafe { paging_walk_virtual(info, virtual_address, resolver, cookie, out) }
+            unsafe { paging_walk_virtual(info as *mut _, virtual_address, resolver, cookie, out) }
         }
 
         fn target_valid(&mut self, validator: u64, physical: u64, owner: u32, map_flags: u32, cookie: u64) -> bool {

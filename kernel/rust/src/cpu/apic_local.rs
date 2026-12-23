@@ -295,13 +295,10 @@ unsafe fn probe_checked(cpu: u64, madt: u64, out: u64, platform: &mut impl Platf
 }
 
 #[cfg(not(test))]
-mod kernel {
+pub(crate) mod kernel {
     use super::{enable_local, probe_bsp, start_local_timer, Platform};
 
-    extern "C" {
-        static apic_info_record: u8;
-        static lapic_mapping_status: u8;
-    }
+    use crate::storage::{apic_info_record, lapic_mapping_status};
 
     struct Kernel;
 

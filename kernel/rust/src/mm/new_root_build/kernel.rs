@@ -39,71 +39,38 @@ const ACCESS_ERROR_LEDGER: u32 = 7;
 /// The build stage before the build has started.
 const STAGE_BEFORE_BUILD: u32 = 0x100;
 
-extern "sysv64" {
-    static paging_info_record: u8;
-    static paging_uefi_resolver_context: u8;
-    static paging_global_mutation_lock: u8;
-    static cache_policy_info_record: u8;
-    static mmio_registry_info_record: u8;
-    static page_allocator_info_record: u8;
-    static page_access_info_record: u8;
-    static apic_info_record: u8;
-    static nvme_info_record: u64;
-    static nvme_claim_status: u32;
-    static xhci_info_record: PciXhciInfo;
-    static xhci_claim_status: u32;
-    static paging_root_set_info_record: u8;
-    static inactive_root_smoke_target_info: u8;
-    static inactive_root_smoke_descriptor: u8;
-    static inactive_root_smoke_space_info: u8;
-    static inactive_root_smoke_space_context: u8;
-    static direct_map_info_record: u8;
-    static direct_map_table_pages: u8;
-    static direct_map_table_cookie: u8;
-    static direct_map_alias_context: u8;
-    static direct_map_edit_context: u8;
-    static direct_map_commit_context: u8;
-    static direct_map_table_alloc_context: u8;
-    static direct_map_install_context: u8;
-    static direct_map_install_plan_scratch: u8;
-    static direct_map_install_info: u8;
-    static direct_map_install_lock: u8;
-    static boot_map_edit_context: u8;
-    static boot_map_commit_context: u8;
-    static boot_map_context_record: u8;
-    static boot_map_install_info_record: u8;
-    static boot_map_install_lock: u8;
-    static boot_map_plan_info_record: u8;
-    static boot_map_ranges: u8;
-    static address_space_mapping_owner_context_record: u8;
-    static address_space_build_context_record: u8;
-    static address_space_build_info_record: u8;
-    static address_space_activation_report_record: u8;
-    static address_space_activation_stage_record: u32;
-    static mut address_space_build_stage: u32;
-    static address_space_build_ledger_range: u32;
-    static address_space_build_ledger_error: u32;
-    static address_space_build_owner_detail: u32;
-    static address_space_build_owner_pa: u64;
-    static address_space_build_owner_owner: u32;
-    static address_space_build_owner_flags: u32;
-    static address_space_build_owner_probe_status: u32;
-    static address_space_build_owner_call_count: u32;
-    static address_space_build_owner_callback_result: u32;
-    static address_space_ledger_validator_seen: u64;
-    static address_space_ledger_cookie_seen: u64;
-    static address_space_ledger_pa_seen: u64;
-    static address_space_ledger_owner_seen: u32;
-    static address_space_ledger_flags_seen: u32;
-    static address_space_ledger_return_seen: u32;
-    fn paging_resolve_uefi_identity(page: u64, context: u64) -> u64;
-    fn direct_map_install_target_validate(physical: u64, owner: u32, map_flags: u32, info: u64) -> u64;
-    fn page_allocator_validate_table_owner_claim(physical: u64, owner: u32, info: u64) -> u32;
-    fn page_allocator_mapping_resolve_writable_alias(physical: u64, context: u64) -> u64;
-    fn page_allocator_mapping_table_allocate();
-    fn page_allocator_mapping_table_release(page: u64, owner: u32, cookie: u64) -> u32;
-    fn paging_root_set_prepare_kernel_activation(set: u64, root: u64, generation: u64) -> u32;
-}
+use crate::mm::alias_guard::paging_global_mutation_lock;
+use crate::mm::allocator_mapping::page_allocator_mapping_resolve_writable_alias;
+use crate::mm::allocator_owner_validation::page_allocator_validate_table_owner_claim;
+use crate::mm::allocator_tables::kernel::{
+    page_allocator_mapping_table_allocate, page_allocator_mapping_table_release,
+};
+use crate::mm::direct_map_estimate::kernel::direct_map_install_target_validate;
+use crate::mm::root_set_activation::kernel::paging_root_set_prepare_kernel_activation;
+use crate::mm::uefi_resolver::kernel::paging_resolve_uefi_identity;
+use crate::storage::{
+    address_space_activation_report_record, address_space_activation_stage_record,
+    address_space_build_context_record, address_space_build_info_record,
+    address_space_build_ledger_error, address_space_build_ledger_range,
+    address_space_build_owner_call_count, address_space_build_owner_callback_result,
+    address_space_build_owner_detail, address_space_build_owner_flags,
+    address_space_build_owner_owner, address_space_build_owner_pa,
+    address_space_build_owner_probe_status, address_space_build_stage,
+    address_space_ledger_cookie_seen, address_space_ledger_flags_seen,
+    address_space_ledger_owner_seen, address_space_ledger_pa_seen, address_space_ledger_return_seen,
+    address_space_ledger_validator_seen, address_space_mapping_owner_context_record,
+    apic_info_record, boot_map_commit_context, boot_map_context_record, boot_map_edit_context,
+    boot_map_install_info_record, boot_map_install_lock, boot_map_plan_info_record, boot_map_ranges,
+    cache_policy_info_record, direct_map_alias_context, direct_map_commit_context,
+    direct_map_edit_context, direct_map_info_record, direct_map_install_context,
+    direct_map_install_info, direct_map_install_lock, direct_map_install_plan_scratch,
+    direct_map_table_alloc_context, direct_map_table_cookie, direct_map_table_pages,
+    inactive_root_smoke_descriptor, inactive_root_smoke_space_context,
+    inactive_root_smoke_space_info, inactive_root_smoke_target_info, mmio_registry_info_record,
+    nvme_claim_status, nvme_info_record, page_access_info_record, page_allocator_info_record,
+    paging_info_record, paging_root_set_info_record, paging_uefi_resolver_context,
+    xhci_claim_status, xhci_info_record,
+};
 
 macro_rules! word {
     ($symbol:path, $kind:ty) => {{

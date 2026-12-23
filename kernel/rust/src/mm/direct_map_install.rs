@@ -636,14 +636,14 @@ unsafe fn build(p: &mut impl InstallPlatform, c: &InstallContext, info: &Record)
 mod kernel {
     use super::{InstallPlatform, PagingEditPlan, PagingResult};
 
+    use crate::mm::direct_map_cache::kernel::direct_map_validate_cache;
+    use crate::mm::direct_map_estimate::kernel::direct_map_install_target_validate;
+    use crate::mm::full::kernel::paging_commit_map_full;
+    use crate::mm::plan::kernel::paging_plan_map_4k;
+    use crate::mm::walk::kernel::paging_walk_virtual;
     extern "sysv64" {
         fn paging_global_lock_try_acquire() -> u32;
         fn paging_global_lock_release();
-        fn direct_map_validate_cache(info: u64, policy: u64) -> u32;
-        fn direct_map_install_target_validate(physical: u64, owner: u32, map_flags: u32, info: u64) -> u64;
-        fn paging_plan_map_4k(edit: u64, virtual_address: u64, physical: u64, flags: u32, out: *mut PagingEditPlan) -> u32;
-        fn paging_commit_map_full(context: u64, plan: u64, alloc: u64) -> u32;
-        fn paging_walk_virtual(info: u64, virtual_address: u64, resolver: u64, cookie: u64, out: *mut PagingResult) -> u32;
     }
 
     type Validator = unsafe extern "sysv64" fn(u64, u32, u64) -> u32;
@@ -694,7 +694,7 @@ mod kernel {
 
         fn walk(&mut self, info: u64, virtual_address: u64, resolver: u64, cookie: u64, out: &mut PagingResult) -> u32 {
             // SAFETY: preflighted target paging record and resolver.
-            unsafe { paging_walk_virtual(info, virtual_address, resolver, cookie, out) }
+            unsafe { paging_walk_virtual(info as *mut _, virtual_address, resolver, cookie, out) }
         }
     }
 

@@ -407,13 +407,10 @@ unsafe fn check_madt(madt: u64, apic: u64, base: u64, bsp: u32, target: u32) -> 
 }
 
 #[cfg(not(test))]
-mod kernel {
+pub(crate) mod kernel {
     use super::{prepare, Callback, Platform};
 
-    extern "C" {
-        static mut ap_startup_mailbox_state_first: u32;
-        static mut ap_startup_mailbox_state_second: u32;
-    }
+    use crate::storage::{ap_startup_mailbox_state_first, ap_startup_mailbox_state_second};
 
     struct Kernel;
 
