@@ -133,7 +133,7 @@ closure and fork; they can grow or move with `mremap`, and `MADV_DONTNEED`
 reloads the original file bytes. A page gets its memory when it is first used, and private file pages are
 read then. `MAP_SHARED` mappings alias ext4 snapshot frames for coherent I/O and
 writeback. Resizing a file on the disk that a process has shared-mapped returns `EBUSY`.
-Files of `memfd_create` and shared memory without a file have pages of their own, only for
+Files of `memfd_create`, files in `/dev/shm` and shared memory without a file have pages of their own, only for
 the parts that are used. They can be larger than the memory, and grow and shrink while
 they are mapped, also with `mremap`.
 
@@ -478,13 +478,13 @@ the network ([docs/PROGRAMS.md](docs/PROGRAMS.md)) and limited system calls. `ma
 debian-test` does this with Debian's Chromium.
 
 Discord's own program for Linux updates itself, opens its window and shows the login
-screen, drawn by the processor. That was seen in an emulator with the internet and is not
-tested automatically yet. Missing on the way there, without stopping it: `oom_score_adj` and
+screen, drawn by the processor. `make debian-test` does this if Discord's servers answer
+([docs/DEBIAN_TEST.md](docs/DEBIAN_TEST.md)). Missing on the way there, without stopping it: `oom_score_adj` and
 `/proc/sys/fs/inotify/max_user_watches`, `ptrace` for its crash reports, netlink sockets
-for network changes, the cache for drawn pages ("Gpu Cache Creation failed") and the system's D-Bus. Its
+for network changes, shared mappings of files on the disk that grow while they are mapped, the cache for drawn pages ("Gpu Cache Creation failed") and the system's D-Bus. Its
 microphone, sound and calls have not been tried.
 
-**Test:** Discord (Electron) reaches its login screen.
+**Test:** Discord (Electron) reaches its login screen (`make debian-test`).
 
 ### 7. GPU acceleration
 

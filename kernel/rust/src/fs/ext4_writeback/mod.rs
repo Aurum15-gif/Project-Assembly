@@ -41,6 +41,7 @@ use crate::storage::{
     ext4_namespace, ext4_snapshot_dirty_rows, ext4_writeback_failed, kernel_user_snapshot_dirty,
 };
 use super::ext4_checksum::{crc32c, inode_seed};
+use super::ext4_user::is_in_memory;
 use bytes::{get16, get32, put32};
 use groups::{superblock, Groups};
 use inode::{Inode, Stamp, Times, EXTENTS, INDEXED, ROOT_BYTES};
@@ -265,6 +266,13 @@ impl Row {
     /// A regular file with contents to save.
     fn has_contents(&self) -> bool {
         self.has(dirty::DATA) && self.kind() == KIND_FILE && self.links() != 0 && self.inode() != 0
+            && !self.is_temporary()
+    }
+
+    /// Whether the file is gone after a restart, so that nothing of it is saved.
+    fn is_temporary(&self) -> bool {
+        // SAFETY: the row is one of the table, and saves happen in system calls.
+        self.kind() == KIND_SOCKET || self.kind() == KIND_FILE && unsafe { is_in_memory(self.address) }
     }
 
     fn least_size(&self) -> *mut u32 {
@@ -620,7 +628,8 @@ impl State {
             }
             // SAFETY: forwarded caller contract.
             let bits = row.dirty();
-            if row.kind() != KIND_SOCKET && row.links() != 0 {
+            let is_temporary = row.is_temporary();
+            if !is_temporary && row.links() != 0 {
                 unsafe { self.collect_row(memory, volume, &row)? };
                 continue;
             }
@@ -628,7 +637,7 @@ impl State {
             // A file that lost its name before the first save never got there.
             let is_there = bits & dirty::FRESH == 0
                 && self.groups.has_inode(memory, &mut self.pool, volume, row.inode())?;
-            if held.get(row.index) == Some(&true) && is_there && row.kind() != KIND_SOCKET {
+            if held.get(row.index) == Some(&true) && is_there && !is_temporary {
                 let mut inode = self.groups.inode(memory, &mut self.pool, volume, row.inode())?;
                 inode.set_links(0);
                 inode.set_deleted(next);
@@ -639,7 +648,7 @@ impl State {
                 }
                 continue;
             }
-            // Nothing of a socket or of a file without a name is on the disk,
+            // Nothing of a temporary file or of one without a name is on the disk,
             // but an older file may have had the number.
             self.groups.free_inode(memory, &mut self.pool, volume, &mut self.runs, row.inode(), now)?;
             if let Some(taken) = self.taken.get_mut(row.index) {
@@ -755,7 +764,9 @@ impl State {
             let index = self.block_page(memory, volume, number, block)?;
             let page = self.pool.change(memory, index)?;
             page.0.copy_from_slice(names);
-            if remove_sockets(&mut page.0) {
+            // SAFETY: a live row of the table.
+            let in_memory = unsafe { super::ext4_memory::is_directory(row.address) };
+            if remove_temporary(&mut page.0, in_memory) {
                 let sum = crc32c(seed, page.0.get(..NAMES_END).unwrap_or(&[]));
                 put32(&mut page.0, NAMES_END + 8, sum);
             }
@@ -784,8 +795,9 @@ impl State {
     }
 }
 
-/// Blank the names of sockets in a directory block. Returns whether it had any.
-fn remove_sockets(names: &mut [u8; BLOCK]) -> bool {
+/// Blank the names of temporary files in a directory block. Returns whether it had
+/// any. Without `in_memory` there can only be sockets.
+fn remove_temporary(names: &mut [u8; BLOCK], in_memory: bool) -> bool {
     let mut found = false;
     let mut at = 0;
     while at < NAMES_END {
@@ -793,9 +805,10 @@ fn remove_sockets(names: &mut [u8; BLOCK]) -> bool {
         if length < 8 {
             break;
         }
-        // Only sockets of this session have rows of that kind. Others stay.
-        if get32(names, at) != 0 && names.get(at + 7) == Some(&(KIND_SOCKET as u8))
-            && rows().any(|row| row.kind() == KIND_SOCKET && row.inode() == get32(names, at))
+        // Only files of this session have rows of that kind. Others stay.
+        let kind = names.get(at + 7).copied().map_or(0, u32::from);
+        if get32(names, at) != 0 && (kind == KIND_SOCKET || in_memory && kind == KIND_FILE)
+            && rows().any(|row| row.inode() == get32(names, at) && row.is_temporary())
         {
             put32(names, at, 0);
             found = true;

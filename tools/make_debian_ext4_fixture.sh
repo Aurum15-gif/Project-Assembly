@@ -5,11 +5,14 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CACHE="$ROOT/.debian-fixture"
 IMAGE="$CACHE/nvme-ext4-debian.img"
 SNAPSHOT=https://snapshot.debian.org/archive/debian/20250115T000000Z/
+# Discord's small program for Linux, which fetches the newest version of the large one.
+DISCORD=https://stable.dl2.discordapp.net/distro/app/stable/linux/x64/1.0.177/Discord.tar.gz
+DISCORD_SHA256=25b8b59c2dfd1acd04282ae5bcebfe6ef3adb626126f06e5ac7f90ffbb5c6d74
 if [[ "$EUID" != 0 ]]; then
     echo 'Run sudo make debian-fixture (root is required to preserve Debian file ownership).' >&2
     exit 1
 fi
-for tool in mmdebstrap mkfs.ext4 debugfs chroot truncate; do
+for tool in mmdebstrap mkfs.ext4 debugfs chroot truncate curl setpriv; do
     command -v "$tool" >/dev/null || { echo "Missing $tool" >&2; exit 1; }
 done
 if [[ -L "$CACHE" || ( -e "$CACHE" && ! -d "$CACHE" ) ]]; then
@@ -21,11 +24,12 @@ if [[ -n "${SUDO_UID:-}" && -n "${SUDO_GID:-}" ]]; then
     chown "$SUDO_UID:$SUDO_GID" "$CACHE"
 fi
 WORK="$(mktemp -d "$CACHE/.work.XXXXXX")"
-trap 'rm -rf "$WORK"' EXIT
+FETCHED="$(mktemp -d)"
+trap 'rm -rf "$WORK" "$FETCHED"' EXIT
 CONTENT="$WORK/root"
 export SOURCE_DATE_EPOCH=1736899200
 mmdebstrap --mode=root --architectures=amd64 --variant=minbase \
-    --include=sysvinit-core,login,passwd,util-linux,libpam-modules,udev,weston,firefox-esr,chromium,alsa-utils,dbus-daemon,pipewire,pipewire-pulse,wireplumber,libpulse0,curl,ca-certificates,openssl \
+    --include=sysvinit-core,login,passwd,util-linux,libpam-modules,udev,weston,firefox-esr,chromium,alsa-utils,dbus-daemon,pipewire,pipewire-pulse,wireplumber,libpulse0,libatomic1,libnotify4,libsecret-1-0,curl,ca-certificates,openssl \
     --aptopt='Acquire::Check-Valid-Until "false"' \
     bookworm "$CONTENT" "deb [check-valid-until=no signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] $SNAPSHOT bookworm main"
 # Configure stock init/getty/login; do not replace or patch Debian executables.
@@ -243,14 +247,47 @@ sh /etc/sound-service > $XDG_RUNTIME_DIR/sound-log 2>&1
 MOZ_ENABLE_WAYLAND=1 firefox-esr "$(cat /tmp/page)"
 echo "the browser ended with $?"
 WINDOW
+# Discord starts in place of Firefox and gets to its login screen. Its own list of pages
+# tells when, and the test then looks at the screen.
+cat > "$CONTENT/etc/discord-check" <<'DISCORD'
+cd
+for name in /proc/[0-9]*/comm; do
+    process=${name#/proc/}
+    grep -qsx 'firefox.*' $name && kill ${process%/comm} 2> /dev/null
+done
+export XDG_RUNTIME_DIR=/run/window WAYLAND_DISPLAY=wayland-1 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/window/bus
+.config/discord/app-*/Discord --ozone-platform=wayland --enable-logging=stderr --remote-debugging-port=9333 > /tmp/discord-log 2>&1 &
+end=$(($(date +%s) + $1))
+while test $(date +%s) -lt $end; do
+    curl -s -m 5 http://127.0.0.1:9333/json/list > /tmp/discord-pages
+    grep -q '"url": "https://discord.com/login' /tmp/discord-pages && exit
+    sleep 1
+done
+echo "Discord does not get to its login screen"
+cat /tmp/discord-pages
+tail -n 60 /tmp/discord-log
+exit 1
+DISCORD
 chroot "$CONTENT" /usr/sbin/useradd -m -s /bin/sh -G video,input,audio stage7
 # Disposable local QEMU-only account; no network or host credentials.
 printf 'stage7:rust-test\n' | chroot "$CONTENT" /usr/sbin/chpasswd
+# Discord installs itself in the home of its user.
+curl -fsSL --retry 3 "$DISCORD" -o "$FETCHED/discord.tar.gz"
+sha256sum --check --quiet <<< "$DISCORD_SHA256  $FETCHED/discord.tar.gz"
+mkdir -p "$FETCHED/program" "$FETCHED/home/.config/discord"
+tar -xzf "$FETCHED/discord.tar.gz" -C "$FETCHED/program" --no-same-owner
+updater="$(find "$FETCHED/program" -name updater_bootstrap -type f)"
+chown -R nobody: "$FETCHED"
+(cd "$FETCHED/home" && setpriv --reuid=nobody --regid=nogroup --clear-groups env HOME="$FETCHED/home" \
+    "$updater" "$FETCHED/home/.config/discord" stable --distribution app --no-gui)
+test -x "$(echo "$FETCHED"/home/.config/discord/app-*/Discord)"
+cp -a "$FETCHED/home/.config" "$CONTENT/home/stage7/"
+chown -R --reference="$CONTENT/home/stage7" "$CONTENT/home/stage7/.config"
 ln -s sbin/init "$CONTENT/init"
 printf 'Hello from the Project Rust ext4 test image.\n' > "$CONTENT/hello.txt"
 chmod 0644 "$CONTENT/hello.txt"
 # Fixed package archive, geometry, UUID and hash seed; not a byte-identical image.
-truncate -s 2G "$WORK/debian.img"
+truncate -s 3G "$WORK/debian.img"
 E2FSPROGS_FAKE_TIME="$SOURCE_DATE_EPOCH" mkfs.ext4 -q -F -b 4096 \
     -L PA-STAGE7 -U 5041534d-0000-4000-8000-000000000007 \
     -E hash_seed=5041534d-0000-4000-8000-000000000008,root_owner=0:0 \

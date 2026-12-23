@@ -9,7 +9,7 @@ from qemu_save_test import JOBS, LONGEST_PAUSE, output_fault
 
 def report(**changes: str) -> str:
     lines = {job: f"_PAUSE {LONGEST_PAUSE} of 9000 ms" for job in JOBS} | changes
-    return "\r\n".join(f"PA_{job}{line}" for job, line in lines.items())
+    return "\r\n".join(["PA_MEMORY_KEPT", *(f"PA_{job}{line}" for job, line in lines.items())])
 
 
 class SaveVerdictTests(unittest.TestCase):
@@ -21,6 +21,9 @@ class SaveVerdictTests(unittest.TestCase):
             for line, fault in ((f"_PAUSE {LONGEST_PAUSE + 1} of 9000 ms", "still"), ("_PAUSE 1 of 90 ms", "slow"),
                                 ("_FAILED", "end")):
                 self.assertRegex(output_fault(report(**{job: line})) or "", f"{job}: .*{fault}")
+
+    def test_a_failed_file_in_memory_fails(self) -> None:
+        self.assertRegex(output_fault(report().replace("KEPT", "FAILED")) or "", "MEMORY")
 
 
 if __name__ == "__main__":

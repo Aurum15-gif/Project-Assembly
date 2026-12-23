@@ -1,5 +1,6 @@
 //! /init whose children read files and wait until one is on the disk. Meanwhile,
-//! this process measures the longest time between two of its own turns.
+//! this process measures the longest time between two of its own turns. Before, it
+//! makes a file that must not get there.
 #![no_std]
 #![no_main]
 
@@ -13,10 +14,17 @@ const SCHED_YIELD: u64 = 24;
 const FORK: u64 = 57;
 const WAIT4: u64 = 61;
 const FSYNC: u64 = 74;
+const FTRUNCATE: u64 = 77;
+const RENAME: u64 = 82;
+const MKDIR: u64 = 83;
+const RMDIR: u64 = 84;
 const REBOOT: u64 = 169;
 const CLOCK_GETTIME: u64 = 228;
 const EXIT_GROUP: u64 = 231;
 const O_WRONLY_CREAT_EXCL: u64 = 0o301;
+const O_RDWR_CREAT_EXCL: u64 = 0o302;
+const EBUSY: i64 = -16;
+const EXDEV: i64 = -18;
 const MONOTONIC: u64 = 1;
 const NO_HANG: u64 = 1;
 const PIECE: &[u8] = b"slowlyslowlyslowlyslowlyslowlyslowlyslowlyslowlyslowlyslowly";
@@ -72,6 +80,28 @@ fn exit(code: u64) -> ! {
 fn save() -> bool {
     let file = call(OPEN, [b"/slow\0".as_ptr() as u64, O_WRONLY_CREAT_EXCL, 0o600, 0]);
     file >= 0 && (0..PIECES).all(|_| write(file as u64, PIECE)) && call(FSYNC, [file as u64, 0, 0, 0]) == 0
+}
+
+/// Files in `/dev/shm` exist only in memory. They can be longer than the 256 MiB
+/// for those on the disk, and neither they nor their directory can move.
+fn use_memory() -> bool {
+    const LONG: u64 = 1 << 30;
+    const DIRECTORY: &[u8] = b"/dev/shm\0";
+    const FILE: &[u8] = b"/dev/shm/lost\0";
+    let path = |name: &[u8]| name.as_ptr() as u64;
+    call(MKDIR, [path(b"/dev\0"), 0o755, 0, 0]);
+    call(MKDIR, [path(DIRECTORY), 0o1777, 0, 0]);
+    let file = call(OPEN, [path(FILE), O_RDWR_CREAT_EXCL, 0o600, 0]);
+    let again = call(OPEN, [path(FILE), 0, 0, 0]);
+    let mut found = [0u8; PIECE.len()];
+    file >= 0
+        && call(FTRUNCATE, [file as u64, LONG, 0, 0]) == 0
+        && write(file as u64, PIECE)
+        && call(READ, [again as u64, found.as_mut_ptr() as u64, found.len() as u64, 0]) == PIECE.len() as i64
+        && found == PIECE
+        && call(RENAME, [path(FILE), path(b"/lost\0"), 0, 0]) == EXDEV
+        && call(RENAME, [path(DIRECTORY), path(b"/moved\0"), 0, 0]) == EBUSY
+        && call(RMDIR, [path(DIRECTORY), 0, 0, 0]) == EBUSY
 }
 
 /// Read a file with one call.
@@ -136,6 +166,7 @@ fn measure(name: &[u8], job: fn() -> bool) {
 
 #[no_mangle]
 extern "C" fn _start() -> ! {
+    write(1, if use_memory() { b"PA_MEMORY_KEPT\n" } else { b"PA_MEMORY_FAILED\n" });
     measure(b"READ", read);
     measure(b"MAP", map);
     measure(b"SAVE", save);

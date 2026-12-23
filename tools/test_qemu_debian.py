@@ -5,7 +5,7 @@ import unittest
 from qemu_debian_test import (
     Profile,
     COMMAND, INIT_FAILED_MARKER,
-    LoginSession, MARKER, classify_debian_output, page_fault, page_sound_fault, window_fault,
+    LoginSession, MARKER, classify_debian_output, login_fault, page_fault, page_sound_fault, window_fault,
 )
 
 
@@ -101,6 +101,14 @@ class WindowPictureTest(unittest.TestCase):
         self.assertIn("#0102ff", page_fault(picture, b"#0102fe"))
         self.assertIn("2 colors", page_fault(picture[:-3 * 60] + bytes(3 * 60), b"#0102ff"))
         self.assertIn("no picture", page_fault(b"", b"#0102ff"))
+
+    def test_the_login_screen_has_many_colors(self):
+        def paint(colors):
+            return b"P6\n120 100\n255\n" + b"".join((number % colors).to_bytes(3, "big") for number in range(12_000))
+
+        self.assertIsNone(login_fault(paint(2500)))
+        self.assertIn("300 colors", login_fault(paint(300)))
+        self.assertIn("no picture", login_fault(b""))
 
     def test_other_pictures_do_not_pass(self):
         plain = self.picture(lambda x, y: (1, 2, 3))

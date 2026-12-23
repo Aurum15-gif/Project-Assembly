@@ -21,6 +21,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import urllib.request
 
 from ovmf_firmware import resolve_ovmf_pair
 from qemu_boot_test import (
@@ -31,7 +32,7 @@ from qemu_busybox_test import heard_frames, is_frame, sound_fault
 from usb_microphone import Microphone
 
 ROOT = Path(__file__).resolve().parents[1]
-IMAGE_SIZE = 2 * 1024 * 1024 * 1024
+IMAGE_SIZE = 3 * 1024 * 1024 * 1024
 LOGIN = re.compile(rb"(?:^|\n)(?:[^\r\n]* )?login: *$", re.M)
 PASSWORD = re.compile(rb"(?:^|\n)Password: *$", re.M)
 SHELL = re.compile(rb"(?:^|\n)[^\r\n]*\$ *$", re.M)
@@ -130,6 +131,9 @@ INTERNET = (
     b" grep -o '<title>.*</title>' page || { cat /etc/resolv.conf; tail -c 1000 page; };"
     b" printf 'PA_DEBIAN_%s\\n' INTERNET\n"
 )
+
+# Discord needs its servers, so this counts only if they answer this computer.
+DISCORD = "sh /etc/discord-check {seconds} && printf 'PA_DEBIAN_%s\\n' DISCORD\n"
 
 # {now} is the time of the clock chip in milliseconds, shortly before the program looks.
 CLOCK = (
@@ -275,6 +279,29 @@ def page_fault(picture: bytes, color: bytes) -> str | None:
         return middle
     colors = {b"#" + pixel.hex().encode() for pixel in middle}
     return None if colors == {color} else f"the middle has {len(colors)} colors, such as {min(colors).decode()}"
+
+
+def login_fault(picture: bytes) -> str | None:
+    """Why a picture of the screen does not show Discord's login screen. Its painted
+    background has thousands of colors, but the window before it only some hundreds."""
+    middle = middle_of(picture)
+    if isinstance(middle, str):
+        return middle
+    width, height = map(int, picture.split(maxsplit=4)[1:3])
+    pixels = picture[-width * height * 3:]
+    colors = len({pixels[place:place + 3] for place in range(0, len(pixels), 3)})
+    return None if colors >= 2000 else f"the screen has only {colors} colors"
+
+
+def discord_answers() -> bool:
+    """Whether this computer reaches Discord."""
+    request = urllib.request.Request("https://discord.com/login", headers={"User-Agent": "Mozilla/5.0"})
+    try:
+        with urllib.request.urlopen(request, timeout=20) as answer:
+            return answer.status == 200
+    except OSError as error:
+        print(f"discord.com does not answer this computer: {error}")
+        return False
 
 
 def page_sound_fault(heard: list[tuple[int, int]], frames: int = 48000) -> tuple[str | None, int]:
@@ -623,6 +650,21 @@ def run(args: argparse.Namespace) -> str:
                     print(f"https://example.com: {'reached' if reached else 'not reached'}")
                     if not reached:
                         print(last_lines(args.serial_log, 20))
+                    if discord_answers():
+                        start = time.monotonic()
+                        patience = min(args.page_timeout, 120) if accelerator == "kvm" else args.page_timeout
+                        request = DISCORD.replace("{seconds}", str(int(patience))).encode()
+                        if not answers(request, [b"PA_DEBIAN_DISCORD"], patience + 20):
+                            return "NO_DISCORD"
+                        fault = "there was no time to look"
+                        while fault is not None and time.monotonic() < start + patience + 30:
+                            time.sleep(1)
+                            fault = login_fault(take_picture(monitor, directory / "screen.ppm"))
+                        if fault is not None:
+                            print(f"Discord does not show its login screen: {fault}")
+                            answers(b"tail -n 60 /tmp/discord-log\n", [b"-"], 10)
+                            return "NO_LOGIN_SCREEN"
+                        print(f"Discord started and showed its login screen after {time.monotonic() - start:.1f} s")
                 # QEMU finishes the recording when it ends.
                 _stop_process(process)
                 heard = heard_frames(recording.read_bytes())
