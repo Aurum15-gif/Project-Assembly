@@ -37,6 +37,8 @@ pub trait Machine {
     /// packet that is not full can wait for it.
     fn play(&mut self, size: u64, until: u64, is_last: bool);
     fn silence(&mut self);
+    /// Whether the device may still read the buffer after `silence`.
+    fn is_stopping(&self) -> bool;
     /// Nanoseconds since the start, and the wall clock at the start.
     fn time(&self) -> [u64; 2];
 }
@@ -99,6 +101,9 @@ pub struct Stream {
 pub fn mapping(start: u64, offset: u64, bytes: u64) -> Option<u64> {
     (offset.checked_add(bytes)? <= BUFFER_BYTES as u64).then(|| start + offset)
 }
+
+/// Choosing the format, and getting ready to play.
+pub const WAITING: [u32; 2] = [0xC260_4111, 0x4140];
 
 /// `struct snd_pcm_hw_params` in words.
 type Parameters = [u32; 152];
@@ -257,6 +262,10 @@ impl Stream {
 
     /// The program says how far it has written into the mapped buffer.
     fn set_written(&mut self, written: u64) -> Result<(), i64> {
+        // Also before there is a buffer.
+        if written == self.written {
+            return Ok(());
+        }
         if written >= self.boundary() || written > self.played + self.size {
             return Err(EINVAL);
         }
@@ -290,11 +299,15 @@ impl Stream {
     }
 
     /// An ioctl of the program that has the stream, except for those that write
-    /// sound.
+    /// sound. `EAGAIN` for the requests in `WAITING`, which a program may follow with new
+    /// sound, until the device no longer reads the buffer: it would play that at once.
     pub fn control(&mut self, request: u32, argument: u64, machine: &mut impl Machine) -> Result<(), i64> {
         self.advance(machine);
         if self.state == State::Gone {
             return Err(ENODEV);
+        }
+        if WAITING.contains(&request) && machine.is_stopping() {
+            return Err(EAGAIN);
         }
         match request {
             0x8004_4100 => put(machine, argument, &0x0002_000Fu32.to_le_bytes()),
@@ -476,9 +489,6 @@ impl Stream {
         const LOOK: u32 = 1;
         const TELL_WRITTEN: u32 = 2;
         const TELL_LEAST_ROOM: u32 = 4;
-        if self.state == State::Open {
-            return Err(EBADFD);
-        }
         let [flags] = get::<4>(machine, argument).map(|bytes| [u32::from_le_bytes(bytes)])?;
         if flags & LOOK != 0 {
             self.check_running()?;
@@ -538,6 +548,8 @@ fn text(bytes: &mut [u8], at: usize, text: &[u8]) {
 }
 
 const NAME: &[u8] = b"USB sound";
+/// What programs call the card.
+pub const ID: &[u8] = b"Headset";
 
 /// `struct snd_pcm_info`.
 fn information() -> [u8; 288] {
@@ -558,7 +570,7 @@ pub fn control_card(request: u32, argument: u64, machine: &mut impl Machine) -> 
         0x8004_5500 => put(machine, argument, &0x0002_0009u32.to_le_bytes()),
         0x8178_5501 => {
             let mut bytes = [0; 376];
-            text(&mut bytes, 8, b"Headset");
+            text(&mut bytes, 8, ID);
             text(&mut bytes, 24, b"USB-Audio");
             text(&mut bytes, 40, NAME);
             text(&mut bytes, 72, NAME);
@@ -915,6 +927,10 @@ pub mod kernel {
 
         fn silence(&mut self) {
             usb::silence();
+        }
+
+        fn is_stopping(&self) -> bool {
+            usb::is_stopping()
         }
 
         fn time(&self) -> [u64; 2] {

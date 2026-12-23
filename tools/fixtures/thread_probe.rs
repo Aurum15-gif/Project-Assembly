@@ -1264,9 +1264,46 @@ fn check_restrictions() -> ! {
     exit(0)
 }
 
+/// A file that was opened only to name it can be looked at and opened again, but
+/// not read. The kernel wrote this one when it started.
+fn check_names() {
+    const O_PATH: u64 = 0x20_0000;
+    const EBADF: i64 = -9;
+    const FSTAT: u64 = 5;
+    const FCNTL: u64 = 72;
+    const UTIMENSAT: u64 = 280;
+    const EMPTY_PATH: u64 = 0x1000;
+    const GET_FLAGS: u64 = 3;
+    let empty = c"".as_ptr() as u64;
+    let mut place = [0u64; 32];
+    let buffer = place.as_mut_ptr() as u64;
+    let named = call(OPEN, [c"/hello.txt".as_ptr() as u64, O_PATH, 0, 0, 0, 0]);
+    require(named > 0, 240);
+    let file = named as u64;
+    require(call(READ, [file, buffer, 8, 0, 0, 0]) == EBADF, 241);
+    require(call(MMAP, [0, 4096, 1, 2, file, 0]) == EBADF, 242);
+    require(call(UTIMENSAT, [file, 0, 0, 0, 0, 0]) == EBADF, 243);
+    require(call(UTIMENSAT, [file, empty, 0, EMPTY_PATH, 0, 0]) == 0, 244);
+    require(call(FCNTL, [file, GET_FLAGS, 0, 0, 0, 0]) as u64 & (O_PATH | 3) == O_PATH, 245);
+    require(call(FSTAT, [file, buffer, 0, 0, 0, 0]) == 0, 246);
+    let mut link = *b"/proc/self/fd/0\0";
+    link[14] += file as u8;
+    let opened = call(OPEN, [link.as_ptr() as u64, 0, 0, 0, 0, 0]);
+    require(opened > 0 && call(READ, [opened as u64, buffer, 8, 0, 0, 0]) == 8, 247);
+    // SAFETY: the kernel changed the live array.
+    require(unsafe { (&raw const place[0]).read_volatile() }.to_le_bytes() == *b"Overwrit", 248);
+    for file in [file, opened as u64] {
+        require(call(CLOSE, [file, 0, 0, 0, 0, 0]) == 0, 249);
+    }
+    // The other flags mean nothing, so this makes no file.
+    require(call(OPEN, [c"/hello.new".as_ptr() as u64, O_PATH | 0o101, 0o600, 0, 0, 0]) == -2, 250);
+    require(call(OPEN, [c"/hello.txt".as_ptr() as u64, O_PATH | 0o20_0000, 0, 0, 0, 0]) == -20, 251);
+}
+
 /// What one process does to the directories that it shares holds for the others,
 /// also after it has ended.
 fn check_directories() -> ! {
+    check_names();
     let with_child = |act: &dyn Fn()| {
         let child = call(CLONE, [CLONE_FS | 17, 0, 0, 0, 0, 0]);
         if child == 0 {

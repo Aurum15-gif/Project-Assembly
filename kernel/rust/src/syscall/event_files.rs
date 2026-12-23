@@ -385,7 +385,7 @@ pub(super) fn open_sound(node: u32, flags: u32) -> i64 {
 pub(super) fn control_sound(fd: u64, node: u32, request: u32, argument: u64) -> i64 {
     #[cfg(target_os = "none")]
     {
-        use super::sound::{control_card, kernel::{stream, Hardware}, Machine};
+        use super::sound::{control_card, kernel::{stream, Hardware}, Machine, WAITING};
         /// `struct snd_xferi`: the result, the sound and its length.
         const WRITE: u32 = 0x4018_4150;
         const DRAIN: u32 = 0x4144;
@@ -394,6 +394,10 @@ pub(super) fn control_sound(fd: u64, node: u32, request: u32, argument: u64) -> 
         }
         if request != WRITE {
             let result = stream().control(request, argument, &mut Hardware).err().unwrap_or(0);
+            if result == EAGAIN && WAITING.contains(&request) {
+                // The device stops soon, also for who does not want to wait for sound.
+                crate::process::kernel::call_again();
+            }
             return if request == DRAIN { fd_table::wait_if_blocking(fd, result) } else { result };
         }
         let mut words = [[0; 8]; 3];
@@ -790,6 +794,15 @@ pub(crate) fn poll() -> bool {
     let now = now();
     let mut any = poll_input(now);
     any |= crate::net::kernel::poll(now.elapsed, super::sockets::arrive);
+    // Whether programs were told that the sound card is there.
+    static mut HAD_SOUND: bool = false;
+    // SAFETY: only this function uses it, and it does not run twice at once.
+    let had_sound = unsafe { &mut *address!(HAD_SOUND, *mut bool) };
+    if *had_sound != has_sound() {
+        *had_sound = !*had_sound;
+        super::system_files::tell_about_sound(*had_sound);
+        any = true;
+    }
     any |= super::sound::kernel::stream().advance(&mut super::sound::kernel::Hardware);
     for file in table() {
         if let Kind::Timer(timer, _) = &mut file.kind {

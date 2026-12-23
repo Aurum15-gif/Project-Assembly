@@ -125,6 +125,31 @@ fn give_up(file: u64) -> u64 {
     file as u64
 }
 
+/// Write into the buffer right after another program was stopped, and never play
+/// that. Nobody may hear it, although the sound device was still at work.
+fn write_early(mut file: u64) -> u64 {
+    const LOUD: u32 = 0x4000_4000;
+    const MUNMAP: u64 = 11;
+    for _ in 0..10 {
+        file = give_up(file);
+        set_up(file, 1);
+        let buffer = map(file);
+        for number in 0..SIZE {
+            // SAFETY: a frame of the buffer that was just mapped.
+            unsafe { (buffer as *mut u32).add(number as usize).write_volatile(LOUD) };
+        }
+        require(call(MUNMAP, [buffer, u64::from(SIZE) * 4, 0, 0, 0, 0]) == 0, 35);
+    }
+    file
+}
+
+fn map(file: u64) -> u64 {
+    const SHARED: u64 = 1;
+    let buffer = call(MMAP, [0, u64::from(SIZE) * 4, 3, SHARED, file, 0]);
+    require(buffer > 0, 19);
+    buffer as u64
+}
+
 /// Exchange positions: tell how much was written, and return how much was played.
 fn synchronize(file: u64, written: u32) -> u64 {
     const LOOK: u64 = 1;
@@ -136,12 +161,10 @@ fn synchronize(file: u64, written: u32) -> u64 {
 }
 
 fn write_mapped(file: u64) {
-    const SHARED: u64 = 1;
     const POLLOUT: u64 = 4;
     const START: u64 = 0x4142;
     set_up(file, 1);
-    let buffer = call(MMAP, [0, u64::from(SIZE) * 4, 3, SHARED, file, 0]);
-    require(buffer > 0, 19);
+    let buffer = map(file);
     let mut written = 0;
     while written < FRAMES {
         let room = synchronize(file, written) + u64::from(SIZE) - u64::from(written);
@@ -153,7 +176,7 @@ fn write_mapped(file: u64) {
             continue;
         }
         for number in written..written + PERIOD {
-            let place = buffer as u64 + u64::from(number % SIZE) * 4;
+            let place = buffer + u64::from(number % SIZE) * 4;
             // SAFETY: a frame of the buffer that was just mapped.
             unsafe { (place as *mut u32).write_volatile(frame(FRAMES + number)) };
         }
@@ -179,7 +202,7 @@ extern "sysv64" fn run() -> ! {
     require(file >= 0, 27);
     require(open(c"/dev/snd/pcmC0D0p") == EBUSY, 28);
     hand_over(file as u64);
-    let file = give_up(file as u64);
+    let file = give_up(write_early(file as u64));
     write_mapped(file);
     require(call(CLOSE, [file, 0, 0, 0, 0, 0]) == 0, 29);
     // It is free again.

@@ -374,9 +374,9 @@ them, so each is built with the first item that does:
 - **Signals and terminals:** stopping and continuing processes (job control),
   the timers of `setitimer` that count processor time, `int3` as `SIGTRAP`.
 - **`/dev`, `/proc`, `/sys`:** in `/proc` ([docs/SYS.md](docs/SYS.md)) used processor
-  time, `oom_score_adj`, `cgroup` and `sys`; `/sys` beyond the screen and input
-  devices; paths that go on behind links such as `/proc/self/cwd`; `mount` for all three; opening files with `O_PATH`
-  that are not directories, except in `/sys` and `/proc`.
+  time, `oom_score_adj`, `cgroup` and `sys`; `/sys` beyond the screen, the sound card
+  and input devices; paths that go on behind links such as `/proc/self/cwd`; `mount` for
+  all three; opening links and sockets with `O_PATH`.
 - **Files:** extended attributes (no file has any).
 - **Threads and futex:** `clone3`, futexes with priority inheritance, wake-ups
   for `futex_waitv` and `futex_requeue`, `sched_getattr`,
@@ -407,8 +407,8 @@ are not paced. How long a copy takes on the target PC has not been measured
 Programs look up the screen, keyboards and mice in `/sys`
 ([docs/SYS.md](docs/SYS.md)), and a netlink socket carries news about them, with
 filters. Debian's udev service runs and marks input devices as keyboards and mice
-for compositors (`make debian-test`). A device file can be opened with `O_PATH`,
-and `/proc/self/fd/N` leads to an open file; `O_PATH` for ordinary files is missing.
+for compositors (`make debian-test`). Files can be opened with `O_PATH`,
+and `/proc/self/fd/N` leads to an open file.
 
 The Wayland compositor weston runs with software drawing, as an ordinary user, and shows the
 window of a program that keeps drawing (`make debian-test` looks at the screen).
@@ -447,10 +447,10 @@ quarter of a minute on a real processor in GitHub Actions, and after minutes on 
 
 Programs can play sound on a USB sound card through `/dev/snd`, in the format of
 ALSA ([docs/SOUND.md](docs/SOUND.md)). `make busybox-test` compares every frame with
-the recording of QEMU's USB sound card. It has not been tried with the ROG Pelta.
+the recording of QEMU's USB sound card, and `make debian-test` does so for Debian's `aplay`.
+The udev service knows the sound card. It has not been tried with the ROG Pelta.
 
-Missing: alsa-lib and PipeWire in Debian with sound from Firefox, the entries in
-`/sys` and the news about sound cards that they need, the microphone, and the volume of the
+Missing: PipeWire in Debian with sound from Firefox, the microphone, and the volume of the
 device. There is no driver for QEMU's virtio-sound, because its USB sound card tests the
 driver that the target PC needs.
 

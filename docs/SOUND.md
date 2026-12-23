@@ -32,8 +32,13 @@ millisecond of a USB packet. Sound can be changed in the buffer until shortly
 before it is played. A last packet that is not full waits for more sound until everything
 before it was played.
 
+After a stop, choosing the format and `PREPARE` wait until the controller no longer reads
+the buffer. Otherwise the first new sound could be heard too early.
+
 A waiting program is woken when there is room for as much as it asked for, not for
 each packet.
 
 `make busybox-test` plays a pattern in both ways and compares every frame with the
-recording of QEMU's USB sound card.
+recording of QEMU's USB sound card. `make debian-test` does the same with Debian's
+`aplay`, which plays directly on `hw:0,0`. The usual device of alsa-lib, `default`, mixes the
+sound of several programs in shared memory (System V), which the kernel does not have.
