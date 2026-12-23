@@ -478,13 +478,13 @@ the network ([docs/PROGRAMS.md](docs/PROGRAMS.md)) and limited system calls. `ma
 debian-test` does this with Debian's Chromium.
 
 Discord's own program for Linux updates itself, opens its window and shows the login
-screen, drawn by the processor. That was seen in an emulator with the internet and is not
-tested automatically yet. Missing on the way there, without stopping it: `oom_score_adj` and
+screen, drawn by the processor. `make debian-test` does this if Discord's servers answer
+([docs/DEBIAN_TEST.md](docs/DEBIAN_TEST.md)). Missing on the way there, without stopping it: `oom_score_adj` and
 `/proc/sys/fs/inotify/max_user_watches`, `ptrace` for its crash reports, netlink sockets
 for network changes, the cache for drawn pages ("Gpu Cache Creation failed") and the system's D-Bus. Its
 microphone, sound and calls have not been tried.
 
-**Test:** Discord (Electron) reaches its login screen.
+**Test:** Discord (Electron) reaches its login screen (`make debian-test`).
 
 ### 7. GPU acceleration
 
