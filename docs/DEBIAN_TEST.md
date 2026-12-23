@@ -52,7 +52,8 @@ contents, and a difference ends the test with NO_DOWNLOAD. Then Firefox opens a 
 of the harness. The page's script asks the harness for a color, a new one in each
 test, and the middle of the screen must take exactly this color within five
 minutes (`--page-timeout`); if not, the test ends with NO_PAGE. By then some minutes have passed, and the
-guest's clock must still be right to about a second; if not, the test ends with
+guest's clock must still agree with QEMU's clock chip, where the kernel got the time, and may
+be at most 0.3 seconds behind it; if not, the test ends with
 WRONG_CLOCK. The programs of Firefox that show pages must have limited their own system
 calls with `seccomp`; if none has, the test ends with NOT_RESTRICTED. Finally `curl` tries
 `https://example.com`. The harness prints whether that worked, and if not what `curl` said, but the result of

@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import argparse
 import bisect
+import calendar
 import collections
 import hashlib
 import http.server
+import json
 import math
 import os
 from pathlib import Path
@@ -122,11 +124,10 @@ INTERNET = (
     b" printf 'PA_DEBIAN_%s\\n' INTERNET\n"
 )
 
-# {now} is the time in milliseconds shortly before the program looks. QEMU's clock
-# chip, which the kernel reads once at the start, can itself be a second behind.
+# {now} is the time of the clock chip in milliseconds, shortly before the program looks.
 CLOCK = (
     "ahead=$(($(date +%s%N) / 1000000 - {now})); echo \"the clock is $ahead ms ahead\";"
-    " test $ahead -gt -1200 && test $ahead -lt 10000 && printf 'PA_DEBIAN_%s\\n' CLOCK\n"
+    " test $ahead -gt -300 && test $ahead -lt 10000 && printf 'PA_DEBIAN_%s\\n' CLOCK\n"
 )
 
 BROWSE = (
@@ -260,6 +261,25 @@ def tell_qemu(monitor: Path, order: str) -> str:
             answer += data
     # The first line is the order itself.
     return "\n".join(answer.decode("utf-8", "replace").replace("(qemu)", "").splitlines()[2:])
+
+
+def chip_lead(monitor: Path) -> float:
+    """How many seconds QEMU's clock chip is ahead of this computer. The kernel reads
+    it once at the start, and can only be as right as the chip."""
+    def look() -> int:
+        now = json.loads(tell_qemu(monitor, "qom-get /machine rtc-time"))
+        parts = (now[f"tm_{name}"] for name in ("year", "mon", "mday", "hour", "min", "sec"))
+        year, month, *rest = parts
+        return calendar.timegm((year + 1900, month + 1, *rest))
+
+    # The chip tells only whole seconds, so wait for the next one to begin.
+    first = look()
+    for _ in range(1000):
+        before = time.time()
+        if (second := look()) != first:
+            return second - before
+        time.sleep(0.002)
+    raise RuntimeError("QEMU's clock chip stands still")
 
 
 def standstill(monitor: Path) -> str:
@@ -501,8 +521,10 @@ def run(args: argparse.Namespace) -> str:
                         show_window_log()
                         return "NO_PAGE"
                     # By now a clock with a wrong speed is wrong, too.
+                    lead = chip_lead(monitor)
+                    print(f"QEMU's clock chip is {lead * 1000:.0f} ms ahead of this computer")
                     asked = time.monotonic()
-                    if not answers(CLOCK.replace("{now}", str(int(time.time() * 1000))).encode(), [b"PA_DEBIAN_CLOCK"], 20):
+                    if not answers(CLOCK.replace("{now}", str(int((time.time() + lead) * 1000))).encode(), [b"PA_DEBIAN_CLOCK"], 20):
                         print(f"The shell is silent, or its clock is wrong:\n{standstill(monitor)}")
                         late = answers(b"", [b"PA_DEBIAN_CLOCK"], 100)
                         print(f"{'An' if late else 'No'} answer after {time.monotonic() - asked:.0f} s")
