@@ -6,6 +6,11 @@
 //! page without access rights keeps a nonzero, non-present entry too, so its
 //! address stays taken and `mprotect` can bring its contents back.
 //!
+//! An area of 2 MiB or 1 GiB with untouched zero pages of the same rights has no
+//! table: the entry that would lead to it is what all of its pages have. So a
+//! program can reserve far more addresses than there is memory. The table is made
+//! when something changes for a part of the area.
+//!
 //! After `fork` both processes use the same frames. Whoever writes to one first
 //! gets a copy.
 //!
@@ -52,6 +57,9 @@ pub const MOST_FILES: usize = 1 << (40 - PAGE_BITS);
 const MOST_PAGES: u64 = 1 << PAGE_BITS;
 /// When a page of a file is read, its neighbors in a group of this size are too.
 const GROUP: u64 = 16;
+
+/// The levels of the tables that can have the entry of an area.
+const AREA_LEVELS: u32 = 3;
 
 /// Page tables a mapping can need beyond one for each 2 MiB it covers.
 const SPARE_TABLES: u64 = 8;
@@ -316,6 +324,9 @@ impl FramePool {
 enum Slot {
     /// The physical address and value of its last-level entry.
     Page(u64, u64),
+    /// The entry at this physical address is that of every page of an untouched
+    /// area with this size.
+    Area(u64, u64, u64),
     /// No table: nothing is mapped up to the next multiple of this size.
     Hole(u64),
     /// A large page, which no process mapping uses.
@@ -382,7 +393,11 @@ impl<M: Memory> AddressSpace<'_, M> {
         let mut table = self.root;
         let mut level = self.levels;
         while level > 1 {
-            let entry = self.memory.read(entry_address(table, address, level));
+            let at = entry_address(table, address, level);
+            let entry = self.memory.read(at);
+            if is_area(entry) {
+                return Slot::Area(at, entry, 1 << level_shift(level));
+            }
             if entry & PRESENT == 0 {
                 return Slot::Hole(1 << level_shift(level));
             }
@@ -396,17 +411,32 @@ impl<M: Memory> AddressSpace<'_, M> {
         Slot::Page(entry, self.memory.read(entry))
     }
 
-    /// The last-level entry for `address`, adding missing tables. Every table
-    /// on the way allows all access, so the last entry alone decides.
+    /// The last-level entry for `address`, adding missing tables.
     fn slot_or_create(&mut self, address: u64) -> Result<u64, Error> {
+        self.slot_or_area(address, 0).map(|(slot, _)| slot)
+    }
+
+    /// Add missing tables on the way to `address`, until the last level or an
+    /// entry without a table for the start of an area that is not larger than
+    /// `size`. Returns where that entry is and how much it covers. Every table
+    /// on the way allows all access, so the last entry alone decides.
+    fn slot_or_area(&mut self, address: u64, size: u64) -> Result<(u64, u64), Error> {
         let mut table = self.root;
         let mut level = self.levels;
         while level > 1 {
             let at = entry_address(table, address, level);
             let entry = self.memory.read(at);
             table = if entry & PRESENT == 0 {
-                let frame = self.pool.allocate().ok_or(Error::NoMemory)?;
-                self.memory.zero_frame(frame);
+                let covered = 1 << level_shift(level);
+                if level <= AREA_LEVELS && covered <= size && address & (covered - 1) == 0 {
+                    return Ok((at, covered));
+                }
+                let frame = self.new_frame()?;
+                if is_area(entry) {
+                    for offset in (0..PAGE).step_by(8) {
+                        self.memory.write(frame + offset, entry);
+                    }
+                }
                 self.memory.write(at, frame | PRESENT | WRITE | USER);
                 frame
             } else if entry & LARGE != 0 && level < 4 {
@@ -420,7 +450,27 @@ impl<M: Memory> AddressSpace<'_, M> {
             };
             level -= 1;
         }
-        Ok(entry_address(table, address, 1))
+        Ok((entry_address(table, address, 1), PAGE))
+    }
+
+    /// Make sure that no area lies on both sides of a page.
+    pub fn split(&mut self, page: u64) -> Result<(), Error> {
+        while let Slot::Area(_, _, size) = self.slot(page) {
+            if page & (size - 1) == 0 {
+                break;
+            }
+            // Down to the largest areas that end here.
+            self.slot_or_area(page, size / 512)?;
+        }
+        Ok(())
+    }
+
+    /// The entry of a page, or zero if it is not mapped.
+    fn entry(&self, page: u64) -> u64 {
+        match self.slot(page) {
+            Slot::Page(_, entry) | Slot::Area(_, entry, _) => entry,
+            Slot::Hole(_) | Slot::Large(_) => 0,
+        }
     }
 
     /// Whether every byte of the range can be read, or written, by the
@@ -455,11 +505,16 @@ impl<M: Memory> AddressSpace<'_, M> {
         if page >= USER_END {
             return Outcome::Denied;
         }
-        let Slot::Page(slot, entry) = self.slot(page) else { return Outcome::Denied };
+        let (slot, entry) = match self.slot(page) {
+            Slot::Page(slot, entry) => (Some(slot), entry),
+            Slot::Area(_, entry, _) => (None, entry),
+            _ => return Outcome::Denied,
+        };
         let access = rights(entry);
         if entry == 0 || !access.any() || write && !access.write || execute && !access.execute {
             return Outcome::Denied;
         }
+        let Ok(slot) = slot.map_or_else(|| self.slot_or_create(page), Ok) else { return Outcome::Failed };
         let old = frame_of(entry);
         if old != 0 {
             if write && entry & WRITE == 0 {
@@ -550,7 +605,7 @@ impl<M: Memory> AddressSpace<'_, M> {
                 Slot::Page(_, 0) => start = page,
                 Slot::Hole(hole) => start = page & !(hole - 1),
                 Slot::Page(..) => (start, end) = (page, page),
-                Slot::Large(large) => {
+                Slot::Area(_, _, large) | Slot::Large(large) => {
                     start = page & !(large - 1);
                     end = start;
                 }
@@ -584,10 +639,7 @@ impl<M: Memory> AddressSpace<'_, M> {
             let page = start + index * PAGE;
             let slot = match self.slot_or_create(page) {
                 Ok(slot) => slot,
-                Err(error) => {
-                    self.unmap(start, page);
-                    return Err(error);
-                }
+                Err(error) => return Err(self.give_up(start, page, error)),
             };
             let old = self.memory.read(slot);
             let physical = physical_start + index * PAGE;
@@ -613,17 +665,18 @@ impl<M: Memory> AddressSpace<'_, M> {
         let pages = end.saturating_sub(start) / PAGE;
         // As on Linux, a program may ask for more memory than is free now, but not
         // for more than there is.
-        if pages / 512 + SPARE_TABLES > self.pool.free || access.write && pages > self.pool.count {
+        let tables = if file.is_some() { pages / 512 } else { 0 };
+        if tables + SPARE_TABLES > self.pool.free || access.write && pages > self.pool.count {
             return Err(Error::NoMemory);
         }
-        for index in 0..pages {
-            let page = start + index * PAGE;
-            let slot = match self.slot_or_create(page) {
-                Ok(slot) => slot,
-                Err(error) => {
-                    self.unmap(start, page);
-                    return Err(error);
-                }
+        self.split(start)?;
+        self.split(end)?;
+        let mut page = start;
+        while page < end {
+            let index = (page - start) / PAGE;
+            let (slot, covered) = match self.slot_or_area(page, if file.is_some() { 0 } else { end - page }) {
+                Ok(found) => found,
+                Err(error) => return Err(self.give_up(start, page, error)),
             };
             let entry = match file {
                 None => leaf(0, access, 0),
@@ -640,8 +693,16 @@ impl<M: Memory> AddressSpace<'_, M> {
             let old = self.memory.read(slot);
             self.replace(page, slot, entry);
             self.forget(old);
+            page += covered;
         }
         Ok(())
+    }
+
+    /// Unmap what a call has mapped before it failed.
+    fn give_up(&mut self, start: u64, end: u64, error: Error) -> Error {
+        // The call has made all the tables that this needs.
+        let _ = self.unmap(start, end);
+        error
     }
 
     /// Map the page-aligned range `[start, end)`, replacing what was there.
@@ -657,9 +718,8 @@ impl<M: Memory> AddressSpace<'_, M> {
         for index in 0..pages {
             let page = start + index * PAGE;
             let result = self.map_page(page, index, access, no_write, &mut fill);
-            if result.is_err() {
-                self.unmap(start, page);
-                return result;
+            if let Err(error) = result {
+                return Err(self.give_up(start, page, error));
             }
         }
         Ok(())
@@ -690,8 +750,11 @@ impl<M: Memory> AddressSpace<'_, M> {
         }
     }
 
-    /// Unmap the page-aligned range. Holes in it are allowed.
-    pub fn unmap(&mut self, start: u64, end: u64) {
+    /// Unmap the page-aligned range. Holes in it are allowed. Without memory for
+    /// the tables of an area that goes on beyond the range, nothing changes.
+    pub fn unmap(&mut self, start: u64, end: u64) -> Result<(), Error> {
+        self.split(start)?;
+        self.split(end)?;
         let mut page = start;
         while page < end {
             page = match self.slot(page) {
@@ -702,22 +765,32 @@ impl<M: Memory> AddressSpace<'_, M> {
                     }
                     page + PAGE
                 }
+                Slot::Area(slot, _, size) => {
+                    self.memory.write(slot, 0);
+                    page + size
+                }
                 Slot::Hole(size) | Slot::Large(size) => (page & !(size - 1)) + size,
             };
         }
+        Ok(())
     }
 
     /// Change the rights of the page-aligned range. As on Linux, pages before
     /// the one that fails keep their new rights.
     pub fn protect(&mut self, start: u64, end: u64, access: Access) -> Result<(), Error> {
+        self.split(start)?;
+        self.split(end)?;
         let mut page = start;
         while page < end {
-            let Slot::Page(_, entry) = self.slot(page) else {
-                return Err(Error::NotMapped);
+            let entry = match self.slot(page) {
+                Slot::Area(slot, _, size) => {
+                    self.memory.write(slot, leaf(0, access, 0));
+                    page += size;
+                    continue;
+                }
+                Slot::Page(_, entry) if entry != 0 => entry,
+                _ => return Err(Error::NotMapped),
             };
-            if entry == 0 {
-                return Err(Error::NotMapped);
-            }
             if entry & NO_WRITE != 0 && access.write {
                 return Err(Error::Denied);
             }
@@ -734,8 +807,15 @@ impl<M: Memory> AddressSpace<'_, M> {
 
     /// Whether every page of the page-aligned range is mapped, with any rights.
     pub fn is_mapped(&self, start: u64, end: u64) -> bool {
-        (start..end).step_by(PAGE as usize)
-            .all(|page| matches!(self.slot(page), Slot::Page(_, entry) if entry != 0))
+        let mut page = start;
+        while page < end {
+            page = match self.slot(page) {
+                Slot::Page(_, entry) if entry != 0 => page + PAGE,
+                Slot::Area(_, _, size) => (page & !(size - 1)) + size,
+                _ => return false,
+            };
+        }
+        true
     }
 
     /// The first range of mapped pages at or after this one that have the same
@@ -744,9 +824,14 @@ impl<M: Memory> AddressSpace<'_, M> {
         let mut page = from;
         let mut found: Option<Region> = None;
         while page < USER_END {
+            let mut next = page + PAGE;
             let entry = match self.slot(page) {
                 // The kernel has pages of its own here as well.
                 Slot::Page(_, entry) => if is_user(entry, 1) { entry } else { 0 },
+                Slot::Area(_, entry, size) => {
+                    next = (page & !(size - 1)) + size;
+                    entry
+                }
                 Slot::Hole(size) | Slot::Large(size) if found.is_none() => {
                     page = (page & !(size - 1)) + size;
                     continue;
@@ -760,7 +845,7 @@ impl<M: Memory> AddressSpace<'_, M> {
                 Some(region) if entry == 0 || region.access != access || region.shared != shared => break,
                 Some(_) => {}
             }
-            page += PAGE;
+            page = next;
             if let Some(region) = &mut found {
                 region.end = page;
                 region.present += u64::from(frame_of(entry) != 0);
@@ -775,17 +860,13 @@ impl<M: Memory> AddressSpace<'_, M> {
 
     /// The rights of any mapped page, including a file-backed page.
     pub fn page_access(&self, page: u64) -> Option<Access> {
-        let Slot::Page(_, entry) = self.slot(page) else { return None };
-        if entry == 0 {
-            return None;
-        }
-        Some(rights(entry))
+        Some(self.entry(page)).filter(|&entry| entry != 0).map(rights)
     }
 
     /// The rights of a mapped page that started as zeros.
     pub fn zero_page_access(&self, page: u64) -> Option<Access> {
-        let Slot::Page(_, entry) = self.slot(page) else { return None };
-        (entry != 0 && marks(entry) == 0).then(|| self.page_access(page)).flatten()
+        let entry = self.entry(page);
+        (entry != 0 && marks(entry) == 0).then(|| rights(entry))
     }
 
     /// Move `size` bytes of mappings, contents and rights included, to a range
@@ -794,8 +875,11 @@ impl<M: Memory> AddressSpace<'_, M> {
     pub fn relocate(&mut self, from: u64, to: u64, size: u64) -> Result<(), Error> {
         for offset in (0..size).step_by(PAGE as usize) {
             self.slot_or_create(to + offset)?;
+            if self.entry(from + offset) != 0 {
+                self.slot_or_create(from + offset)?;
+            }
         }
-        self.unmap(to, to + size);
+        self.unmap(to, to + size)?;
         for offset in (0..size).step_by(PAGE as usize) {
             let Slot::Page(old, entry) = self.slot(from + offset) else { continue };
             let new = self.slot_or_create(to + offset)?;
@@ -822,6 +906,7 @@ impl<M: Memory> AddressSpace<'_, M> {
                     }
                     page + PAGE
                 }
+                Slot::Area(_, _, size) => (page & !(size - 1)) + size,
                 Slot::Hole(size) | Slot::Large(size) => {
                     complete = false;
                     (page & !(size - 1)) + size
@@ -832,13 +917,18 @@ impl<M: Memory> AddressSpace<'_, M> {
     }
 }
 
+/// Whether an entry above the last level is that of every page below it.
+const fn is_area(entry: u64) -> bool {
+    entry & (PRESENT | MAPPED) == MAPPED
+}
+
 /// Whether an entry belongs to the process. The other entries are the
 /// kernel's own mappings, which every process root holds.
 const fn is_user(entry: u64, level: u32) -> bool {
     if level == 1 {
         entry & USER != 0 || (entry & PRESENT == 0 && entry & MAPPED != 0)
     } else {
-        entry & (PRESENT | USER) == PRESENT | USER && !(entry & LARGE != 0 && level < 4)
+        is_area(entry) || entry & (PRESENT | USER) == PRESENT | USER && !(entry & LARGE != 0 && level < 4)
     }
 }
 
@@ -918,7 +1008,7 @@ impl<M: Memory> AddressSpace<'_, M> {
             let entry = self.memory.read(table + offset);
             let kept = if !is_user(entry, level) {
                 Ok(entry)
-            } else if level == 1 {
+            } else if level == 1 || is_area(entry) {
                 Ok(0)
             } else {
                 self.copy_kernel_part(entry & FRAME, level - 1)
@@ -956,7 +1046,7 @@ impl<M: Memory> AddressSpace<'_, M> {
             if !is_user(entry, level) {
                 continue;
             }
-            if level == 1 {
+            if level == 1 || is_area(entry) {
                 self.memory.write(table + offset, 0);
                 self.forget(entry);
             } else {
@@ -983,7 +1073,7 @@ impl<M: Memory> AddressSpace<'_, M> {
         if !is_user(entry, level) {
             return;
         }
-        if level == 1 {
+        if level == 1 || is_area(entry) {
             self.forget(entry);
         } else {
             self.free_table(entry & FRAME, level - 1);
@@ -1623,7 +1713,7 @@ pub(crate) mod tests {
         assert!(space.accessible(AT, 1, false));
         assert_eq!(space.memory.reads.last(), Some(&(5, 45)));
         assert!(!space.pool.waits_for(5));
-        space.unmap(AT, AT + 30 * PAGE);
+        space.unmap(AT, AT + 30 * PAGE).unwrap();
         assert!(!space.pool.waits_for(6));
     }
 
@@ -1693,6 +1783,84 @@ pub(crate) mod tests {
         assert_eq!(entry(&space, AT), leaf(frame, RW, 0));
     }
 
+    const MIB: u64 = 1 << 20;
+    const GIB: u64 = 1 << 30;
+
+    #[test]
+    fn untouched_areas_need_hardly_any_memory() {
+        let mut pool = pool();
+        let mut space = space(&mut pool);
+        let all = space.pool.free;
+        let (start, end) = (AT - PAGE, AT + 700 * GIB + 2 * MIB + PAGE);
+        space.map_zero(start, end, NONE).unwrap();
+        assert!(all - space.pool.free <= SPARE_TABLES);
+        assert!(space.is_mapped(start, end) && !space.is_free(AT + 5 * GIB, AT + 5 * GIB + PAGE));
+        assert_eq!(space.find_free(PAGE, start, end), None);
+        let whole = Region { start, end, present: 0, access: NONE, shared: false };
+        assert_eq!(space.region(0), Some(whole));
+        assert!(!space.accessible(AT + 5 * GIB, 1, false));
+
+        // A part can be used, and the rest stays as it is.
+        let part = AT + 5 * GIB + 3 * MIB;
+        space.protect(part, part + 3 * PAGE, RW).unwrap();
+        assert!(space.accessible(part + PAGE, PAGE, true));
+        assert_eq!(space.page_access(part - PAGE), Some(NONE));
+        assert_eq!(space.region(part), Some(Region {
+            start: part, end: part + 3 * PAGE, present: 1, access: RW, shared: false,
+        }));
+        assert!(space.discard(start, end));
+        assert_eq!(space.region(part).unwrap().present, 0);
+
+        let copy = space.duplicate().unwrap();
+        space.unmap(start, end).unwrap();
+        assert!(space.is_free(start, end));
+        space.root = copy;
+        assert!(space.is_mapped(start, end));
+        assert_eq!(space.page_access(part), Some(RW));
+        space.free(copy);
+        space.root = ROOT;
+        space.empty(ROOT);
+        space.free(ROOT);
+        assert!(all - space.pool.free <= 12);
+    }
+
+    #[test]
+    fn a_hole_in_an_area_leaves_its_neighbors() {
+        let mut pool = pool();
+        let mut space = space(&mut pool);
+        space.map_zero(AT, AT + GIB, R).unwrap();
+        let hole = AT + 77 * MIB;
+        space.unmap(hole, hole + 4 * MIB).unwrap();
+        assert!(space.is_mapped(AT, hole) && space.is_free(hole, hole + 4 * MIB));
+        assert!(space.is_mapped(hole + 4 * MIB, AT + GIB));
+        assert_eq!(space.find_free(PAGE, AT, AT + GIB), Some(hole + 4 * MIB - PAGE));
+        space.relocate(hole - 2 * PAGE, hole, 2 * PAGE).unwrap();
+        assert!(space.is_free(hole - 2 * PAGE, hole) && space.is_mapped(hole, hole + 2 * PAGE));
+        // An area over another one replaces it.
+        space.map_zero(AT, AT + 2 * MIB, RX).unwrap();
+        assert_eq!(space.region(AT).unwrap().end, AT + 2 * MIB);
+        let root = space.without_user_pages().unwrap();
+        space.root = root;
+        assert!(space.is_free(AT, AT + GIB));
+    }
+
+    #[test]
+    fn without_memory_for_a_table_an_area_stays_whole() {
+        let mut pool = pool();
+        let mut space = space(&mut pool);
+        space.map_zero(AT, AT + 8 * MIB, R).unwrap();
+        while space.pool.allocate().is_some() {}
+        assert_eq!(space.unmap(AT + PAGE, AT + 8 * MIB), Err(Error::NoMemory));
+        assert_eq!(space.unmap(AT, AT + 8 * MIB - PAGE), Err(Error::NoMemory));
+        assert_eq!(space.protect(AT, AT + 3 * MIB, RW), Err(Error::NoMemory));
+        assert_eq!(space.region(AT), Some(Region {
+            start: AT, end: AT + 8 * MIB, present: 0, access: R, shared: false,
+        }));
+        assert_eq!(space.provide(AT, false, false), Outcome::Failed);
+        assert_eq!(space.unmap(AT, AT + 6 * MIB), Ok(()));
+        assert!(space.is_mapped(AT + 6 * MIB, AT + 8 * MIB));
+    }
+
     #[test]
     fn pool_hands_out_each_frame_once_and_ignores_foreign_frames() {
         let mut pool = pool();
@@ -1740,8 +1908,8 @@ pub(crate) mod tests {
         let mut space = space(&mut pool);
         map_used(&mut space, AT, AT + 4 * PAGE, RW);
         let free = space.pool.free;
-        space.unmap(AT + PAGE, AT + 2 * PAGE);
-        space.unmap(AT - 0x4000_0000, AT + 3 * PAGE);
+        space.unmap(AT + PAGE, AT + 2 * PAGE).unwrap();
+        space.unmap(AT - 0x4000_0000, AT + 3 * PAGE).unwrap();
         assert_eq!(space.pool.free, free + 3);
         assert!(space.is_free(AT - 0x4000_0000, AT + 3 * PAGE) && !space.is_free(AT, AT + 4 * PAGE));
         assert!(space.memory.flushed.ends_with(&[AT + PAGE, AT, AT + 2 * PAGE]));
@@ -1867,14 +2035,14 @@ pub(crate) mod tests {
         assert_eq!(entry(&space, AT + PAGE) & (FRAME | BORROWED), FILE_DATA + PAGE | BORROWED);
         // The child keeps a page that its parent gives up.
         space.root = original;
-        space.unmap(AT, AT + PAGE);
+        space.unmap(AT, AT + PAGE).unwrap();
         assert!(space.pool.borrowed.is_mapped(FILE_DATA, FILE_DATA + PAGE));
         space.free(child);
         assert!(!space.pool.borrowed.is_mapped(FILE_DATA, FILE_DATA + PAGE));
         assert!(space.pool.borrowed.is_mapped(FILE_DATA, FILE_DATA + 2 * PAGE));
         assert_eq!(space.pool.free, mapped_free);
 
-        space.unmap(AT, AT + 2 * PAGE);
+        space.unmap(AT, AT + 2 * PAGE).unwrap();
         assert_eq!(space.pool.free, mapped_free);
         assert!(!space.pool.borrowed.is_mapped(FILE_DATA, FILE_DATA + 2 * PAGE));
     }
@@ -1897,7 +2065,7 @@ pub(crate) mod tests {
             let (start, end) = (AT + page * PAGE, AT + (page + count) * PAGE);
             match next(8) {
                 0..=2 => space.map_borrowed(start, end, FILE_DATA + next(PAGES) * PAGE, RW, false).unwrap(),
-                3 => space.unmap(start, end),
+                3 => space.unmap(start, end).unwrap(),
                 4 => space.map_zero(start, end, RW).unwrap(),
                 5 => space.protect(start, end, NONE).unwrap_or(()),
                 6 => space.relocate(start, AT + 64 * PAGE + page * PAGE, count * PAGE).unwrap(),
@@ -1953,7 +2121,7 @@ pub(crate) mod tests {
         space.map_borrowed(AT, AT + PAGE, FILE_DATA, R, true).unwrap();
         assert_eq!(space.protect(AT, AT + PAGE, RW), Err(Error::Denied));
         assert_eq!(entry(&space, AT) & (FRAME | BORROWED | NO_WRITE), FILE_DATA | BORROWED | NO_WRITE);
-        space.unmap(AT, AT + PAGE);
+        space.unmap(AT, AT + PAGE).unwrap();
         assert!(!space.pool.borrowed.is_mapped(FILE_DATA, FILE_DATA + PAGE));
         assert!(space.pool.free < before);
     }
@@ -1976,7 +2144,7 @@ pub(crate) mod tests {
         assert_eq!(entry(&space, AT), leaf(0xD000, RW, FROM_FILE));
         // An image frame does not enter the pool.
         let free = space.pool.free;
-        space.unmap(AT, AT + PAGE);
+        space.unmap(AT, AT + PAGE).unwrap();
         assert_eq!(space.pool.free, free);
     }
 

@@ -93,6 +93,10 @@ pub struct Process {
     /// The processor time that the thread has used, as `Schedule` counts it. Of the
     /// threads without a real-time priority, who has the least runs next.
     time: u64,
+    /// The processor time that it has really used, and in the leader's entry that of
+    /// all threads which the process has had.
+    used: u64,
+    used_by_all: u64,
     pub schedule: Schedule,
     pub limits: Limits,
     /// The number of the process, which all its threads share.
@@ -224,7 +228,7 @@ impl Signals {
 
 impl Process {
     const NONE: Self = Self {
-        state: State::Free, awaited: Awaited::Anything, time: 0,
+        state: State::Free, awaited: Awaited::Anything, time: 0, used: 0, used_by_all: 0,
         schedule: Schedule { policy: 0, priority: 0, nice: 0, resets: false },
         limits: Limits { nice: [0; 2], priority: [0; 2] }, pid: 0, thread: 0, leader: 0, parent: 0, group: 0, session: 0, space: 0, group_space: 0, session_space: 0, root: 0, registers: 0,
         variables: 0, descriptors: 0, records: 0, started: 0, directory: 0, top: 0, view: 0, own: Signals::NONE, shared: Signals::NONE,
@@ -555,16 +559,17 @@ impl Table {
         if own.leads() {
             return;
         }
-        let mut shared = Signals::NONE;
+        let (mut shared, mut used) = (Signals::NONE, 0);
         for process in self.used_mut() {
             if process.leads() && process.pid == own.pid {
-                shared = process.shared;
+                (shared, used) = (process.shared, process.used_by_all);
                 *process = Process::NONE;
             }
         }
         if let Some(process) = self.current_mut() {
             process.thread = own.pid;
             process.shared = shared;
+            process.used_by_all = used;
         }
     }
 
@@ -864,9 +869,22 @@ impl Table {
         let Some(thread) = self.current_mut() else { return };
         let schedule = thread.schedule;
         thread.time = thread.time.saturating_add(schedule.weigh(ticks));
+        thread.used += ticks;
+        let own = *thread;
+        if let Some(leader) = self.leader(&own).and_then(|place| self.processes.get_mut(place)) {
+            leader.used_by_all += ticks;
+        }
         if schedule.is_real_time() {
             self.real_time.take(ticks, now);
         }
+    }
+
+    /// The processor time of the running thread and of its process, without
+    /// the present turn.
+    pub fn used_time(&self) -> (u64, u64) {
+        let own = self.current();
+        let leader = self.leader(&own).and_then(|place| self.processes.get(place));
+        (own.used, leader.map_or(own.used, |leader| leader.used_by_all))
     }
 
     /// Whether another thread, which can go on, has a higher priority, or had used less
@@ -1085,6 +1103,29 @@ mod tests {
             table.charge(ticks, 0);
             thread
         }).collect()
+    }
+
+    #[test]
+    fn a_process_has_used_the_time_of_all_its_threads() {
+        let mut table = table();
+        table.charge(5, 0);
+        table.add_child(Process { pid: 1, ..Process::NONE });
+        table.current = 1;
+        table.charge(7, 0);
+        assert_eq!(table.used_time(), (7, 12));
+        table.end_thread(0);
+        table.current = 0;
+        assert_eq!(table.used_time(), (5, 12));
+        table.add_child(Process::NONE);
+        table.current = 1;
+        assert_eq!(table.used_time(), (0, 0));
+        table.add_child(Process { pid: 3, ..Process::NONE });
+        table.charge(3, 0);
+        table.end_thread(0);
+        table.current = 2;
+        table.charge(4, 0);
+        table.lead_process();
+        assert_eq!(table.used_time(), (4, 7));
     }
 
     #[test]

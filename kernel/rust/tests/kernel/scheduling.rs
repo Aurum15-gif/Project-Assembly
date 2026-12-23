@@ -170,30 +170,73 @@ fn a_time_slice_is_written_whole_or_not_at_all() {
 }
 
 #[test]
-fn other_limits_are_fixed() {
+fn a_process_can_limit_itself() {
+    const DATA: u64 = 2;
     const STACK: u64 = 3;
     const FILES: u64 = 7;
+    const EIGHT_MIB: u64 = 8 << 20;
     let machine = Machine::new();
-    let mut limit = [0u64; 2];
-    let address = at(&mut limit);
-    machine.map(&[(address, 16, PF_W)]);
-    for (resource, value) in [(STACK, 0x8000), (FILES, 1024), (0, u64::MAX)] {
+    let mut limits = [0u64; 2];
+    let address = at(&mut limits);
+    machine.map(&[(address, 16, PF_R | PF_W)]);
+    for (resource, value) in [(STACK, [0x8000, EIGHT_MIB]), (FILES, [1024; 2]), (DATA, [u64::MAX; 2])] {
         calls! { machine; 0 => GETRLIMIT(resource, address); }
-        assert_eq!(limit, [value; 2]);
-        limit = [0; 2];
-        calls! { machine; 0 => PRLIMIT64(0, resource, 0, address); }
-        assert_eq!(limit, [value; 2]);
+        assert_eq!(limits, value);
+        limits = [0; 2];
+        calls! { machine; 0 => PRLIMIT64(0, resource, 0, address); 0 => SETRLIMIT(resource, address); }
+        assert_eq!(limits, value);
     }
+    limits = [1 << 30, 1 << 31];
+    calls! { machine; 0 => SETRLIMIT(DATA, address); }
+    limits[1] = u64::MAX;
+    calls! { machine; EPERM => SETRLIMIT(DATA, address); 0 => GETRLIMIT(DATA, address); }
+    assert_eq!(limits, [1 << 30, 1 << 31]);
+    machine.allow(&[RESOURCE]);
+    limits = [u64::MAX; 2];
     calls! { machine;
-        EINVAL => SETRLIMIT(16);
-        EPERM => SETRLIMIT(STACK);
+        0 => SETRLIMIT(DATA, address);
+        EPERM => SETRLIMIT(FILES, address);
+        EPERM => SETRLIMIT(STACK, address);
+        EINVAL => SETRLIMIT(16, address);
+        EFAULT => SETRLIMIT(STACK);
         EINVAL => GETRLIMIT(16);
         EFAULT => GETRLIMIT(STACK, address + 1);
         ESRCH => PRLIMIT64(OTHER, STACK, 0, address);
         EINVAL => PRLIMIT64(1, 16, 0, address);
-        EPERM => PRLIMIT64(1, STACK, address, 0);
         EFAULT => PRLIMIT64(1, STACK, 0, address + 1);
         0 => PRLIMIT64(0, STACK);
+    }
+}
+
+#[test]
+fn descriptors_end_at_their_limit() {
+    const FILES: u64 = 7;
+    const TAKE: u64 = 0;
+    let machine = Machine::new();
+    let mut limits = [5u64, 1024];
+    let address = at(&mut limits);
+    machine.map(&[(address, 16, PF_R | PF_W)]);
+    calls! { machine;
+        9 => DUP2(1, 9);
+        0 => SETRLIMIT(FILES, address);
+        3 => DUP(1);
+        4 => FCNTL(1, TAKE, 4);
+        EMFILE => DUP(1);
+        EINVAL => FCNTL(1, TAKE, 5);
+        EBADF => DUP2(1, 5);
+        4 => DUP2(9, 4);
+    }
+    limits[0] = 6;
+    calls! { machine; 0 => SETRLIMIT(FILES, address); 5 => DUP(1); }
+}
+
+#[test]
+fn what_a_process_has_used() {
+    let machine = Machine::new();
+    let mut limit = [0u64; 2];
+    let address = at(&mut limit);
+    machine.map(&[(address, 16, PF_W)]);
+    calls! { machine;
         EINVAL => GETRUSAGE(-2i64, 0);
         EINVAL => GETRUSAGE(2, 0);
         EINVAL => GETRUSAGE(1u64 << 63, 0);

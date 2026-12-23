@@ -1046,6 +1046,10 @@ pub fn file_system(row: usize) -> u64 {
     if proc_files::owns(row) || row == PROC_NET || parent(row) == PROC_NET { 2 } else { 1 }
 }
 
+pub fn links(row: usize) -> u64 {
+    if proc_files::owns(row) { proc_files::links(row) } else { 1 }
+}
+
 /// Whether the row is a link that leads to an open file.
 pub fn is_opened(row: usize) -> bool {
     matches!(body(row), Some(Body::Opened))

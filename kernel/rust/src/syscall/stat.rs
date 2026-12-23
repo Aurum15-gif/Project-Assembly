@@ -117,7 +117,7 @@ impl Stat {
         Self {
             // Programs see by the other device number that something is mounted.
             dev: system_files::file_system(row), uid, gid, inode: u64::from(system_files::inode(row)), mode: system_files::mode(row),
-            size: system_files::size(row), block_size: 4096, nlink: 1, ..Self::default()
+            size: system_files::size(row), block_size: 4096, nlink: system_files::links(row), ..Self::default()
         }
     }
 
@@ -234,6 +234,7 @@ fn query(frame: &IrqFrame) -> Result<(), i64> {
             own_files::Target::Device(node) => Stat::device(node),
             own_files::Target::System(row) => Stat::system_file(row),
             own_files::Target::Disk(row) => Stat::from_inode(row)?,
+            own_files::Target::Unnamed(state) => Stat::special(state),
         })
     };
     let record = match target {

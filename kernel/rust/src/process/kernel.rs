@@ -171,6 +171,14 @@ pub fn time() -> u64 {
     unsafe { core::arch::x86_64::_rdtsc() }
 }
 
+/// The processor time that the running thread and its process have used.
+pub fn used_time() -> (u64, u64) {
+    // SAFETY: only `go_on` changes the word.
+    let turn = time().wrapping_sub(unsafe { (address!(TURN_START, *const u64)).read() });
+    let (own, all) = table().used_time();
+    (own + turn, all + turn)
+}
+
 /// The variables that belong to the running thread.
 fn thread_variables() -> (*mut u8, usize) {
     let start = address!(kernel_user_process_state_start);

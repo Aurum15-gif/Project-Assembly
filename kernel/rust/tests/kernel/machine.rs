@@ -240,6 +240,7 @@ impl Machine {
             kernel::kernel_boot_epoch_seconds,
             kernel::clock_entry::kernel_user_timezone,
             kernel::umask::kernel_user_umask_xor,
+            kernel::rlimit::kernel_user_limits,
         );
         // SAFETY: the lock is held. Two means that changed rows are listed.
         unsafe { kernel::kernel_user_snapshot_dirty = 2 };

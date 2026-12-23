@@ -54,6 +54,9 @@ QEMU's name server, and a program sends a UDP datagram to the harness and prints
 answer; if that fails, the test ends with NO_NETWORK. Then `curl` gets the certificate
 of a server in the harness, downloads 8 MB from it with HTTPS and sends them back; both
 sides compare the contents, and a difference ends the test with NO_DOWNLOAD. Then
+`/etc/chromium-check` lets Chromium load a page without a window and print what its
+script made of it. Chromium refuses to start without its sandbox. If the text is wrong,
+the test ends with NO_CHROMIUM and shows what Chromium said. Then
 Firefox opens a page of the harness. The page's script asks the harness for a color, a
 new one in each test, and the middle of the screen must take exactly this color within
 five minutes (`--page-timeout`); if not, the test ends with NO_PAGE. Then the harness presses a key, and the page plays a second of

@@ -85,6 +85,7 @@ impl Place {
             own_files::Target::Disk(row) => Self::Disk(row),
             own_files::Target::System(row) => Self::System(row),
             own_files::Target::Device(node) => Self::Devices(node.index().ok_or(ENOTDIR)?),
+            own_files::Target::Unnamed(_) => return Err(ENOTDIR),
         })
     }
 

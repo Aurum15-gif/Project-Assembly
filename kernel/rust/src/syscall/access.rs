@@ -171,6 +171,7 @@ pub(super) fn access_common(path: u64, dirfd: i32, mode: u32, flags: u32) -> i64
             Ok(Target::Device(node)) => node.permission(mode),
             Ok(Target::System(row)) => super::system_files::permission(row, mode),
             Ok(Target::Disk(row)) => check_node(row, mode, real_ids),
+            Ok(Target::Unnamed(_)) => 0,
         }
     };
     if flags & AT_EMPTY_PATH != 0 {

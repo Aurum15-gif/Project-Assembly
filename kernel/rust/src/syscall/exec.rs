@@ -110,8 +110,8 @@ pub(crate) use kernel::note_program;
 mod kernel {
     use super::*;
     use super::super::{
-        arch_prctl, brk, ext4_path, fd_table, membarrier, nr, plan_query, prctl, read_ext4,
-        robust_list, rseq, set_tid_address, sigaltstack, signal_state, IrqFrame,
+        arch_prctl, brk, ext4_path, fd_table, membarrier, nr, own_files, plan_query, prctl, read_ext4,
+        rlimit, robust_list, rseq, set_tid_address, sigaltstack, signal_state, IrqFrame,
     };
     use crate::cpu_info::CpuInfo;
     use crate::elf64::interpreter::{placement_delta, rebase};
@@ -128,10 +128,6 @@ mod kernel {
     use crate::namespaces;
     use crate::process::kernel as process;
     use super::super::mapping::Records;
-
-    /// A program's stack, which gets memory only where it is used. Linux has
-    /// the same limit.
-    const STACK_BYTES: u64 = 8 << 20;
 
     const ENOEXEC: i64 = -8;
     const ENOMEM: i64 = -12;
@@ -380,8 +376,15 @@ mod kernel {
             unsafe { ext4_path::metadata_target(dirfd, 0, true, true) }?.ok_or(EACCES)?
         } else {
             let follow = flags & AT_SYMLINK_NOFOLLOW == 0;
-            // SAFETY: the running system call owns the namespace.
-            unsafe { ext4_path::resolve_kernel(stored(strings, name)?, dirfd, follow) }?
+            match own_files::lookup(dirfd, path).filter(|_| follow) {
+                // Programs start themselves again as `/proc/self/exe`.
+                Some(found) => match found? {
+                    own_files::Target::Disk(row) => row,
+                    _ => return Err(EACCES),
+                },
+                // SAFETY: the running system call owns the namespace.
+                None => unsafe { ext4_path::resolve_kernel(stored(strings, name)?, dirfd, follow) }?,
+            }
         };
         let mut file = File::open(row)?;
         let mut argc = user_strings(strings, arguments)?;
@@ -440,8 +443,9 @@ mod kernel {
             return Err(ENOEXEC);
         }
         if let Some(stack) = plan.segments.get_mut(layout.stack_segment_index as usize) {
-            layout.stack_base = layout.stack_top - STACK_BYTES;
-            (stack.virtual_address, stack.memory_size) = (layout.stack_base, STACK_BYTES);
+            let bytes = rlimit::new_stack();
+            layout.stack_base = layout.stack_top - bytes;
+            (stack.virtual_address, stack.memory_size) = (layout.stack_base, bytes);
         }
 
         let mut space = Space(memory::with_current(|space| space.without_user_pages()).map_err(|_| ENOMEM)?);

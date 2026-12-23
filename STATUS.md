@@ -320,12 +320,13 @@ target node reports `-ENODEV`.
 
 `sched_setscheduler`, `sched_getscheduler`, `sched_setparam` and
 `sched_getparam` work for any thread. Real-time threads go before all others. Raising a
-priority needs a right or the limits `RLIMIT_RTPRIO` and `RLIMIT_NICE`, the only ones that can be set.
+priority needs a right or the limits `RLIMIT_RTPRIO` and `RLIMIT_NICE`.
 
 `getcpu` reports CPU 0 and node 0.
 
-The kernel dispatches getrlimit, setrlimit and prlimit64 to the existing resource
-limit validators, using the current process stack size and fixed no-file limit.
+A process can change its own limits with `setrlimit` and `prlimit64`, and its children
+and programs inherit them. Those for descriptors (at most 1024), for the stack of the next
+program (at most 8 MiB) and for priorities count.
 
 `readv` reads from the console, pipes and regular files. Regular-file vector reads preserve the shared open-description offset, per-vector range checks, partial-read results and atime updates; eventfd readv remains unsupported.
 
@@ -374,11 +375,14 @@ them, so each is built with the first item that does:
   have 252 regular files and 64 directories open at once, but no more than
   about 500 different ones, because it keeps 512 files' metadata in memory.
 - **Signals and terminals:** stopping and continuing processes (job control),
-  the timers of `setitimer` that count processor time, `int3` as `SIGTRAP`.
+  the timers of `setitimer` that count processor time, and that time in `times` and
+  `getrusage`; `int3` as `SIGTRAP`.
 - **`/dev`, `/proc`, `/sys`:** in `/proc` ([docs/SYS.md](docs/SYS.md)) used processor
   time, `oom_score_adj`, `cgroup` and `sys`; `/sys` beyond the screen, the sound card
   and input devices; paths that go on behind links such as `/proc/self/cwd`; `mount` for
   all three; opening links and sockets with `O_PATH`.
+- **Limits:** those for memory, processor time, file sizes, locked memory, signals and the
+  number of processes are kept, but nothing is refused because of them.
 - **Files:** extended attributes (no file has any).
 - **Threads and futex:** `clone3`, futexes with priority inheritance, wake-ups
   for `futex_waitv` and `futex_requeue`, `sched_getattr`,
@@ -463,8 +467,10 @@ target PC needs.
 
 ### 6. Discord
 
-Its sandbox needs namespaces of users, processes and the network, which work
-([docs/PROGRAMS.md](docs/PROGRAMS.md)). No program made with Electron has been tried.
+Discord is made with Electron, which contains Chromium. Chromium without a window shows
+a page and runs its script, with its whole sandbox: namespaces of users, processes and
+the network ([docs/PROGRAMS.md](docs/PROGRAMS.md)) and limited system calls. `make
+debian-test` does this with Debian's Chromium. Neither its window nor Electron has been tried.
 
 **Test:** Discord (Electron) reaches its login screen.
 

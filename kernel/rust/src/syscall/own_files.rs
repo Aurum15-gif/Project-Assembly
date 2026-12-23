@@ -14,6 +14,8 @@ pub enum Target {
     System(usize),
     /// A row of the disk.
     Disk(u64),
+    /// A pipe, a socket or something else without a place, by its descriptor's state.
+    Unnamed(u32),
 }
 
 /// `None` for every path that does not end with such a link.
@@ -25,7 +27,6 @@ pub fn lookup(dirfd: i32, path: u64) -> Option<Result<Target, i64>> {
 /// What a descriptor of the caller stands for.
 pub(super) fn open_file(state: u32) -> Result<Target, i64> {
     const ENOENT: i64 = -2;
-    const ENXIO: i64 = -6;
     if state == 0 {
         return Err(ENOENT);
     }
@@ -35,7 +36,7 @@ pub(super) fn open_file(state: u32) -> Result<Target, i64> {
     if let Some(node) = devices::of_descriptor(state) {
         return Ok(Target::Device(node));
     }
-    super::access::row_from_state(state).map(Target::Disk).map_err(|_| ENXIO)
+    Ok(super::access::row_from_state(state).map_or(Target::Unnamed(state), Target::Disk))
 }
 
 /// For a path that the disk could not follow to its end: what it leads to if its

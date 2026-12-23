@@ -333,6 +333,7 @@ mod calls {
                 own_files::Target::System(row) => (SYSTEM + row as u64, system_files::is_directory(row)),
                 // SAFETY: the open file pins its row.
                 own_files::Target::Disk(row) => unsafe { watched_row(row) }?,
+                own_files::Target::Unnamed(_) => return Err(EINVAL),
             }
         } else if let Some(node) = devices::lookup(ext4_path::AT_FDCWD, path) {
             check(node.permission(4))?;

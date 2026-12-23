@@ -122,6 +122,8 @@ DOWNLOAD = (
     " && printf 'PA_DEBIAN_%s\\n' DOWNLOAD\n"
 )
 
+CHROMIUM = b"sh /etc/chromium-check && printf 'PA_DEBIAN_%s\\n' CHROMIUM\n"
+
 # The real internet is not under the control of this test, so this only reports.
 INTERNET = (
     b"curl -sS -m 30 -w '\\n%{http_code} from %{remote_ip} after %{time_total} s\\n' https://example.com > page 2>&1;"
@@ -558,6 +560,10 @@ def run(args: argparse.Namespace) -> str:
                     if not answers(request, wanted, 240):
                         return "NO_DOWNLOAD"
                     print(f"8 MB there and back through TLS: {time.monotonic() - start:.1f} s")
+                    start = time.monotonic()
+                    if not answers(CHROMIUM, [b"PA_DEBIAN_CHROMIUM"], 90):
+                        return "NO_CHROMIUM"
+                    print(f"Chromium started and read a page: {time.monotonic() - start:.1f} s")
                     PageServer.color = b"#" + os.urandom(3).hex().encode()
                     with http.server.ThreadingHTTPServer(("127.0.0.1", 0), PageServer) as server:
                         threading.Thread(target=server.serve_forever, daemon=True).start()

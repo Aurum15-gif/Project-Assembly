@@ -584,6 +584,7 @@ fn open_target(target: super::own_files::Target, flags: u32, mode: u32) -> i64 {
         Target::Device(node) => open_device(node, flags),
         Target::System(row) => super::system_files::open(row, flags),
         Target::Disk(row) => open_existing(row, flags, mode),
+        Target::Unnamed(_) => ERRNO_ENXIO,
     }
 }
 

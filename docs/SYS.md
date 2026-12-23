@@ -64,7 +64,7 @@ is always there. Only the maps of a namespace of users can be written.
 
 Only the same user, without fewer rights and in the same namespace, and programs with
 `CAP_SYS_PTRACE` can see the memory, environment, open files, namespaces and
-directories of a program. Processor time is not counted, so it is always zero.
+directories of a program. Processor time is always zero there.
 `maps` can also show ranges without any rights that the program did not ask for.
 `fdinfo` has only `pos` and `flags`. The links `exe`, `cwd`, `root` and those in `fd` lead to the open file itself, even
 when its name is gone; a path cannot go on behind them, as in

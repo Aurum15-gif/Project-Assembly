@@ -49,7 +49,7 @@ fn resize<M: Memory>(
             return None;
         }
     } else {
-        space.unmap(after, before);
+        space.unmap(after, before).ok()?;
     }
     Some(clear)
 }
@@ -176,10 +176,10 @@ mod tests {
         assert!(space.is_free(RESERVE, RESERVE + PAGE));
         assert!(resize(&mut space, BASE, RESERVE + PAGE, BASE, RESERVE).is_some());
         // More than the pool holds.
-        space.unmap(RESERVE + PAGE, RESERVE + 2 * PAGE);
+        space.unmap(RESERVE + PAGE, RESERVE + 2 * PAGE).unwrap();
         assert_eq!(resize(&mut space, RESERVE + PAGE, BASE + 200 * PAGE, BASE, RESERVE), None);
         // A heap page the process has unmapped is not touched.
-        space.unmap(BASE, BASE + PAGE);
+        space.unmap(BASE, BASE + PAGE).unwrap();
         assert_eq!(resize(&mut space, BASE, BASE + 1, BASE, RESERVE), None);
     }
 

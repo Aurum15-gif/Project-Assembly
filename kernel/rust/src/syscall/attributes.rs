@@ -44,7 +44,7 @@ fn apply(dirfd: i32, path: Option<u64>, flags: u32, change: AttributeChange) -> 
     if let Some(found) = path.filter(|_| !empty && follow).and_then(|path| own_files::lookup(dirfd, path)) {
         return match found? {
             Target::Device(node) => node.change(change),
-            Target::System(_) => Err(EPERM),
+            Target::System(_) | Target::Unnamed(_) => Err(EPERM),
             // SAFETY: the open file pins its row.
             Target::Disk(row) => unsafe { change_row(row, change) },
         };

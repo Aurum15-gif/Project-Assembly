@@ -763,8 +763,9 @@ pub fn set_status_flags(fd: u64, flags: u64) -> i64 {
 #[no_mangle]
 pub extern "sysv64" fn kernel_user_fd_lowest_free_impl(first: u64) -> u64 {
     let mut fd = first;
-    while fd < NOFILE_LIMIT as u64 {
-        // SAFETY: the loop invariant bounds fd by NOFILE_LIMIT.
+    let end = super::rlimit::descriptors();
+    while fd < end {
+        // SAFETY: the end is at most NOFILE_LIMIT.
         let stored = unsafe { read_encoded(fd as usize) };
         if decode_state(fd, stored) == 0 {
             return fd;
