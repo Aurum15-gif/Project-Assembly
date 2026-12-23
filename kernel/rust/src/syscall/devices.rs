@@ -6,7 +6,7 @@
 
 use super::fd_table::{FD_CONSOLE, FD_DEVICE};
 use super::fd_table;
-use super::{event_files, input::DEVICES, screen};
+use super::{event_files, input::DEVICES, places::{self, Place}, screen};
 use super::ext4_permissions;
 
 const ENOSPC: i64 = -28;
@@ -92,7 +92,8 @@ pub struct Attributes {
 static mut CHANGED: [Option<Attributes>; NODES.len()] = [None; NODES.len()];
 
 impl Node {
-    fn index(&self) -> Option<usize> {
+    /// The number of this file, as for `numbered`.
+    pub fn index(&self) -> Option<usize> {
         NODES.iter().position(|node| node == self)
     }
 
@@ -247,20 +248,43 @@ fn has(name: &[u8], wanted: u8) -> bool {
     name.iter().any(|&byte| byte == wanted)
 }
 
-/// The device or directory that a path names, relative to `base`.
+pub fn numbered(number: usize) -> Option<&'static Node> {
+    NODES.get(number)
+}
+
+/// The device or directory that a path names, relative to `base`. An absolute path
+/// has a base only if that is the root, which `..` does not leave.
 fn find(path: &[u8], base: Option<&Node>) -> Option<&'static Node> {
     let mut parts = path.split(|&byte| byte == b'/').filter(|part| !matches!(*part, b"" | b"."));
     let mut name = [0; NAME_BYTES];
     let mut length = 0;
-    if path.first() == Some(&b'/') {
+    let mut top = None;
+    if path.first() == Some(&b'/') && base.is_none() {
         parts.next().filter(|part| *part == b"dev")?;
     } else {
         let start = base.filter(|_| !path.is_empty())?.path();
         name.get_mut(..start.len())?.copy_from_slice(start);
         length = start.len();
+        top = match places::root() {
+            _ if path.first() == Some(&b'/') => Some(name),
+            Place::Devices(number) => numbered(number).map(|node| node.name),
+            _ => None,
+        };
     }
     for part in parts {
-        if part == b".." || has(part, 0) {
+        if part == b".." {
+            NODES.iter().find(|node| node.is_directory() && node.name == name).filter(|_| length != 0)?;
+            while length != 0 && top != Some(name) {
+                length -= 1;
+                let letter = name.get_mut(length)?;
+                let was = core::mem::take(letter);
+                if was == b'/' {
+                    break;
+                }
+            }
+            continue;
+        }
+        if has(part, 0) {
             return None;
         }
         if length != 0 {
@@ -291,18 +315,18 @@ pub fn of_descriptor(state: u32) -> Option<&'static Node> {
     NODES.iter().find(|node| node.state == kind)
 }
 
-/// Whether the disk has a file with this name.
+/// The row of a file of the disk, whatever the caller's root is.
 pub fn disk_file(path: &[u8]) -> Option<u64> {
     #[cfg(target_os = "none")]
     {
         // SAFETY: only system calls that walk paths come here, and they run one
         // at a time with their process's root, descriptors and mount.
-        return unsafe { super::ext4_path::resolve_kernel(path, super::ext4_path::AT_FDCWD, true) }.ok();
+        return unsafe { super::ext4_path::resolve_from_top(path) }.ok();
     }
     #[cfg(not(target_os = "none"))]
     {
         let _ = path;
-        // The tests have no devices but those with a full path.
+        // The tests count what is read from the disk, so nobody looks there.
         Some(0)
     }
 }
@@ -319,7 +343,36 @@ fn may_name_device(offset: usize, byte: u8) -> bool {
 
 /// The device or directory of devices that an absolute path names.
 pub fn named(path: &[u8]) -> Option<&'static Node> {
+    if places::root() != Place::TOP {
+        return None;
+    }
     find(path, None).filter(|node| node.is_there())
+}
+
+/// For a path that starts in such a directory: the row of the disk to which its
+/// first parts lead, or zero for the root, and their length.
+pub fn way_out(number: usize, path: &[u8]) -> Option<(u64, usize)> {
+    let mut depth = u32::from(!numbered(number)?.path().is_empty());
+    if places::root() == Place::Devices(number) {
+        return None;
+    }
+    let mut end = 0;
+    for part in path.split(|&byte| byte == b'/') {
+        end += part.len();
+        match part {
+            b"" | b"." => {}
+            b".." if depth == 0 => return Some((0, end)),
+            b".." => {
+                depth -= 1;
+                if let Some(row) = disk_file(b"/dev") {
+                    return Some((row, end));
+                }
+            }
+            _ => return None,
+        }
+        end += 1;
+    }
+    None
 }
 
 /// The device or directory of devices that a user path names, relative to an
@@ -342,13 +395,15 @@ pub fn lookup(dirfd: i32, path: u64) -> Option<&'static Node> {
         *slot = unsafe { (address as *const u8).read_volatile() };
         if *slot == 0 {
             let node = find(bytes.get(..offset)?, base).filter(|node| node.is_there())?;
-            let on_disk = node.state == DIRECTORY && base.is_none() && disk_file(b"/dev").is_some();
+            let on_disk = node.state == DIRECTORY && disk_file(b"/dev").is_some();
             return (!on_disk).then_some(node);
         }
-        if offset == 0 && *slot != b'/' {
-            let state = u64::try_from(dirfd).map_or(0, |fd| fd_table::kernel_user_fd_state_impl(fd));
-            base = of_descriptor(state).filter(|node| node.is_directory());
-            base?;
+        if offset == 0 {
+            base = match if *slot == b'/' { places::root() } else { places::made_up(dirfd)? } {
+                Place::Devices(number) => Some(numbered(number)?),
+                Place::TOP if *slot == b'/' => None,
+                _ => return None,
+            };
         }
         // Nearly every path is an ordinary one, so stop at its first letters.
         if base.is_none() && !may_name_device(offset, *slot) {
@@ -424,7 +479,7 @@ mod tests {
         let screen = find(b"/dev/dri/card0", None).unwrap();
         assert_eq!((screen.number(), screen.is_screen(), screen.input()), (0xE200, true, None));
         assert!(!mouse.is_screen());
-        for path in [&b"/"[..], b"/dev/input/event8", b"/dev/null/", b"/dev/null/.", b"/dev/dri/../null", b"/dev/input/event00", b"null", b"/dev/nul", b"/dev/nulls", b"dev/null", b"/etc/null", b""] {
+        for path in [&b"/"[..], b"/dev/input/event8", b"/dev/null/", b"/dev/null/.", b"/dev/null/../null", b"/dev/../dev/null", b"/dev/input/event00", b"null", b"/dev/nul", b"/dev/nulls", b"dev/null", b"/etc/null", b""] {
             assert_eq!(find(path, None), None);
         }
     }
@@ -452,10 +507,17 @@ mod tests {
             assert_eq!(find(path, None), input);
         }
         assert_eq!(state(b"/dev", None), Some(DIRECTORY));
-        assert_eq!(state(b"/dev/", input), Some(DIRECTORY));
+        // An absolute path has a base only if that is the root.
+        for path in [&b"/event1"[..], b"/../event1", b"//.././../event1"] {
+            assert_eq!(state(path, input), Some(INPUT | 1));
+        }
+        assert_eq!((state(b"/dev", input), state(b"/", input)), (None, input.map(|node| node.state)));
+        assert_eq!(state(b"/dev/dri/../null", None), state(b"../null", input));
+        assert_eq!(state(b"../null", input), Some(FD_DEVICE | NULL));
         assert_eq!(state(b"event1", input), Some(INPUT | 1));
         assert_eq!(state(b".", input), input.map(|node| node.state));
-        assert_eq!((state(b"", input), state(b"card0", input), state(b"..", input)), (None, None, None));
+        assert_eq!((state(b"", input), state(b"card0", input), state(b"../..", input)), (None, None, None));
+        assert_eq!(state(b"..", input), Some(DIRECTORY));
 
         let names = |path: &[u8]| -> Vec<&'static [u8]> {
             let directory = find(path, None).unwrap();

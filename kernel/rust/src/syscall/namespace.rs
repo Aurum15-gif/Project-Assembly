@@ -1,12 +1,16 @@
-//! Namespace-related Linux syscall behavior for the single-process kernel.
+//! `unshare` and `setns`.
 
 use super::fd_table;
 
 const ERRNO_EBADF: i64 = -9;
 const ERRNO_EINVAL: i64 = -22;
 
-// The process already owns its VM, filesystem, descriptor and signal state.
-// With no namespaces or second task, these existing clone flags are no-ops.
+/// The directories of the caller, which are shared with others after `clone`.
+#[cfg(target_os = "none")]
+const CLONE_FS: u64 = 0x200;
+
+// A process always has its own memory, descriptors and signal handlers, so the
+// flags for these change nothing.
 const UNSHARE_NOOP_FLAGS: u64 = 0x0005_0f00;
 
 /// Validate unshare flags against the state that this single-task model supports.
@@ -30,7 +34,12 @@ fn setns_result(descriptor_state: u32) -> i64 {
 
 /// Linux unshare(flags).
 pub extern "sysv64" fn kernel_user_unshare(flags: u64) -> i64 {
-    unshare_result(flags)
+    let result = unshare_result(flags);
+    #[cfg(target_os = "none")]
+    if result == 0 && flags & CLONE_FS != 0 {
+        crate::process::kernel::leave_view();
+    }
+    result
 }
 
 /// Linux setns(fd, nstype). nstype cannot make a regular descriptor a namespace.

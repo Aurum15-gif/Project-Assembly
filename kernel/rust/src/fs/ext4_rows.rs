@@ -586,7 +586,7 @@ const RECLAIM_FD_NODE: u64 = 24;
 
 use crate::storage::{
     ext4_namespace, ext4_reclaim_protected, ext4_snapshot_capacities, ext4_snapshot_dirty_rows,
-    ext4_writeback_failed, kernel_user_cwd_node, kernel_user_ext4_files, kernel_user_snapshot_dirty,
+    ext4_writeback_failed, kernel_user_cwd_node, kernel_user_ext4_files, kernel_user_root_node, kernel_user_snapshot_dirty,
 };
 
 /// Note that the disk does not have these parts of a row any more.
@@ -732,12 +732,19 @@ pub(crate) unsafe fn in_use(row: u64) -> bool {
     unsafe { open_ext4_rows().any(|held| held == row) || super::ext4_user::is_mapped(row) }
 }
 
-/// The working directories of the processes that are not running.
+/// The working and root directories of the processes that are not running.
 #[cfg(target_os = "none")]
 use crate::process::kernel::parked_directories;
 #[cfg(not(target_os = "none"))]
 fn parked_directories() -> impl Iterator<Item = u64> {
     core::iter::empty()
+}
+
+/// The working and root directories of all processes. Not all are rows.
+fn held_directories() -> impl Iterator<Item = u64> {
+    let own = [address!(kernel_user_cwd_node, *const u64), address!(kernel_user_root_node, *const u64)];
+    // SAFETY: the running process's own words.
+    own.into_iter().map(|word| unsafe { word.read_volatile() }).chain(parked_directories())
 }
 
 /// Select a stable slot without clearing its metadata or moving its backing.
@@ -748,18 +755,16 @@ fn parked_directories() -> impl Iterator<Item = u64> {
 /// commits the selected row or abandons the operation.
 pub unsafe extern "sysv64" fn ext4_snapshot_reusable_row() -> u64 {
     let namespace = address!(ext4_namespace, *const u8) as u64;
-    // SAFETY: count and cwd are fixed BSS fields. Reject an invalid high-water
+    // SAFETY: count is a fixed BSS field. Reject an invalid high-water
     // mark before inspecting even the first candidate in the namespace.
     let count = unsafe { r32(namespace + NAMESPACE_COUNT) };
     if count == 0 || count > MAX_NODES {
         return 0;
     }
     let nodes = namespace + NAMESPACE_NODES;
-    // SAFETY: the cwd record is a kernel-owned, aligned pointer.
-    let cwd = unsafe { address!(kernel_user_cwd_node, *const u64).read_volatile() };
     let mut rows = (0..u64::from(count)).map(|index| nodes + index * NODE_SIZE);
     // SAFETY: every address comes from the checked prefix of the row table.
-    rows.find(|&row| unsafe { r32(row + node::INODE) == 0 || is_unused(nodes, count, cwd, row) })
+    rows.find(|&row| unsafe { r32(row + node::INODE) == 0 || is_unused(nodes, count, row) })
         .unwrap_or(0)
 }
 
@@ -768,12 +773,12 @@ pub unsafe extern "sysv64" fn ext4_snapshot_reusable_row() -> u64 {
 /// # Safety
 /// The row is one of the first `count` in the live table at `nodes`, and the
 /// system call owns the namespace, descriptors and working directories.
-unsafe fn is_unused(nodes: u64, count: u32, cwd: u64, row: u64) -> bool {
+unsafe fn is_unused(nodes: u64, count: u32, row: u64) -> bool {
     // SAFETY: the rows are live. Pointers read from descriptors and parents
     // are compared for equality only.
     unsafe {
-        if r32(row + node::INODE) < 11 || r32(row + node::NLINK) != 0 || row == cwd
-            || parked_directories().any(|held| held == row)
+        if r32(row + node::INODE) < 11 || r32(row + node::NLINK) != 0
+            || held_directories().any(|held| held == row)
             || open_ext4_rows().any(|held| held == row)
             || super::ext4_user::is_mapped(row)
         {
@@ -798,8 +803,7 @@ pub(super) unsafe fn is_forgotten(row: u64) -> bool {
     // SAFETY: resident words, and the caller's contract.
     unsafe {
         let count = r32(namespace + NAMESPACE_COUNT).min(MAX_NODES);
-        let cwd = address!(kernel_user_cwd_node, *const u64).read_volatile();
-        is_unused(namespace + NAMESPACE_NODES, count, cwd, row)
+        is_unused(namespace + NAMESPACE_NODES, count, row)
     }
 }
 
@@ -840,7 +844,6 @@ pub(super) unsafe fn release_saved(kept: u64, everything: bool) {
     // SAFETY: as above; count bounds the tables of rows.
     unsafe {
         let count = r32(namespace + NAMESPACE_COUNT).min(MAX_NODES) as usize;
-        let cwd = address!(kernel_user_cwd_node, *const u64).read_volatile();
         for index in 0..count {
             let row = namespace + NAMESPACE_NODES + index as u64 * NODE_SIZE;
             let pins = address!(EXT4_SHARED_MAPPING_PINS, *mut u8).add(index);
@@ -860,7 +863,7 @@ pub(super) unsafe fn release_saved(kept: u64, everything: bool) {
                 }
                 continue;
             }
-            if r64(row + node::DATA) == 0 || row == cwd || parked_directories().any(|held| held == row)
+            if r64(row + node::DATA) == 0 || held_directories().any(|held| held == row)
                 || in_use(row)
             {
                 continue;
@@ -974,9 +977,7 @@ unsafe fn reclaim_unprotected_rows(namespace: u64) -> u32 {
                 || super::ext4_writeback::is_listed(index);
             protected.add(index).write_volatile(u8::from(changed));
         }
-        let cwd = address!(kernel_user_cwd_node, *const u64).read_volatile();
-        pin_reclamation_pointer(nodes, protected, cwd);
-        for directory in parked_directories() {
+        for directory in held_directories() {
             pin_reclamation_pointer(nodes, protected, directory);
         }
         for row in open_ext4_rows() {

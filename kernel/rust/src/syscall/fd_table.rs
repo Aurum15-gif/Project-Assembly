@@ -516,10 +516,28 @@ pub fn get_status_flags(fd: u64) -> i64 {
     // The syscall ABI supplies an unsigned-int descriptor.
     let fd = u64::from(fd as u32);
     let state = kernel_user_fd_state_impl(fd);
-    if state == 0 {
-        return EBADF;
-    }
+    if state == 0 { EBADF } else { status_flags(state) }
+}
 
+/// Where the next read of an open file or directory of the disk begins, or zero.
+#[cfg(target_os = "none")]
+pub fn position(state: u32) -> u64 {
+    const FILE: usize = 0;
+    const DIRECTORY: usize = 24;
+    let (row, offset) = if state & FD_EXT4_READ != 0 {
+        (object_index(state), FILE)
+    } else if state & (FD_EVENTFD | FD_PIPE_READ | FD_PIPE_WRITE) == 0 && state & FD_EXT4_DIR != 0 {
+        (directory_row(state), DIRECTORY)
+    } else {
+        return 0;
+    };
+    // SAFETY: the number of an open file selects its record, which has aligned
+    // words in these places.
+    ext4_descriptor_row(row).map_or(0, |row| unsafe { row.add(offset).cast::<u64>().read() })
+}
+
+/// The same for what a descriptor of any process stands for.
+pub fn status_flags(state: u32) -> i64 {
     let kind = state & FD_TYPE_MASK;
     if kind == FD_CONSOLE_NONBLOCK {
         return O_RDWR | i64::from(O_NONBLOCK);

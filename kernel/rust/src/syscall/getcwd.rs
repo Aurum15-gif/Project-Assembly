@@ -11,6 +11,9 @@ const EFAULT: i64 = -14;
 const ERANGE: i64 = -34;
 const ENAMETOOLONG: i64 = -36;
 
+/// Linux writes this before the path of a directory that is not below the root.
+const OUTSIDE: &[u8] = b"(unreachable)";
+
 const NODE_INODE: u64 = 0;
 const NODE_NLINK: u64 = 16;
 const NODE_PARENT: u64 = 40;
@@ -26,14 +29,26 @@ struct RowInfo {
 
 use crate::elf64::plan_query::kernel_user_range_writable;
 use crate::fs::ext4_stream::ext4_user_canonical_entry;
-use crate::storage::kernel_user_cwd_node;
+use super::places::{self, Place};
+use super::system_files::Line;
 
+/// Where the path is in the buffer, with its NUL, and whether it starts at the
+/// caller's root or outside of it at the root of the disk.
+#[derive(Debug, PartialEq, Eq)]
+struct Built {
+    start: usize,
+    length: usize,
+    is_inside: bool,
+}
+
+/// `root` is the row of the caller's root, or zero for that of the disk.
 fn build_path<N, C>(
     cwd: u64,
+    root: u64,
     output: &mut [u8; PATH_MAX],
     mut row_info: N,
     mut canonical_name: C,
-) -> Result<(usize, usize), i64>
+) -> Result<Built, i64>
 where
     N: FnMut(u64) -> Option<RowInfo>,
     C: FnMut(u64, &mut [u8; NAME_MAX]) -> Option<usize>,
@@ -43,8 +58,13 @@ where
     let mut current = cwd;
     let mut depth = MAX_DEPTH;
     let mut reached_root = current == 0;
+    let mut is_inside = root == 0;
 
     while current != 0 {
+        if current == root {
+            (reached_root, is_inside) = (true, true);
+            break;
+        }
         let info = row_info(current).ok_or(EIO)?;
         if info.inode == ROOT_INODE {
             reached_root = true;
@@ -86,13 +106,14 @@ where
         *output.get_mut(cursor).ok_or(EIO)? = b'/';
     }
     let length = PATH_MAX.checked_sub(cursor).ok_or(EIO)?;
-    Ok((cursor, length))
+    Ok(Built { start: cursor, length, is_inside })
 }
 
 fn getcwd_with_hooks<N, C, V, W>(
     output: u64,
     size: u64,
     cwd: u64,
+    root: u64,
     row_info: N,
     canonical_name: C,
     mut is_writable: V,
@@ -105,10 +126,18 @@ where
     W: FnMut(u64, &[u8]) -> bool,
 {
     let mut path = [0u8; PATH_MAX];
-    let (start, length) = match build_path(cwd, &mut path, row_info, canonical_name) {
+    let Built { mut start, mut length, is_inside } = match build_path(cwd, root, &mut path, row_info, canonical_name) {
         Ok(value) => value,
         Err(error) => return error,
     };
+    if !is_inside {
+        let Some(slots) = start.checked_sub(OUTSIDE.len()).and_then(|first| path.get_mut(first..start)) else {
+            return ENAMETOOLONG;
+        };
+        slots.copy_from_slice(OUTSIDE);
+        start -= OUTSIDE.len();
+        length += OUTSIDE.len();
+    }
     if size < length as u64 {
         return ERANGE;
     }
@@ -167,10 +196,15 @@ fn kernel_canonical_name(row: u64, output: &mut [u8; NAME_MAX]) -> Option<usize>
     Some(length)
 }
 
-/// The absolute path of a row, unless its name is gone.
+/// The path of a row from the caller's root, or from that of the disk if the row is
+/// outside. `None` if its name is gone.
 #[cfg(target_os = "none")]
 pub(super) fn path_of(row: u64, path: &mut [u8; PATH_MAX]) -> Option<&[u8]> {
-    let (start, length) = build_path(row, path, kernel_row_info, kernel_canonical_name).ok()?;
+    let root = match places::root() {
+        Place::Disk(row) => row,
+        _ => NOWHERE,
+    };
+    let Built { start, length, .. } = build_path(row, root, path, kernel_row_info, kernel_canonical_name).ok()?;
     path.get(start..start.checked_add(length)?.checked_sub(1)?)
 }
 
@@ -179,18 +213,46 @@ pub(super) fn inode_of(row: u64) -> u32 {
     kernel_row_info(row).map_or(0, |info| info.inode)
 }
 
-fn cwd_pointer() -> *const u64 {
-    address!(kernel_user_cwd_node, *const u64)
+/// No row has this address.
+const NOWHERE: u64 = u64::MAX;
+
+/// Give the caller a path that ends with a NUL.
+fn give(output: u64, size: u64, path: &[u8]) -> i64 {
+    if size < path.len() as u64 {
+        return ERANGE;
+    }
+    if kernel_user_range_writable(output, path.len() as u64) == 0 {
+        return EFAULT;
+    }
+    // SAFETY: just checked, and the two do not overlap.
+    unsafe { core::ptr::copy_nonoverlapping(path.as_ptr(), output as *mut u8, path.len()) };
+    path.len() as i64
 }
 
 /// Linux getcwd(2), returning the path length including its terminating NUL.
 pub extern "sysv64" fn kernel_user_getcwd(output: u64, size: u64) -> i64 {
-    // SAFETY: the current-directory word is kernel-owned; zero denotes root.
-    let cwd = unsafe { core::ptr::read_volatile(cwd_pointer()) };
+    let cwd = match places::current() {
+        Place::Disk(row) => row,
+        place => {
+            let mut path = <Line>::EMPTY;
+            let mut line = <Line>::EMPTY;
+            if !places::push(&mut path, place) {
+                line.push(OUTSIDE);
+            }
+            line.push(path.text());
+            line.push(b"\0");
+            return give(output, size, line.text());
+        }
+    };
+    let root = match places::root() {
+        Place::Disk(row) => row,
+        _ => NOWHERE,
+    };
     getcwd_with_hooks(
         output,
         size,
         cwd,
+        root,
         kernel_row_info,
         kernel_canonical_name,
         |address, length| {
@@ -236,7 +298,7 @@ mod tests {
     fn mount_root_returns_slash_and_nul_included_length() {
         let mut copied = [0u8; 2];
         let result = getcwd_with_hooks(
-            0x1000, 2, 0, |_| None, |_, _| None,
+            0x1000, 2, 0, 0, |_| None, |_, _| None,
             |_, length| length == 2,
             |_, bytes| { copied.copy_from_slice(bytes); true },
         );
@@ -248,7 +310,7 @@ mod tests {
     fn nested_path_uses_the_pinned_parent_chain() {
         let mut copied = [0u8; 11];
         let result = getcwd_with_hooks(
-            0x2000, 11, 1, sample_row, sample_name,
+            0x2000, 11, 1, 0, sample_row, sample_name,
             |_, length| length == 11,
             |_, bytes| { copied.copy_from_slice(bytes); true },
         );
@@ -257,10 +319,25 @@ mod tests {
     }
 
     #[test]
+    fn a_path_starts_at_the_root_of_the_caller() {
+        let path = |root| {
+            let mut copied = Vec::new();
+            getcwd_with_hooks(
+                0x2000, 100, 1, root, sample_row, sample_name, |_, _| true,
+                |_, bytes| { copied.extend_from_slice(bytes); true },
+            );
+            copied
+        };
+        assert_eq!(path(2), b"/user\0");
+        assert_eq!(path(1), b"/\0");
+        assert_eq!(path(4), b"(unreachable)/home/user\0");
+    }
+
+    #[test]
     fn insufficient_size_precedes_user_range_validation() {
         let mut writable_calls = 0;
         let result = getcwd_with_hooks(
-            0x2000, 10, 1, sample_row, sample_name,
+            0x2000, 10, 1, 0, sample_row, sample_name,
             |_, _| { writable_calls += 1; true },
             |_, _| panic!("copy must not run for a short buffer"),
         );
@@ -272,7 +349,7 @@ mod tests {
     fn invalid_output_range_returns_efault_without_copying() {
         let mut copy_calls = 0;
         let result = getcwd_with_hooks(
-            0x2000, 11, 1, sample_row, sample_name,
+            0x2000, 11, 1, 0, sample_row, sample_name,
             |_, _| false,
             |_, _| { copy_calls += 1; true },
         );
@@ -284,7 +361,7 @@ mod tests {
     fn dead_rows_missing_names_and_missing_parents_fail_closed() {
         assert_eq!(
             build_path(
-                4, &mut [0u8; PATH_MAX],
+                4, 0, &mut [0u8; PATH_MAX],
                 |_| Some(RowInfo { inode: 12, nlink: 0, parent: 3 }),
                 |_, _| Some(1),
             ),
@@ -292,7 +369,7 @@ mod tests {
         );
         assert_eq!(
             build_path(
-                1, &mut [0u8; PATH_MAX],
+                1, 0, &mut [0u8; PATH_MAX],
                 |_| Some(RowInfo { inode: 12, nlink: 1, parent: 2 }),
                 |_, _| None,
             ),
@@ -300,7 +377,7 @@ mod tests {
         );
         assert_eq!(
             build_path(
-                1, &mut [0u8; PATH_MAX],
+                1, 0, &mut [0u8; PATH_MAX],
                 |_| Some(RowInfo { inode: 12, nlink: 1, parent: 0 }),
                 |_, _| Some(1),
             ),
@@ -311,7 +388,7 @@ mod tests {
     #[test]
     fn excessive_depth_and_path_length_are_rejected() {
         let depth = build_path(
-            1, &mut [0u8; PATH_MAX],
+            1, 0, &mut [0u8; PATH_MAX],
             |row| {
                 Some(if row == (MAX_DEPTH as u64) + 1 {
                     RowInfo { inode: ROOT_INODE, nlink: 2, parent: 0 }
@@ -327,7 +404,7 @@ mod tests {
         assert_eq!(depth, Err(EIO));
 
         let long_path = build_path(
-            1, &mut [0u8; PATH_MAX],
+            1, 0, &mut [0u8; PATH_MAX],
             |row| {
                 Some(if row == 17 {
                     RowInfo { inode: ROOT_INODE, nlink: 2, parent: 0 }

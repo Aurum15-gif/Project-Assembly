@@ -10,9 +10,10 @@ use super::ext4_mutation::{
 };
 use super::ext4_permissions::ext4_node_permission;
 use super::ext4_rows::{r32, r64, NAMESPACE_COUNT, NAMESPACE_NODES};
-use crate::storage::{ext4_namespace, kernel_user_cwd_node, kernel_user_ext4_files};
+use crate::storage::{ext4_namespace, kernel_user_ext4_files};
 use super::ext4_user::with_kernel_root;
-use crate::{elf64::plan_query::user_readable_span, syscall::fd_table};
+use crate::elf64::plan_query::user_readable_span;
+use crate::syscall::{fd_table, places::{self, Place}};
 
 pub(crate) const AT_FDCWD: i32 = -100;
 pub(super) const PARENT: u32 = 2;
@@ -60,58 +61,84 @@ pub(super) unsafe fn copy_user_path(address: u64, dest: &mut [u8; PATH_MAX]) -> 
     Err(ENAMETOOLONG)
 }
 
-/// # Safety
-/// The BSP owns the descriptor table and all live ext4 descriptions.
-unsafe fn start_directory(root: u64, absolute: bool, dirfd: i32) -> Result<u64, i64> {
-    if absolute {
-        return Ok(root);
-    }
-    if dirfd == AT_FDCWD {
-        let slot = address!(kernel_user_cwd_node, *const u64);
-        // SAFETY: cwd is a pinned row pointer or zero for the mount root.
-        let cwd = unsafe { slot.read_volatile() };
-        return Ok(if cwd == 0 { root } else { cwd });
-    }
-    directory_node(dirfd as u32)
+/// The row of the disk's root directory.
+pub(crate) fn top() -> u64 {
+    address!(ext4_namespace, *const u8) as u64 + NAMESPACE_NODES
 }
 
-fn directory_node(fd: u32) -> Result<u64, i64> {
+/// The row of the caller's root directory, if that is on the disk.
+fn own_top() -> Option<u64> {
+    match places::root() {
+        Place::Disk(0) => Some(top()),
+        Place::Disk(row) => Some(row),
+        _ => None,
+    }
+}
+
+/// The row where a path starts, and how many bytes of it lead there from a
+/// directory that is not on the disk.
+fn start_directory(path: &[u8], dirfd: i32) -> Result<(u64, usize), i64> {
+    if path.first() == Some(&b'/') {
+        return Ok((own_top().ok_or(ENOENT)?, 0));
+    }
+    if let Some(place) = places::made_up(dirfd) {
+        return places::way_out(place, path);
+    }
+    let row = if dirfd == AT_FDCWD { current_directory()? } else { directory_node(dirfd as u32)? };
+    Ok((row, 0))
+}
+
+/// The row of the working directory.
+fn current_directory() -> Result<u64, i64> {
+    match places::current() {
+        Place::Disk(0) => Ok(top()),
+        Place::Disk(row) => Ok(row),
+        _ => Err(ENOENT),
+    }
+}
+
+/// Remove the first bytes of a path and the slashes behind them, and return the
+/// new length.
+fn shorten(path: &mut [u8; PATH_MAX], length: usize, mut count: usize) -> usize {
+    if count == 0 {
+        return length;
+    }
+    while path.get(count) == Some(&b'/') {
+        count += 1;
+    }
+    let left = length.saturating_sub(count);
+    for to in 0..left {
+        let byte = path.get(to + count).copied().unwrap_or(0);
+        if let Some(slot) = path.get_mut(to) {
+            *slot = byte;
+        }
+    }
+    let end: &[u8] = if left == 0 { b".\0" } else { b"\0" };
+    for (slot, byte) in path.iter_mut().skip(left).zip(end) {
+        *slot = *byte;
+    }
+    left.max(1)
+}
+
+pub(crate) fn directory_node(fd: u32) -> Result<u64, i64> {
     let description = fd_table::directory_description(fd)?;
     // SAFETY: a live directory description holds the pinned node in its
     // first word. The serialized caller keeps the descriptor table stable.
     Ok(unsafe { r64(description as u64) })
 }
 
-pub(crate) enum DirectoryTarget {
-    Path(u64),
-    Descriptor(u32),
-}
-
-/// Change the pinned cwd only after the final directory grants search.
-/// fchdir always checks a real descriptor. AT_FDCWD has special meaning
-/// only during pathname resolution.
+/// Whether the caller may use this row as a directory to start from.
 ///
 /// # Safety
-/// The serialized syscall owns the mount, cwd, process root, load plan,
-/// credentials, descriptor table and the path walk's private buffers.
-pub(crate) unsafe fn change_directory(target: DirectoryTarget) -> Result<(), i64> {
-    let row = match target {
-        // SAFETY: the path is checked and copied before any root switch.
-        DirectoryTarget::Path(path) => unsafe { resolve(path, AT_FDCWD, FLAG_FOLLOW_FINAL) }?,
-        DirectoryTarget::Descriptor(fd) => directory_node(fd)?,
-    };
-    let cwd = address!(kernel_user_cwd_node, *mut u64);
+/// The row is live, and the running system call owns the namespace.
+pub(crate) unsafe fn may_enter(row: u64) -> Result<(), i64> {
     // SAFETY: check_directory verifies membership and type before we read
-    // permissions. The pinned row outlives the descriptor used to select it.
-    unsafe {
+    // permissions.
+    let status = unsafe {
         check_directory(row)?;
-        let status = ext4_node_permission(row as *const u8, 1, 0);
-        if status != 0 {
-            return Err(status);
-        }
-        cwd.write_volatile(row);
-    }
-    Ok(())
+        ext4_node_permission(row as *const u8, 1, 0)
+    };
+    if status == 0 { Ok(()) } else { Err(status) }
 }
 
 /// # Safety
@@ -164,7 +191,7 @@ unsafe extern "sysv64" fn search_permission(row: u64, requested: u32, real_ids: 
 /// descriptor table, pinned snapshot and private path buffers.
 pub(crate) unsafe fn resolve(address: u64, dirfd: i32, flags: u32) -> Result<u64, i64> {
     // SAFETY: forwarded caller contract.
-    unsafe { resolve_with(dirfd, flags, |path| copy_user_path(address, path)) }
+    unsafe { resolve_with(dirfd, flags, None, |path| copy_user_path(address, path)) }
 }
 
 /// Resolve a path in kernel memory.
@@ -176,23 +203,35 @@ pub(crate) unsafe fn resolve_kernel(name: &[u8], dirfd: i32, follow: bool) -> Re
     unsafe { resolve_name(name, dirfd, if follow { FLAG_FOLLOW_FINAL } else { 0 }) }
 }
 
+/// Resolve an absolute path from the root of the disk, which may not be the
+/// caller's.
+///
+/// # Safety
+/// As for `resolve`.
+#[cfg(target_os = "none")]
+pub(crate) unsafe fn resolve_from_top(name: &[u8]) -> Result<u64, i64> {
+    // SAFETY: forwarded caller contract.
+    unsafe { resolve_with(AT_FDCWD, FLAG_FOLLOW_FINAL, Some(top()), |path| store_name(name, path)) }
+}
+
+fn store_name(name: &[u8], path: &mut [u8; PATH_MAX]) -> Result<usize, i64> {
+    if name.is_empty() {
+        return Err(ENOENT);
+    }
+    for (to, from) in path.iter_mut().zip(name) {
+        *to = *from;
+    }
+    *path.get_mut(name.len()).ok_or(ENAMETOOLONG)? = 0;
+    Ok(name.len())
+}
+
 /// Resolve a path in kernel memory with the flags of a lookup.
 ///
 /// # Safety
 /// As for `resolve`.
 pub(super) unsafe fn resolve_name(name: &[u8], dirfd: i32, flags: u32) -> Result<u64, i64> {
-    let copy = |path: &mut [u8; PATH_MAX]| {
-        if name.is_empty() {
-            return Err(ENOENT);
-        }
-        for (to, from) in path.iter_mut().zip(name) {
-            *to = *from;
-        }
-        *path.get_mut(name.len()).ok_or(ENAMETOOLONG)? = 0;
-        Ok(name.len())
-    };
     // SAFETY: forwarded caller contract.
-    unsafe { resolve_with(dirfd, flags, copy) }
+    unsafe { resolve_with(dirfd, flags, None, |path| store_name(name, path)) }
 }
 
 /// The size of a regular file that the process may execute.
@@ -216,9 +255,10 @@ pub(crate) unsafe fn executable_size(row: u64) -> Result<u64, i64> {
 
 /// # Safety
 /// As for `resolve`; `copy` stores a NUL-terminated path and returns its
-/// length.
+/// length. `from` is the row where an absolute path starts, if it is not the
+/// caller's root.
 unsafe fn resolve_with(
-    dirfd: i32, flags: u32, copy: impl FnOnce(&mut [u8; PATH_MAX]) -> Result<usize, i64>,
+    dirfd: i32, flags: u32, from: Option<u64>, copy: impl FnOnce(&mut [u8; PATH_MAX]) -> Result<usize, i64>,
 ) -> Result<u64, i64> {
     let ns = address!(ext4_namespace, *const u8) as u64;
     let mode = address!(ext4_root_mode, *const u32);
@@ -229,18 +269,24 @@ unsafe fn resolve_with(
 
     // SAFETY: the serialized syscall is the only writer of these private
     // buffers. Access to user bytes ends here, before any root handoff.
-    let start = unsafe {
+    let (start, root) = unsafe {
         let path = &mut *buffer;
         let length = copy(path)?;
         if mode.read_volatile() == 0 || r32(ns + NAMESPACE_COUNT) == 0 {
             return Err(ENOENT);
         }
-        let start = start_directory(ns + NAMESPACE_NODES, path.first() == Some(&b'/'), dirfd)?;
+        let (start, skipped) = match from {
+            Some(row) => (row, 0),
+            None => start_directory(path.get(..length).ok_or(ENAMETOOLONG)?, dirfd)?,
+        };
+        let length = shorten(path, length, skipped);
         if parent {
             split_parent(path, length, flags & TRIM_TRAILING != 0)?;
             walk |= FLAG_FOLLOW_FINAL;
         }
-        start
+        // A path that comes here although the caller's root is in `/proc` began
+        // outside of it.
+        (start, from.or_else(own_top).unwrap_or(0))
     };
 
     #[cfg(target_os = "none")]
@@ -252,7 +298,7 @@ unsafe fn resolve_with(
     // row and the search callback. The walker checks row bounds and type.
     let status = unsafe {
         with_kernel_root(|| ext4_namespace_lookup(
-            ns, start, buffer as u64, walk, scratch, core::ptr::addr_of_mut!(row) as u64, callback,
+            ns, start, buffer as u64, walk, scratch, core::ptr::addr_of_mut!(row) as u64, callback, root,
         ))
     };
     if status != 0 {
@@ -274,7 +320,7 @@ unsafe fn resolve_with(
 
 /// Resolve an inode for a metadata query or update. A null path denotes a descriptor.
 /// An empty AT_EMPTY_PATH string can also name the current directory.
-/// Non-filesystem descriptors have no snapshot row.
+/// Descriptors and working directories that are not on the disk have no row.
 ///
 /// # Safety
 /// The current process owns its pinned descriptors, mount and load plan.
@@ -293,7 +339,7 @@ pub unsafe fn metadata_target(
             if r32(ns + NAMESPACE_COUNT) == 0 {
                 return Err(ENOENT);
             }
-            return start_directory(ns + NAMESPACE_NODES, false, dirfd).map(Some);
+            return Ok(current_directory().ok());
         }
     }
     let state = fd_table::kernel_user_fd_state_impl(dirfd as u64);
@@ -317,7 +363,5 @@ pub unsafe fn metadata_target(
     if state & other != 0 || state & fd_table::FD_EXT4_DIR == 0 {
         return Ok(None);
     }
-    // SAFETY: dirfd names a directory, so start_directory reads its live
-    // description and never uses the fallback mount root.
-    unsafe { start_directory(0, false, dirfd) }.map(Some)
+    directory_node(dirfd as u32).map(Some)
 }

@@ -102,7 +102,7 @@ fn lookup_path_buffer()->Result<u64,u32>{
     // SAFETY: namespace, path and scratch are pinned kernel-owned records.
     let status=unsafe{ext4_namespace_lookup(ns,ns+NS_NODES,address!(ext4_path_buffer),
         LOOKUP_FLAGS,address!(ext4_path_scratch),core::ptr::addr_of_mut!(row) as u64,
-        address!(ext4_node_permission))};
+        address!(ext4_node_permission),0)};
     if status==0 {Ok(row)} else {Err(status)}
 }
 fn executable_regular_file(row:u64)->Result<Ext4Node,u32>{

@@ -53,7 +53,7 @@ The kernel handles utime, utimes, futimesat and utimensat. It validates both
 timestamps before updating a snapshot row, samples the clock once for
 current times and ctime, and marks changes for the next save.
 
-The kernel validates capability-gated chroot, pivot_root, umount2, swapon, swapoff and acct requests, plus syslog action/buffer arguments. The capability-gated vhangup syscall revokes the caller's controlling terminal and signals its foreground group. There is no mount backend or kernel log content yet.
+`chroot` gives a process another root ([docs/PROGRAMS.md](docs/PROGRAMS.md)). The kernel validates capability-gated pivot_root, umount2, swapon, swapoff and acct requests, plus syslog action/buffer arguments. The capability-gated vhangup syscall revokes the caller's controlling terminal and signals its foreground group. There is no mount backend or kernel log content yet.
 
 `capget(2)` and `capset(2)` handle the effective, permitted and inheritable sets
 with the v3 header: the version-only probe, the mask of capabilities 0–40 and the
@@ -370,11 +370,9 @@ them, so each is built with the first item that does:
   about 500 different ones, because it keeps 512 files' metadata in memory.
 - **Signals and terminals:** stopping and continuing processes (job control),
   the timers of `setitimer` that count processor time, `int3` as `SIGTRAP`.
-- **`/dev`, `/proc`, `/sys`:** changing the working directory to
-  `/dev/input` or `/dev/dri`; in `/proc` ([docs/SYS.md](docs/SYS.md)) used processor
+- **`/dev`, `/proc`, `/sys`:** in `/proc` ([docs/SYS.md](docs/SYS.md)) used processor
   time, `oom_score_adj`, `cgroup`, `ns` and `sys`; `/sys` beyond the screen and input
-  devices; changing the working directory to `/proc` or `/sys`, and paths that go on
-  behind links such as `/proc/self/cwd`; `mount` for all three; opening files with `O_PATH`
+  devices; paths that go on behind links such as `/proc/self/cwd`; `mount` for all three; opening files with `O_PATH`
   that are not directories, except in `/sys` and `/proc`.
 - **Files:** extended attributes (no file has any).
 - **Threads and futex:** `clone3`, futexes with priority inheritance, wake-ups
@@ -436,7 +434,8 @@ it has not been tried.
 Firefox shows a page from the network in a weston window and runs its script. It
 runs as root, and only half of its sandbox works: the programs that show pages limit
 their system calls with `seccomp`, but the kernel has no user
-namespaces to hide files and other programs from them. It is not safe for browsing yet. Its settings and history are saved on the disk. It shows its first page after about a quarter of a minute on a real
+namespaces, which they need to hide files (with `chroot`, which works for root) and
+other programs from themselves. It is not safe for browsing yet. Its settings and history are saved on the disk. It shows its first page after about a quarter of a minute on a real
 processor in GitHub Actions, and after minutes on an emulated one.
 
 **Test:** Firefox loads a page in QEMU (virtio-gpu, software rendering).

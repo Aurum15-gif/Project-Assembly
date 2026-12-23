@@ -32,6 +32,8 @@ enum What {
     Threads,
     Descriptors,
     Descriptor,
+    Positions,
+    Position,
     Program,
     Directory,
     Root,
@@ -71,10 +73,11 @@ const fn item(short: &[u8], above: Above, what: What) -> Item {
     Item { name, above, what }
 }
 
-static ITEMS: [Item; 25] = [
+static ITEMS: [Item; 27] = [
     item(b"", Above::Number, What::Top),
     item(b"", Above::Number, What::Process),
     item(b"", Above::Number, What::Descriptor),
+    item(b"", Above::Number, What::Position),
     item(b"self", Above::Top, What::Caller),
     item(b"thread-self", Above::Top, What::CallingThread),
     item(b"mounts", Above::Top, What::CallersMounts),
@@ -85,6 +88,7 @@ static ITEMS: [Item; 25] = [
     item(b"stat", Above::Top, What::Totals),
     item(b"task", Above::Process, What::Threads),
     item(b"fd", Above::Process, What::Descriptors),
+    item(b"fdinfo", Above::Process, What::Positions),
     item(b"exe", Above::Process, What::Program),
     item(b"cwd", Above::Process, What::Directory),
     item(b"root", Above::Process, What::Root),
@@ -115,6 +119,11 @@ fn thread(row: usize) -> u32 {
     (row >> THREAD_SHIFT & (THREADS - 1)) as u32
 }
 
+/// The thread or process that a row is about.
+pub fn subject(row: usize) -> Option<u32> {
+    Some(thread(row)).filter(|&thread| owns(row) && thread != 0)
+}
+
 fn descriptor(row: usize) -> u32 {
     (row & (DESCRIPTORS - 1)) as u32
 }
@@ -140,7 +149,7 @@ fn name(place: usize) -> Name {
 
 pub(super) fn body(row: usize) -> Body {
     match what(row) {
-        What::Top | What::Process | What::Threads | What::Descriptors => Body::Directory,
+        What::Top | What::Process | What::Threads | What::Descriptors | What::Positions => Body::Directory,
         What::Caller => Body::Link(of_thread(system::caller().0)),
         What::CallingThread => Body::Link(of_thread(system::caller().1) | ONE_THREAD),
         What::CallersMounts => Body::Link(sibling(of_thread(system::caller().0), What::Mounts)),
@@ -157,6 +166,7 @@ pub fn parent(row: usize) -> usize {
             sibling(of_thread(process), What::Threads)
         }
         What::Descriptor => sibling(row, What::Descriptors),
+        What::Position => sibling(row, What::Positions),
         _ if ITEMS.get(place(row)).is_some_and(|item| item.above == Above::Process) => sibling(row, What::Process),
         _ => TOP,
     }
@@ -183,7 +193,7 @@ pub fn child(directory: usize, part: &[u8]) -> Option<usize> {
             Above::Top
         }
         What::Process => Above::Process,
-        What::Threads | What::Descriptors => return numbered(directory, number(part)?),
+        What::Threads | What::Descriptors | What::Positions => return numbered(directory, number(part)?),
         _ => return None,
     };
     (0..ITEMS.len()).find(|&place| name(place).as_ref() == part && ITEMS.get(place).is_some_and(|item| item.above == above))
@@ -209,9 +219,9 @@ fn numbered(directory: usize, number: u32) -> Option<usize> {
         What::Threads => {
             (system::process_of(number)? == thread(directory)).then(|| of_thread(number) | ONE_THREAD)
         }
-        What::Descriptors => {
-            system::has_descriptor(thread(directory), number)
-                .then(|| sibling(directory, What::Descriptor) | number as usize)
+        shown @ (What::Descriptors | What::Positions) => {
+            let entry = if shown == What::Positions { What::Position } else { What::Descriptor };
+            system::has_descriptor(thread(directory), number).then(|| sibling(directory, entry) | number as usize)
         }
         _ => None,
     }
@@ -228,7 +238,7 @@ pub fn entry(directory: usize, position: u64) -> Option<Option<(usize, Name)>> {
         What::Top => Above::Top,
         What::Process => Above::Process,
         What::Threads => return listed_thread(directory, place),
-        What::Descriptors => {
+        What::Descriptors | What::Positions => {
             let number = u32::try_from(place).ok().filter(|_| place < super::fd_table::NOFILE_LIMIT)?;
             return Some(numbered(directory, number).map(|row| (row, Name::number(number))));
         }
@@ -274,7 +284,7 @@ pub(super) fn push_way(line: &mut Line, row: usize) {
     line.push(b"/");
     match what(row) {
         What::Process => line.push_number(thread(row).into(), 10),
-        What::Descriptor => line.push_number(descriptor(row).into(), 10),
+        What::Descriptor | What::Position => line.push_number(descriptor(row).into(), 10),
         _ => line.push(name(place(row)).as_ref()),
     }
 }
@@ -295,7 +305,7 @@ pub fn mode(row: usize) -> u32 {
 fn is_private(row: usize) -> bool {
     matches!(
         what(row),
-        What::Descriptors | What::Descriptor | What::Program | What::Directory | What::Root | What::Environment
+        What::Descriptors | What::Descriptor | What::Positions | What::Position | What::Program | What::Directory | What::Root | What::Environment
             | What::Maps
     )
 }
@@ -433,7 +443,7 @@ mod tests {
             }
         }
         // The top, a process, its threads, what each has, and descriptors.
-        assert_eq!(seen, 9 + 14 + 2 + 2 * 13 + 3 * 4);
+        assert_eq!(seen, 9 + 15 + 2 + 2 * 14 + 2 * 3 * 4);
     }
 
     #[test]

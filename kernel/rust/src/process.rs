@@ -10,6 +10,7 @@
 //! process has ended and was collected.
 
 use crate::mm::user_memory::Word;
+use crate::syscall::places::Place;
 
 pub const PROCESSES: usize = 1024;
 pub const INIT: u32 = 1;
@@ -71,8 +72,12 @@ pub struct Process {
     pub records: u64,
     /// The processor time when the thread began.
     pub started: u64,
-    /// The row of the working directory while another process runs.
+    /// The working directory and the root while another process runs; see
+    /// `syscall::places`.
     pub directory: u64,
+    pub top: u64,
+    /// Processes with the same number share both, and the mask for new files.
+    view: u32,
     /// Signals for this thread alone.
     own: Signals,
     /// Signals for any thread of the process. Only the leader's are used.
@@ -157,7 +162,7 @@ impl Signals {
 impl Process {
     const NONE: Self = Self {
         state: State::Free, pid: 0, thread: 0, leader: 0, parent: 0, group: 0, session: 0, root: 0, registers: 0,
-        variables: 0, descriptors: 0, records: 0, started: 0, directory: 0, own: Signals::NONE, shared: Signals::NONE,
+        variables: 0, descriptors: 0, records: 0, started: 0, directory: 0, top: 0, view: 0, own: Signals::NONE, shared: Signals::NONE,
         exit_signal: 0, blocked: 0, real_user: 0, saved_user: 0, forgets_children: false,
         serial: 0, filter: 0, no_new_privs: false,
     };
@@ -316,7 +321,8 @@ impl Table {
     fn pid_in_use(&self, pid: u32) -> bool {
         self.used().iter().any(|process| {
             process.exists()
-                && [process.pid, process.thread, process.group, process.session].contains(&pid)
+                && ([process.pid, process.thread, process.group, process.session].contains(&pid)
+                    || [process.directory, process.top].into_iter().any(|word| Place::from_word(word).thread() == Some(pid)))
         })
     }
 
@@ -344,7 +350,7 @@ impl Table {
         let slot = self.processes.get_mut(place)?;
         *slot = Process {
             state: State::Ready, thread: pid, leader: if is_thread { leader } else { place }, group: parent.group, session: parent.session, serial,
-            filter: parent.filter, no_new_privs: parent.no_new_privs,
+            filter: parent.filter, no_new_privs: parent.no_new_privs, view: if is_thread { parent.view } else { serial },
             ..if is_thread {
                 Process { parent: parent.parent, ..child }
             } else {
@@ -374,6 +380,32 @@ impl Table {
     pub fn memory_in_use(&self, root: u64) -> bool {
         let own = self.current().pid;
         self.used().iter().any(|process| process.alive() && process.pid != own && process.root == root)
+    }
+
+    /// Let another process share the directories of the running one.
+    pub fn share_view(&mut self, pid: u32) {
+        let view = self.current().view;
+        for process in self.used_mut().iter_mut().filter(|process| process.pid == pid) {
+            process.view = view;
+        }
+    }
+
+    /// The running process shares its directories with no other any more.
+    pub fn leave_view(&mut self) {
+        // No process has had this number before.
+        self.created = self.created.wrapping_add(1);
+        let (own, view) = (self.current().pid, self.created);
+        for process in self.used_mut().iter_mut().filter(|process| process.pid == own) {
+            process.view = view;
+        }
+    }
+
+    /// The living threads of other processes that share the directories of the
+    /// running one.
+    pub fn sharers(&mut self) -> impl Iterator<Item = &mut Process> {
+        let own = self.current();
+        self.used_mut().iter_mut()
+            .filter(move |process| process.alive() && process.pid != own.pid && process.view == own.view)
     }
 
     /// Whether the running process has other living threads.
@@ -789,6 +821,36 @@ mod tests {
             assert_eq!(table.current().pid, pid);
         }
         assert_eq!(table.parked().count(), 2);
+    }
+
+    #[test]
+    fn processes_share_directories_until_one_leaves() {
+        let mut table = table();
+        let sharers = |table: &mut Table| table.sharers().map(|process| process.pid).collect::<Vec<_>>();
+        for _ in 0..3 {
+            table.add_child(Process::NONE);
+        }
+        assert_eq!(sharers(&mut table), []);
+        table.share_view(2);
+        table.share_view(3);
+        assert_eq!(sharers(&mut table), [2, 3]);
+        run(&mut table, 2);
+        assert_eq!(sharers(&mut table), [1, 3]);
+        table.leave_view();
+        assert_eq!(sharers(&mut table), []);
+        assert_eq!(table.add_child(Process::NONE), Some(5));
+        assert_eq!(sharers(&mut table), []);
+        run(&mut table, 3);
+        assert_eq!(sharers(&mut table), [1]);
+    }
+
+    #[test]
+    fn a_process_that_still_names_another_keeps_its_number_in_use() {
+        let mut table = table();
+        // The directory of process 2 in `/proc` is the root of the first one.
+        let row = crate::syscall::proc_files::child(crate::syscall::proc_files::TOP, b"1").unwrap();
+        table.current_mut().unwrap().top = Place::System(row + (1 << 10)).word();
+        assert_eq!(table.add_child(Process::NONE), Some(3));
     }
 
     #[test]

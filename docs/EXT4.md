@@ -23,7 +23,7 @@ a code `0xE401` to `0xE40A` (`Stage` in `ext4_boot.rs`).
 - **Rows.** Each file, directory or link in use has one of 512 rows (`ext4_rows.rs`)
   with its inode number, rights, owner, times, size and where its name is. Rows are
   found when a path leads to them. A row never moves while something uses it: an open
-  file, a working directory, a mapping, a child row or an unsaved change. At the start
+  file, a working or root directory, a mapping, a child row or an unsaved change. At the start
   of a system call the kernel frees rows that nobody uses when few are left; if too few
   can go, it saves first.
 - **Contents.** A row has no contents at first; `read` then takes them from the disk

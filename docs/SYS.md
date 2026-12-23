@@ -37,6 +37,8 @@ the message.
 checks. For the disk they read the free space from its superblock.
 
 A path like `sys/class` works from the root directory and from descriptors of it.
+The working directory can be in `/sys`, `/proc`, `/dev/input` or `/dev/dri`, and
+`..` leads back to the disk.
 A link on the disk may lead to a file or directory in `/sys`, `/dev` or `/proc`,
 if it is the last part of the path and holds an absolute path.
 This is looked up only after the disk did not find a path, so only paths that do
@@ -51,7 +53,7 @@ everything in `/sys` and `/proc`; they give no right to read.
 is always there, and nothing in it can be changed.
 
 - `/proc/PID` and `/proc/PID/task/TID` have `cmdline`, `comm`, `cwd`, `environ`,
-  `exe`, `fd`, `maps`, `mountinfo`, `mounts`, `root`, `stat`, `statm` and `status`.
+  `exe`, `fd`, `fdinfo`, `maps`, `mountinfo`, `mounts`, `root`, `stat`, `statm` and `status`.
   `self` and `thread-self` lead to those of the caller.
 - `cpuinfo`, `filesystems`, `meminfo`, `mounts`, `stat` and `uptime` are about the
   whole computer. `cpuinfo` shows one processor, because programs run on one.
@@ -60,7 +62,7 @@ is always there, and nothing in it can be changed.
 Only the same user and root can see the memory, environment, open files and
 directories of a program. Processor time is not counted, so it is always zero.
 `maps` can also show ranges without any rights that the program did not ask for.
-The links `exe`, `cwd`, `root` and those in `fd` lead to the open file itself, even
+`fdinfo` has only `pos` and `flags`. The links `exe`, `cwd`, `root` and those in `fd` lead to the open file itself, even
 when its name is gone; a path cannot go on behind them, as in
 `/proc/self/cwd/file`.
 

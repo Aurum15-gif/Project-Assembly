@@ -204,6 +204,7 @@ unsafe fn namespace_lookup_inner(
     scratch: u64,
     output: u64,
     permission_callback: u64,
+    root: u64,
 ) -> u32 {
     if namespace == 0 || output == 0 || scratch == 0 || flags & !FLAGS_VALID != 0 {
         return E_INVAL;
@@ -277,11 +278,11 @@ unsafe fn namespace_lookup_inner(
     if unsafe { read_u32(start + node::KIND) } != Some(KIND_DIRECTORY) {
         return E_NOTDIR;
     }
-    let root = nodes;
+    let root = if root == 0 { nodes } else { root };
     if !unsafe { row_in_published_table(namespace, rows_end, root) } {
         return E_IO;
     }
-    // SAFETY: root is the first complete published row.
+    // SAFETY: root is a complete published row.
     if unsafe { read_u32(root + node::KIND) } != Some(KIND_DIRECTORY) {
         return E_IO;
     }
@@ -359,6 +360,9 @@ unsafe fn namespace_lookup_inner(
             if unsafe {
                 path_component_equals(active_path, name_offset, name_length, b"..")
             } {
+                if current == root {
+                    continue;
+                }
                 let Some(parent) = (unsafe { read_u64(current + node::PARENT) }) else {
                     return E_IO;
                 };
@@ -638,7 +642,8 @@ mod tests {
 /// is readable through its first NUL byte (at most PATH_MAX); scratch names
 /// two writable PATH_MAX halves disjoint from the namespace and input path;
 /// output is writable for one qword. The kernel root is active. If the search-permission flag is set,
-/// the seventh argument is a valid SysV64 callback.
+/// the seventh argument is a valid SysV64 callback. root is the row where absolute
+/// paths start and which `..` does not leave, or zero for that of the disk.
 pub unsafe extern "sysv64" fn ext4_namespace_lookup(
     namespace: u64,
     start: u64,
@@ -647,6 +652,7 @@ pub unsafe extern "sysv64" fn ext4_namespace_lookup(
     scratch: u64,
     output: u64,
     permission_callback: u64,
+    root: u64,
 ) -> u32 {
     // SAFETY: forwarded ABI contract; every variable-length access is bounded.
     unsafe {
@@ -658,6 +664,7 @@ pub unsafe extern "sysv64" fn ext4_namespace_lookup(
             scratch,
             output,
             permission_callback,
+            root,
         )
     }
 }

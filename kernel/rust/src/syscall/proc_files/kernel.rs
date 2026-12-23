@@ -1,8 +1,8 @@
 //! What the running system puts into `/proc`.
 
 use super::super::{
-    access, brk, clock_entry, credentials, devices, event_files, fd_table, getcwd, own_files, prctl, seccomp, signal_state, sysinfo,
-    system_files::{self, Line, Output},
+    access, brk, clock_entry, credentials, devices, event_files, fd_table, getcwd, own_files, places::{self, Place}, prctl, seccomp, signal_state, sysinfo,
+    system_files::{Line, Output},
 };
 use super::{descriptor, is_private, push_abilities, thread, what, Mapping, What};
 use crate::elf64::plan::PROCESS_STACK_TOP;
@@ -147,21 +147,19 @@ pub fn owner(row: usize) -> (u32, u32) {
     }
 }
 
-/// The row on the disk of the file that a process runs, or of its directory.
-fn disk_row(row: usize) -> Result<u64, i64> {
+/// The file that a process runs, or one of its directories.
+fn place(row: usize) -> Result<Place, i64> {
     let subject = Subject::of(row)?;
-    let root = || devices::disk_file(b"/").ok_or(ENOENT);
+    let is_own = subject.shown.pid == processes::running().pid;
     match what(row) {
         What::Program => {
             let file = subject.records().and_then(Records::program).ok_or(ENOENT)?;
-            crate::syscall::ext4_user::mapping_row(file).ok_or(ENOENT)
+            crate::syscall::ext4_user::mapping_row(file).map(Place::Disk).ok_or(ENOENT)
         }
-        What::Directory if subject.shown.pid == processes::running().pid => access::current_directory_row(),
-        What::Directory => match subject.living.ok_or(ENOENT)?.directory {
-            0 => root(),
-            row => Ok(row),
-        },
-        _ => root(),
+        What::Directory if is_own => Ok(places::current()),
+        What::Directory => Ok(Place::from_word(subject.living.ok_or(ENOENT)?.directory)),
+        _ if is_own => Ok(places::root()),
+        _ => Ok(Place::from_word(subject.living.ok_or(ENOENT)?.top)),
     }
 }
 
@@ -170,7 +168,7 @@ pub fn link_target(row: usize) -> Result<own_files::Target, i64> {
     may_look(row)?;
     match what(row) {
         What::Descriptor => own_files::open_file(state_of(thread(row), descriptor(row))),
-        _ => disk_row(row).map(own_files::Target::Disk),
+        _ => place(row)?.target(),
     }
 }
 
@@ -179,9 +177,18 @@ pub(in crate::syscall) fn push_opened(row: usize, output: &mut Output) -> Result
     may_look(row)?;
     match what(row) {
         What::Descriptor => push_descriptor(state_of(thread(row), descriptor(row)), output),
-        _ => push_path(disk_row(row)?, output),
+        _ => push_place(place(row)?, output),
     }
     Ok(())
+}
+
+fn push_place(place: Place, output: &mut Output) {
+    if let Ok(own_files::Target::Disk(row)) = place.target() {
+        return push_path(row, output);
+    }
+    let mut line = <Line>::EMPTY;
+    places::push(&mut line, place);
+    output.push(line.text());
 }
 
 /// The absolute path of a file on the disk.
@@ -197,7 +204,7 @@ fn push_path(row: u64, output: &mut Output) {
 fn push_descriptor(state: u32, output: &mut Output) {
     let mut line = <Line>::EMPTY;
     if let Some((row, _)) = event_files::system_file(state) {
-        system_files::push_path(&mut line, row);
+        places::push(&mut line, Place::System(row));
     } else if let Some(node) = devices::of_descriptor(state) {
         line.push(b"/dev/");
         line.push(node.path());
@@ -250,6 +257,7 @@ pub fn read(row: usize, position: &mut u64, buffer: u64, room: u64) -> i64 {
             push_totals(&mut output);
             Ok(())
         }
+        What::Position => may_read(row).and_then(|()| push_position(state_of(thread(row), descriptor(row)), &mut output)),
         _ => may_read(row).and_then(|()| Subject::of(row)).map(|subject| push_process(row, &subject, &mut output)),
     };
     match result.and(output.finish()) {
@@ -259,6 +267,21 @@ pub fn read(row: usize, position: &mut u64, buffer: u64, room: u64) -> i64 {
         }
         Err(error) => error,
     }
+}
+
+/// Where a program reads in an open file, and how it was opened.
+fn push_position(state: u32, output: &mut Output) -> Result<(), i64> {
+    if state == 0 {
+        return Err(ENOENT);
+    }
+    let mut line = <Line>::EMPTY;
+    line.push(b"pos:\t");
+    line.push_number(event_files::directory_position(state).map_or_else(|| fd_table::position(state), |position| *position), 10);
+    line.push(b"\nflags:\t0");
+    line.push_number(fd_table::status_flags(state) as u64, 8);
+    line.push(b"\n");
+    output.push(line.text());
+    Ok(())
 }
 
 fn may_read(row: usize) -> Result<(), i64> {

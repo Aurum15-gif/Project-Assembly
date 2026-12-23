@@ -27,7 +27,7 @@ fn look_from(disk: &Disk, start: u64, path: &[u8], flags: u32, permission: u64) 
     // SAFETY: the path ends in a zero, and all of the memory is live.
     let status = unsafe {
         ext4_namespace_lookup(
-            disk.namespace(), start, at(&mut path[..]), flags, at(&mut space[..]), at(&mut found), permission,
+            disk.namespace(), start, at(&mut path[..]), flags, at(&mut space[..]), at(&mut found), permission, 0,
         )
     };
     if status == 0 { Ok(found) } else { Err(status) }
