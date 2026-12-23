@@ -915,8 +915,8 @@ mod tests {
     #[test]
     fn descriptor_bits_keep_directory_file_and_cloexec_kinds_separate() {
         assert_eq!(descriptor_state(2, true, 0), fd_table::FD_EXT4_DIR | 2);
-        assert_eq!(fd_table::directory_row(descriptor_state(63, true, O_CLOEXEC)), 315);
-        assert_eq!(fd_table::object_index(descriptor_state(255, false, O_CLOEXEC)), 255);
+        assert_eq!(fd_table::directory_row(descriptor_state(255, true, O_CLOEXEC)), 2299);
+        assert_eq!(fd_table::object_index(descriptor_state(2047, false, O_CLOEXEC)), 2047);
         assert_eq!(
             descriptor_state(6, false, O_CLOEXEC),
             fd_table::FD_EXT4_READ | 6 | FD_CLOEXEC_STATE

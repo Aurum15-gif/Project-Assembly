@@ -24,9 +24,6 @@ const FLAG_FOLLOW_FINAL: u32 = 1;
 const FLAG_REAL_IDS: u32 = 8;
 const FD_TYPE_MASK: u32 = super::fd_table::FD_TYPE_MASK;
 
-/// Same as in `ext4_rows`; `storage` checks it.
-pub const MAX_NODES: u32 = 512;
-
 const EXT4_FD_NODE_OFFSET: u64 = 24;
 const EXT4_FD_DIR_NODE_OFFSET: u64 = 0;
 

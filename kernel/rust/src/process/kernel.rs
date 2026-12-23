@@ -9,7 +9,7 @@ use crate::syscall::crash_report;
 use crate::syscall::seccomp::{self, Verdict};
 use crate::fs::ext4_user::save_in_background;
 use crate::irq_frame::IrqFrame;
-use crate::mm::user_memory::{kernel as memory, Outcome, PAGE};
+use crate::mm::user_memory::{kernel as memory, FileSet, Outcome, PAGE};
 use crate::namespaces::{NEW_IPC, NEW_NETWORK, NEW_PROCESSES, NEW_USERS};
 use crate::syscall::{credentials, event_files, fd_table, itimer, namespace, nr, robust_list, rseq, sigaltstack, signal_state, terminal, umask, plan_query::{kernel_user_range_readable, kernel_user_range_writable}, set_tid_address};
 use core::arch::asm;
@@ -252,12 +252,12 @@ fn save_variables(process: &Process) {
     // SAFETY: the resident range fits into the frame, which belongs to this
     // process alone, and does not overlap it.
     unsafe { core::ptr::copy_nonoverlapping(start, copy, length) };
-    let copy = memory::alias(process.descriptors) as *mut u8;
+    let copy = memory::alias(process.descriptors) as *mut u16;
     // SAFETY: as above.
     unsafe { core::ptr::copy_nonoverlapping(fd_table::high_table_pointer(), copy, fd_table::NOFILE_LIMIT) };
 }
 
-const _: () = assert!(fd_table::NOFILE_LIMIT <= PAGE as usize);
+const _: () = assert!(fd_table::NOFILE_LIMIT * 2 <= PAGE as usize);
 
 /// Save the running thread as it will continue: with `frame`, and with its
 /// variables and floating-point registers as they are now.
@@ -288,7 +288,7 @@ fn load(process: &Process, frame: &mut IrqFrame) {
     // SAFETY: the same ranges and lengths as in `save`.
     unsafe {
         core::ptr::copy_nonoverlapping(copy, start, length);
-        core::ptr::copy_nonoverlapping(memory::alias(process.descriptors) as *const u8,
+        core::ptr::copy_nonoverlapping(memory::alias(process.descriptors) as *const u16,
             fd_table::high_table_pointer(), fd_table::NOFILE_LIMIT);
         core::ptr::copy_nonoverlapping(registers.variables.as_ptr(), own, own_length);
     }
@@ -338,6 +338,17 @@ pub fn maps_file_of(node_index: u16) -> bool {
     (0..PROCESSES).filter_map(|place| table().entry(place)).any(|process| {
         process.alive() && records_of(&process).is_some_and(|records| records.use_file(node_index))
     })
+}
+
+/// The same for all files at once.
+pub fn mapped_files() -> FileSet {
+    let mut found = FileSet::EMPTY;
+    for process in (0..PROCESSES).filter_map(|place| table().entry(place)) {
+        if let Some(records) = records_of(&process).filter(|_| process.alive()) {
+            records.add_files(&mut found);
+        }
+    }
+    found
 }
 
 /// The records of the running process. `None` if there is no memory for them.
@@ -505,7 +516,7 @@ pub fn wait_only_for(awaited: Awaited) {
 
 /// See what has happened, and which waiting calls can go on because of it.
 fn look_around() {
-    if terminal::poll() | event_files::poll() {
+    if terminal::poll_in_time() | event_files::poll() {
         note_change();
     }
     note_arrivals(table());

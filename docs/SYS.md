@@ -76,6 +76,8 @@ Programs look devices up when they start, not while they draw or read input. Any
 other absolute path is recognized by its second letter, or its third or fourth,
 so a system call with a path takes a few nanoseconds longer by estimate; this has
 not been measured. `/proc` keeps no copies: each read makes the text again. To read
-`maps` in parts, the kernel remembers where the last read ended. `/sys` and `/proc` keep no thread, timer or interrupt. News are copied to
+`maps` in parts, the kernel remembers where the last read ended. The sizes of a
+process in `stat`, `statm` and `status` are counted at the first read and kept up to date
+from then on, for the 64 address spaces asked about last. `/sys` and `/proc` keep no thread, timer or interrupt. News are copied to
 their listeners in the system call that sends them, so nothing waits in between;
 they do not carry input.

@@ -60,93 +60,84 @@ pub(super) struct File {
 
 /// As many as fit into the page with a process's `Records`.
 const FILE_MAPPING_LIMIT: usize = 288;
-const FILE_MAPPING_ADDRESS_BYTES: usize = 5;
-const FILE_MAPPING_META_OFFSET: usize = 2 * FILE_MAPPING_ADDRESS_BYTES;
-const FILE_MAPPING_META_BYTES: usize = 4;
-const FILE_MAPPING_RECORD_BYTES: usize = FILE_MAPPING_META_OFFSET + FILE_MAPPING_META_BYTES;
-const FILE_MAPPING_PAGE_MASK: u64 = (1 << (FILE_MAPPING_ADDRESS_BYTES * 8)) - 1;
-const _: () = assert!(USER_END / PAGE <= FILE_MAPPING_PAGE_MASK);
-const FILE_MAPPING_NODE_SHIFT: u32 = 20;
-const FILE_MAPPING_OFFSET_MASK: u32 = (1 << FILE_MAPPING_NODE_SHIFT) - 1;
-const FILE_MAPPING_NODE_MASK: u32 = (1 << 11) - 1;
-const FILE_MAPPING_BEYOND_EOF: u32 = 1 << 31;
+/// How the numbers in a record are divided, from the lowest bit on: the first page, the
+/// page after the last one, the page in the file, the file, and whether it had ended.
+const FILE_MAPPING_START_BITS: u32 = 35;
+const FILE_MAPPING_END_BITS: u32 = 36;
+const FILE_MAPPING_OFFSET_BITS: u32 = 27;
+const FILE_MAPPING_FILE_BITS: u32 = 13;
+const FILE_MAPPING_META_SHIFT: u32 = FILE_MAPPING_START_BITS + FILE_MAPPING_END_BITS;
+const FILE_MAPPING_META_BITS: u32 = FILE_MAPPING_OFFSET_BITS + FILE_MAPPING_FILE_BITS + 1;
+const FILE_MAPPING_BYTES: usize = 14;
+const _: () = assert!(FILE_MAPPING_META_SHIFT + FILE_MAPPING_META_BITS == FILE_MAPPING_BYTES as u32 * 8);
+const _: () = assert!(USER_END / PAGE <= 1 << FILE_MAPPING_START_BITS);
+const FILE_MAPPING_OFFSET_MASK: u64 = (1 << FILE_MAPPING_OFFSET_BITS) - 1;
+const FILE_MAPPING_FILE_MASK: u64 = (1 << FILE_MAPPING_FILE_BITS) - 1;
+const FILE_MAPPING_BEYOND_EOF: u64 = 1 << (FILE_MAPPING_META_BITS - 1);
 /// Added to the number of a file in memory whose mapping is shared.
-const SHARED_FILE: u16 = 1 << 10;
+const SHARED_FILE: u16 = 1 << (FILE_MAPPING_FILE_BITS - 1);
 const _: () = assert!(crate::mm::user_memory::MOST_FILES <= SHARED_FILE as usize);
 
-/// Two 40-bit page numbers and one 31-bit file identity/offset value fit
-/// in 14 bytes. The inode row itself carries the current file size and stays
+/// The inode row itself carries the current file size and stays
 /// pinned for the lifetime of the mapping, so it need not be duplicated here.
 #[derive(Clone, Copy)]
-struct FileMapping([u8; FILE_MAPPING_RECORD_BYTES]);
+struct FileMapping([u8; FILE_MAPPING_BYTES]);
 
 impl FileMapping {
-    const EMPTY: Self = Self([0; FILE_MAPPING_RECORD_BYTES]);
+    const EMPTY: Self = Self([0; FILE_MAPPING_BYTES]);
 
-    fn page(self, at: usize) -> u64 {
-        let mut bytes = [0; 8];
-        bytes[..FILE_MAPPING_ADDRESS_BYTES]
-            .copy_from_slice(&self.0[at..at + FILE_MAPPING_ADDRESS_BYTES]);
-        u64::from_le_bytes(bytes)
+    fn bits(self, shift: u32, count: u32) -> u64 {
+        let mut bytes = [0; 16];
+        bytes[..FILE_MAPPING_BYTES].copy_from_slice(&self.0);
+        (u128::from_le_bytes(bytes) >> shift) as u64 & ((1 << count) - 1)
     }
 
-    fn set_page(&mut self, at: usize, page: u64) {
-        let bytes = page.to_le_bytes();
-        self.0[at..at + FILE_MAPPING_ADDRESS_BYTES]
-            .copy_from_slice(&bytes[..FILE_MAPPING_ADDRESS_BYTES]);
+    /// `end` is not zero, and so a record in use never looks like an empty one.
+    fn from_parts(start: u64, end: u64, meta: u64) -> Self {
+        let value = u128::from(start / PAGE)
+            | u128::from(end / PAGE) << FILE_MAPPING_START_BITS
+            | u128::from(meta) << FILE_MAPPING_META_SHIFT;
+        let mut record = Self::EMPTY;
+        record.0.copy_from_slice(&value.to_le_bytes()[..FILE_MAPPING_BYTES]);
+        record
     }
 
     fn start(self) -> u64 {
-        self.page(0) * PAGE
+        self.bits(0, FILE_MAPPING_START_BITS) * PAGE
     }
 
     fn end(self) -> u64 {
-        self.page(FILE_MAPPING_ADDRESS_BYTES) * PAGE
+        self.bits(FILE_MAPPING_START_BITS, FILE_MAPPING_END_BITS) * PAGE
     }
 
-    fn with_range(mut self, start: u64, end: u64) -> Option<Self> {
-        if start >= end || start & PAGE_MASK != 0 || end & PAGE_MASK != 0 {
+    fn with_range(self, start: u64, end: u64) -> Option<Self> {
+        if start >= end || (start | end) & PAGE_MASK != 0 || end > USER_END {
             return None;
         }
-        let start_page = start / PAGE;
-        let end_page = end / PAGE;
-        if start_page > FILE_MAPPING_PAGE_MASK || end_page > FILE_MAPPING_PAGE_MASK {
-            return None;
-        }
-        self.set_page(0, start_page);
-        self.set_page(FILE_MAPPING_ADDRESS_BYTES, end_page);
-        Some(self)
+        Some(Self::from_parts(start, end, self.meta()))
     }
 
-    fn meta(self) -> u32 {
-        let mut bytes = [0; FILE_MAPPING_META_BYTES];
-        bytes.copy_from_slice(&self.0[FILE_MAPPING_META_OFFSET..]);
-        u32::from_le_bytes(bytes)
-    }
-
-    fn set_meta(&mut self, meta: u32) {
-        self.0[FILE_MAPPING_META_OFFSET..].copy_from_slice(&meta.to_le_bytes());
+    fn meta(self) -> u64 {
+        self.bits(FILE_MAPPING_META_SHIFT, FILE_MAPPING_META_BITS)
     }
 
     fn new(start: u64, end: u64, node_index: u16, offset: u64) -> Option<Self> {
-        if u32::from(node_index) > FILE_MAPPING_NODE_MASK || offset & PAGE_MASK != 0 {
+        if u64::from(node_index) > FILE_MAPPING_FILE_MASK || offset & PAGE_MASK != 0 {
             return None;
         }
         // The ext4 row ABI rejects files larger than 32 bits. Once a mapping
         // offset exceeds that range it is necessarily beyond EOF, so retain a
         // zero-fill marker rather than an unrepresentable page offset.
-        let beyond_eof = offset / PAGE > u64::from(FILE_MAPPING_OFFSET_MASK);
-        let offset_pages = if beyond_eof { 0 } else { (offset / PAGE) as u32 };
+        let beyond_eof = offset / PAGE > FILE_MAPPING_OFFSET_MASK;
+        let offset_pages = if beyond_eof { 0 } else { offset / PAGE };
         let meta = offset_pages
-            | (u32::from(node_index) << FILE_MAPPING_NODE_SHIFT)
+            | u64::from(node_index) << FILE_MAPPING_OFFSET_BITS
             | if beyond_eof { FILE_MAPPING_BEYOND_EOF } else { 0 };
         // A file in memory can be that long, and has no zeros to go on with.
         if beyond_eof && node_index & SHARED_FILE != 0 {
             return None;
         }
-        let mut mapping = Self::EMPTY.with_range(start, end)?;
-        mapping.set_meta(meta);
-        Some(mapping)
+        Self::EMPTY.with_range(start, end).map(|_| Self::from_parts(start, end, meta))
     }
 
     fn node_index(self) -> u16 {
@@ -159,11 +150,11 @@ impl FileMapping {
 
     /// The number of the file, and whether the mapping is shared.
     fn key(self) -> u16 {
-        ((self.meta() >> FILE_MAPPING_NODE_SHIFT) & FILE_MAPPING_NODE_MASK) as u16
+        (self.meta() >> FILE_MAPPING_OFFSET_BITS & FILE_MAPPING_FILE_MASK) as u16
     }
 
     fn offset(self) -> u64 {
-        u64::from(self.meta() & FILE_MAPPING_OFFSET_MASK) * PAGE
+        (self.meta() & FILE_MAPPING_OFFSET_MASK) * PAGE
     }
 
     fn beyond_eof(self) -> bool {
@@ -203,8 +194,6 @@ impl FileMapping {
         }
     }
 }
-
-const _: [(); FILE_MAPPING_RECORD_BYTES] = [(); core::mem::size_of::<FileMapping>()];
 
 /// Which file each private file mapping came from, and each shared one of a file in
 /// memory. The table is best effort: a
@@ -354,6 +343,15 @@ impl Records {
     #[cfg(target_os = "none")]
     pub fn add(&mut self, start: u64, end: u64, file: u16, offset: u64) {
         self.files.replace(start, end, FileMapping::new(start, end, file, offset));
+    }
+
+    /// Add the files that the process needs.
+    #[cfg(target_os = "none")]
+    pub fn add_files(&self, found: &mut crate::mm::user_memory::FileSet) {
+        let mappings = self.files.used().iter().filter(|mapping| mapping.end() != 0);
+        for file in mappings.map(|mapping| mapping.node_index()).chain(self.program()) {
+            found.add(file.into());
+        }
     }
 
     /// Whether the process needs the file with this row.
@@ -1137,16 +1135,16 @@ mod tests {
     fn private_vma_record_packs_row_index_and_offset() {
         assert_eq!(core::mem::size_of::<FileMapping>(), 14);
         let at = 0x2000_0000;
-        let backed = FileMapping::new(at, at + 2 * PAGE, 2047, PAGE).unwrap();
-        assert!((backed.key(), backed.node_index()) == (2047, 1023) && backed.is_shared());
+        let backed = FileMapping::new(at, at + 2 * PAGE, 8191, PAGE).unwrap();
+        assert!((backed.key(), backed.node_index()) == (8191, 4095) && backed.is_shared());
         assert_eq!(backed.offset(), PAGE);
 
         let maximum_offset = FileMapping::new(
-            at, at + PAGE, 127, u64::from(FILE_MAPPING_OFFSET_MASK) * PAGE,
+            at, at + PAGE, 127, FILE_MAPPING_OFFSET_MASK * PAGE,
         ).unwrap();
-        assert_eq!(maximum_offset.offset(), u64::from(FILE_MAPPING_OFFSET_MASK) * PAGE);
+        assert_eq!(maximum_offset.offset(), FILE_MAPPING_OFFSET_MASK * PAGE);
         let beyond = FileMapping::new(
-            at, at + PAGE, 127, (u64::from(FILE_MAPPING_OFFSET_MASK) + 1) * PAGE,
+            at, at + PAGE, 127, (FILE_MAPPING_OFFSET_MASK + 1) * PAGE,
         ).unwrap();
         assert!(beyond.beyond_eof());
         assert_eq!(beyond.offset(), 0);
@@ -1162,7 +1160,7 @@ mod tests {
         let start = 0x2000_0000;
         let beyond = FileMapping::new(
             start, start + 3 * PAGE, 127,
-            (u64::from(FILE_MAPPING_OFFSET_MASK) + 1) * PAGE,
+            (FILE_MAPPING_OFFSET_MASK + 1) * PAGE,
         ).unwrap();
         assert!(beyond.beyond_eof());
         mappings.insert(beyond);

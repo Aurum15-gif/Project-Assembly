@@ -247,9 +247,11 @@ pub mod kernel {
     /// Free the closed files that no process has mapped any more. After everything
     /// that removes mappings or the last descriptor of a file.
     pub fn free_closed() {
-        let mut from = 0;
+        let Some(first) = with_current(|space| space.closed_file(0)) else { return };
+        let used = crate::process::kernel::mapped_files();
+        let mut from = first;
         while let Some(file) = with_current(|space| space.closed_file(from)) {
-            if !crate::process::kernel::maps_file_of(file) {
+            if !used.has(file.into()) {
                 with_current(|space| space.free_closed_file(file));
             }
             from = file + 1;

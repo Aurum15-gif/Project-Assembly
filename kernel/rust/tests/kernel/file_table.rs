@@ -281,7 +281,7 @@ fn a_directory_gets_a_row_only_if_all_of_it_is_good() {
         }
         // No such inode, one of another kind, and a parent without a row.
         assert_eq!(disk.discover(DIRECTORY, root, 0), None);
-        assert_eq!(disk.discover(DIRECTORY, root, 2001), None);
+        assert_eq!(disk.discover(DIRECTORY, root, 4001), None);
         assert_eq!(disk.discover(DIRECTORY, disk.address(1), 11), None);
         disk.with_inode(11, file_inode(size), || assert_eq!(disk.discover(DIRECTORY, root, 11), None));
         assert_eq!(disk.count(), 1);
@@ -331,9 +331,13 @@ fn full_table(first: u32) -> (Disk, Vec<u64>) {
     let disk = Disk::new(4096);
     let names: Vec<_> = (first..first + ROWS as u32 + 1).map(|number| (number, format!("f{number}"))).collect();
     let names: Vec<Entry> = names.iter().map(|(number, name)| (*number, name.as_bytes(), FILE)).collect();
-    disk.put(ROOT, directory_inode(2 * 4096));
-    disk.put_block(ROOT, 0, directory(4096, ROOT, ROOT, &names[..300]));
-    disk.put_block(ROOT, 1, entries(4096, &names[300..]));
+    let (first_block, others) = names.split_at(200);
+    let others = others.chunks(200);
+    disk.put(ROOT, directory_inode((1 + others.len()) * 4096));
+    disk.put_block(ROOT, 0, directory(4096, ROOT, ROOT, first_block));
+    for (block, names) in others.enumerate() {
+        disk.put_block(ROOT, 1 + block as u32, entries(4096, names));
+    }
     for (number, ..) in names {
         disk.put(number, file_inode(3));
     }
@@ -632,7 +636,7 @@ fn contents_are_in_memory_only_after_a_complete_read() {
         }
         assert_eq!(fill(&disk, Row { size: 0, ..row }, size).0, EIO);
         assert_eq!(fill(&disk, Row { inode: 12, ..row }, 2 * size).0, EIO);
-        assert_eq!(fill(&disk, Row { inode: 2001, ..row }, 2 * size).0, EIO);
+        assert_eq!(fill(&disk, Row { inode: 4001, ..row }, 2 * size).0, EIO);
         disk.put_hole(11, 1);
         assert_eq!(fill(&disk, row, 2 * size).0, EIO);
 
@@ -677,7 +681,7 @@ fn a_file_is_read_only_while_the_disk_still_agrees_with_its_row() {
     assert_eq!(read(row), (Some(b"AABBBBB".to_vec()), whole.clone()));
     assert_eq!(read(Row { size: SIZE as u32, ..row }), (None, vec![Read::Inode(11)]));
     assert_eq!(read(Row { kind: DIRECTORY, ..row }), (None, vec![]));
-    assert_eq!(read(Row { inode: 2001, ..row }), (None, vec![]));
+    assert_eq!(read(Row { inode: 4001, ..row }), (None, vec![]));
     assert_eq!(read(Row { inode: 12, ..row }), (None, vec![Read::Inode(12)]));
     disk.with_block(11, 1, None, || assert_eq!(read(row), (Some(b"AA".to_vec()), whole)));
     disk.with_inode(11, directory_inode(SIZE + 5), || assert_eq!(read(row), (None, vec![Read::Inode(11)])));

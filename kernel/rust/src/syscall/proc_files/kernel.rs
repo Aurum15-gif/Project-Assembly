@@ -118,13 +118,11 @@ impl Subject {
 
     /// How many pages the process has, and how many of them are in memory.
     fn pages(&self) -> (u64, u64) {
-        let (mut all, mut present, mut from) = (0, 0, 0);
-        while let Some(region) = self.region(from) {
-            all += (region.end - region.start) / PAGE;
-            present += region.present;
-            from = region.end;
-        }
-        (all, present)
+        self.root().map_or((0, 0), |root| memory::with_current(|space| {
+            space.root = root;
+            let sizes = space.sizes();
+            (sizes.mapped, sizes.present)
+        }))
     }
 }
 

@@ -268,11 +268,13 @@ collect ended children, children of an ended process go to the first one, and
 blocking reads and writes of pipes and eventfds wait for the other side. A blocking
 write to a pipe or stream socket ends only when everything is written, or when a
 signal or error stops it; it then returns how much was written. Up to
-256 pipes and 256 eventfds can exist at once in the whole system. `epoll`
+256 pipes, each with at most 255 readers and 255 writers, and 2048 eventfds can exist
+at once in the whole system. `epoll`
 (`kernel/rust/src/syscall/epoll.rs`) watches them, the terminal and other
 `epoll` instances, with level, edge and one-shot reports, and also `timerfd`
-and `signalfd` (`kernel/rust/src/syscall/event_files.rs`, 32 in all). Unix
-sockets (`kernel/rust/src/syscall/sockets.rs`, 64 in all) work as pairs and
+and `signalfd` (`kernel/rust/src/syscall/event_files.rs`, 64 in all). Up to 256 `epoll`
+instances can have 2048 watches together. Unix
+sockets (`kernel/rust/src/syscall/sockets.rs`, 1024 in all) work as pairs and
 with names, which are abstract or files that last until a restart. They pass open files and tell who sent something. Netlink sockets exist for news
 about devices only. The
 CPL3 `/init` probe checks separate and shared memory, a pipe wait and exit
@@ -375,8 +377,8 @@ them, so each is built with the first item that does:
 - **Processes:** `execve` of non-PIE dynamic programs and of set-user-ID
   files with their owner's rights;
   user processes on the other processors; `clock_gettime` is a system call, because there is no vDSO. The whole system can
-  have 252 regular files and 64 directories open at once, but no more than
-  about 500 different ones, because it keeps 512 files' metadata in memory.
+  have 2044 regular files and 256 directories open at once, but no more than
+  about 2000 different ones, because it keeps 2048 files' metadata in memory.
 - **Signals and terminals:** stopping and continuing processes (job control),
   the timers of `setitimer` that count processor time, and that time in `times` and
   `getrusage`; `int3` as `SIGTRAP`.
@@ -473,7 +475,14 @@ target PC needs.
 Discord is made with Electron, which contains Chromium. Chromium without a window shows
 a page and runs its script, with its whole sandbox: namespaces of users, processes and
 the network ([docs/PROGRAMS.md](docs/PROGRAMS.md)) and limited system calls. `make
-debian-test` does this with Debian's Chromium. Neither its window nor Electron has been tried.
+debian-test` does this with Debian's Chromium.
+
+Discord's own program for Linux updates itself, opens its window and shows the login
+screen, drawn by the processor. That was seen in an emulator with the internet and is not
+tested automatically yet. Missing on the way there, without stopping it: `oom_score_adj` and
+`/proc/sys/fs/inotify/max_user_watches`, `ptrace` for its crash reports, netlink sockets
+for network changes, the cache for drawn pages ("Gpu Cache Creation failed") and the system's D-Bus. Its
+microphone, sound and calls have not been tried.
 
 **Test:** Discord (Electron) reaches its login screen.
 
