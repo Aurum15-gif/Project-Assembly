@@ -797,7 +797,7 @@ pub fn take_fault(frame: &mut IrqFrame, fault: &Fault) -> Option<Next> {
         return None;
     }
     if fault.call.is_none() {
-        crash_report::report(fault, frame.rip);
+        crash_report::report(fault, frame);
     }
     Some(go_on(table, frame, Err(End { status: ending, alone: false }), false))
 }
