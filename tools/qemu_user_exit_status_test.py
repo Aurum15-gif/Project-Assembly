@@ -17,7 +17,7 @@ from qemu_user_write_return_test import (
     run_user_fixture_negative_boot,
 )
 
-# M228: exit(status) follows Linux semantics, so any status is legal. The
+# exit(status) follows Linux semantics, so any status is legal. The
 # kernel must report the program's exact status and must not publish the
 # fixture's success markers when the status is not the expected 42.
 USER_EXIT_STATUS_MARKER = "Project Rust: user process exited with status (hex): "

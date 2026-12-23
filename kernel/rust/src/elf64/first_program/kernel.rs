@@ -269,16 +269,16 @@ fn report_map() {
             unsafe { &*word }.load(Relaxed).into()
         }};
     }
-    print!("M209 diagnostic stage: ", word!(kernel_elf64_process_map_diag_stage, AtomicU32));
-    print!("M209 diagnostic segment: ", word!(kernel_elf64_process_map_diag_segment, AtomicU32));
-    print!("M209 diagnostic page: ", word!(kernel_elf64_process_map_diag_page, AtomicU32));
-    print!("M209 paging error: ", word!(kernel_elf64_process_map_diag_error, AtomicU32));
-    print!("M209 virtual address: ", word!(kernel_elf64_process_map_diag_va, AtomicU64));
-    print!("M209 space last_error: ", word!(kernel_elf64_process_map_diag_space_error, AtomicU32));
-    print!("M209 reclaimed tables: ", word!(kernel_elf64_process_map_diag_reclaimed, AtomicU32));
-    print!("M209 leaked tables: ", word!(kernel_elf64_process_map_diag_leaked, AtomicU32));
-    print!("M209 table journal count: ", word!(kernel_elf64_process_map_diag_tables, AtomicU32));
-    print!("M209 physical address: ", word!(kernel_elf64_process_map_diag_pa, AtomicU64));
+    print!("process map diagnostic stage: ", word!(kernel_elf64_process_map_diag_stage, AtomicU32));
+    print!("process map diagnostic segment: ", word!(kernel_elf64_process_map_diag_segment, AtomicU32));
+    print!("process map diagnostic page: ", word!(kernel_elf64_process_map_diag_page, AtomicU32));
+    print!("process map paging error: ", word!(kernel_elf64_process_map_diag_error, AtomicU32));
+    print!("process map virtual address: ", word!(kernel_elf64_process_map_diag_va, AtomicU64));
+    print!("process map space last_error: ", word!(kernel_elf64_process_map_diag_space_error, AtomicU32));
+    print!("process map reclaimed tables: ", word!(kernel_elf64_process_map_diag_reclaimed, AtomicU32));
+    print!("process map leaked tables: ", word!(kernel_elf64_process_map_diag_leaked, AtomicU32));
+    print!("process map table journal count: ", word!(kernel_elf64_process_map_diag_tables, AtomicU32));
+    print!("process map physical address: ", word!(kernel_elf64_process_map_diag_pa, AtomicU64));
     print!("process supervisor address-space build substage (hex): ",
         u64::from(read!(address_space_build_stage, u32)));
     let build = read!(kernel_process_address_space_build_info, [u32; 2]);

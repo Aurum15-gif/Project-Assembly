@@ -192,7 +192,7 @@ def main() -> None:
         for name, payload, split, expected in payloads():
             saved_payload(name, payload, split, expected)
         # More original regular files than the fixed row table can hold.
-        # The M501 demand mount must still reach READY with only the root
+        # The mount must still reach READY with only the root
         # and bootstrap hello row; all other metadata stays undiscovered.
         with tempfile.TemporaryDirectory(prefix="project-rust-ext4-sparse-") as large:
             volume = prepare_nvme_image(Path(large))

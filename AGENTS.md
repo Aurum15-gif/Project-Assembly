@@ -129,7 +129,7 @@ Read this file at the start of every task. Follow the owner's decisions in
 - `kernel/rust/` — the Rust kernel crate.
 - `tools/` — build and source audits, native harness tests, test images, and
   QEMU tests.
-- `docs/` — subsystem contracts and design records.
+- `docs/` — how each part works and the rules for changing it.
 - `STATUS.md` — what exists, what is being built, what still needs building.
 
 ## When changing one area, update its contract and tests

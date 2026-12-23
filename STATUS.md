@@ -251,7 +251,7 @@ private-expedited registration flag for each process.
 `sched_rr_get_interval` reports a quantum of zero.
 
 `fork`, `vfork` and the process forms of `clone` create processes
-(`kernel/rust/src/process.rs`, [docs/ELF_LOADER.md](docs/ELF_LOADER.md)). A
+(`kernel/rust/src/process.rs`, [docs/PROGRAMS.md](docs/PROGRAMS.md)). A
 child gets its parent's memory, of which a page is copied when one of them writes to it, or borrows it until it ends
 after `vfork`, and shares the open files. Up to 1024 threads take turns on the
 boot processor whenever a system call waits or yields, or a turn of about ten

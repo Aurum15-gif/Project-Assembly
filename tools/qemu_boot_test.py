@@ -52,7 +52,7 @@ ELF64_USER_HELLO_OUTPUT = "hello\r\n"
 ELF64_USER_EXT4_READ_MARKER = "Project Rust: CPL3 ext4 open/read verified /hello.txt\r\n"
 ELF64_CPL3_READY_MARKER = "Project Rust: ELF64 CPL3 entry and vector-0x80 exit returned to the kernel root; status 42 verified"
 ELF64_USER_HELLO_READY_MARKER = "Project Rust: ELF64 user fixture wrote hello, read ext4 /hello.txt, and exited with status 42"
-# M470: after the smoke, the kernel starts /init from the ext4 snapshot.
+# After the smoke, the kernel starts /init from the ext4 snapshot.
 INIT_SKIPPED_MARKER = "Project Rust: init: no /init in the ext4 snapshot; skipped"
 INIT_EXITED_MARKER = "Project Rust: init: /init exited with status (hex):"
 INIT_FAILED_MARKER = "Project Rust: init: /init could not be started; status (hex):"
@@ -78,8 +78,8 @@ AP_RESOURCE_MAP_GATE_MARKER = "Project Rust: AP startup resource mapping and ini
 SCHEDULER_MARKER = "Project Rust: two kernel threads alternated output A-B-A-B"
 SCHEDULER_OUTPUT_SEQUENCE = "A\nB\nA\nB"
 # These ordered milestones define the startup work that must complete before
-# the kernel may claim READY. M176 runs the software activation-readiness
-# gate and M178 the kernel-root inventory handoff preflight. After the BSP CR3
+# the kernel may claim READY. Before that come the
+# activation-readiness gate and the kernel-root inventory handoff preflight. After the BSP CR3
 # handoff, Stage 1 must also deliver vector-32 APIC timer ticks for a PIT-
 # referenced second and report the nonzero count before READY.
 NVME_IMAGE_SIGNATURE = b"PA-NVME-TEST-LBA0-SIGNATURE-0001"
@@ -615,7 +615,7 @@ def missing_boot_progress(output: str) -> tuple[str, ...]:
 
 
 
-# M175 requires boot-continuity mappings before READY; an unavailable plan is fatal.
+# Boot-continuity mappings are required before READY; an unavailable plan is fatal.
 EXCEPTION_BOOT_PROGRESS_ALTERNATES = {
     INIT_SKIPPED_MARKER: (INIT_EXITED_MARKER,),
     AP_TRAMPOLINE_READY_MARKER: (AP_TRAMPOLINE_SKIPPED_MARKER,),
@@ -760,7 +760,7 @@ def build_qemu_command(
         "-drive", f"if=pflash,format=raw,file={ovmf_vars_copy}",
         "-drive", f"format=raw,file=fat:rw:{esp}",
         # Stage 5: an emulated NVMe controller (the target PC boots from NVMe).
-        # M224: an ext4 image (prepared by the runner) with an LBA 0 signature.
+        # An ext4 image (prepared by the runner) with an LBA 0 signature.
         "-drive", f"if=none,id=pa-nvme0,format=raw,file={nvme_image_path(serial_log.parent)}",
         "-device", "nvme,serial=PA000001,drive=pa-nvme0",
         "-device", "qemu-xhci,id=usb",
