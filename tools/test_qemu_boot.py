@@ -24,6 +24,7 @@ from qemu_boot_test import (
     AP_RESOURCE_RESERVED_MARKER, AP_RESOURCE_SKIPPED_MARKER, AP_RESOURCE_BATCH_MARKER,
     AP_RESOURCE_GATE_MARKER, AP_RESOURCE_MAPPED_MARKER, AP_RESOURCE_MAP_SKIPPED_MARKER,
     AP_RESOURCE_MAP_GATE_MARKER, USER_MAPPING_MARKER, USER_DESCRIPTORS_READY_MARKER,
+    USB_DEVICES_MARKER, USB_DEVICES_WITH_MICROPHONE_MARKER,
     ELF64_BACKING_READY_MARKER, ELF64_INITIAL_STACK_READY_MARKER, ELF64_INITIAL_STACK_FAILED_MARKER,
     ELF64_PROCESS_MAP_READY_MARKER, ELF64_USER_STACK_READY_MARKER, ELF64_CPL3_READY_MARKER,
     ELF64_USER_HELLO_OUTPUT, ELF64_USER_EXT4_READ_MARKER, ELF64_USER_HELLO_READY_MARKER,
@@ -276,6 +277,11 @@ class QemuBootHarnessTests(unittest.TestCase):
     def test_ready_marker_classification_requires_ordered_startup_progress(self):
         output = ready_progress_output()
         self.assertEqual(classify_serial_output(output), "READY")
+        # A microphone has to be found, and only if there is one.
+        self.assertEqual(classify_serial_output(output, microphone=True), "INCOMPLETE")
+        more = output.replace(USB_DEVICES_MARKER, USB_DEVICES_WITH_MICROPHONE_MARKER)
+        self.assertEqual(classify_serial_output(more, microphone=True), "READY")
+        self.assertEqual(classify_serial_output(more), "INCOMPLETE")
 
     def test_idle_marker_without_startup_progress_is_incomplete(self):
         self.assertEqual(classify_serial_output(READY_MARKER), "INCOMPLETE")

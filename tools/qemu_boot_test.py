@@ -96,6 +96,9 @@ EXT4_FILE_PREFIX = "Project Rust: ext4 read /hello.txt: "
 EXT4_FILE_MARKER = EXT4_FILE_PREFIX + "Hello from the Project Rust ext4 test image."
 EXT4_WRITE_PREFIX = "Project Rust: ext4 rewrote /hello.txt and read back: "
 EXT4_WRITE_MARKER = EXT4_WRITE_PREFIX + "Overwritten in place by the Project Rust OS."
+# The keyboard, the mouse and the sound card.
+USB_DEVICES_MARKER = "Project Rust: USB devices found (hex): 0000000000000003"
+USB_DEVICES_WITH_MICROPHONE_MARKER = "Project Rust: USB devices found (hex): 0000000000000004"
 BOOT_PROGRESS_MARKERS = (
     USER_DESCRIPTORS_READY_MARKER,
     "Project Rust: SYSCALL entry enabled (EFER.SCE, STAR, LSTAR, SFMASK)",
@@ -144,7 +147,7 @@ BOOT_PROGRESS_MARKERS = (
     "Project Rust: USB keyboard is set up",
     "Project Rust: USB mouse is set up",
     "Project Rust: USB sound is set up",
-    "Project Rust: USB devices found (hex): 0000000000000003",
+    USB_DEVICES_MARKER,
     ELF64_PLAN_READY_MARKER,
     ELF64_PAGE_PLAN_READY_MARKER,
     EXT4_NAMESPACE_PREFIX,
@@ -580,11 +583,15 @@ def missing_ap_trampoline_progress(output: str) -> tuple[str, ...]:
 
 
 
-def missing_boot_progress(output: str) -> tuple[str, ...]:
-    """Return required startup markers that are missing, out of order, or invalid."""
+def missing_boot_progress(output: str, microphone: bool = False) -> tuple[str, ...]:
+    """Return required startup markers that are missing, out of order, or invalid.
+
+    With a microphone there is one more USB device."""
     cursor = 0
     missing = []
     for marker in BOOT_PROGRESS_MARKERS:
+        if microphone and marker == USB_DEVICES_MARKER:
+            marker = USB_DEVICES_WITH_MICROPHONE_MARKER
         accepted = (marker, *EXCEPTION_BOOT_PROGRESS_ALTERNATES.get(marker, ()))
         matches = [
             (position, actual)
@@ -664,12 +671,12 @@ def missing_exception_boot_progress(output: str) -> tuple[str, ...]:
     return tuple(missing)
 
 
-def classify_serial_output(output: str) -> str:
+def classify_serial_output(output: str, microphone: bool = False) -> str:
     """Return READY, INCOMPLETE, FATAL, or WAIT from explicit kernel markers."""
     if any(marker in output for marker in FATAL_MARKERS):
         return "FATAL"
     if READY_MARKER in output:
-        return "INCOMPLETE" if missing_boot_progress(output) else "READY"
+        return "INCOMPLETE" if missing_boot_progress(output, microphone) else "READY"
     return "WAIT"
 
 
@@ -932,13 +939,13 @@ def run_boot_test(
                             process.stdin.write(f"sendkey {key_press[1]}\n".encode())
                             process.stdin.flush()
                             key_press = None
-                        classification = classify_serial_output(output)
+                        classification = classify_serial_output(output, microphone)
                         if classification == "FATAL":
                             _await_fatal_line(serial_log)
                             _stop_process(process)
                             return BootTestResult(False, "FATAL", "kernel emitted a fatal/halt marker", serial_log, stderr_log)
                         if classification == "INCOMPLETE":
-                            missing = missing_boot_progress(_read_log(serial_log))
+                            missing = missing_boot_progress(_read_log(serial_log), microphone)
                             detail = "kernel reached idle loop but omitted or reordered startup milestones: " + "; ".join(missing)
                             _stop_process(process)
                             return BootTestResult(False, "INCOMPLETE", detail, serial_log, stderr_log)
