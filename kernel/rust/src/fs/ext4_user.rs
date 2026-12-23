@@ -508,6 +508,22 @@ pub(crate) unsafe fn synchronize() -> i64 {
     0
 }
 
+/// Save all changes and make the disk ready for the power to go. Says whether
+/// everything was saved.
+///
+/// # Safety
+/// As for `save_a_little`. No file can be used afterwards.
+#[cfg(target_os = "none")]
+pub(crate) unsafe fn close_disk() -> bool {
+    // SAFETY: forwarded caller contract.
+    unsafe {
+        mark_mapped_files();
+        let saved = save_everything() == 0;
+        with_kernel_root(|| crate::bus::nvme::kernel::shut_down());
+        saved
+    }
+}
+
 /// When the next thing is due, in ticks of the processor's clock.
 #[cfg(target_os = "none")]
 struct Schedule {

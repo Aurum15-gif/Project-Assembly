@@ -3291,12 +3291,12 @@ class RustRebootSyscallTests(unittest.TestCase):
             self.assertEqual(self.reboot(caps, first, second, 0, cad), error)
             self.assertEqual(cad.value, 1)
 
-    def test_unsupported_commands_preserve_policy(self):
+    def test_other_commands_preserve_policy(self):
         cad = ctypes.c_uint8(1)
         for command in (0x01234567, 0xCDEF0123, 0x4321FEDC, 0xA1B2C3D4, 0xD000FCE2,
                         0x45584543, 0xFFFFFFFF):
             with self.subTest(command=command):
-                expected = -22 if command in (0x45584543, 0xFFFFFFFF) else -38
+                expected = -22 if command in (0xD000FCE2, 0x45584543, 0xFFFFFFFF) else 0
                 self.assertEqual(self.reboot(self.BOOT, self.MAGIC, 672274793, command, cad), expected)
                 self.assertEqual(cad.value, 1)
 

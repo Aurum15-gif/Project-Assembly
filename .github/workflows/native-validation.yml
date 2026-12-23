@@ -137,6 +137,10 @@ jobs:
           python3 tools/qemu_boot_test.py --timeout 90
           python3 tools/qemu_init_test.py --timeout 90
 
+      - name: Let a program restart the computer and turn it off
+        if: ${{ !cancelled() && steps.qemu-boot.outcome == 'success' }}
+        run: python3 tools/qemu_power_test.py
+
       - name: Verify a bad CPL3 write return traps before process exit
         if: ${{ !cancelled() && steps.qemu-boot.outcome == 'success' }}
         run: python3 tools/qemu_user_write_return_test.py --timeout 90
