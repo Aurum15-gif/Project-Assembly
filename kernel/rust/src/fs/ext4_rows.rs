@@ -892,6 +892,7 @@ pub(super) unsafe fn release_saved(kept: u64, everything: bool) {
                 || address!(ext4_snapshot_dirty_rows, *const u8).add(index).read_volatile() != 0
                 || super::ext4_writeback::is_listed(index)
                 || pins.read_volatile() & SHARED_MAPPING_WRITABLE != 0
+                || (r32(row + node::NLINK) != 0 && super::ext4_user::is_in_memory(row))
             {
                 continue;
             }
@@ -906,7 +907,10 @@ pub(super) unsafe fn release_saved(kept: u64, everything: bool) {
                 continue;
             }
             if kind == KIND_DIRECTORY {
-                // The disk does not have the names of sockets.
+                // The disk does not have the names of sockets and of files in memory.
+                if super::ext4_memory::is_directory(row) {
+                    continue;
+                }
                 let names = core::slice::from_raw_parts(
                     r64(row + node::DATA) as *const u8, r32(row + node::SIZE) as usize);
                 if super::ext4_directory::records(names).any(|name| name.inode != 0 && name.kind == SOCKET) {

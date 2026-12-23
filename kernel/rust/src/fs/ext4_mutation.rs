@@ -166,6 +166,7 @@ unsafe fn detach(parent: u64, target: u64, name: &[u8], is_dir: bool) -> Result<
         let about = if is_dir { inotify::IS_DIRECTORY } else { 0 };
         inotify::entry(parent, inotify::DELETE | about, 0, name);
         inotify::settle(target);
+        super::ext4_user::lost_name(target);
     }
     Ok(())
 }
@@ -241,7 +242,7 @@ pub unsafe extern "sysv64" fn ext4_snapshot_rmdir(parent: u64) -> i64 {
         }
         let target = lookup(parent)?;
         check_directory(target)?;
-        if r32(target + node::INODE) == ROOT_INODE {
+        if r32(target + node::INODE) == ROOT_INODE || super::ext4_memory::find_directory(target)? {
             return Err(EBUSY);
         }
         if r32(parent + node::NLINK) == 0 {

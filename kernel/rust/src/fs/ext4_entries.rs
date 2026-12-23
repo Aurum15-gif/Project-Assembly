@@ -7,6 +7,7 @@ use super::ext4_growth::{
     published_row, release_backing, CACHE_BYTES,
 };
 use super::ext4_lookup::{FLAG_FOLLOW_FINAL, PATH_MAX};
+use super::ext4_memory;
 use super::ext4_mutation::{
     basename, check_directory, directory, ext4_create_trailing, ext4_snapshot_rmdir,
     ext4_snapshot_unlink, find_record, lookup,
@@ -30,7 +31,7 @@ use super::ext4_times::{
     ext4_snapshot_touch_ctime, ext4_snapshot_touch_data_times, ext4_snapshot_touch_new_times,
 };
 use super::ext4_writeback::{find_free_inode, names_are_checked};
-use super::ext4_user::{find_row, keep_in_memory, set_seals, with_kernel_root};
+use super::ext4_user::{find_row, is_in_memory, keep_in_memory, lost_name, set_seals, with_kernel_root};
 use crate::{elf64::plan_query::user_readable_span, syscall::umask::current_umask};
 
 use crate::syscall::inotify;
@@ -259,6 +260,7 @@ unsafe fn create(parent: u64, mode: u32, kind: u32, target: &[u8]) -> Result<u64
             Ok(_) => return Err(if kind == KIND_REGULAR { ENOENT } else { EEXIST }),
         }
         check(ext4_mutation_permission(parent as *const u8, core::ptr::null()))?;
+        let in_memory = kind == KIND_REGULAR && ext4_memory::find_directory(parent)?;
 
         let block = r32(ns + NAMESPACE_BLOCK_SIZE) as usize;
         let round = |bytes: usize| (bytes + block - 1) & !(block - 1);
@@ -382,6 +384,9 @@ unsafe fn create(parent: u64, mode: u32, kind: u32, target: &[u8]) -> Result<u64
         ext4_snapshot_touch_data_times(parent as *mut u8);
         ext4_snapshot_touch_new_times(row as *mut u8);
         set_seals(row, 0);
+        if in_memory {
+            keep_in_memory(row);
+        }
         let about = if kind == KIND_DIRECTORY { inotify::IS_DIRECTORY } else { 0 };
         inotify::entry(parent, inotify::CREATE | about, 0, name);
         Ok(row)
@@ -629,6 +634,9 @@ pub(crate) unsafe fn link(
         if trailing_slash() {
             return Err(ENOENT);
         }
+        if ext4_memory::find_directory(parent)? != is_in_memory(source) {
+            return Err(EXDEV);
+        }
         check(ext4_mutation_permission(parent as *const u8, core::ptr::null()))?;
         let name = basename()?;
         let slot = reserve_slot(parent, name.len())?;
@@ -756,6 +764,12 @@ pub(crate) unsafe fn rename(
         check_linked(source)?;
 
         let to = rename_parent(new, new_dirfd)?;
+        if from != to && ext4_memory::find_directory(from)? != ext4_memory::find_directory(to)? {
+            return Err(EXDEV);
+        }
+        if is_dir && ext4_memory::find_directory(source)? {
+            return Err(EBUSY);
+        }
         if is_dir {
             check_ancestry(source, to)?;
         } else if trailing_slash() {
@@ -777,6 +791,9 @@ pub(crate) unsafe fn rename(
                 (true, false) => return Err(ENOTDIR),
                 (false, true) => return Err(EISDIR),
                 (true, true) => {
+                    if ext4_memory::find_directory(victim)? {
+                        return Err(EBUSY);
+                    }
                     if records(directory(victim)?)
                         .any(|r| r.inode != 0 && r.name != b"." && r.name != b"..")
                     {
@@ -857,6 +874,7 @@ pub(crate) unsafe fn rename(
         mark_row(source, dirty::METADATA | if is_dir { dirty::DATA } else { 0 });
         if let Some(victim) = victim {
             mark_row(victim, dirty::METADATA);
+            lost_name(victim);
         }
         ext4_snapshot_touch_data_times(from as *mut u8);
         if from != to {

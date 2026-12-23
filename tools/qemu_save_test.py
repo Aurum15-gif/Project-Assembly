@@ -3,7 +3,8 @@
 
 QEMU's disk does few transfers a second here. While one process reads a file,
 uses the pages of another one and waits for a third one to be saved, another
-process measures the longest time that it does not run.
+process measures the longest time that it does not run. A file in `/dev/shm` stays
+in memory.
 """
 from __future__ import annotations
 
@@ -25,6 +26,8 @@ NUMBERS = struct.pack("<131072Q", *range(131072))
 
 
 def output_fault(output: str) -> str | None:
+    if "PA_MEMORY_KEPT" not in output:
+        return "MEMORY: a file in /dev/shm does not work"
     for job in JOBS:
         found = re.search(rf"PA_{job}_PAUSE (\d+) of (\d+) ms", output)
         if found is None:
@@ -42,10 +45,14 @@ def run(args: argparse.Namespace, directory: Path) -> str | None:
     limits = f",throttling.iops-read={READS_PER_SECOND},throttling.iops-write={WRITES_PER_SECOND}"
     fault, output = qemu_power_test.start(args, directory, "save_probe.rs", limits,
                                           {"cold": NUMBERS, "mapped": NUMBERS})
-    print(*re.findall(r"PA_[A-Z]+_(?:PAUSE|FAILED).*", output), sep="\n")
+    print(*re.findall(r"PA_[A-Z]+_(?:PAUSE|KEPT|FAILED).*", output), sep="\n")
     fault = output_fault(output) or fault
     if not fault and qemu_power_test.debugfs(nvme_image_path(directory), "-R", "cat /slow") != CONTENTS:
         fault = "the file on the disk is wrong"
+    names = qemu_power_test.debugfs(nvme_image_path(directory), "-R", "ls -p /dev/shm")
+    # An entry that was removed has no inode number.
+    if not fault and re.findall(rb"^/[1-9]\d*/.*/([^/]+)/\d*/$", names, re.MULTILINE) != [b".", b".."]:
+        fault = "the disk has no /dev/shm, or a file of it"
     return fault or None
 
 

@@ -191,6 +191,35 @@ pub(super) fn forget_memory_file(index: usize) {
     let _ = index;
 }
 
+/// Whether this row's file exists only in memory.
+///
+/// # Safety
+/// The caller serializes the namespace.
+pub(super) unsafe fn is_in_memory(row: u64) -> bool {
+    // SAFETY: guaranteed by the caller.
+    #[cfg(target_os = "none")]
+    return unsafe { memory_file(row) }.is_some();
+    #[cfg(not(target_os = "none"))]
+    {
+        let _ = row;
+        false
+    }
+}
+
+/// This row's file has lost a name.
+///
+/// # Safety
+/// As for `closed`.
+pub(super) unsafe fn lost_name(row: u64) {
+    #[cfg(target_os = "none")]
+    // SAFETY: guaranteed by the caller.
+    unsafe {
+        closed(row)
+    }
+    #[cfg(not(target_os = "none"))]
+    let _ = row;
+}
+
 /// A descriptor of this row's file is closed.
 ///
 /// # Safety
@@ -200,7 +229,7 @@ pub(crate) unsafe fn closed(row: u64) {
     // SAFETY: guaranteed by the caller.
     unsafe {
         if let Some(index) = memory_file(row) {
-            if !super::ext4_rows::is_open(row) {
+            if r32(row + node::NLINK) == 0 && !super::ext4_rows::is_open(row) {
                 forget_memory_file(index.into());
             }
         }

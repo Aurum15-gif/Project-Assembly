@@ -175,7 +175,7 @@ memory.
 The price is one page fault for each page or group on its first use. A program that must
 not wait then can call `mlock`, which loads the range at once.
 
-A file of `memfd_create` exists only in memory (`mm/user_memory/memory_files.rs`). It has
+A file of `memfd_create` or in `/dev/shm` exists only in memory (`mm/user_memory/memory_files.rs`). It has
 page tables of its own, where the address is the place in the file, and its frames come
 from the same memory as those of processes. A page that nobody has used has no frame and
 reads as zeros, so Chromium can make files of 16 GiB and use a few pages of them. The file
@@ -184,7 +184,7 @@ mapping looks it up in the file; pages next to it are mapped with it if they hav
 `mmap` with `MAP_SHARED | MAP_ANONYMOUS` makes such a file without a descriptor, so
 children share it with their parent. A page beyond the end gives `SIGBUS`, but one that was
 mapped before the file became shorter stays mapped and is cleared. A file without
-descriptors goes when the last process unmaps it or ends.
+a name or descriptors goes when the last process unmaps it or ends.
 
 A table per process keeps the file and offset of its private file mappings and of the
 shared ones of files in memory, up to 288 after joining neighbours. `fork` copies it and `exec` clears it, and it keeps the file's

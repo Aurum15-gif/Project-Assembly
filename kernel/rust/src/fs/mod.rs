@@ -8,6 +8,7 @@ pub mod ext4_growth;
 pub mod ext4_times;
 pub mod ext4_permissions;
 pub mod ext4_lookup;
+mod ext4_memory;
 pub mod ext4_mount;
 pub mod ext4_namespace_io;
 pub mod ext4_entries;
