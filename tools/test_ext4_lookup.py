@@ -1,14 +1,10 @@
-"""Resolve paths in one snapshot with the model and the kernel's Rust lookup."""
+"""Resolve paths in one snapshot with the kernel's lookup."""
 
 import ctypes as c
 import struct
 import unittest
 
-from ext4_model import (ext4_build_namespace, ext4_namespace_lookup,
-                        ext4_original_directory_lookup, ext4_discover_regular_row)
 from test_ext4_namespace import COPY_BLOCK, CONTEXT_SIZE, HEADER, READ_INODE, ROW, directory, inode, SnapshotPathFixture
-
-
 
 ENOENT, ENOTDIR, ENAMETOOLONG, ELOOP = 2, 20, 36, 40
 FOLLOW = 1
@@ -41,17 +37,12 @@ class LookupTests(unittest.TestCase):
         from test_ext4_namespace import NamespaceTests as loader
         loader.setUpClass()
         cls.loader = loader
-        cls.lookup = None
-        if loader.native is not None:
-            cls.lookup = loader.library.ext4_namespace_lookup
+        cls.lookup = loader.library.ext4_namespace_lookup
 
     def setUp(self):
         records, blocks = tree()
         self.records, self.blocks = records, blocks
-        self.nodes = ext4_build_namespace(records.get, lambda i, n: blocks.get((i, n)))
         self.native = None
-        if self.lookup is None:
-            return
         self.buffers = {i: c.create_string_buffer(r) for i, r in records.items()}
         address = {c.addressof(b): i for i, b in self.buffers.items()}
         def read(i):
@@ -76,12 +67,15 @@ class LookupTests(unittest.TestCase):
         self.assertEqual(self.loader.native(self.context), 0)
         base = c.addressof(self.context) + HEADER.size
         self.rows = {ROW.unpack_from(self.context, HEADER.size + ROW.size * k)[0]: base + ROW.size * k
-                     for k in range(len(self.nodes))}
+                     for k in range(self.row_count())}
         self.inodes = {v: k for k, v in self.rows.items()}
         self.native = self.lookup
         self.native.argtypes = [c.c_void_p, c.c_void_p, c.c_char_p, c.c_uint32,
                                 c.c_void_p, c.POINTER(c.c_uint64), c.c_void_p]
         self.native.restype = c.c_int
+
+    def row_count(self):
+        return c.c_uint32.from_buffer(self.context, 48).value
 
     def native_from_disk(self, path, follow=False):
         """Look a path up while no directory has its contents in memory."""
@@ -98,10 +92,6 @@ class LookupTests(unittest.TestCase):
         return status, out.value
 
     def check(self, path, expected, start=2, follow=False):
-        self.assertEqual(ext4_namespace_lookup(self.nodes, start, path, follow=follow),
-                         expected, path)
-        if self.native is None:
-            return
         scratch = c.create_string_buffer(8192)
         out = c.c_uint64(0)
         status = self.native(self.context, self.rows[start], path, FOLLOW if follow else 0,
@@ -122,10 +112,6 @@ class LookupTests(unittest.TestCase):
         for path, expected in ((b"/bin", 11), (b"/bin/sh", -13),
                                (b"/bin/..", -13), (b"/usr/sh", -13),
                                (b"/tests/run.sh", 15)):
-            self.assertEqual(ext4_namespace_lookup(self.nodes, 2, path, follow=True,
-                             search_permission=lambda row: -13 if row.inode == 11 else 0), expected)
-            if self.native is None:
-                continue
             scratch = c.create_string_buffer(8192)
             out = c.c_uint64()
             calls.clear()
@@ -138,17 +124,7 @@ class LookupTests(unittest.TestCase):
                 self.assertEqual(calls[-1][0], 11)
 
     def test_a_walk_reads_directories_that_are_not_in_memory_from_the_disk(self):
-        def lookup(node, name):
-            return ext4_original_directory_lookup(
-                node, name, block_size=4096, inode_count=0xFFFFFFFF,
-                has_filetype=True, read_inode=self.records.get,
-                read_block=lambda ino, logical: self.blocks.get((ino, logical)))
-
         def check(path, expected, follow=False):
-            self.assertEqual(ext4_namespace_lookup(self.nodes, 2, path,
-                             follow=follow, disk_lookup=lookup), expected)
-            if self.native is None:
-                return
             status, row = self.native_from_disk(path, follow)
             self.assertEqual(-status if status else self.inodes[row], expected)
             if status:
@@ -175,59 +151,26 @@ class LookupTests(unittest.TestCase):
     def test_discover_missing_regular_row_without_data_reads(self):
         # The fixture's final queued row is /tests/run.sh. Keep the
         # directory and its reference, but simulate an absent metadata row.
-        self.assertEqual(list(self.nodes)[-1], 15)
-        original = self.nodes.pop(15)
-        if self.native is not None:
-            c.c_uint32.from_buffer(self.context, 48).value -= 1
-            expected_pointer = self.rows[15]
-            self.inodes.pop(expected_pointer)
-        reads = []
-
-        def read_inode(number):
-            reads.append(number)
-            return self.records.get(number)
-
-        def lookup(node, name):
-            return ext4_original_directory_lookup(
-                node, name, block_size=4096, inode_count=0xFFFFFFFF,
-                has_filetype=True, read_inode=self.records.get,
-                read_block=lambda ino, logical: self.blocks.get((ino, logical)))
-
-        def discover(parent, number):
-            return ext4_discover_regular_row(
-                self.nodes, parent, number, read_inode=read_inode)
-
-        def walk(expected):
-            self.assertEqual(ext4_namespace_lookup(
-                self.nodes, 2, b"/tests/run.sh", disk_lookup=lookup,
-                discover=discover), expected)
-            if self.native is not None:
-                status, pointer = self.native_from_disk(b"/tests/run.sh")
-                self.assertEqual(status, 0 if expected == 15 else 5)
-                self.assertEqual(pointer, expected_pointer if expected == 15 else 0)
-                self.assertEqual(c.c_uint32.from_buffer(self.context, 48).value,
-                                 len(self.nodes))
-                if expected == 15:
-                    row = ROW.unpack(c.string_at(pointer, ROW.size))
-                    self.assertEqual(row[:8], (15, original.mode, original.uid,
-                                     original.gid, original.nlink, len(original.data),
-                                     original.blocks, 0))
-                    self.assertEqual(row[8], self.rows[12])
-                    # i_links_count is global: this inode has one visible entry
-                    # here but nlink=2, so an undiscovered hardlink stays accounted.
-                    self.assertEqual(row[10:], (1, 2))
-
+        count = self.row_count()
+        pointer = self.rows[15]
+        self.assertEqual(pointer, max(self.rows.values()))
+        c.c_uint32.from_buffer(self.context, 48).value -= 1
+        path = b"/tests/run.sh"
         # A corrupt inode must not publish a row. Retry the same slot.
         saved = self.records[15]
         self.records[15] = inode(0o040755, 4096)
-        walk(-5)
-        self.assertNotIn(15, self.nodes)
+        self.assertEqual(self.native_from_disk(path), (5, 0))
+        self.assertEqual(self.row_count(), count - 1)
         self.records[15] = saved
-        walk(15)
-        self.assertIsNone(self.nodes[15].data)
-        self.assertEqual(self.nodes[15].logical_size, len(original.data))
-        walk(15)
-        self.assertEqual(reads, [15, 15])
+        for _ in range(2):
+            self.assertEqual(self.native_from_disk(path), (0, pointer))
+            self.assertEqual(self.row_count(), count)
+            row = ROW.unpack(c.string_at(pointer, ROW.size))
+            self.assertEqual(row[:8], (15, 0o100644, 0x56781234, 0x4321ABCD, 2, 3, 8, 0))
+            self.assertEqual(row[8], self.rows[12])
+            # i_links_count is global: this inode has one visible entry
+            # here but nlink=2, so an undiscovered hardlink stays accounted.
+            self.assertEqual(row[10:], (1, 2))
 
     def test_components_dots_and_slashes(self):
         for path, ino in ((b"/", 2), (b"//bin//busybox", 13), (b"bin/./busybox", 13),

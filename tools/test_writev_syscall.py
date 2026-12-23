@@ -37,8 +37,6 @@ class WritevSyscallTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.library = rust_harness.load()
-        if cls.library is None:
-            raise unittest.SkipTest("x86-64 Linux Rust host harness is unavailable")
         cls.writev = cls.library.kernel_user_writev_host
         cls.writev.argtypes = (c.c_uint64, c.c_uint64, c.c_uint64)
         cls.writev.restype = c.c_int64

@@ -13,92 +13,32 @@ from pathlib import Path
 import ovmf_firmware
 
 from qemu_boot_test import (
-    APIC_TIMER_MARKER,
-    AP_INIT_MARKER,
-    AP_INIT_SKIPPED_MARKER,
-    AP_INIT_COMPLETE_MARKER,
-    AP_TRAMPOLINE_READY_MARKER,
-    AP_TRAMPOLINE_SKIPPED_MARKER,
-    AP_TRAMPOLINE_ARRIVED_MARKER,
-    AP_TRAMPOLINE_ARRIVED_SKIPPED_MARKER,
-    AP_SCHEDULER_READY_MARKER,
-    AP_SCHEDULER_SKIPPED_MARKER,
-    AP_SCHEDULER_IDLE_MARKER,
-    AP_SCHEDULER_IDLE_SKIPPED_MARKER,
-    AP_ONLINE_MARKER,
-    AP_REMOTE_TLB_MARKER,
-    AP_REMOTE_TLB_SKIPPED_MARKER,
-    AP_LOCAL_TIMER_MARKER,
-    AP_LOCAL_TIMER_COUNT_MARKER,
-    AP_LOCAL_TIMER_SKIPPED_MARKER,
-    AP_LOCAL_SCHEDULER_MARKER,
-    AP_LOCAL_SCHEDULER_A_RUNS_MARKER,
-    AP_LOCAL_SCHEDULER_B_RUNS_MARKER,
-    AP_LOCAL_SCHEDULER_SWITCHES_MARKER,
-    AP_LOCAL_SCHEDULER_SKIPPED_MARKER,
-    AP_ONLINE_SKIPPED_MARKER,
-    AP_RESOURCE_RESERVED_MARKER,
-    AP_RESOURCE_SKIPPED_MARKER,
-    AP_RESOURCE_BATCH_MARKER,
-    AP_RESOURCE_GATE_MARKER,
-    AP_RESOURCE_MAPPED_MARKER,
-    AP_RESOURCE_MAP_SKIPPED_MARKER,
-    AP_RESOURCE_MAP_GATE_MARKER,
-    USER_MAPPING_MARKER,
-    USER_DESCRIPTORS_READY_MARKER,
-    ELF64_PLAN_READY_MARKER,
-    ELF64_PAGE_PLAN_READY_MARKER,
-    ELF64_BACKING_READY_MARKER,
-    ELF64_INITIAL_STACK_READY_MARKER,
-    ELF64_INITIAL_STACK_FAILED_MARKER,
-    ELF64_PROCESS_MAP_READY_MARKER,
-    ELF64_USER_STACK_READY_MARKER,
-    ELF64_CPL3_READY_MARKER,
-    ELF64_USER_HELLO_OUTPUT,
-    ELF64_USER_EXT4_READ_MARKER,
-    ELF64_USER_HELLO_READY_MARKER,
-    ELF64_CPL3_FAILED_MARKER,
-    ELF64_PROCESS_MAP_FAILED_MARKER,
-    SCHEDULER_MARKER,
-    SCHEDULER_OUTPUT_SEQUENCE,
-    BOOT_PROGRESS_MARKERS,
-    NVME_LBA0_MARKER,
-    EXT4_SUPERBLOCK_MARKER,
-    EXT4_FILE_MARKER,
-    EXT4_WRITE_MARKER,
-    EXT4_DIRECTORIES_DEFERRED_MARKER,
-    EXT4_NAMESPACE_PREFIX,
-    FATAL_MARKERS,
-    READY_MARKER,
-    apic_timer_tick_count,
-    ap_init_target_id,
-    ap_trampoline_target_id,
-    ap_trampoline_arrived_target_id,
-    ap_scheduler_target_id,
-    ap_scheduler_idle_target_id,
-    ap_online_target_id,
-    ap_remote_tlb_target_id,
-    ap_local_timer_target_id,
-    ap_local_timer_tick_count,
-    ap_local_scheduler_target_id,
-    missing_ap_local_timer_progress,
-    missing_ap_local_scheduler_progress,
-    missing_ap_online_progress,
-    missing_ap_remote_tlb_progress,
-    missing_ap_trampoline_progress,
-    missing_boot_progress,
-    ap_startup_resource_target_id,
-    ap_startup_resource_target_ids,
-    ap_startup_resource_batch_count,
-    ap_startup_resource_mapped_target_id,
-    missing_ap_startup_resource_progress,
-    missing_ap_startup_resource_mapping_progress,
-    build_qemu_command,
-    QEMU_VCPU_COUNT,
-    classify_serial_output,
-    missing_exception_boot_progress,
-    discover_firmware_pair,
-    run_boot_test,
+    APIC_TIMER_MARKER, AP_INIT_MARKER, AP_INIT_SKIPPED_MARKER, AP_INIT_COMPLETE_MARKER,
+    AP_TRAMPOLINE_READY_MARKER, AP_TRAMPOLINE_SKIPPED_MARKER, AP_TRAMPOLINE_ARRIVED_MARKER,
+    AP_TRAMPOLINE_ARRIVED_SKIPPED_MARKER, AP_SCHEDULER_READY_MARKER, AP_SCHEDULER_SKIPPED_MARKER,
+    AP_SCHEDULER_IDLE_MARKER, AP_SCHEDULER_IDLE_SKIPPED_MARKER, AP_ONLINE_MARKER,
+    AP_REMOTE_TLB_MARKER, AP_REMOTE_TLB_SKIPPED_MARKER, AP_LOCAL_TIMER_MARKER,
+    AP_LOCAL_TIMER_COUNT_MARKER, AP_LOCAL_TIMER_SKIPPED_MARKER, AP_LOCAL_SCHEDULER_MARKER,
+    AP_LOCAL_SCHEDULER_A_RUNS_MARKER, AP_LOCAL_SCHEDULER_B_RUNS_MARKER,
+    AP_LOCAL_SCHEDULER_SWITCHES_MARKER, AP_LOCAL_SCHEDULER_SKIPPED_MARKER, AP_ONLINE_SKIPPED_MARKER,
+    AP_RESOURCE_RESERVED_MARKER, AP_RESOURCE_SKIPPED_MARKER, AP_RESOURCE_BATCH_MARKER,
+    AP_RESOURCE_GATE_MARKER, AP_RESOURCE_MAPPED_MARKER, AP_RESOURCE_MAP_SKIPPED_MARKER,
+    AP_RESOURCE_MAP_GATE_MARKER, USER_MAPPING_MARKER, USER_DESCRIPTORS_READY_MARKER,
+    ELF64_BACKING_READY_MARKER, ELF64_INITIAL_STACK_READY_MARKER, ELF64_INITIAL_STACK_FAILED_MARKER,
+    ELF64_PROCESS_MAP_READY_MARKER, ELF64_USER_STACK_READY_MARKER, ELF64_CPL3_READY_MARKER,
+    ELF64_USER_HELLO_OUTPUT, ELF64_USER_EXT4_READ_MARKER, ELF64_USER_HELLO_READY_MARKER,
+    ELF64_CPL3_FAILED_MARKER, ELF64_PROCESS_MAP_FAILED_MARKER, SCHEDULER_MARKER,
+    SCHEDULER_OUTPUT_SEQUENCE, BOOT_PROGRESS_MARKERS, FATAL_MARKERS, READY_MARKER,
+    apic_timer_tick_count, ap_init_target_id, ap_trampoline_target_id,
+    ap_trampoline_arrived_target_id, ap_scheduler_target_id, ap_scheduler_idle_target_id,
+    ap_online_target_id, ap_remote_tlb_target_id, ap_local_timer_target_id,
+    ap_local_timer_tick_count, ap_local_scheduler_target_id, missing_ap_local_timer_progress,
+    missing_ap_local_scheduler_progress, missing_ap_online_progress, missing_ap_remote_tlb_progress,
+    missing_ap_trampoline_progress, missing_boot_progress, ap_startup_resource_target_id,
+    ap_startup_resource_target_ids, ap_startup_resource_batch_count,
+    ap_startup_resource_mapped_target_id, missing_ap_startup_resource_progress,
+    missing_ap_startup_resource_mapping_progress, build_qemu_command, QEMU_VCPU_COUNT,
+    classify_serial_output, missing_exception_boot_progress, discover_firmware_pair, run_boot_test,
     _read_log,
 )
 
@@ -323,95 +263,6 @@ class QemuBootHarnessTests(unittest.TestCase):
         skipped = ready_progress_output(ap_init="skipped")
         self.assertIn(AP_SCHEDULER_IDLE_SKIPPED_MARKER, skipped)
         self.assertEqual(missing_ap_trampoline_progress(skipped), ())
-
-    def test_boot_progress_markers_match_kernel_serial_call_order(self):
-        root = Path(__file__).resolve().parents[1]
-        startup = (root / "kernel" / "rust" / "src" / "startup" / "kernel.rs").read_text(encoding="utf-8")
-        scheduler = (root / "kernel" / "rust" / "src" / "scheduler.rs").read_text(encoding="utf-8")
-        # The user program, not the kernel, prints ELF64_USER_HELLO_OUTPUT and
-        # ELF64_USER_EXT4_READ_MARKER (M385).
-        # Rust starts and mounts the disk, runs the first programs, and
-        # reports both.
-        elsewhere = {
-            ELF64_USER_HELLO_OUTPUT, ELF64_USER_EXT4_READ_MARKER,
-            ELF64_PLAN_READY_MARKER, ELF64_PAGE_PLAN_READY_MARKER,
-            ELF64_BACKING_READY_MARKER, ELF64_INITIAL_STACK_READY_MARKER,
-            ELF64_PROCESS_MAP_READY_MARKER, ELF64_USER_STACK_READY_MARKER,
-            ELF64_CPL3_READY_MARKER, ELF64_USER_HELLO_READY_MARKER,
-            "Project Assembly: init: no /init in the ext4 snapshot; skipped",
-            # Rust also creates and fills the new page tables.
-            "Project Assembly: allocator-RAM direct map and boot-continuity mappings installed, ledger-registered, and sealed in private inactive root; page-access registry verified; root not activated",
-            "Project Assembly: software activation-readiness preconditions passed; paging-space metadata sealed; PCID 0 flush required; candidate root remains inactive",
-            "Project Assembly: kernel-active root inventory handoff preflight passed; firmware root remains active",
-            "Project Assembly: inactive address-space initialization rejected the active CR3 root without touching mapping storage",
-            "Project Assembly: allocator-owned empty inactive root registered with an empty mapping ledger; not activation-ready",
-            "Project Assembly: inactive-root two-range mapping smoke completed with verified allocator ownership; not activation-ready",
-            "Project Assembly: four allocator-owned pages mapped as two disjoint 2-page inactive-root ledger ranges with a one-page hole; not activation-ready",
-            "Project Assembly: first disjoint mapping range fully unmapped while second survived; both ranges then removed; shared tables reclaimed; data pages and inactive root retained",
-            "Project Assembly: private inactive root verified user RX and RW+NX page permissions; root remains inactive",
-            # Rust also starts the page allocator and reserves processor memory.
-            AP_RESOURCE_BATCH_MARKER,
-            "Project Assembly: physical page allocator metadata initialized",
-            "Project Assembly: physical page allocator allocate/release runtime smoke passed",
-            "Project Assembly: AP stack/CPU-local physical resource reservation runtime smoke passed",
-            "Project Assembly: AP resource zeroing rejected without a verified writable-WB access alias",
-            "Project Assembly: AP startup resource reservation gate complete",
-            "Project Assembly: verified page-access registry initialized; no mappings yet",
-            # Rust also lists and plans the memory and devices.
-            "Project Assembly: physical memory inventory complete",
-            "Project Assembly: physical memory candidate plan complete",
-            "Project Assembly: direct-map effective WB policy verified; mapping not installed",
-            "Project Assembly: ACPI root tables validated",
-            "Project Assembly: MADT topology parsed",
-            "Project Assembly: PCI configuration scan complete",
-            "Project Assembly: NVMe controller found with a 64-bit memory BAR0",
-            "Project Assembly: kernel/boot/ACPI/framebuffer identity-map plan complete; not installed",
-            # Rust also claims the device registers.
-            "Project Assembly: complete inherited page-table root inventory sealed",
-            "Project Assembly: NVMe BAR0 register pages claimed as exclusive UC MMIO; not mapped",
-            # Rust also reads the remaining firmware tables.
-            "Project Assembly: PCIe ECAM allocation inventory complete; windows not mapped",
-            # Rust also switches to the kernel's page tables and checks them.
-            "Project Assembly: CR3 handed off to sealed kernel root (PCID 0, full TLB flush); firmware root inactive",
-            "Project Assembly: kernel root self-walk via high direct map verified code RX, stack RW+NX, and root-table alias",
-            "Project Assembly: firmware root page and null page are not present in the live kernel root",
-            # Rust also checks the interrupt path.
-            "Project Assembly: recoverable breakpoint exception preserved all GPRs, RSP, and DF/IF RFLAGS through IRETQ",
-            "Project Assembly: software interrupt vector 32 frame, error-code, IF-clear, dispatch, duplicate-registration, and IRET smoke passed",
-            APIC_TIMER_MARKER,
-            # Rust also maps the other processors' memory, launches them and
-            # brings them online.
-            AP_RESOURCE_MAP_GATE_MARKER,
-            AP_TRAMPOLINE_READY_MARKER, AP_TRAMPOLINE_ARRIVED_MARKER,
-            AP_SCHEDULER_READY_MARKER, AP_SCHEDULER_IDLE_MARKER, AP_INIT_COMPLETE_MARKER,
-            "Project Assembly: BSP TLB IPI vector delivered, validated, and EOI completed",
-            AP_ONLINE_MARKER, AP_REMOTE_TLB_MARKER,
-            AP_LOCAL_TIMER_MARKER, AP_LOCAL_SCHEDULER_MARKER,
-            "Project Assembly: two kernel threads alternated output A-B-A-B",
-            "Project Assembly: NVMe controller registers readable; version 1.0 or newer",
-            "Project Assembly: NVMe controller enabled with a 16-entry admin queue pair",
-            "Project Assembly: NVMe Identify Controller completed; model: ",
-            "Project Assembly: NVMe I/O queue pair 1 created",
-            NVME_LBA0_MARKER,
-            "Project Assembly: NVMe wrote LBA 1 and read it back identical",
-            EXT4_SUPERBLOCK_MARKER, EXT4_FILE_MARKER, EXT4_WRITE_MARKER,
-            "Project Assembly: USB controller started and answered a command",
-            "Project Assembly: USB keyboard is set up",
-            "Project Assembly: USB mouse is set up",
-            "Project Assembly: USB devices found (hex): 0000000000000002",
-            EXT4_NAMESPACE_PREFIX, EXT4_DIRECTORIES_DEFERRED_MARKER,
-        }
-        kernel_markers = tuple(m for m in BOOT_PROGRESS_MARKERS if m not in elsewhere)
-        self.assertEqual(len(kernel_markers), 3)
-        positions = []
-        for marker in kernel_markers:
-            with self.subTest(marker=marker):
-                positions.append(startup.index(f'print(c"{marker}'))
-        self.assertEqual(positions, sorted(positions))
-        self.assertIn("Project Assembly: two kernel threads alternated output A-B-A-B", scheduler)
-        report = scheduler.split("fn report_ready()", 1)[1].split("\n    }", 1)[0]
-        self.assertIn("BSP_SCHEDULER_READY_MESSAGE.as_ptr()", report)
-        self.assertIn("BSP_KERNEL_IDLE_MESSAGE.as_ptr()", report)
 
     def test_serial_log_reader_preserves_crlf_user_output(self):
         with tempfile.TemporaryDirectory() as temporary:

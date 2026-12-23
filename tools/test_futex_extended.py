@@ -28,8 +28,6 @@ class FutexExtendedTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.library = rust_harness.load()
-        if cls.library is None:
-            raise unittest.SkipTest("x86-64 Linux Rust host harness is unavailable")
         cls.waitv = cls.library.kernel_user_futex_waitv_host
         cls.waitv.argtypes = (
             c.c_uint64, c.c_uint64, c.c_uint64, c.c_uint64, c.c_uint64

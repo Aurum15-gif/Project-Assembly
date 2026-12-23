@@ -473,10 +473,7 @@ Once sealed, mapping registration and ledger unregistration are rejected.
 
 ## Validation status
 
-The Python tests are a reference model for the policy and failure semantics;
-they do not execute the NASM routines. `make check` includes source/ABI/build
-integration checks, the reference tests, Python compilation, and shell syntax
-checks. Native assembly/link and QEMU/OVMF tests remain mandatory once NASM and
+Native assembly/link and QEMU/OVMF tests remain mandatory once NASM and
 UEFI firmware tooling are available. The module is linked into the kernel but
 is not called by startup; the active firmware page tables remain untouched.
 

@@ -19,7 +19,6 @@ import threading
 import time
 
 from ovmf_firmware import resolve_ovmf_pair
-from elf64_model import ELF64_STATUS_UNSUPPORTED
 from qemu_boot_test import (
     INIT_EXITED_MARKER, INIT_FAILED_MARKER, NVME_IMAGE_SIGNATURE, build_qemu_command,
     nvme_image_path, _stop_process, classify_serial_output,
@@ -31,7 +30,6 @@ LOGIN = re.compile(rb"(?:^|\n)(?:[^\r\n]* )?login: *$", re.M)
 PASSWORD = re.compile(rb"(?:^|\n)Password: *$", re.M)
 SHELL = re.compile(rb"(?:^|\n)[^\r\n]*\$ *$", re.M)
 MARKER = b"PA_DEBIAN_LOGIN_OK"
-DYNAMIC_EXECUTION_BLOCKED_STATUS = 0x420 | ELF64_STATUS_UNSUPPORTED
 
 
 def reported_init_failure(output: str) -> int | None:
@@ -47,8 +45,6 @@ def classify_debian_output(output: str) -> str:
         failure_status = reported_init_failure(output)
         if failure_status is None:
             return "INCOMPLETE"
-        if failure_status == DYNAMIC_EXECUTION_BLOCKED_STATUS:
-            return "DYNAMIC_EXECUTION_BLOCKED"
         return "KERNEL_FATAL"
     if classify_serial_output(output) == "FATAL":
         return "KERNEL_FATAL"
@@ -358,7 +354,7 @@ def run(args: argparse.Namespace) -> str:
                         serial.flush()
                         transcript.extend(data)
                         status = classify_debian_output(transcript.decode("utf-8", "replace"))
-                        if status in ("KERNEL_FATAL", "DYNAMIC_EXECUTION_BLOCKED", "INIT_EXITED"):
+                        if status in ("KERNEL_FATAL", "INIT_EXITED"):
                             return status
                         reply = session.feed(data)
                         if reply is not None:

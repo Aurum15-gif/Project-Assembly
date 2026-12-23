@@ -46,8 +46,6 @@ class PositionalVectorSyscallTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.library = rust_harness.load()
-        if cls.library is None:
-            raise unittest.SkipTest("x86-64 Linux Rust host harness is unavailable")
         cls.call_positional = cls.library.kernel_user_positional_vector_host
         cls.call_positional.argtypes = (c.c_uint64,) * 7
         cls.call_positional.restype = c.c_int64

@@ -1,5 +1,5 @@
 /* One RX segment. The negative QEMU tests patch the entry and exit
-   instructions. The loader and Python reference model fix the message VAs. */
+   instructions. The loader fixes the message VAs. */
 ENTRY(_start)
 SECTIONS {
     .start 0x400000 : {

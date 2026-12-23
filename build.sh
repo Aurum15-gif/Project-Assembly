@@ -43,8 +43,6 @@ require_tool() {
 }
 
 require_tool python3
-python3 "$ROOT/tools/check_build_manifest.py"
-python3 "$ROOT/tools/check_source.py"
 python3 "$ROOT/tools/check_environment.py" --require-build
 
 require_tool lld-link

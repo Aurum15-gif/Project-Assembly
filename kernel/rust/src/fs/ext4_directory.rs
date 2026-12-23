@@ -2,7 +2,7 @@
 //!
 //! Replaces kernel/fs/ext4_directory.asm. Self-contained (no `crate::`
 //! paths) so tools/rust_harness.py can also build it into the host library
-//! that the Python reference-model tests drive.
+//! that the Python tests drive.
 //!
 //! The kernel's stream callback (in `ext4_boot.rs`) expects the
 //! caller's RBX (NVMe BAR0) unchanged, so the export is a naked shim that

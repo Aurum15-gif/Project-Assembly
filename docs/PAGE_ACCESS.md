@@ -116,9 +116,7 @@ OVMF/QEMU boot with both smoke diagnostics, and final CI enforcement.
 
 This is a negative-path runtime test only. It does not exercise
 page_access_register_verified, a successful zero, or the complete AP resource
-initializer's active-root PTE/cache-policy verification path. The existing
-Python tests continue to cover successful zeroing in a reference model; no
-claim is made that the successful NASM zero path has been executed.
+initializer's active-root PTE/cache-policy verification path.
 
 ## Runtime verified root-page zero — Milestone 168
 

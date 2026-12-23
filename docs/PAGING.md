@@ -125,11 +125,6 @@ or protection-key policy, and it does not handle memory-encryption address
 attributes. It cannot be used to register writable normal-RAM mappings without
 further cache-type, ownership, and access-policy validation.
 
-The Python reference tests cover descriptor eligibility/version, map layout,
-range containment, cacheability capability filtering, read protection,
-canonical address limits, overflow, and 4-KiB/2-MiB mapping preflight and inactive-root commit.
-The complete `make check` suite also validates source/ABI structure. These
-reference checks do not assemble or execute the NASM implementation.
 These checks do not execute NASM. NASM is unavailable in the current workspace,
 so assembly and link validation remain outstanding. QEMU/OVMF and physical
 hardware boot tests have not been run. Until those tests pass, page zeroing and

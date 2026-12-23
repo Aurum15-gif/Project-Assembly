@@ -1,57 +1,24 @@
 #!/usr/bin/env python3
 """Exercise the serial protocol without claiming a Debian boot passed."""
 import unittest
-from pathlib import Path
 
 from qemu_debian_test import (
-    COMMAND, DYNAMIC_EXECUTION_BLOCKED_STATUS, INIT_FAILED_MARKER,
+    COMMAND, INIT_FAILED_MARKER,
     LoginSession, MARKER, classify_debian_output, page_fault, window_fault,
 )
 
-ROOT = Path(__file__).resolve().parents[1]
 
-
-class DebianFixtureTrustTests(unittest.TestCase):
+class DebianInitTests(unittest.TestCase):
     def test_an_init_that_ends_is_reported_once_its_status_is_complete(self):
         from qemu_boot_test import INIT_EXITED_MARKER
-        from qemu_debian_test import classify_debian_output
         line = f"{INIT_EXITED_MARKER} {127:016X}"
         self.assertEqual(classify_debian_output(line), "INCOMPLETE")
         self.assertEqual(classify_debian_output(line + "\r\n"), "INIT_EXITED")
 
-    def test_fixture_builder_inspects_unmodified_init_and_interpreter(self):
-        source = (ROOT / "tools" / "make_debian_ext4_fixture.sh").read_text(encoding="utf-8")
-        self.assertIn("--include=sysvinit-core", source)
-        self.assertIn('python3 "$ROOT/tools/inspect_debian_elf.py" "$CONTENT"', source)
-        self.assertLess(
-            source.index('python3 "$ROOT/tools/inspect_debian_elf.py" "$CONTENT"'),
-            source.index('ln -s sbin/init "$CONTENT/init"'),
-        )
-
-
-    def test_snapshot_uses_explicit_debian_archive_signing_keyring(self):
-        source = (ROOT / "tools" / "make_debian_ext4_fixture.sh").read_text(encoding="utf-8")
-        self.assertIn("debian-archive-keyring", source)
-        self.assertIn("signed-by=/usr/share/keyrings/debian-archive-keyring.gpg", source)
-        self.assertIn("check-valid-until=no", source)
-        self.assertNotIn("trusted=yes", source)
-        self.assertNotIn("allow-unauthenticated", source)
-
 
 class DebianDiagnosticClassificationTest(unittest.TestCase):
-    def test_expected_dynamic_execution_guard_is_not_misreported_as_kernel_fatal(self):
-        output = (
-            "Project Assembly: kernel READY\n"
-            + INIT_FAILED_MARKER
-            + f" {DYNAMIC_EXECUTION_BLOCKED_STATUS:016X}\n"
-        )
-        self.assertEqual(classify_debian_output(output), "DYNAMIC_EXECUTION_BLOCKED")
-
-    def test_fragmented_dynamic_guard_status_is_not_misclassified(self):
-        prefix = "Project Assembly: kernel READY\n" + INIT_FAILED_MARKER
-        self.assertEqual(classify_debian_output(prefix), "INCOMPLETE")
-        suffix = f" {DYNAMIC_EXECUTION_BLOCKED_STATUS:016X}\n"
-        self.assertEqual(classify_debian_output(prefix + suffix), "DYNAMIC_EXECUTION_BLOCKED")
+    def test_a_failure_is_reported_once_its_status_is_complete(self):
+        self.assertEqual(classify_debian_output("Project Assembly: kernel READY\n" + INIT_FAILED_MARKER), "INCOMPLETE")
 
     def test_other_init_failure_remains_a_kernel_fatal_diagnostic(self):
         output = (

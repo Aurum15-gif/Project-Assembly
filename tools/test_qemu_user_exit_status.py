@@ -7,10 +7,6 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from elf64_model import (
-    ELF64_BOOTSTRAP_TEST_EXIT_CODE,
-    ELF64_BOOTSTRAP_TEST_EXIT_SYSCALL,
-)
 from qemu_boot_test import (
     ELF64_CPL3_READY_MARKER,
     ELF64_USER_HELLO_OUTPUT,
@@ -45,8 +41,8 @@ def expected_exit_failure_output(
 class UserExitStatusPatchTests(unittest.TestCase):
     def test_expected_syscall_bytes_match_shared_fixture_abi(self) -> None:
         expected = (
-            bytes.fromhex("B8") + struct.pack("<I", ELF64_BOOTSTRAP_TEST_EXIT_SYSCALL)
-            + bytes.fromhex("BF") + struct.pack("<I", ELF64_BOOTSTRAP_TEST_EXIT_CODE)
+            bytes.fromhex("B8") + struct.pack("<I", 60)
+            + bytes.fromhex("BF") + struct.pack("<I", 42)
             + bytes.fromhex("0F 05 0F 0B")  # M227: SYSCALL, then UD2
         )
         self.assertEqual(USER_EXIT_STATUS_SYSCALL, expected)

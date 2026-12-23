@@ -44,8 +44,6 @@ class WriteSyscallTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.library = rust_harness.load()
-        if cls.library is None:
-            raise unittest.SkipTest("x86-64 Linux Rust host harness is unavailable")
         cls.write = cls.library.kernel_user_write_host
         cls.write.argtypes = (c.c_uint64, c.c_uint64, c.c_uint64)
         cls.write.restype = c.c_int64

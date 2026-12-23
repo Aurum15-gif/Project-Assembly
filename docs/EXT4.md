@@ -371,10 +371,8 @@ The namespace test enumerates all 16 rooted trees on four fixed directory
 inode identities, and all 36 parent-first discovery orders per 1/2/4 KiB
 block geometry. Each prefix checks the generated parent/name/cookie oracle,
 metadata publication, no data reservation, and preservation of already
-published rows and timestamps in the native implementation. The reference
-model is checked at every transition, including when the native toolchain is
-unavailable. This yields 108 traces and 324 successful discovery transitions
-across the three geometries, not an unbounded proof of the assembly code.
+published rows and timestamps. This yields 108 traces and 324 successful discovery transitions
+across the three geometries, not an unbounded proof.
 The domain is typed, well-formed, single-block directories; it does not
 establish global alias accounting, concurrent correctness, reclamation,
 symlink behavior or Debian boot readiness. No kernel path or latency policy
@@ -487,8 +485,7 @@ otherwise. Errors match Linux: ENOENT for an empty path or missing
 name, ENOTDIR for a non-directory in the middle or before a trailing
 slash, ENAMETOOLONG for a path or expansion of 4,096 bytes or a
 component over 255 bytes, and ELOOP after 40 expansions.
-`tools/ext4_model.py` holds the reference walk; `tools/test_ext4_lookup.py`
-checks the model and the NASM routine against the same built snapshot.
+`tools/test_ext4_lookup.py` checks the walk on a small snapshot.
 Since M397, `stat`, `lstat`, nonempty-path `newfstatat` and `statx`
 resolve through it and report the row's inode, mode, owner, links, size
 and blocks. `stat` follows a final link; `lstat` and `AT_SYMLINK_NOFOLLOW`
@@ -555,13 +552,6 @@ closing a console descriptor. Independent opens through different names of
 the same inode retain independent offsets, while dup shares the original
 open description. A read rejected for an unwritable buffer leaves its offset
 unchanged.
-
-With a mounted namespace, the host reference model uses the snapshot's root
-inode metadata and logical directory bytes for root open descriptions,
-getdents64 and directory seek cookies; its synthetic hello.txt root remains
-only the fallback for older tests without a mounted snapshot. This mirrors
-the kernel's verified root directory cache. Nested directory descriptors
-are still deferred.
 
 Read-only `pread64` copies from the descriptor's pinned snapshot row at a
 signed 64-bit explicit offset. It clips the transfer to EOF, verifies the
@@ -1179,9 +1169,9 @@ all-or-nothing parsing when a later record is malformed, cursor boundary
 validation, and equivalence between parsed-record reference counts and the
 inode sequence. Malformed or incomplete scans fail closed as occupied.
 
-This proves the parser specification, not the NASM implementation. Existing
-native differential tests compare `ext4_validate_directory` against the
-Python parser on malformed tails, block boundaries, and cursor positions.
+This proves the parser specification, not the implementation.
+`tools/test_ext4_directory.py` tests `ext4_validate_directory` on malformed
+tails, block boundaries, and cursor positions.
 Instruction-level refinement of the assembly routine, pointer arithmetic,
 and caller buffer preconditions remains M504 work.
 

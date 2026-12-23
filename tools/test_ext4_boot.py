@@ -30,8 +30,6 @@ class BootTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.lib = rust_harness.load()
-        if cls.lib is None:
-            raise unittest.SkipTest("x86-64 Linux Rust host harness is unavailable")
         for call in (cls.lib.ext4_boot_read, cls.lib.ext4_boot_rewrite):
             call.argtypes, call.restype = [c.c_void_p, c.c_uint64, c.c_void_p], c.c_uint32
 

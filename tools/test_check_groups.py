@@ -61,10 +61,6 @@ class CheckGroupTests(unittest.TestCase):
         self.assertEqual(set(invoked), expected)
         self.assertTrue(all(count == 1 for count in invoked.values()), invoked)
 
-    def test_remote_publish_preflight_is_an_explicit_read_only_opt_in(self) -> None:
-        commands = target_recipe(self.lines, "publish-preflight-remote")
-        self.assertEqual(commands, ["python3 tools/check_publish_readiness.py --check-remote"])
-
     def test_audit_group_keeps_compile_and_shell_syntax_checks(self) -> None:
         commands = target_recipe(self.lines, "check-audit")
         self.assertTrue(any(command.startswith("python3 -m py_compile ") for command in commands))

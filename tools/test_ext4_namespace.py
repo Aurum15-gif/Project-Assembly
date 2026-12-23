@@ -4,13 +4,8 @@ import ctypes as c
 from dataclasses import replace
 from itertools import permutations, product
 from pathlib import Path
-import platform
-import shutil
 import struct
-import subprocess
-import tempfile
 import unittest
-from unittest import mock
 
 import rust_harness
 from ext4_model import (SNAPSHOT_BYTES, Ext4MountError, ext4_build_namespace, ext4_read_file_range,
@@ -75,13 +70,9 @@ def full_root(*children, size=4096):
 class NamespaceTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.native = None
-        cls.library = None
         # The whole namespace, mount builders included, is Rust: drive the
         # exact host harness the kernel modules compile into.
         cls.library = rust_harness.load()
-        if cls.library is None:
-            return
         cls.native = cls.library.ext4_namespace_build
         cls.native.argtypes = [c.c_void_p]
         cls.native.restype = c.c_int
@@ -108,8 +99,6 @@ class NamespaceTests(unittest.TestCase):
         except Ext4MountError as exc:
             status = exc.status
         self.assertEqual(status, expected)
-        if self.native is None:
-            return nodes
 
         buffers = {ino: c.create_string_buffer(data) for ino, data in records.items()}
         by_address = {c.addressof(buf): ino for ino, buf in buffers.items()}
@@ -294,8 +283,6 @@ class NamespaceTests(unittest.TestCase):
             self.assertEqual(lookup(b"/old/file", False), 12)
             self.assertEqual(ext4_namespace_lookup(nodes, 2, b"/new/file",
                                                    block_size=size), -5)
-            if self.native is None:
-                continue
             buffers = {ino: c.create_string_buffer(raw) for ino, raw in records.items()}
             by_address = {c.addressof(buf): ino for ino, buf in buffers.items()}
             native_trace = []
@@ -368,8 +355,6 @@ class NamespaceTests(unittest.TestCase):
         self.assertEqual(ext4_namespace_lookup(nodes, 2, b"/f11", discover=discover), 11)
         self.assertEqual(ext4_namespace_lookup(nodes, 2, b"/f610", discover=discover), -5)
         self.assertEqual(list(nodes), [2, 11])
-        if self.native is None:
-            return
         buffers = {ino: c.create_string_buffer(raw) for ino, raw in records.items()}
         @READ_INODE
         def load(number):
@@ -452,52 +437,50 @@ class NamespaceTests(unittest.TestCase):
                               has_filetype=True, read_inode=records.get,
                               read_block=lambda i, n: blocks.get((i, n)))
 
-                if self.native is not None:
-                    buffers = {i: c.create_string_buffer(raw)
-                               for i, raw in records.items()}
-                    addresses = {c.addressof(buf): i for i, buf in buffers.items()}
+                buffers = {i: c.create_string_buffer(raw)
+                           for i, raw in records.items()}
+                addresses = {c.addressof(buf): i for i, buf in buffers.items()}
 
-                    @READ_INODE
-                    def load(number):
-                        return c.addressof(buffers[number]) if number in buffers else None
+                @READ_INODE
+                def load(number):
+                    return c.addressof(buffers[number]) if number in buffers else None
 
-                    @COPY_BLOCK
-                    def transfer(pointer, logical, dest):
-                        block = blocks.get((addresses[pointer], logical))
-                        if block is None:
-                            return -1
-                        c.memmove(dest, block, size)
-                        return 0
+                @COPY_BLOCK
+                def transfer(pointer, logical, dest):
+                    block = blocks.get((addresses[pointer], logical))
+                    if block is None:
+                        return -1
+                    c.memmove(dest, block, size)
+                    return 0
 
-                    build = self.library.ext4_namespace_build_lazy_directories
-                    build.argtypes = [c.c_void_p]
-                    build.restype = c.c_int
-                    discover = self.library.ext4_discover_directory_row
-                    discover.argtypes = [c.c_void_p, c.c_void_p, c.c_uint32]
-                    discover.restype = c.c_void_p
+                build = self.library.ext4_namespace_build_lazy_directories
+                build.argtypes = [c.c_void_p]
+                build.restype = c.c_int
+                discover = self.library.ext4_discover_directory_row
+                discover.argtypes = [c.c_void_p, c.c_void_p, c.c_uint32]
+                discover.restype = c.c_void_p
 
                 for order in orders:
                     with self.subTest(block_size=size, parents=parents, order=order):
                         trace_count += 1
                         nodes = {root_ino: mounted[root_ino]}
                         states.add(frozenset(nodes))
-                        if self.native is not None:
-                            context = c.create_string_buffer(CONTEXT_SIZE)
-                            arena = c.create_string_buffer(1)
-                            HEADER.pack_into(context, 0, c.addressof(arena), 0, 0,
-                                             size, 100, 1, 0,
-                                             c.cast(load, c.c_void_p).value,
-                                             c.cast(transfer, c.c_void_p).value, 0, 128)
-                            self.assertEqual(build(context), 0)
-                            self.assertEqual(HEADER.unpack_from(context)[-2], len(identities))
-                            row_base = c.addressof(context) + HEADER.size
-                            time_base = row_base + NODES * ROW.size
-                            # Construct the root-only starting state, without
-                            # changing the root's original address or metadata.
-                            c.c_uint32.from_buffer(context, HEADER.size - 8).value = 1
-                            c.memset(row_base + ROW.size, 0, (NODES - 1) * ROW.size)
-                            c.memset(time_base + TIMES.size, 0, (NODES - 1) * TIMES.size)
-                            pointers = {root_ino: row_base}
+                        context = c.create_string_buffer(CONTEXT_SIZE)
+                        arena = c.create_string_buffer(1)
+                        HEADER.pack_into(context, 0, c.addressof(arena), 0, 0,
+                                         size, 100, 1, 0,
+                                         c.cast(load, c.c_void_p).value,
+                                         c.cast(transfer, c.c_void_p).value, 0, 128)
+                        self.assertEqual(build(context), 0)
+                        self.assertEqual(HEADER.unpack_from(context)[-2], len(identities))
+                        row_base = c.addressof(context) + HEADER.size
+                        time_base = row_base + NODES * ROW.size
+                        # Construct the root-only starting state, without
+                        # changing the root's original address or metadata.
+                        c.c_uint32.from_buffer(context, HEADER.size - 8).value = 1
+                        c.memset(row_base + ROW.size, 0, (NODES - 1) * ROW.size)
+                        c.memset(time_base + TIMES.size, 0, (NODES - 1) * TIMES.size)
+                        pointers = {root_ino: row_base}
 
                         for child in order:
                             transition_count += 1
@@ -519,24 +502,23 @@ class NamespaceTests(unittest.TestCase):
                             nodes[child] = node
                             states.add(frozenset(nodes))
                             self.assertEqual(set(nodes), {root_ino, *order[:len(nodes) - 1]})
-                            if self.native is not None:
-                                count = len(before)
-                                old_rows = c.string_at(row_base, count * ROW.size)
-                                old_times = c.string_at(time_base, count * TIMES.size)
-                                pointer = discover(context, pointers[parent], child)
-                                self.assertEqual(pointer, row_base + count * ROW.size)
-                                self.assertEqual(c.string_at(row_base, count * ROW.size), old_rows)
-                                self.assertEqual(c.string_at(time_base, count * TIMES.size), old_times)
-                                self.assertEqual(HEADER.unpack_from(context)[-2], count + 1)
-                                self.assertEqual(HEADER.unpack_from(context)[2], 0)
-                                row = ROW.unpack(c.string_at(pointer, ROW.size))
-                                self.assertEqual(row[:7], (node.inode, node.mode, node.uid,
-                                                           node.gid, node.nlink, size, node.blocks))
-                                self.assertEqual(row[7:], (0, pointers[parent], cookie, 2, 1))
-                                self.assertEqual(TIMES.unpack(c.string_at(
-                                    time_base + count * TIMES.size, TIMES.size)),
-                                    (*node.atime, *node.mtime, *node.ctime))
-                                pointers[child] = pointer
+                            count = len(before)
+                            old_rows = c.string_at(row_base, count * ROW.size)
+                            old_times = c.string_at(time_base, count * TIMES.size)
+                            pointer = discover(context, pointers[parent], child)
+                            self.assertEqual(pointer, row_base + count * ROW.size)
+                            self.assertEqual(c.string_at(row_base, count * ROW.size), old_rows)
+                            self.assertEqual(c.string_at(time_base, count * TIMES.size), old_times)
+                            self.assertEqual(HEADER.unpack_from(context)[-2], count + 1)
+                            self.assertEqual(HEADER.unpack_from(context)[2], 0)
+                            row = ROW.unpack(c.string_at(pointer, ROW.size))
+                            self.assertEqual(row[:7], (node.inode, node.mode, node.uid,
+                                                       node.gid, node.nlink, size, node.blocks))
+                            self.assertEqual(row[7:], (0, pointers[parent], cookie, 2, 1))
+                            self.assertEqual(TIMES.unpack(c.string_at(
+                                time_base + count * TIMES.size, TIMES.size)),
+                                (*node.atime, *node.mtime, *node.ctime))
+                            pointers[child] = pointer
                         self.assertEqual(set(nodes), set(identities))
                 state_count += len(states)
                 edge_count += len(edges)
@@ -557,35 +539,34 @@ class NamespaceTests(unittest.TestCase):
             nodes = {2: nodes[2]}
             kwargs = dict(block_size=size, inode_count=100, has_filetype=True,
                           read_inode=records.get, read_block=lambda i, n: blocks.get((i, n)))
-            if self.native is not None:
-                buffers = {ino: c.create_string_buffer(raw) for ino, raw in records.items()}
-                addresses = {c.addressof(buf): ino for ino, buf in buffers.items()}
-                @READ_INODE
-                def load(number):
-                    return c.addressof(buffers[number]) if number in buffers else None
-                @COPY_BLOCK
-                def transfer(pointer, logical, dest):
-                    block = blocks.get((addresses[pointer], logical))
-                    if block is None:
-                        return -1
-                    c.memmove(dest, block, size)
-                    return 0
-                context = c.create_string_buffer(CONTEXT_SIZE)
-                arena = c.create_string_buffer(1)
-                HEADER.pack_into(context, 0, c.addressof(arena), 0, 0, size, 100, 1, 0,
-                                 c.cast(load, c.c_void_p).value,
-                                 c.cast(transfer, c.c_void_p).value, 0, 128)
-                build = self.library.ext4_namespace_build_lazy_directories
-                build.argtypes = [c.c_void_p]
-                build.restype = c.c_int
-                self.assertEqual(build(context), 0)
-                root = c.addressof(context) + HEADER.size
-                # Simulate a demand mount with only its root published.
-                c.c_uint32.from_buffer(context, HEADER.size - 8).value = 1
-                c.memset(root + ROW.size, 0, 2 * ROW.size)
-                discover = self.library.ext4_discover_directory_row
-                discover.argtypes = [c.c_void_p, c.c_void_p, c.c_uint32]
-                discover.restype = c.c_void_p
+            buffers = {ino: c.create_string_buffer(raw) for ino, raw in records.items()}
+            addresses = {c.addressof(buf): ino for ino, buf in buffers.items()}
+            @READ_INODE
+            def load(number):
+                return c.addressof(buffers[number]) if number in buffers else None
+            @COPY_BLOCK
+            def transfer(pointer, logical, dest):
+                block = blocks.get((addresses[pointer], logical))
+                if block is None:
+                    return -1
+                c.memmove(dest, block, size)
+                return 0
+            context = c.create_string_buffer(CONTEXT_SIZE)
+            arena = c.create_string_buffer(1)
+            HEADER.pack_into(context, 0, c.addressof(arena), 0, 0, size, 100, 1, 0,
+                             c.cast(load, c.c_void_p).value,
+                             c.cast(transfer, c.c_void_p).value, 0, 128)
+            build = self.library.ext4_namespace_build_lazy_directories
+            build.argtypes = [c.c_void_p]
+            build.restype = c.c_int
+            self.assertEqual(build(context), 0)
+            root = c.addressof(context) + HEADER.size
+            # Simulate a demand mount with only its root published.
+            c.c_uint32.from_buffer(context, HEADER.size - 8).value = 1
+            c.memset(root + ROW.size, 0, 2 * ROW.size)
+            discover = self.library.ext4_discover_directory_row
+            discover.argtypes = [c.c_void_p, c.c_void_p, c.c_uint32]
+            discover.restype = c.c_void_p
             # Bad parents, duplicate ordinary aliases, type conflicts and a
             # corrupt later block must all fail before publishing a row.
             for key, invalid in (
@@ -597,11 +578,10 @@ class NamespaceTests(unittest.TestCase):
                 saved = blocks[key]
                 blocks[key] = invalid
                 self.assertIsNone(ext4_discover_directory_row(nodes, 2, 11, **kwargs))
-                if self.native is not None:
-                    self.assertIsNone(discover(context, root, 11))
-                    self.assertEqual(HEADER.unpack_from(context)[-2], 1)
-                    self.assertEqual(HEADER.unpack_from(context)[2], 0)
-                    self.assertEqual(c.c_uint32.from_address(root + ROW.size).value, 0)
+                self.assertIsNone(discover(context, root, 11))
+                self.assertEqual(HEADER.unpack_from(context)[-2], 1)
+                self.assertEqual(HEADER.unpack_from(context)[2], 0)
+                self.assertEqual(c.c_uint32.from_address(root + ROW.size).value, 0)
                 blocks[key] = saved
             child = ext4_discover_directory_row(nodes, 2, 11, **kwargs)
             self.assertEqual((child.parent, child.name, child.entry_cookie, child.data),
@@ -609,29 +589,28 @@ class NamespaceTests(unittest.TestCase):
             nodes[11] = child
             sub = ext4_discover_directory_row(nodes, 11, 12, **kwargs)
             self.assertEqual((sub.parent, sub.name, sub.data), (11, b"sub", None))
-            if self.native is not None:
-                lookup = self.library.ext4_namespace_lookup
-                lookup.argtypes = [c.c_void_p, c.c_void_p, c.c_char_p, c.c_uint32,
-                                   c.c_void_p, c.POINTER(c.c_uint64), c.c_void_p]
-                lookup.restype = c.c_int
-                scratch, out = c.create_string_buffer(8192), c.c_uint64()
-                self.assertEqual(lookup(context, root, b"/dir/sub", 32,
-                                        scratch, c.byref(out), None), 5)
-                self.assertEqual(lookup(context, root, b"/dir/sub", 128,
-                                        scratch, c.byref(out), None), 0)
-                self.assertEqual(HEADER.unpack_from(context)[-2], 3)
-                self.assertEqual(HEADER.unpack_from(context)[2], 0)
-                row = ROW.unpack(c.string_at(out.value, ROW.size))
-                self.assertEqual((row[0], row[7], row[8], row[9], row[10], row[11]),
-                                 (12, 0, root + ROW.size, 25, 2, 1))
-                self.assertEqual(lookup(context, root, b"/dir/sub/..", 128,
-                                        scratch, c.byref(out), None), 0)
-                self.assertEqual(out.value, root + ROW.size)
-                # A newly introduced alias to a pinned directory must not
-                # change its parent identity or traverse it.
-                blocks[2, 0] = directory(2, 2, (12, b"alias", 2), size=size)
-                self.assertEqual(lookup(context, root, b"/alias", 128,
-                                        scratch, c.byref(out), None), 5)
+            lookup = self.library.ext4_namespace_lookup
+            lookup.argtypes = [c.c_void_p, c.c_void_p, c.c_char_p, c.c_uint32,
+                               c.c_void_p, c.POINTER(c.c_uint64), c.c_void_p]
+            lookup.restype = c.c_int
+            scratch, out = c.create_string_buffer(8192), c.c_uint64()
+            self.assertEqual(lookup(context, root, b"/dir/sub", 32,
+                                    scratch, c.byref(out), None), 5)
+            self.assertEqual(lookup(context, root, b"/dir/sub", 128,
+                                    scratch, c.byref(out), None), 0)
+            self.assertEqual(HEADER.unpack_from(context)[-2], 3)
+            self.assertEqual(HEADER.unpack_from(context)[2], 0)
+            row = ROW.unpack(c.string_at(out.value, ROW.size))
+            self.assertEqual((row[0], row[7], row[8], row[9], row[10], row[11]),
+                             (12, 0, root + ROW.size, 25, 2, 1))
+            self.assertEqual(lookup(context, root, b"/dir/sub/..", 128,
+                                    scratch, c.byref(out), None), 0)
+            self.assertEqual(out.value, root + ROW.size)
+            # A newly introduced alias to a pinned directory must not
+            # change its parent identity or traverse it.
+            blocks[2, 0] = directory(2, 2, (12, b"alias", 2), size=size)
+            self.assertEqual(lookup(context, root, b"/alias", 128,
+                                    scratch, c.byref(out), None), 5)
 
     def test_streamed_regular_reference_accounting(self):
         for size in (1024, 2048, 4096):
@@ -659,60 +638,57 @@ class NamespaceTests(unittest.TestCase):
             self.assertEqual((found.parent, found.name, found.entry_cookie),
                              (2, b"alias", size + 1))
             self.assertTrue(all(number == 2 for number, _ in trace))
-            if self.native is not None:
-                buffers = {ino: c.create_string_buffer(raw) for ino, raw in records.items()}
-                by_address = {c.addressof(buf): ino for ino, buf in buffers.items()}
-                native_trace = []
-                @READ_INODE
-                def load(number):
-                    return c.addressof(buffers[number]) if number in buffers else None
-                @COPY_BLOCK
-                def transfer(pointer, logical, dest):
-                    key = (by_address[pointer], logical)
-                    native_trace.append(key)
-                    if key not in blocks:
-                        return -1
-                    if blocks[key] is None:
-                        return 1
-                    c.memmove(dest, blocks[key], size)
-                    return 0
-                context = c.create_string_buffer(CONTEXT_SIZE)
-                arena = c.create_string_buffer(size * 3)
-                HEADER.pack_into(context, 0, c.addressof(arena), size * 3, 0, size,
-                                 100, 1, 0, c.cast(load, c.c_void_p).value,
-                                 c.cast(transfer, c.c_void_p).value, 0, 128)
-                build = self.library.ext4_namespace_build_sparse
-                build.argtypes = [c.c_void_p]
-                build.restype = c.c_int
-                self.assertEqual(build(context), 0)
-                root = c.addressof(context) + HEADER.size
-                directory_row = root + ROW.size
-                c.c_uint64.from_address(root + 32).value = 0
-                referenced = self.library.ext4_namespace_inode_referenced
-                referenced.argtypes = [c.c_void_p, c.c_uint32]
-                referenced.restype = c.c_int
-                discover = self.library.ext4_discover_regular_row
-                discover.argtypes = [c.c_void_p, c.c_void_p, c.c_uint32]
-                discover.restype = c.c_void_p
-                native_trace.clear()
-                self.assertEqual(referenced(context, 12), 1)
-                self.assertEqual(referenced(context, 13), 0)
-                self.assertTrue(all(number == 2 for number, _ in native_trace))
+            buffers = {ino: c.create_string_buffer(raw) for ino, raw in records.items()}
+            by_address = {c.addressof(buf): ino for ino, buf in buffers.items()}
+            native_trace = []
+            @READ_INODE
+            def load(number):
+                return c.addressof(buffers[number]) if number in buffers else None
+            @COPY_BLOCK
+            def transfer(pointer, logical, dest):
+                key = (by_address[pointer], logical)
+                native_trace.append(key)
+                if key not in blocks:
+                    return -1
+                if blocks[key] is None:
+                    return 1
+                c.memmove(dest, blocks[key], size)
+                return 0
+            context = c.create_string_buffer(CONTEXT_SIZE)
+            arena = c.create_string_buffer(size * 3)
+            HEADER.pack_into(context, 0, c.addressof(arena), size * 3, 0, size,
+                             100, 1, 0, c.cast(load, c.c_void_p).value,
+                             c.cast(transfer, c.c_void_p).value, 0, 128)
+            build = self.library.ext4_namespace_build_sparse
+            build.argtypes = [c.c_void_p]
+            build.restype = c.c_int
+            self.assertEqual(build(context), 0)
+            root = c.addressof(context) + HEADER.size
+            directory_row = root + ROW.size
+            c.c_uint64.from_address(root + 32).value = 0
+            referenced = self.library.ext4_namespace_inode_referenced
+            referenced.argtypes = [c.c_void_p, c.c_uint32]
+            referenced.restype = c.c_int
+            discover = self.library.ext4_discover_regular_row
+            discover.argtypes = [c.c_void_p, c.c_void_p, c.c_uint32]
+            discover.restype = c.c_void_p
+            native_trace.clear()
+            self.assertEqual(referenced(context, 12), 1)
+            self.assertEqual(referenced(context, 13), 0)
+            self.assertTrue(all(number == 2 for number, _ in native_trace))
             for broken in (None, bytes(size)):
                 saved = blocks[2, 1]
                 blocks[2, 1] = broken
                 self.assertTrue(ext4_namespace_inode_referenced(nodes, 13, **kwargs))
                 self.assertIsNone(ext4_discover_regular_row(nodes, 11, 12, **kwargs))
-                if self.native is not None:
-                    self.assertEqual(referenced(context, 13), 1)
-                    self.assertIsNone(discover(context, directory_row, 12))
-                    self.assertEqual(HEADER.unpack_from(context)[-2], 2)
+                self.assertEqual(referenced(context, 13), 1)
+                self.assertIsNone(discover(context, directory_row, 12))
+                self.assertEqual(HEADER.unpack_from(context)[-2], 2)
                 blocks[2, 1] = saved
-            if self.native is not None:
-                pointer = discover(context, directory_row, 12)
-                self.assertTrue(pointer)
-                row = ROW.unpack(c.string_at(pointer, ROW.size))
-                self.assertEqual((row[8], row[9], row[11]), (root, size + 1, 2))
+            pointer = discover(context, directory_row, 12)
+            self.assertTrue(pointer)
+            row = ROW.unpack(c.string_at(pointer, ROW.size))
+            self.assertEqual((row[8], row[9], row[11]), (root, size + 1, 2))
 
     def test_demand_metadata_mount_uses_global_inode_link_counts(self):
         size = 4096
@@ -752,8 +728,6 @@ class NamespaceTests(unittest.TestCase):
         nodes[11] = one
         self.assertEqual(ext4_discover_regular_row(nodes, 11, 13, **kwargs).references, 2)
         self.assertEqual(ext4_discover_symlink_row(nodes, 11, 14, **kwargs).references, 2)
-        if self.native is None:
-            return
 
         buffers = {number: c.create_string_buffer(raw) for number, raw in records.items()}
         by_address = {c.addressof(buf): number for number, buf in buffers.items()}
@@ -838,8 +812,6 @@ class NamespaceTests(unittest.TestCase):
         self.assertNotIn(12, nodes)
         self.assertNotIn(13, nodes)
         self.assertIsNotNone(discover(2, 12 + NODES))
-        if self.native is None:
-            return
         buffers = {ino: c.create_string_buffer(raw) for ino, raw in records.items()}
         @READ_INODE
         def load(number):
@@ -920,8 +892,6 @@ class NamespaceTests(unittest.TestCase):
         self.assertIn(2, nodes)
         self.assertIn(1000, nodes)
 
-        if self.native is None:
-            return
         arena = c.create_string_buffer(1)
         context = c.create_string_buffer(CONTEXT_SIZE)
         root = c.addressof(context) + HEADER.size
@@ -980,48 +950,46 @@ class NamespaceTests(unittest.TestCase):
                 return blocks[logical]
             kwargs = dict(block_size=size, inode_count=100, has_filetype=True,
                           read_inode=lambda number: raw, read_block=read_block)
-            if self.native is not None:
-                record = c.create_string_buffer(raw)
-                native_trace = []
-                @READ_INODE
-                def load(number):
-                    return c.addressof(record) if number == 2 else None
-                @COPY_BLOCK
-                def transfer(pointer, logical, dest):
-                    native_trace.append(logical)
-                    if logical not in blocks:
-                        return -1
-                    if blocks[logical] is None:
-                        return 1
-                    c.memmove(dest, blocks[logical], size)
-                    return 0
-                context = c.create_string_buffer(CONTEXT_SIZE)
-                HEADER.pack_into(context, 0, 0, 0, 0, size, 100, 1, 0,
-                                 c.cast(load, c.c_void_p).value,
-                                 c.cast(transfer, c.c_void_p).value, 0, 128)
-                row = c.create_string_buffer(ROW.pack(
-                    2, 0o040755, 0, 0, 2, size * 3, 24, 0, 0, 0, 2, 1))
-                native = self.library.ext4_original_directory_validate
-                native.argtypes = [c.c_void_p, c.c_void_p, c.c_uint64]
-                native.restype = c.c_int
-                read = self.library.ext4_original_directory_block
-                read.argtypes = [c.c_void_p, c.c_void_p, c.c_uint32,
-                                 c.c_void_p, c.c_uint64]
-                read.restype = c.c_int
-                scratch = c.create_string_buffer(8192)
-                dest = (c.addressof(scratch) + 4095) & ~4095
-                self.assertEqual(read(context, row, 1, dest, 12), 0)
-                self.assertEqual(c.string_at(dest, size), blocks[1])
-                self.assertEqual(read(context, row, 3, dest, 0), 1)
+            record = c.create_string_buffer(raw)
+            native_trace = []
+            @READ_INODE
+            def load(number):
+                return c.addressof(record) if number == 2 else None
+            @COPY_BLOCK
+            def transfer(pointer, logical, dest):
+                native_trace.append(logical)
+                if logical not in blocks:
+                    return -1
+                if blocks[logical] is None:
+                    return 1
+                c.memmove(dest, blocks[logical], size)
+                return 0
+            context = c.create_string_buffer(CONTEXT_SIZE)
+            HEADER.pack_into(context, 0, 0, 0, 0, size, 100, 1, 0,
+                             c.cast(load, c.c_void_p).value,
+                             c.cast(transfer, c.c_void_p).value, 0, 128)
+            row = c.create_string_buffer(ROW.pack(
+                2, 0o040755, 0, 0, 2, size * 3, 24, 0, 0, 0, 2, 1))
+            native = self.library.ext4_original_directory_validate
+            native.argtypes = [c.c_void_p, c.c_void_p, c.c_uint64]
+            native.restype = c.c_int
+            read = self.library.ext4_original_directory_block
+            read.argtypes = [c.c_void_p, c.c_void_p, c.c_uint32,
+                             c.c_void_p, c.c_uint64]
+            read.restype = c.c_int
+            scratch = c.create_string_buffer(8192)
+            dest = (c.addressof(scratch) + 4095) & ~4095
+            self.assertEqual(read(context, row, 1, dest, 12), 0)
+            self.assertEqual(c.string_at(dest, size), blocks[1])
+            self.assertEqual(read(context, row, 3, dest, 0), 1)
 
             def check(cookie, expected, reads):
                 trace.clear()
                 self.assertEqual(ext4_original_directory_validate(node, cookie, **kwargs), expected)
                 self.assertEqual(trace, reads)
-                if self.native is not None:
-                    native_trace.clear()
-                    self.assertEqual(native(context, row, cookie), expected)
-                    self.assertEqual(native_trace, reads)
+                native_trace.clear()
+                self.assertEqual(native(context, row, cookie), expected)
+                self.assertEqual(native_trace, reads)
 
             check(0, 0, [0, 1, 2])
             check(size + 12, 0, [0, 1, 2])
@@ -1058,50 +1026,48 @@ class NamespaceTests(unittest.TestCase):
             kwargs = dict(block_size=size, inode_count=100, has_filetype=True,
                           read_inode=lambda number: raw if number == 2 else None,
                           read_block=read_block)
-            if self.native is not None:
-                record = c.create_string_buffer(raw)
-                native_trace = []
-                @READ_INODE
-                def load(number):
-                    return c.addressof(record) if number == 2 else None
-                @COPY_BLOCK
-                def transfer(pointer, logical, dest):
-                    native_trace.append(logical)
-                    if logical not in blocks:
-                        return -1
-                    if blocks[logical] is None:
-                        return 1
-                    c.memmove(dest, blocks[logical], size)
-                    return 0
-                context = c.create_string_buffer(CONTEXT_SIZE)
-                HEADER.pack_into(context, 0, 0, 0, 0, size, 100, 1, 0,
-                                 c.cast(load, c.c_void_p).value,
-                                 c.cast(transfer, c.c_void_p).value, 0, 128)
-                native_parent = c.create_string_buffer(ROW.pack(
-                    2, 0o040755, 0, 0, 2, size * 2, 8, 0, 0, 0, 2, 1))
-                native = self.library.ext4_original_canonical_entry
-                native.argtypes = [c.c_void_p, c.c_void_p, c.c_void_p]
-                native.restype = c.c_void_p
-                scratch = c.create_string_buffer(8192)
-                dest = (c.addressof(scratch) + 4095) & ~4095
+            record = c.create_string_buffer(raw)
+            native_trace = []
+            @READ_INODE
+            def load(number):
+                return c.addressof(record) if number == 2 else None
+            @COPY_BLOCK
+            def transfer(pointer, logical, dest):
+                native_trace.append(logical)
+                if logical not in blocks:
+                    return -1
+                if blocks[logical] is None:
+                    return 1
+                c.memmove(dest, blocks[logical], size)
+                return 0
+            context = c.create_string_buffer(CONTEXT_SIZE)
+            HEADER.pack_into(context, 0, 0, 0, 0, size, 100, 1, 0,
+                             c.cast(load, c.c_void_p).value,
+                             c.cast(transfer, c.c_void_p).value, 0, 128)
+            native_parent = c.create_string_buffer(ROW.pack(
+                2, 0o040755, 0, 0, 2, size * 2, 8, 0, 0, 0, 2, 1))
+            native = self.library.ext4_original_canonical_entry
+            native.argtypes = [c.c_void_p, c.c_void_p, c.c_void_p]
+            native.restype = c.c_void_p
+            scratch = c.create_string_buffer(8192)
+            dest = (c.addressof(scratch) + 4095) & ~4095
 
             def check(node, expected, reads):
                 trace.clear()
                 self.assertEqual(ext4_original_canonical_entry(
                     {2: parent}, node, **kwargs), expected)
                 self.assertEqual(trace, reads)
-                if self.native is not None:
-                    native_trace.clear()
-                    row = c.create_string_buffer(ROW.pack(
-                        node.inode, node.mode, 0, 0, 2, size, 8, 0,
-                        c.addressof(native_parent), node.entry_cookie, 2, 1))
-                    pointer = native(context, row, dest)
-                    self.assertEqual(native_trace, reads)
-                    if expected is None:
-                        self.assertIsNone(pointer)
-                    else:
-                        self.assertEqual(pointer, dest + 12)
-                        self.assertEqual(c.string_at(pointer + 8, len(expected)), expected)
+                native_trace.clear()
+                row = c.create_string_buffer(ROW.pack(
+                    node.inode, node.mode, 0, 0, 2, size, 8, 0,
+                    c.addressof(native_parent), node.entry_cookie, 2, 1))
+                pointer = native(context, row, dest)
+                self.assertEqual(native_trace, reads)
+                if expected is None:
+                    self.assertIsNone(pointer)
+                else:
+                    self.assertEqual(pointer, dest + 12)
+                    self.assertEqual(c.string_at(pointer + 8, len(expected)), expected)
 
             check(child, b"child", [1])
             # A stale RAM view is not used by the original-entry reader.
@@ -1129,32 +1095,31 @@ class NamespaceTests(unittest.TestCase):
                 trace.append(logical)
                 return blocks[logical]
 
-            if self.native is not None:
-                record = c.create_string_buffer(raw)
-                native_trace = []
+            record = c.create_string_buffer(raw)
+            native_trace = []
 
-                @READ_INODE
-                def load(number):
-                    return c.addressof(record) if number == 2 else None
+            @READ_INODE
+            def load(number):
+                return c.addressof(record) if number == 2 else None
 
-                @COPY_BLOCK
-                def transfer(pointer, logical, dest):
-                    native_trace.append(logical)
-                    if blocks[logical] is None:
-                        return 1
-                    c.memmove(dest, blocks[logical], size)
-                    return 0
+            @COPY_BLOCK
+            def transfer(pointer, logical, dest):
+                native_trace.append(logical)
+                if blocks[logical] is None:
+                    return 1
+                c.memmove(dest, blocks[logical], size)
+                return 0
 
-                context = c.create_string_buffer(CONTEXT_SIZE)
-                HEADER.pack_into(context, 0, 0, 0, 0, size, 100, 1, 0,
-                                 c.cast(load, c.c_void_p).value,
-                                 c.cast(transfer, c.c_void_p).value, 0, 128)
-                native = self.library.ext4_materialize_directory
-                native.argtypes = [c.c_void_p, c.c_void_p, c.c_void_p, c.c_uint64]
-                native.restype = c.c_int
-                unified = self.library.ext4_materialize_snapshot_row
-                unified.argtypes = native.argtypes
-                unified.restype = c.c_int64
+            context = c.create_string_buffer(CONTEXT_SIZE)
+            HEADER.pack_into(context, 0, 0, 0, 0, size, 100, 1, 0,
+                             c.cast(load, c.c_void_p).value,
+                             c.cast(transfer, c.c_void_p).value, 0, 128)
+            native = self.library.ext4_materialize_directory
+            native.argtypes = [c.c_void_p, c.c_void_p, c.c_void_p, c.c_uint64]
+            native.restype = c.c_int
+            unified = self.library.ext4_materialize_snapshot_row
+            unified.argtypes = native.argtypes
+            unified.restype = c.c_int64
 
             def check(capacity, status, reads):
                 trace.clear()
@@ -1175,29 +1140,28 @@ class NamespaceTests(unittest.TestCase):
                 self.assertEqual(result, expected)
                 self.assertEqual(data, None if status else b"".join(blocks) + bytes(capacity - size * 2))
                 self.assertEqual(trace, reads)
-                if self.native is not None:
-                    native_trace.clear()
-                    row = c.create_string_buffer(ROW.pack(
-                        2, 0o040755, 0, 0, 2, size * 2, 0, 0, 0, 0, 2, 1))
-                    dest = c.create_string_buffer(b"\xA5" * (capacity + 16))
-                    self.assertEqual(native(context, row, dest, capacity), status)
-                    self.assertEqual(native_trace, reads)
-                    self.assertEqual(ROW.unpack_from(row)[7],
-                                     0 if status else c.addressof(dest))
-                    if not status:
-                        self.assertEqual(dest.raw[:capacity],
-                                         b"".join(blocks) + bytes(capacity - size * 2))
-                    self.assertEqual(dest.raw[capacity:capacity + 16], b"\xA5" * 16)
-                    # Exercise the same unified fill used by the kernel allocator.
-                    c.c_uint64.from_buffer(row, 32).value = 0
-                    native_trace.clear()
-                    c.memset(dest, 0xA5, capacity + 16)
-                    self.assertEqual(unified(context, row, dest, capacity), expected)
-                    self.assertEqual(native_trace, reads)
-                    self.assertEqual(ROW.unpack_from(row)[7], 0 if status else c.addressof(dest))
-                    if not status:
-                        self.assertEqual(dest.raw[:capacity], data)
-                    self.assertEqual(dest.raw[capacity:capacity + 16], b"\xA5" * 16)
+                native_trace.clear()
+                row = c.create_string_buffer(ROW.pack(
+                    2, 0o040755, 0, 0, 2, size * 2, 0, 0, 0, 0, 2, 1))
+                dest = c.create_string_buffer(b"\xA5" * (capacity + 16))
+                self.assertEqual(native(context, row, dest, capacity), status)
+                self.assertEqual(native_trace, reads)
+                self.assertEqual(ROW.unpack_from(row)[7],
+                                 0 if status else c.addressof(dest))
+                if not status:
+                    self.assertEqual(dest.raw[:capacity],
+                                     b"".join(blocks) + bytes(capacity - size * 2))
+                self.assertEqual(dest.raw[capacity:capacity + 16], b"\xA5" * 16)
+                # Exercise the same unified fill used by the kernel allocator.
+                c.c_uint64.from_buffer(row, 32).value = 0
+                native_trace.clear()
+                c.memset(dest, 0xA5, capacity + 16)
+                self.assertEqual(unified(context, row, dest, capacity), expected)
+                self.assertEqual(native_trace, reads)
+                self.assertEqual(ROW.unpack_from(row)[7], 0 if status else c.addressof(dest))
+                if not status:
+                    self.assertEqual(dest.raw[:capacity], data)
+                self.assertEqual(dest.raw[capacity:capacity + 16], b"\xA5" * 16)
 
             check(size * 2 - 1, 3, [])
             check(size * 2 + 16, 0, [0, 1])
@@ -1235,30 +1199,29 @@ class NamespaceTests(unittest.TestCase):
                 raise OSError("failed read")
             return data[logical]
 
-        if self.native is not None:
-            native = self.library.ext4_materialize_original
-            native.argtypes = [c.c_void_p, c.c_void_p, c.c_void_p, c.c_uint64]
-            native.restype = c.c_int64
-            record = c.create_string_buffer(raw)
-            native_reads = []
+        native = self.library.ext4_materialize_original
+        native.argtypes = [c.c_void_p, c.c_void_p, c.c_void_p, c.c_uint64]
+        native.restype = c.c_int64
+        record = c.create_string_buffer(raw)
+        native_reads = []
 
-            @READ_INODE
-            def load(number):
-                return c.addressof(record) if number == 7 else None
+        @READ_INODE
+        def load(number):
+            return c.addressof(record) if number == 7 else None
 
-            @COPY_BLOCK
-            def transfer(pointer, logical, dest):
-                native_reads.append(logical)
-                if logical not in data:
-                    c.memset(dest, 0xCC, size)
-                    return -1
-                c.memmove(dest, data[logical], size)
-                return 0
+        @COPY_BLOCK
+        def transfer(pointer, logical, dest):
+            native_reads.append(logical)
+            if logical not in data:
+                c.memset(dest, 0xCC, size)
+                return -1
+            c.memmove(dest, data[logical], size)
+            return 0
 
-            context = c.create_string_buffer(CONTEXT_SIZE)
-            HEADER.pack_into(context, 0, 0, 0, 0, size, 100, 1, 0,
-                             c.cast(load, c.c_void_p).value,
-                             c.cast(transfer, c.c_void_p).value, 0, 128)
+        context = c.create_string_buffer(CONTEXT_SIZE)
+        HEADER.pack_into(context, 0, 0, 0, 0, size, 100, 1, 0,
+                         c.cast(load, c.c_void_p).value,
+                         c.cast(transfer, c.c_void_p).value, 0, 128)
 
         def check(capacity, expected, trace):
             reads.clear()
@@ -1271,19 +1234,18 @@ class NamespaceTests(unittest.TestCase):
             else:
                 self.assertEqual(ext4_materialize_original(*args, **kwargs), expected)
             self.assertEqual(reads, trace)
-            if self.native is not None:
-                native_reads.clear()
-                row = c.create_string_buffer(ROW.pack(
-                    7, 0o100644, 0, 0, 1, size + 3, 0, 0, 0, 0, 1, 1))
-                dest = c.create_string_buffer(b"\xA5" * (capacity + 16))
-                self.assertEqual(native(context, row, dest, capacity),
-                                 -5 if expected is None else 0)
-                self.assertEqual(native_reads, trace)
-                self.assertEqual(ROW.unpack_from(row)[7],
-                                 0 if expected is None else c.addressof(dest))
-                if expected is not None:
-                    self.assertEqual(dest.raw[:capacity], expected)
-                self.assertEqual(dest.raw[capacity:capacity + 16], b"\xA5" * 16)
+            native_reads.clear()
+            row = c.create_string_buffer(ROW.pack(
+                7, 0o100644, 0, 0, 1, size + 3, 0, 0, 0, 0, 1, 1))
+            dest = c.create_string_buffer(b"\xA5" * (capacity + 16))
+            self.assertEqual(native(context, row, dest, capacity),
+                             -5 if expected is None else 0)
+            self.assertEqual(native_reads, trace)
+            self.assertEqual(ROW.unpack_from(row)[7],
+                             0 if expected is None else c.addressof(dest))
+            if expected is not None:
+                self.assertEqual(dest.raw[:capacity], expected)
+            self.assertEqual(dest.raw[capacity:capacity + 16], b"\xA5" * 16)
 
         check(size, None, [])
         saved = data.pop(1)
@@ -1307,34 +1269,33 @@ class NamespaceTests(unittest.TestCase):
                 raise OSError("failed transfer")
             return payload[logical]
 
-        if self.native is not None:
-            native = self.library.ext4_read_original_range
-            native.argtypes = [c.c_void_p, c.c_void_p, c.c_uint64,
-                               c.c_uint64, c.c_void_p]
-            native.restype = c.c_int64
-            native_reads = []
-            record = c.create_string_buffer(128)
+        native = self.library.ext4_read_original_range
+        native.argtypes = [c.c_void_p, c.c_void_p, c.c_uint64,
+                           c.c_uint64, c.c_void_p]
+        native.restype = c.c_int64
+        native_reads = []
+        record = c.create_string_buffer(128)
 
-            @READ_INODE
-            def load(number):
-                native_reads.append(("inode", number))
-                if number not in disk:
-                    return None
-                c.memmove(record, disk[number], 128)
-                return c.addressof(record)
+        @READ_INODE
+        def load(number):
+            native_reads.append(("inode", number))
+            if number not in disk:
+                return None
+            c.memmove(record, disk[number], 128)
+            return c.addressof(record)
 
-            @COPY_BLOCK
-            def transfer(pointer, logical, destination):
-                native_reads.append(("block", logical))
-                if pointer != c.addressof(record) or logical not in payload:
-                    return -1
-                c.memmove(destination, payload[logical], size)
-                return 0
+        @COPY_BLOCK
+        def transfer(pointer, logical, destination):
+            native_reads.append(("block", logical))
+            if pointer != c.addressof(record) or logical not in payload:
+                return -1
+            c.memmove(destination, payload[logical], size)
+            return 0
 
-            context = c.create_string_buffer(CONTEXT_SIZE)
-            HEADER.pack_into(context, 0, 0, 0, 0, size, 100, 1, 0,
-                             c.cast(load, c.c_void_p).value,
-                             c.cast(transfer, c.c_void_p).value, 0, 128)
+        context = c.create_string_buffer(CONTEXT_SIZE)
+        HEADER.pack_into(context, 0, 0, 0, 0, size, 100, 1, 0,
+                         c.cast(load, c.c_void_p).value,
+                         c.cast(transfer, c.c_void_p).value, 0, 128)
 
         def check(number, kind, row_size, expected, trace):
             reads.clear()
@@ -1347,17 +1308,16 @@ class NamespaceTests(unittest.TestCase):
             else:
                 self.assertEqual(ext4_read_original_range(*args, **kwargs), expected)
             self.assertEqual(reads, trace)
-            if self.native is not None:
-                native_reads.clear()
-                row = c.create_string_buffer(ROW.pack(
-                    number, 0o100644, 0, 0, 1, row_size, 0, 0, 0, 0, kind, 1))
-                dest = c.create_string_buffer(b"\xA5" * 16)
-                result = native(context, row, size - 2, 10, dest)
-                self.assertEqual(result, -5 if expected is None else len(expected))
-                self.assertEqual(native_reads, trace)
-                copied = max(result, 0)
-                self.assertEqual(dest.raw[:copied], expected or b"")
-                self.assertEqual(dest.raw[copied:16], b"\xA5" * (16 - copied))
+            native_reads.clear()
+            row = c.create_string_buffer(ROW.pack(
+                number, 0o100644, 0, 0, 1, row_size, 0, 0, 0, 0, kind, 1))
+            dest = c.create_string_buffer(b"\xA5" * 16)
+            result = native(context, row, size - 2, 10, dest)
+            self.assertEqual(result, -5 if expected is None else len(expected))
+            self.assertEqual(native_reads, trace)
+            copied = max(result, 0)
+            self.assertEqual(dest.raw[:copied], expected or b"")
+            self.assertEqual(dest.raw[copied:16], b"\xA5" * (16 - copied))
 
         check(7, 1, size + 5, b"AABBBBB",
               [("inode", 7), ("block", 0), ("block", 1)])
@@ -1388,28 +1348,27 @@ class NamespaceTests(unittest.TestCase):
                     raise OSError("missing block")
                 return data[logical]
 
-            if self.native is not None:
-                native = self.library.ext4_read_file_range
-                native.argtypes = [c.c_void_p, c.c_void_p, c.c_uint64,
-                                   c.c_uint64, c.c_void_p]
-                native.restype = c.c_int64
-                native_trace = []
+            native = self.library.ext4_read_file_range
+            native.argtypes = [c.c_void_p, c.c_void_p, c.c_uint64,
+                               c.c_uint64, c.c_void_p]
+            native.restype = c.c_int64
+            native_trace = []
 
-                @COPY_BLOCK
-                def transfer(pointer, logical, dest):
-                    native_trace.append(logical)
-                    if logical not in data:
-                        c.memset(dest, 0xCC, size)
-                        return -1
-                    block = data[logical]
-                    if block is None:
-                        return 1
-                    c.memmove(dest, block, size)
-                    return 0
+            @COPY_BLOCK
+            def transfer(pointer, logical, dest):
+                native_trace.append(logical)
+                if logical not in data:
+                    c.memset(dest, 0xCC, size)
+                    return -1
+                block = data[logical]
+                if block is None:
+                    return 1
+                c.memmove(dest, block, size)
+                return 0
 
-                context = c.create_string_buffer(CONTEXT_SIZE)
-                HEADER.pack_into(context, 0, 0, 0, 0, size, 0xFFFFFFFF,
-                                 1, 0, 0, c.cast(transfer, c.c_void_p).value, 0, 128)
+            context = c.create_string_buffer(CONTEXT_SIZE)
+            HEADER.pack_into(context, 0, 0, 0, 0, size, 0xFFFFFFFF,
+                             1, 0, 0, c.cast(transfer, c.c_void_p).value, 0, 128)
 
             def check(offset, count, expected, reads):
                 trace.clear()
@@ -1421,16 +1380,15 @@ class NamespaceTests(unittest.TestCase):
                     self.assertEqual(ext4_read_file_range(
                         raw, offset, count, block_size=size, read_block=read), expected)
                 self.assertEqual(trace, reads)
-                if self.native is not None:
-                    native_trace.clear()
-                    dest = c.create_string_buffer(b"\xA5" * (count + 16))
-                    result = native(context, bytes(raw), offset, count, dest)
-                    self.assertEqual(result, -5 if expected is None else len(expected))
-                    self.assertEqual(native_trace, reads)
-                    length = max(result, 0)
-                    self.assertEqual(dest.raw[:length], expected or b"")
-                    self.assertEqual(dest.raw[length:count + 16],
-                                     b"\xA5" * (count + 16 - length))
+                native_trace.clear()
+                dest = c.create_string_buffer(b"\xA5" * (count + 16))
+                result = native(context, bytes(raw), offset, count, dest)
+                self.assertEqual(result, -5 if expected is None else len(expected))
+                self.assertEqual(native_trace, reads)
+                length = max(result, 0)
+                self.assertEqual(dest.raw[:length], expected or b"")
+                self.assertEqual(dest.raw[length:count + 16],
+                                 b"\xA5" * (count + 16 - length))
 
             check(size - 2, size + 5, b"AA" + bytes(size) + b"BBB", [0, 1, 2])
             check(high * size + size - 9, 40, b"C" * 6, [high])
@@ -1546,22 +1504,19 @@ class NamespaceTests(unittest.TestCase):
                 native_row = c.create_string_buffer(ROW.size)
                 ROW.pack_into(native_row, 0, 11, 0o120777, 0, 0, 1, size, 0,
                               c.addressof(buf) if backed else 0, 0, 25, 7, 1)
-                if self.native is not None:
-                    valid = self.library.ext4_symlink_metadata_target_valid
-                    valid.argtypes = [c.c_void_p, c.c_void_p]
-                    valid.restype = c.c_int
+                valid = self.library.ext4_symlink_metadata_target_valid
+                valid.argtypes = [c.c_void_p, c.c_void_p]
+                valid.restype = c.c_int
                 for original, expected in ((target, True), (b"y" + target[1:], not backed),
                                            (target[:-1] + b"\x00", False)):
                     self.assertEqual(ext4_symlink_metadata_target_valid(row, original), expected)
-                    if self.native is not None:
-                        raw = c.create_string_buffer(original)
-                        self.assertEqual(valid(native_row, raw), int(expected))
-                if self.native is not None:
-                    self.assertEqual(valid(native_row, None), 0)
-                    c.c_uint32.from_address(c.addressof(native_row) + 20).value = 0
-                    self.assertEqual(valid(native_row, buf), 0)
-                    c.c_uint32.from_address(c.addressof(native_row) + 20).value = 4096
-                    self.assertEqual(valid(native_row, buf), 0)
+                    raw = c.create_string_buffer(original)
+                    self.assertEqual(valid(native_row, raw), int(expected))
+                self.assertEqual(valid(native_row, None), 0)
+                c.c_uint32.from_address(c.addressof(native_row) + 20).value = 0
+                self.assertEqual(valid(native_row, buf), 0)
+                c.c_uint32.from_address(c.addressof(native_row) + 20).value = 4096
+                self.assertEqual(valid(native_row, buf), 0)
 
     def test_metadata_only_symlink_mount_and_discovery(self):
         for size in (1024, 2048, 4096):
@@ -1585,68 +1540,65 @@ class NamespaceTests(unittest.TestCase):
             nodes = {2: nodes[2], 13: nodes[13]}
             kwargs = dict(block_size=size, inode_count=100, read_inode=records.get,
                           read_block=lambda i, n: blocks.get((i, n)))
-            if self.native is not None:
-                buffers = {i: c.create_string_buffer(raw) for i, raw in records.items()}
-                addresses = {c.addressof(buf): i for i, buf in buffers.items()}
-                @READ_INODE
-                def load(i):
-                    return c.addressof(buffers[i]) if i in buffers else None
-                @COPY_BLOCK
-                def transfer(pointer, logical, dest):
-                    block = blocks.get((addresses[pointer], logical))
-                    if block is None:
-                        return -1
-                    c.memmove(dest, block, size)
-                    return 0
-                context, arena = c.create_string_buffer(CONTEXT_SIZE), c.create_string_buffer(1)
-                HEADER.pack_into(context, 0, c.addressof(arena), 0, 0, size, 100, 1, 0,
-                                 c.cast(load, c.c_void_p).value,
-                                 c.cast(transfer, c.c_void_p).value, 0, 128)
-                build = self.library.ext4_namespace_build_metadata
-                build.argtypes = [c.c_void_p]
-                build.restype = c.c_int
-                self.assertEqual(build(context), 0)
-                root = c.addressof(context) + HEADER.size
-                # Keep the root and file rows; turn the symlink slots into holes.
-                c.memset(root + ROW.size, 0, 2 * ROW.size)
-                discover = self.library.ext4_discover_symlink_row
-                discover.argtypes = [c.c_void_p, c.c_void_p, c.c_uint32]
-                discover.restype = c.c_void_p
+            buffers = {i: c.create_string_buffer(raw) for i, raw in records.items()}
+            addresses = {c.addressof(buf): i for i, buf in buffers.items()}
+            @READ_INODE
+            def load(i):
+                return c.addressof(buffers[i]) if i in buffers else None
+            @COPY_BLOCK
+            def transfer(pointer, logical, dest):
+                block = blocks.get((addresses[pointer], logical))
+                if block is None:
+                    return -1
+                c.memmove(dest, block, size)
+                return 0
+            context, arena = c.create_string_buffer(CONTEXT_SIZE), c.create_string_buffer(1)
+            HEADER.pack_into(context, 0, c.addressof(arena), 0, 0, size, 100, 1, 0,
+                             c.cast(load, c.c_void_p).value,
+                             c.cast(transfer, c.c_void_p).value, 0, 128)
+            build = self.library.ext4_namespace_build_metadata
+            build.argtypes = [c.c_void_p]
+            build.restype = c.c_int
+            self.assertEqual(build(context), 0)
+            root = c.addressof(context) + HEADER.size
+            # Keep the root and file rows; turn the symlink slots into holes.
+            c.memset(root + ROW.size, 0, 2 * ROW.size)
+            discover = self.library.ext4_discover_symlink_row
+            discover.argtypes = [c.c_void_p, c.c_void_p, c.c_uint32]
+            discover.restype = c.c_void_p
             for key, bad in (((12, 0), None), ((12, 0), bytes(size)),
                              ((2, 0), directory(2, 2, (12, b"slow", 1), size=size))):
                 saved = blocks[key]
                 blocks[key] = bad
                 self.assertIsNone(ext4_discover_symlink_row(nodes, 2, 12, **kwargs))
-                if self.native is not None:
-                    self.assertIsNone(discover(context, root, 12))
-                    self.assertEqual(HEADER.unpack_from(context)[-2], 4)
-                    self.assertEqual(c.c_uint32.from_address(root + ROW.size).value, 0)
-                    self.assertEqual(HEADER.unpack_from(context)[2], 0)
+                self.assertIsNone(discover(context, root, 12))
+                self.assertEqual(HEADER.unpack_from(context)[-2], 4)
+                self.assertEqual(c.c_uint32.from_address(root + ROW.size).value, 0)
+                self.assertEqual(HEADER.unpack_from(context)[2], 0)
                 blocks[key] = saved
             fast = ext4_discover_symlink_row(nodes, 2, 11, **kwargs)
             self.assertEqual((fast.parent, fast.name, fast.entry_cookie, fast.data),
                              (2, b"fast", 25, None))
             nodes[11] = fast
-            if self.native is not None:
-                ptr = discover(context, root, 11)
-                self.assertEqual(ptr, root + ROW.size)
-                row = ROW.unpack(c.string_at(ptr, ROW.size))
-                self.assertEqual((row[0], row[7], row[8], row[9], row[10], row[11]),
-                                 (11, 0, root, 25, 7, 2))
-                lookup = self.library.ext4_namespace_lookup
-                lookup.argtypes = [c.c_void_p, c.c_void_p, c.c_char_p, c.c_uint32,
-                                   c.c_void_p, c.POINTER(c.c_uint64), c.c_void_p]
-                lookup.restype = c.c_int
-                scratch, out = c.create_string_buffer(8192), c.c_uint64()
-                self.assertEqual(lookup(context, root, b"/slow", 33, scratch,
-                                        c.byref(out), None), 5)
-                for name in (b"/fast", b"/alias", b"/slow"):
-                    self.assertEqual(lookup(context, root, name, 129, scratch,
-                                            c.byref(out), None), 0)
-                    self.assertEqual(ROW.unpack(c.string_at(out.value, ROW.size))[0], 13)
-                self.assertEqual(HEADER.unpack_from(context)[2], 0)
-                self.assertEqual(HEADER.unpack_from(context)[-2], 4)
-                self.assertEqual(c.c_uint64.from_address(root + 2 * ROW.size + 32).value, 0)
+            ptr = discover(context, root, 11)
+            self.assertEqual(ptr, root + ROW.size)
+            row = ROW.unpack(c.string_at(ptr, ROW.size))
+            self.assertEqual((row[0], row[7], row[8], row[9], row[10], row[11]),
+                             (11, 0, root, 25, 7, 2))
+            lookup = self.library.ext4_namespace_lookup
+            lookup.argtypes = [c.c_void_p, c.c_void_p, c.c_char_p, c.c_uint32,
+                               c.c_void_p, c.POINTER(c.c_uint64), c.c_void_p]
+            lookup.restype = c.c_int
+            scratch, out = c.create_string_buffer(8192), c.c_uint64()
+            self.assertEqual(lookup(context, root, b"/slow", 33, scratch,
+                                    c.byref(out), None), 5)
+            for name in (b"/fast", b"/alias", b"/slow"):
+                self.assertEqual(lookup(context, root, name, 129, scratch,
+                                        c.byref(out), None), 0)
+                self.assertEqual(ROW.unpack(c.string_at(out.value, ROW.size))[0], 13)
+            self.assertEqual(HEADER.unpack_from(context)[2], 0)
+            self.assertEqual(HEADER.unpack_from(context)[-2], 4)
+            self.assertEqual(c.c_uint64.from_address(root + 2 * ROW.size + 32).value, 0)
 
     def test_original_symlink_target_and_lazy_expansion(self):
         for size in (1024, 2048, 4096):
@@ -1672,8 +1624,6 @@ class NamespaceTests(unittest.TestCase):
                              block_size=size, disk_lookup=lambda node, name:
                              {b"fast": 11, b"slow": 12, b"file": 13}.get(name, 0),
                              symlink_target=target_reader), 13)
-            if self.native is None:
-                continue
             buffers = {i: c.create_string_buffer(raw) for i, raw in records.items()}
             addresses = {c.addressof(buf): i for i, buf in buffers.items()}
             trace = []
@@ -1772,13 +1722,10 @@ class NamespaceTests(unittest.TestCase):
         self.mount(records, full_root(*entries), 3)
 
 
-
 class SnapshotIOFixture(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.lib = rust_harness.load()
-        if cls.lib is None:
-            raise unittest.SkipTest("x86-64 Linux Rust host harness is unavailable")
 
     def record(self, typ, name):
         data = typ.in_dll(self.lib, name)
@@ -3491,10 +3438,6 @@ class SnapshotGrowthTests(SnapshotIOFixture):
 
     def setUp(self):
         super().setUp()
-        # The kernel uses an arena of this size if it finds no larger one.
-        limit = mock.patch("elf64_model.EXT4_CACHE_BYTES", len(self.arena))
-        limit.start()
-        self.addCleanup(limit.stop)
         self.layout()
 
     def layout(self, block=4096, used=4096, capacity=4 * 1024 * 1024, size=5, kind=1):
@@ -3507,40 +3450,37 @@ class SnapshotGrowthTests(SnapshotIOFixture):
         return (bytes(self.ns), bytes(self.free), bytes(self.saved), self.state.value,
                 bytes(self.dirty), bytes(self.arena))
 
-    def test_first_fit_and_tail_match_the_syscall_model(self):
-        from elf64_model import BootstrapSyscallState
+    def test_first_fit_and_then_the_tail(self):
         for block in (1024, 2048, 4096):
-            state = BootstrapSyscallState(root_block_size=block)
-            used = len(self.arena) - 2 * block
-            self.layout(block=block, used=used)
-            blocks = {1, 3, 4, 5, 8, 9}
+            self.layout(block=block, used=len(self.arena) - 2 * block)
+            tail = len(self.arena) // block - 2
+            free = {1, 3, 4, 5, 8, 9}
             c.memset(c.addressof(self.free), 0, len(self.free))
-            for index in blocks:
+            for index in free:
                 self.free[index] = 1
-            for count in (2, 3, 1, 2, 2, 1, 1):
-                with self.subTest(block=block, count=count, used=used):
-                    result = state._snapshot_allocate_range(used, blocks, count * block)
+            used = tail
+            for count, place in ((2, 3), (3, None), (1, 1), (2, 8), (2, tail), (1, 5), (1, None)):
+                with self.subTest(block=block, count=count, place=place):
                     address = self.reserve(count * block)
-                    if result is None:
+                    if place is None:
                         self.assertIsNone(address)
                     else:
-                        offset, used = result
-                        self.assertEqual(address, self.base + offset)
-                    self.assertEqual(self.used.value, used)
-                    self.assertEqual({i for i, flag in enumerate(self.free) if flag}, blocks)
+                        self.assertEqual(address, self.base + place * block)
+                        free -= set(range(place, place + count))
+                        if place == tail:
+                            used += count
+                    self.assertEqual(self.used.value, used * block)
+                    self.assertEqual({i for i, flag in enumerate(self.free) if flag}, free)
 
     def test_plan_releases_the_parent_only_in_the_simulated_map(self):
-        from elf64_model import BootstrapSyscallState
-        parent = Ext4Node(2, 2, b"", 0o040755, 0, 0, 2, 8, bytes(4096))
-        state = BootstrapSyscallState(namespace={2: parent})
+        # The parent needs two blocks. The child can have the one that it leaves.
         for remaining in (0, 1, 2, 3):
             used = len(self.arena) - remaining * 4096
             self.layout(used=used, size=4096, kind=2)
             for child in (0, 4096, 8192):
                 with self.subTest(remaining=remaining, child=child):
                     before = self.snapshot()
-                    expected = state._snapshot_plan_directory(2, 8192, child, used)
-                    self.assertEqual(self.plan(self.row, 8192, child), expected)
+                    self.assertEqual(self.plan(self.row, 8192, child), remaining >= 2 and child <= 4096)
                     self.assertEqual(self.snapshot(), before)
 
     def test_directory_commit_reuses_old_parent_and_keeps_cookies(self):
@@ -3630,8 +3570,6 @@ class Ext4PermissionRegisterContractTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.library = rust_harness.load()
-        if cls.library is None:
-            raise unittest.SkipTest("x86-64 Linux Rust host harness is unavailable")
 
         cls.node_permission = cls.library.ext4_node_permission
         cls.node_permission.argtypes = [c.c_void_p, c.c_uint32, c.c_uint32]
@@ -3690,8 +3628,6 @@ class SnapshotReusableRowTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.library = rust_harness.load()
-        if cls.library is None:
-            raise unittest.SkipTest("x86-64 Linux Rust host harness is unavailable")
         cls.reusable = cls.library.ext4_snapshot_reusable_row
         cls.reusable.argtypes = []
         cls.reusable.restype = c.c_void_p
@@ -3808,8 +3744,6 @@ class SyscallBoundaryReclaimTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.library = rust_harness.load()
-        if cls.library is None:
-            raise unittest.SkipTest("x86-64 Linux Rust host harness is unavailable")
         cls.reclaim = cls.library.ext4_reclaim_at_syscall_boundary
         cls.reclaim.argtypes = []
         cls.reclaim.restype = None

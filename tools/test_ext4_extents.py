@@ -1,4 +1,4 @@
-"""Run the same ext4 block lookups against the model and the Rust kernel code."""
+"""Look blocks up with the kernel's ext4 code."""
 
 from __future__ import annotations
 
@@ -9,8 +9,6 @@ import struct
 import unittest
 
 import rust_harness
-from elf64_model import LINUX_EIO, ext4_map_extent_block, linux_ext4_first_extent_block
-from ext4_model import Ext4InodeReader, Ext4ReadCache
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -39,11 +37,8 @@ def node(depth, *entries, size=60, magic=0xF30A, maximum=None, count=None):
 class ExtentLookupTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.native = None
         # M666: the lookups are Rust; the host harness builds the kernel source.
         cls.library = rust_harness.load()
-        if cls.library is None:
-            return
         cls.native = cls.library.ext4_map_extent_block
         cls.native.restype = ctypes.c_int64
         cls.native.argtypes = [ctypes.c_void_p, ctypes.c_uint64, ctypes.c_uint64,
@@ -51,21 +46,6 @@ class ExtentLookupTests(unittest.TestCase):
 
     def lookup(self, root, logical, blocks, expected, reads, *, size=4096, count=MAX_BLOCKS):
         trace = []
-
-        def read(number):
-            trace.append(number)
-            return blocks[number]
-
-        try:
-            result = ext4_map_extent_block(root, logical, filesystem_block_count=count,
-                                           block_size=size, read_block=read)
-        except ValueError:
-            result = -1
-        self.assertEqual((result, trace), (expected, reads))
-        if self.native is None:
-            return
-
-        trace.clear()
 
         @READ
         def transfer(buffer, number):
@@ -86,54 +66,43 @@ class ExtentLookupTests(unittest.TestCase):
         high = (1 << 32) + 1
         for size in (1024, 2048, 4096):
             data = {1: b"A" * size, 2: b"B" * size, high: b"C" * size}
-            trace = []
+            native = self.library.ext4_read_cached_block
+            native.argtypes = [ctypes.c_void_p, ctypes.c_uint64,
+                               ctypes.c_void_p, ctypes.c_void_p,
+                               ctypes.c_uint32, READ]
+            native.restype = ctypes.c_int
+            tags = (ctypes.c_uint64 * 4)()
+            slots = ctypes.create_string_buffer(4 * 4096)
+            scratch = ctypes.create_string_buffer(8192)
+            dest = (ctypes.addressof(scratch) + 4095) & ~4095
+            native_trace = []
 
-            def read(block):
-                trace.append(block)
-                return data[block]
-
-            model = Ext4ReadCache(size, read)
-            if self.native is not None:
-                native = self.library.ext4_read_cached_block
-                native.argtypes = [ctypes.c_void_p, ctypes.c_uint64,
-                                   ctypes.c_void_p, ctypes.c_void_p,
-                                   ctypes.c_uint32, READ]
-                native.restype = ctypes.c_int
-                tags = (ctypes.c_uint64 * 4)()
-                slots = ctypes.create_string_buffer(4 * 4096)
-                scratch = ctypes.create_string_buffer(8192)
-                dest = (ctypes.addressof(scratch) + 4095) & ~4095
-                native_trace = []
-
-                @READ
-                def transfer(pointer, block):
-                    native_trace.append(block)
-                    if pointer != dest:
-                        return 1
-                    value = data.get(block)
-                    if value is None:
-                        # Simulate a failed transfer that overwrote scratch.
-                        ctypes.memset(pointer, 0xCC, size)
-                        return 1
-                    ctypes.memmove(pointer, value, size)
-                    return 0
+            @READ
+            def transfer(pointer, block):
+                native_trace.append(block)
+                if pointer != dest:
+                    return 1
+                value = data.get(block)
+                if value is None:
+                    # Simulate a failed transfer that overwrote scratch.
+                    ctypes.memset(pointer, 0xCC, size)
+                    return 1
+                ctypes.memmove(pointer, value, size)
+                return 0
 
             def check(block, expected, reads):
-                trace.clear()
                 value = None if expected is None else expected * size
-                self.assertEqual(model.read(block), value)
-                self.assertEqual(trace, reads)
-                if self.native is not None:
-                    native_trace.clear()
-                    ctypes.memset(dest, 0xA5, 4096)
-                    status = native(dest, block, tags, slots, size, transfer)
-                    self.assertEqual(status, int(value is None))
-                    self.assertEqual(list(tags), model.tags)
-                    self.assertEqual(native_trace, reads)
-                    if value is not None:
-                        self.assertEqual(ctypes.string_at(dest, size), value)
-                        self.assertEqual(ctypes.string_at(dest + size, 4096 - size),
-                                         b"\xA5" * (4096 - size))
+                native_trace.clear()
+                ctypes.memset(dest, 0xA5, 4096)
+                status = native(dest, block, tags, slots, size, transfer)
+                self.assertEqual(status, int(value is None))
+                # A block whose read failed must not look cached.
+                self.assertEqual(tags[block % 4], 0 if value is None else block)
+                self.assertEqual(native_trace, reads)
+                if value is not None:
+                    self.assertEqual(ctypes.string_at(dest, size), value)
+                    self.assertEqual(ctypes.string_at(dest + size, 4096 - size),
+                                     b"\xA5" * (4096 - size))
 
             check(1, b"A", [1])
             check(2, b"B", [2])
@@ -146,9 +115,7 @@ class ExtentLookupTests(unittest.TestCase):
             check(0, None, [])
             # Simulate write invalidation, then a changed disk block.
             data[1] = b"D" * size
-            model.invalidate()
-            if self.native is not None:
-                ctypes.memset(tags, 0, ctypes.sizeof(tags))
+            ctypes.memset(tags, 0, ctypes.sizeof(tags))
             check(1, b"D", [1])
 
     def test_inode_reader_crosses_descriptor_pages_and_retries_failed_reads(self):
@@ -160,15 +127,6 @@ class ExtentLookupTests(unittest.TestCase):
         struct.pack_into("<I", second, 40, high >> 32)
         data = {2: bytes(first), 3: bytes(second), 30: b"A" * size,
                 31: b"B" * size, high: b"C" * size, high + 1: b"D" * size}
-        trace = []
-
-        def read(block):
-            trace.append(block)
-            return data[block]
-
-        model = Ext4InodeReader(blocks=high + 2, gdt_start=2, inode_count=272,
-                                inodes_per_group=ipg, block_size=size,
-                                inode_size=record_size, desc_size=64, read_block=read)
         operations = (
             (241, b"A", [2, 30], 2, 30, 0),
             (256, b"B", [31], 2, 31, 896),
@@ -178,41 +136,35 @@ class ExtentLookupTests(unittest.TestCase):
             (1, None, [2], 2, 0, 0),
             (257, b"C", [3, high], 3, high, 0),
         )
-        if self.native is not None:
-            native = self.library.ext4_read_inode_record
-            native.argtypes = [ctypes.c_uint32, ctypes.c_void_p, READ,
-                               ctypes.c_void_p, ctypes.c_void_p]
-            native.restype = ctypes.c_void_p
-            context = ctypes.create_string_buffer(struct.pack(
-                "<QQQQIIIIII", high + 2, 2, 0, 0, 272, ipg, size,
-                record_size, 64, 0), 56)
-            scratch = [ctypes.create_string_buffer(8192) for _ in range(2)]
-            pages = [(ctypes.addressof(buf) + 4095) & ~4095 for buf in scratch]
-            native_trace = []
+        native = self.library.ext4_read_inode_record
+        native.argtypes = [ctypes.c_uint32, ctypes.c_void_p, READ,
+                           ctypes.c_void_p, ctypes.c_void_p]
+        native.restype = ctypes.c_void_p
+        context = ctypes.create_string_buffer(struct.pack(
+            "<QQQQIIIIII", high + 2, 2, 0, 0, 272, ipg, size,
+            record_size, 64, 0), 56)
+        scratch = [ctypes.create_string_buffer(8192) for _ in range(2)]
+        pages = [(ctypes.addressof(buf) + 4095) & ~4095 for buf in scratch]
+        native_trace = []
 
-            @READ
-            def transfer(buffer, block):
-                native_trace.append(block)
-                payload = data.get(block)
-                if payload is None:
-                    return 1
-                ctypes.memmove(buffer, payload, size)
-                return 0
+        @READ
+        def transfer(buffer, block):
+            native_trace.append(block)
+            payload = data.get(block)
+            if payload is None:
+                return 1
+            ctypes.memmove(buffer, payload, size)
+            return 0
 
         def check(inode, value, reads, tag, disk, offset):
-            trace.clear()
             expected = None if value is None else value * record_size
-            self.assertEqual(model.read(inode), expected)
-            self.assertEqual((trace, model.cached_gdt, model.disk_block,
-                              model.inode_offset), (reads, tag, disk, offset))
-            if self.native is not None:
-                native_trace.clear()
-                pointer = native(inode, context, transfer, *pages)
-                self.assertEqual(ctypes.string_at(pointer, record_size)
-                                 if pointer else None, expected)
-                fields = struct.unpack("<QQQQIIIIII", context.raw)
-                self.assertEqual((native_trace, fields[2], fields[3], fields[-1]),
-                                 (reads, tag, disk, offset))
+            native_trace.clear()
+            pointer = native(inode, context, transfer, *pages)
+            self.assertEqual(ctypes.string_at(pointer, record_size)
+                             if pointer else None, expected)
+            fields = struct.unpack("<QQQQIIIIII", context.raw)
+            self.assertEqual((native_trace, fields[2], fields[3], fields[-1]),
+                             (reads, tag, disk, offset))
 
         for args in operations:
             with self.subTest(inode=args[0]):
@@ -227,8 +179,6 @@ class ExtentLookupTests(unittest.TestCase):
         check(256, b"B", [31], 2, 31, 896)
 
     def test_native_rejects_missing_inode_flag_and_callback(self):
-        if self.native is None:
-            self.skipTest("native comparisons require x86-64 Linux and a Rust toolchain")
         inode = bytearray(128)
         inode[40:100] = node(0, (0, 1, 3))
         self.assertEqual(self.native(None, 0, 40, 4096, READ()), -1)
@@ -265,7 +215,7 @@ class ExtentLookupTests(unittest.TestCase):
         self.lookup(root, 0xFFFFFFFF, blocks, MAX_BLOCKS - 1, [1, 2, 3, 4, 5], size=1024)
         self.lookup(node(6, (0, 1)), 0, {}, -1, [])
 
-    def test_inline_holes_and_first_block_wrapper(self):
+    def test_inline_holes_and_block_sizes(self):
         self.lookup(node(0), 0, {}, None, [])
         self.lookup(node(0, (2, 1, 9)), 0, {}, None, [])
         self.lookup(node(0, (2, 1, 9)), 2, {}, 9, [], count=10)
@@ -273,11 +223,6 @@ class ExtentLookupTests(unittest.TestCase):
         self.lookup(node(0, (0, 1, 9)), 1 << 32, {}, -1, [])
         for size in (0, 512, 3072, 8192):
             self.lookup(node(0), 0, {}, -1, [], size=size)
-        root = node(1, (0, 7))
-        leaf = node(0, (0, 1, 90), size=4096)
-        self.assertEqual(linux_ext4_first_extent_block(root, block_count=91, read_block={7: leaf}.__getitem__), 90)
-        for data in (node(0), node(0, (1, 1, 4)), node(0, (0, 1, 4), (1, 0, 5)), root):
-            self.assertEqual(linux_ext4_first_extent_block(data), -LINUX_EIO)
 
     def test_entire_index_is_checked_before_io(self):
         for root in (
@@ -359,8 +304,6 @@ class Ext4InodeMapAdapterTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.library = rust_harness.load()
-        if cls.library is None:
-            raise unittest.SkipTest("requires the x86-64 Linux Rust host harness")
         cls.map_block = cls.library.ext4_inode_map_block
         cls.map_block.argtypes = [ctypes.c_void_p, ctypes.c_uint64]
         cls.map_block.restype = ctypes.c_int64

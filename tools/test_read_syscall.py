@@ -49,8 +49,6 @@ class ReadSyscallTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.library = rust_harness.load()
-        if cls.library is None:
-            raise unittest.SkipTest("x86-64 Linux Rust host harness is unavailable")
         cls.read = cls.library.kernel_user_read_host
         cls.read.argtypes = (c.c_uint64, c.c_uint64, c.c_uint64)
         cls.read.restype = c.c_int64
