@@ -1,4 +1,4 @@
-# Project Assembly status
+# Project Rust status
 
 Rust performs pipe and pipe2 creation plus reads and writes against the fixed
 ring buffers. Creation preserves lowest-free descriptor selection, resource
@@ -18,7 +18,7 @@ not count.
 
 ## The 1.0 goal
 
-Install Project Assembly on the HP Pavilion Gaming Desktop TG01-2260xt and use
+Install Project Rust on the HP Pavilion Gaming Desktop TG01-2260xt and use
 it as a normal desktop. Firefox, Discord, Steam and Aim Lab must work. The
 kernel implements the Linux system-call ABI, so stock Linux programs run
 unmodified. Hardware scope, exclusions and priorities are in
