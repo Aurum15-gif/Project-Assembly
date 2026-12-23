@@ -167,7 +167,10 @@ impl Transport for Device {
     }
 }
 
-fn issue(bar: u64, request: Request) -> u32 {
+fn issue(bar: u64, mut request: Request) -> u32 {
+    // Memory from the page allocator is used through the direct map. The kernel
+    // itself is where its addresses say.
+    request.page = crate::mm::user_memory::kernel::physical(request.page).unwrap_or(request.page);
     let cursor = address!(IO) as *mut Queue;
     let mut io = Device::io(bar);
     // SAFETY: the BSP owns the queue throughout this non-reentrant call.
@@ -244,6 +247,35 @@ pub unsafe extern "sysv64" fn ext4_device_write_verified(page: *const u8, block:
          core::slice::from_raw_parts(readback, length))
     };
     u32::from(!super::metadata_page_matches(expected, actual))
+}
+
+/// Write one filesystem block. It is only sure to survive a power cut if it is
+/// `durable`, or after the next flush.
+///
+/// # Safety
+/// The BSP serializes the queue and supplies a live, aligned DMA page.
+#[no_mangle]
+pub unsafe extern "sysv64" fn ext4_device_write(page: *const u8, block: u64, bar: u64, durable: u32) -> u32 {
+    let Some((lba, nlb)) = block_range(
+        block, field!(ext4_block_count, u64), field!(ext4_block_size, u32),
+    ) else { return 1 };
+    let op = if durable != 0 { Operation::WriteFua } else { Operation::Write };
+    issue(bar, Request { op, page: page as u64, lba, nlb })
+}
+
+/// Make the device store all blocks that it was given, without waiting.
+#[no_mangle]
+pub extern "sysv64" fn ext4_device_flush_start(bar: u64) -> u32 {
+    // SAFETY: the BSP owns the queue throughout this non-reentrant call.
+    unsafe { (&mut *(address!(IO) as *mut Queue)).start_flush(&mut Device::io(bar)) }
+}
+
+/// 0 when the last flush has ended, 1 when it failed, 2 while it goes on.
+#[no_mangle]
+pub extern "sysv64" fn ext4_device_flush_poll(bar: u64) -> u32 {
+    // SAFETY: as above.
+    let status = unsafe { (&mut *(address!(IO) as *mut Queue)).flushed(&mut Device::io(bar)) };
+    status.map_or(2, |status| u32::from(status != 0))
 }
 
 /// # Safety

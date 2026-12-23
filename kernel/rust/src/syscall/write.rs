@@ -123,7 +123,7 @@ unsafe extern "C" {
 unsafe extern "sysv64" {
     fn ext4_user_materialize_row(row: u64) -> i64;
     fn ext4_user_resize_file(row: u64, size: usize) -> i64;
-    fn ext4_user_mark_data_dirty(row: u64) -> i64;
+    fn ext4_user_mark_data_dirty(row: u64, offset: usize, length: usize) -> i64;
     fn ext4_user_seals(row: u64) -> u32;
     fn ext4_snapshot_touch_data_times(row: *mut u8);
 }
@@ -318,7 +318,7 @@ pub(super) fn write_regular_file(
     }
     // SAFETY: materialized/pinned row membership was established above; this
     // marks the same inode row used by every hard-link descriptor.
-    let dirty = unsafe { ext4_user_mark_data_dirty(node) };
+    let dirty = unsafe { ext4_user_mark_data_dirty(node, offset as usize, copy_count) };
     if dirty != 0 {
         return dirty;
     }

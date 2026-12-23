@@ -14,12 +14,12 @@ from unittest import mock
 
 import rust_harness
 from ext4_model import (SNAPSHOT_BYTES, Ext4MountError, ext4_build_namespace, ext4_read_file_range,
-                        ext4_read_original_range, ext4_read_uses_disk,
+                        ext4_read_original_range,
                         ext4_materialize_original, ext4_namespace_inode_referenced,
                         ext4_discover_regular_row, ext4_namespace_lookup, ext4_reclaim_metadata_rows,
                         ext4_original_directory_validate,
                         ext4_materialize_directory, ext4_canonical_entry, ext4_original_canonical_entry,
-                        ext4_materialize_snapshot_row, ext4_directory_uses_disk,
+                        ext4_materialize_snapshot_row,
                         ext4_original_directory_lookup, ext4_discover_directory_row,
                         ext4_original_symlink_target, ext4_discover_symlink_row,
                         ext4_symlink_metadata_target_valid, Ext4Node)
@@ -28,6 +28,8 @@ from ext4_model import (SNAPSHOT_BYTES, Ext4MountError, ext4_build_namespace, ex
 ROOT = Path(__file__).resolve().parents[1]
 READ_INODE = c.CFUNCTYPE(c.c_void_p, c.c_uint32)
 COPY_BLOCK = c.CFUNCTYPE(c.c_int, c.c_void_p, c.c_uint32, c.c_void_p)
+# What a row has to save, as in kernel/rust/src/fs/ext4_rows.rs.
+DATA, METADATA, WHOLE = 1, 2, 4
 HEADER = struct.Struct("<QIIIIIIQQII")
 ROW = struct.Struct("<IIIIIIQQQQII")
 TIMES = struct.Struct("<qQqQqQ")
@@ -292,11 +294,6 @@ class NamespaceTests(unittest.TestCase):
             self.assertEqual(lookup(b"/old/file", False), 12)
             self.assertEqual(ext4_namespace_lookup(nodes, 2, b"/new/file",
                                                    block_size=size), -5)
-            for dirty, failed in ((0, 0), (1, 0), (2, 0), (0, 1)):
-                self.assertEqual(ext4_directory_uses_disk(nodes[2], dirty, failed),
-                                 not (dirty or failed))
-                self.assertTrue(ext4_directory_uses_disk(nodes[11], dirty, failed))
-                self.assertFalse(ext4_directory_uses_disk(nodes[12], dirty, failed))
             if self.native is None:
                 continue
             buffers = {ino: c.create_string_buffer(raw) for ino, raw in records.items()}
@@ -348,17 +345,8 @@ class NamespaceTests(unittest.TestCase):
             self.assertEqual(native(context, root, b"/old/file", 32,
                                     scratch, c.byref(out), None), 2)
             self.assertFalse(native_trace)
-            self.assertEqual(native(context, root, b"/old/file", 16,
-                                    scratch, c.byref(out), None), 0)
             self.assertEqual(native(context, root, b"/new/file", 0,
                                     scratch, c.byref(out), None), 5)
-            policy = self.library.ext4_directory_uses_disk
-            policy.argtypes = [c.c_void_p, c.c_uint32, c.c_uint32]
-            policy.restype = c.c_int
-            for dirty, failed in ((0, 0), (1, 0), (2, 0), (0, 1)):
-                self.assertEqual(policy(root, dirty, failed), int(not (dirty or failed)))
-                self.assertEqual(policy(child, dirty, failed), 1)
-                self.assertEqual(policy(file_row, dirty, failed), 0)
             # A failed original read must not become an absent name.
             blocks[11, 0] = None
             self.assertEqual(native(context, root, b"/new/file", 32,
@@ -1303,7 +1291,7 @@ class NamespaceTests(unittest.TestCase):
         data[1] = saved
         check(2 * size, b"A" * size + b"BBB" + bytes(size - 3), [0, 1])
 
-    def test_clean_file_reads_verify_original_inode_and_dirty_policy(self):
+    def test_file_reads_verify_the_original_inode(self):
         size = 1024
         disk = {7: inode(0o100644, size + 5)}
         payload = {0: b"A" * size, 1: b"B" * size}
@@ -1324,9 +1312,6 @@ class NamespaceTests(unittest.TestCase):
             native.argtypes = [c.c_void_p, c.c_void_p, c.c_uint64,
                                c.c_uint64, c.c_void_p]
             native.restype = c.c_int64
-            policy = self.library.ext4_read_uses_disk
-            policy.argtypes = [c.c_uint32, c.c_uint32]
-            policy.restype = c.c_int
             native_reads = []
             record = c.create_string_buffer(128)
 
@@ -1350,13 +1335,6 @@ class NamespaceTests(unittest.TestCase):
             HEADER.pack_into(context, 0, 0, 0, 0, size, 100, 1, 0,
                              c.cast(load, c.c_void_p).value,
                              c.cast(transfer, c.c_void_p).value, 0, 128)
-
-        for dirty in (0, 1, 2, 255):
-            for failed in (0, 1):
-                expected = dirty == 0 and failed == 0
-                self.assertEqual(ext4_read_uses_disk(dirty, failed), expected)
-                if self.native is not None:
-                    self.assertEqual(policy(dirty, failed), int(expected))
 
         def check(number, kind, row_size, expected, trace):
             reads.clear()
@@ -1741,7 +1719,7 @@ class NamespaceTests(unittest.TestCase):
             lookup.restype = c.c_int
             scratch, out = c.create_string_buffer(8192), c.c_uint64()
             for name in (b"/fast", b"/slow"):
-                self.assertEqual(lookup(context, root, name, 17, scratch, c.byref(out), None), 0)
+                self.assertEqual(lookup(context, root, name, 33, scratch, c.byref(out), None), 0)
                 self.assertEqual(ROW.unpack(c.string_at(out.value, ROW.size))[0], 13)
             last = (12, (len(target) - 1) // size)
             saved = blocks[last]
@@ -1749,7 +1727,7 @@ class NamespaceTests(unittest.TestCase):
                 blocks[last] = corrupt
                 self.assertEqual(ext4_original_symlink_target(nodes[12], **kwargs), (status, None))
                 self.assertEqual(read(context, slow, dest), status)
-                self.assertEqual(lookup(context, root, b"/slow", 17, scratch, c.byref(out), None), 5)
+                self.assertEqual(lookup(context, root, b"/slow", 33, scratch, c.byref(out), None), 5)
                 self.assertEqual(c.c_uint64.from_address(slow + 32).value, 0)
             blocks[last] = saved
 
@@ -2054,7 +2032,7 @@ class SnapshotUtimeSyscallTests(SnapshotPathFixture):
         self.assertEqual(c.c_uint64.from_address(slot + 8).value, 12)
         self.assertEqual(c.c_uint64.from_address(slot + 16).value, 345)
         self.assertEqual(c.c_uint64.from_address(slot + 24).value, 678)
-        self.assertEqual(self.dirty[index] & 8, 8)
+        self.assertEqual(self.dirty[index], METADATA)
         self.assertEqual(self.state.value, 2)
 
     def test_utimensat_now_sentinels_update_both_timestamps(self):
@@ -2181,8 +2159,8 @@ class SnapshotRemovalTests(SnapshotMutationFixture):
         self.assertEqual(self.unlink(self.root, self.row, 0), 0)
         self.assertEqual((self.links.value, self.refs.value, self.cookie.value), (0, 0, 0))
         self.assertEqual(c.string_at(self.data.value, 5), b"hello")
-        self.assertEqual(self.state.value, 1)
-        self.assertEqual(sum(self.dirty), 0)
+        self.assertEqual(self.state.value, 2)
+        self.assertEqual(bytes(self.dirty[:3]), bytes((DATA | METADATA, METADATA, 0)))
         parent = TIMES.unpack_from(self.ns, self.times)
         target = TIMES.unpack_from(self.ns, self.times + TIMES.size)
         self.assertEqual(parent[:2] + target[:4], (0,) * 6)
@@ -2242,7 +2220,7 @@ class SnapshotRemovalTests(SnapshotMutationFixture):
         self.assertEqual((self.links.value, self.refs.value, self.cookie.value), (0, 0, 0))
         self.assertEqual((self.root_links.value, self.parent.value), (2, self.root))
         self.assertEqual(c.string_at(self.data.value, 1024), self.blocks[0])
-        self.assertEqual(self.state.value, 1)
+        self.assertEqual(self.state.value, 2)
         self.assertEqual(self.find_name(self.root), 0)
         self.assertEqual(self.find_name(self.row), -2)
 
@@ -2432,18 +2410,18 @@ class SnapshotDirectoryStreamTests(SnapshotIOFixture):
         self.assertIsNone(self.canonical(self.child))
         self.assert_root_pairs(4)
 
-    def test_dirty_and_failed_materialized_directories_are_read_from_ram(self):
+    def test_directories_in_memory_are_read_from_there(self):
         self.data.value = self.base
         ram = directory(11, 11, (12, b"ram", 1), size=1024) + self.blocks[1]
         c.memmove(self.base, ram, len(ram))
-        for state, failed in ((1, 0), (2, 0), (0, 1)):
+        for state, failed in ((0, 0), (1, 0), (2, 0), (0, 1)):
             self.state.value, self.failed.value = state, failed
             self.assertEqual(self.validate(24, self.row), 0)
             self.assertEqual(self.get_record(self.row, 24), self.base + 24)
             self.assertEqual(self.name(self.canonical(self.child)), b"ram")
         self.assert_root_pairs(0)
         self.assertEqual(self.reads, [])
-        self.state.value = self.failed.value = 0
+        self.data.value = 0
         self.assertEqual(self.validate(24, self.row), 0)
         self.assertEqual(self.name(self.get_record(self.row, 24)), b"one")
         self.assert_root_pairs(2)
@@ -2733,7 +2711,10 @@ class SnapshotEntrySyscallTests(SnapshotPathFixture):
 
     def test_sync_switches_roots_only_for_eligible_data(self):
         self.open_child()
-        # Without a device, an eligible snapshot fails after the root switch.
+        # Without a device, a save fails after the root switch.
+        self.lib.ext4_host_prepare_writer.argtypes = [c.c_bool]
+        self.lib.ext4_host_prepare_writer(True)
+        self.addCleanup(self.lib.ext4_host_prepare_writer, False)
         self.record(c.c_uint64, "ext4_host_disk")
         seen = self.record(c.c_uint32 * 2, "ext4_host_disk_switches")
         for state, failed, status in ((0, 0, 0), (1, 0, -95), (2, 1, -5)):
@@ -2819,7 +2800,7 @@ class SnapshotAttributeSyscallTests(SnapshotPathFixture):
         self.assertEqual(self.snapshot(), before)
         self.assertEqual(self.syscall(self.FCHOWNAT, 3, empty, 0, -1, self.EMPTY), 0)
         self.assertEqual((self.file_mode.value, self.state.value, self.dirty[1]),
-                         (0o100755, 2, 0x17))
+                         (0o100755, 2, DATA | METADATA))
         stamps = TIMES.unpack_from(self.ns, self.times + TIMES.size)
         self.assertEqual(stamps[:4], (0, 0, 0, 0))
         self.assertGreaterEqual(stamps[4], 100)
@@ -2827,7 +2808,7 @@ class SnapshotAttributeSyscallTests(SnapshotPathFixture):
         self.file_mode.value = 0o106644
         self.assertEqual(self.syscall(self.FCHOWN, 3, 0, -1), 0)
         self.assertEqual((self.file_mode.value, self.state.value, self.dirty[1]),
-                         (0o102644, 1, 0x17))
+                         (0o102644, 2, DATA | METADATA))
 
     def test_noop_and_changes_to_pinned_directory_cwd_and_file(self):
         self.state.value = 0
@@ -2838,17 +2819,17 @@ class SnapshotAttributeSyscallTests(SnapshotPathFixture):
         self.assertEqual(self.snapshot(), before)
         self.assertEqual(self.syscall(self.FCHMODAT2, 3, empty, 0o640, self.EMPTY), 0)
         self.assertEqual((self.file_mode.value, self.dirty[1], self.state.value),
-                         (0o100640, 0x12, 2))
+                         (0o100640, METADATA, 2))
         self.assertEqual(self.syscall(self.FCHMOD, 4, 0o3770), 0)
-        self.assertEqual(self.dirty[0], 0x12)
+        self.assertEqual(self.dirty[0], METADATA)
         self.fsids[1] = 11
         self.assertEqual(self.syscall(self.FCHOWNAT, self.AT_FDCWD, empty,
                                       -1, 11, self.EMPTY), 0)
         self.assertEqual(struct.unpack_from("<III", self.ns, HEADER.size + 4),
                          (0o043770, 0, 11))
-        self.assertEqual((self.dirty[0], self.state.value), (0x16, 2))
+        self.assertEqual((self.dirty[0], self.state.value), (METADATA, 2))
         self.assertEqual(self.syscall(self.FCHMOD, 3, 0o4644), 0)
-        self.assertEqual((self.dirty[1], self.state.value), (0x12, 1))
+        self.assertEqual((self.dirty[1], self.state.value), (METADATA, 2))
 
     def test_link_itself_can_change_owner_but_rejects_chmod(self):
         self.entries((11, b"child", 1), (12, b"alias", 7))
@@ -2868,7 +2849,7 @@ class SnapshotAttributeSyscallTests(SnapshotPathFixture):
         self.assertEqual((self.uid.value, self.gid.value), (0, 0))
         self.assertEqual(self.syscall(self.CHOWN, alias, 8, -1), 0)
         self.assertEqual((self.uid.value, self.gid.value), (8, 0))
-        self.assertEqual((self.state.value, bytes(self.dirty)), (1, bytes(NODES)))
+        self.assertEqual((self.state.value, bytes(self.dirty[:4])), (1, bytes((0, METADATA, METADATA, 0))))
 
     def test_bad_flags_paths_fds_and_rows_do_not_publish(self):
         empty, missing = self.paths(b"", b"missing")
@@ -3300,16 +3281,16 @@ class SnapshotUserReadTests(SnapshotIOFixture):
         self.assertEqual([n for op, _, n in self.reads if op == "inode"], [1, 3, 5])
         self.assertEqual(self.data.value, 0)
 
-    def test_dirty_or_failed_materialized_file_reads_ram_without_switching(self):
+    def test_a_file_in_memory_is_read_from_there_without_switching(self):
         self.data.value = self.base
         c.memmove(self.base, b"pinned content", 14)
-        for state, failed in ((1, 0), (2, 0), (0, 1)):
+        for state, failed in ((0, 0), (1, 0), (2, 0), (0, 1)):
             self.state.value, self.failed.value = state, failed
             self.assertEqual(self.read(self.row, 7, 7, self.dest), 7)
             self.assert_output(b"content")
         self.assertEqual(self.reads, [])
         self.assert_root_pairs(0)
-        self.state.value = self.failed.value = 0
+        self.data.value = 0
         self.assertEqual(self.read(self.row, 7, 7, self.dest), 7)
         self.assert_output(b"A" * 7)
         self.assert_root_pairs(1)
@@ -3418,16 +3399,19 @@ class SnapshotMaterializationTests(SnapshotIOFixture):
         self.assertEqual(self.user_resize(self.row, 5), 0)
         self.assertEqual((self.size.value, self.saved[1]), (5, 1024))
         self.assertEqual(c.string_at(self.data.value, 5), b"AAAAA")
-        self.assertEqual((self.state.value, self.dirty[1]), (2, 1))
+        self.assertEqual((self.state.value, self.dirty[1]), (2, DATA | METADATA))
         self.assert_root_pairs(2)
 
     def test_full_arena_and_unsupported_kind_restore_the_process_root(self):
         self.original(4096, capacity=1024)
         self.assertEqual(self.user_fill(self.row), -28)
-        self.assert_root_pairs(1)
+        # It tries again each time that other files may have given up room.
+        pairs = self.switches.value // 2
+        self.assertGreater(pairs, 0)
+        self.assert_root_pairs(pairs)
         self.original(50, kind=7)
         self.assertEqual(self.user_fill(self.row), -5)
-        self.assert_root_pairs(2)
+        self.assert_root_pairs(pairs + 1)
         self.assertEqual((self.used.value, self.data.value, self.reads), (0, 0, []))
 
 
@@ -3564,9 +3548,9 @@ class SnapshotGrowthTests(SnapshotIOFixture):
         self.layout(used=8192, capacity=16384, size=4096, kind=2)
         self.assertEqual(self.plan(self.row, 8192, 4096), 1)
         self.assertEqual(self.resize(self.row, 8192), 0)
-        self.assertEqual(self.state.value, 1)
+        self.assertEqual(self.state.value, 2)
         self.assertEqual(self.saved[1], 8192)
-        self.assertEqual(self.dirty[1], 0)
+        self.assertEqual(self.dirty[1], DATA | METADATA)
         self.assertEqual(self.used.value, 16384)
         self.assertEqual(self.free[0], 1)
         self.assertEqual(self.reserve(4096), self.base)
@@ -3581,11 +3565,12 @@ class SnapshotGrowthTests(SnapshotIOFixture):
         c.memset(self.base + 3 * 4096, 0xA5, 8192)
         self.assertEqual(self.resize(self.row, 4097), 0)
         dst = self.base + 3 * 4096
-        self.assertEqual(c.string_at(dst, 4098), b"abcde" + bytes(4092) + b"\xa5")
+        # A page in the disk's format has zeros behind the end of the file.
+        self.assertEqual(c.string_at(dst, 8192), b"abcde" + bytes(8187))
         self.assertEqual(self.saved[1], 8192)
         self.assertEqual(self.free[:6], [1, 0, 0, 0, 0, 0])
-        self.assertEqual((self.state.value, self.dirty[1]), (2, 9))
-        self.assertEqual(ROW.unpack_from(self.ns, HEADER.size + ROW.size)[6:8], (37, dst))
+        self.assertEqual((self.state.value, self.dirty[1]), (2, 8 | DATA | METADATA))
+        self.assertEqual(ROW.unpack_from(self.ns, HEADER.size + ROW.size)[6:8], (16, dst))
         self.assertEqual(self.resize(self.row, 2), 0)
         # The rest is free, and is taken again.
         self.assertEqual((self.saved[1], self.free[3], self.free[4]), (4096, 0, 1))
@@ -3596,7 +3581,7 @@ class SnapshotGrowthTests(SnapshotIOFixture):
         self.state.value = 1
         self.assertEqual(self.resize(self.row, 0), 0)
         self.assertEqual(ROW.unpack_from(self.ns, HEADER.size + ROW.size)[5:8], (0, 0, dst))
-        self.assertEqual((self.state.value, self.dirty[1]), (1, 9))
+        self.assertEqual((self.state.value, self.dirty[1]), (1, 8 | DATA | METADATA))
 
     def test_a_file_that_moves_can_overlap_its_old_place(self):
         self.layout(used=4096, capacity=4 * 4096)
@@ -3618,7 +3603,7 @@ class SnapshotGrowthTests(SnapshotIOFixture):
         self.assertEqual(self.resize(self.row, 5), 0)
         self.assertEqual(self.snapshot(), before)
         self.assertEqual(self.resize(self.row, 6), 0)
-        self.assertEqual(self.dirty[1], 0x31)
+        self.assertEqual(self.dirty[1], DATA | METADATA)
         times = TIMES.unpack_from(self.ns, HEADER.size + NODES * ROW.size + TIMES.size)
         self.assertEqual(times[:2], (0, 0))
         self.assertEqual(times[2:4], times[4:6])
@@ -3847,10 +3832,8 @@ class SyscallBoundaryReclaimTests(unittest.TestCase):
         cls.descriptors = (c.c_uint8 * 256).in_dll(
             cls.library, "kernel_user_ext4_files"
         )
-        cls.as_read = (c.c_uint8 * (NODES * 96)).in_dll(cls.library, "EXT4_ROWS_AS_READ")
 
     def setUp(self):
-        c.memset(c.addressof(self.as_read), 0, NODES * 96)
         c.memset(c.addressof(self.namespace), 0, self.NAMESPACE_BYTES)
         c.memset(c.addressof(self.dirty_rows), 0, NODES)
         c.memset(c.addressof(self.capacities), 0, NODES * c.sizeof(c.c_uint32))
@@ -3906,32 +3889,19 @@ class SyscallBoundaryReclaimTests(unittest.TestCase):
         self.assertEqual([self.inode_at(index) for index in range(6, 70)], [0] * 64)
         self.assertNotEqual(self.inode_at(70), 0)
 
-    def test_with_unwritten_changes_only_rows_as_read_from_disk_are_reclaimed(self):
-        times = self.nodes + NODES * 64
-        for index in range(1, NODES):
-            copy = c.addressof(self.as_read) + index * 96
-            c.memmove(copy, self.nodes + index * 64, 64)
-            c.memmove(copy + 64, times + index * 48 + 16, 32)
-        self.dirty.value = 1
-        # A changed mode, a changed time, a new name and a file made in memory.
-        c.c_uint32.from_address(self.nodes + 1 * 64 + 4).value = 0o100600
-        c.c_uint64.from_address(times + 2 * 48 + 32).value = 9
-        c.c_uint64.from_address(self.nodes + 3 * 64 + 48).value = 7
-        c.memset(c.addressof(self.as_read) + 4 * 96, 0, 96)
-        # The time of the last access changes only in memory.
-        c.c_uint64.from_address(times + 5 * 48).value = 9
-
+    def test_with_unsaved_changes_other_rows_are_reclaimed(self):
+        self.dirty.value = 2
+        for index in range(1, 5):
+            self.dirty_rows[index] = 1 << index
         self.reclaim()
-
         for index in range(5):
             self.assertNotEqual(self.inode_at(index), 0, index)
         self.assertEqual([self.inode_at(index) for index in range(5, 69)], [0] * 64)
         self.assertNotEqual(self.inode_at(69), 0)
 
-    def test_reclamation_is_disabled_for_sparse_dirty_writeback_failed_or_low_water_state(self):
+    def test_reclamation_is_disabled_for_a_full_mount_failed_writeback_and_enough_free_rows(self):
         gates = (
             ("sparse", 0),
-            ("dirty", 1),
             ("writeback_failed", 1),
         )
         for field, value in gates:

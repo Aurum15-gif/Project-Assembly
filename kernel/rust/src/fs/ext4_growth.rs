@@ -6,6 +6,8 @@ use core::ops::Range;
 /// The most memory that all files share, and so the longest a file can get.
 pub const CACHE_BYTES: usize = 256 << 20;
 type FreeMap = [u8; CACHE_BYTES / 1024];
+/// A page of the disk and of memory. Changes are noted for whole pages.
+const PAGE: usize = 4096;
 
 #[derive(Clone, Copy)]
 struct Arena {
@@ -123,18 +125,18 @@ impl Arena {
 #[cfg(not(test))]
 pub(super) use abi::{
     ext4_materialize_row, ext4_snapshot_allocate_growth, ext4_snapshot_plan_directory,
-    ext4_snapshot_resize, has_backing, release_backing,
+    ext4_snapshot_resize, has_backing, make_room, mark_range, page_marks, release_backing,
 };
 #[cfg(not(test))]
 pub(crate) use abi::published_row;
 
 #[cfg(not(test))]
 mod abi {
-    use super::{Arena, FreeMap, CACHE_BYTES};
+    use super::{Arena, FreeMap, CACHE_BYTES, PAGE};
     use super::super::ext4_rows::{
-        ext4_materialize_snapshot_row, ext4_namespace, ext4_snapshot_capacities, ext4_snapshot_dirty_rows,
-        kernel_symbol_pointer, kernel_user_snapshot_dirty, node, r32, r64,
-        published_index as published, release_unused_files, w32, w64, NAMESPACE_BLOCK_SIZE,
+        dirty, ext4_materialize_snapshot_row, ext4_namespace, ext4_snapshot_capacities, kernel_symbol_pointer,
+        mark_row, node, r32, r64, published_index as published, release_saved, release_unused_files, w32, w64,
+        NAMESPACE_BLOCK_SIZE,
     };
     use super::super::ext4_times::ext4_snapshot_touch_data_times;
     use core::ops::Range;
@@ -146,6 +148,63 @@ mod abi {
     #[allow(non_upper_case_globals)]
     #[no_mangle]
     pub static mut ext4_snapshot_free_blocks: FreeMap = [0; CACHE_BYTES / 1024];
+
+    /// Not zero for every page of the arena that may differ from the disk.
+    #[no_mangle]
+    static mut EXT4_CHANGED_PAGES: [u8; CACHE_BYTES / PAGE] = [0; CACHE_BYTES / PAGE];
+
+    pub(crate) fn page_marks() -> *mut u8 {
+        kernel_symbol_pointer!(EXT4_CHANGED_PAGES, *mut u8)
+    }
+
+    /// Note that these bytes of a file's contents have changed.
+    ///
+    /// # Safety
+    /// The row is published, with its contents in memory.
+    pub(crate) unsafe fn mark_range(row: u64, offset: usize, length: usize) {
+        // SAFETY: the BSP serializes the namespace. Only places in the table
+        // are written.
+        unsafe {
+            let start = (r64(row + node::DATA) as usize).wrapping_sub(r64(namespace()) as usize) / PAGE;
+            if length != 0 {
+                for page in offset / PAGE..=(offset + length - 1) / PAGE {
+                    if start.saturating_add(page) < CACHE_BYTES / PAGE {
+                        page_marks().add(start + page).write(1);
+                    }
+                }
+            }
+            mark_row(row, dirty::DATA);
+        }
+    }
+
+    /// Try something that needs memory for files. If there is none, forget
+    /// files that nobody needs, then those that the disk has as well, and at
+    /// last save the others first.
+    ///
+    /// # Safety
+    /// The BSP serializes the namespace, on a process's page tables. No other
+    /// contents of files than those of `row` are in use.
+    pub(crate) unsafe fn make_room<T>(row: u64, mut attempt: impl FnMut() -> Option<T>) -> Option<T> {
+        if let Some(result) = attempt() {
+            return Some(result);
+        }
+        // SAFETY: forwarded caller contract.
+        unsafe { release_unused_files() };
+        if let Some(result) = attempt() {
+            return Some(result);
+        }
+        // SAFETY: as above.
+        unsafe { release_saved(row, false) };
+        if let Some(result) = attempt() {
+            return Some(result);
+        }
+        // SAFETY: as above.
+        unsafe {
+            super::super::ext4_user::save_everything();
+            release_saved(row, false);
+        }
+        attempt()
+    }
 
     fn namespace() -> u64 {
         kernel_symbol_pointer!(ext4_namespace, *mut u8) as u64
@@ -314,7 +373,15 @@ mod abi {
             let Some(child) = arena.whole_blocks(child_bytes as usize) else { return 0 };
             let map = &*free_map();
             let Some(old) = backing(arena, map, row, index) else { return 0 };
-            u32::from(arena.plan(map, old, parent, child))
+            if arena.plan(map, old.clone(), parent, child) {
+                return 1;
+            }
+            // The arena may have less in use after this, but not more.
+            let room = make_room(row, || {
+                let arena = self::arena(ns)?;
+                arena.plan(&*free_map(), old.clone(), parent, child).then_some(())
+            });
+            u32::from(room.is_some())
         }
     }
 
@@ -348,13 +415,8 @@ mod abi {
             unsafe { arena.place(&*free_map(), old.clone(), needed, spare) }
         };
         let new = if needed > old.len() {
-            let mut found = place();
-            if found.is_none() {
-                // SAFETY: this leaves the row alone, because it is in use.
-                unsafe { release_unused_files() };
-                found = place();
-            }
-            let Some(new) = found else { return ENOSPC };
+            // SAFETY: only the row's own contents are in use, which stay.
+            let Some(new) = (unsafe { make_room(row, place) }) else { return ENOSPC };
             new
         } else {
             // Keep one block, so that the file still has a place.
@@ -368,6 +430,12 @@ mod abi {
             // SAFETY: backing() bounded the old contents, and the new place is
             // longer. Both are in the mapped arena, and they may overlap.
             unsafe { core::ptr::copy(old_data as *const u8, data as *mut u8, old_size.min(size)) };
+            if arena.bytes(1) == PAGE {
+                // SAFETY: the table has a place for every block of the arena.
+                unsafe {
+                    core::ptr::copy(page_marks().add(old.start), page_marks().add(new.start), old.len());
+                }
+            }
         }
         let reserved = new.len();
         if let Some(released) = map.get_mut(old) {
@@ -380,27 +448,22 @@ mod abi {
         if let Some(taken) = map.get_mut(new) {
             taken.fill(0);
         }
-        if size > old_size {
-            // SAFETY: the entire new suffix fits. Its blocks can contain what
-            // other files had there.
-            unsafe { core::ptr::write_bytes((data + old_size) as *mut u8, 0, size - old_size) };
-        }
-        let state = kernel_symbol_pointer!(kernel_user_snapshot_dirty, *mut u8);
-        let dirty = kernel_symbol_pointer!(ext4_snapshot_dirty_rows, *mut u8);
+        // What a block has after the end of the file is always zero, on the disk
+        // too, where the block with the end thus has to be written.
+        let end = size.min(old_size);
+        // SAFETY: the reservation has all blocks of the new size. They can
+        // contain what other files had there.
+        unsafe { core::ptr::write_bytes((data + end) as *mut u8, 0, arena.bytes(needed) - end) };
         // SAFETY: publish only the validated row and matching fixed-array
         // slots. No fallible operation remains after the allocation.
         unsafe {
             capacities().add(index).write(arena.bytes(reserved) as u32);
             w64(row + node::DATA, data as u64);
             w32(row + node::SIZE, size as u32);
-            if regular && state.read() != 1 {
-                let flags = dirty.add(index);
-                flags.write(flags.read() | 1);
-                state.write(2);
-            } else {
-                w64(row + node::BLOCKS, (arena.bytes(needed) >> 9) as u64);
-                state.write(1);
-            }
+            w64(row + node::BLOCKS, (arena.bytes(needed) >> 9) as u64);
+            super::super::ext4_writeback::note_size(index, size as u32);
+            mark_row(row, dirty::METADATA);
+            mark_range(row, end, usize::from(end % PAGE != 0));
             if regular {
                 ext4_snapshot_touch_data_times(row as *mut u8);
             }

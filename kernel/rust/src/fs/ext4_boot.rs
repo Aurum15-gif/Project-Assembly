@@ -34,6 +34,7 @@ enum Stage {
     FileInode = 0xE407,
     File = 0xE408,
     FileRead = 0xE409,
+    Journal = 0xE40A,
 }
 
 /// The file found by the last successful read.
@@ -117,6 +118,9 @@ fn find(superblock: &[u8; SUPERBLOCK_BYTES], sectors: u64, work: &mut Work)
     publish(&geometry);
     let volume = Volume::open().map_err(|_| Stage::Descriptors)?;
 
+    // SAFETY: only the boot processor runs, and it owns the device.
+    unsafe { super::ext4_writeback::replay(&volume) }.map_err(|_| Stage::Journal)?;
+
     let table = geometry.reader.gdt_start;
     // SAFETY: the descriptor page is aligned and has no other user now.
     volume.read(table, unsafe { &mut *kernel_symbol_pointer!(ext4_gdt_block, *mut Page) })
@@ -172,7 +176,7 @@ fn rewrite(superblock: &[u8; SUPERBLOCK_BYTES], sectors: u64, found: &mut Option
            work: &mut Work, text: &mut [u8; TEXT_BYTES]) -> Option<()> {
     let old = found.filter(|found| found.size == NEW_TEXT.len())?;
     *work.data.0.first_chunk_mut()? = *NEW_TEXT;
-    Volume::open().ok()?.write(old.block, &work.data).ok()?;
+    Volume::open().ok()?.write_verified(old.block, &work.data).ok()?;
     work.data = Page::ZERO;
     *found = find(superblock, sectors, work).ok();
     copy_text(found.as_ref()?, &work.data, text);

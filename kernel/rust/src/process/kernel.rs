@@ -4,6 +4,7 @@ use super::fault::{self, Fault, SIGSEGV};
 use super::signal_frame::{information, places, SignalFrame, FRAME_SIZE};
 use super::*;
 use crate::syscall::mapping::Records;
+use crate::fs::ext4_user::save_in_background;
 use crate::irq_frame::IrqFrame;
 use crate::mm::user_memory::{kernel as memory, Outcome, PAGE};
 use crate::syscall::{credentials, event_files, fd_table, itimer, nr, robust_list, rseq, sigaltstack, signal_state, terminal, plan_query::{kernel_user_range_readable, kernel_user_range_writable}, set_tid_address};
@@ -422,6 +423,18 @@ pub fn wait_for_others() {
     }
 }
 
+/// A word that belongs to the running thread and is zero when a system call
+/// begins. It keeps its value while the call is made again.
+pub fn wait_word() -> &'static mut u64 {
+    // SAFETY: the running thread's own word, used by one call at a time.
+    unsafe { &mut *(address!(WAIT_END) as *mut u64) }
+}
+
+/// Make this system call again after others had their turn.
+pub fn call_again() {
+    request(Request::Again(0));
+}
+
 /// Make this system call again when something has changed, for at most this
 /// many ticks since it first waited. Returns false once they have passed.
 pub fn wait_for(ticks: Option<u64>) -> bool {
@@ -705,6 +718,8 @@ fn go_on(
             }
         }
 
+        // SAFETY: as below.
+        unsafe { save_in_background(time(), false) };
         let before = loop {
             if terminal::poll() | event_files::poll() {
                 table.changes = table.changes.wrapping_add(1);
@@ -713,6 +728,9 @@ fn go_on(
             if let Some(before) = table.switch(time()) {
                 break before;
             }
+            // SAFETY: no system call is in progress, and a living process's
+            // page tables are active.
+            unsafe { save_in_background(time(), true) };
             core::hint::spin_loop();
         };
         // SAFETY: as above.
@@ -770,6 +788,11 @@ fn send_kernel_signals(table: &mut Table) {
 fn act_on_signals(table: &mut Table, frame: &mut IrqFrame, state: &mut State) -> Option<u32> {
     if matches!(state, State::Lent(_)) {
         return None; // It shares its memory until the child is done.
+    }
+    // As on Linux, nothing interrupts the wait for the disk.
+    let saves = [nr::FSYNC, nr::FDATASYNC, nr::SYNC, nr::SYNCFS, nr::MSYNC, nr::SYNC_FILE_RANGE];
+    if matches!(state, State::Retry(..)) && saves.iter().any(|&number| number == frame.rax) {
+        return None;
     }
     loop {
         let first = table.current().pid == INIT;

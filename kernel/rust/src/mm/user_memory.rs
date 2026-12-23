@@ -1277,6 +1277,23 @@ pub mod kernel {
         }
     }
 
+    /// Take the memory in which saves to the disk are put together. Without it,
+    /// nothing can be saved.
+    ///
+    /// # Safety
+    /// As for `prepare`.
+    unsafe fn prepare_disk_writer(allocator: u64, alias_context: u64) {
+        use crate::fs::ext4_writeback::{give_memory, MEMORY_BYTES};
+        let frames = (MEMORY_BYTES as u64).div_ceil(PAGE);
+        let Some(base) = reserve(allocator, frames) else { return };
+        // SAFETY: checks the new range against the caller's records.
+        let alias = unsafe { page_allocator_mapping_resolve_direct_alias(base, frames, alias_context) };
+        if alias != 0 {
+            // SAFETY: every root has the direct map, and the range is new.
+            unsafe { give_memory(alias) };
+        }
+    }
+
     fn reserve(allocator: u64, frames: u64) -> Option<u64> {
         let mut base = 0u64;
         let flags: u64;
@@ -1324,6 +1341,7 @@ pub mod kernel {
                 unsafe {
                     prepare_screen(allocator, alias_context);
                     prepare_disk_cache(allocator, alias_context);
+                    prepare_disk_writer(allocator, alias_context);
                 }
                 return true;
             }

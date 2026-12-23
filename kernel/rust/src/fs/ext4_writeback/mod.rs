@@ -1,39 +1,57 @@
-//! Write the ext4 snapshot back to its filesystem.
+//! Save the ext4 snapshot in memory to the disk.
 //!
-//! `ext4_snapshot_sync() -> RAX=0|-errno` first checks every dirty row and
-//! plans all block writes without touching the disk. It then writes file data,
-//! publishes new blocks before the inodes that use them, and frees old blocks
-//! only after the inodes that dropped them. Each write is read back. There is
-//! no journal, so an interruption can leak blocks.
+//! A save works in steps of a few disk blocks each, so that nothing waits long
+//! for the disk while programs run:
 //!
-//! A change outside the supported layouts leaves the disk alone and marks the
-//! snapshot volatile. Damaged metadata or an I/O error stops all later writes.
+//! 1. The contents of changed files go to the disk. New blocks are ones that
+//!    nothing uses, and the disk does not point to them yet.
+//! 2. In one step without a break, all changed metadata is collected in
+//!    memory: inodes, directories, and the maps of used blocks.
+//! 3. These blocks go to the journal, and then to their places. A power cut
+//!    thus leaves either all of the changes or none of them.
+//!
+//! Files can change during a save. A change to a file that the save has
+//! already passed marks it again for the next one.
+//!
+//! Damaged metadata or a failed transfer stops all later saves. On a
+//! filesystem with a layout that this writer does not know, changes stay in
+//! memory.
 
-mod allocation;
+mod bytes;
+mod groups;
 pub(crate) mod inode;
-mod node;
+mod journal;
+mod pool;
+mod runs;
 pub(crate) mod volume;
 
+pub(crate) use groups::{find_free_inode, names_are_checked};
+pub(crate) use journal::replay;
+pub(crate) use pool::{Memory, MEMORY_BYTES};
+
+use super::ext4_growth::{page_marks, CACHE_BYTES};
 use super::ext4_rows::{
-    ext4_namespace, ext4_snapshot_dirty_rows,
-    ext4_writeback_failed, kernel_symbol_pointer,
-    kernel_user_snapshot_dirty, node as row_field, r32, r64, symlink_target_valid, w64,
-    KIND_DIRECTORY, KIND_SYMLINK, MAX_NODES, NAMESPACE_COUNT, NAMESPACE_NODES,
-    NAMESPACE_RO_COMPAT, NAMESPACE_TIMES, NODE_SIZE, NODE_TIMES_BYTES,
+    dirty, ext4_namespace, ext4_snapshot_dirty_rows, ext4_writeback_failed, kernel_symbol_pointer,
+    kernel_user_snapshot_dirty, node as field, r32, r64, w64, KIND_DIRECTORY, KIND_SYMLINK, MAX_NODES,
+    NAMESPACE_COUNT, NAMESPACE_NODES, NAMESPACE_TIMES, NODE_SIZE, NODE_TIMES_BYTES,
 };
-use allocation::Transaction;
-use inode::{Inode, Times};
-use node::{Leaf, Walk, ROOT_CAPACITY};
+use super::ext4_checksum::{crc32c, inode_seed};
+use bytes::{get16, get32, put32};
+use groups::{superblock, Groups};
+use inode::{Inode, Stamp, Times, EXTENTS, INDEXED, ROOT_BYTES};
+use journal::Journal;
+use pool::{Kind, Pool};
+use runs::Runs;
 use volume::{Page, Volume};
 
 const EIO: i64 = -5;
 const ENOSPC: i64 = -28;
 const EOPNOTSUPP: i64 = -95;
 
-/// Why a snapshot cannot be written back.
+/// Why changes cannot be saved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Refusal {
-    /// A valid layout or change this writer does not handle.
+    /// A valid layout that this writer does not know.
     Unsupported,
     NoSpace,
     /// Inconsistent state, damaged metadata or failed I/O.
@@ -42,530 +60,871 @@ pub(crate) enum Refusal {
 
 pub(crate) type Result<T> = core::result::Result<T, Refusal>;
 
-fn require(condition: bool, refusal: Refusal) -> Result<()> {
-    if condition { Ok(()) } else { Err(refusal) }
-}
-
 fn supported(condition: bool) -> Result<()> {
-    require(condition, Refusal::Unsupported)
+    if condition { Ok(()) } else { Err(Refusal::Unsupported) }
 }
 
 fn intact(condition: bool) -> Result<()> {
-    require(condition, Refusal::Damaged)
+    if condition { Ok(()) } else { Err(Refusal::Damaged) }
 }
 
 const KIND_FILE: u32 = 1;
-/// The largest file that can be written back, and the most data at a time.
-const WRITE_BYTES: u32 = 4 << 20;
-const DATA_BLOCKS: usize = WRITE_BYTES as usize / 1024;
+const KIND_SOCKET: u32 = 6;
+const BLOCK: usize = 4096;
 const ROWS: usize = MAX_NODES as usize;
+/// The disk blocks that one step moves, about a tenth of a millisecond.
+const STEP: u32 = 8;
+/// How often the changed files are looked for again, so that a file that was
+/// written and renamed meanwhile is saved with its contents.
+const ROUNDS: u32 = 4;
+/// The record at the end of a directory block that holds its checksum.
+const NAMES_END: usize = BLOCK - 12;
 
-/// Bits of `ext4_snapshot_dirty_rows`.
-mod dirty {
-    pub const DATA: u8 = 1;
-    pub const MODE: u8 = 2;
-    pub const OWNER: u8 = 4;
-    pub const TIMES: u8 = 8;
-    pub const CHANGE_TIME: u8 = 16;
-    pub const DATA_TIMES: u8 = 32;
-    pub const METADATA: u8 = MODE | OWNER | TIMES | CHANGE_TIME | DATA_TIMES;
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    Idle,
+    /// Write the contents of files. A page of the file in `State::file` is next.
+    Contents,
+    /// Write block `0` of the copies in the journal.
+    Copy(usize),
+    CopyFlush,
+    /// Write page `0` to its place.
+    Place(usize),
+    PlaceFlush,
 }
 
-/// One dirty block of file data. `clear` zeroes the block past `length`.
+/// The file whose contents are being written.
 #[derive(Clone, Copy)]
-struct DataWrite {
-    block: u64,
-    source: u64,
-    length: u32,
-    clear: bool,
+struct File {
+    row: usize,
+    number: u32,
+    size: u32,
+    next: u32,
+    /// Look at what the disk has, because most of it may be the same.
+    compare: bool,
 }
 
-/// The inode-table block and sizes of a row whose inode changes.
-/// A zero block means the inode is not rewritten.
-#[derive(Clone, Copy)]
-struct InodeWrite {
-    block: u64,
-    old_size: u32,
-    new_size: u32,
+/// How a save deals with a disk that is full. What it frees is available only
+/// to the next one.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Attempt {
+    First,
+    /// Everything but contents, to get what was deleted.
+    WithoutContents,
+    Last,
 }
 
-impl DataWrite {
-    const NONE: Self = Self { block: 0, source: 0, length: 0, clear: false };
+/// Which rows a deleted file still has users in.
+type Held = [bool; ROWS];
+
+struct State {
+    groups: Groups,
+    journal: Journal,
+    open: bool,
+    phase: Phase,
+    pool: Pool,
+    runs: Runs,
+    file: Option<File>,
+    row: usize,
+    round: u32,
+    /// Some contents are left for another save.
+    partial: bool,
+    attempt: Attempt,
+    /// The pages of metadata, and their blocks in the journal, if it is used.
+    pages: usize,
+    copies: Option<usize>,
+    /// What this save has taken from the marks of each row.
+    taken: [u8; ROWS],
+    /// The list on the disk of deleted files that are still in use may not be
+    /// empty.
+    orphans: bool,
+    /// The rows of the files in it.
+    listed: Held,
+    /// The complete saves so far.
+    done: u64,
+    full: bool,
 }
 
-impl InodeWrite {
-    const NONE: Self = Self { block: 0, old_size: 0, new_size: 0 };
-}
-
-struct Work {
-    inode_page: Page,
-    page: Page,
-    walk: Walk,
-    transaction: Transaction,
-    data: [DataWrite; DATA_BLOCKS],
-    data_count: usize,
-    inodes: [InodeWrite; ROWS],
-}
-
-// Only the serialized snapshot writer uses this area.
-static mut WORK: Work = Work {
-    inode_page: Page::ZERO,
-    page: Page::ZERO,
-    walk: Walk::EMPTY,
-    transaction: Transaction::EMPTY,
-    data: [DataWrite::NONE; DATA_BLOCKS],
-    data_count: 0,
-    inodes: [InodeWrite::NONE; ROWS],
+const FIRST: State = State {
+    groups: Groups::EMPTY, journal: Journal::NONE, open: false, phase: Phase::Idle, pool: Pool::EMPTY,
+    runs: Runs::EMPTY, file: None, row: 0, round: 0, partial: false, attempt: Attempt::First, pages: 0,
+    copies: None, taken: [0; ROWS], orphans: false, listed: [false; ROWS], done: 0, full: false,
 };
+static mut STATE: State = FIRST;
+/// Where the memory of the writer is, or zero.
+static mut MEMORY: u64 = 0;
+/// The least size that each file had since its last save.
+#[no_mangle]
+static mut EXT4_LEAST_SIZES: [u32; ROWS] = [u32::MAX; ROWS];
 
-/// A copy of one namespace row and its dirty bits.
+/// Give the writer its memory, with which it begins. Without it, nothing can
+/// be saved.
+///
+/// # Safety
+/// `address` is page-aligned memory of `MEMORY_BYTES` for this alone, mapped
+/// with the kernel root as well.
+pub(crate) unsafe fn give_memory(address: u64) {
+    // SAFETY: resident records that only system calls use later.
+    unsafe {
+        kernel_symbol_pointer!(STATE, *mut State).write(FIRST);
+        kernel_symbol_pointer!(MEMORY, *mut u64).write(address);
+    }
+}
+
+/// Note that a file got shorter: blocks after this size are not its own any
+/// more, even if it grows again before the next save.
+///
+/// # Safety
+/// The caller serializes the namespace, and the index is that of a row.
+pub(super) unsafe fn note_size(index: usize, size: u32) {
+    if index < ROWS {
+        // SAFETY: just checked.
+        unsafe {
+            let least = kernel_symbol_pointer!(EXT4_LEAST_SIZES, *mut u32).add(index);
+            least.write(least.read().min(size));
+        }
+    }
+}
+
+/// A new file has nothing on the disk.
+///
+/// # Safety
+/// As for `note_size`.
+pub(super) unsafe fn forget_size(index: usize) {
+    if index < ROWS {
+        // SAFETY: just checked.
+        unsafe { kernel_symbol_pointer!(EXT4_LEAST_SIZES, *mut u32).add(index).write(u32::MAX) };
+    }
+}
+
+fn blocks_of(size: u32) -> u32 {
+    size.div_ceil(BLOCK as u32)
+}
+
+/// One row of the namespace.
+#[derive(Clone, Copy)]
 struct Row {
     index: usize,
     address: u64,
-    dirty: u8,
-    inode: u32,
-    mode: u32,
-    uid: u32,
-    gid: u32,
-    size: u32,
-    data: u64,
-    kind: u32,
-    times: Times,
 }
 
+// SAFETY of its methods: `rows` yields only published rows, and the caller of
+// the writer serializes the namespace.
 impl Row {
-    /// # Safety
-    /// The namespace is live and `index` is below the row capacity.
-    unsafe fn load(namespace: u64, index: usize) -> Self {
-        let address = namespace + NAMESPACE_NODES + index as u64 * NODE_SIZE;
-        let times = namespace + NAMESPACE_TIMES + index as u64 * NODE_TIMES_BYTES;
-        let flags = kernel_symbol_pointer!(ext4_snapshot_dirty_rows, *const u8);
-        // SAFETY: the bounded index selects one complete slot of each table.
-        unsafe {
-            let stamp = |slot: u64| (r64(times + slot * 16) as i64, r64(times + slot * 16 + 8));
-            Self {
-                index,
-                address,
-                dirty: flags.add(index).read_volatile(),
-                inode: r32(address + row_field::INODE),
-                mode: r32(address + row_field::MODE),
-                uid: r32(address + row_field::UID),
-                gid: r32(address + row_field::GID),
-                size: r32(address + row_field::SIZE),
-                data: r64(address + row_field::DATA),
-                kind: r32(address + row_field::KIND),
-                times: Times { access: stamp(0), modify: stamp(1), change: stamp(2) },
-            }
-        }
+    fn word(&self, field: u64) -> u32 {
+        // SAFETY: see above.
+        unsafe { r32(self.address + field) }
+    }
+    fn inode(&self) -> u32 { self.word(field::INODE) }
+    fn kind(&self) -> u32 { self.word(field::KIND) }
+    fn size(&self) -> u32 { self.word(field::SIZE) }
+    fn links(&self) -> u32 { self.word(field::NLINK) }
+    fn data(&self) -> u64 {
+        // SAFETY: see above.
+        unsafe { r64(self.address + field::DATA) }
     }
 
-    fn has(&self, bits: u8) -> bool {
-        self.dirty & bits != 0
+    fn times(&self) -> Times {
+        let times = namespace() + NAMESPACE_TIMES + self.index as u64 * NODE_TIMES_BYTES;
+        // SAFETY: see above; the table of times has a place for every row.
+        let stamp = |place: u64| unsafe { (r64(times + place * 16) as i64, r64(times + place * 16 + 8)) };
+        Times { access: stamp(0), modify: stamp(1), change: stamp(2) }
     }
 
-    /// The row's bytes must lie in the used part of the snapshot arena.
-    /// Only unchanged data may be left unloaded.
-    unsafe fn check_backing(&self, namespace: u64) -> Result<()> {
-        supported(self.size <= WRITE_BYTES)?;
-        if self.size == 0 {
+    fn created(&self) -> Stamp {
+        self.times().change
+    }
+
+    fn marks(&self) -> *mut u8 {
+        // SAFETY: the index is below the number of rows.
+        unsafe { kernel_symbol_pointer!(ext4_snapshot_dirty_rows, *mut u8).add(self.index) }
+    }
+    fn dirty(&self) -> u8 {
+        // SAFETY: see above.
+        unsafe { self.marks().read() }
+    }
+    fn has(&self, bits: u8) -> bool { self.dirty() & bits != 0 }
+    fn mark(&self, bits: u8) {
+        // SAFETY: see above.
+        unsafe { self.marks().write(self.dirty() | bits) };
+    }
+    /// Remove marks and return which of them there were.
+    fn take(&self, bits: u8) -> u8 {
+        let old = self.dirty();
+        // SAFETY: see above.
+        unsafe { self.marks().write(old & !bits) };
+        old & bits
+    }
+
+    /// A regular file with contents to save.
+    fn has_contents(&self) -> bool {
+        self.has(dirty::DATA) && self.kind() == KIND_FILE && self.links() != 0 && self.inode() != 0
+    }
+
+    fn least_size(&self) -> *mut u32 {
+        // SAFETY: the index is below the number of rows.
+        unsafe { kernel_symbol_pointer!(EXT4_LEAST_SIZES, *mut u32).add(self.index) }
+    }
+
+    /// The marks of the row's pages from this block on, if its contents are in
+    /// memory.
+    fn page_mark(&self, block: u32) -> Option<*mut u8> {
+        let place = (self.data().checked_sub(arena())? / BLOCK as u64).checked_add(u64::from(block))?;
+        // SAFETY: just bounded to the table.
+        (self.data() != 0 && place < (CACHE_BYTES / BLOCK) as u64)
+            .then(|| unsafe { page_marks().add(place as usize) })
+    }
+
+    fn set_blocks(&self, inode: &Inode) {
+        // SAFETY: the count is a field of this live row.
+        unsafe { w64(self.address + field::BLOCKS, inode.sectors()) };
+    }
+}
+
+fn namespace() -> u64 {
+    kernel_symbol_pointer!(ext4_namespace, *const u8) as u64
+}
+
+fn arena() -> u64 {
+    // SAFETY: the first word of the fixed header.
+    unsafe { r64(namespace()) }
+}
+
+fn row(index: usize) -> Row {
+    Row { index, address: namespace() + NAMESPACE_NODES + index as u64 * NODE_SIZE }
+}
+
+fn rows() -> impl Iterator<Item = Row> {
+    // SAFETY: a word of the fixed header.
+    let count = unsafe { r32(namespace() + NAMESPACE_COUNT) }.min(MAX_NODES);
+    (0..count as usize).map(row)
+}
+
+/// Whether the page has only zeros.
+///
+/// # Safety
+/// One page is readable at `page`.
+unsafe fn is_empty(page: *const u64) -> bool {
+    // SAFETY: guaranteed by the caller. A program may write to the page.
+    (0..BLOCK / 8).all(|place| unsafe { page.add(place).read_volatile() } == 0)
+}
+
+/// Whether the page has these bytes.
+///
+/// # Safety
+/// As for `is_empty`.
+unsafe fn is_same(page: *const u64, bytes: &Page) -> bool {
+    bytes.0.chunks_exact(8).enumerate().all(|(place, chunk)| {
+        // SAFETY: as above; a page has as many words as chunks.
+        let word = unsafe { page.add(place).read_volatile() };
+        chunk == word.to_le_bytes()
+    })
+}
+
+impl State {
+    /// Get the disk ready for the saves of this session.
+    unsafe fn open(&mut self, memory: &mut Memory, volume: &Volume) -> Result<()> {
+        if self.open {
             return Ok(());
         }
-        if self.data == 0 {
-            return intact(!self.has(dirty::DATA));
-        }
-        // SAFETY: the arena base and used length are in the fixed header.
-        let (arena, used) = unsafe { (r64(namespace), r32(namespace + 12)) };
-        let end = self.data.checked_sub(arena).and_then(|start| start.checked_add(u64::from(self.size)));
-        intact(end.is_some_and(|end| end <= u64::from(used)))
-    }
-
-    /// # Safety
-    /// `check_backing` accepted this row, and the row has data.
-    unsafe fn bytes(&self, offset: u32, length: u32) -> &[u8] {
-        // SAFETY: the caller keeps the range inside the checked backing.
-        unsafe {
-            core::slice::from_raw_parts((self.data + u64::from(offset)) as *const u8, length as usize)
-        }
-    }
-}
-
-/// Whole blocks needed for `bytes`, which is at most `WRITE_BYTES`.
-fn blocks(bytes: u32, block_size: u32) -> u32 {
-    bytes.div_ceil(block_size.max(1))
-}
-
-impl Work {
-    fn reset(&mut self) {
-        self.transaction.reset();
-        self.data_count = 0;
-        self.inodes.fill(InodeWrite::NONE);
-    }
-
-    fn inode_write(&self, index: usize) -> InodeWrite {
-        self.inodes.get(index).copied().unwrap_or(InodeWrite::NONE)
-    }
-
-    /// Check one dirty row and add its writes to the plan.
-    ///
-    /// # Safety
-    /// The caller owns the live namespace and the device.
-    unsafe fn plan_row(&mut self, volume: &Volume, namespace: u64, row: &Row) -> Result<()> {
-        match row.kind {
-            KIND_FILE => {}
-            KIND_DIRECTORY => supported(!row.has(!(dirty::METADATA & !dirty::DATA_TIMES)))?,
-            KIND_SYMLINK => supported(!row.has(
-                !(dirty::OWNER | dirty::TIMES | dirty::CHANGE_TIME)))?,
-            _ => return Err(Refusal::Damaged),
-        }
-        // SAFETY: the namespace is live.
-        unsafe { row.check_backing(namespace)? };
-        let inode = volume.load_inode(row.inode, &mut self.inode_page)?;
-        let format = match row.kind {
-            KIND_FILE => 0o100000,
-            KIND_DIRECTORY => 0o040000,
-            _ => 0o120000,
-        };
-        intact(inode.mode() & 0o170000 == format)?;
-        // Set-ID bits of a file can only be removed, on their own.
-        if row.kind != KIND_DIRECTORY && inode.mode() & 0o6000 != 0 {
-            supported(row.kind == KIND_FILE && !row.has(dirty::DATA) && row.has(dirty::MODE)
-                && row.mode & 0o7000 == 0 && inode.size() == row.size)?;
-        }
-        let rewrite = if row.kind == KIND_SYMLINK {
-            // SAFETY: the row and its backing were checked above.
-            unsafe { self.check_symlink(volume, row, &inode)? };
-            true
-        } else {
-            self.check_extents(volume, row, &inode)?
-        };
-        if rewrite {
-            self.plan_inode(volume, namespace, row, &inode)?;
-        }
-        if row.has(dirty::DATA) {
-            // SAFETY: nonempty dirty data has a checked backing range.
-            unsafe { self.plan_data(volume, row, &inode)? };
-        }
+        supported(volume.block_size as usize == BLOCK)?;
+        volume.read(0, &mut memory.scratch)?;
+        self.groups = Groups::open(volume, &memory.scratch)?;
+        // SAFETY: the writer owns the device and its memory.
+        self.journal = unsafe { Journal::open(volume, &mut memory.scratch, &mut memory.journal)? };
+        self.orphans = get32(&memory.scratch.0, superblock::ORPHANS) != 0;
+        self.open = true;
         Ok(())
     }
 
-    /// Check a file or directory, and tell whether its inode has to change.
-    fn check_extents(&mut self, volume: &Volume, row: &Row, inode: &Inode) -> Result<bool> {
-        supported(inode.flags() == inode::EXTENTS)?;
-        intact(inode.size_high() == 0)?;
-        let old = inode.size();
-        supported(old <= WRITE_BYTES)?;
-        let directory = row.kind == KIND_DIRECTORY;
-        if row.has(dirty::MODE | dirty::OWNER | dirty::TIMES) {
-            if directory {
-                supported(inode.mode() & 0o4000 == 0 && row.mode & 0o4000 == 0)?;
-            } else {
-                supported(inode.mode() & 0o1000 == 0 && row.mode & 0o7000 == 0)?;
-            }
-            if row.has(dirty::TIMES) {
-                supported(!row.has(dirty::DATA))?;
-                supported(directory || inode.mode() & 0o7000 == 0)?;
-                supported(old == row.size)?;
-            }
-            if old == row.size {
-                return Ok(true);
-            }
-            intact(!directory)?;
-        }
-        if old == row.size {
-            return Ok(row.has(dirty::DATA_TIMES));
-        }
-        if old == 0 {
-            // Blocks preallocated past the end must not become file data.
-            let root = inode.root();
-            supported(volume.block_size == 4096 && node::depth(root)? == 0
-                && node::entries(root)? == 0 && node::capacity(root)? == ROOT_CAPACITY)?;
-            intact(volume.map(inode, 0)?.is_none())?;
-        }
-        Ok(true)
+    fn begin(&mut self) {
+        self.pool.clear();
+        self.file = None;
+        self.row = 0;
+        self.round = 0;
+        self.partial = false;
+        self.taken = [0; ROWS];
+        self.phase = Phase::Contents;
     }
 
-    /// Only the metadata of a symlink can change; its target must match.
+    /// Do a few disk transfers. `held` tells which deleted files are in use.
     ///
     /// # Safety
-    /// `row` is a copy of a live row whose backing was checked.
-    unsafe fn check_symlink(&mut self, volume: &Volume, row: &Row, inode: &Inode) -> Result<()> {
-        let size = inode.size();
-        let target = if inode.flags() == inode::EXTENTS {
-            let root = inode.root();
-            supported(node::depth(root)? == 0 && node::entries(root)? == 1)?;
-            let extent = Leaf::last(root)?;
-            supported(extent.first == 0 && extent.length == 1)?;
-            supported(inode.sectors_high() == 0 && inode.sectors() == volume.block_size >> 9)?;
-            intact(inode.size_high() == 0)?;
-            supported(size > inode::ROOT_BYTES as u32 && size <= volume.block_size)?;
-            let block = volume.map(inode, 0)?.ok_or(Refusal::Damaged)?;
-            volume.read(block, &mut self.page)?;
-            self.page.0.as_ptr() as u64
-        } else {
-            supported(inode.flags() == 0 && inode.sectors() == 0 && inode.sectors_high() == 0)?;
-            intact(inode.size_high() == 0 && size != 0)?;
-            supported(size <= inode::ROOT_BYTES as u32)?;
-            inode.root().as_ptr() as u64
-        };
-        intact(size == row.size)?;
-        supported(row.mode & 0o7000 == 0 && inode.mode() & 0o7000 == 0)?;
-        // SAFETY: the target holds `size` bytes: at most the inline area or
-        // one block, both checked above. The row is live.
-        intact(unsafe { symlink_target_valid(row.address, target) })
-    }
-
-    /// Record an inode rewrite, and free the blocks a shorter file drops.
-    fn plan_inode(&mut self, volume: &Volume, namespace: u64, row: &Row, inode: &Inode) -> Result<()> {
-        // SAFETY: the feature word is in the fixed namespace header.
-        let features = unsafe { r32(namespace + NAMESPACE_RO_COMPAT) };
-        supported(volume.checksummed(features) && volume.inode_size == inode::BYTES as u32)?;
-        let extra = inode.extra_size();
-        supported((4..=128).contains(&extra) && extra % 4 == 0)?;
-        let (needed, stamps) = if row.has(dirty::TIMES) {
-            (16, [Some(row.times.access), Some(row.times.modify), Some(row.times.change)])
-        } else if row.has(dirty::DATA_TIMES) {
-            (12, [None, Some(row.times.modify), Some(row.times.change)])
-        } else if row.has(dirty::CHANGE_TIME) {
-            (8, [None, None, Some(row.times.change)])
-        } else {
-            (0, [None; 3])
-        };
-        supported(extra >= needed)?;
-        supported(stamps.into_iter().flatten().all(inode::representable))?;
-        if row.has(dirty::METADATA) {
-            supported(!inode.has_attributes())?;
-        }
-        intact(inode.checksum_matches(volume, row.inode))?;
-        let write = InodeWrite { block: inode.block, old_size: inode.size(), new_size: row.size };
-        *self.inodes.get_mut(row.index).ok_or(Refusal::Damaged)? = write;
-
-        let end = blocks(write.old_size, volume.block_size);
-        let keep = blocks(write.new_size, volume.block_size);
-        if keep >= end {
-            return Ok(());
-        }
-        supported(volume.block_size == 4096)?;
-        let root = inode.root();
-        let leaf: &[u8] = if node::depth(root)? == 0 {
-            supported(node::capacity(root)? == ROOT_CAPACITY)?;
-            intact(node::entries(root)? <= ROOT_CAPACITY)?;
-            root
-        } else {
-            self.walk.rightmost_leaf(volume, inode, row.inode, &mut self.page)?;
-            &self.page.0
-        };
-        // Nothing may be allocated past the old end of the file.
-        if node::entries(leaf)? != 0 {
-            supported(Leaf::last(leaf)?.end() <= u64::from(end))?;
-        }
-        for logical in (keep..end).rev() {
-            if volume.map(inode, logical)?.is_some() {
-                self.transaction.claim_row(row.index)?;
-                self.transaction.release(volume, &mut self.walk, inode, row.inode, logical)?;
+    /// The caller serializes the namespace and the device, on the kernel root,
+    /// and holds no reference into either.
+    unsafe fn step(&mut self, memory: &mut Memory, held: &Held, now: u32) -> Result<()> {
+        let volume = &Volume::open()?;
+        // SAFETY for the calls below: forwarded caller contract.
+        unsafe {
+            match self.phase {
+                Phase::Idle => {}
+                Phase::Contents => {
+                    self.open(memory, volume)?;
+                    if self.write_contents(memory, volume)? {
+                        self.collect(memory, volume, held, now)?;
+                        self.pages = self.pool.pack(memory);
+                        self.copies = self.journal.blocks(self.pages);
+                        self.phase = Phase::Copy(0);
+                    }
+                }
+                Phase::Copy(at) => {
+                    let end = self.copies.unwrap_or(0);
+                    let next = end.min(at + STEP as usize);
+                    for position in at..next {
+                        self.journal.copy(memory, &self.pool, volume, position, self.pages)?;
+                    }
+                    self.phase = Phase::Copy(next);
+                    if next == end {
+                        // This covers the contents of files as well.
+                        volume.start_flush()?;
+                        self.phase = Phase::CopyFlush;
+                    }
+                }
+                Phase::CopyFlush => if volume.flushed()? {
+                    if let (Some(copies), true) = (self.copies, self.pages != 0) {
+                        self.journal.commit(memory, volume, copies, now)?;
+                    }
+                    self.phase = Phase::Place(0);
+                }
+                Phase::Place(at) => {
+                    let next = self.pages.min(at + STEP as usize);
+                    for index in at..next {
+                        let block = self.pool.block(memory, index)?;
+                        volume.put(block, self.pool.page(memory, index)?.0.as_ptr(), false)?;
+                    }
+                    self.phase = Phase::Place(next);
+                    if next == self.pages {
+                        volume.start_flush()?;
+                        self.phase = Phase::PlaceFlush;
+                    }
+                }
+                Phase::PlaceFlush => if volume.flushed()? {
+                    if self.copies.is_some() && self.pages != 0 {
+                        self.journal.close(memory, volume)?;
+                    }
+                    self.finish();
+                }
             }
         }
         Ok(())
     }
 
-    /// Plan every block of a dirty file. Zeros in a hole need no block.
+    /// Everything of this save is on the disk.
+    fn finish(&mut self) {
+        self.phase = Phase::Idle;
+        self.full = false;
+        match self.attempt {
+            Attempt::WithoutContents => self.attempt = Attempt::Last,
+            _ => {
+                self.attempt = Attempt::First;
+                if !self.partial {
+                    self.done += 1;
+                }
+            }
+        }
+        if rows().all(|row| row.dirty() == 0) {
+            set_state(0);
+        }
+    }
+
+    /// The disk is full. Nothing of this save counts, so mark it all again.
+    fn give_up(&mut self) {
+        for (row, &taken) in rows().zip(&self.taken) {
+            if taken != 0 {
+                // Which blocks have changed is not known any more.
+                row.mark(taken | if taken & dirty::DATA != 0 { dirty::WHOLE } else { 0 });
+            }
+        }
+        self.phase = Phase::Idle;
+        self.orphans = true;
+        if self.attempt == Attempt::First {
+            self.attempt = Attempt::WithoutContents;
+        } else {
+            self.attempt = Attempt::First;
+            self.full = true;
+            self.done += 1;
+        }
+    }
+
+    fn take(&mut self, row: &Row, bits: u8) -> u8 {
+        let bits = row.take(bits);
+        if let Some(taken) = self.taken.get_mut(row.index) {
+            *taken |= bits;
+        }
+        bits
+    }
+
+    /// Write contents of files. Returns true once there are none left.
     ///
     /// # Safety
-    /// The row's nonempty backing was checked.
-    unsafe fn plan_data(&mut self, volume: &Volume, row: &Row, inode: &Inode) -> Result<()> {
-        let write = self.inode_write(row.index);
-        for logical in 0..blocks(row.size, volume.block_size) {
-            let offset = logical * volume.block_size;
-            let length = (row.size - offset).min(volume.block_size);
-            let (block, fresh) = match volume.map(inode, logical)? {
-                Some(block) => (block, false),
-                None => {
-                    // SAFETY: the range is within the row's checked backing.
-                    if unsafe { row.bytes(offset, length) }.iter().all(|&byte| byte == 0) {
+    /// As for `step`.
+    unsafe fn write_contents(&mut self, memory: &mut Memory, volume: &Volume) -> Result<bool> {
+        let mut budget = STEP;
+        loop {
+            if let Some(file) = self.file {
+                // SAFETY: forwarded caller contract.
+                self.file = unsafe { self.write_file(memory, volume, file, &mut budget)? };
+                if self.file.is_none() {
+                    self.row += 1;
+                }
+            }
+            if budget == 0 {
+                return Ok(false);
+            }
+            let Some(row) = rows().nth(self.row) else {
+                self.round += 1;
+                self.row = 0;
+                if self.partial || self.round >= ROUNDS || !rows().any(|row| row.has_contents()) {
+                    return Ok(true);
+                }
+                continue;
+            };
+            if row.has_contents() && self.attempt != Attempt::WithoutContents {
+                if self.pool.has_room() {
+                    self.file = Some(self.begin_file(memory, volume, &row)?);
+                    budget = budget.saturating_sub(2);
+                    continue;
+                }
+                self.partial = true;
+            } else if row.dirty() & !dirty::FRESH != 0 && row.inode() != 0 && self.pool.has_room() {
+                // Read now what the step without a break needs.
+                self.groups.inode_page(memory, &mut self.pool, volume, row.inode())?;
+                budget -= 1;
+            }
+            self.row += 1;
+        }
+    }
+
+    /// The inode on the disk that this row describes, or a new one.
+    fn inode_of(&mut self, memory: &mut Memory, volume: &Volume, row: &Row) -> Result<Inode> {
+        if self.take(row, dirty::FRESH) != 0 {
+            let mode = row.word(field::MODE) as u16;
+            let mut inode = self.groups.begin_inode(memory, &mut self.pool, volume, &mut self.runs, row.inode(),
+                                                    mode, row.created())?;
+            self.groups.put_inode(memory, &self.pool, &mut inode, row.inode())?;
+            return Ok(inode);
+        }
+        self.groups.inode(memory, &mut self.pool, volume, row.inode())
+    }
+
+    fn begin_file(&mut self, memory: &mut Memory, volume: &Volume, row: &Row) -> Result<File> {
+        let inode = self.inode_of(memory, volume, row)?;
+        let bits = self.take(row, dirty::DATA | dirty::WHOLE | dirty::SHARED_MAPPING);
+        // The metadata follows, whether the row says so or not.
+        row.mark(dirty::METADATA);
+        let size = row.size();
+        let mark = |first: u32, length: u32| {
+            for block in first..first.saturating_add(length).min(blocks_of(size)) {
+                if let Some(mark) = row.page_mark(block) {
+                    // SAFETY: a byte of the table, which nothing else uses now.
+                    unsafe { mark.write(1) };
+                }
+            }
+        };
+        if bits & (dirty::WHOLE | dirty::SHARED_MAPPING) != 0 {
+            mark(0, u32::MAX);
+        }
+        self.runs.load(memory, &mut self.pool, volume, &inode, row.inode(), mark)?;
+        // SAFETY: the row's own word.
+        let least = unsafe { row.least_size().replace(u32::MAX) }.min(size);
+        self.runs.cut(memory, &mut self.pool, &self.groups, volume, blocks_of(least))?;
+        Ok(File {
+            row: row.index, number: row.inode(), size, next: 0,
+            compare: bits & (dirty::WHOLE | dirty::SHARED_MAPPING) == dirty::SHARED_MAPPING,
+        })
+    }
+
+    /// Write marked pages of a file, and return where to go on.
+    ///
+    /// # Safety
+    /// As for `step`.
+    unsafe fn write_file(&mut self, memory: &mut Memory, volume: &Volume, mut file: File, budget: &mut u32)
+        -> Result<Option<File>> {
+        let row = row(file.row);
+        // The file may have been deleted meanwhile, and the row be another's.
+        let is_same_file = row.inode() == file.number && row.links() != 0 && !row.has(dirty::FRESH);
+        // SAFETY: the row's own word.
+        let least = if is_same_file { unsafe { row.least_size().read() } } else { 0 };
+        let size = file.size.min(row.size()).min(least);
+        while is_same_file && file.next < blocks_of(size) {
+            if *budget == 0 {
+                return Ok(Some(file));
+            }
+            let block = file.next;
+            file.next += 1;
+            let Some(mark) = row.page_mark(block) else { break };
+            // SAFETY: a byte of the table, and a page of the row's contents.
+            if unsafe { mark.replace(0) } == 0 {
+                continue;
+            }
+            let page = (row.data() + u64::from(block) * BLOCK as u64) as *const u64;
+            let target = match self.runs.find(memory, block) {
+                Some(target) if file.compare => {
+                    *budget -= 1;
+                    volume.read_cached(target, &mut memory.scratch)?;
+                    // SAFETY: as above.
+                    if unsafe { is_same(page, &memory.scratch) } {
                         continue;
                     }
-                    self.transaction.check_row(row.index)?;
-                    supported(write.block != 0
-                        && logical >= blocks(write.old_size, volume.block_size))?;
-                    let block = self.transaction
-                        .append(volume, &mut self.walk, inode, row.inode, logical)?;
-                    self.transaction.claim_row(row.index)?;
-                    (block, true)
+                    target
+                }
+                Some(target) => target,
+                // SAFETY: as above.
+                None if unsafe { is_empty(page) } => continue,
+                None => {
+                    let goal = self.runs.goal(memory, block, self.groups.start_of_inode(file.number));
+                    let target = self.groups.allocate(memory, &mut self.pool, volume, goal)?;
+                    self.runs.insert(memory, block, target)?;
+                    target
                 }
             };
-            let planned = self.data.get(..self.data_count).ok_or(Refusal::Damaged)?;
-            intact(planned.iter().all(|other| other.block != block))?;
-            let slot = self.data.get_mut(self.data_count).ok_or(Refusal::Unsupported)?;
-            *slot = DataWrite {
-                block,
-                source: row.data + u64::from(offset),
-                length,
-                // Stale bytes must not reappear if the file grows later.
-                clear: length < volume.block_size && (fresh || write.old_size > write.new_size),
-            };
-            self.data_count += 1;
+            // SAFETY: as above.
+            unsafe { volume.put(target, page.cast(), false)? };
+            *budget = budget.saturating_sub(1);
         }
-        Ok(())
+        let mut inode = self.groups.inode(memory, &mut self.pool, volume, file.number)?;
+        self.runs.cut(memory, &mut self.pool, &self.groups, volume, blocks_of(size))?;
+        self.runs.store(memory, &mut self.pool, &self.groups, volume, &mut inode, file.number)?;
+        inode.set_size(size);
+        self.groups.put_inode(memory, &self.pool, &mut inode, file.number)?;
+        if is_same_file {
+            row.set_blocks(&inode);
+        }
+        Ok(None)
     }
 
-    /// No planned block may be used for two purposes.
-    fn check_aliases(&self) -> Result<()> {
-        let data = self.data.get(..self.data_count).ok_or(Refusal::Damaged)?;
-        let transaction = &self.transaction;
-        for write in data {
-            intact(!transaction.uses(write.block))?;
-        }
-        for inode in self.inodes.iter().filter(|inode| inode.block != 0) {
-            intact(!transaction.uses(inode.block))?;
-            intact(data.iter().all(|write| write.block != inode.block))?;
-        }
-        Ok(())
-    }
-
-    /// # Safety
-    /// The plan was made from live rows that have not changed since.
-    unsafe fn write_data(&mut self, volume: &Volume) -> Result<()> {
-        for write in self.data.get(..self.data_count).ok_or(Refusal::Damaged)? {
-            // Keep the bytes past the end of the file that are not cleared.
-            volume.read(write.block, &mut self.page)?;
-            let block = self.page.0.get_mut(..volume.block_size as usize).ok_or(Refusal::Damaged)?;
-            let (body, tail) = block.split_at_mut_checked(write.length as usize)
-                .ok_or(Refusal::Damaged)?;
-            // SAFETY: `body` is `write.length` bytes of this private page, and
-            // the planned source has as many in the row's checked backing.
-            unsafe {
-                core::ptr::copy_nonoverlapping(
-                    write.source as *const u8, body.as_mut_ptr(), body.len());
-            }
-            if write.clear {
-                tail.fill(0);
-            }
-            volume.write(write.block, &self.page)?;
-        }
-        Ok(())
-    }
-
-    /// Reload and rewrite one inode. Several may share a table block.
+    /// Collect all other changes. Nothing else runs meanwhile, so that they
+    /// belong together.
     ///
     /// # Safety
-    /// `row` is a copy of the live row the plan was made from.
-    unsafe fn write_inode(&mut self, volume: &Volume, row: &Row) -> Result<()> {
-        let planned = self.inode_write(row.index);
-        if planned.block == 0 {
-            return Ok(());
+    /// As for `step`.
+    unsafe fn collect(&mut self, memory: &mut Memory, volume: &Volume, held: &Held, now: u32) -> Result<()> {
+        let mut next = 0;
+        if self.orphans {
+            self.free_old_orphans(memory, volume, now)?;
         }
-        let mut inode = volume.load_inode(row.inode, &mut self.inode_page)?;
-        intact(inode.block == planned.block && inode.size() == planned.old_size
-            && inode.checksum_matches(volume, row.inode))?;
-        inode.set_size(planned.new_size);
-        if row.has(dirty::MODE) {
-            inode.set_mode(row.mode as u16);
+        for row in rows().filter(|row| row.inode() != 0) {
+            let Some(listed) = self.listed.get_mut(row.index) else { break };
+            if !core::mem::take(listed) && row.dirty() == 0 {
+                continue;
+            }
+            // SAFETY: forwarded caller contract.
+            let bits = row.dirty();
+            if row.kind() != KIND_SOCKET && row.links() != 0 {
+                unsafe { self.collect_row(memory, volume, &row)? };
+                continue;
+            }
+            self.take(&row, !0);
+            // A file that lost its name before the first save never got there.
+            let is_there = bits & dirty::FRESH == 0
+                && self.groups.has_inode(memory, &mut self.pool, volume, row.inode())?;
+            if held.get(row.index) == Some(&true) && is_there && row.kind() != KIND_SOCKET {
+                let mut inode = self.groups.inode(memory, &mut self.pool, volume, row.inode())?;
+                inode.set_links(0);
+                inode.set_deleted(next);
+                self.groups.put_inode(memory, &self.pool, &mut inode, row.inode())?;
+                next = row.inode();
+                if let Some(listed) = self.listed.get_mut(row.index) {
+                    *listed = true;
+                }
+                continue;
+            }
+            // Nothing of a socket or of a file without a name is on the disk,
+            // but an older file may have had the number.
+            self.groups.free_inode(memory, &mut self.pool, volume, &mut self.runs, row.inode(), now)?;
+            if let Some(taken) = self.taken.get_mut(row.index) {
+                *taken |= dirty::METADATA;
+            }
         }
-        if row.has(dirty::OWNER) {
-            inode.set_owner(row.uid, row.gid);
+        if self.orphans || next != 0 {
+            let index = self.pool.load(memory, volume, 0, Kind::Superblock)?;
+            self.pool.put(memory, index, superblock::ORPHANS, &next.to_le_bytes())?;
         }
-        if row.has(dirty::TIMES) {
-            inode.set_access_time(row.times.access);
+        self.orphans = next != 0;
+        self.groups.finish(memory, &mut self.pool, volume)
+    }
+
+    /// Free deleted files that were in use when the power went off. The list
+    /// can also have files of this session, which `collect` puts back.
+    fn free_old_orphans(&mut self, memory: &mut Memory, volume: &Volume, now: u32) -> Result<()> {
+        let index = self.pool.load(memory, volume, 0, Kind::Superblock)?;
+        let mut number = get32(&self.pool.page(memory, index)?.0, superblock::ORPHANS);
+        for _ in 0..volume.inode_count {
+            if number == 0 || !self.groups.has_inode(memory, &mut self.pool, volume, number)? {
+                break;
+            }
+            let mut inode = self.groups.inode(memory, &mut self.pool, volume, number)?;
+            let next = inode.deleted();
+            if inode.links() != 0 {
+                inode.set_deleted(0);
+                self.groups.put_inode(memory, &self.pool, &mut inode, number)?;
+            } else if rows().all(|row| row.inode() != number) {
+                self.groups.free_inode(memory, &mut self.pool, volume, &mut self.runs, number, now)?;
+            }
+            number = next;
         }
-        if row.has(dirty::TIMES | dirty::DATA_TIMES) {
-            inode.set_modify_time(row.times.modify);
-        }
-        if row.has(dirty::TIMES | dirty::DATA_TIMES | dirty::CHANGE_TIME) {
-            inode.set_change_time(row.times.change);
-        }
-        let sectors = if self.transaction.belongs_to(row.index) {
-            let sectors = self.transaction.sectors();
-            inode.set_root(&self.transaction.root);
-            inode.set_sectors(inode.sectors().checked_add_signed(sectors).ok_or(Refusal::Damaged)?);
-            sectors
+        Ok(())
+    }
+
+    /// Collect the metadata of a file with a name, and what a directory or a
+    /// symlink contains.
+    ///
+    /// # Safety
+    /// As for `step`.
+    unsafe fn collect_row(&mut self, memory: &mut Memory, volume: &Volume, row: &Row) -> Result<()> {
+        let number = row.inode();
+        let mut inode = self.inode_of(memory, volume, row)?;
+        if row.kind() == KIND_FILE {
+            // Contents that changed too late follow with the next save.
+            self.take(row, dirty::METADATA);
+            if inode.flags() & EXTENTS == 0 && inode.sectors() == 0 {
+                self.runs = Runs::EMPTY;
+                self.runs.store(memory, &mut self.pool, &self.groups, volume, &mut inode, number)?;
+            }
         } else {
-            0
+            let bits = self.take(row, !0);
+            if bits & dirty::DATA != 0 && row.data() != 0 {
+                self.runs.load(memory, &mut self.pool, volume, &inode, number, |_, _| {})?;
+                // SAFETY: the contents of a row are in memory in whole blocks.
+                unsafe {
+                    if row.kind() == KIND_DIRECTORY {
+                        self.collect_names(memory, volume, row, &inode, bits & dirty::WHOLE != 0)?;
+                        inode.set_flags(inode.flags() & !INDEXED);
+                        self.runs.store(memory, &mut self.pool, &self.groups, volume, &mut inode, number)?;
+                    } else if row.kind() == KIND_SYMLINK {
+                        self.collect_target(memory, volume, row, &mut inode)?;
+                    }
+                }
+                inode.set_size(row.size());
+                row.set_blocks(&inode);
+            }
+        }
+        inode.set_mode(row.word(field::MODE) as u16);
+        inode.set_owner(row.word(field::UID), row.word(field::GID));
+        inode.set_links(row.links());
+        inode.set_times(&row.times());
+        self.groups.put_inode(memory, &self.pool, &mut inode, number)
+    }
+
+    /// The page for a block of a small file, with a new place on the disk if
+    /// it has none.
+    fn block_page(&mut self, memory: &mut Memory, volume: &Volume, number: u32, block: u32) -> Result<usize> {
+        let target = match self.runs.find(memory, block) {
+            Some(target) => target,
+            None => {
+                let goal = self.runs.goal(memory, block, self.groups.start_of_inode(number));
+                let target = self.groups.allocate(memory, &mut self.pool, volume, goal)?;
+                self.runs.insert(memory, block, target)?;
+                target
+            }
         };
-        inode.seal(volume, row.inode);
-        self.inode_page.0
-            .get_mut(inode.offset..).and_then(|rest| rest.get_mut(..inode::BYTES))
-            .ok_or(Refusal::Damaged)?
-            .copy_from_slice(&inode.bytes);
-        volume.write(planned.block, &self.inode_page)?;
-        if sectors != 0 {
-            // SAFETY: the block count is a field of this live row.
-            unsafe {
-                let field = row.address + row_field::BLOCKS;
-                w64(field, r64(field).wrapping_add_signed(i64::from(sectors)));
+        self.pool.blank(memory, target, Kind::Ready)
+    }
+
+    /// Collect the blocks of a directory that have changed.
+    ///
+    /// # Safety
+    /// As for `step`; the row's contents are in memory.
+    unsafe fn collect_names(&mut self, memory: &mut Memory, volume: &Volume, row: &Row, inode: &Inode,
+                            whole: bool) -> Result<()> {
+        let number = row.inode();
+        let seed = inode_seed(volume.seed, number, inode.generation());
+        for block in 0..blocks_of(row.size()) {
+            // SAFETY: a block of the row's contents, which only this function
+            // uses now.
+            let names = unsafe {
+                &mut *((row.data() + u64::from(block) * BLOCK as u64) as *mut [u8; BLOCK])
+            };
+            supported(get32(names, NAMES_END) == 0 && get16(names, NAMES_END + 4) == 12
+                && names.get(NAMES_END + 7) == Some(&0xDE))?;
+            let sum = crc32c(seed, names.get(..NAMES_END).unwrap_or(&[]));
+            if !whole && sum == get32(names, NAMES_END + 8) && self.runs.find(memory, block).is_some() {
+                continue;
+            }
+            put32(names, NAMES_END + 8, sum);
+            let index = self.block_page(memory, volume, number, block)?;
+            let page = self.pool.change(memory, index)?;
+            page.0.copy_from_slice(names);
+            if remove_sockets(&mut page.0) {
+                let sum = crc32c(seed, page.0.get(..NAMES_END).unwrap_or(&[]));
+                put32(&mut page.0, NAMES_END + 8, sum);
             }
         }
         Ok(())
     }
 
+    /// Collect the target of a symlink, which is in the inode if it fits.
+    ///
     /// # Safety
-    /// The caller owns the live namespace, its backing and the device.
-    unsafe fn run(&mut self) -> Result<()> {
-        self.reset();
-        let volume = Volume::open()?;
-        let namespace = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64;
-        // SAFETY: the row count is in the fixed namespace header.
-        let count = unsafe { r32(namespace + NAMESPACE_COUNT) } as usize;
-        intact((1..=ROWS).contains(&count))?;
-        // SAFETY: every index is below the checked row count.
-        let rows = || (0..count).map(move |index| unsafe { Row::load(namespace, index) });
-
-        for row in rows().filter(|row| row.dirty != 0) {
-            // SAFETY: the row was just copied from the live namespace.
-            unsafe { self.plan_row(&volume, namespace, &row)? };
+    /// As for `collect_names`.
+    unsafe fn collect_target(&mut self, memory: &mut Memory, volume: &Volume, row: &Row, inode: &mut Inode)
+        -> Result<()> {
+        let size = row.size() as usize;
+        intact(size != 0 && size < BLOCK)?;
+        // SAFETY: the target of a symlink never changes.
+        let target = unsafe { core::slice::from_raw_parts(row.data() as *const u8, size) };
+        if size < ROOT_BYTES {
+            inode.set_root(target);
+            inode.set_blocks(0);
+            return Ok(());
         }
-        self.check_aliases()?;
-        // SAFETY: the serialized caller has not changed the snapshot.
-        unsafe { self.write_data(&volume)? };
-        if self.transaction.grows() {
-            self.transaction.publish_counters(&volume)?;
-            self.transaction.publish_tree(&volume)?;
-        }
-        for row in rows() {
-            // SAFETY: as above.
-            unsafe { self.write_inode(&volume, &row)? };
-        }
-        if self.transaction.shrinks() {
-            self.transaction.publish_tree(&volume)?;
-            self.transaction.publish_counters(&volume)?;
-        }
-        Ok(())
+        let index = self.block_page(memory, volume, row.inode(), 0)?;
+        self.pool.put(memory, index, 0, target)?;
+        self.runs.store(memory, &mut self.pool, &self.groups, volume, inode, row.inode())
     }
 }
 
+/// Blank the names of sockets in a directory block. Returns whether it had any.
+fn remove_sockets(names: &mut [u8; BLOCK]) -> bool {
+    let mut found = false;
+    let mut at = 0;
+    while at < NAMES_END {
+        let length = usize::from(get16(names, at + 4));
+        if length < 8 {
+            break;
+        }
+        // Only sockets of this session have rows of that kind. Others stay.
+        if get32(names, at) != 0 && names.get(at + 7) == Some(&(KIND_SOCKET as u8))
+            && rows().any(|row| row.kind() == KIND_SOCKET && row.inode() == get32(names, at))
+        {
+            put32(names, at, 0);
+            found = true;
+        }
+        at += length;
+    }
+    found
+}
+
+fn state() -> &'static mut State {
+    // SAFETY: the writer runs in system calls, one step at a time, and no
+    // reference outlives its step.
+    unsafe { &mut *kernel_symbol_pointer!(STATE, *mut State) }
+}
+
+fn snapshot_state() -> u8 {
+    // SAFETY: a resident byte.
+    unsafe { kernel_symbol_pointer!(kernel_user_snapshot_dirty, *const u8).read_volatile() }
+}
+
+fn set_state(value: u8) {
+    // SAFETY: a resident byte.
+    unsafe { kernel_symbol_pointer!(kernel_user_snapshot_dirty, *mut u8).write_volatile(value) }
+}
+
+/// The error of every save from now on, if there is one.
+pub(super) fn refusal() -> Option<i64> {
+    // SAFETY: a resident byte.
+    if unsafe { kernel_symbol_pointer!(ext4_writeback_failed, *const u8).read_volatile() } != 0 {
+        return Some(EIO);
+    }
+    // SAFETY: a resident word.
+    let has_memory = unsafe { kernel_symbol_pointer!(MEMORY, *const u64).read() } != 0;
+    (snapshot_state() == 1 || !has_memory).then_some(EOPNOTSUPP)
+}
+
+pub(super) fn has_changes() -> bool {
+    snapshot_state() == 2
+}
+
+pub(crate) fn is_busy() -> bool {
+    state().phase != Phase::Idle
+}
+
+/// Whether the last save found the disk full.
+pub(super) fn is_full() -> bool {
+    state().full
+}
+
+/// How many saves have to be complete for all changes so far to be on the disk.
+pub(super) fn target() -> u64 {
+    // A save in progress may have passed the changes already.
+    state().done + if is_busy() || state().attempt != Attempt::First { 2 } else { 1 }
+}
+
+/// The outcome of a wait for this many saves, or `None` if it goes on.
+pub(super) fn outcome(target: u64) -> Option<i64> {
+    if snapshot_state() == 0 {
+        return Some(0);
+    }
+    if let Some(error) = refusal() {
+        return Some(error);
+    }
+    (state().done >= target).then(|| if state().full { ENOSPC } else { 0 })
+}
+
+/// Whether the disk still has the deleted file of this row.
+pub(super) fn is_listed(index: usize) -> bool {
+    state().listed.get(index) == Some(&true)
+}
+
+/// Begin another save if the last user of a deleted file is gone. The disk
+/// can then forget the file.
+///
 /// # Safety
-/// The BSP serializes the snapshot and the NVMe queue. An eligible snapshot
-/// (state 2) is written on the kernel root, where the device is mapped.
-#[no_mangle]
-pub unsafe extern "sysv64" fn ext4_snapshot_sync() -> i64 {
-    let state = kernel_symbol_pointer!(kernel_user_snapshot_dirty, *mut u8);
-    let failed = kernel_symbol_pointer!(ext4_writeback_failed, *mut u8);
-    let rows = kernel_symbol_pointer!(ext4_snapshot_dirty_rows, *mut [u8; ROWS]);
-    let work = kernel_symbol_pointer!(WORK, *mut Work);
-    // SAFETY: these are resident kernel-owned records, and the serialized
-    // caller makes this the only live reference to the work area.
-    unsafe {
-        if failed.read_volatile() != 0 {
-            return EIO;
+/// As for `held`.
+pub(crate) unsafe fn look_for_orphans() {
+    if is_busy() || snapshot_state() != 0 || !state().listed.iter().any(|&listed| listed) {
+        return;
+    }
+    // SAFETY: forwarded caller contract.
+    let held = unsafe { held() };
+    for row in rows().filter(|row| is_listed(row.index) && held.get(row.index) == Some(&false)) {
+        row.mark(dirty::METADATA);
+        set_state(2);
+    }
+}
+
+/// Tell which deleted files are in use, as `step` needs it. This looks at the
+/// memory of programs, so it cannot run on the kernel root.
+///
+/// # Safety
+/// The caller serializes the namespace, the descriptors and the processes.
+pub(super) unsafe fn held() -> Held {
+    let mut held = [false; ROWS];
+    if state().phase == Phase::Contents || state().phase == Phase::Idle {
+        let deleted = |row: &Row| row.links() == 0 && row.inode() != 0;
+        for row in rows().filter(|row| deleted(row) && (row.dirty() != 0 || is_listed(row.index))) {
+            // SAFETY: the row is published; the rest is the caller's contract.
+            let used = unsafe { !super::ext4_rows::is_forgotten(row.address) };
+            if let Some(held) = held.get_mut(row.index) {
+                *held = used;
+            }
         }
-        match state.read_volatile() {
-            0 => return 0,
-            2 => {}
-            _ => return EOPNOTSUPP,
+    }
+    held
+}
+
+/// Do a few disk transfers for the save in progress, or begin one.
+///
+/// # Safety
+/// The caller serializes the namespace and the device, on the kernel root.
+/// `held` was made in the same system call.
+pub(super) unsafe fn step(held: &Held, now: u32) {
+    if refusal().is_some() {
+        return;
+    }
+    let state = state();
+    if state.phase == Phase::Idle {
+        if snapshot_state() == 0 {
+            return;
         }
-        match (*work).run() {
-            Ok(()) => {
-                rows.write([0; ROWS]);
-                state.write_volatile(0);
-                0
-            }
-            Err(Refusal::NoSpace) => ENOSPC,
-            Err(Refusal::Unsupported) => {
-                state.write_volatile(1);
-                EOPNOTSUPP
-            }
-            Err(Refusal::Damaged) => {
-                failed.write_volatile(1);
-                EIO
-            }
+        state.begin();
+    }
+    // SAFETY: the owner of the memory gave it to the writer alone.
+    let memory = unsafe { kernel_symbol_pointer!(MEMORY, *const u64).read() } as *mut Memory;
+    // SAFETY: as above, and it is not zero; the rest is the caller's contract.
+    let result = unsafe { state.step(&mut *memory, held, now) };
+    match result {
+        Ok(()) => {}
+        Err(Refusal::NoSpace) => state.give_up(),
+        Err(Refusal::Unsupported) => {
+            state.phase = Phase::Idle;
+            set_state(1);
+        }
+        Err(Refusal::Damaged) => {
+            state.phase = Phase::Idle;
+            // SAFETY: a resident byte.
+            unsafe { kernel_symbol_pointer!(ext4_writeback_failed, *mut u8).write_volatile(1) };
         }
     }
 }

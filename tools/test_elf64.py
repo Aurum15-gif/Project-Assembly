@@ -10966,27 +10966,27 @@ class RustExt4AutomaticTimestampTests(unittest.TestCase):
         self.assertGreaterEqual(seconds, self.boot_epoch.value)
         self.assertLess(nanoseconds, 1_000_000_000)
 
-    def test_ctime_only_updates_change_time_and_marks_only_ctime(self):
+    def test_ctime_only_updates_change_time_and_marks_the_metadata(self):
         self.ext4_snapshot_touch_ctime(self.row)
         atime_s, atime_ns, mtime_s, mtime_ns, ctime_s, ctime_ns = self.read_times()
         self.assertEqual((atime_s, atime_ns, mtime_s, mtime_ns), self.original[:4])
         self.assert_sample(ctime_s, ctime_ns)
-        self.assertEqual(self.dirty_rows[0], 0x10)
+        self.assertEqual(self.dirty_rows[0], 2)
 
-    def test_data_changes_update_mtime_and_ctime_with_both_dirty_bits(self):
+    def test_data_changes_update_mtime_and_ctime_and_mark_the_metadata(self):
         self.ext4_snapshot_touch_data_times(self.row)
         atime_s, atime_ns, mtime_s, mtime_ns, ctime_s, ctime_ns = self.read_times()
         self.assertEqual((atime_s, atime_ns), self.original[:2])
         self.assert_sample(mtime_s, mtime_ns)
         self.assert_sample(ctime_s, ctime_ns)
-        self.assertEqual(self.dirty_rows[0], 0x30)
+        self.assertEqual(self.dirty_rows[0], 2)
 
     def test_new_rows_receive_all_three_times(self):
         self.ext4_snapshot_touch_new_times(self.row)
         values = self.read_times()
         for index in (0, 2, 4):
             self.assert_sample(values[index], values[index + 1])
-        self.assertEqual(self.dirty_rows[0], 0x30)
+        self.assertEqual(self.dirty_rows[0], 2)
 
     def test_access_only_updates_atime_without_dirtying_snapshot(self):
         self.ext4_snapshot_touch_atime(self.row)

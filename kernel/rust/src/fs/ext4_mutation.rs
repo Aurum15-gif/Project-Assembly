@@ -6,8 +6,7 @@ use super::ext4_directory::{ext4_validate_fd_directory, records};
 use super::ext4_growth::{has_backing, published_row};
 use super::ext4_permissions::ext4_mutation_permission;
 use super::ext4_rows::{
-    ext4_namespace, kernel_symbol_pointer, kernel_user_snapshot_dirty, node, r32, r64, w32, w64,
-    KIND_DIRECTORY,
+    dirty, ext4_namespace, kernel_symbol_pointer, mark_row, node, r32, r64, w32, w64, KIND_DIRECTORY,
 };
 use super::ext4_times::{ext4_snapshot_touch_ctime, ext4_snapshot_touch_data_times};
 use super::ext4_user::{ext4_user_materialize_row, ext4_user_private_lookup};
@@ -110,14 +109,6 @@ pub(super) unsafe fn lookup(parent: u64) -> Result<u64, i64> {
     if status == 0 { Ok(target) } else { Err(-i64::from(status)) }
 }
 
-/// # Safety
-/// The caller owns the mounted snapshot for mutation.
-pub(super) unsafe fn mark_volatile() {
-    let dirty = kernel_symbol_pointer!(kernel_user_snapshot_dirty, *mut u8);
-    // SAFETY: this single-byte flag belongs to the serialized snapshot.
-    unsafe { dirty.write_volatile(1) };
-}
-
 /// Return the byte offset of the active record with the private basename.
 ///
 /// # Safety
@@ -182,7 +173,8 @@ unsafe fn detach(parent: u64, target: u64, name: &[u8], is_dir: bool) -> Result<
         if r64(target + node::PARENT) == parent && r64(target + node::ENTRY_COOKIE) == cookie {
             w64(target + node::ENTRY_COOKIE, 0);
         }
-        mark_volatile();
+        mark_row(parent, dirty::DATA | dirty::METADATA);
+        mark_row(target, dirty::METADATA);
     }
     ext4_snapshot_touch_data_times(parent as *mut u8);
     ext4_snapshot_touch_ctime(target as *mut u8);

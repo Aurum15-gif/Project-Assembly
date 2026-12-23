@@ -67,7 +67,15 @@ pub(super) fn msync(address: u64, length: u64, flags: u32) -> i64 {
     // Private pages have no file to write back, so they need not be loaded.
     #[cfg(target_os = "none")]
     return match page_range(address, length) {
-        Some((start, count)) if count == 0 || crate::mm::user_memory::kernel::is_mapped(start, count) => 0,
+        Some((_, 0)) => 0,
+        Some((start, count)) if crate::mm::user_memory::kernel::is_mapped(start, count) => {
+            if flags & MS_SYNC == 0 {
+                return 0; // The changes go to the disk soon anyway.
+            }
+            // SAFETY: the serialized system call runs on the process's root and
+            // holds no reference to its memory.
+            unsafe { crate::fs::ext4_user::synchronize() }
+        }
         _ => ENOMEM,
     };
     #[cfg(not(target_os = "none"))]

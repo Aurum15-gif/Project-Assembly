@@ -302,17 +302,6 @@ pub(crate) fn in_group(gid: u32) -> Result<bool, i64> {
     Ok(groups.get(..count).ok_or(-LINUX_EIO)?.contains(&gid))
 }
 
-// The inode writer can remove set-id bits on a regular file and can store
-// sticky/setgid directories. Other special-mode edits stay in the snapshot.
-fn writable_mode(kind: u32, old: u32, new: u32) -> bool {
-    match kind {
-        1 => old & 0o1000 == 0 && new & 0o7000 == 0,
-        2 => (old | new) & 0o4000 == 0,
-        7 => (old | new) & 0o7000 == 0,
-        _ => false,
-    }
-}
-
 /// Authorize before changing any part of a shared inode. Both omitted IDs
 /// still require a valid target but never strip set-id bits.
 ///
@@ -321,19 +310,16 @@ fn writable_mode(kind: u32, old: u32, new: u32) -> bool {
 #[cfg(not(test))]
 pub(crate) unsafe fn change_attributes(row: u64, change: AttributeChange) -> Result<(), i64> {
     use super::ext4_rows::{
-        ext4_namespace, ext4_snapshot_dirty_rows, kernel_user_snapshot_dirty,
-        node, published_index, r32, w32, KIND_SYMLINK,
+        dirty, ext4_namespace, mark_row, node, published_index, r32, w32, KIND_SYMLINK,
     };
     const CAP_CHOWN: u64 = 1;
     const CAP_FSETID: u64 = 1 << 4;
     const SEAL_EXEC: u8 = 0x20;
-    const DIRTY_MODE: u8 = 2;
-    const DIRTY_OWNER: u8 = 4;
     const OMIT: u32 = u32::MAX;
 
     let ns = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64;
     // SAFETY: only the fixed header is read until the candidate is validated.
-    let index = unsafe { published_index(ns, row) }.ok_or(-LINUX_EIO)?;
+    unsafe { published_index(ns, row) }.ok_or(-LINUX_EIO)?;
     if change == AttributeChange::Owner(OMIT, OMIT) {
         return Ok(());
     }
@@ -345,7 +331,7 @@ pub(crate) unsafe fn change_attributes(row: u64, change: AttributeChange) -> Res
     let ids = kernel_symbol_pointer!(kernel_user_fsids, *const u32);
     // SAFETY: filesystem IDs and capability registers belong to this caller.
     let (fsuid, caps) = unsafe { (ids.read_volatile(), kernel_user_caps_load().effective) };
-    let (new_mode, new_uid, new_gid, dirty) = match change {
+    let (new_mode, new_uid, new_gid) = match change {
         AttributeChange::Mode(bits) => {
             if kind == KIND_SYMLINK {
                 return Err(-95);
@@ -362,7 +348,7 @@ pub(crate) unsafe fn change_attributes(row: u64, change: AttributeChange) -> Res
             if sealed && (mode ^ new) & 0o111 != 0 {
                 return Err(-LINUX_EPERM);
             }
-            (new, uid, gid, DIRTY_MODE)
+            (new, uid, gid)
         }
         AttributeChange::Owner(owner, group) => {
             let owner = if owner == OMIT { uid } else { owner };
@@ -380,28 +366,18 @@ pub(crate) unsafe fn change_attributes(row: u64, change: AttributeChange) -> Res
                     new &= !0o2000;
                 }
             }
-            let mask = if new == mode { DIRTY_OWNER } else { DIRTY_OWNER | DIRTY_MODE };
-            (new, owner, group, mask)
+            (new, owner, group)
         }
     };
     if (mode, uid, gid) == (new_mode, new_uid, new_gid) {
         return Ok(());
     }
-    let state = kernel_symbol_pointer!(kernel_user_snapshot_dirty, *mut u8);
-    let rows = kernel_symbol_pointer!(ext4_snapshot_dirty_rows, *mut u8);
-    // SAFETY: the slot and corresponding dirty byte were checked above.
-    // Nothing can fail between publication and updating the writeback state.
+    // SAFETY: the row was checked above.
     unsafe {
         w32(row + node::MODE, new_mode);
         w32(row + node::UID, new_uid);
         w32(row + node::GID, new_gid);
-        if state.read_volatile() != 1 && writable_mode(kind, mode, new_mode) {
-            let flags = rows.add(index);
-            flags.write_volatile(flags.read_volatile() | dirty);
-            state.write_volatile(2);
-        } else {
-            state.write_volatile(1);
-        }
+        mark_row(row, dirty::METADATA);
     }
     super::ext4_times::ext4_snapshot_touch_ctime(row as *mut u8);
     Ok(())
@@ -447,18 +423,6 @@ mod tests {
     use super::*;
 
     const EMPTY_GROUPS: [u32; GROUPS_CAPACITY] = [0; GROUPS_CAPACITY];
-
-    #[test]
-    fn inode_writeback_only_encodes_supported_special_modes() {
-        assert!(writable_mode(1, 0o106755, 0o100755));
-        assert!(!writable_mode(1, 0o101755, 0o100755));
-        assert!(!writable_mode(1, 0o100755, 0o102755));
-        assert!(writable_mode(2, 0o043755, 0o041700));
-        assert!(!writable_mode(2, 0o044755, 0o040755));
-        assert!(writable_mode(7, 0o120777, 0o120777));
-        assert!(!writable_mode(7, 0o121777, 0o120777));
-        assert!(!writable_mode(3, 0o600, 0o600));
-    }
 
     #[test]
     fn owner_primary_and_supplementary_group_permissions_are_distinct() {

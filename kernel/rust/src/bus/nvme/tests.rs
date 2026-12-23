@@ -53,24 +53,24 @@ fn formats_whole_submission_and_invalidates_before_either_kind_of_write() {
             Submit(0x1008, 5), Poll(4), Consume(5),
         ]);
         assert_eq!(device.events, expected);
-        assert_eq!(queue, Queue { tail: 5, head: 5, phase: 1, next_cid: 9 });
+        assert_eq!(queue, Queue { tail: 5, head: 5, phase: 1, next_cid: 9, flush: Flush::Ended(0) });
     }
 }
 
 #[test]
 fn wraps_indices_and_identifier_while_ignoring_old_phase() {
-    let mut queue = Queue { tail: 15, head: 15, phase: 1, next_cid: u32::MAX };
+    let mut queue = Queue { tail: 15, head: 15, phase: 1, next_cid: u32::MAX, flush: Flush::Ended(0) };
     let mut device = Device::default();
     device.replies.extend([
         completion(0xffff, 0, 0x7777), completion(0xffff, 1, 0),
         completion(0, 1, 0), completion(0, 0, 0x4567),
     ]);
     assert_eq!(queue.transfer(&mut device, request(Operation::Read), 2), 0);
-    assert_eq!(queue, Queue { tail: 0, head: 0, phase: 0, next_cid: 0 });
+    assert_eq!(queue, Queue { tail: 0, head: 0, phase: 0, next_cid: 0, flush: Flush::Ended(0) });
     assert_eq!(device.events[1..], [Submit(0x1008, 0), Poll(15), Pause, Poll(15), Consume(0)]);
     device.events.clear();
     assert_eq!(queue.transfer(&mut device, request(Operation::Write), 2), 0x4567);
-    assert_eq!(queue, Queue { tail: 1, head: 1, phase: 0, next_cid: 1 });
+    assert_eq!(queue, Queue { tail: 1, head: 1, phase: 0, next_cid: 1, flush: Flush::Ended(0) });
     assert_eq!(device.events[2..], [Submit(0x1008, 1), Poll(0), Pause, Poll(0), Consume(1)]);
 }
 
@@ -82,7 +82,7 @@ fn write_timeout_keeps_cq_and_invalidates_even_with_no_confirmation() {
     assert_eq!(queue.transfer(&mut device, request(Operation::WriteFua), 3), 1);
     assert_eq!(device.events.first(), Some(&Invalidate(0xabcd_ef01_2345_6780, 7)));
     assert_eq!(device.events[3..], [Poll(4), Pause, Poll(4), Pause, Poll(4), Pause]);
-    assert_eq!(queue, Queue { tail: 5, head: 4, phase: 1, next_cid: 9 });
+    assert_eq!(queue, Queue { tail: 5, head: 4, phase: 1, next_cid: 9, flush: Flush::Ended(0) });
 }
 
 #[test]
@@ -109,6 +109,32 @@ fn wrong_identifier_consumes_one_failed_completion() {
     assert_eq!(queue.transfer(&mut device, request(Operation::Read), 1), 1);
     assert_eq!(device.events.last(), Some(&Consume(5)));
     assert_eq!(queue.head, 5);
+}
+
+#[test]
+fn a_flush_ends_on_its_own_or_during_a_transfer() {
+    let mut queue = Queue::after_superblock();
+    let mut device = Device::default();
+    assert_eq!(queue.flushed(&mut device), Some(0));
+    assert_eq!(queue.start_flush(&mut device), 0);
+    assert_eq!(queue.start_flush(&mut device), 1);
+    let mut command = [0; 16];
+    command[..2].copy_from_slice(&[0x80000, 1]);
+    assert_eq!(device.events, [Stage(4, command), Submit(0x1008, 5)]);
+    device.replies.extend([completion(8, 0, 0), completion(8, 1, 3)]);
+    assert_eq!(queue.flushed(&mut device), None);
+    assert_eq!(queue.flushed(&mut device), Some(3));
+
+    // Here the flush is slower than one transfer and faster than another.
+    assert_eq!(queue.start_flush(&mut device), 0);
+    device.replies.push_back(completion(10, 1, 0));
+    assert_eq!(queue.transfer(&mut device, request(Operation::Read), 1), 0);
+    assert_eq!(queue.flush, Flush::Going(9));
+    device.replies.extend([completion(9, 1, 0), completion(11, 1, 0)]);
+    assert_eq!(queue.transfer(&mut device, request(Operation::Write), 2), 0);
+    assert_eq!(queue.flushed(&mut device), Some(0));
+    assert_eq!((queue.tail, queue.head), (8, 8));
+    assert!(device.replies.is_empty());
 }
 
 /// Controller registers that answer status reads from a list.

@@ -1,5 +1,5 @@
-//! BSP-owned, polled NVMe queues. The controller accepts one in-flight
-//! transfer on queue 1. Read completion DW3 once per poll and retain that
+//! BSP-owned, polled NVMe queues. Queue 1 has one transfer in flight, and at
+//! most one flush besides it. Read completion DW3 once per poll and retain that
 //! snapshot until both phase and command ID have been checked.
 
 #[cfg(target_os = "none")]
@@ -73,22 +73,30 @@ pub fn wait(
     None
 }
 
+/// The last command that makes the device store what it was given.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Flush {
+    Ended(u32),
+    Going(u16),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Queue {
     pub tail: u32,
     pub head: u32,
     pub phase: u32,
     pub next_cid: u32,
+    pub flush: Flush,
 }
 
 impl Queue {
     /// Four initial queue-1 submissions precede the ext4 reader.
     pub const fn after_superblock() -> Self {
-        Self { tail: 4, head: 4, phase: 1, next_cid: 8 }
+        Self { tail: 4, head: 4, phase: 1, next_cid: 8, flush: Flush::Ended(0) }
     }
 
     pub fn transfer(&mut self, io: &mut impl Transport, request: Request, budget: u32) -> u32 {
-        if self.head >= ENTRIES || self.tail >= ENTRIES || self.phase > 1 {
+        if !self.is_usable() {
             return 1;
         }
         let cid = self.next_cid as u16;
@@ -97,17 +105,68 @@ impl Queue {
             // A timed-out write may still have reached the media.
             io.invalidate(request.lba, request.nlb);
         }
+        self.submit(io, command);
+        for _ in 0..budget {
+            match self.take(io) {
+                None => io.pause(),
+                Some(word) if Flush::Going(word as u16) == self.flush => self.flush = Flush::Ended(word >> 17),
+                Some(word) => return if word as u16 == cid { word >> 17 } else { 1 },
+            }
+        }
+        1
+    }
+
+    fn is_usable(&self) -> bool {
+        self.head < ENTRIES && self.tail < ENTRIES && self.phase <= 1
+    }
+
+    fn submit(&mut self, io: &mut impl Transport, command: Command) {
         io.stage(self.tail, command);
         self.next_cid = self.next_cid.wrapping_add(1);
         self.tail = (self.tail + 1) & (ENTRIES - 1);
         io.submit(IO_SQ, self.tail);
-        let Some(status) = wait(io, self.head, self.phase, cid, budget) else { return 1 };
+    }
+
+    /// Consume the next completion, if there is one.
+    fn take(&mut self, io: &mut impl Transport) -> Option<u32> {
+        let word = io.completion(self.head);
+        if word >> 16 & 1 != self.phase {
+            return None;
+        }
         self.head = (self.head + 1) & (ENTRIES - 1);
         if self.head == 0 {
             self.phase ^= 1;
         }
         io.consume(self.head);
-        status
+        Some(word)
+    }
+
+    /// Make the device store every write that has completed so far, without
+    /// waiting for it. Returns zero if it began.
+    pub fn start_flush(&mut self, io: &mut impl Transport) -> u32 {
+        if !self.is_usable() || matches!(self.flush, Flush::Going(_)) {
+            return 1;
+        }
+        let cid = self.next_cid as u16;
+        let mut command = [0; 16];
+        command[0] = u32::from(cid) << 16;
+        command[1] = 1;
+        self.flush = Flush::Going(cid);
+        self.submit(io, command);
+        0
+    }
+
+    /// The status of the last flush, or `None` while it goes on. Between
+    /// transfers only its completion can arrive.
+    pub fn flushed(&mut self, io: &mut impl Transport) -> Option<u32> {
+        if let Flush::Going(cid) = self.flush {
+            let word = self.take(io)?;
+            self.flush = Flush::Ended(if word as u16 == cid { word >> 17 } else { 1 });
+        }
+        match self.flush {
+            Flush::Ended(status) => Some(status),
+            Flush::Going(_) => None,
+        }
     }
 }
 

@@ -2,11 +2,11 @@
 
 use super::{inode::Inode, intact, Refusal, Result};
 use super::super::ext4_checksum;
-use super::super::ext4_extents::{map_extent_block, read_inode_record, InodeReader, ReadFn, MAP_HOLE};
+use super::super::ext4_extents::{call_read, map_extent_block, read_inode_record, InodeReader, ReadFn, MAP_HOLE};
 use super::super::ext4_rows::kernel_symbol_pointer;
 
 const CHECKSUM_CRC32C: u8 = 1;
-const RO_COMPAT_METADATA_CSUM: u32 = 0x400;
+pub(crate) const RO_COMPAT_METADATA_CSUM: u32 = 0x400;
 
 extern "sysv64" {
     static mut ext4_inode_reader: InodeReader;
@@ -18,6 +18,13 @@ extern "sysv64" {
     fn ext4_device_read(page: *mut u8, block: u64, registers: u64) -> u32;
     /// Write one block durably and compare it with a fresh read.
     fn ext4_device_write_verified(page: *const u8, block: u64, registers: u64) -> u32;
+    /// Write one block. Only a durable write is safe from a power cut before
+    /// the next flush ends.
+    fn ext4_device_write(page: *const u8, block: u64, registers: u64, durable: u32) -> u32;
+    /// Make the device store every block it has taken so far, without waiting.
+    fn ext4_device_flush_start(registers: u64) -> u32;
+    /// 0 when the flush has ended, 1 when it failed, 2 while it goes on.
+    fn ext4_device_flush_poll(registers: u64) -> u32;
 }
 
 /// One aligned transfer page.
@@ -34,6 +41,7 @@ pub(crate) struct Volume {
     pub(crate) block_size: u32,
     pub(crate) inode_size: u32,
     pub(crate) inodes_per_group: u32,
+    pub(crate) inode_count: u32,
     pub(crate) descriptor_size: u32,
     pub(crate) seed: u32,
 }
@@ -119,12 +127,13 @@ impl Volume {
             block_size: reader.block_size,
             inode_size: reader.inode_size,
             inodes_per_group: reader.inodes_per_group,
+            inode_count: reader.inode_count,
             descriptor_size: reader.desc_size,
             seed: ext4_checksum::filesystem_seed(),
         })
     }
 
-    /// Whether metadata carries the CRC32C checksums this writer updates.
+    /// Whether metadata has the CRC32C checksums that this writer updates.
     pub(crate) fn checksummed(&self, features: u32) -> bool {
         let kind = kernel_symbol_pointer!(ext4_checksum_type, *const u8);
         // SAFETY: a resident byte set by the mount.
@@ -136,7 +145,43 @@ impl Volume {
         intact(unsafe { ext4_device_read(page.0.as_mut_ptr(), block, self.registers) } == 0)
     }
 
-    pub(crate) fn write(&self, block: u64, page: &Page) -> Result<()> {
+    /// As `read`, through the cache of blocks read before.
+    pub(super) fn read_cached(&self, block: u64, page: &mut Page) -> Result<()> {
+        if block == 0 {
+            return self.read(block, page); // The cache does not have it.
+        }
+        // SAFETY: the page is an exclusive, aligned transfer buffer, and the
+        // reader gets the registers that it expects.
+        intact(unsafe { call_read(page.0.as_mut_ptr(), block, cached_reader(), self.registers) } == 0)
+    }
+
+    /// Write one page of memory, which need not be a reference: a program can
+    /// change a shared page meanwhile.
+    ///
+    /// # Safety
+    /// The page is mapped, aligned and readable during the call.
+    pub(super) unsafe fn put(&self, block: u64, page: *const u8, durable: bool) -> Result<()> {
+        intact(self.allocatable(block) || block < 2)?;
+        // SAFETY: the caller's contract.
+        intact(unsafe { ext4_device_write(page, block, self.registers, u32::from(durable)) } == 0)
+    }
+
+    pub(super) fn start_flush(&self) -> Result<()> {
+        // SAFETY: the serialized writer owns the device.
+        intact(unsafe { ext4_device_flush_start(self.registers) } == 0)
+    }
+
+    /// Whether the last flush has ended.
+    pub(super) fn flushed(&self) -> Result<bool> {
+        // SAFETY: as above.
+        match unsafe { ext4_device_flush_poll(self.registers) } {
+            0 => Ok(true),
+            2 => Ok(false),
+            _ => Err(Refusal::Damaged),
+        }
+    }
+
+    pub(crate) fn write_verified(&self, block: u64, page: &Page) -> Result<()> {
         // SAFETY: the page is aligned and stays unchanged during the call.
         intact(unsafe { ext4_device_write_verified(page.0.as_ptr(), block, self.registers) } == 0)
     }

@@ -9,10 +9,10 @@ use super::ext4_original::{
     ext4_original_directory_validate, ext4_original_symlink_target,
 };
 use super::ext4_rows::{
-    canonical_entry, directory_uses_disk, ext4_namespace, kernel_symbol_pointer,
+    canonical_entry, ext4_namespace, kernel_symbol_pointer,
     node, r32, r64, NAMESPACE_BLOCK_SIZE,
 };
-use super::ext4_user::{snapshot_state, with_kernel_root, BouncePage, PAGE_BYTES};
+use super::ext4_user::{with_kernel_root, BouncePage, PAGE_BYTES};
 
 struct Walk {
     row: u64,
@@ -35,14 +35,13 @@ fn namespace() -> u64 {
     kernel_symbol_pointer!(ext4_namespace, *const u8) as u64
 }
 
+/// Whether the names of a directory are only on the disk.
+///
 /// # Safety
 /// The BSP has exclusive use of the walk state. The directory is live.
 unsafe fn stream(row: u64) -> bool {
-    // SAFETY: both snapshot flags and the pinned row are stable during this call.
-    unsafe {
-        let (dirty, failed) = snapshot_state();
-        directory_uses_disk(row, dirty, failed)
-    }
+    // SAFETY: the pinned row is stable during this call.
+    unsafe { r32(row + node::KIND) == super::ext4_rows::KIND_DIRECTORY && r64(row + node::DATA) == 0 }
 }
 
 /// # Safety

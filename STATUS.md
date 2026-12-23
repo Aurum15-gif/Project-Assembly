@@ -37,7 +37,7 @@ Each area lists what works today and the test that shows it.
 | Scheduler | Kernel threads that take turns on each CPU | boot test (two threads alternate output) |
 | Multicore | AP startup through the real-mode trampoline, per-CPU state, TLB shootdown | boot test (all QEMU vCPUs come online) |
 | User mode | Ring 3 entry, `syscall`/`sysret`, static ELF loading | `make qemu-user-write-return-test`, `make qemu-user-exit-status-test` |
-| Storage | NVMe and PCI discovery; ext4 reading and in-place overwrite with on-demand inode, directory, extent and symlink reads | `make qemu-ext4-test` |
+| Storage | NVMe and PCI discovery; ext4 reading on demand; everything that programs change in files and directories is saved through the filesystem's journal, so that a power cut leaves the state before or after a save | `make qemu-ext4-test` starts again from the disk it wrote; `tools/test_ext4_writeback.py` compares random changes and power cuts with `e2fsck` and `debugfs` |
 | Linux syscalls | Files, directories, paths, symlinks, `stat` family, memory mapping with `mremap` and `MADV_DONTNEED`, process identity, enough to run a BusyBox shell script | `make busybox-test` |
 | Terminal | Serial input and output with line editing, echo, termios settings, a controlled session, and waiting `read`, `poll` and `select` | Rust `cargo test`, boot test (`/init` probe) |
 | Signals | Sending, handlers, masks, interrupted waits, `SIGCHLD` and terminal signals; page faults and other processor exceptions of a program run its handler or end it, not the kernel | Rust `cargo test`, `make busybox-test` (`trap`, `kill`, `wait` and a program that faults) |
@@ -217,14 +217,14 @@ canonical component copy and NUL-inclusive user-buffer validation are Rust.
 
 Rust handles utime, utimes, futimesat and utimensat. It validates both
 timestamps before updating a snapshot row, samples the clock once for
-current times and ctime, and tracks changes for writeback when supported.
+current times and ctime, and marks changes for the next save.
 
 The Rust syscall dispatcher validates capability-gated chroot, pivot_root, umount2, swapon, swapoff and acct requests, plus syslog action/buffer arguments. The capability-gated vhangup syscall revokes the caller's controlling terminal and signals its foreground group. There is no mount backend or kernel log content yet.
 
 The user capability snapshot loader (effective, permitted and inheritable sets) and `capget(2)`/`capset(2)` dispatch are Rust. The v3 header and PID error ordering, version-only `capget` probe, capability 0–40 mask, and root capability drop-only rules are preserved.
 
 Rust handles open(2), openat(2) and creat(2), including ext4 path and symlink resolution, file and directory permission checks, creation/truncation order, separate directory/file descriptions, and close-on-exec descriptors.
-Rust implements fallocate(2) mode-zero allocation for writable regular files, materializing original rows and extending the bounded volatile snapshot without shrinking existing files.
+Rust implements fallocate(2) mode-zero allocation for writable regular files, materializing original rows and extending the bounded snapshot without shrinking existing files.
 
 The Rust syscall dispatcher reads the validated interrupt frame and routes
 task identity, CPU affinity, priority bounds, round-robin interval, yield,
@@ -335,9 +335,6 @@ invalidation are Rust. So is the whole disk start-up: controller reset, admin
 and I/O queue creation, Identify checks, the transfer self-test, superblock
 validation, the `/hello.txt` read and in-place overwrite, and the namespace mount.
 
-The ext4 allocation metadata write verifier performs FUA writes and checks the
-complete 4-KiB readback before callers publish the new metadata block.
-
 The zero-default Linux descriptor table, including state decoding, stores,
 lowest-free descriptor selection, the close syscall and reference-counted
 pipe, eventfd and ext4 resource acquisition and release are Rust. Eventfd
@@ -346,7 +343,7 @@ validation and counter overflow handling, are Rust as well.
 
 Rust implements Linux dup, dup2 and dup3 and the fcntl F_DUPFD, F_DUPFD_CLOEXEC, F_GETFD, F_SETFD, F_GETFL and F_SETFL commands. Descriptor type bits, close-on-exec state, shared-resource reference counts and per-description status flags are preserved.
 
-The fsync/fdatasync ext4-file and directory eligibility checks, syncfs open-descriptor validation, and sync_file_range range/access validation are Rust; clean snapshot ranges succeed and dirty ranges report EOPNOTSUPP until writeback is available.
+The fsync/fdatasync ext4-file and directory eligibility checks, syncfs open-descriptor validation, and sync_file_range range/access validation are Rust; they all save every change before they return ([docs/EXT4.md](docs/EXT4.md)).
 
 The umask syscall and shared zero-default mask state are Rust; NASM file
 creation reads the shared Rust symbol and applies the Linux 9-bit permission mask.
@@ -367,9 +364,7 @@ system call. An unknown number returns ENOSYS.
 Rust creates files, directories and symlinks and handles link, rename, unlink,
 rmdir and their *at forms. Space for the parent and the new inode is reserved
 before a name is published. The sync family checks its descriptor in Rust and
-enters the kernel root only for data that can be written; the ext4 writeback
-code is Rust too. Its host tests write the snapshot into real filesystem images,
-including growing and shrinking extent trees, and check them with e2fsck.
+enters the kernel root only for data that can be written.
 Calls whose facility does not exist yet, such as
 System V IPC, extended attributes, kernel modules and new tasks, check
 privileges, flags, user memory and descriptors before returning their errno.
@@ -552,7 +547,7 @@ pretend firmware: loading, refusing bad files, and stopping the firmware.
 
 The truncate and ftruncate syscall dispatch, signed-size checks, path
 resolution, write-permission checks, descriptor validation and snapshot resize
-calls are Rust. Size changes remain volatile; durable resize writeback is deferred.
+calls are Rust. The next save writes them to the disk.
 
 ## Still to build, in order
 
@@ -572,8 +567,8 @@ them, so each is built with the first item that does:
 - **Memory:** All programs together get up to 1 GiB. `MAP_SHARED` aliases 4 KiB-block ext4 snapshot frames for
   coherent shared I/O and writeback; resizing a
   file that a process has shared-mapped returns `EBUSY`. File contents
-  share up to 256 MiB of memory; a changed file over 4 MiB cannot be written
-  back. Still missing:
+  share up to 256 MiB of memory, and those that are saved and that nobody has open
+  make room for others. Still missing:
   growing a shared mapping with `mremap`; processes that use the same program or
   library each have their own copy of the pages they use; a program's file can be
   overwritten while it runs, and pages not read yet then have the new contents. A process that has more than 288 private file mappings cannot grow
@@ -595,8 +590,10 @@ them, so each is built with the first item that does:
 - **Threads and futex:** `clone3`, futexes with priority inheritance, wake-ups
   for `futex_waitv` and `futex_requeue`, `sched_getattr`,
   user and group ids and the priority of a single thread.
-- **ext4 writes that change size:** create, extend and truncate files on disk
-  (only in-place overwrite exists).
+- **Saving files** ([docs/EXT4.md](docs/EXT4.md)): a full disk is reported only by
+  `fsync` and its relatives, not by `write`; `fsync` saves all files, not only one;
+  `/tmp` and `/run` keep their files after a restart, but not their sockets;
+  turning the computer off and restarting it from a program.
 
 ### 2. Input and display
 
@@ -647,9 +644,7 @@ it has not been tried.
 
 Firefox shows a page from the network in a weston window and runs its script. It
 runs as root and without its sandbox, because the kernel has no `seccomp` and no user
-namespaces: it is not safe for browsing yet. Its settings and history last only until
-the computer is turned off, and `fsync` fails for them, because new files are not
-written to the disk. Without hardware virtualization it takes more than a minute to start.
+namespaces: it is not safe for browsing yet. Its settings and history are saved on the disk. Without hardware virtualization it takes more than a minute to start.
 
 **Test:** Firefox loads a page in QEMU (virtio-gpu, software rendering).
 `make debian-test` does this.
@@ -684,7 +679,7 @@ HP Pavilion TG01-2260xt.
 ## Known problems
 
 - A file that grows cannot get longer than the largest free range of the 256 MiB
-  that all files share, and new files are only in memory. Larger downloads fail.
+  that all files in memory share. Larger downloads fail.
 - Pipes are slow: in QEMU 8 MB/s, because they hold only 4 KiB and the kernel
   changes between the programs each time.
 - ext4 metadata reservation does not account for path depth. Syscall-entry
