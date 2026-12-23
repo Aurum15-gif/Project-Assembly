@@ -222,7 +222,7 @@ unsafe fn smp_root(p: &impl ValidatePlatform, smp: u64, physical: u64, generatio
     }
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub(crate) mod kernel {
     use super::ValidatePlatform;
 

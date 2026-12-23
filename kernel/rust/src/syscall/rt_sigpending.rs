@@ -34,7 +34,7 @@ pub(super) fn pending(output: u64, size: u64) -> i64 {
 ///
 /// Syscall entry has already validated the complete writable user range.
 /// The helper repeats the size and null checks so invalid direct calls fail
-/// closed in the host harness as well.
+/// closed in the tests as well.
 ///
 /// # Safety
 /// When size is nonzero, output must point to a writable range of size bytes.
@@ -54,7 +54,7 @@ pub unsafe extern "sysv64" fn kernel_user_rt_sigpending_zero(
     }
 
     // SAFETY: the syscall entry caller has validated the complete writable
-    // user range; the host harness tests pass equally sized live buffers.
+    // user range; the tests pass equally sized live buffers.
     unsafe {
         core::ptr::write_bytes(output, 0, size as usize);
     }

@@ -268,7 +268,7 @@ unsafe fn checks(p: &mut impl InitPlatform, info: u64, rows: u64, capacity: u32,
     Ok(())
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub(crate) mod kernel {
     use core::arch::naked_asm;
 

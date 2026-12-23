@@ -247,7 +247,7 @@ fn check(status: u32) -> Result<(), u32> {
 #[cfg(target_os = "none")]
 pub(crate) use kernel::paging_plan_map_4k;
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub(crate) mod kernel {
     use super::*;
 

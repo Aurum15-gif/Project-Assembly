@@ -18,7 +18,7 @@ impl Wire for Nothing {
 }
 
 pub fn tcp<R>(work: impl FnOnce(&mut Table, u64, &mut Nothing) -> R) -> R {
-    // SAFETY: the host harness makes one system call at a time.
+    // SAFETY: the tests make one system call at a time.
     work(unsafe { &mut *core::ptr::addr_of_mut!(TABLE) }, 0, &mut Nothing)
 }
 

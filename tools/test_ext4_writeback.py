@@ -18,7 +18,7 @@ import subprocess
 import tempfile
 import unittest
 
-import rust_harness
+import kernel_library
 
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "nvme-ext4.img.gz"
 BLOCK = 4096
@@ -157,7 +157,7 @@ class System:
                 argument, at = self.user_at + at, at + len(data) + 8 & -8
             values.append(argument & (1 << 64) - 1)
         rdi, rsi, rdx, r10, r8, r9 = values + [0] * (6 - len(values))
-        frame = rust_harness.SyscallFrame(rax=CALLS[name], rdi=rdi, rsi=rsi, rdx=rdx, r10=r10, r8=r8, r9=r9,
+        frame = kernel_library.SyscallFrame(rax=CALLS[name], rdi=rdi, rsi=rsi, rdx=rdx, r10=r10, r8=r8, r9=r9,
                                           rip=0x401000, cs=0x23)
         self.lib.ext4_reclaim_at_syscall_boundary()
         assert self.lib.kernel_user_dispatch(c.byref(frame)) == 1, name
@@ -272,7 +272,7 @@ def tree(root, attributes, unlock=False):
 class SaveFixture(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.lib = lib = rust_harness.load()
+        cls.lib = lib = kernel_library.load()
         lib.ext4_boot_read.argtypes = [c.c_void_p, c.c_uint64, c.c_void_p]
         lib.ext4_boot_read.restype = c.c_uint32
         lib.ext4_host_prepare_writer.argtypes = [c.c_bool]

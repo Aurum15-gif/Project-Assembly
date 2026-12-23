@@ -122,7 +122,7 @@ pub unsafe fn plan_address(info: u64, physical: u64, length: u64, out: u64) -> R
     Ok(alias)
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 mod kernel {
     /// Kernel ABI (unchanged): RDI = `DIRECT_MAP_INFO*`, RSI = physical
     /// start, RDX = byte length, RCX = `u64*` output; EAX =

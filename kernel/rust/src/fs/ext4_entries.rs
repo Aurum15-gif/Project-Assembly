@@ -29,15 +29,9 @@ use super::ext4_times::{
 };
 use super::ext4_writeback::{find_free_inode, names_are_checked};
 use super::ext4_user::{find_row, set_seals, with_kernel_root};
-#[cfg(target_os = "none")]
 use crate::{elf64::plan_query::user_readable_span, syscall::umask::current_umask};
-#[cfg(not(target_os = "none"))]
-use crate::{plan_query::user_readable_span, umask::current_umask};
 
-#[cfg(target_os = "none")]
 use crate::syscall::inotify;
-#[cfg(not(target_os = "none"))]
-use crate::inotify;
 
 const EPERM: i64 = -1;
 const ENOENT: i64 = -2;

@@ -471,7 +471,7 @@ unsafe fn sipi_checked(
     }
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub(crate) mod kernel {
     use super::{
         send_fixed_ipi, send_init_sequence, send_startup_sequence, send_tlb_ipi, tlb_ipi_eoi, Mailbox, Platform,

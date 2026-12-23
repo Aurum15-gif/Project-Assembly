@@ -396,7 +396,7 @@ unsafe fn same_policy(ap: u64, bsp: u64, capacity: u32) -> bool {
     }
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub(crate) mod kernel {
     use super::{validate_local_cache, Platform};
 

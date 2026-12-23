@@ -343,7 +343,7 @@ mod kernel {
     static KERNEL_SCRATCH: KernelScratch =
         KernelScratch(core::cell::UnsafeCell::new([0; 4096]));
 
-    /// Host builds (the test harness) use a private page instead of the
+    /// The tests use a private page instead of the
     /// kernel's shared scratch.
     #[cfg(not(target_os = "none"))]
     #[repr(C, align(4096))]

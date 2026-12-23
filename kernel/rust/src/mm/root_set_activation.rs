@@ -281,7 +281,7 @@ pub unsafe fn switch_active_root(
     })
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub(crate) mod kernel {
     use super::ActivationPlatform;
     use crate::mm::root_set_lifecycle::LifecyclePlatform;

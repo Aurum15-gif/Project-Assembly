@@ -1147,7 +1147,7 @@ pub unsafe extern "sysv64" fn boot_map_require_wb(
         let _ = (base, length);
         TEST_CACHE_WB_STATUS.load(core::sync::atomic::Ordering::Relaxed)
     }
-    #[cfg(not(test))]
+    #[cfg(target_os = "none")]
     {
         // SAFETY: The caller keeps the policy snapshot and MTRR table stable;
         // the production cache-policy routine verifies live PAT/MTRR state.
@@ -1204,7 +1204,7 @@ static mut TEST_BOOT_MAP_DIAG_LENGTH: u64 = 0;
 #[cfg(test)]
 static mut TEST_BOOT_MAP_DIAG_FLAGS: u32 = 0;
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 core::arch::global_asm!(
     r#"
     .section .text,"ax",@progbits
@@ -1313,51 +1313,51 @@ boot_map_plan_diag_set_counts:
 "#
 );
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 #[no_mangle]
 pub static mut boot_map_descriptor_diag_requested_base: u64 = 0;
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 #[no_mangle]
 pub static mut boot_map_descriptor_diag_requested_length: u64 = 0;
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 #[no_mangle]
 pub static mut boot_map_descriptor_diag_requested_type: u32 = 0;
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 #[no_mangle]
 pub static mut boot_map_descriptor_diag_overlap_count: u32 = 0;
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 #[no_mangle]
 pub static mut boot_map_descriptor_diag_type: u32 = 0;
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 #[no_mangle]
 pub static mut boot_map_descriptor_diag_flags: u32 = 0;
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 #[no_mangle]
 pub static mut boot_map_descriptor_diag_base: u64 = 0;
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 #[no_mangle]
 pub static mut boot_map_descriptor_diag_length: u64 = 0;
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 #[no_mangle]
 pub static mut boot_map_plan_failure_stage: u32 = 0;
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 #[no_mangle]
 pub static mut boot_map_plan_paging_detail: u32 = 0;
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 #[no_mangle]
 pub static mut boot_map_plan_helper_status: u32 = 0;
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 #[no_mangle]
 pub static mut boot_map_plan_ranges_diag: u32 = 0;
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 #[no_mangle]
 pub static mut boot_map_plan_pages_diag: u64 = 0;
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 #[no_mangle]
 pub static mut boot_map_plan_tables_diag: u64 = 0;
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 unsafe extern "sysv64" {
     fn boot_map_descriptor_diag_reset(requested_base: u64, requested_length: u64, requested_type: u32);
     fn boot_map_descriptor_diag_record(range: *const MemoryRange, overlap_count: u32);
@@ -1388,7 +1388,7 @@ fn reset_diagnostics(requested_base: u64, requested_length: u64, requested_type:
     }
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 fn reset_diagnostics(requested_base: u64, requested_length: u64, requested_type: u32) {
     // SAFETY: Calls are serialized and the global_asm! routine owns the diagnostic cells.
     unsafe { boot_map_descriptor_diag_reset(requested_base, requested_length, requested_type) };
@@ -1412,7 +1412,7 @@ fn boot_map_linker_bounds() -> BootMapLinkerBounds {
     BootMapLinkerBounds::default()
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 fn boot_map_linker_bounds() -> BootMapLinkerBounds {
     let mut bounds = BootMapLinkerBounds::default();
     // SAFETY: The `global_asm!` routine fills a caller-provided record using
@@ -1433,7 +1433,7 @@ fn plan_diag_reset() {
     }
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 fn plan_diag_reset() {
     // SAFETY: The global_asm! routine clears the diagnostic cells.
     unsafe { boot_map_plan_diag_reset() };
@@ -1444,7 +1444,7 @@ fn plan_diag_set_stage(stage: u32) {
     unsafe { core::ptr::addr_of_mut!(TEST_BOOT_MAP_PLAN_FAILURE_STAGE).write_volatile(stage) };
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 fn plan_diag_set_stage(stage: u32) {
     unsafe { boot_map_plan_diag_set_stage(stage) };
 }
@@ -1454,7 +1454,7 @@ fn plan_diag_set_paging(detail: u32) {
     unsafe { core::ptr::addr_of_mut!(TEST_BOOT_MAP_PLAN_PAGING_DETAIL).write_volatile(detail) };
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 fn plan_diag_set_paging(detail: u32) {
     unsafe { boot_map_plan_diag_set_paging(detail) };
 }
@@ -1464,7 +1464,7 @@ fn plan_diag_set_helper(status: u32) {
     unsafe { core::ptr::addr_of_mut!(TEST_BOOT_MAP_PLAN_HELPER_STATUS).write_volatile(status) };
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 fn plan_diag_set_helper(status: u32) {
     unsafe { boot_map_plan_diag_set_helper(status) };
 }
@@ -1478,7 +1478,7 @@ fn plan_diag_set_counts(pages: u64, ranges: u32, tables: u64) {
     }
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 fn plan_diag_set_counts(pages: u64, ranges: u32, tables: u64) {
     unsafe { boot_map_plan_diag_set_counts(pages, ranges, tables) };
 }
@@ -1489,7 +1489,7 @@ fn diagnostic_overlap_count() -> u32 {
     unsafe { core::ptr::addr_of!(TEST_BOOT_MAP_DIAG_OVERLAP_COUNT).read_volatile() }
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 fn diagnostic_overlap_count() -> u32 {
     // SAFETY: The RIP-relative global_asm! accessor reads the diagnostic cell.
     unsafe { boot_map_descriptor_diag_get_overlap_count() }
@@ -1507,7 +1507,7 @@ fn record_overlap(range: MemoryRange, count: u32) {
     }
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 fn record_overlap(range: MemoryRange, count: u32) {
     // SAFETY: The stack copy remains readable for the synchronous store.
     unsafe { boot_map_descriptor_diag_record(&range, count) };
@@ -2176,11 +2176,11 @@ const _: () = {
     assert!(core::mem::offset_of!(BootMapInstallInfo, current_range) == 56);
 };
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 use crate::mm::full::kernel::paging_commit_map_full;
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 use crate::mm::plan::kernel::paging_plan_map_4k;
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 use crate::mm::walk::kernel::paging_walk_virtual;
 
 trait BootMapInstallPlatform {
@@ -2209,10 +2209,10 @@ trait BootMapInstallPlatform {
     ) -> u32;
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 struct NativeBootMapInstallPlatform;
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 impl BootMapInstallPlatform for NativeBootMapInstallPlatform {
     fn interrupts_enabled(&self) -> bool {
         let rflags: u64;
@@ -2772,7 +2772,7 @@ unsafe fn boot_map_install_inner<P: BootMapInstallPlatform>(
 /// returns; no CPU may activate or mutate it concurrently.
 #[no_mangle]
 pub unsafe extern "sysv64" fn boot_map_install(context: u64) -> u32 {
-    #[cfg(not(test))]
+    #[cfg(target_os = "none")]
     {
         let mut platform = NativeBootMapInstallPlatform;
         // SAFETY: Forwarded caller contract.

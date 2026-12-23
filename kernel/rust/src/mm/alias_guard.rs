@@ -208,7 +208,7 @@ fn aligned_interval(base: u64, length: u64) -> Option<u64> {
 
 /// # Safety
 /// Call on a processor with initialized paging lock state.
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub unsafe extern "sysv64" fn paging_alias_guard_held_for_range(base: u64, length: u64) -> u32 {
     let Some(end) = aligned_interval(base, length) else { return 0 };
     let Some(tx) = owned_transaction() else { return 0 };
@@ -219,7 +219,7 @@ pub unsafe extern "sysv64" fn paging_alias_guard_held_for_range(base: u64, lengt
 /// # Safety
 /// Entered by the guard callback for END. The BEGIN context and root inventory
 /// must remain resident until the transaction has been successfully released.
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub unsafe extern "sysv64" fn paging_alias_guard_end(
     _operation: u64, base: u64, length: u64, cache: u64, context: u64,
 ) -> u32 {
@@ -309,10 +309,10 @@ unsafe fn walk_inventory(
     Ok(())
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 struct Kernel;
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 impl Backend for Kernel {
     fn current(&self, info: &PagingInfo, bits: u32) -> bool {
         let cr0: u64;
@@ -346,31 +346,31 @@ impl Backend for Kernel {
     }
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 use super::manifest;
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 #[repr(C, align(64))]
 pub struct LockWord(u64);
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 #[no_mangle]
 pub static mut paging_global_mutation_lock: LockWord = LockWord(0);
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 static mut PAGING_ALIAS_GUARD_ACTIVE: Transaction = Transaction {
     active: 0, base: 0, end: 0, cache: 0, context: 0, root_set: 0,
     generation: 0, roots: 0, count: 0, capacity: 0,
 };
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 extern "sysv64" {
     fn paging_global_lock_is_owned() -> u32;
     fn paging_global_lock_try_acquire() -> u32;
     fn paging_global_lock_release();
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 fn interrupts_disabled() -> bool {
     let flags: u64;
     // SAFETY: balanced stack operations only read RFLAGS.
@@ -378,7 +378,7 @@ fn interrupts_disabled() -> bool {
     flags & 0x200 == 0
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 fn owned_transaction() -> Option<*mut Transaction> {
     // SAFETY: check this CPU's lock ownership with interrupts disabled.
     if interrupts_disabled() && unsafe { paging_global_lock_is_owned() } != 0 {
@@ -395,12 +395,12 @@ fn transaction(req: &Request, cache: u64, context: u64, root_set: u64, set: &Pag
     }
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 fn transaction_ptr() -> *mut Transaction {
     address!(PAGING_ALIAS_GUARD_ACTIVE, *mut Transaction)
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 unsafe fn locked_walk(
     req: &Request, cache: Region, context: Region, header: Region,
 ) -> Result<(), u32> {
@@ -475,7 +475,7 @@ unsafe fn locked_walk(
     Ok(())
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 unsafe fn begin(op: Operation, base: u64, end: u64, cache: Region, context: Region) -> Result<(), u32> {
     // SAFETY: checked addresses denote initialized records. Copy only the fields
     // needed for the preflight before checking for overlap under the lock.
@@ -519,7 +519,7 @@ unsafe fn begin(op: Operation, base: u64, end: u64, cache: Region, context: Regi
 /// Caller supplies resident records and trusted root callbacks, exclusively owns
 /// the context and serializes startup and rebuilds. BEGIN retains the lock on
 /// success. END must receive the original records and physical interval.
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub unsafe extern "sysv64" fn paging_alias_guard_callback(
     operation: u64, base: u64, len: u64, cache: u64, context: u64,
 ) -> u32 {

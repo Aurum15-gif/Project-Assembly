@@ -365,7 +365,7 @@ impl Default for BspScheduler {
     }
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub(crate) mod kernel {
     use core::arch::naked_asm;
     use core::cell::UnsafeCell;

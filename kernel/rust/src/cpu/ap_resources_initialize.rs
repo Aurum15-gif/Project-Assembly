@@ -167,33 +167,33 @@ pub fn verify_active_alias_extent(
     STATUS_OK
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 use crate::mm::page_access::{
     page_access_owner_contains, page_access_register_verified, page_access_zero_owned,
 };
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 use crate::mm::smp_gate::kernel::paging_smp_reclamation_allowed;
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 use crate::mm::space_checks::kernel::paging_space_validate_pair;
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 use crate::mm::space_ledger::kernel::paging_space_validate_ledger;
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 use crate::mm::walk::kernel::{paging_capture_context, paging_walk_virtual};
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 use crate::storage::{
     ap_trampoline_resources_init_debug_effective_flags,
     ap_trampoline_resources_init_debug_leaf_entry, ap_trampoline_resources_init_debug_owner_check,
     ap_trampoline_resources_init_debug_page_size, ap_trampoline_resources_init_debug_stage,
 };
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 unsafe extern "sysv64" {
     fn paging_global_lock_is_owned() -> u32;
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 struct NativeActiveAliasExtentPlatform;
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 impl ActiveAliasExtentPlatform for NativeActiveAliasExtentPlatform {
     fn walk_virtual(
         &mut self,
@@ -268,7 +268,7 @@ impl ActiveAliasExtentPlatform for NativeActiveAliasExtentPlatform {
 /// # Safety
 /// The context and its active paging/cache records must remain live and stable
 /// throughout the walk. The resolver obeys the paging walker contract.
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub unsafe extern "sysv64" fn ap_trampoline_resources_init_verify_alias_extent(
     init_context: u64,
     physical_base: u64,
@@ -404,7 +404,7 @@ fn validate_active_root_snapshot(input: &ActiveRootSnapshotValidation) -> u32 {
 /// The initializer holds the BSP paging mutation lock with interrupts
 /// disabled. The context, frame and all pointed-to records remain resident and
 /// stable for this bounded capture and validation.
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_active_root(
     frame: u64,
     init_context: u64,
@@ -561,7 +561,7 @@ fn validate_allocator_snapshot(
 /// # Safety
 /// All records, the local frame and the declared caller stack must be resident
 /// and stable throughout this bounded read-only validation.
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_allocator_context(
     frame: u64,
     record: u64,
@@ -722,7 +722,7 @@ fn validate_ready_resource_state(snapshot: &ReadyResourceStateSnapshot) -> u32 {
 /// # Safety
 /// The three records must be resident and stable for the duration of the
 /// bounded read-only snapshot. Their complete extents must not overlap.
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_ready_state(
     record: u64,
     request: u64,
@@ -865,7 +865,7 @@ fn init_input_bundle_failure_stage(bundle: &InitInputBundle) -> u32 {
 /// # Safety
 /// frame and all four input objects must be resident. The caller owns the
 /// initializer lock with interrupts disabled for the duration of the copy.
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub unsafe extern "sysv64" fn ap_trampoline_resources_init_capture_input_bundle(
     frame: u64,
     record: u64,
@@ -1046,7 +1046,7 @@ fn validate_space_context_snapshot(input: &SpaceContextSnapshotValidation) -> u3
 /// The records and scratch frame remain resident and stable throughout this
 /// bounded operation. The caller holds the global paging mutation lock and
 /// interrupts are disabled.
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_space_context(
     frame: u64,
     record: u64,
@@ -1292,7 +1292,7 @@ fn initializer_lock_gate_is_valid(
 /// # Safety
 /// The kernel is executing at CPL0. The caller is expected to hold the global
 /// mutation lock already; this function only observes the current state.
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub extern "sysv64" fn ap_trampoline_resources_init_validate_lock() -> u32 {
     let rflags: u64;
     // SAFETY: PUSHFQ/POP reads RFLAGS on the kernel stack and does not alter
@@ -1386,7 +1386,7 @@ fn canonical_stack_address(address: u64, bits: u32) -> bool {
     }
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub extern "sysv64" fn ap_trampoline_resources_init_validate_caller_stack(
     stack_base: u64,
     stack_bytes: u64,
@@ -1682,7 +1682,7 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_derive_resource_exten
         || !valid_extent(transaction, MAP_TRANSACTION_SIZE, 16)
         || !valid_extent(output, DERIVED_EXTENTS_SIZE, 8)
     {
-        #[cfg(not(test))]
+        #[cfg(target_os = "none")]
         ap_trampoline_resources_init_debug_set_stage(41);
         return STATUS_INVALID;
     }
@@ -1693,7 +1693,7 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_derive_resource_exten
         || !extents_disjoint(request, REQUEST_SIZE, output, DERIVED_EXTENTS_SIZE)
         || !extents_disjoint(transaction, MAP_TRANSACTION_SIZE, output, DERIVED_EXTENTS_SIZE)
     {
-        #[cfg(not(test))]
+        #[cfg(target_os = "none")]
         ap_trampoline_resources_init_debug_set_stage(42);
         return STATUS_INVALID;
     }
@@ -1738,7 +1738,7 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_derive_resource_exten
     let derived = match derive_resource_extents(input) {
         Ok(derived) => derived,
         Err(status) => {
-            #[cfg(not(test))]
+            #[cfg(target_os = "none")]
             ap_trampoline_resources_init_debug_set_stage(derive_resource_extents_failure_stage(&input));
             return status;
         }
@@ -1848,7 +1848,7 @@ fn allocator_array_spans(
 ///
 /// # Safety
 /// frame and allocator must remain live, writable/readable records for the call.
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_allocator_arrays(
     frame: u64,
     allocator: u64,
@@ -2319,7 +2319,7 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_array_disjoi
 /// # Safety
 /// The frame and all referenced metadata/backing arrays remain live and stable
 /// under the caller-held paging mutation lock with interrupts disabled.
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_alias_pair(
     frame: u64,
     record: u64,
@@ -2645,7 +2645,7 @@ fn accumulate_registry_row_matches(
     })
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 use crate::storage::{
     ap_trampoline_resources_init_debug_row_address, ap_trampoline_resources_init_debug_row_flags,
     ap_trampoline_resources_init_debug_row_index, ap_trampoline_resources_init_debug_row_owner,
@@ -2658,7 +2658,7 @@ use crate::storage::{
 /// # Safety
 /// The global initializer diagnostics are only written while the BSP holds
 /// the initializer's serialization lock.
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub extern "sysv64" fn ap_trampoline_resources_init_debug_set_stage(stage: u32) {
     unsafe {
         core::arch::asm!(
@@ -2674,7 +2674,7 @@ pub extern "sysv64" fn ap_trampoline_resources_init_debug_set_stage(stage: u32) 
 ///
 /// # Safety
 /// The caller is the serialized registry scan and the cells are writable.
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub extern "sysv64" fn ap_trampoline_resources_init_debug_record_registry_row(
     index: u32,
     row_address: u64,
@@ -2794,7 +2794,7 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_scan_registry_rows(
             }
         };
 
-        #[cfg(not(test))]
+        #[cfg(target_os = "none")]
         ap_trampoline_resources_init_debug_record_registry_row(
             index as u32,
             row_address,
@@ -2804,7 +2804,7 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_scan_registry_rows(
             row.owner,
             row.flags,
         );
-        #[cfg(not(test))]
+        #[cfg(target_os = "none")]
         ap_trampoline_resources_init_debug_set_stage(82);
 
         let Some(updated) = accumulate_registry_row_matches(
@@ -2817,7 +2817,7 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_scan_registry_rows(
         };
         existing = updated;
 
-        #[cfg(not(test))]
+        #[cfg(target_os = "none")]
         ap_trampoline_resources_init_debug_set_stage(84);
 
         index += 1;
@@ -2911,7 +2911,7 @@ pub fn validate_resource_owner_extents(
     STATUS_OK
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_resource_owners(
     frame: u64,
     record: u64,
@@ -3058,13 +3058,13 @@ pub fn publish_and_zero_aliases(
     REGISTRY_PUBLISH_STATUS_OK
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 struct NativeAliasRegistryPlatform {
     access_info: u64,
     allocator: u64,
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 impl AliasRegistryPlatform for NativeAliasRegistryPlatform {
     fn register_verified(
         &mut self,
@@ -3138,7 +3138,7 @@ impl AliasRegistryPlatform for NativeAliasRegistryPlatform {
 /// The caller owns the global paging/allocator mutation lock with interrupts
 /// disabled. The frame, resource record, allocator, access registry and every
 /// backing array remain resident and stable for this synchronous operation.
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub unsafe extern "sysv64" fn ap_trampoline_resources_init_publish_zero_aliases(
     frame: u64,
     record: u64,
@@ -3214,7 +3214,7 @@ fn registry_capacity_preflight(
 /// # Safety
 /// The initializer frame, access registry, resource record and allocator remain
 /// stable while the BSP owns the global paging/allocator mutation lock.
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_registry_capacity(
     frame: u64,
     record: u64,
@@ -3629,10 +3629,10 @@ unsafe fn initialize_with_platform(
     }
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 struct NativeInitializerPlatform;
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 impl InitializerPlatform for NativeInitializerPlatform {
     unsafe fn invoke(&mut self, operation: InitializerOperation, args: [u64; 6]) -> u32 {
         match operation {
@@ -3715,7 +3715,7 @@ impl InitializerPlatform for NativeInitializerPlatform {
 }
 
 /// Native SysV64 entry for the complete BSP AP-resource initialization flow.
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub unsafe extern "sysv64" fn ap_trampoline_resources_initialize(
     record: u64,
     request: u64,

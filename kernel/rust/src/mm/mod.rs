@@ -1,5 +1,6 @@
 //! Memory management.
 
+#[cfg(any(target_os = "none", test))]
 pub mod new_root_build;
 pub mod user_memory;
 pub mod new_root_check;
@@ -19,6 +20,7 @@ pub mod smp_poll;
 pub mod smp_shootdown;
 pub mod smp_ipi;
 pub mod full;
+#[cfg(any(target_os = "none", test))]
 pub mod mmio_registry;
 pub mod alias_guard;
 pub mod alias_scan;

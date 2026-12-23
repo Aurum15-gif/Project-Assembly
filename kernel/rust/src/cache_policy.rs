@@ -152,7 +152,7 @@ fn prove_entry(
 ///
 /// # Safety
 /// Caller runs at CPL0 on the PAT-capable target with a stable readable policy.
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub unsafe extern "sysv64" fn cache_policy_range_is_uc(
     info: *const CachePolicyInfo, base: u64, len: u64,
 ) -> u32 {
@@ -168,7 +168,7 @@ pub unsafe extern "sysv64" fn cache_policy_range_is_uc(
 ///
 /// # Safety
 /// As for `cache_policy_range_is_uc`.
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub unsafe fn cache_policy_range_is_wc(info: *const CachePolicyInfo, base: u64, len: u64) -> u32 {
     if info.is_null() || !info.is_aligned() {
         return INPUT;
@@ -203,7 +203,7 @@ pub unsafe fn enable_write_combining() {
     }
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub(crate) fn live_cr0() -> u64 {
     let value: u64;
     // SAFETY: CPL0 read of CR0 with no control state changes.
@@ -211,13 +211,13 @@ pub(crate) fn live_cr0() -> u64 {
     value
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub(crate) fn live_pat() -> u64 {
     // SAFETY: IA32_PAT is available on the target.
     unsafe { read_msr(0x277) }
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 unsafe fn read_msr(index: u32) -> u64 {
     let (low, high): (u32, u32);
     // SAFETY: the caller selects a supported register and runs at CPL0.
@@ -340,7 +340,7 @@ unsafe fn prove_mtrr(
     prove_segments(policy, ranges, base, length, required, limit)
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 unsafe fn check_mtrr(info: *const CachePolicyInfo, base: u64, len: u64, kind: u32) -> u32 {
     if info.is_null() || !info.is_aligned() || len == 0 || (base | len) & 4095 != 0 {
         return INPUT;
@@ -351,7 +351,7 @@ unsafe fn check_mtrr(info: *const CachePolicyInfo, base: u64, len: u64, kind: u3
 
 /// # Safety
 /// Caller runs at CPL0 with a stable readable policy and normalized range table.
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 #[no_mangle]
 pub unsafe extern "sysv64" fn cache_policy_range_is_wb(
     info: *const CachePolicyInfo, base: u64, len: u64,
@@ -362,7 +362,7 @@ pub unsafe extern "sysv64" fn cache_policy_range_is_wb(
 
 /// # Safety
 /// Caller runs at CPL0 with a stable readable policy and normalized range table.
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub unsafe extern "sysv64" fn cache_policy_range_is_mtrr_uc(
     info: *const CachePolicyInfo, base: u64, len: u64,
 ) -> u32 {
@@ -501,7 +501,7 @@ unsafe fn verify_snapshot(
 /// # Safety
 /// Caller runs at CPL0 with a readable, stable snapshot and backing table,
 /// including initialized unused slots. PAT and MTRRs must be supported.
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub unsafe extern "sysv64" fn cache_policy_verify_live_snapshot(info: *const CachePolicyInfo) -> u32 {
     if info.is_null() || !info.is_aligned() {
         return INPUT;
@@ -642,7 +642,7 @@ unsafe fn capture(
 /// # Safety
 /// Caller supplies stable CPU and paging records and exclusive writable
 /// output buffers. CPU features must describe the executing CPL0 processor.
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub unsafe extern "sysv64" fn cache_policy_capture(
     cpu: u64, paging: u64, output: u64, storage: u64, capacity: u32,
 ) -> u32 {

@@ -197,7 +197,7 @@ unsafe extern "C" {
 
 #[cfg(all(not(target_os = "none"), not(test)))]
 fn ring_pointer(index: usize) -> Option<*mut u8> {
-    // SAFETY: the bounded index selects one ring of the harness.
+    // SAFETY: the bounded index selects one ring.
     (index < fd_table::PIPE_COUNT).then(|| unsafe {
         core::ptr::addr_of_mut!(kernel_user_pipe_rings).cast::<u8>().add(index * PIPE_CAPACITY as usize)
     })

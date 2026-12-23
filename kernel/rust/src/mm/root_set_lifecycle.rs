@@ -334,7 +334,7 @@ pub unsafe fn retire_inactive(p: &mut impl LifecyclePlatform, set: u64, root: u6
     })
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub(crate) mod kernel {
     use super::LifecyclePlatform;
 

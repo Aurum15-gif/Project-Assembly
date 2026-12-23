@@ -48,61 +48,61 @@ fn add(slots: &mut [u64; SLOTS], count: &mut u32, page: u64) -> bool {
     true
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 #[repr(C, align(64))]
 struct HashStorage([u64; SLOTS]);
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 #[no_mangle]
 static mut paging_alias_manifest_hash: HashStorage = HashStorage([0; SLOTS]);
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 #[no_mangle]
 static mut paging_alias_manifest_count: u32 = 0;
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 static PAGING_ALIAS_MANIFEST_READY: AtomicU32 = AtomicU32::new(0);
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 #[no_mangle]
 static paging_alias_manifest_generation: AtomicU64 = AtomicU64::new(0);
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 fn ready_word() -> &'static AtomicU32 {
     let ptr = address!(PAGING_ALIAS_MANIFEST_READY, *mut AtomicU32);
     // SAFETY: the static is initialized and accessed exclusively through atomics.
     unsafe { &*ptr }
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 fn generation_word() -> &'static AtomicU64 {
     let ptr = address!(paging_alias_manifest_generation, *mut AtomicU64);
     // SAFETY: the static is initialized and accessed exclusively through atomics.
     unsafe { &*ptr }
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub(super) fn invalidate() {
     ready_word().store(0, Ordering::Release);
     generation_word().store(0, Ordering::Release);
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub(super) fn generation() -> u64 {
     generation_word().load(Ordering::Acquire)
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub(super) fn set_generation(value: u64) {
     generation_word().store(value, Ordering::Release);
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub(super) fn publish() {
     ready_word().store(1, Ordering::Release);
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 fn storage() -> (*mut [u64; SLOTS], *mut u32) {
     // The storage starts with its slots.
     let slots = address!(paging_alias_manifest_hash, *mut [u64; SLOTS]);
@@ -110,7 +110,7 @@ fn storage() -> (*mut [u64; SLOTS], *mut u32) {
     (slots, count)
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub(super) unsafe fn reset() {
     invalidate();
     let (slots, count) = storage();
@@ -124,7 +124,7 @@ pub(super) unsafe fn reset() {
 /// # Safety
 /// Only the alias scan holding the global mutation lock may add pages while
 /// building an unpublished table. Zero means success, including duplicates.
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub unsafe extern "sysv64" fn paging_alias_manifest_add(page: u64) -> u32 {
     let (slots, count) = storage();
     // SAFETY: the builder exclusively owns both disjoint BSS objects.
@@ -173,7 +173,7 @@ impl<'a> Manifest<'a> {
     }
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 unsafe fn inspect(read: impl FnOnce(Manifest<'_>) -> Option<u64>) -> ManifestResult {
     extern "sysv64" {
         fn paging_global_lock_is_owned() -> u32;
@@ -195,7 +195,7 @@ unsafe fn inspect(read: impl FnOnce(Manifest<'_>) -> Option<u64>) -> ManifestRes
 
 /// # Safety
 /// Caller must prevent invalidation while reading the sealed manifest.
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 #[no_mangle]
 pub unsafe extern "sysv64" fn paging_alias_manifest_find(page: u64) -> ManifestResult {
     // SAFETY: caller keeps the manifest stable for the lookup.
@@ -204,7 +204,7 @@ pub unsafe extern "sysv64" fn paging_alias_manifest_find(page: u64) -> ManifestR
 
 /// # Safety
 /// Caller must hold the global mutation lock through validation.
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 #[no_mangle]
 pub unsafe extern "sysv64" fn paging_alias_manifest_validate() -> ManifestResult {
     // SAFETY: caller serializes all changes to the table.

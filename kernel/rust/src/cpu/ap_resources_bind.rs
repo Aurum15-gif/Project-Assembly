@@ -264,7 +264,7 @@ unsafe fn owned_extent(
     ensure(unsafe { r64(info + allocator::GENERATION) } == generation)
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub(crate) mod kernel {
     use super::{bind, Platform};
 

@@ -173,7 +173,7 @@ pub unsafe fn checked_table_resolver(p: &mut impl SpacePlatform, table: u64, con
     p.resolve(c.table_resolver, table, c.resolver_cookie)
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub(crate) mod kernel {
     use core::arch::naked_asm;
 

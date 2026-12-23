@@ -406,7 +406,7 @@ unsafe fn check_madt(madt: u64, apic: u64, base: u64, bsp: u32, target: u32) -> 
     Ok(())
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub(crate) mod kernel {
     use super::{prepare, Callback, Platform};
 

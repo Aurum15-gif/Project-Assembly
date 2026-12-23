@@ -905,7 +905,7 @@ fn rollback(t: u64, info: u64, adapter: u64, status: u32, platform: &mut impl Pl
     status
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub(crate) mod kernel {
     use super::{map, GuardReservation, MapRequest, Platform, MODE_INITIAL};
 

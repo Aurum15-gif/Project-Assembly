@@ -1421,8 +1421,7 @@ pub mod kernel {
     }
 }
 
-/// Host-side ext4 harness builds do not create hardware page tables. Treat
-/// arena pointers as their own addresses.
+/// The tests have no page tables. Pointers are their own addresses.
 #[cfg(not(target_os = "none"))]
 pub mod kernel {
     pub fn physical(alias: u64) -> Option<u64> {

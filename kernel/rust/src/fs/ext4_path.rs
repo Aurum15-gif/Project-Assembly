@@ -14,10 +14,7 @@ use super::ext4_rows::{
     r32, r64, NAMESPACE_COUNT, NAMESPACE_NODES,
 };
 use super::ext4_user::with_kernel_root;
-#[cfg(target_os = "none")]
 use crate::{elf64::plan_query::user_readable_span, syscall::fd_table};
-#[cfg(not(target_os = "none"))]
-use crate::{fd_table, plan_query::user_readable_span};
 
 pub(crate) const AT_FDCWD: i32 = -100;
 pub(super) const PARENT: u32 = 2;

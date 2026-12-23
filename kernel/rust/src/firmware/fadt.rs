@@ -110,7 +110,7 @@ pub unsafe fn validate_dsdt_at(address: u64, range_valid: impl Fn(u64, u64) -> b
     (checksum(table) == 0).then_some(length as u32)
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 use super::uefi::uefi_acpi_range_valid;
 
 /// Kernel ABI (unchanged): RDI = FADT physical address (range-checked by
@@ -122,7 +122,7 @@ use super::uefi::uefi_acpi_range_valid;
 /// The saved map must be resident and stable with initialized descriptor fields.
 /// A non-null `info` must be writable; a non-null `table` must be readable
 /// for 8 bytes and, when those name a plausible FADT, for its full length.
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub unsafe extern "sysv64" fn fadt_parse(
     table: *const u8,
     info: *mut FadtInfo,

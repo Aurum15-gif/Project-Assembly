@@ -33,7 +33,7 @@ pub mod processors_launch;
 pub mod processors_memory;
 pub mod processors_online;
 pub mod processors_reserve;
-pub(crate) mod timekeeping;
+pub mod timekeeping;
 pub mod syscall_msr;
 pub mod timer_irq;
 pub mod transition_capture;

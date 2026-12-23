@@ -77,7 +77,6 @@ fn release_root(a: &impl Allocator, root: u64, owner: u32, info: u64) -> u32 {
     u32::from(owner == TABLE && root != 0 && a.release(info, root))
 }
 
-// Use identical allocator callbacks in the host harness and kernel.
 pub(crate) mod kernel {
     use super::*;
 

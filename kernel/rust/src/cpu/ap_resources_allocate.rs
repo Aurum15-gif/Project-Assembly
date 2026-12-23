@@ -421,7 +421,7 @@ unsafe fn roll_back_stack(rec: u64, plan: Plan, error: u32, platform: &mut impl 
     error
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub(crate) mod kernel {
     use super::{allocate, Platform};
 

@@ -1,14 +1,9 @@
 //! Linux utimbuf, timeval and timespec decoding for snapshot timestamps.
 
-#[cfg(any(target_os = "none", test))]
 use crate::fs::ext4_times::RequestedTime;
-#[cfg(all(not(target_os = "none"), not(test)))]
-use crate::ext4_times::RequestedTime;
 
-#[cfg(target_os = "none")]
+#[cfg(not(test))]
 use crate::fs::{ext4_path, ext4_times};
-#[cfg(all(not(target_os = "none"), not(test)))]
-use crate::{ext4_path, ext4_times};
 #[cfg(not(test))]
 use super::plan_query::kernel_user_range_readable;
 
