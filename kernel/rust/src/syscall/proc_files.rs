@@ -14,7 +14,7 @@ const PLACE_SHIFT: usize = 25;
 const THREAD_SHIFT: usize = 10;
 const DESCRIPTORS: usize = 1 << THREAD_SHIFT;
 const THREADS: usize = 1 << (PLACE_SHIFT - THREAD_SHIFT);
-const _: () = assert!(super::fd_table::NOFILE_LIMIT <= DESCRIPTORS && ITEMS.len() <= 32);
+const _: () = assert!(super::fd_table::NOFILE_LIMIT <= DESCRIPTORS && COMMON.len() <= 32 && OF_PROCESS.len() <= 32);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum What {
@@ -51,67 +51,70 @@ enum What {
     UserMap,
     GroupMap,
     GroupRule,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Above {
-    Top,
-    Process,
-    /// The name is a number, or there is none.
-    Number,
+    /// How soon the process should end when memory runs out.
+    Expendable,
 }
 
 struct Item {
     /// Padded with NULs. A pointer here would need an absolute relocation.
     name: [u8; NAME_BYTES],
-    above: Above,
     what: What,
 }
 
-const fn item(short: &[u8], above: Above, what: What) -> Item {
+const fn item(short: &[u8], what: What) -> Item {
     let mut name = [0; NAME_BYTES];
     let mut index = 0;
     while index < short.len() {
         name[index] = short[index];
         index += 1;
     }
-    Item { name, above, what }
+    Item { name, what }
 }
 
-static ITEMS: [Item; 32] = [
-    item(b"", Above::Number, What::Top),
-    item(b"", Above::Number, What::Process),
-    item(b"", Above::Number, What::Descriptor),
-    item(b"", Above::Number, What::Position),
-    item(b"", Above::Number, What::Namespace),
-    item(b"self", Above::Top, What::Caller),
-    item(b"thread-self", Above::Top, What::CallingThread),
-    item(b"mounts", Above::Top, What::CallersMounts),
-    item(b"cpuinfo", Above::Top, What::Processor),
-    item(b"meminfo", Above::Top, What::Memory),
-    item(b"filesystems", Above::Top, What::FileSystems),
-    item(b"uptime", Above::Top, What::Uptime),
-    item(b"stat", Above::Top, What::Totals),
-    item(b"task", Above::Process, What::Threads),
-    item(b"fd", Above::Process, What::Descriptors),
-    item(b"fdinfo", Above::Process, What::Positions),
-    item(b"exe", Above::Process, What::Program),
-    item(b"cwd", Above::Process, What::Directory),
-    item(b"root", Above::Process, What::Root),
-    item(b"cmdline", Above::Process, What::Arguments),
-    item(b"environ", Above::Process, What::Environment),
-    item(b"comm", Above::Process, What::Name),
-    item(b"maps", Above::Process, What::Maps),
-    item(b"stat", Above::Process, What::Numbers),
-    item(b"statm", Above::Process, What::Sizes),
-    item(b"status", Above::Process, What::Status),
-    item(b"mounts", Above::Process, What::Mounts),
-    item(b"mountinfo", Above::Process, What::MountDetails),
-    item(b"ns", Above::Process, What::Namespaces),
-    item(b"uid_map", Above::Process, What::UserMap),
-    item(b"gid_map", Above::Process, What::GroupMap),
-    item(b"setgroups", Above::Process, What::GroupRule),
+/// What rows without a thread can be. Those that are found by a number have no name.
+static COMMON: [Item; 9] = [
+    item(b"", What::Top),
+    item(b"self", What::Caller),
+    item(b"thread-self", What::CallingThread),
+    item(b"mounts", What::CallersMounts),
+    item(b"cpuinfo", What::Processor),
+    item(b"meminfo", What::Memory),
+    item(b"filesystems", What::FileSystems),
+    item(b"uptime", What::Uptime),
+    item(b"stat", What::Totals),
 ];
+/// What rows with a thread can be.
+static OF_PROCESS: [Item; 24] = [
+    item(b"", What::Process),
+    item(b"", What::Descriptor),
+    item(b"", What::Position),
+    item(b"", What::Namespace),
+    item(b"task", What::Threads),
+    item(b"fd", What::Descriptors),
+    item(b"fdinfo", What::Positions),
+    item(b"exe", What::Program),
+    item(b"cwd", What::Directory),
+    item(b"root", What::Root),
+    item(b"cmdline", What::Arguments),
+    item(b"environ", What::Environment),
+    item(b"comm", What::Name),
+    item(b"maps", What::Maps),
+    item(b"stat", What::Numbers),
+    item(b"statm", What::Sizes),
+    item(b"status", What::Status),
+    item(b"mounts", What::Mounts),
+    item(b"mountinfo", What::MountDetails),
+    item(b"ns", What::Namespaces),
+    item(b"uid_map", What::UserMap),
+    item(b"gid_map", What::GroupMap),
+    item(b"setgroups", What::GroupRule),
+    item(b"oom_score_adj", What::Expendable),
+];
+
+/// The table that has the place of a row.
+fn items(row: usize) -> &'static [Item] {
+    if thread(row) == 0 { &COMMON } else { &OF_PROCESS }
+}
 
 /// The links in `ns`, by the number in the place of a descriptor.
 const NAMESPACES: [[u8; 4]; 6] = [*b"user", *b"net\0", *b"ipc\0", *b"pid\0", *b"mnt\0", *b"uts\0"];
@@ -149,12 +152,12 @@ fn descriptor(row: usize) -> u32 {
 }
 
 fn what(row: usize) -> What {
-    ITEMS.get(place(row)).map_or(What::Top, |item| item.what)
+    items(row).get(place(row)).map_or(What::Top, |item| item.what)
 }
 
 /// The row for something in the same process or thread as `row`.
 fn sibling(row: usize, wanted: What) -> usize {
-    let place = ITEMS.iter().position(|item| item.what == wanted).unwrap_or(0);
+    let place = items(row).iter().position(|item| item.what == wanted).unwrap_or(0);
     row & (THIS | ONE_THREAD | (THREADS - 1) << THREAD_SHIFT) | place << PLACE_SHIFT
 }
 
@@ -162,8 +165,9 @@ fn of_thread(thread: u32) -> usize {
     sibling(THIS | thread as usize % THREADS << THREAD_SHIFT, What::Process)
 }
 
-fn name(place: usize) -> Name {
-    let bytes = ITEMS.get(place).map_or([0; NAME_BYTES], |item| item.name);
+/// The name at a place of the table, which is empty for a number.
+fn name(items: &[Item], place: usize) -> Name {
+    let bytes = items.get(place).map_or([0; NAME_BYTES], |item| item.name);
     Name::new(bytes.split(|&byte| byte == 0).next().unwrap_or(&[]))
 }
 
@@ -191,7 +195,8 @@ pub fn parent(row: usize) -> usize {
         What::Descriptor => sibling(row, What::Descriptors),
         What::Position => sibling(row, What::Positions),
         What::Namespace => sibling(row, What::Namespaces),
-        _ if ITEMS.get(place(row)).is_some_and(|item| item.above == Above::Process) => sibling(row, What::Process),
+        What::Process => TOP,
+        _ if thread(row) != 0 => sibling(row, What::Process),
         _ => TOP,
     }
 }
@@ -209,25 +214,25 @@ fn number(text: &[u8]) -> Option<u32> {
 
 /// What has this name in a directory.
 pub fn child(directory: usize, part: &[u8]) -> Option<usize> {
-    let above = match what(directory) {
+    match what(directory) {
         What::Top => {
             if let Some(process) = number(part) {
                 return numbered(directory, process);
             }
-            Above::Top
         }
-        What::Process => Above::Process,
+        What::Process => {}
         What::Threads | What::Descriptors | What::Positions => return numbered(directory, number(part)?),
         What::Namespaces => return (0..).map_while(|place| namespace(directory, place)).find(|&row| namespace_name(row).as_ref() == part),
         _ => return None,
-    };
-    (0..ITEMS.len()).find(|&place| name(place).as_ref() == part && ITEMS.get(place).is_some_and(|item| item.above == above))
+    }
+    let items = items(directory);
+    (0..items.len()).find(|&place| !part.is_empty() && name(items, place).as_ref() == part)
         .and_then(|place| named(directory, place))
 }
 
 /// The row at this place of the table in a directory that has names.
 fn named(directory: usize, place: usize) -> Option<usize> {
-    let what = ITEMS.get(place)?.what;
+    let what = items(directory).get(place)?.what;
     // A thread has no threads of its own.
     let is_there = what != What::Threads || directory & ONE_THREAD == 0;
     is_there.then(|| sibling(directory, what))
@@ -264,9 +269,8 @@ pub fn entry(directory: usize, position: u64) -> Option<Option<(usize, Name)>> {
         1 => return Some(Some((parent(directory), Name::new(b"..")))),
         _ => usize::try_from(position - 2).ok()?,
     };
-    let above = match what(directory) {
-        What::Top => Above::Top,
-        What::Process => Above::Process,
+    match what(directory) {
+        What::Top | What::Process => {}
         What::Threads => return listed_thread(directory, place),
         What::Descriptors | What::Positions => {
             let number = u32::try_from(place).ok().filter(|_| place < super::fd_table::NOFILE_LIMIT)?;
@@ -274,15 +278,17 @@ pub fn entry(directory: usize, position: u64) -> Option<Option<(usize, Name)>> {
         }
         What::Namespaces => return Some(namespace(directory, place).map(|row| Some((row, namespace_name(row))))?),
         _ => return None,
-    };
-    if let Some(item) = ITEMS.get(place) {
-        let row = if item.above == above { named(directory, place) } else { None };
-        return Some(row.map(|row| (row, name(place))));
     }
-    if above != Above::Top {
+    let items = items(directory);
+    if place < items.len() {
+        let name = name(items, place);
+        let row = if name.as_ref().is_empty() { None } else { named(directory, place) };
+        return Some(row.map(|row| (row, name)));
+    }
+    if what(directory) != What::Top {
         return None;
     }
-    place -= ITEMS.len();
+    place -= items.len();
     listed_thread(directory, place)
 }
 
@@ -328,7 +334,7 @@ pub(super) fn push_way(line: &mut Line, row: usize) {
         What::Process => line.push_number(thread(row).into(), 10),
         What::Descriptor | What::Position => line.push_number(descriptor(row).into(), 10),
         What::Namespace => line.push(namespace_name(row).as_ref()),
-        _ => line.push(name(place(row)).as_ref()),
+        _ => line.push(name(items(row), place(row)).as_ref()),
     }
 }
 
@@ -340,7 +346,7 @@ pub fn mode(row: usize) -> u32 {
         What::Environment => 0o100400,
         What::Namespace if body(row) == Body::Opened => 0o120777,
         What::Namespaces => 0o040511,
-        What::UserMap | What::GroupMap | What::GroupRule => 0o100644,
+        What::UserMap | What::GroupMap | What::GroupRule | What::Expendable => 0o100644,
         _ if body(row) == Body::Directory => 0o040555,
         _ => 0o100444,
     }
@@ -354,6 +360,20 @@ fn is_private(row: usize) -> bool {
         What::Descriptors | What::Descriptor | What::Positions | What::Position | What::Program | What::Directory | What::Root | What::Environment
             | What::Maps | What::Namespace
     )
+}
+
+/// What a program writes into `oom_score_adj`: a number, with or without a sign.
+#[cfg(any(test, target_os = "none"))]
+fn expendable(text: &[u8]) -> Option<i16> {
+    const MOST: u32 = 1000;
+    let text = text.trim_ascii();
+    let (digits, sign) = match text {
+        [b'-', digits @ ..] => (digits, -1),
+        [b'+', digits @ ..] => (digits, 1),
+        _ => (text, 1),
+    };
+    let number = number(digits).filter(|&number| number <= MOST)?;
+    Some(number as i16 * sign)
 }
 
 /// One line of `maps`, without the name of what is there.
@@ -502,7 +522,7 @@ mod tests {
         }
         // The top, a process, its threads, what each has, and descriptors.
         // Three of these have six namespaces.
-        assert_eq!(seen, 9 + 19 + 2 + 2 * 18 + 2 * 3 * 4 + 3 * 6);
+        assert_eq!(seen, 9 + 20 + 2 + 2 * 19 + 2 * 3 * 4 + 3 * 6);
     }
 
     #[test]
@@ -534,6 +554,17 @@ mod tests {
         }
         assert_eq!(walk(b"/1/task/7/maps").map(what), Some(What::Maps));
         assert_eq!(walk(b"/1/fd/3").map(descriptor), Some(3));
+    }
+
+    #[test]
+    fn only_numbers_up_to_a_thousand_are_taken() {
+        for (text, wanted) in [
+            (&b"300\n"[..], Some(300)), (b"-1000", Some(-1000)), (b"+7", Some(7)), (b"0", Some(0)),
+            (b"1001", None), (b"-1001", None), (b"", None), (b"-", None), (b"--1", None), (b"1 2", None),
+            (b"99999999999", None),
+        ] {
+            assert_eq!(expendable(text), wanted);
+        }
     }
 
     #[test]

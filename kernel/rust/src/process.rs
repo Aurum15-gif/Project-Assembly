@@ -156,6 +156,10 @@ pub struct Process {
     pub parent_signal: u8,
     /// Whether the process takes the orphans among its descendants.
     pub takes_orphans: bool,
+    /// `oom_score_adj`: how soon the process should end when memory runs out, and
+    /// the least that it can set without a special right. The same for all threads.
+    /// Nothing uses it, because the kernel ends no process for memory.
+    pub expendable: [i16; 2],
 }
 
 /// Where a signal came from, as in `siginfo_t`.
@@ -234,7 +238,7 @@ impl Process {
         variables: 0, descriptors: 0, records: 0, started: 0, directory: 0, top: 0, view: 0, own: Signals::NONE, shared: Signals::NONE,
         exit_signal: 0, blocked: 0, real_user: 0, saved_user: 0, forgets_children: false,
         namespaces: Namespaces::FIRST,
-        serial: 0, filter: 0, no_new_privs: false, parent_signal: 0, takes_orphans: false,
+        serial: 0, filter: 0, no_new_privs: false, parent_signal: 0, takes_orphans: false, expendable: [0; 2],
     };
     const FIRST: Self = Self {
         state: State::Ready, pid: INIT, thread: INIT, group: INIT, session: INIT, ..Self::NONE
@@ -425,7 +429,7 @@ impl Table {
             state: State::Ready, time: parent.time, schedule: parent.schedule.for_child(), limits: parent.limits,
             thread: pid, leader: if is_thread { leader } else { place }, group: parent.group, session: parent.session, serial,
             space, group_space: parent.group_space, session_space: parent.session_space,
-            filter: parent.filter, no_new_privs: parent.no_new_privs,
+            filter: parent.filter, no_new_privs: parent.no_new_privs, expendable: parent.expendable,
             takes_orphans: is_thread && parent.takes_orphans, view: if is_thread { parent.view } else { serial },
             ..if is_thread {
                 Process { parent: parent.parent, ..child }
@@ -505,6 +509,20 @@ impl Table {
     /// Whether this holds for the filter of some living thread.
     pub fn any_filter(&self, holds: impl Fn(u8) -> bool) -> bool {
         self.used().iter().any(|process| process.alive() && process.filter != 0 && holds(process.filter))
+    }
+
+    /// Set `expendable` of a process. Only `may_lower` allows less than before.
+    pub fn set_expendable(&mut self, pid: u32, wanted: i16, may_lower: bool) -> Result<(), i64> {
+        const ESRCH: i64 = -3;
+        const EACCES: i64 = -13;
+        let of_process = |process: &&mut Process| process.exists() && process.pid == pid;
+        let [_, least] = self.used_mut().iter_mut().find(of_process).ok_or(ESRCH)?.expendable;
+        if wanted < least && !may_lower {
+            return Err(EACCES);
+        }
+        let least = if may_lower { wanted } else { least };
+        self.used_mut().iter_mut().filter(of_process).for_each(|process| process.expendable = [wanted, least]);
+        Ok(())
     }
 
     /// Give the filter of the running thread to the others of its process.
@@ -1422,6 +1440,27 @@ mod tests {
         assert_eq!(table.find(4).unwrap().parent, 2);
         assert_eq!(table.set_group(0, 0), 0);
         assert!([2, 3].iter().all(|&thread| table.find_thread(thread).unwrap().group == 2));
+    }
+
+    #[test]
+    fn a_program_can_only_become_more_expendable() {
+        const EACCES: i64 = -13;
+        let mut table = threads();
+        assert_eq!(table.set_expendable(2, -1, false), Err(EACCES));
+        table.set_expendable(2, 300, false).unwrap();
+        // Back to where it was, for all threads and new children.
+        table.set_expendable(2, 200, false).unwrap();
+        let child = table.add_child(Process::NONE).unwrap();
+        for thread in [2, 3, child] {
+            assert_eq!(table.find_thread(thread).unwrap().expendable, [200, 0]);
+        }
+        assert_eq!(table.find_thread(1).unwrap().expendable, [0, 0]);
+        // Who has the right sets the least as well.
+        table.set_expendable(2, -500, true).unwrap();
+        table.set_expendable(2, 0, false).unwrap();
+        table.set_expendable(2, -500, false).unwrap();
+        assert_eq!(table.set_expendable(2, -501, false), Err(EACCES));
+        assert_eq!(table.set_expendable(99, 0, true), Err(-3));
     }
 
     #[test]

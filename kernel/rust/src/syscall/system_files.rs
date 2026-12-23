@@ -1,5 +1,6 @@
 //! `/sys`: what programs can learn about the screen, the sound card, keyboards and
-//! mice. And `/proc/net`, which tells what the network lets this computer use.
+//! mice. Also `/proc/net`, which tells what the network lets this computer use, and
+//! `/proc/sys`, which has the kernel's limits.
 //!
 //! Every directory, file and link is a row of one table. A link holds the row
 //! that it leads to, and its text is made from that, so the two always agree.
@@ -8,6 +9,7 @@
 //! The rest of `/proc` has rows as well, which `proc_files` makes up.
 
 use super::input::{self, DEVICES};
+use super::inotify;
 use super::proc_files;
 use super::places::{self, Place};
 use super::sound::Way;
@@ -57,6 +59,8 @@ pub(super) enum Text {
     SoundNumber(u8),
     SoundKind,
     Zero,
+    /// One of the kernel's limits.
+    Limit(u32),
     /// A file of `proc_files`.
     Process,
 }
@@ -145,7 +149,9 @@ const CONTROL_MINOR: u8 = 0;
 const SPEAKER_MINOR: u8 = 16;
 const MICROPHONE: usize = SPEAKER + 19;
 const MICROPHONE_MINOR: u8 = 24;
-const ITEMS: usize = MICROPHONE + 8;
+/// `/proc/sys`.
+const PROC_SYS: usize = MICROPHONE + 8;
+const ITEMS: usize = PROC_SYS + 6;
 const _: () = assert!(ITEMS <= u8::MAX as usize);
 
 const fn table() -> [Item; ITEMS] {
@@ -177,7 +183,7 @@ const fn table() -> [Item; ITEMS] {
     items[23] = item(CLASS_DRM, b"card0", link(CARD));
     items[24] = item(DEV_CHAR, b"226:0", link(CARD));
 
-    // No directory has itself for a parent, except these two tops.
+    // No directory has itself for a parent, except these tops and `ROOT`.
     items[PROC_NET] = item(PROC_NET, b"net", Directory);
     items[NETWORK] = item(PROC_NET, b"pnp", File(Text::Network));
 
@@ -242,10 +248,23 @@ const fn table() -> [Item; ITEMS] {
     items[MICROPHONE + 5] = item(MICROPHONE, b"pcm_class", File(Text::SoundKind));
     items[MICROPHONE + 6] = item(CLASS_SOUND, b"pcmC0D0c", link(MICROPHONE));
     items[MICROPHONE + 7] = item(DEV_CHAR, b"116:24", link(MICROPHONE));
+
+    let next = PROC_SYS + 1;
+    items[PROC_SYS] = item(PROC_SYS, b"sys", Directory);
+    items[next] = item(PROC_SYS, b"fs", Directory);
+    items[next + 1] = item(next, b"inotify", Directory);
+    items[next + 2] = item(next + 1, b"max_user_watches", File(Text::Limit(inotify::WATCHES as u32)));
+    items[next + 3] = item(next + 1, b"max_user_instances", File(Text::Limit(inotify::INSTANCES as u32)));
+    items[next + 4] = item(next + 1, b"max_queued_events", File(Text::Limit(inotify::MOST_EVENTS as u32)));
     items
 }
 
 static TABLE: [Item; ITEMS] = table();
+
+/// Whether the row is a directory of the table that is right below `/proc`.
+fn is_in_proc(row: usize) -> bool {
+    matches!(row, PROC_NET | PROC_SYS)
+}
 
 fn body(row: usize) -> Option<Body> {
     if proc_files::owns(row) {
@@ -258,7 +277,7 @@ fn parent(row: usize) -> usize {
     if proc_files::owns(row) {
         return proc_files::parent(row);
     }
-    if row == PROC_NET {
+    if is_in_proc(row) {
         return proc_files::TOP;
     }
     TABLE.get(row).map_or(ROOT, |item| usize::from(item.parent))
@@ -459,6 +478,10 @@ fn file_text(text: Text, keyboard: bool) -> Line {
             line.push(b"\n");
         }
         Text::Zero => line.push(b"0\n"),
+        Text::Limit(number) => {
+            line.push_number(number.into(), 10);
+            line.push(b"\n");
+        }
         Text::SoundKind => line.push(b"generic\n"),
         Text::SoundDevice(minor) => {
             line.push(b"MAJOR=116\nMINOR=");
@@ -520,13 +543,13 @@ fn link_text(directory: usize, target: usize) -> Line {
     line
 }
 
-/// Add the way from the top down to `target`, without a slash before it.
+/// Add the way from `/sys` or `/proc` down to `target`, without a slash before it.
 fn push_way<const MOST: usize>(line: &mut Line<MOST>, target: usize) {
     let mut way = [ROOT; DEEPEST];
     let mut below = target;
     for slot in way.iter_mut().rev() {
         *slot = below;
-        below = parent(below);
+        below = if is_in_proc(below) { ROOT } else { parent(below) };
     }
     let mut first = true;
     for row in way.into_iter().filter(|&row| row != ROOT) {
@@ -626,17 +649,22 @@ fn news(row: usize, asked: &[u8], by_program: bool, number: u64, description: &[
     if line.length == NEWS_BYTES { Err(ENOMEM) } else { Ok(line) }
 }
 
+/// Whether a row of the table is shown in `/proc`.
+fn is_below_proc(row: usize) -> bool {
+    let mut above = row;
+    while above != ROOT && !is_in_proc(above) {
+        above = parent(above);
+    }
+    above != ROOT
+}
+
 /// Add the absolute path of a row.
 pub(super) fn push_path(line: &mut Line, row: usize) {
     if proc_files::owns(row) {
         return proc_files::push_way(line, row);
     }
-    let mut above = row;
-    while above != ROOT && above != PROC_NET {
-        above = parent(above);
-    }
-    line.push(if above == ROOT { b"/sys" } else { b"/proc/net" });
-    if row != above {
+    line.push(if is_below_proc(row) { b"/proc" } else { b"/sys" });
+    if row != ROOT {
         line.push(b"/");
         push_way(line, row);
     }
@@ -675,14 +703,13 @@ fn walk_below(
             continue;
         }
         let is_child = |&child: &usize| {
-            child != ROOT && child != PROC_NET && parent(child) == row && name(child) == part && there(child)
+            child != ROOT && !is_in_proc(child) && parent(child) == row && name(child) == part && there(child)
         };
         let child = if !proc_files::owns(row) {
             (0..ITEMS).find(is_child)
-        } else if row == proc_files::TOP && part == b"net" {
-            Some(PROC_NET)
         } else {
-            proc_files::child(row, part)
+            let in_table = [PROC_NET, PROC_SYS].into_iter().find(|&child| row == proc_files::TOP && name(child) == part);
+            in_table.or_else(|| proc_files::child(row, part))
         };
         let Some(child) = child else { return Some(Err(ENOENT)) };
         row = match body(child) {
@@ -744,6 +771,7 @@ fn is_there(row: usize) -> bool {
     match row.checked_sub(INPUTS) {
         // Another network has nothing to tell.
         None if row == NETWORK => namespaces::own().network == Network::FIRST,
+        Some(_) if row >= PROC_SYS => true,
         Some(place) if row < CLASS_SOUND => event_files::is_keyboard(place / PER_INPUT).is_some(),
         Some(_) => row < SOUND_CARD || event_files::has_sound(way(row)),
         None => row < FRAME_BUFFER || row >= PROC_NET || event_files::has_screen(),
@@ -1043,7 +1071,7 @@ pub fn owner(row: usize) -> (u32, u32) {
 
 /// The number of the file system.
 pub fn file_system(row: usize) -> u64 {
-    if proc_files::owns(row) || row == PROC_NET || parent(row) == PROC_NET { 2 } else { 1 }
+    if proc_files::owns(row) || is_below_proc(row) { 2 } else { 1 }
 }
 
 pub fn links(row: usize) -> u64 {
@@ -1063,11 +1091,12 @@ pub fn inode(row: usize) -> u32 {
 /// the directory shows. `None` after the last one.
 pub fn entry(directory: usize, position: u64) -> Option<Option<(usize, Name)>> {
     if directory == proc_files::TOP {
-        // `net` comes after the others.
+        // `net` and `sys` come after the others.
         const LAST: u64 = 1 << 20;
         return match proc_files::entry(directory, position) {
             None if position < LAST => Some(None),
-            None if position == LAST => Some(Some((PROC_NET, Name::new(b"net")))),
+            None if position == LAST => Some(Some((PROC_NET, Name::new(name(PROC_NET))))),
+            None if position == LAST + 1 => Some(Some((PROC_SYS, Name::new(name(PROC_SYS))))),
             entry => entry,
         };
     }
@@ -1079,7 +1108,7 @@ pub fn entry(directory: usize, position: u64) -> Option<Option<(usize, Name)>> {
         1 => Some(Some((parent(directory), Name::new(b"..")))),
         _ => {
             let row = usize::try_from(position - 2).ok().filter(|&row| row < ITEMS)?;
-            let shown = row != ROOT && row != PROC_NET && parent(row) == directory && is_there(row);
+            let shown = row != ROOT && !is_in_proc(row) && parent(row) == directory && is_there(row);
             Some(shown.then(|| (row, Name::new(name(row)))))
         }
     }
@@ -1107,6 +1136,22 @@ mod tests {
         assert_eq!(all(b"/class/input/event0/device", true), Some(Ok(INPUTS)));
         assert_eq!(all(b"/dev/char/13:71/../../input7", true), Some(Ok(INPUTS + 7 * PER_INPUT)));
         assert_eq!(all(b"", true), Some(Ok(ROOT)));
+    }
+
+    #[test]
+    fn what_proc_has_from_the_table_knows_its_way() {
+        for path in [&b"/net"[..], b"/net/pnp", b"/sys", b"/sys/fs/inotify", b"/sys/fs/inotify/max_user_instances"] {
+            let row = walk(proc_files::TOP, path, true, |_| true).unwrap().unwrap();
+            let mut line = <Line>::EMPTY;
+            push_path(&mut line, row);
+            assert_eq!(line.text(), [b"/proc", path].concat());
+            assert_eq!(file_system(row), 2);
+        }
+        let shown: Vec<_> = [0, 1].into_iter().filter_map(|last| entry(proc_files::TOP, (1 << 20) + last)?).collect();
+        assert_eq!(shown.iter().map(|(_, name)| name.as_ref()).collect::<Vec<_>>(), [&b"net"[..], b"sys"]);
+        assert_eq!(entry(proc_files::TOP, (1 << 20) + 2), None);
+        // `/sys` shows neither.
+        assert!((0..).map_while(|position| entry(ROOT, position)).flatten().all(|(row, _)| !is_below_proc(row)));
     }
 
     #[test]

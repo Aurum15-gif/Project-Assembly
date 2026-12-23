@@ -707,6 +707,11 @@ pub fn set_no_new_privs() {
     }
 }
 
+/// Set how soon a process should end when memory runs out.
+pub fn set_expendable(pid: u32, wanted: i16, may_lower: bool) -> Result<(), i64> {
+    table().set_expendable(pid, wanted, may_lower)
+}
+
 /// Set the filter for the system calls of the running thread.
 pub fn set_filter(number: u8) {
     if let Some(running) = table().current_mut() {
