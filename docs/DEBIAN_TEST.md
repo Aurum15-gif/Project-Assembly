@@ -14,15 +14,15 @@ native builds replace transactionally. `make clean` removes build outputs, not t
 fixture; remove the cache separately when desired.
 
 The 2 GiB ext4 fixture uses Debian bookworm amd64 minbase at archive snapshot
-20250115T000000Z, with stock sysvinit, getty, login, shell, udev, weston and Firefox ESR
-binaries. Only the fixture configuration is changed: /init points to /sbin/init, inittab
+20250115T000000Z, with stock sysvinit, getty, login, shell, udev, weston, Firefox ESR
+and alsa-utils binaries. Only the fixture configuration is changed: /init points to /sbin/init, inittab
 runs `/etc/device-news` and starts a serial getty, and a disposable non-root account is
 provisioned. `device-news` lets `udevadm monitor` listen for news about the screen while
 `udevadm trigger` announces all devices. Then it starts Debian's udev service and lets
-it look at the screen, the keyboard and the mouse. `/etc/window` starts the Wayland
+it look at the screen, the sound card, the keyboard and the mouse. `/etc/window` starts the Wayland
 compositor weston with software drawing, and a program that draws in a window all the
-time. They and Firefox run as the disposable account, which the groups `video` and
-`input` let use the screen and the input devices. When the test names a page in `/tmp/page`, Firefox takes that program's
+time. They and Firefox run as the disposable account, which the groups `video`,
+`input` and `audio` let use the screen, the input devices and the sound card. When the test names a page in `/tmp/page`, Firefox takes that program's
 place. `/etc/resolv.conf` leads to `/proc/net/pnp`, where the kernel names the name
 servers. The image pins the package source and filesystem geometry/IDs, but password
 salt and host-tool-generated metadata are not byte-reproducible. Do not deploy this
@@ -42,7 +42,10 @@ following those transitions passes. After that the harness looks at QEMU's scree
 the middle must have many colors and must have changed. If not, the test ends with
 NO_WINDOW and shows what the compositor said. Then QEMU plugs in a second mouse and
 pulls it out again. The udev service and the compositor must notice both; if not, the
-test ends with NOT_PLUGGED_IN or NOT_PULLED_OUT. Last, `/etc/resolv.conf` must name
+test ends with NOT_PLUGGED_IN or NOT_PULLED_OUT. `/etc/sound-check` asks the udev service
+about the sound card and plays a file with `aplay`; if that fails, the test ends with
+NO_SOUND. After everything else, each frame of the file must be in the recording of
+QEMU's sound card, or the test ends with WRONG_SOUND. Then `/etc/resolv.conf` must name
 QEMU's name server, and a program sends a UDP datagram to the harness and prints the
 answer; if that fails, the test ends with NO_NETWORK. Then `curl` gets the certificate
 of a server in the harness, downloads 8 MB from it with HTTPS and sends them back; both

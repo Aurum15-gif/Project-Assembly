@@ -25,7 +25,7 @@ trap 'rm -rf "$WORK"' EXIT
 CONTENT="$WORK/root"
 export SOURCE_DATE_EPOCH=1736899200
 mmdebstrap --mode=root --architectures=amd64 --variant=minbase \
-    --include=sysvinit-core,login,passwd,util-linux,libpam-modules,udev,weston,firefox-esr,curl,ca-certificates,openssl \
+    --include=sysvinit-core,login,passwd,util-linux,libpam-modules,udev,weston,firefox-esr,alsa-utils,curl,ca-certificates,openssl \
     --aptopt='Acquire::Check-Valid-Until "false"' \
     bookworm "$CONTENT" "deb [check-valid-until=no signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] $SNAPSHOT bookworm main"
 # Configure stock init/getty/login; do not replace or patch Debian executables.
@@ -59,7 +59,7 @@ for second in 1 2 3 4 5 6 7 8 9 10; do
     udevadm control --ping >> $news 2>&1 && break
     sleep 1
 done
-udevadm trigger --action=add --subsystem-match=input --subsystem-match=drm >> $news 2>&1
+udevadm trigger --action=add --subsystem-match=input --subsystem-match=drm --subsystem-match=sound >> $news 2>&1
 udevadm settle --timeout=60 >> $news 2>&1
 NEWS
 # Window systems ask for these to tell a keyboard from a mouse. The login test
@@ -81,6 +81,20 @@ echo "the keyboard was not taken away"
 cat /run/window-log
 exit 1
 CHECK
+# Debian's service for devices knows the sound card, and its program plays a file.
+# The test compares that with what QEMU's sound card has heard.
+cat > "$CONTENT/etc/sound-check" <<'SOUND'
+udevadm info -q property -p /sys/class/sound/card0 > /tmp/card
+grep -qx SOUND_INITIALIZED=1 /tmp/card || { echo "the sound card is not known"; cat /tmp/card; exit 1; }
+aplay -l | grep '^card 0: Headset ' || exit 1
+perl -e 'my $frames = 48000;
+    print "RIFF", pack("V", 36 + 4 * $frames), "WAVEfmt ", pack("VvvVVvv", 16, 1, 2, 48000, 192000, 4, 16), "data", pack("V", 4 * $frames);
+    for my $number (0 .. $frames - 1) {
+        my $sample = $number * 25717 & 0xFFFF;
+        print pack("vv", $sample, $sample ^ 0xFFFF);
+    }' > /tmp/sound.wav
+aplay -D hw:0,0 /tmp/sound.wav
+SOUND
 # What programs learn about themselves and others in /proc. The login test runs
 # this as an ordinary user.
 cat > "$CONTENT/etc/process-check" <<'PROCESSES'
@@ -155,7 +169,7 @@ kill $!
 MOZ_ENABLE_WAYLAND=1 firefox-esr "$(cat /tmp/page)"
 echo "the browser ended with $?"
 WINDOW
-chroot "$CONTENT" /usr/sbin/useradd -m -s /bin/sh -G video,input stage7
+chroot "$CONTENT" /usr/sbin/useradd -m -s /bin/sh -G video,input,audio stage7
 # Disposable local QEMU-only account; no network or host credentials.
 printf 'stage7:rust-test\n' | chroot "$CONTENT" /usr/sbin/chpasswd
 ln -s sbin/init "$CONTENT/init"

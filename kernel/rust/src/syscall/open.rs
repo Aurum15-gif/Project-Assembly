@@ -180,7 +180,7 @@ fn directory_open_result(root_mounted: bool, flags: u32) -> Result<(), i64> {
 
 #[inline]
 const fn file_record_flags(flags: u32) -> u32 {
-    (flags & (O_ACCMODE | O_NONBLOCK | O_NOFOLLOW | fd_table::O_APPEND)) | O_LARGEFILE
+    (flags & (O_ACCMODE | O_NONBLOCK | O_NOFOLLOW | O_PATH | fd_table::O_APPEND)) | O_LARGEFILE
 }
 
 #[inline]
@@ -408,6 +408,47 @@ fn open_regular(row_or_parent: u64, flags: u32, mode: u32, creating: bool) -> i6
     fd
 }
 
+/// Name an ordinary file, for which nobody needs a right to it.
+fn name_regular(row: u64, flags: u32) -> i64 {
+    if flags & O_DIRECTORY != 0 {
+        return ERRNO_ENOTDIR;
+    }
+    let fd = fd_table::kernel_user_fd_lowest_free_impl(0);
+    let Some(index) = first_unused_file().filter(|_| fd != u64::MAX) else { return ERRNO_EMFILE };
+    if let Err(error) = initialize_file_record(index, row, flags) {
+        return error;
+    }
+    publish_descriptor(fd, index, false, flags)
+}
+
+/// Whether a system call uses a descriptor in a way that is not possible if it
+/// only names an ordinary file (`O_PATH`).
+pub(super) fn needs_open_file(frame: &IrqFrame) -> bool {
+    use super::{fd_cloexec::{F_GETFD, F_SETFD}, fd_dup::{F_DUPFD, F_DUPFD_CLOEXEC}, nr};
+    const MAP_ANONYMOUS: u64 = 0x20;
+    let only_names = |fd: u64| {
+        let state = fd_table::kernel_user_fd_state_impl(u64::from(fd as u32));
+        state & fd_table::FD_EXT4_READ != 0 && fd_table::status_flags(state) & i64::from(O_PATH) != 0
+    };
+    match frame.rax {
+        nr::READ | nr::WRITE | nr::READV | nr::WRITEV | nr::PREAD64 | nr::PWRITE64 | nr::PREADV | nr::PWRITEV
+        | nr::PREADV2 | nr::PWRITEV2 | nr::LSEEK | nr::IOCTL | nr::FLOCK | nr::FTRUNCATE | nr::FALLOCATE
+        | nr::FADVISE64 | nr::READAHEAD | nr::FSYNC | nr::FDATASYNC | nr::SYNC_FILE_RANGE | nr::SYNCFS
+        | nr::FCHMOD | nr::FCHOWN | nr::FSETXATTR | nr::FGETXATTR | nr::FLISTXATTR | nr::FREMOVEXATTR => {
+            only_names(frame.rdi)
+        }
+        nr::FCNTL => {
+            !matches!(frame.rsi as u32, F_GETFD | F_SETFD | F_DUPFD | F_DUPFD_CLOEXEC | fd_table::F_GETFL)
+                && only_names(frame.rdi)
+        }
+        nr::UTIMENSAT | nr::FUTIMESAT => frame.rsi == 0 && only_names(frame.rdi),
+        nr::COPY_FILE_RANGE => only_names(frame.rdi) || only_names(frame.rdx),
+        nr::EPOLL_CTL => only_names(frame.rdx),
+        nr::MMAP => frame.r10 & MAP_ANONYMOUS == 0 && only_names(frame.r8),
+        _ => false,
+    }
+}
+
 /// `memfd_create(name, flags)`. The name is only checked, because nothing
 /// shows it.
 pub(super) fn memfd_create(name: u64, flags: u32) -> i64 {
@@ -471,11 +512,8 @@ fn open_existing(row: u64, flags: u32, mode: u32) -> i64 {
     // SAFETY: the path resolver returned a complete, pinned 64-byte node row.
     let kind = unsafe { core::ptr::read_unaligned(kind_address as *const u32) };
     match classify_existing_node(kind, flags) {
-        // The other flags have no meaning with this one.
-        Ok(ExistingNode::Directory) if flags & O_PATH != 0 => {
-            open_directory(row, flags & (O_PATH | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW))
-        }
         Ok(ExistingNode::Directory) => open_directory(row, flags),
+        Ok(ExistingNode::Regular) if flags & O_PATH != 0 => name_regular(row, flags),
         Ok(ExistingNode::Regular) => open_regular(row, flags, mode, false),
         Err(error) => error,
     }
@@ -549,8 +587,12 @@ fn open_target(target: super::own_files::Target, flags: u32, mode: u32) -> i64 {
     }
 }
 
-fn open_request(request: OpenRequest) -> i64 {
+fn open_request(mut request: OpenRequest) -> i64 {
     use super::own_files;
+    if request.flags & O_PATH != 0 {
+        // The other flags have no meaning with this one.
+        request.flags &= O_PATH | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW;
+    }
     if let Some(found) = own_files::lookup(request.dirfd, request.path) {
         const ERRNO_ELOOP: i64 = -40;
         return match found {

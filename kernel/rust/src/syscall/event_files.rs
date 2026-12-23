@@ -790,6 +790,15 @@ pub(crate) fn poll() -> bool {
     let now = now();
     let mut any = poll_input(now);
     any |= crate::net::kernel::poll(now.elapsed, super::sockets::arrive);
+    // Whether programs were told that the sound card is there.
+    static mut HAD_SOUND: bool = false;
+    // SAFETY: only this function uses it, and it does not run twice at once.
+    let had_sound = unsafe { &mut *address!(HAD_SOUND, *mut bool) };
+    if *had_sound != has_sound() {
+        *had_sound = !*had_sound;
+        super::system_files::tell_about_sound(*had_sound);
+        any = true;
+    }
     any |= super::sound::kernel::stream().advance(&mut super::sound::kernel::Hardware);
     for file in table() {
         if let Kind::Timer(timer, _) = &mut file.kind {

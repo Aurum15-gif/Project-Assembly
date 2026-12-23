@@ -280,6 +280,13 @@ fn the_buffer_repeats_for_who_never_wants_to_stop() {
 #[test]
 fn positions_are_exchanged_for_a_mapped_buffer() {
     let mut desk = Desk::new();
+    // alsa-lib asks as soon as it has opened the speaker.
+    let mut early = Stream::FREE;
+    early.open(3);
+    assert_eq!(early.control(SYNC_PTR, MEMORY, &mut desk), Ok(()));
+    assert_eq!((desk.words(3)[2], desk.long(72)), (0, 0));
+    desk.put(72, 1, 8);
+    assert_eq!(early.control(SYNC_PTR, MEMORY, &mut desk), Err(EINVAL));
     let mut stream = ready(&mut desk);
     wish(&mut stream, &mut desk, 1, 960, 1, 0);
     desk.buffer[..960].fill(9);

@@ -15,7 +15,9 @@ const ENOSYS: i64 = -38;
 #[no_mangle]
 pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
     let (a, b, c) = (frame.rdi, frame.rsi, frame.rdx);
+    const EBADF: i64 = -9;
     let result = match frame.rax {
+        _ if super::open::needs_open_file(frame) => EBADF,
         nr::READ | nr::WRITE | nr::READV | nr::WRITEV if super::sockets::is_socket(a) => {
             return super::sockets::read_or_write(frame);
         }

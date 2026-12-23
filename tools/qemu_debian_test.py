@@ -27,6 +27,7 @@ from qemu_boot_test import (
     INIT_EXITED_MARKER, INIT_FAILED_MARKER, NVME_IMAGE_SIGNATURE, build_qemu_command,
     fastest_accelerator, nvme_image_path, _stop_process, classify_serial_output,
 )
+from qemu_busybox_test import sound_fault
 
 ROOT = Path(__file__).resolve().parents[1]
 IMAGE_SIZE = 2 * 1024 * 1024 * 1024
@@ -92,6 +93,9 @@ PULLED_OUT = (
     b"for second in $(seq 20); do test ! -e /dev/input/event2 && test ! -e /run/udev/data/c13:66"
     b" && grep -q 'event2 .*device removed' /run/window-log && printf 'PA_DEBIAN_%s\\n' PULLED_OUT && break; sleep 1; done\n"
 )
+
+# Debian's program plays a file on the sound card.
+SOUND = b"sh /etc/sound-check && printf 'PA_DEBIAN_%s\\n' SOUND\n"
 
 # QEMU gives the address and names itself as the name server. The file is a link
 # from the disk to the kernel's /proc/net/pnp. The datagram goes
@@ -400,6 +404,9 @@ def run(args: argparse.Namespace) -> str:
             megabytes=6144,
         )
         command[command.index("-serial") + 1] = "stdio"
+        recording = directory / "sound.wav"
+        place = command.index("-audiodev") + 1
+        command[place] = command[place].replace("none", f"wav,path={recording}", 1)
         monitor = directory / "monitor"
         command[command.index("-monitor") + 1] = f"unix:{monitor},server=on,wait=off"
         session = LoginSession()
@@ -483,6 +490,8 @@ def run(args: argparse.Namespace) -> str:
                         if not answers(request, [answer], 60):
                             show_window_log()
                             return "NOT_" + answer.decode().removeprefix("PA_DEBIAN_")
+                    if not answers(SOUND, [b"PA_DEBIAN_SOUND"], 60):
+                        return "NO_SOUND"
                     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as server:
                         server.bind(("127.0.0.1", 0))
                         threading.Thread(target=answer_datagrams, args=(server,), daemon=True).start()
@@ -540,6 +549,12 @@ def run(args: argparse.Namespace) -> str:
                     print(f"https://example.com: {'reached' if reached else 'not reached'}")
                     if not reached:
                         print(last_lines(args.serial_log, 20))
+                # QEMU finishes the recording when it ends.
+                _stop_process(process)
+                fault = sound_fault(recording.read_bytes())
+                if fault is not None:
+                    print(f"The sound is wrong: {fault}")
+                    return "WRONG_SOUND"
                 return "READY"
             finally:
                 _stop_process(process)

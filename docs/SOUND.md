@@ -36,4 +36,6 @@ A waiting program is woken when there is room for as much as it asked for, not f
 each packet.
 
 `make busybox-test` plays a pattern in both ways and compares every frame with the
-recording of QEMU's USB sound card.
+recording of QEMU's USB sound card. `make debian-test` does the same with Debian's
+`aplay`, which plays directly on `hw:0,0`. The usual device of alsa-lib, `default`, mixes the
+sound of several programs in shared memory (System V), which the kernel does not have.

@@ -1,4 +1,5 @@
-//! `/sys`: what programs can learn about the screen, keyboards and mice. And
+//! `/sys`: what programs can learn about the screen, the sound card, keyboards and
+//! mice. And
 //! `/proc/net`, which tells what the network lets this computer use.
 //!
 //! Every directory, file and link is a row of one table. A link holds the row
@@ -49,6 +50,13 @@ pub(super) enum Text {
     Ability(u8, u8),
     /// Special abilities, such as being a touchpad.
     Properties(u8),
+    /// What the sound card is called.
+    CardName,
+    SoundCard,
+    SoundDevice(u8),
+    SoundNumber(u8),
+    SoundKind,
+    Zero,
     /// A file of `proc_files`.
     Process,
 }
@@ -127,7 +135,16 @@ const ABILITIES: [(&[u8], u8); 9] = [
     (b"ev", 0), (b"key", 1), (b"rel", 2), (b"abs", 3), (b"msc", 4), (b"led", 0x11), (b"snd", 0x12),
     (b"ff", 0x15), (b"sw", 5),
 ];
-const ITEMS: usize = INPUTS + DEVICES * PER_INPUT;
+/// The rows of sound. The first two are always there.
+const CLASS_SOUND: usize = INPUTS + DEVICES * PER_INPUT;
+const VIRTUAL_SOUND: usize = CLASS_SOUND + 1;
+const SOUND_CARD: usize = CLASS_SOUND + 2;
+const SOUND_CONTROL: usize = SOUND_CARD + 1;
+const SPEAKER: usize = SOUND_CARD + 2;
+/// The minor numbers of the last two.
+const CONTROL_MINOR: u8 = 0;
+const SPEAKER_MINOR: u8 = 16;
+const ITEMS: usize = SOUND_CARD + 21;
 const _: () = assert!(ITEMS <= u8::MAX as usize);
 
 const fn table() -> [Item; ITEMS] {
@@ -191,6 +208,31 @@ const fn table() -> [Item; ITEMS] {
         }
         number += 1;
     }
+
+    items[CLASS_SOUND] = item(CLASS, b"sound", Directory);
+    items[VIRTUAL_SOUND] = item(VIRTUAL, b"sound", Directory);
+    items[SOUND_CARD] = item(VIRTUAL_SOUND, b"card0", Directory);
+    items[SOUND_CONTROL] = item(SOUND_CARD, b"controlC0", Directory);
+    items[SPEAKER] = item(SOUND_CARD, b"pcmC0D0p", Directory);
+    let next = SPEAKER + 1;
+    items[next] = item(SOUND_CARD, b"uevent", File(Text::SoundCard));
+    items[next + 1] = item(SOUND_CONTROL, b"uevent", File(Text::SoundDevice(CONTROL_MINOR)));
+    items[next + 2] = item(SPEAKER, b"uevent", File(Text::SoundDevice(SPEAKER_MINOR)));
+    items[next + 3] = item(SOUND_CARD, b"id", File(Text::CardName));
+    items[next + 4] = item(SOUND_CARD, b"number", File(Text::Zero));
+    items[next + 5] = item(SOUND_CARD, b"subsystem", link(CLASS_SOUND));
+    items[next + 6] = item(SOUND_CONTROL, b"dev", File(Text::SoundNumber(CONTROL_MINOR)));
+    items[next + 7] = item(SOUND_CONTROL, b"subsystem", link(CLASS_SOUND));
+    items[next + 8] = item(SOUND_CONTROL, b"device", link(SOUND_CARD));
+    items[next + 9] = item(SPEAKER, b"dev", File(Text::SoundNumber(SPEAKER_MINOR)));
+    items[next + 10] = item(SPEAKER, b"subsystem", link(CLASS_SOUND));
+    items[next + 11] = item(SPEAKER, b"device", link(SOUND_CARD));
+    items[next + 12] = item(SPEAKER, b"pcm_class", File(Text::SoundKind));
+    items[next + 13] = item(CLASS_SOUND, b"card0", link(SOUND_CARD));
+    items[next + 14] = item(CLASS_SOUND, b"controlC0", link(SOUND_CONTROL));
+    items[next + 15] = item(CLASS_SOUND, b"pcmC0D0p", link(SPEAKER));
+    items[next + 16] = item(DEV_CHAR, b"116:0", link(SOUND_CONTROL));
+    items[next + 17] = item(DEV_CHAR, b"116:16", link(SPEAKER));
     items
 }
 
@@ -401,6 +443,24 @@ fn file_text(text: Text, keyboard: bool) -> Line {
             line.push_digit(number);
             line.push(b"\n");
         }
+        // Linux tells nothing about the card itself.
+        Text::SoundCard => {}
+        Text::CardName => {
+            line.push(super::sound::ID);
+            line.push(b"\n");
+        }
+        Text::Zero => line.push(b"0\n"),
+        Text::SoundKind => line.push(b"generic\n"),
+        Text::SoundDevice(minor) => {
+            line.push(b"MAJOR=116\nMINOR=");
+            line.push_number(minor.into(), 10);
+            line.push(if minor == CONTROL_MINOR { b"\nDEVNAME=snd/controlC0\n" } else { b"\nDEVNAME=snd/pcmC0D0p\n" });
+        }
+        Text::SoundNumber(minor) => {
+            line.push(b"116:");
+            line.push_number(minor.into(), 10);
+            line.push(b"\n");
+        }
         Text::EventNumber(number) => {
             line.push(b"13:");
             push_minor(&mut line, number);
@@ -469,7 +529,8 @@ fn push_way<const MOST: usize>(line: &mut Line<MOST>, target: usize) {
 fn is_description(row: usize) -> bool {
     matches!(
         body(row),
-        Some(Body::File(Text::FrameBuffer | Text::Card | Text::Input(_) | Text::Event(_)))
+        Some(Body::File(Text::FrameBuffer | Text::Card | Text::Input(_) | Text::Event(_)
+            | Text::SoundCard | Text::SoundDevice(_)))
     )
 }
 
@@ -663,7 +724,8 @@ fn is_there(row: usize) -> bool {
     match row.checked_sub(INPUTS) {
         // Another network has nothing to tell.
         None if row == NETWORK => namespaces::own().network == Network::FIRST,
-        Some(place) => event_files::is_keyboard(place / PER_INPUT).is_some(),
+        Some(place) if row < CLASS_SOUND => event_files::is_keyboard(place / PER_INPUT).is_some(),
+        Some(_) => row < SOUND_CARD || event_files::has_sound(),
         None => row < FRAME_BUFFER || row >= PROC_NET || event_files::has_screen(),
     }
 }
@@ -861,6 +923,21 @@ pub fn tell_about_input(number: usize, is_new: bool, keyboard: bool) {
     }
 }
 
+/// The same for the sound card. The file that controls it comes last, which
+/// says that the others are there.
+#[cfg(target_os = "none")]
+pub fn tell_about_sound(is_new: bool) {
+    const FILES: [usize; 3] = [SPEAKER + 1, SPEAKER + 3, SPEAKER + 2];
+    for index in 0..FILES.len() {
+        let place = if is_new { index } else { FILES.len() - 1 - index };
+        let Some(&row) = FILES.get(place) else { return };
+        if let Some(Body::File(text)) = body(row) {
+            let action = if is_new { &b"add"[..] } else { b"remove" };
+            let _ = tell(row, action, false, file_text(text, false).text());
+        }
+    }
+}
+
 fn tell(row: usize, asked: &[u8], by_program: bool, description: &[u8]) -> Result<(), i64> {
     static mut NUMBER: u64 = 0;
     // SAFETY: system calls run one at a time.
@@ -994,6 +1071,27 @@ mod tests {
     }
 
     #[test]
+    fn the_sound_card_is_told() {
+        for path in [&b"/class/sound/pcmC0D0p"[..], b"/dev/char/116:16", b"/class/sound/card0/pcmC0D0p",
+            b"/class/sound/controlC0/device/../card0/pcmC0D0p", b"/devices/virtual/sound/card0/pcmC0D0p"]
+        {
+            assert_eq!(all(path, true), Some(Ok(SPEAKER)));
+        }
+        let text = |path: &[u8]| match body(all(path, true).unwrap().unwrap()) {
+            Some(Body::File(text)) => file_text(text, false).text().to_vec(),
+            _ => panic!(),
+        };
+        assert_eq!(text(b"/class/sound/pcmC0D0p/uevent"), b"MAJOR=116\nMINOR=16\nDEVNAME=snd/pcmC0D0p\n");
+        assert_eq!(text(b"/class/sound/controlC0/dev"), b"116:0\n");
+        assert_eq!(text(b"/class/sound/card0/id"), b"Headset\n");
+        let row = all(b"/class/sound/card0/uevent", true).unwrap().unwrap();
+        assert_eq!(row, SPEAKER + 1);
+        assert_eq!(news(row, b"change", false, 7, b"").unwrap().text(),
+            &b"change@/devices/virtual/sound/card0\0ACTION=change\0DEVPATH=/devices/virtual/sound/card0\0SUBSYSTEM=sound\0SEQNUM=7\0"[..]);
+        assert_eq!(TABLE.iter().skip(1).filter(|item| item.name[0] == 0).count(), 0);
+    }
+
+    #[test]
     fn the_network_is_told_in_proc() {
         for path in [&b"/proc/net/pnp"[..], b"proc//./net/pnp"] {
             let (top, rest) = start(path).unwrap();
@@ -1046,7 +1144,7 @@ mod tests {
 
     #[test]
     fn wrong_paths_are_refused() {
-        assert_eq!(all(b"/class/sound", true), Some(Err(ENOENT)));
+        assert_eq!(all(b"/class/net", true), Some(Err(ENOENT)));
         assert_eq!(all(b"/class/drm/card0/dev/x", true), Some(Err(ENOTDIR)));
         assert_eq!(all(b"/class/drm/card0/dev/", true), Some(Err(ENOTDIR)));
         assert_eq!(all(b"/class/../..", true), None);
@@ -1082,7 +1180,7 @@ mod tests {
         assert!(keys.text().ends_with(b"e\n"));
         assert!(file_text(Text::Input(0), true).length < LINE_BYTES);
         assert_eq!(file_text(Text::Ability(0, 2), true).text(), b"0\n");
-        assert_eq!(all(b"/class/input/event7/device/capabilities/sw", true), Some(Ok(ITEMS - 1)));
+        assert_eq!(all(b"/class/input/event7/device/capabilities/sw", true), Some(Ok(CLASS_SOUND - 1)));
         assert_eq!(file_text(Text::InputName(0), false).text(), b"USB mouse\n");
     }
 
