@@ -108,19 +108,41 @@ grep -q '^flags.* sse2 ' /proc/cpuinfo || fail "the processor"
 grep -q '^[^ ]* / ext4 ' /proc/mounts || fail "the disk"
 ls -l /proc/ > /tmp/listing 2>&1 || { cat /tmp/listing; fail "its own files"; }
 PROCESSES
+# The programs of Firefox that show pages limit their system calls, and have their
+# own users, network and root. The login test runs this as the user of Firefox.
+cat > "$CONTENT/etc/sandbox-check" <<'SANDBOX'
+hidden=1
+for status in $(grep -ls '^Seccomp:.2$' /proc/[0-9]*/status); do
+    process=${status%/status}
+    missing=
+    grep -q "^Uid:.$(id -u)[^0-9]" $status || missing="$missing user"
+    for space in user net; do
+        found=$(readlink $process/ns/$space) && test "$found" != "$(readlink /proc/self/ns/$space)" || missing="$missing $space"
+    done
+    root=$(readlink $process/root) && test "$root" != / || missing="$missing root"
+    echo "$(cat $process/comm): root $root, not its own:${missing:- nothing}"
+    test -n "$missing" || hidden=0
+done
+exit $hidden
+SANDBOX
 # A Wayland compositor shows the window of a program that keeps drawing. There
 # is no login manager and there are no virtual terminals, so it takes the devices
-# itself.
+# itself. Debian's service for devices lets these two groups use them.
 cat > "$CONTENT/etc/window" <<'WINDOW'
-exec > /run/window-log 2>&1
+install -d -m 700 -o stage7 -g stage7 /run/window
+exec runuser -u stage7 -- /bin/sh /etc/window-user > /run/window-log 2>&1
+WINDOW
+cat > "$CONTENT/etc/window-user" <<'WINDOW'
+id
+ls -l /dev/dri /dev/input
 # EVIOCREVOKE takes the keyboard away from this program: reading then fails with
 # ENODEV. The login test looks for the result.
 perl -e 'open(my $keyboard, "<", "/dev/input/event0") or die $!;
     ioctl($keyboard, 0x40044591, 0) or die $!;
     print defined(sysread($keyboard, my $event, 24)) ? "still there" : "taken away: " . ($! + 0), "\n"'
-export PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root
+export PATH=/usr/bin:/bin HOME=/home/stage7
+cd
 export XDG_RUNTIME_DIR=/run/window WAYLAND_DISPLAY=wayland-1 LIBSEAT_BACKEND=builtin SEATD_VTBOUND=0
-mkdir -m 700 $XDG_RUNTIME_DIR
 weston --backend=drm-backend.so --use-pixman --shell=kiosk-shell.so --socket=$WAYLAND_DISPLAY &
 for second in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
     test -S $XDG_RUNTIME_DIR/$WAYLAND_DISPLAY && break
@@ -133,7 +155,7 @@ kill $!
 MOZ_ENABLE_WAYLAND=1 firefox-esr "$(cat /tmp/page)"
 echo "the browser ended with $?"
 WINDOW
-chroot "$CONTENT" /usr/sbin/useradd -m -s /bin/sh stage7
+chroot "$CONTENT" /usr/sbin/useradd -m -s /bin/sh -G video,input stage7
 # Disposable local QEMU-only account; no network or host credentials.
 printf 'stage7:rust-test\n' | chroot "$CONTENT" /usr/sbin/chpasswd
 ln -s sbin/init "$CONTENT/init"
