@@ -514,6 +514,8 @@ mod tests {
             assert_eq!(ext4_validate_directory(empty.as_ptr(), 0, 4096, 0, 2, 0), 1);
             assert_eq!(ext4_validate_directory(empty.as_ptr(), EXT4_CACHE_BYTES + 1, 4096, 0, 1, 0), 1);
             assert_eq!(ext4_validate_directory(empty.as_ptr(), 0, 4096, 0, 1, 1 << 32), 2);
+            let largest = record(0, 4096, b"", 0).repeat(EXT4_CACHE_BYTES as usize / 4096);
+            assert_eq!(ext4_validate_directory(largest.as_ptr(), EXT4_CACHE_BYTES, 4096, 0, 1, EXT4_CACHE_BYTES), 0);
         }
     }
 
@@ -554,5 +556,146 @@ mod tests {
         block.extend(record(9, 1000, b"x", 1));
         assert_eq!(find_in_block(&block, b"x"), Some(7));
         assert_eq!(find_in_block(&block, b"y"), None);
+    }
+
+    #[test]
+    fn a_used_record_needs_a_known_inode_and_type() {
+        for (inode, count) in [
+            (0, 0), (1, 0), (1, 1), (0x7FFF_FFFF, 0x8000_0000), (0x8000_0000, 0x7FFF_FFFF),
+            (0x8000_0000, 0x8000_0000), (u32::MAX, u32::MAX - 1), (u32::MAX, u32::MAX),
+        ] {
+            for kind in 0..=255 {
+                let data = record(inode, 12, b"x", kind);
+                let known = inode <= count;
+                // Without types on the disk, the byte is the high half of the name's length.
+                assert_eq!(validate(&data, 1024, count, true, 0), u32::from(inode != 0 && !(known && kind <= 7)));
+                assert_eq!(validate(&data, 1024, count, false, 0), u32::from(!(known && kind == 0)));
+            }
+        }
+        // Only a deleted record may have no name or the checksum's mark.
+        for (name, kind) in [(&b""[..], 0), (b"\0", 0), (b"/", 0), (b"", 0xDE)] {
+            assert_eq!(validate(&record(0, 12, name, kind), 1024, 42, false, 0), 0);
+            assert_eq!(validate(&record(1, 12, name, kind), 1024, 42, false, 0), 1);
+        }
+    }
+
+    #[test]
+    fn incomplete_records_and_positions_between_records() {
+        for length in 1..8 {
+            let mut data = record(0, 8, b"", 0);
+            data.resize(8 + length, 0);
+            for cookie in [0, 8, 8 + length as u64] {
+                assert_eq!(validate(&data, 1024, 42, true, cookie), 1);
+            }
+        }
+        // The smallest records, up to the last one.
+        let good = record(0, 8, b"", 0).repeat(4096 / 8 * 16);
+        let mut bad = good.clone();
+        let size = good.len();
+        bad[size - 8..].fill(0);
+        for block in [1024, 2048, 4096] {
+            for (cookie, expected) in [
+                (0, 0), (4, 2), (size as u64 - 8, 0), (size as u64, 0), (size as u64 + 1, 2), ((1 << 32) + 8, 2),
+            ] {
+                assert_eq!(validate(&good, block, 0, true, cookie), expected);
+                assert_eq!(validate(&bad, block, 0, true, cookie), 1);
+            }
+        }
+    }
+
+    #[test]
+    fn a_damaged_later_block_condemns_the_directory() {
+        for size in [1024u16, 2048, 4096] {
+            let mut block = record(42, size - 12, b"x", 0);
+            block.extend(record(0, 12, b"", 0xDE));
+            let data = block.repeat(17);
+            let (block, end) = (u64::from(size), data.len() as u64);
+            for typed in [false, true] {
+                for (cookie, expected) in [
+                    (0, 0), (block - 12, 0), (block, 0), (end - 12, 0), (end, 0),
+                    (1, 2), (block + 12, 2), (end - block + 1, 2), (end + 1, 2), (1 << 32, 2),
+                ] {
+                    assert_eq!(validate(&data, u32::from(size), 42, typed, cookie), expected, "{size} {cookie}");
+                }
+                let mut damaged = data.clone();
+                damaged[(end - block) as usize + 4..][..2].fill(0);
+                assert_eq!(validate(&damaged, u32::from(size), 42, typed, 0), 1);
+            }
+        }
+        // Each field of a record in the second block.
+        let data = record(1, 1024, b"x", 1).repeat(2);
+        assert_eq!(validate(&data, 1024, 42, true, 0), 0);
+        assert_eq!(validate(&data, 1024, 42, false, 0), 1);
+        for (offset, value) in [(1024, 43), (1029, 0), (1030, 0), (1031, 8), (1032, 0), (1032, b'/'), (5, 8)] {
+            let mut damaged = data.clone();
+            damaged[offset] = value;
+            assert_eq!(validate(&damaged, 1024, 42, true, 0), 1, "{offset} {value}");
+        }
+    }
+
+    thread_local! {
+        /// The directory's blocks (`Err` is what the read returns), and the blocks read.
+        static BLOCKS: std::cell::RefCell<(Vec<Result<Vec<u8>, i32>>, Vec<u32>)> = Default::default();
+    }
+
+    unsafe extern "sysv64" fn read_block(_inode: *const u8, logical: u32, scratch: *mut u8) -> i32 {
+        BLOCKS.with(|blocks| {
+            let (blocks, read) = &mut *blocks.borrow_mut();
+            read.push(logical);
+            match &blocks[logical as usize] {
+                Ok(data) => {
+                    // SAFETY: the scratch page is as large as the largest block.
+                    unsafe { core::ptr::copy_nonoverlapping(data.as_ptr(), scratch, data.len()) };
+                    0
+                }
+                Err(status) => *status,
+            }
+        })
+    }
+
+    #[test]
+    fn a_name_is_searched_in_every_block() {
+        #[repr(align(4096))]
+        struct Page([u8; 4096]);
+        let mut page = Box::new(Page([0; 4096]));
+        for size in [1024u16, 2048, 4096] {
+            for typed in [0, 1] {
+                let block = |inode, name: &[u8]| Ok(record(inode, size, name, typed));
+                let set = |index: usize, block| BLOCKS.with(|blocks| blocks.borrow_mut().0[index] = block);
+                BLOCKS.with(|blocks| blocks.borrow_mut().0 = vec![block(2, b"other"); 20]);
+                set(18, block(u32::MAX, b"target"));
+                let stream = DirectoryStream {
+                    block_size: u32::from(size),
+                    inode_count: u32::MAX,
+                    has_filetype: u32::from(typed),
+                    reserved: 0,
+                    read_block: Some(read_block),
+                    scratch: page.0.as_mut_ptr(),
+                };
+                let mut inode = [0u8; 128];
+                inode[..2].copy_from_slice(&0x41EDu16.to_le_bytes());
+                let mut find = |name: &[u8], missing_bytes: u32| {
+                    inode[4..8].copy_from_slice(&(u32::from(size) * 20 - missing_bytes).to_le_bytes());
+                    BLOCKS.with(|blocks| blocks.borrow_mut().1.clear());
+                    // SAFETY: the inode, the name and the stream are valid.
+                    let found = unsafe {
+                        ext4_directory_stream_lookup(inode.as_ptr(), name.as_ptr(), name.len() as u32, &stream)
+                    };
+                    (found, BLOCKS.with(|blocks| blocks.borrow().1.clone()))
+                };
+                let all: Vec<u32> = (0..20).collect();
+                assert_eq!(find(b"target", 0), (i64::from(u32::MAX), all.clone()));
+                assert_eq!(find(b"other", 0), (2, all.clone()));
+                assert_eq!(find(b"missing", 0), (0, all.clone()));
+                assert_eq!(find(b"", 0), (LOOKUP_MAPPING, vec![]));
+                assert_eq!(find(b"target", 1), (LOOKUP_MAPPING, vec![]));
+                for (last, error) in [
+                    (Ok(vec![0; usize::from(size)]), LOOKUP_MALFORMED), (Err(1), LOOKUP_MAPPING), (Err(-1), LOOKUP_TRANSFER),
+                ] {
+                    set(19, last);
+                    assert_eq!(find(b"target", 0), (error, all.clone()));
+                }
+            }
+        }
     }
 }

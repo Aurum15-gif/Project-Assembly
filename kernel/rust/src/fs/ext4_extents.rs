@@ -548,6 +548,10 @@ mod tests {
     }
 
     fn lookup(root: &[u8], logical: u64, blocks: &[(u64, Vec<u8>)]) -> (i64, Vec<u64>) {
+        lookup_in(root, logical, blocks, 1 << 48, 4096)
+    }
+
+    fn lookup_in(root: &[u8], logical: u64, blocks: &[(u64, Vec<u8>)], count: u64, size: u32) -> (i64, Vec<u64>) {
         DISK.with(|d| {
             let mut d = d.borrow_mut();
             d.0 = blocks.iter().cloned().collect();
@@ -555,7 +559,7 @@ mod tests {
         });
         let i = inode(root);
         // SAFETY: test inode and callback.
-        let result = unsafe { ext4_map_extent_block(i.as_ptr(), logical, 1 << 48, 4096, Some(disk_read)) };
+        let result = unsafe { ext4_map_extent_block(i.as_ptr(), logical, count, size, Some(disk_read)) };
         (result, DISK.with(|d| d.borrow().1.clone()))
     }
 
@@ -579,6 +583,135 @@ mod tests {
         assert_eq!(lookup(&root, 0, &[]), (-1, vec![4]));
     }
 
+    /// A node with another header field: the offset and the value.
+    fn header(mut node: Vec<u8>, offset: usize, value: u16) -> Vec<u8> {
+        node[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
+        node
+    }
+
+    const MAGIC: usize = 0;
+    const COUNT: usize = 2;
+    const MAXIMUM: usize = 4;
+
+    #[test]
+    fn the_deepest_tree_reaches_the_last_block() {
+        let (key, blocks_on_disk) = (0xFFFF_8000, 1u64 << 48);
+        let mut blocks: Vec<_> = (1..5).map(|i| (i, node(5 - i as u16, &[(key, 0, i + 1)], 1024))).collect();
+        blocks.push((5, node(0, &[(key, 0x8000, blocks_on_disk - 0x8000)], 1024)));
+        let root = node(5, &[(key, 0, 1)], 60);
+        assert_eq!(
+            lookup_in(&root, 0xFFFF_FFFF, &blocks, blocks_on_disk, 1024),
+            (blocks_on_disk as i64 - 1, vec![1, 2, 3, 4, 5])
+        );
+        assert_eq!(lookup(&node(6, &[(0, 0, 1)], 60), 0, &[]), (-1, vec![]));
+    }
+
+    #[test]
+    fn inline_leaves_and_the_size_of_the_filesystem() {
+        let leaf = node(0, &[(2, 1, 9)], 60);
+        assert_eq!(lookup(&node(0, &[], 60), 0, &[]), (0, vec![]));
+        assert_eq!(lookup(&leaf, 0, &[]), (0, vec![]));
+        assert_eq!(lookup_in(&leaf, 2, &[], 10, 4096), (9, vec![]));
+        assert_eq!(lookup_in(&leaf, 2, &[], 9, 4096), (-1, vec![]));
+        // The extent that is not asked for must also be on the disk.
+        assert_eq!(lookup_in(&node(0, &[(0, 1, 9), (1, 1, 10)], 60), 0, &[], 10, 4096), (-1, vec![]));
+        for size in [0, 512, 3072, 8192] {
+            assert_eq!(lookup_in(&node(0, &[], 60), 0, &[], 1 << 48, size), (-1, vec![]));
+        }
+    }
+
+    #[test]
+    fn an_index_is_checked_whole_before_a_read() {
+        let one = node(1, &[(0, 0, 5)], 60);
+        for root in [
+            node(1, &[], 60), node(1, &[(0, 0, 0)], 60), node(1, &[(0, 0, 5), (0, 0, 6)], 60),
+            node(1, &[(0, 0, 5), (1, 0, 0)], 60), node(1, &[(0, 0, 5), (1, 0, 100)], 60),
+            node(1, &[(0, 0, 5), (1, 0, 1 << 32)], 60),
+            header(one.clone(), MAXIMUM, 5), header(one.clone(), MAGIC, 0), header(one, COUNT, 5),
+        ] {
+            assert_eq!(lookup_in(&root, 0, &[], 100, 4096), (-1, vec![]), "{root:x?}");
+        }
+    }
+
+    #[test]
+    fn a_child_must_fit_between_its_neighbors() {
+        let root = node(2, &[(4, 0, 7), (12, 0, 8)], 60);
+        for bad in [
+            node(0, &[(4, 1, 9)], 4096), node(1, &[], 4096), node(1, &[(4, 0, 7)], 4096),
+            node(1, &[(4, 0, 10), (5, 0, 7)], 4096), node(1, &[(3, 0, 10)], 4096),
+            node(1, &[(5, 0, 10)], 4096), node(1, &[(4, 0, 10), (12, 0, 11)], 4096),
+        ] {
+            assert_eq!(lookup(&root, 4, &[(7, bad)]), (-1, vec![7]));
+        }
+        for bad in [
+            vec![(3, 1, 20)], vec![(5, 1, 20)], vec![(4, 9, 20)], vec![(4, 1, 20), (11, 2, 30)],
+            vec![(4, 1, 7)], vec![(4, 3, 9)],
+        ] {
+            let blocks = [(7, node(1, &[(4, 0, 10)], 4096)), (10, node(0, &bad, 4096))];
+            assert_eq!(lookup(&root, 4, &blocks), (-1, vec![7, 10]), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn child_addresses_differ_in_all_48_bits() {
+        let high = (1 << 32) + 6;
+        let index = |children: [u64; 3]| node(1, &[(0, 0, children[0]), (10, 0, children[1]), (20, 0, children[2])], 60);
+        let blocks = [(high, node(0, &[(20, 1, high + 9)], 4096))];
+        assert_eq!(lookup(&index([6, 70, high]), 20, &blocks), (high as i64 + 9, vec![high]));
+        assert_eq!(lookup(&index([high, 70, high]), 0, &[]), (-1, vec![]));
+        assert_eq!(lookup(&index([6, 70, 70]), 0, &[]), (-1, vec![]));
+    }
+
+    #[test]
+    fn damaged_leaves_are_refused_and_full_ones_are_read() {
+        let root = node(1, &[(0, 0, 4)], 60);
+        for size in [1024usize, 2048, 4096] {
+            let capacity = (size - 12) / 12;
+            let good = (0, 2, 12);
+            let one = node(0, &[good], size);
+            for leaf in [
+                node(0, &[], size), node(1, &[(0, 0, 7)], size),
+                node(0, &[good, (1, 1, 40)], size), node(0, &[good, (2, 0, 40)], size),
+                node(0, &[good, (2, 0x8001, 40)], size), node(0, &[good, (2, 2, 99)], size),
+                node(0, &[good, (2, 1, 0)], size),
+                header(one.clone(), MAGIC, 0), header(one.clone(), MAXIMUM, 0),
+                header(one.clone(), MAXIMUM, capacity as u16 + 1),
+                header(node(0, &[good, (2, 1, 40)], size), MAXIMUM, 1),
+            ] {
+                let result = lookup_in(&root, 0, &[(4, leaf.clone())], 100, size as u32);
+                assert_eq!(result, (-1, vec![4]), "{size} {:x?}", &leaf[..36]);
+            }
+            let entries: Vec<_> = (0..capacity as u32).map(|i| (i * 2, 1, 100 + u64::from(i))).collect();
+            let &(key, _, block) = entries.last().unwrap();
+            let blocks = [(4, node(0, &entries, size))];
+            assert_eq!(lookup_in(&root, u64::from(key), &blocks, 1 << 48, size as u32), (block as i64, vec![4]));
+        }
+    }
+
+    #[test]
+    fn lookups_agree_with_a_flat_list_of_blocks() {
+        let (mut index, mut blocks, mut flat) = (Vec::new(), Vec::new(), HashMap::new());
+        let mut key = 2u32;
+        for child in 0..4u64 {
+            index.push((key, 0, 20 + child));
+            let mut entries = Vec::new();
+            for i in 0..8u64 {
+                let length = (child * 3 + i * 5) % 8 + 1;
+                let first = 1000 * (child + 1) + 10 * i;
+                entries.push((key, length, first));
+                flat.extend((0..length).map(|n| (u64::from(key) + n, first + n)));
+                key += length as u32 + (i as u32 * 7 + child as u32) % 5;
+            }
+            blocks.push((20 + child, node(0, &entries, 2048)));
+        }
+        let root = node(1, &index, 60);
+        for logical in 0..u64::from(key) + 2 {
+            let block = flat.get(&logical).map_or(0, |&block| block as i64);
+            let read = index.iter().rfind(|entry| u64::from(entry.0) <= logical).map(|entry| entry.2);
+            assert_eq!(lookup_in(&root, logical, &blocks, 1 << 48, 2048), (block, Vec::from_iter(read)), "{logical}");
+        }
+    }
+
     #[test]
     fn inline_leaf_needs_no_callback_and_index_does() {
         let i = inode(&node(0, &[(0, 1, 3)], 60));
@@ -589,6 +722,10 @@ mod tests {
         assert_eq!(unsafe { ext4_map_extent_block(i.as_ptr(), 0, 40, 4096, None) }, -1);
         // SAFETY: null inode is rejected.
         assert_eq!(unsafe { ext4_map_extent_block(core::ptr::null(), 0, 40, 4096, None) }, -1);
+        let mut old = inode(&node(0, &[(0, 1, 3)], 60));
+        old[INODE_FLAGS..INODE_FLAGS + 4].fill(0);
+        // SAFETY: an inode without extents is refused.
+        assert_eq!(unsafe { ext4_map_extent_block(old.as_ptr(), 0, 40, 4096, None) }, -1);
     }
 
     #[repr(C, align(4096))]
@@ -629,6 +766,36 @@ mod tests {
         assert_eq!(DISK.with(|d| d.borrow().1.clone()), vec![1, 5, 9, 1]);
         assert_eq!(tags, [0, 1, 0, 0]);
         assert_eq!(&dest.0[..1024], &[b'A'; 1024][..]);
+    }
+
+    #[test]
+    fn cached_blocks_keep_their_size_and_full_address() {
+        let high = (1u64 << 32) + 1;
+        for size in [1024usize, 2048, 4096] {
+            DISK.with(|d| {
+                let mut d = d.borrow_mut();
+                d.0 = [(1, vec![b'A'; size]), (2, vec![b'B'; size]), (high, vec![b'C'; size])].into_iter().collect();
+                d.1.clear();
+            });
+            let mut dest = Box::new(Page([0; 4096]));
+            let mut tags = [0u64; 4];
+            let mut slots = vec![0u8; 4 * 4096];
+            for (block, value, reads) in
+                [(1, b'A', 1), (2, b'B', 2), (1, b'A', 2), (high, b'C', 3), (2, b'B', 3), (1, b'A', 4)]
+            {
+                dest.0.fill(0xA5);
+                // SAFETY: valid test buffers.
+                let status = unsafe {
+                    ext4_read_cached_block(
+                        dest.0.as_mut_ptr(), block, tags.as_mut_ptr(), slots.as_mut_ptr(), size as u32, Some(disk_read),
+                    )
+                };
+                assert_eq!((status, tags[block as usize % 4]), (0, block));
+                assert!(dest.0[..size].iter().all(|&byte| byte == value));
+                assert!(dest.0[size..].iter().all(|&byte| byte == 0xA5));
+                assert_eq!(DISK.with(|d| d.borrow().1.len()), reads);
+            }
+        }
     }
 
     #[test]
@@ -681,5 +848,62 @@ mod tests {
             assert_eq!(read_inode_record(1, &mut reader, Some(disk_read), dp, dp, 0), None);
         }
         assert_eq!(DISK.with(|d| d.borrow().1.clone()), vec![2, 30, 31]);
+    }
+
+    #[test]
+    fn inodes_of_later_groups_need_another_descriptor_block() {
+        let high = (1u64 << 32) + 80;
+        let mut first = vec![0u8; 1024];
+        let mut second = vec![0u8; 1024];
+        first[15 * 64 + 8..][..4].copy_from_slice(&30u32.to_le_bytes());
+        second[8..12].copy_from_slice(&(high as u32).to_le_bytes());
+        second[40..44].copy_from_slice(&((high >> 32) as u32).to_le_bytes());
+        let disk = |block, data: Option<Vec<u8>>| DISK.with(|d| match data {
+            Some(data) => d.borrow_mut().0.insert(block, data),
+            None => d.borrow_mut().0.remove(&block),
+        });
+        DISK.with(|d| d.borrow_mut().0.clear());
+        for (block, data) in [
+            (2, first.clone()), (3, second), (30, vec![b'A'; 1024]), (31, vec![b'B'; 1024]),
+            (high, vec![b'C'; 1024]), (high + 1, vec![b'D'; 1024]),
+        ] {
+            disk(block, Some(data));
+        }
+        let mut reader = InodeReader {
+            block_count: high + 2, gdt_start: 2, inode_count: 272, inodes_per_group: 16,
+            block_size: 1024, inode_size: 128, desc_size: 64, ..Default::default()
+        };
+        let mut pages = Box::new([Page([0; 4096]), Page([0; 4096])]);
+        let [descriptors, inodes] = &mut *pages;
+        let mut check = |inode, value: Option<u8>, reads: &[u64], state: (u64, u64, u32)| {
+            DISK.with(|d| d.borrow_mut().1.clear());
+            // SAFETY: valid test pages; a found record is 128 bytes inside one.
+            let found = unsafe {
+                let record = ext4_read_inode_record(
+                    inode, &mut reader, Some(disk_read), descriptors.0.as_mut_ptr(), inodes.0.as_mut_ptr(),
+                );
+                (!record.is_null()).then(|| core::slice::from_raw_parts(record, 128).to_vec())
+            };
+            assert_eq!(found, value.map(|value| vec![value; 128]), "inode {inode}");
+            assert_eq!(DISK.with(|d| d.borrow().1.clone()), reads, "inode {inode}");
+            assert_eq!((reader.cached_gdt, reader.disk_block, reader.inode_offset), state, "inode {inode}");
+        };
+        check(241, Some(b'A'), &[2, 30], (2, 30, 0));
+        check(256, Some(b'B'), &[31], (2, 31, 896));
+        check(257, Some(b'C'), &[3, high], (3, high, 0));
+        check(272, Some(b'D'), &[high + 1], (3, high + 1, 896));
+        check(273, None, &[], (3, 0, 0));
+        // Group 0 has no inode table.
+        check(1, None, &[2], (2, 0, 0));
+        // A failed read is tried again the next time.
+        check(257, Some(b'C'), &[3, high], (3, high, 0));
+        disk(2, None);
+        check(241, None, &[2], (0, 0, 0));
+        disk(2, Some(first));
+        check(241, Some(b'A'), &[2, 30], (2, 30, 0));
+        disk(31, None);
+        check(256, None, &[31], (2, 0, 0));
+        disk(31, Some(vec![b'B'; 1024]));
+        check(256, Some(b'B'), &[31], (2, 31, 896));
     }
 }

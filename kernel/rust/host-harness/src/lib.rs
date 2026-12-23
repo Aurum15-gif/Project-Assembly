@@ -1,8 +1,5 @@
-//! Host build of self-contained kernel modules for the Python tests.
-//! The `#[no_mangle]` kernel ABI functions are exported unchanged
-//! from a shared library (cdylib).
-
-#![no_std]
+//! Host build of self-contained kernel modules for the tests in `tests/` and,
+//! as a shared library with the unchanged `#[no_mangle]` functions, in Python.
 
 #[path = "../../src/elf64/script.rs"]
 pub mod script;
@@ -448,31 +445,15 @@ pub mod ext4_extents;
 #[no_mangle]
 pub static mut ext4_block_count: u64 = 1 << 48;
 
-#[allow(non_upper_case_globals)]
-#[no_mangle]
-pub static mut ext4_test_cached_extent: [u8; 4096] = [0; 4096];
-
 #[no_mangle]
 pub unsafe extern "sysv64" fn ext4_cached_read_block(page: *mut u8, block: u64) -> i32 {
     // SAFETY: tests that supply an image read every block from it.
     unsafe {
-        if ext4_disk::ext4_host_disk != 0 && !page.is_null() {
-            return ext4_disk::ext4_device_read(page, block, 0) as i32;
+        if ext4_disk::ext4_host_disk == 0 || page.is_null() {
+            return 1;
         }
+        ext4_disk::ext4_device_read(page, block, 0) as i32
     }
-    if block != 20 || page.is_null() {
-        return 1;
-    }
-    // SAFETY: the test harness provides a 4096-byte child extent block, and
-    // the extent mapper supplies its own 4096-byte-aligned destination page.
-    unsafe {
-        core::ptr::copy_nonoverlapping(
-            core::ptr::addr_of!(ext4_test_cached_extent).cast::<u8>(),
-            page,
-            4096,
-        );
-    }
-    0
 }
 
 #[no_mangle]
@@ -643,13 +624,6 @@ pub mod guard_registry;
 
 #[path = "../../src/mm/paging_smp_lock.rs"]
 pub mod paging_smp_lock;
-
-#[panic_handler]
-fn panic(_info: &core::panic::PanicInfo) -> ! {
-    // End the test process at once. A loop would hang the whole run.
-    // SAFETY: raises an illegal-instruction signal and does nothing else.
-    unsafe { core::arch::asm!("ud2", options(noreturn, nomem, nostack)) }
-}
 
 
 // Host-harness substitute for the lock-ownership query used by

@@ -107,8 +107,11 @@ Read this file at the start of every task. Follow the owner's decisions in
 - Do not add tests that merely search source text for expected lines, and do
   not add Python tests that only check a Python copy of a kernel algorithm
   (owner decision, December 2026): such tests never run the kernel code.
-  Test the real code through Rust `cargo test`, the native harness
-  (`tools/rust_harness.py`), executable fixtures, or QEMU.
+  Test the real code with `cargo test`, executable fixtures, or QEMU: one
+  function beside it in `kernel/rust/src`, several parts of the kernel
+  together in `kernel/rust/host-harness/tests`. Python calls the kernel
+  (`tools/rust_harness.py`) only where it needs another program, such as
+  e2fsprogs, to check the result.
 - Do not build or test locally before pushing, and do not install
   toolchains (Rust, QEMU, OVMF) to reproduce CI. GitHub Actions selects affected
   checks for each PR head; pre-checking the same thing is redundant. Push and
@@ -126,9 +129,9 @@ Read this file at the start of every task. Follow the owner's decisions in
 - `boot/` — UEFI bootloader and boot information block.
 - `kernel/` — kernel entry, memory management, firmware discovery, bus,
   processor, syscall, and other kernel subsystems (in `kernel/rust/`).
-- `kernel/rust/` — the Rust kernel crate.
-- `tools/` — build and source audits, native harness tests, test images, and
-  QEMU tests.
+- `kernel/rust/` — the Rust kernel crate, and in `host-harness/` the parts of it
+  that tests run as a normal program.
+- `tools/` — build and source audits, test images, and QEMU tests.
 - `docs/` — how each part works and the rules for changing it.
 - `STATUS.md` — what exists, what is being built, what still needs building.
 
@@ -137,7 +140,7 @@ Read this file at the start of every task. Follow the owner's decisions in
 - A record shared between modules → update its compile-time size and offset
   assertions.
 - A kernel algorithm → add or update a test that runs the real code
-  (`cargo test` or the native harness) for the new behavior.
+  (`cargo test`) for the new behavior.
 - A new or reordered boot serial message → update the markers in the QEMU boot
   test.
 - A subsystem contract or externally visible behavior → update its relevant

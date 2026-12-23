@@ -423,46 +423,6 @@ pub fn kernel_user_pwrite64(fd: u64, buffer: u64, count: u64, offset: u64) -> i6
     }
 }
 
-#[cfg(all(not(test), not(target_os = "none")))]
-#[no_mangle]
-pub extern "sysv64" fn kernel_user_write_host(fd: u64, buffer: u64, count: u64) -> i64 {
-    let mut frame = IrqFrame {
-        rax: super::nr::WRITE,
-        rdi: fd,
-        rsi: buffer,
-        rdx: count,
-        ..IrqFrame::default()
-    };
-    match super::dispatch::kernel_user_dispatch(&mut frame) {
-        COMPLETED => frame.rax as i64,
-        EXIT => frame.rdi as i64,
-        _ => -38,
-    }
-}
-
-#[cfg(all(not(test), not(target_os = "none")))]
-#[no_mangle]
-pub extern "sysv64" fn kernel_user_pwrite64_host(
-    fd: u64,
-    buffer: u64,
-    count: u64,
-    offset: u64,
-) -> i64 {
-    let mut frame = IrqFrame {
-        rax: super::nr::PWRITE64,
-        rdi: fd,
-        rsi: buffer,
-        rdx: count,
-        r10: offset,
-        ..IrqFrame::default()
-    };
-    if super::dispatch::kernel_user_dispatch(&mut frame) == COMPLETED {
-        frame.rax as i64
-    } else {
-        -38
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -171,5 +171,5 @@ Without the requirements, everything still works until the computer is turned of
 
 ## Other tests
 
-`make check-memory` runs the readers on small images, whole and damaged.
+`make check-boot` runs the readers on small images, whole and damaged.
 `make qemu-ext4-test` also starts from several layouts of the disk.

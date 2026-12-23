@@ -200,20 +200,6 @@ pub(crate) fn reset() {
     unsafe { ptr::write_volatile(current_break_pointer(), 0) };
 }
 
-/// Host-only adapter that exercises the production syscall dispatcher.
-#[cfg(all(not(test), not(target_os = "none")))]
-#[no_mangle]
-pub extern "sysv64" fn kernel_user_brk_host(requested: u64) -> i64 {
-    let mut frame = super::IrqFrame::default();
-    frame.rax = super::nr::BRK;
-    frame.rdi = requested;
-    if super::dispatch::kernel_user_dispatch(&mut frame) == 1 {
-        frame.rax as i64
-    } else {
-        -38 // ENOSYS: the dispatcher did not complete this syscall.
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

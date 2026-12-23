@@ -277,49 +277,6 @@ pub fn kernel_user_writev(frame: &mut IrqFrame) -> u32 {
     }
 }
 
-/// Host adapter that exercises the production syscall dispatcher.
-#[cfg(all(not(test), not(target_os = "none")))]
-#[no_mangle]
-pub extern "sysv64" fn kernel_user_writev_host(fd: u64, iovecs: u64, count: u64) -> i64 {
-    let mut frame = super::IrqFrame {
-        rax: super::nr::WRITEV,
-        rdi: fd,
-        rsi: iovecs,
-        rdx: count,
-        ..super::IrqFrame::default()
-    };
-    match super::dispatch::kernel_user_dispatch(&mut frame) {
-        COMPLETED => frame.rax as i64,
-        EXIT => frame.rdi as i64,
-        _ => -38,
-    }
-}
-
-/// Host adapter for the Linux PWRITEV2 position=-1 alias to writev(2).
-#[cfg(all(not(test), not(target_os = "none")))]
-#[no_mangle]
-pub extern "sysv64" fn kernel_user_pwritev2_minus_one_host(
-    fd: u64,
-    iovecs: u64,
-    count: u64,
-    flags: u64,
-) -> i64 {
-    let mut frame = super::IrqFrame {
-        rax: super::nr::PWRITEV2,
-        rdi: fd,
-        rsi: iovecs,
-        rdx: count,
-        r9: flags,
-        r10: u64::MAX,
-        ..super::IrqFrame::default()
-    };
-    match super::dispatch::kernel_user_dispatch(&mut frame) {
-        COMPLETED => frame.rax as i64,
-        EXIT => frame.rdi as i64,
-        _ => -38,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

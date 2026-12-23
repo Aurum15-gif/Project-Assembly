@@ -12,6 +12,7 @@ check-audit:
 
 check-boot:
 	cd kernel/rust && cargo test --locked --quiet
+	cd kernel/rust/host-harness && cargo test --locked --quiet
 	python3 tools/test_abi.py
 	python3 tools/test_relocations.py
 	python3 tools/test_artifact_verifier.py
@@ -33,30 +34,16 @@ check-boot:
 	python3 tools/test_qemu_save.py
 	python3 tools/test_run_qemu.py
 	python3 tools/test_syscalls.py
-	python3 tools/test_ext4_extents.py
-	python3 tools/test_ext4_directory.py
 	python3 tools/test_ext4_namespace.py
 	python3 tools/test_ext4_lookup.py
 	python3 tools/test_ext4_writeback.py
 	python3 tools/test_ext4_boot.py
-	python3 tools/test_pipe_create.py
-	python3 tools/test_io_permissions.py
-	python3 tools/test_futex_extended.py
-	python3 tools/test_lseek.py
-	python3 tools/test_read_syscall.py
-	python3 tools/test_write_syscall.py
-	python3 tools/test_writev_syscall.py
-	python3 tools/test_positional_vector_syscall.py
-	python3 tools/test_capabilities_syscall.py
-	python3 tools/test_brk_syscall.py
 
 check-build-transaction:
 	python3 tools/test_build_transaction.py
 
 check-memory:
 	python3 tools/test_page_allocator.py
-	python3 tools/test_bucket_delta_native.py
-	python3 tools/test_paging_smp.py
 	python3 tools/test_paging_guard.py
 
 doctor:

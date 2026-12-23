@@ -260,12 +260,6 @@ pub extern "sysv64" fn kernel_user_lseek(fd: u64, offset: u64, whence: u64) -> i
     })
 }
 
-#[cfg(all(not(test), not(target_os = "none")))]
-#[no_mangle]
-pub extern "sysv64" fn kernel_user_lseek_host(fd: u64, offset: u64, whence: u64) -> i64 {
-    kernel_user_lseek(fd, offset, whence)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

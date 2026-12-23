@@ -31,9 +31,6 @@ const DT_REG: u8 = 8;
 const DT_LNK: u8 = 10;
 const DT_SOCK: u8 = 12;
 
-#[cfg(all(not(test), not(target_os = "none")))]
-const COMPLETED: u32 = 1;
-
 /// Linux dirent64 size: 19-byte header, name bytes, NUL, then 8-byte padding.
 fn linux_dirent64_length(name_length: u16) -> Option<u16> {
     let unaligned = usize::from(name_length).checked_add(20)?;
@@ -354,23 +351,6 @@ pub fn kernel_user_getdents64(frame: &IrqFrame) -> i64 {
         return written as i64;
     }
     result
-}
-
-/// Native adapter that exercises the production syscall dispatcher.
-#[cfg(all(not(test), not(target_os = "none")))]
-#[no_mangle]
-pub extern "sysv64" fn kernel_user_getdents64_host(fd: u64, buffer: u64, count: u64) -> i64 {
-    let mut frame = IrqFrame {
-        rax: super::nr::GETDENTS64,
-        rdi: fd,
-        rsi: buffer,
-        rdx: count,
-        ..IrqFrame::default()
-    };
-    if super::dispatch::kernel_user_dispatch(&mut frame) != COMPLETED {
-        return -38;
-    }
-    frame.rax as i64
 }
 
 #[cfg(test)]

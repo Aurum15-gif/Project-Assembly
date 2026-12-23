@@ -178,4 +178,50 @@ mod tests {
             assert!(quiescent(0x2000, inventory));
         }
     }
+
+    #[repr(C, align(128))]
+    #[derive(Clone, Copy)]
+    struct Row([u32; 32]);
+
+    fn table(flags: u32, cpu_count: u32, capacity: u32, cpus_pointer: u64) -> Info {
+        Info { flags: AtomicU32::new(flags), cpu_count, capacity, cpus_pointer, ..Info::default() }
+    }
+
+    #[test]
+    fn a_processor_is_found_by_its_whole_number_in_a_ready_table() {
+        let mut rows = [Row([0; 32]); 64];
+        rows[63].0[0] = 0xFFFF_FFFE;
+        let base = rows.as_ptr() as u64;
+        // SAFETY: the rows and each table outlive the call.
+        let find = |table: Info, number| unsafe { paging_smp_find_cpu(&table as *const Info as u64, number) };
+        assert_eq!(find(table(0x1F, 64, 64, base), 0xFFFF_FFFE), base + 63 * CPU_BYTES);
+        assert_eq!(find(table(0x1F, 64, 64, base), 0), base);
+        assert_eq!(find(table(0x1F, 64, 64, base), 0xFE), 0);
+        assert_eq!(find(table(3, 63, 64, base), 0xFFFF_FFFE), 0);
+        for (flags, count, capacity, pointer) in [
+            (1, 1, 1, base), (2, 1, 1, base), (3, 0, 1, base), (3, 2, 1, base),
+            (3, 1, 65, base), (3, 65, 65, base), (3, 1, 1, 0), (3, 1, 1, base + 8),
+            (3, 1, 1, 0u64.wrapping_sub(CPU_BYTES)),
+        ] {
+            assert_eq!(find(table(flags, count, capacity, pointer), 0), 0, "{flags} {count} {capacity} {pointer:#x}");
+        }
+        for address in [0, base + 1, u64::MAX - 7] {
+            // SAFETY: these addresses are refused without a read.
+            assert_eq!(unsafe { paging_smp_find_cpu(address, 0) }, 0);
+        }
+    }
+
+    #[test]
+    fn single_addresses_are_canonical_up_to_the_hole() {
+        for bits in [48, 57] {
+            let half = 1u64 << (bits - 1);
+            let upper = 0u64.wrapping_sub(half);
+            for (address, expected) in [(0, 1), (half - 1, 1), (half, 0), (upper - 1, 0), (upper, 1), (u64::MAX, 1)] {
+                assert_eq!(paging_smp_is_canonical(address, bits), expected, "{address:#x} {bits}");
+            }
+        }
+        for bits in [0, 47, 49, 56, 58, 64, u32::MAX] {
+            assert_eq!(paging_smp_is_canonical(0, bits), 0);
+        }
+    }
 }

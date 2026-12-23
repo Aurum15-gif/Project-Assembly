@@ -431,30 +431,6 @@ pub fn kernel_user_pread64(frame: &mut IrqFrame) -> i64 {
     read_regular_file_at(fd, frame.rsi, frame.rdx, Some(frame.r10))
 }
 
-/// Host adapter that exercises the production pread64 dispatcher.
-#[cfg(all(not(test), not(target_os = "none")))]
-#[no_mangle]
-pub extern "sysv64" fn kernel_user_pread64_host(
-    fd: u64,
-    buffer: u64,
-    count: u64,
-    offset: u64,
-) -> i64 {
-    let mut frame = IrqFrame {
-        rax: super::nr::PREAD64,
-        rdi: fd,
-        rsi: buffer,
-        rdx: count,
-        r10: offset,
-        ..IrqFrame::default()
-    };
-    if super::dispatch::kernel_user_dispatch(&mut frame) == 1 {
-        frame.rax as i64
-    } else {
-        -38
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
