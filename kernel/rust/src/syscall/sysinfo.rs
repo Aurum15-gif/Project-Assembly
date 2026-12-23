@@ -88,7 +88,17 @@ fn allocator_info_pointer() -> *const u8 {
     core::ptr::addr_of!(HOST_PAGE_ALLOCATOR_INFO).cast::<u8>()
 }
 
-/// All pages of memory, and those that nothing uses.
+/// All pages of memory, and those that programs can still get.
+#[cfg(target_os = "none")]
+pub(super) fn pages() -> (u64, u64) {
+    let info = allocator_info_pointer();
+    // SAFETY: the allocator's record has the number at this place, and system
+    // calls run one at a time.
+    let all = unsafe { info.add(TOTAL_PAGES_OFFSET).cast::<u64>().read_unaligned() };
+    (all, crate::mm::user_memory::kernel::free_pages())
+}
+
+#[cfg(not(target_os = "none"))]
 pub(super) fn pages() -> (u64, u64) {
     let info = allocator_info_pointer();
     // SAFETY: the allocator's record has both numbers at these places, and

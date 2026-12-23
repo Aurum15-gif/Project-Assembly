@@ -98,6 +98,9 @@ has to set no-new-privileges. All programs together can have 64 filters with 32,
 steps. Filters cannot pass a call to another program (`SECCOMP_RET_USER_NOTIF`) or to a
 debugger, and nothing is logged.
 
+A program that a processor exception ends is named on the serial port, with the place in
+its file, the address it used and the number of free pages.
+
 The kernel dispatches getuid/geteuid/getgid/getegid and getresuid/getresgid through
 the shared six-word process identity table; getres* validates all output
 ranges before copying the three-word ID triplet.
@@ -351,7 +354,7 @@ requires it for every change to the kernel.
 These parts of a Linux userland are still missing. Later items need most of
 them, so each is built with the first item that does:
 
-- **Memory:** All programs together get up to 1 GiB. `MAP_SHARED` aliases 4 KiB-block ext4 snapshot frames for
+- **Memory:** All programs together get the largest free range of the computer's memory, without what the kernel keeps for itself. `MAP_SHARED` aliases 4 KiB-block ext4 snapshot frames for
   coherent shared I/O and writeback; resizing a
   file that a process has shared-mapped returns `EBUSY`. File contents
   share up to 256 MiB of memory, and those that are saved and that nobody has open

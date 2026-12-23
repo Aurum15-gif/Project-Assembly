@@ -506,8 +506,7 @@ fn push_status(subject: &Subject, output: &mut Output) {
 }
 
 fn push_memory(output: &mut Output) {
-    let (all, _) = sysinfo::pages();
-    let free = memory::free_pages();
+    let (all, free) = sysinfo::pages();
     let mut line = <Line>::EMPTY;
     let mut push = |label: &[u8], pages: u64| {
         line.push(label);

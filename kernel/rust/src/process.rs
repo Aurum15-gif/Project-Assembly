@@ -9,6 +9,8 @@
 //! it: its number is that of the process, and its entry stays until the
 //! process has ended and was collected.
 
+use crate::mm::user_memory::Word;
+
 pub const PROCESSES: usize = 1024;
 pub const INIT: u32 = 1;
 const LAST_PID: u32 = 32767;
@@ -32,9 +34,9 @@ pub enum State {
     /// Continue at this processor time. A signal ends the sleep earlier; the
     /// time that was left then goes to this address, unless it is zero.
     Sleeping(u64, u64),
-    /// Waits for a wake-up of the futex at this physical address with one of
+    /// Waits for a wake-up of the futex with this name with one of
     /// these bits, until this processor time.
-    Futex(u64, u32, u64),
+    Futex(Word, u32, u64),
     /// A wake-up has ended the wait for a futex.
     Woken,
     /// Lent its memory to this child, until the child ends.
@@ -591,7 +593,7 @@ impl Table {
     }
 
     /// Wake up to `count` threads that wait for one of these bits of a futex.
-    pub fn wake(&mut self, futex: u64, bits: u32, count: u32) -> u32 {
+    pub fn wake(&mut self, futex: Word, bits: u32, count: u32) -> u32 {
         let mut woken = 0;
         for step in 1..=self.used {
             let Some(index) = (self.current + step).checked_rem(self.used) else { break };
@@ -605,7 +607,7 @@ impl Table {
     }
 
     /// Let up to `count` threads that wait for one futex wait for another.
-    pub fn requeue(&mut self, from: u64, to: u64, count: u32) -> u32 {
+    pub fn requeue(&mut self, from: Word, to: Word, count: u32) -> u32 {
         let mut moved = 0;
         for process in self.used_mut() {
             if let State::Futex(at, bits, until) = process.state {
@@ -1101,15 +1103,15 @@ mod tests {
             table.add_child(Process::NONE);
         }
         for process in table.processes.iter_mut().filter(|process| process.exists() && process.pid != 1) {
-            process.state = State::Futex(0x40, if process.pid == 4 { 2 } else { 1 }, 90);
+            process.state = State::Futex((0, 0x40), if process.pid == 4 { 2 } else { 1 }, 90);
         }
-        assert_eq!(table.wake(0x44, !0, 9), 0);
-        assert_eq!(table.wake(0x40, !0, 0), 0);
-        assert_eq!(table.wake(0x40, 1, 1), 1);
+        assert_eq!(table.wake((0, 0x44), !0, 9), 0);
+        assert_eq!(table.wake((0, 0x40), !0, 0), 0);
+        assert_eq!(table.wake((0, 0x40), 1, 1), 1);
         assert_eq!(table.find(2).unwrap().state, State::Woken);
-        assert_eq!(table.requeue(0x40, 0x80, 9), 2);
-        assert_eq!(table.wake(0x40, !0, 9), 0);
-        assert_eq!(table.wake(0x80, 2, 9), 1);
+        assert_eq!(table.requeue((0, 0x40), (0, 0x80), 9), 2);
+        assert_eq!(table.wake((0, 0x40), !0, 9), 0);
+        assert_eq!(table.wake((0, 0x80), 2, 9), 1);
         // The one left gives up when its time is over.
         table.current_mut().unwrap().state = State::Sleeping(200, 0);
         for pid in [2, 4] {
@@ -1118,7 +1120,7 @@ mod tests {
             table.current_mut().unwrap().state = State::Sleeping(200, 0);
         }
         assert_eq!(table.switch(89), None);
-        assert_eq!(table.switch(90), Some(State::Futex(0x80, 1, 90)));
+        assert_eq!(table.switch(90), Some(State::Futex((0, 0x80), 1, 90)));
         assert_eq!(table.current().pid, 3);
     }
 

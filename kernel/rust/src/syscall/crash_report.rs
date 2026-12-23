@@ -3,6 +3,7 @@
 
 use super::system_files::Line;
 use super::{ext4_user, getcwd, prctl};
+use crate::mm::user_memory::kernel as memory;
 use crate::process::{fault::Fault, kernel as processes};
 
 fn write(text: &[u8]) {
@@ -50,5 +51,9 @@ pub fn report(fault: &Fault, instruction: u64) {
     write_place(instruction);
     write(b", about 0x");
     write_place(fault.address);
-    write(b"\r\n");
+    let mut line = <Line>::EMPTY;
+    line.push(b"; ");
+    line.push_number(memory::free_pages(), 10);
+    line.push(b" free pages\r\n");
+    write(line.text());
 }

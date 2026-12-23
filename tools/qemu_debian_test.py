@@ -399,6 +399,8 @@ def run(args: argparse.Namespace) -> str:
             # The predecessor of the target PC's card, which has the same rings.
             qemu, esp, code, vars_copy, directory / "serial.log", network_card="rtl8139",
             accelerator=accelerator,
+            # Firefox and its helpers need more than the other tests have.
+            megabytes=6144,
         )
         command[command.index("-serial") + 1] = "stdio"
         monitor = directory / "monitor"

@@ -33,7 +33,7 @@ pub(super) enum Request {
     Disk(u64),
     Sleep(u64),
     /// Wait for a wake-up of this futex with one of these bits.
-    Futex(u64, u32, u64),
+    Futex(Word, u32, u64),
     Yield,
     Lend(u32),
 }

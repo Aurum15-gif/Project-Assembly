@@ -382,8 +382,8 @@ fn errno(error: Error) -> i64 {
 }
 
 /// Choose the address of a mapping of `size` bytes.
-fn place<M: Memory, const WORDS: usize>(
-    space: &AddressSpace<'_, M, WORDS>, hint: u64, size: u64, flags: u64, arena: (u64, u64),
+fn place<M: Memory>(
+    space: &AddressSpace<'_, M>, hint: u64, size: u64, flags: u64, arena: (u64, u64),
 ) -> Result<u64, i64> {
     if size > USER_END {
         return Err(ENOMEM);
@@ -420,8 +420,8 @@ fn place<M: Memory, const WORDS: usize>(
 }
 
 #[cfg(test)]
-fn mmap<M: Memory, const WORDS: usize>(
-    space: &mut AddressSpace<'_, M, WORDS>, frame: &IrqFrame, arena: (u64, u64),
+fn mmap<M: Memory>(
+    space: &mut AddressSpace<'_, M>, frame: &IrqFrame, arena: (u64, u64),
     file: Option<Result<File, i64>>,
     shared_backing: impl FnMut(u64, u64, u64) -> Result<u64, i64>,
 ) -> i64 {
@@ -431,8 +431,8 @@ fn mmap<M: Memory, const WORDS: usize>(
 
 /// `file` is the descriptor's file or the error of looking it up, and `None`
 /// for an anonymous mapping.
-fn mmap_tracked<M: Memory, const WORDS: usize>(
-    space: &mut AddressSpace<'_, M, WORDS>, mappings: &mut FileMappings,
+fn mmap_tracked<M: Memory>(
+    space: &mut AddressSpace<'_, M>, mappings: &mut FileMappings,
     frame: &IrqFrame, arena: (u64, u64), file: Option<Result<File, i64>>,
     mut shared_backing: impl FnMut(u64, u64, u64) -> Result<u64, i64>,
 ) -> i64 {
@@ -510,15 +510,15 @@ fn mmap_tracked<M: Memory, const WORDS: usize>(
 }
 
 #[cfg(test)]
-fn munmap<M: Memory, const WORDS: usize>(
-    space: &mut AddressSpace<'_, M, WORDS>, address: u64, length: u64,
+fn munmap<M: Memory>(
+    space: &mut AddressSpace<'_, M>, address: u64, length: u64,
 ) -> i64 {
     let mut mappings = FileMappings::EMPTY;
     munmap_tracked(space, &mut mappings, address, length)
 }
 
-fn munmap_tracked<M: Memory, const WORDS: usize>(
-    space: &mut AddressSpace<'_, M, WORDS>, mappings: &mut FileMappings,
+fn munmap_tracked<M: Memory>(
+    space: &mut AddressSpace<'_, M>, mappings: &mut FileMappings,
     address: u64, length: u64,
 ) -> i64 {
     if address & PAGE_MASK != 0 || address > USER_END || length > USER_END - address {
@@ -535,8 +535,8 @@ fn munmap_tracked<M: Memory, const WORDS: usize>(
     }
 }
 
-fn mprotect<M: Memory, const WORDS: usize>(
-    space: &mut AddressSpace<'_, M, WORDS>, address: u64, length: u64, protection: u64,
+fn mprotect<M: Memory>(
+    space: &mut AddressSpace<'_, M>, address: u64, length: u64, protection: u64,
 ) -> i64 {
     if address & PAGE_MASK != 0 {
         return EINVAL;
@@ -561,8 +561,8 @@ fn mprotect<M: Memory, const WORDS: usize>(
 
 /// Map pages with the contents of a private file from `from_offset` bytes into
 /// `backing`, or zeros without one.
-fn map_contents<M: Memory, const WORDS: usize>(
-    space: &mut AddressSpace<'_, M, WORDS>, start: u64, end: u64, access: Access,
+fn map_contents<M: Memory>(
+    space: &mut AddressSpace<'_, M>, start: u64, end: u64, access: Access,
     backing: Option<FileMapping>, from_offset: u64,
 ) -> Result<(), Error> {
     let file = backing.map(|backing| {
@@ -573,8 +573,8 @@ fn map_contents<M: Memory, const WORDS: usize>(
 }
 
 #[cfg(test)]
-fn mremap<M: Memory, const WORDS: usize>(
-    space: &mut AddressSpace<'_, M, WORDS>, frame: &IrqFrame, arena: (u64, u64),
+fn mremap<M: Memory>(
+    space: &mut AddressSpace<'_, M>, frame: &IrqFrame, arena: (u64, u64),
 ) -> i64 {
     let mut mappings = FileMappings::EMPTY;
     mremap_tracked(space, &mut mappings, frame, arena)
@@ -583,8 +583,8 @@ fn mremap<M: Memory, const WORDS: usize>(
 /// Resize a mapping, and move it if it may move and cannot grow in place. New
 /// pages have the rights of the last old one and continue what it holds: zeros
 /// or its private file. A shared file mapping moves and shrinks only.
-fn mremap_tracked<M: Memory, const WORDS: usize>(
-    space: &mut AddressSpace<'_, M, WORDS>, mappings: &mut FileMappings,
+fn mremap_tracked<M: Memory>(
+    space: &mut AddressSpace<'_, M>, mappings: &mut FileMappings,
     frame: &IrqFrame, arena: (u64, u64),
 ) -> i64 {
     let (old, old_length, new_length, flags, target) =
@@ -686,8 +686,8 @@ fn mremap_tracked<M: Memory, const WORDS: usize>(
 }
 
 #[cfg(test)]
-fn discard<M: Memory, const WORDS: usize>(
-    space: &mut AddressSpace<'_, M, WORDS>, address: u64, length: u64,
+fn discard<M: Memory>(
+    space: &mut AddressSpace<'_, M>, address: u64, length: u64,
 ) -> i64 {
     let mappings = FileMappings::EMPTY;
     discard_tracked(space, &mappings, address, length)
@@ -695,8 +695,8 @@ fn discard<M: Memory, const WORDS: usize>(
 
 /// `MADV_DONTNEED`: the pages of a private file mapping hold the file's bytes
 /// again, and anonymous pages are zero. Shared pages keep their contents.
-fn discard_tracked<M: Memory, const WORDS: usize>(
-    space: &mut AddressSpace<'_, M, WORDS>, mappings: &FileMappings,
+fn discard_tracked<M: Memory>(
+    space: &mut AddressSpace<'_, M>, mappings: &FileMappings,
     address: u64, length: u64,
 ) -> i64 {
     if address & PAGE_MASK != 0 {
