@@ -27,7 +27,7 @@ from qemu_boot_test import (
     INIT_EXITED_MARKER, INIT_FAILED_MARKER, NVME_IMAGE_SIGNATURE, build_qemu_command,
     fastest_accelerator, nvme_image_path, _stop_process, classify_serial_output,
 )
-from qemu_busybox_test import sound_fault
+from qemu_busybox_test import heard_frames, is_frame, sound_fault
 from usb_microphone import Microphone
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -135,12 +135,33 @@ CLOCK = (
 BROWSE = (
     "echo http://10.0.2.2:{port}/ > /tmp/address && mv /tmp/address /tmp/page && printf 'PA_DEBIAN_%s\\n' BROWSE\n"
 )
+# A key makes the page play the same second of sound as the other programs. A browser
+# allows sound only after the user did something.
 PAGE = b"""<!DOCTYPE html><title>Test page</title><body style="background: red">
 <h1>This page takes its color from the server</h1>
 <script>
-fetch("/color").then(answer => answer.text()).then(color => document.body.style.background = color)
+fetch("/color").then(answer => answer.text()).then(color => document.body.style.background = color);
+async function play() {
+    const context = new AudioContext({sampleRate: 48000});
+    const sound = context.createBuffer(2, 48000, 48000);
+    const [left, right] = [sound.getChannelData(0), sound.getChannelData(1)];
+    for (let number = 0; number < 48000; number++) {
+        const sample = (number * 25717 + 0x8000) % 0x10000 - 0x8000;
+        left[number] = sample / 0x8000;
+        right[number] = (-1 - sample) / 0x8000;
+    }
+    const source = context.createBufferSource();
+    source.buffer = sound;
+    source.connect(context.destination);
+    source.onended = () => fetch("/played");
+    await context.resume();
+    source.start();
+}
+addEventListener("keydown", play, {once: true});
 </script>
 """
+# So many of its frames may be lost if the test's computer is busy.
+LOST_FRAMES = 4800
 
 FILE = b"".join(hashlib.sha256(str(number).encode()).digest() for number in range(250_000))
 
@@ -172,8 +193,11 @@ class PageServer(FileServer):
     """Gives out a page, whose script asks for its color."""
 
     color = b"#000000"
+    played = threading.Event()
 
     def do_GET(self) -> None:
+        if self.path == "/played":
+            self.played.set()
         self.send_response(200)
         body, kind = (PAGE, "text/html") if self.path == "/" else (self.color, "text/plain")
         self.send_header("Content-Type", kind)
@@ -246,6 +270,28 @@ def page_fault(picture: bytes, color: bytes) -> str | None:
         return middle
     colors = {b"#" + pixel.hex().encode() for pixel in middle}
     return None if colors == {color} else f"the middle has {len(colors)} colors, such as {min(colors).decode()}"
+
+
+def page_sound_fault(heard: list[tuple[int, int]], frames: int = 48000) -> tuple[str | None, int]:
+    """What is wrong with the sound of the page, and how many frames were lost. The others
+    have to be right and in order."""
+    number = lost = 0
+    for index, frame in enumerate(heard):
+        if not is_frame(frame, number):
+            # The frames that follow tell where the sound goes on.
+            following = heard[index:index + 8]
+            skipped = next((skipped for skipped in range(1, LOST_FRAMES + 1) if all(
+                is_frame(later, number + skipped + step) for step, later in enumerate(following)
+            )), None)
+            if skipped is None:
+                return f"frame {number} is {frame[0]}, {frame[1]}", lost
+            number += skipped
+            lost += skipped
+        number += 1
+    lost += frames - number
+    if number > frames or lost > LOST_FRAMES:
+        return f"heard {len(heard)} frames instead of {frames}", lost
+    return None, lost
 
 
 def tell_qemu(monitor: Path, order: str) -> str:
@@ -524,6 +570,13 @@ def run(args: argparse.Namespace) -> str:
                                     time.sleep(0.05)
                                     profile.look(monitor)
                                 fault = page_fault(take_picture(monitor, directory / "screen.ppm"), PageServer.color)
+                        shown = time.monotonic() - start
+                        # The first key may come before the page listens.
+                        for _ in range(10):
+                            if fault is not None or PageServer.played.is_set():
+                                break
+                            tell_qemu(monitor, "sendkey a")
+                            PageServer.played.wait(3)
                         server.shutdown()
                     print(f"Firefox started. The first processor was here:")
                     print(profile.report((ROOT / "build/kernel.map").read_text(), args.serial_log.read_text("utf-8", "replace")))
@@ -531,6 +584,12 @@ def run(args: argparse.Namespace) -> str:
                         print(f"Firefox does not show the page: {fault}")
                         show_window_log()
                         return "NO_PAGE"
+                    print(f"Firefox started and showed the page after {shown:.1f} s")
+                    if not PageServer.played.is_set():
+                        print("The page did not play its sound")
+                        answers(b"tail -n 60 /run/window/sound-log\n", [b"-"], 10)
+                        show_window_log()
+                        return "NO_PAGE_SOUND"
                     # By now a clock with a wrong speed is wrong, too.
                     lead = chip_lead(monitor)
                     print(f"QEMU's clock chip is {lead * 1000:.0f} ms ahead of this computer")
@@ -540,7 +599,6 @@ def run(args: argparse.Namespace) -> str:
                         late = answers(b"", [b"PA_DEBIAN_CLOCK"], 100)
                         print(f"{'An' if late else 'No'} answer after {time.monotonic() - asked:.0f} s")
                         return "WRONG_CLOCK"
-                    print(f"Firefox started and showed the page after {time.monotonic() - start:.1f} s")
                     restricted = answers(RESTRICTED, [b"PA_DEBIAN_RESTRICTED"], 20)
                     print(last_lines(args.serial_log, 12))
                     if not restricted:
@@ -554,10 +612,16 @@ def run(args: argparse.Namespace) -> str:
                         print(last_lines(args.serial_log, 20))
                 # QEMU finishes the recording when it ends.
                 _stop_process(process)
-                fault = sound_fault(recording.read_bytes())
+                heard = heard_frames(recording.read_bytes())
+                fault = sound_fault(heard[:48000])
                 if fault is not None:
-                    print(f"The sound is wrong: {fault}")
+                    print(f"The sound of aplay is wrong: {fault}")
                     return "WRONG_SOUND"
+                fault, lost = page_sound_fault(heard[48000:])
+                print(f"{lost} of 48000 frames of the page's sound were lost")
+                if fault is not None:
+                    print(f"The sound of the page is wrong: {fault}")
+                    return "WRONG_PAGE_SOUND"
                 return "READY"
             finally:
                 _stop_process(process)

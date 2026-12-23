@@ -14,15 +14,16 @@ native builds replace transactionally. `make clean` removes build outputs, not t
 fixture; remove the cache separately when desired.
 
 The 2 GiB ext4 fixture uses Debian bookworm amd64 minbase at archive snapshot
-20250115T000000Z, with stock sysvinit, getty, login, shell, udev, weston, Firefox ESR
-and alsa-utils binaries. Only the fixture configuration is changed: /init points to /sbin/init, inittab
+20250115T000000Z, with stock sysvinit, getty, login, shell, udev, weston, Firefox ESR,
+PipeWire, WirePlumber and alsa-utils binaries. Only the fixture configuration is changed: /init points to /sbin/init, inittab
 runs `/etc/device-news` and starts a serial getty, and a disposable non-root account is
 provisioned. `device-news` lets `udevadm monitor` listen for news about the screen while
 `udevadm trigger` announces all devices. Then it starts Debian's udev service and lets
 it look at the screen, the sound card, the keyboard and the mouse. `/etc/window` starts the Wayland
 compositor weston with software drawing, and a program that draws in a window all the
 time. They and Firefox run as the disposable account, which the groups `video`,
-`input` and `audio` let use the screen, the input devices and the sound card. When the test names a page in `/tmp/page`, Firefox takes that program's
+`input` and `audio` let use the screen, the input devices and the sound card. When the test names a page in `/tmp/page`, `/etc/sound-service`
+starts PipeWire, which owns the sound card from then on, and Firefox takes that program's
 place. `/etc/resolv.conf` leads to `/proc/net/pnp`, where the kernel names the name
 servers. The image pins the package source and filesystem geometry/IDs, but password
 salt and host-tool-generated metadata are not byte-reproducible. Do not deploy this
@@ -46,14 +47,18 @@ test ends with NOT_PLUGGED_IN or NOT_PULLED_OUT. `/etc/sound-check` asks the ude
 about the sound card, plays a file with `aplay` and records the harness's USB microphone
 with `arecord` for a second, whose frames have numbers; if that fails, the test ends with
 NO_SOUND. After everything else, each frame of the file must be in the recording of
-QEMU's sound card, or the test ends with WRONG_SOUND. Then `/etc/resolv.conf` must name
+QEMU's sound card, or the test ends with WRONG_SOUND. The frames of the page must follow
+in order; up to 100 ms of them may be missing, because a busy computer can be too late, and
+the test says how many. Otherwise it ends with WRONG_PAGE_SOUND. Then `/etc/resolv.conf` must name
 QEMU's name server, and a program sends a UDP datagram to the harness and prints the
 answer; if that fails, the test ends with NO_NETWORK. Then `curl` gets the certificate
 of a server in the harness, downloads 8 MB from it with HTTPS and sends them back; both
 sides compare the contents, and a difference ends the test with NO_DOWNLOAD. Then
 Firefox opens a page of the harness. The page's script asks the harness for a color, a
 new one in each test, and the middle of the screen must take exactly this color within
-five minutes (`--page-timeout`); if not, the test ends with NO_PAGE. By then some
+five minutes (`--page-timeout`); if not, the test ends with NO_PAGE. Then the harness presses a key, and the page plays a second of
+sound, whose frames have numbers; if the page does not say that it has finished, the test
+ends with NO_PAGE_SOUND and shows what PipeWire said. By then some
 minutes have passed, and the guest's clock must still agree with QEMU's clock chip,
 where the kernel got the time, and may be at most 0.3 seconds behind it; if not, the
 test ends with WRONG_CLOCK. `/etc/sandbox-check` looks for a program of Firefox that runs

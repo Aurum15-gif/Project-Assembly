@@ -71,20 +71,29 @@ def picture_fault(ppm: bytes) -> str | None:
     return None
 
 
-def sound_fault(recording: bytes, frames: int = 48000) -> str | None:
-    """What is wrong with the sound, which follows the pattern of the program."""
-    # The volume that QEMU's sound card starts with.
-    volume = 240 / 255
+def heard_frames(recording: bytes) -> list[tuple[int, int]]:
+    """The frames that are not silent."""
     samples = array("h", recording[44:len(recording) - len(recording) % 4])
     if sys.byteorder == "big":
         samples.byteswap()
-    heard = [pair for pair in zip(samples[::2], samples[1::2]) if pair != (0, 0)]
+    return [pair for pair in zip(samples[::2], samples[1::2]) if pair != (0, 0)]
+
+
+def is_frame(heard: tuple[int, int], number: int) -> bool:
+    """Whether this is the frame with this number of the programs' pattern."""
+    # The volume that QEMU's sound card starts with.
+    volume = 240 / 255
+    sample = (number * 25717 + 0x8000) % 0x10000 - 0x8000
+    return abs(heard[0] - sample * volume) <= 1 and abs(heard[1] - (-1 - sample) * volume) <= 1
+
+
+def sound_fault(heard: list[tuple[int, int]], frames: int = 48000) -> str | None:
+    """What is wrong with the sound, which follows the pattern of the program."""
     if len(heard) != frames:
         return f"heard {len(heard)} frames instead of {frames}"
-    for number, (left, right) in enumerate(heard):
-        sample = (number * 25717 + 0x8000) % 0x10000 - 0x8000
-        if abs(left - sample * volume) > 1 or abs(right - (-1 - sample) * volume) > 1:
-            return f"frame {number} is {left}, {right} instead of {sample}"
+    for number, frame in enumerate(heard):
+        if not is_frame(frame, number):
+            return f"frame {number} is {frame[0]}, {frame[1]}"
     return None
 
 
@@ -174,7 +183,7 @@ def run_busybox_test(
         fault = picture_fault(screenshot.read_bytes() if screenshot.is_file() else b"")
         if fault is not None:
             return BusyBoxTestResult(False, "WRONG_PICTURE", fault, boot.serial_log, boot.stderr_log)
-        fault = sound_fault(recording.read_bytes() if recording.is_file() else b"")
+        fault = sound_fault(heard_frames(recording.read_bytes() if recording.is_file() else b""))
         if fault is not None:
             return BusyBoxTestResult(False, "WRONG_SOUND", fault, boot.serial_log, boot.stderr_log)
         return BusyBoxTestResult(
