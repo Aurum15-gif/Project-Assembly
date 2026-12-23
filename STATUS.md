@@ -432,8 +432,9 @@ it has not been tried.
 ### 4. Firefox
 
 Firefox shows a page from the network in a weston window and runs its script. It
-runs as root and without its sandbox, because the kernel has no user
-namespaces: it is not safe for browsing yet. Its settings and history are saved on the disk. It shows its first page after about a quarter of a minute on a real
+runs as root, and only half of its sandbox works: the programs that show pages limit
+their system calls with `seccomp`, but the kernel has no user
+namespaces to hide files and other programs from them. It is not safe for browsing yet. Its settings and history are saved on the disk. It shows its first page after about a quarter of a minute on a real
 processor in GitHub Actions, and after minutes on an emulated one.
 
 **Test:** Firefox loads a page in QEMU (virtio-gpu, software rendering).
