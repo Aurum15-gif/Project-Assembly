@@ -62,6 +62,7 @@ pub mod adjtimex;
 pub mod prctl_name;
 pub mod prctl;
 pub mod proc_files;
+pub mod ptrace;
 pub mod groups;
 pub mod utsname;
 pub mod terminal;

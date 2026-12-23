@@ -635,13 +635,18 @@ pub fn pause() -> i64 {
     EINTR
 }
 
-/// `kill` and its relatives, with the `si_code` that names the call.
-pub fn send_signal(receivers: Selection, signal: u32, code: i32) -> i64 {
+/// `kill` and its relatives, with the `si_code` that names the call and a value.
+pub fn send_signal(receivers: Selection, signal: u32, code: i32, status: u64) -> i64 {
+    let sender = Sender { code, pid: table().current().pid, uid: credentials::users()[0], status };
+    send_signal_as(receivers, signal, sender)
+}
+
+/// The same with everything that the receiver gets to know.
+pub fn send_signal_as(receivers: Selection, signal: u32, sender: Sender) -> i64 {
     const CAP_KILL: u32 = 5;
     let [real, effective, _] = credentials::users();
     let caller = credentials::caller();
     let table = table();
-    let sender = Sender { code, pid: table.current().pid, uid: real, status: 0 };
     table.send(receivers, signal, sender, |process| {
         [real, effective].iter().any(|user| *user == process.real_user || *user == process.saved_user)
             || namespaces::has(&caller, process.namespaces.users, CAP_KILL)
@@ -930,6 +935,16 @@ pub fn take_fault(frame: &mut IrqFrame, fault: &Fault) -> Option<Next> {
         crash_report::report(fault, frame.rip);
     }
     Some(go_on(table, frame, Err(End { status: ending, alone: false }), false))
+}
+
+/// The registers with which a thread that is not running will go on, the base of its
+/// own variables, and the part of the floating-point registers that has a fixed form.
+pub fn saved_registers(thread: &Process) -> (&'static IrqFrame, u64, &'static [u8; 512]) {
+    // SAFETY: the frame of a thread that was parked, which `save` or `create` has
+    // filled. It does not run before the system call in progress has ended.
+    let registers = unsafe { &*(memory::alias(thread.registers) as *const Registers) };
+    let floating_point = registers.floating_point.0.first_chunk().unwrap_or(&[0; 512]);
+    (&registers.frame, registers.fs_base, floating_point)
 }
 
 /// Let the running process go on in this state, or end it with this status,
@@ -1539,6 +1554,8 @@ pub fn wait4(pid: i32, status: u64, options: u32, usage: u64) -> i64 {
 pub fn waitid(kind: u32, id: u32, info: u64, options: u32, usage: u64) -> i64 {
     const CLD_EXITED: u32 = 1;
     const CLD_KILLED: u32 = 2;
+    const CLD_TRAPPED: u32 = 4;
+    let is_stop = |&(_, status): &(u32, u32)| status & 0xff == 0x7f;
     let table = table();
     let children = match kind {
         0 => Selection::Any,
@@ -1548,7 +1565,8 @@ pub fn waitid(kind: u32, id: u32, info: u64, options: u32, usage: u64) -> i64 {
     };
     let found = match table.wait(children, false) {
         Ok(found) if options & WEXITED != 0 => found,
-        Ok(_) => None,
+        // Who stops a thread is told in any case.
+        Ok(found) => found.filter(is_stop),
         Err(error) => return error,
     };
     if found.is_none() && options & WNOHANG == 0 {
@@ -1568,8 +1586,11 @@ pub fn waitid(kind: u32, id: u32, info: u64, options: u32, usage: u64) -> i64 {
         clear(info, SIGINFO_BYTES);
         if let Some((pid, status)) = found {
             let signal = status & 0x7f;
-            let (code, value) =
-                if signal == 0 { (CLD_EXITED, status >> 8) } else { (CLD_KILLED, signal) };
+            let (code, value) = match signal {
+                0 => (CLD_EXITED, status >> 8),
+                0x7f => (CLD_TRAPPED, status >> 8),
+                _ => (CLD_KILLED, signal),
+            };
             for (offset, word) in [(0, SIGCHLD), (8, code), (16, table.shown(pid)), (24, value)] {
                 // SAFETY: inside the record checked above.
                 unsafe { (info.wrapping_add(offset) as *mut u32).write_unaligned(word) };

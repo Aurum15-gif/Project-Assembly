@@ -235,6 +235,19 @@ pub(super) fn open_system_file(row: usize, only_path: bool, access: u32, flags: 
     create(Kind::System(System { row, position: 0, only_path, access }), flags)
 }
 
+/// `pread64` on something in `/sys` or `/proc`. `None` for other files.
+pub(super) fn read_system_file_at(state: u32, mut position: u64, buffer: u64, room: u64) -> Option<i64> {
+    const EBADF: i64 = -9;
+    if state & FD_EVENT_FILE == 0 {
+        return None;
+    }
+    match file(state)?.kind {
+        Kind::System(file) if file.only_path || file.access == 1 => Some(EBADF),
+        Kind::System(file) => Some(super::system_files::read(file.row, &mut position, buffer, room)),
+        _ => None,
+    }
+}
+
 /// What such a file is, as `/proc` tells it.
 #[cfg(target_os = "none")]
 pub(super) fn push_kind(state: u32, line: &mut super::system_files::Line) {
@@ -1047,11 +1060,15 @@ fn read_signals(wanted: u64, buffer: u64, length: u64) -> i64 {
 /// A `siginfo_t` as a `struct signalfd_siginfo`.
 #[cfg(any(test, target_os = "none"))]
 fn signal_record(info: [u32; 32]) -> [u32; 32] {
-    let [signal, errno, code, _, pid, user, status, ..] = info;
+    let [signal, errno, code, _, pid, user, status, high, ..] = info;
     let mut record = [0; 32];
     let first = [signal, errno, code, pid, user, 0, 0, 0, 0, 0, status];
     for (slot, word) in record.iter_mut().zip(first) {
         *slot = word;
+    }
+    // A program sent it and may have sent a value along.
+    if (code as i32) < 0 {
+        [record[11], record[12], record[13]] = [status, status, high];
     }
     record
 }

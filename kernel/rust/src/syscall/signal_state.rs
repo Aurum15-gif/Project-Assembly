@@ -14,6 +14,7 @@ const SIG_UNBLOCK: u64 = 1;
 const SIG_SETMASK: u64 = 2;
 const UNBLOCKABLE_MASK: u64 = (1u64 << (SIGKILL - 1)) | (1u64 << (SIGSTOP - 1));
 
+const ERRNO_EPERM: i64 = -1;
 const ERRNO_EFAULT: i64 = -14;
 const ERRNO_EINVAL: i64 = -22;
 
@@ -234,7 +235,19 @@ fn ignored_by_default(signal: u64) -> bool {
     matches!(signal, 17..=23 | 28)
 }
 
-/// `kill`, `tkill` and `tgkill`. A signal that ends the caller does so at
+/// What a program tells about a signal that it sends: the code, two numbers and a
+/// value, from its `siginfo_t`.
+fn read_information(address: u64) -> Option<(i32, [u32; 2], u64)> {
+    if kernel_user_range_readable(address, 128) == 0 {
+        return None;
+    }
+    // SAFETY: just checked; user memory may be unaligned.
+    let words = unsafe { (address as *const [u32; 8]).read_unaligned() };
+    let [_, _, code, _, pid, uid, low, high] = words;
+    Some((code as i32, [pid, uid], u64::from(high) << 32 | u64::from(low)))
+}
+
+/// `kill`, `tkill`, `tgkill`, `rt_sigqueueinfo` and `rt_tgsigqueueinfo`. A signal that ends the caller does so at
 /// once; the others are acted on when the call returns.
 pub(super) fn send(frame: &IrqFrame) -> Delivery {
     const ESRCH: i64 = -3;
@@ -243,10 +256,20 @@ pub(super) fn send(frame: &IrqFrame) -> Delivery {
     let (signal, pid, code) = match frame.rax {
         nr::KILL => (frame.rsi, frame.rdi as i32, 0),
         nr::TKILL => (frame.rsi, frame.rdi as i32, SI_TKILL),
-        nr::TGKILL => (frame.rdx, frame.rsi as i32, SI_TKILL),
+        nr::TGKILL | nr::RT_TGSIGQUEUEINFO => (frame.rdx, frame.rsi as i32, SI_TKILL),
+        nr::RT_SIGQUEUEINFO => (frame.rsi, frame.rdi as i32, 0),
         _ => return Delivery::Return(ERRNO_EINVAL),
     };
-    let one = frame.rax != nr::KILL;
+    let information = match frame.rax {
+        nr::RT_SIGQUEUEINFO => Some(read_information(frame.rdx)),
+        nr::RT_TGSIGQUEUEINFO => Some(read_information(frame.r10)),
+        _ => None,
+    };
+    if information == Some(None) {
+        return Delivery::Return(ERRNO_EFAULT);
+    }
+    let (code, numbers, value) = information.flatten().unwrap_or((code, [0; 2], 0));
+    let one = !matches!(frame.rax, nr::KILL | nr::RT_SIGQUEUEINFO);
     let own = if one { super::task_identity::own_tid() } else { super::task_identity::own_pid() } as i32;
     if signal > SIGNAL_COUNT_U64 || (one && pid <= 0) {
         return Delivery::Return(ERRNO_EINVAL);
@@ -255,7 +278,16 @@ pub(super) fn send(frame: &IrqFrame) -> Delivery {
     let process = crate::process::kernel::find_thread(pid as u32).map(|thread| thread.pid as i32);
     #[cfg(not(target_os = "none"))]
     let process = Some(pid);
-    if frame.rax == nr::TGKILL && process != Some(frame.rdi as i32) {
+    if information.is_some() {
+        if pid <= 0 {
+            return Delivery::Return(ESRCH);
+        }
+        // Only the kernel and `kill` say to others what they are.
+        if (code >= 0 || code == SI_TKILL) && process != Some(super::task_identity::own_pid() as i32) {
+            return Delivery::Return(if process.is_some() { ERRNO_EPERM } else { ESRCH });
+        }
+    }
+    if matches!(frame.rax, nr::TGKILL | nr::RT_TGSIGQUEUEINFO) && process != Some(frame.rdi as i32) {
         return Delivery::Return(ESRCH);
     }
 
@@ -276,15 +308,21 @@ pub(super) fn send(frame: &IrqFrame) -> Delivery {
     }
     #[cfg(target_os = "none")]
     return Delivery::Return({
-        use crate::process::{kernel, Selection};
+        use crate::process::{kernel, Selection, Sender};
         let group = super::task_identity::current(super::task_identity::PGID_OFFSET, 0) as u32;
         let receivers = if one { Selection::Thread(pid as u32) } else { Selection::from_argument(pid, group) };
-        kernel::send_signal(receivers, signal as u32, code)
+        if code > 0 {
+            // It speaks of a fault, for example, and not of a sender.
+            let [pid, uid] = numbers;
+            kernel::send_signal_as(receivers, signal as u32, Sender { code, pid, uid, status: value })
+        } else {
+            kernel::send_signal(receivers, signal as u32, code, value)
+        }
     });
     // Outside the kernel there is one process and nothing is delivered.
     #[cfg(not(target_os = "none"))]
     {
-        let _ = code;
+        let _ = (numbers, value);
         Delivery::Return(if !matches!(pid, 0 | 1) { ESRCH } else if signal == 0 { 0 } else { -38 })
     }
 }
@@ -295,7 +333,7 @@ pub(super) fn raise_handled(signal: u64) {
     if kernel_user_signal_handler(signal) > 1 {
         use crate::process::{kernel, Selection};
         let own = super::task_identity::own_tid() as u32;
-        kernel::send_signal(Selection::Thread(own), signal as u32, 0);
+        kernel::send_signal(Selection::Thread(own), signal as u32, 0, 0);
     }
 }
 

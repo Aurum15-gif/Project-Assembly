@@ -99,6 +99,11 @@ test $code -eq 0 || { echo "timer and signal check $code failed"; exit 64; }
 /tests/thread keep-locks
 code=$?
 test $code -eq 0 || { echo "file lock check $code failed"; exit 108; }
+/tests/thread browse-another
+code=$?
+test $code -eq 0 || { echo "ptrace check $code failed"; exit 132; }
+test "$(/bin/busybox od -An -tu8 -w16 /proc/self/auxv | /bin/busybox tail -n 1 | /bin/busybox tr -s ' ')" = ' 0 0' || exit 133
+/bin/busybox grep -q "^Groups:	.* $" /proc/self/status || exit 134
 /tests/thread sockets
 code=$?
 test $code -eq 0 || { echo "socket check $code failed"; exit 65; }

@@ -56,7 +56,7 @@ const _: () = {
 /// `siginfo_t` for this signal.
 pub fn information(signal: u32, sender: Sender) -> [u32; 32] {
     let mut info = [0; 32];
-    let words = [signal, 0, sender.code as u32, 0, sender.pid, sender.uid, sender.status];
+    let words = [signal, 0, sender.code as u32, 0, sender.pid, sender.uid, sender.status as u32, (sender.status >> 32) as u32];
     for (slot, word) in info.iter_mut().zip(words) {
         *slot = word;
     }

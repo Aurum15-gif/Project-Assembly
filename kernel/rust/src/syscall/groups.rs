@@ -47,6 +47,16 @@ fn group_count_mut_pointer() -> *mut u32 {
     address!(kernel_user_group_count, *mut u32)
 }
 
+/// Where the calling process keeps how many groups it has, and the groups.
+#[cfg(target_os = "none")]
+pub(super) fn addresses() -> [u64; 2] {
+    [group_count_pointer() as u64, group_array_pointer() as u64]
+}
+
+/// The groups of a process, from its count and its list.
+#[cfg(target_os = "none")]
+pub(super) type List = [u32; GROUPS_CAPACITY as usize];
+
 /// Exercise the real setgroups validation transaction with an explicit
 /// effective capability set. Used by the syscall adapter and unit tests.
 fn setgroups_with_state(

@@ -345,7 +345,7 @@ mod kernel {
         let Some(file) = super::super::ext4_user::mapping_index(program.0) else { return };
         records.start_program(file);
         // SAFETY: guaranteed by the caller.
-        [records.arguments, records.environment] = unsafe { texts(args, stack_top) };
+        [records.arguments, records.environment, records.vector] = unsafe { texts(args, stack_top) };
         for (row, segments) in core::iter::once(program).chain(interpreter) {
             // The rows must not be used for other files while the process runs.
             read_ext4::mark_private_mapping(row);

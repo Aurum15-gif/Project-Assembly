@@ -74,6 +74,10 @@ const GETPPID: u64 = 110;
 const TIMES: u64 = 100;
 const SETUID: u64 = 105;
 const PRCTL: u64 = 157;
+const PTRACE: u64 = 101;
+const RT_SIGQUEUEINFO: u64 = 129;
+const RT_TGSIGQUEUEINFO: u64 = 297;
+const NANOSLEEP: u64 = 35;
 const PARENT_SIGNAL: u64 = 1;
 const TAKE_ORPHANS: u64 = 36;
 const SECCOMP: u64 = 317;
@@ -971,6 +975,25 @@ fn check_event_files() -> ! {
     require(call(READ, [signals, record.as_mut_ptr() as u64, 128, 0, 0, 0]) == 128, 130);
     require(u64::from(record[0]) == SIGUSR1 && u64::from(record[3]) == own, 131);
     require(look(epoll, 0).is_none(), 132);
+
+    // A signal with a value, and one that speaks of something else than a sender.
+    let queue = |call_number: u64, process: u64, code: i32| {
+        let mut information = [0u32; 32];
+        information[2] = code as u32;
+        information[4..8].copy_from_slice(&[own as u32, 0, 0x5678, 0x1234]);
+        let address = information.as_ptr() as u64;
+        match call_number {
+            RT_SIGQUEUEINFO => call(RT_SIGQUEUEINFO, [process, SIGUSR1, address, 0, 0, 0]),
+            _ => call(RT_TGSIGQUEUEINFO, [process, process, SIGUSR1, address, 0, 0]),
+        }
+    };
+    for (number, code) in [(RT_SIGQUEUEINFO, -1), (RT_TGSIGQUEUEINFO, -1), (RT_TGSIGQUEUEINFO, 1)] {
+        require(queue(number, own, code) == 0, 133);
+        require(call(READ, [signals, record.as_mut_ptr() as u64, 128, 0, 0, 0]) == 128, 134);
+        require(record[2] == code as u32 && u64::from(record[3]) == own && record[10] == 0x5678, 135);
+        require(code > 0 || record[12..14] == [0x5678, 0x1234], 136);
+        require(queue(number, 1, 0) == -1 && queue(number, 99999, -1) == -3, 137);
+    }
     exit(0)
 }
 
@@ -1537,6 +1560,103 @@ fn check_orphans() {
     });
 }
 
+const KEPT: u64 = 0x5AFE_C0DE;
+
+/// Count without any system call, with a known number in a register.
+extern "sysv64" fn count_alone() -> ! {
+    // SAFETY: both words are live, and the thread ends afterwards.
+    unsafe {
+        asm!("mov r12, {kept}", "2:", "inc qword ptr [{count}]", "cmp dword ptr [{gate}], 0", "je 2b",
+            kept = in(reg) KEPT, count = in(reg) COUNT.as_ptr(), gate = in(reg) GATE.as_ptr(), out("r12") _,
+            options(nostack));
+    }
+    end_thread()
+}
+
+/// Look into another program the way a crash reporter does: stop its threads, read
+/// their registers and memory, and let them go on.
+fn look_into_another() -> ! {
+    const PEEK_DATA: u64 = 2;
+    const GET_REGISTERS: u64 = 12;
+    const ATTACH: u64 = 16;
+    const DETACH: u64 = 17;
+    const GET_SET: u64 = 0x4204;
+    const ALL: u64 = 0x4000_0000;
+    let trace = |request: u64, thread: u64, address: u64, data: u64| call(PTRACE, [request, thread, address, data, 0, 0]);
+    let sleep = || call(NANOSLEEP, [[0u64, 20_000_000].as_ptr() as u64, 0, 0, 0, 0, 0]);
+    let mut ends = [0u32; 2];
+    require(call(PIPE, [ends.as_mut_ptr() as u64, 0, 0, 0, 0, 0]) == 0, 150);
+    let [read, write] = ends.map(u64::from);
+    let child = call(FORK, [0; 6]) as u64;
+    if child == 0 {
+        let thread = start(0, count_alone);
+        call(WRITE, [write, &raw const thread as u64, 8, 0, 0, 0]);
+        futex(&GATE, WAIT, 0, [0; 3]);
+        exit(0);
+    }
+    let mut thread = 0u64;
+    require(call(READ, [read, &raw mut thread as u64, 8, 0, 0, 0]) == 8 && thread != child, 151);
+    sleep();
+    require(trace(ATTACH, number(GETPID), 0, 0) == -1 && trace(ATTACH, 1, 0, 0) == -1, 152);
+    require(trace(GET_REGISTERS, thread, 0, 0) == -3, 153);
+
+    let stop = |thread: u64| {
+        require(trace(ATTACH, thread, 0, 0) == 0 && trace(ATTACH, thread, 0, 0) == -1, 154);
+        let mut status = 0u32;
+        require(call(WAIT4, [thread, &raw mut status as u64, ALL, 0, 0, 0]) == thread as i64 && status == 0x137f, 155);
+    };
+    let look = |thread: u64| {
+        let mut registers = [0u64; 27];
+        require(trace(GET_REGISTERS, thread, 0, registers.as_mut_ptr() as u64) == 0, 156);
+        let mut again = [0u64; 28];
+        let mut vector = [again.as_mut_ptr() as u64, 224];
+        require(trace(GET_SET, thread, 1, vector.as_mut_ptr() as u64) == 0 && vector[1] == 216, 157);
+        require(again[..27] == registers, 157);
+        registers
+    };
+    let counted = || {
+        let mut value = 0u64;
+        require(trace(PEEK_DATA, thread, COUNT.as_ptr() as u64, &raw mut value as u64) == 0, 158);
+        value
+    };
+    stop(thread);
+    let program = count_alone as *const () as u64;
+    let registers = look(thread);
+    // R12, the call and the place in the program.
+    require(registers[3] == KEPT && registers[15] == u64::MAX && registers[16].wrapping_sub(program) < 256, 159);
+    let before = counted();
+    sleep();
+    require(before > 0 && counted() == before, 160);
+    require(trace(PEEK_DATA, thread, 8, &raw const before as u64) == -5, 161);
+
+    // The main thread waits for the futex, and still does so afterwards.
+    stop(child);
+    require(look(child)[15] == FUTEX, 162);
+    let mut path = *b"/proc/00000/mem\0";
+    let mut rest = child;
+    for digit in path[6..11].iter_mut().rev() {
+        *digit = b'0' + (rest % 10) as u8;
+        rest /= 10;
+    }
+    // A number has no zeros in front.
+    let first = 6 + path[6..10].iter().take_while(|&&digit| digit == b'0').count();
+    path.copy_within(first.., 6);
+    let memory = call(OPEN, [path.as_ptr() as u64, 0, 0, 0, 0, 0]) as u64;
+    let mut value = 0u64;
+    require(call(PREAD, [memory, &raw mut value as u64, 8, COUNT.as_ptr() as u64, 0, 0]) == 8 && value == before, 163);
+    require(call(PREAD, [memory, &raw mut value as u64, 8, 8, 0, 0]) == -5, 164);
+
+    require(trace(DETACH, child, 0, 0) == 0 && trace(DETACH, thread, 0, 0) == 0, 165);
+    sleep();
+    require(call(PREAD, [memory, &raw mut value as u64, 8, COUNT.as_ptr() as u64, 0, 0]) == 8 && value > before, 166);
+    // Nothing keeps a thread that is stopped from being ended.
+    stop(thread);
+    require(call(KILL, [child, 9, 0, 0, 0, 0]) == 0, 167);
+    let mut status = 0u32;
+    require(call(WAIT4, [child, &raw mut status as u64, 0, 0, 0, 0]) == child as i64 && status == 9, 168);
+    exit(0)
+}
+
 /// An ordinary user hides the users, the network and the files of the computer
 /// from a program, in the same steps as Firefox.
 fn check_namespaces() -> ! {
@@ -1621,6 +1741,7 @@ extern "sysv64" fn run(stack: *const u64) -> ! {
             exit(225)
         }
         b'd' => draw(),
+        b'b' => look_into_another(),
         b'f' => loop {
             core::hint::spin_loop();
         },
