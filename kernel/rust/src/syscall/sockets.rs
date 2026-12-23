@@ -186,6 +186,21 @@ impl Queue {
         self.put(words.as_ptr().cast(), HEADER);
     }
 
+    /// The bytes of the message that is read next, or of all for a stream.
+    fn waiting(&self, is_stream: bool) -> u32 {
+        let mut bytes = self.front.map_or(0, |record| record.left);
+        let mut at = 0;
+        let mut is_first = self.front.is_none();
+        while self.used - at >= HEADER && (is_stream || is_first) {
+            let mut length = 0u32;
+            self.copy(at, core::ptr::addr_of_mut!(length).cast(), 4);
+            bytes += length;
+            at = (at + HEADER + length).min(self.used);
+            is_first = false;
+        }
+        bytes
+    }
+
     /// The record that is read next.
     fn next(&mut self) -> Option<Record> {
         if self.front.is_none() && self.used >= HEADER {
@@ -929,6 +944,16 @@ pub(super) fn ready(state: u32, events: u16) -> u16 {
         None => sockets().readiness(index),
     };
     ready & (events | ALWAYS)
+}
+
+/// How many bytes can be read (`FIONREAD`).
+pub(super) fn waiting(state: u32) -> Result<u32, i64> {
+    let socket = sockets().at(fd_table::object_index(state));
+    match socket.tcp {
+        Some(connection) => network::tcp(|table, _, _| table.waiting(connection)).ok_or(EINVAL),
+        None if socket.listening => Err(EINVAL),
+        None => Ok(socket.queue.waiting(socket.kind == STREAM)),
+    }
 }
 
 pub(super) fn activity(state: u32) -> u32 {
@@ -2247,7 +2272,10 @@ mod tests {
         assert_eq!(receive(&mut sockets, other, 4).err(), Some(EAGAIN));
         send(&mut sockets, one, b"hello ", 0).unwrap();
         send(&mut sockets, one, b"world", 0).unwrap();
+        assert_eq!(sockets.at(other).queue.waiting(true), 11);
+        assert_eq!(sockets.at(other).queue.waiting(false), 6);
         assert_eq!(receive(&mut sockets, other, 8).unwrap().0, b"hello wo");
+        assert_eq!(sockets.at(other).queue.waiting(true), 3);
         assert_eq!(receive(&mut sockets, other, 8).unwrap().0, b"rld");
         assert_eq!(receive(&mut sockets, other, 8).err(), Some(EAGAIN));
         // Files arrive with the first byte that was sent with them.
@@ -2286,6 +2314,7 @@ mod tests {
             send(&mut sockets, one, b"next", 0).unwrap();
             let (bytes, received) = receive(&mut sockets, other, 4).unwrap();
             assert_eq!((&bytes[..], received.length), (&b"long"[..], 12));
+            assert_eq!(sockets.at(other).queue.waiting(false), 0);
             assert_eq!(receive(&mut sockets, other, 4).unwrap().0, b"");
             assert_eq!(receive(&mut sockets, other, 9).unwrap().0, b"next");
             let large = vec![1; CAPACITY as usize];

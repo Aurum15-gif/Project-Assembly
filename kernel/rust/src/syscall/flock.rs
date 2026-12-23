@@ -1,4 +1,4 @@
-//! Linux flock(2) validation for the single-task descriptor model.
+//! The checks of `flock`; the locks are in `locks.rs`.
 
 const LOCK_SH: u32 = 1;
 const LOCK_EX: u32 = 2;
@@ -9,9 +9,6 @@ const ERRNO_EBADF: i64 = -9;
 const ERRNO_EINVAL: i64 = -22;
 
 /// Validate an operation after resolving the descriptor's kernel state.
-///
-/// The current kernel has one task and treats shared/exclusive locks as
-/// immediately acquired. Unlock is likewise immediately successful.
 pub const fn flock_result(fd_state: u32, operation: u64) -> i64 {
     if fd_state == 0 {
         return ERRNO_EBADF;
@@ -30,7 +27,12 @@ pub const fn flock_result(fd_state: u32, operation: u64) -> i64 {
 pub extern "sysv64" fn kernel_user_flock(fd: u64, operation: u64) -> i64 {
     // Match the original NASM mov-EDI-from-memory zero-extension semantics.
     let state = super::fd_table::kernel_user_fd_state_impl(u64::from(fd as u32));
-    flock_result(state, operation)
+    let result = flock_result(state, operation);
+    #[cfg(target_os = "none")]
+    if result == 0 {
+        return super::locks::flock(state, operation as u32);
+    }
+    result
 }
 
 #[cfg(test)]

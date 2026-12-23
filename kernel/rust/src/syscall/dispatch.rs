@@ -164,6 +164,8 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
             command @ (super::seals::F_ADD_SEALS | super::seals::F_GET_SEALS) => {
                 super::seals::fcntl(a, command, c)
             }
+            #[cfg(target_os = "none")]
+            command @ (5..=7 | 36..=38) => super::locks::fcntl(a, command, c),
             // A closed descriptor is reported before an unknown command.
             _ if fd_table::kernel_user_fd_state_impl(u64::from(a as u32)) == 0 => -9,
             _ => -22,

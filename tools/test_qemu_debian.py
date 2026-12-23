@@ -5,7 +5,7 @@ from pathlib import Path
 
 from qemu_debian_test import (
     COMMAND, DYNAMIC_EXECUTION_BLOCKED_STATUS, INIT_FAILED_MARKER,
-    LoginSession, MARKER, classify_debian_output, window_fault,
+    LoginSession, MARKER, classify_debian_output, page_fault, window_fault,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -112,6 +112,13 @@ class WindowPictureTest(unittest.TestCase):
         second = self.picture(lambda x, y: (x, y, 9))
         self.assertIsNone(window_fault(first, second))
         self.assertIn("change", window_fault(first, first))
+
+    def test_a_page_has_the_color_that_its_script_got(self):
+        picture = b"P6\n120 100\n255\n" + bytes((1, 2, 255)) * 12_000
+        self.assertIsNone(page_fault(picture, b"#0102ff"))
+        self.assertIn("#0102ff", page_fault(picture, b"#0102fe"))
+        self.assertIn("2 colors", page_fault(picture[:-3 * 60] + bytes(3 * 60), b"#0102ff"))
+        self.assertIn("no picture", page_fault(b"", b"#0102ff"))
 
     def test_other_pictures_do_not_pass(self):
         plain = self.picture(lambda x, y: (1, 2, 3))

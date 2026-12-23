@@ -296,6 +296,7 @@ pub fn reset() {
         first.started = time();
     }
     itimer::reset();
+    crate::syscall::locks::reset();
     request(Request::None);
 }
 

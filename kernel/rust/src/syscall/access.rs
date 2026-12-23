@@ -152,7 +152,7 @@ fn path_lookup_result(result: PathResult) -> Result<u64, i64> {
 
 /// Resolve the ext4 file or directory row selected by an open descriptor.
 /// Non-ext4 descriptor kinds are not supported for AT_EMPTY_PATH access.
-fn fd_row_layout(state: u32) -> Result<(usize, u64), i64> {
+pub(super) fn fd_row_layout(state: u32) -> Result<(usize, u64), i64> {
     if state == 0 {
         return Err(ERRNO_EBADF);
     }
@@ -177,6 +177,14 @@ fn fd_row_layout(state: u32) -> Result<(usize, u64), i64> {
 
 pub(super) fn row_from_fd(fd: u32) -> Result<u64, i64> {
     row_from_state(fd_table::kernel_user_fd_state_impl(u64::from(fd)))
+}
+
+/// How many descriptors the open file with this number has.
+#[cfg(target_os = "none")]
+pub(super) fn descriptors(number: usize) -> u32 {
+    let place = number * fd_table::EXT4_FD_SIZE + fd_table::EXT4_FD_REFS_OFFSET;
+    // SAFETY: the number of an open file selects a record of the table.
+    unsafe { read_u32(ext4_files_pointer() as u64 + place as u64) }
 }
 
 /// The row of a file or directory of the disk that is open in any process.

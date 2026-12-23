@@ -326,6 +326,12 @@ impl Table {
         self.has_work = true;
     }
 
+    /// How many bytes wait to be read. `None` for a server.
+    pub fn waiting(&self, index: usize) -> Option<u32> {
+        let entry = self.get(index);
+        (!entry.listening).then_some(entry.connection.ready)
+    }
+
     /// What `poll` reports.
     pub fn readiness(&self, index: usize) -> u16 {
         const POLLIN: u16 = 0x001;
