@@ -152,7 +152,6 @@ pub struct BucketDelta {
 ///
 /// Returns { count: u64::MAX, last_bucket: 0 } for invalid input. Otherwise,
 /// last_bucket is the final bucket in the interval, even when count is zero.
-#[no_mangle]
 pub extern "sysv64" fn boot_map_bucket_delta(
     start: u64,
     end: u64,
@@ -191,7 +190,6 @@ pub extern "sysv64" fn boot_map_bucket_delta(
 /// plan and ranges must be nonzero, aligned, readable and writable/readable as
 /// appropriate. The range array must contain plan.range_count initialized
 /// records and be disjoint from the writable plan record.
-#[no_mangle]
 pub unsafe extern "sysv64" fn boot_map_estimate_tables(
     plan: u64,
     ranges: u64,
@@ -303,7 +301,6 @@ const BOOT_MAP_OWNER_ACPI: u32 = 0x4143_5049;
 /// plan and ranges must be nonzero, aligned, readable and writable. The range
 /// array must contain at least plan.range_count records. The plan record and
 /// range array must be disjoint and remain resident for the complete call.
-#[no_mangle]
 pub unsafe extern "sysv64" fn boot_map_normalize_ranges(
     plan: u64,
     ranges: u64,
@@ -447,7 +444,6 @@ pub unsafe extern "sysv64" fn boot_map_normalize_ranges(
 /// # Safety
 /// The context, plan and range extents must remain readable/writable and
 /// resident for the duration of the call.
-#[no_mangle]
 pub unsafe extern "sysv64" fn boot_map_plan_clear_outputs(
     context: u64,
     level_count: u32,
@@ -590,7 +586,6 @@ fn validate_target_policy(
 /// context must point to a readable, aligned BootMapContext whose paging and
 /// cache-policy records remain resident and stable. Both output pointers must
 /// be aligned, writable u32 cells for the duration of the call.
-#[no_mangle]
 pub unsafe extern "sysv64" fn boot_map_plan_validate_target(
     context: u64,
     level_count_out: u64,
@@ -672,7 +667,6 @@ fn is_canonical(address: u64, width: u32) -> bool {
 /// context must point to a readable, aligned BootMapContext. Its referenced
 /// PagingInfo, BootMapPlanInfo and range array must remain resident and stable;
 /// the range array must be writable for ranges_capacity BootMapRange records.
-#[no_mangle]
 pub unsafe extern "sysv64" fn boot_map_emit_range(
     context: u64,
     base: u64,
@@ -768,7 +762,6 @@ pub unsafe extern "sysv64" fn boot_map_emit_range(
 /// context must point to an aligned, readable BootMapContext. Its memory-map,
 /// cache-policy and paging records, plan record, and range array must remain
 /// valid and stable for the duration of the call.
-#[no_mangle]
 pub unsafe extern "sysv64" fn boot_map_emit_kernel_section(
     context: u64,
     start: u64,
@@ -831,7 +824,6 @@ pub unsafe extern "sysv64" fn boot_map_emit_kernel_section(
 /// # Safety
 /// context must point to an aligned BootMapContext and its BootInfo,
 /// memory-map, cache-policy and output records must remain valid and stable.
-#[no_mangle]
 pub unsafe extern "sysv64" fn boot_map_emit_ap_trampoline(context: u64) -> u32 {
     if context == 0 || context & 7 != 0 {
         return BOOT_MAP_ERROR_INPUT;
@@ -910,7 +902,6 @@ pub unsafe extern "sysv64" fn boot_map_emit_ap_trampoline(context: u64) -> u32 {
 /// context must point to an aligned, readable BootMapContext. The referenced
 /// memory map, cache-policy snapshot and range output storage must remain
 /// resident and stable for the duration of the call.
-#[no_mangle]
 pub unsafe extern "sysv64" fn boot_map_emit_acpi_ranges(context: u64) -> u32 {
     if context == 0 || context & 7 != 0 {
         return BOOT_MAP_ERROR_INPUT;
@@ -1010,7 +1001,6 @@ pub unsafe extern "sysv64" fn boot_map_emit_acpi_ranges(context: u64) -> u32 {
 /// context and undescribed_out must point to aligned, readable/writable
 /// records. BootInfo, memory-map, cache-policy and range-output storage must
 /// remain resident and stable for the duration of the call.
-#[no_mangle]
 pub unsafe extern "sysv64" fn boot_map_emit_framebuffer(
     context: u64,
     undescribed_out: u64,
@@ -1137,7 +1127,6 @@ static TEST_CACHE_WB_STATUS: core::sync::atomic::AtomicU32 =
 /// # Safety
 /// info must point to an aligned, readable CachePolicyInfo. Its MTRR table and
 /// the live cache-control state must remain valid for the duration of the call.
-#[no_mangle]
 pub unsafe extern "sysv64" fn boot_map_require_wb(
     info: u64,
     base: u64,
@@ -1176,7 +1165,6 @@ pub unsafe extern "sysv64" fn boot_map_require_wb(
 ///
 /// Returns zero when disjoint, one when overlapping, and two when either
 /// exclusive end overflows the address space.
-#[no_mangle]
 pub extern "sysv64" fn boot_map_ranges_overlap(
     first_start: u64,
     first_length: u64,
@@ -1537,7 +1525,6 @@ fn record_overlap(range: MemoryRange, count: u32) {
 /// stored_count readable, aligned MemoryRange records. The records must
 /// remain stable during the call. Calls must be serialized because the
 /// diagnostic symbols are shared.
-#[no_mangle]
 pub unsafe extern "sysv64" fn boot_map_descriptor_find(
     memory_map: u64,
     requested_base: u64,
@@ -1648,7 +1635,6 @@ const PAGING_MAP_FLAG_CACHE_MASK: u32 = PAGING_MAP_FLAG_PWT | PAGING_MAP_FLAG_PC
 /// # Safety
 /// If nonzero and aligned, range must point to a readable, stable
 /// BootMapRange record for the duration of the call.
-#[no_mangle]
 pub unsafe extern "sysv64" fn boot_map_target_validate(
     physical_page: u64,
     owner: u32,
@@ -1927,7 +1913,6 @@ unsafe fn boot_map_plan_mark_failed(inputs: BootMapValidatedInputs, status: u32)
 /// context must point to a readable, aligned BootMapContext. Every pointed-to
 /// record and backing range must remain resident and stable for the duration
 /// of the call; output ranges must be writable for ranges_capacity records.
-#[no_mangle]
 pub unsafe extern "sysv64" fn boot_map_plan_build(context_address: u64) -> u32 {
     plan_diag_reset();
     plan_diag_set_stage(0);

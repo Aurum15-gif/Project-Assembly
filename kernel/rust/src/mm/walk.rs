@@ -291,7 +291,6 @@ pub(crate) mod kernel {
     ///
     /// # Safety
     /// Non-null, aligned pointers name writable/readable records.
-    #[no_mangle]
     pub unsafe extern "sysv64" fn paging_capture_context(info: *mut PagingInfo, cpu: *const CpuInfo) -> u32 {
         if info.is_null() || cpu.is_null() || info as usize & 7 != 0 || cpu as usize & 7 != 0 {
             return ERROR_INPUT;

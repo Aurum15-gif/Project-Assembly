@@ -382,113 +382,6 @@ pub unsafe fn read_cached_block(
     true
 }
 
-/// Kernel ABI: RDI = inode, RSI = logical block, RDX = filesystem block count,
-/// ECX = block size, R8 = read callback; RBX is passed through to it.
-/// RAX = physical block, 0 for a hole, -1 for invalid metadata or I/O failure.
-///
-/// # Safety
-/// A non-null `inode` must point to an inode record of at least 128 bytes.
-#[no_mangle]
-#[unsafe(naked)]
-pub unsafe extern "sysv64" fn ext4_map_extent_block(
-    inode: *const u8,
-    logical: u64,
-    block_count: u64,
-    block_size: u32,
-    read: Option<ReadFn>,
-) -> i64 {
-    naked_asm!("mov r9, rbx", "jmp {entry}", entry = sym map_extent_entry)
-}
-
-unsafe extern "sysv64" fn map_extent_entry(
-    inode: *const u8,
-    logical: u64,
-    block_count: u64,
-    block_size: u32,
-    read: Option<ReadFn>,
-    rbx: u64,
-) -> i64 {
-    if inode.is_null() {
-        return MAP_INVALID;
-    }
-    // SAFETY: a non-null inode record holds at least 128 bytes.
-    unsafe {
-        let inode = core::slice::from_raw_parts(inode, 128);
-        map_extent_block(inode, logical, block_count, block_size, read, rbx)
-    }
-}
-
-/// Kernel ABI: EDI = inode, RSI = `EXT4_INODE_READER*`, RDX = read callback,
-/// RCX = descriptor scratch page, R8 = inode scratch page; RBX is passed
-/// through. RAX = pointer into the inode page, or zero.
-///
-/// # Safety
-/// As for [`read_inode_record`]; a non-null reader must be writable.
-#[no_mangle]
-#[unsafe(naked)]
-pub unsafe extern "sysv64" fn ext4_read_inode_record(
-    inode: u32,
-    reader: *mut InodeReader,
-    read: Option<ReadFn>,
-    desc_page: *mut u8,
-    inode_page: *mut u8,
-) -> *mut u8 {
-    naked_asm!("mov r9, rbx", "jmp {entry}", entry = sym read_inode_entry)
-}
-
-unsafe extern "sysv64" fn read_inode_entry(
-    inode: u32,
-    reader: *mut InodeReader,
-    read: Option<ReadFn>,
-    desc_page: *mut u8,
-    inode_page: *mut u8,
-    rbx: u64,
-) -> *mut u8 {
-    if reader.is_null() {
-        return core::ptr::null_mut();
-    }
-    // SAFETY: caller contract.
-    match unsafe { read_inode_record(inode, &mut *reader, read, desc_page, inode_page, rbx) } {
-        // SAFETY: the offset is inside the inode page.
-        Some(offset) => unsafe { inode_page.add(offset) },
-        None => core::ptr::null_mut(),
-    }
-}
-
-/// Kernel ABI: RDI = destination, RSI = positive physical block, RDX = four
-/// qword tags, RCX = four 4-KiB cache slots, R8D = block size, R9 = read
-/// callback; RBX is passed through. EAX = 0 success, 1 failure.
-///
-/// # Safety
-/// As for [`read_cached_block`] with four slots.
-#[no_mangle]
-#[unsafe(naked)]
-pub unsafe extern "sysv64" fn ext4_read_cached_block(
-    destination: *mut u8,
-    block: u64,
-    tags: *mut u64,
-    slots: *mut u8,
-    block_size: u32,
-    read: Option<ReadFn>,
-) -> u32 {
-    // RBX becomes the seventh (stack) argument; the push also realigns.
-    naked_asm!("push rbx", "call {entry}", "pop rbx", "ret", entry = sym read_cached_entry)
-}
-
-unsafe extern "sysv64" fn read_cached_entry(
-    destination: *mut u8,
-    block: u64,
-    tags: *mut u64,
-    slots: *mut u8,
-    block_size: u32,
-    read: Option<ReadFn>,
-    rbx: u64,
-) -> u32 {
-    // SAFETY: caller contract.
-    let ok = unsafe { read_cached_block(destination, block, (tags, slots, 4), block_size, read, rbx) };
-    u32::from(!ok)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -558,8 +451,8 @@ mod tests {
             d.1.clear();
         });
         let i = inode(root);
-        // SAFETY: test inode and callback.
-        let result = unsafe { ext4_map_extent_block(i.as_ptr(), logical, count, size, Some(disk_read)) };
+        // SAFETY: test callback.
+        let result = unsafe { map_extent_block(&i, logical, count, size, Some(disk_read), 0) };
         (result, DISK.with(|d| d.borrow().1.clone()))
     }
 
@@ -715,17 +608,15 @@ mod tests {
     #[test]
     fn inline_leaf_needs_no_callback_and_index_does() {
         let i = inode(&node(0, &[(0, 1, 3)], 60));
-        // SAFETY: test inode; no callback is called.
-        assert_eq!(unsafe { ext4_map_extent_block(i.as_ptr(), 0, 40, 4096, None) }, 3);
+        // SAFETY: no callback is called.
+        assert_eq!(unsafe { map_extent_block(&i, 0, 40, 4096, None, 0) }, 3);
         let i = inode(&node(1, &[(0, 0, 4)], 60));
         // SAFETY: as above.
-        assert_eq!(unsafe { ext4_map_extent_block(i.as_ptr(), 0, 40, 4096, None) }, -1);
-        // SAFETY: null inode is rejected.
-        assert_eq!(unsafe { ext4_map_extent_block(core::ptr::null(), 0, 40, 4096, None) }, -1);
+        assert_eq!(unsafe { map_extent_block(&i, 0, 40, 4096, None, 0) }, -1);
         let mut old = inode(&node(0, &[(0, 1, 3)], 60));
         old[INODE_FLAGS..INODE_FLAGS + 4].fill(0);
         // SAFETY: an inode without extents is refused.
-        assert_eq!(unsafe { ext4_map_extent_block(old.as_ptr(), 0, 40, 4096, None) }, -1);
+        assert_eq!(unsafe { map_extent_block(&old, 0, 40, 4096, None, 0) }, -1);
     }
 
     #[repr(C, align(4096))]
@@ -785,12 +676,13 @@ mod tests {
             {
                 dest.0.fill(0xA5);
                 // SAFETY: valid test buffers.
-                let status = unsafe {
-                    ext4_read_cached_block(
-                        dest.0.as_mut_ptr(), block, tags.as_mut_ptr(), slots.as_mut_ptr(), size as u32, Some(disk_read),
+                let read = unsafe {
+                    read_cached_block(
+                        dest.0.as_mut_ptr(), block, (tags.as_mut_ptr(), slots.as_mut_ptr(), 4), size as u32,
+                        Some(disk_read), 0,
                     )
                 };
-                assert_eq!((status, tags[block as usize % 4]), (0, block));
+                assert_eq!((read, tags[block as usize % 4]), (true, block));
                 assert!(dest.0[..size].iter().all(|&byte| byte == value));
                 assert!(dest.0[size..].iter().all(|&byte| byte == 0xA5));
                 assert_eq!(DISK.with(|d| d.borrow().1.len()), reads);
@@ -877,13 +769,13 @@ mod tests {
         let [descriptors, inodes] = &mut *pages;
         let mut check = |inode, value: Option<u8>, reads: &[u64], state: (u64, u64, u32)| {
             DISK.with(|d| d.borrow_mut().1.clear());
-            // SAFETY: valid test pages; a found record is 128 bytes inside one.
+            // SAFETY: valid test pages.
             let found = unsafe {
-                let record = ext4_read_inode_record(
-                    inode, &mut reader, Some(disk_read), descriptors.0.as_mut_ptr(), inodes.0.as_mut_ptr(),
-                );
-                (!record.is_null()).then(|| core::slice::from_raw_parts(record, 128).to_vec())
-            };
+                read_inode_record(
+                    inode, &mut reader, Some(disk_read), descriptors.0.as_mut_ptr(), inodes.0.as_mut_ptr(), 0,
+                )
+            }
+            .map(|offset| inodes.0[offset..offset + 128].to_vec());
             assert_eq!(found, value.map(|value| vec![value; 128]), "inode {inode}");
             assert_eq!(DISK.with(|d| d.borrow().1.clone()), reads, "inode {inode}");
             assert_eq!((reader.cached_gdt, reader.disk_block, reader.inode_offset), state, "inode {inode}");

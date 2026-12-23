@@ -418,7 +418,6 @@ pub(crate) mod kernel {
     ///
     /// # Safety
     /// As for [`super::retire_inactive`].
-    #[no_mangle]
     pub unsafe extern "sysv64" fn paging_root_set_retire_inactive(set: u64, root: u64, space_info: u64, space_context: u64) -> u32 {
         // SAFETY: forwarded caller contract.
         unsafe { super::retire_inactive(&mut Kernel, set, root, space_info, space_context) }

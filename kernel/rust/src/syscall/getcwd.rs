@@ -186,7 +186,6 @@ fn cwd_pointer() -> *const u64 {
 }
 
 /// Linux getcwd(2), returning the path length including its terminating NUL.
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_getcwd(output: u64, size: u64) -> i64 {
     // SAFETY: the current-directory word is kernel-owned; zero denotes root.
     let cwd = unsafe { core::ptr::read_volatile(cwd_pointer()) };

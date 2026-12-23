@@ -298,16 +298,6 @@ pub(crate) mod kernel {
         // SAFETY: validated caller records.
         unsafe { plan(&mut Kernel, edit, virtual_address, physical, flags, &mut *out) }
     }
-
-    /// The same planner under its size-neutral name.
-    ///
-    /// # Safety
-    /// As for [`plan`].
-    #[no_mangle]
-    pub unsafe extern "sysv64" fn paging_plan_map(edit: u64, virtual_address: u64, physical: u64, flags: u32, out: *mut PagingEditPlan) -> u32 {
-        // SAFETY: forwarded caller contract.
-        unsafe { paging_plan_map_4k(edit, virtual_address, physical, flags, out) }
-    }
 }
 
 #[cfg(test)]

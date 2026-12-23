@@ -59,7 +59,6 @@ unsafe extern "sysv64" {
 /// frame must be the writable, kernel-owned normalized IRQ frame passed by
 /// the vector-0x80 or exception entry path. Both run with IF clear on the BSP.
 #[cfg(target_os = "none")]
-#[no_mangle]
 #[inline(never)]
 pub unsafe extern "sysv64" fn kernel_user_exit_handler(frame: *mut IrqFrame) -> u32 {
     // SAFETY: the entry stub supplies a live, aligned frame for this call.

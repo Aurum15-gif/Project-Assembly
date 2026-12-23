@@ -61,7 +61,6 @@ where
 /// # Safety
 /// parameter must be a user virtual address; this helper validates its
 /// complete four-byte range before writing.
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_user_sched_policy_query(
     pid: u64,
     operation: u64,

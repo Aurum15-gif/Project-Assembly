@@ -177,23 +177,6 @@ pub unsafe extern "sysv64" fn page_access_owner_contains(
     unsafe { (&*(allocator as *const Allocator)).check(start, end, Some(owner)) }.err().unwrap_or(0)
 }
 
-/// # Safety
-/// The allocator and both ledger prefixes must be readable and stable.
-#[no_mangle]
-pub unsafe extern "sysv64" fn page_access_free_contains(
-    allocator: u64, start: u64, end: u64,
-) -> u32 {
-    if !fits::<Allocator>(allocator, 1) {
-        return LEDGER;
-    }
-    if (start | end) & (PAGE - 1) != 0 || end <= start {
-        return INPUT;
-    }
-    // SAFETY: checked header layout and caller guarantees stable ledger storage.
-    unsafe { (&*(allocator as *const Allocator)).check(start, end, None) }.err().unwrap_or(0)
-}
-
-
 const CAPACITY: u32 = 2;
 const OVERFLOW: u32 = 3;
 const NOT_MAPPED: u32 = 6;
@@ -502,10 +485,6 @@ mod tests {
             assert_eq!(page_access_owner_contains(ptr, PAGE, PAGE + 1, 77), 0);
             assert_eq!(page_access_owner_contains(ptr, PAGE, PAGE + 1, 78), OWNER_MISMATCH);
             assert_eq!(page_access_owner_contains(ptr, PAGE, 3 * PAGE + 1, 77), LEDGER);
-            assert_eq!(page_access_free_contains(ptr, PAGE, 3 * PAGE), NOT_FREE);
-            assert_eq!(page_access_free_contains(ptr, 3 * PAGE, 5 * PAGE), 0);
-            assert_eq!(page_access_free_contains(ptr, 3 * PAGE, 5 * PAGE - 1), INPUT);
-            assert_eq!(page_access_free_contains(ptr, 2 * PAGE, 4 * PAGE), LEDGER);
         }
     }
 

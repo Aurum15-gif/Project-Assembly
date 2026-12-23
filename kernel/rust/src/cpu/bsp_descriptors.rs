@@ -92,7 +92,7 @@ pub fn tss(rsp0: u64, ist: [u64; 3]) -> [u8; 104] {
 pub(crate) mod kernel {
     use super::*;
 
-    use crate::cpu::descriptor_storage::{gdt64, gdtr, idt_table, idtr, tss64};
+    use crate::cpu::descriptor_storage::{gdt64, gdtr, IDT_TABLE, idtr, tss64};
     extern "C" {
         static gdt_tss_descriptor: u8;
         static privilege_stack_top: u8;
@@ -134,12 +134,11 @@ pub(crate) mod kernel {
     }
 
     /// See the module documentation.
-    #[no_mangle]
     pub extern "sysv64" fn arch_init_descriptors() {
         let tss = address!(tss64);
         let gdtr_image = address!(gdtr);
         let idtr_image = address!(idtr);
-        let idt = address!(idt_table);
+        let idt = address!(IDT_TABLE);
         // SAFETY: the BSP owns these resident tables before any of them is
         // loaded; each write stays inside its resident table.
         unsafe {

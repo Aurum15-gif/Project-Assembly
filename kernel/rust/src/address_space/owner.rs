@@ -168,7 +168,6 @@ pub(crate) mod kernel {
     /// # Safety
     /// The caller serializes the build diagnostics and pins all referenced
     /// metadata and immutable boot ranges until the query returns.
-    #[no_mangle]
     pub unsafe extern "sysv64" fn address_space_build_validate_mapping_owner(
         page: u64, owner: u32, flags: u32, context: u64,
     ) -> u32 {

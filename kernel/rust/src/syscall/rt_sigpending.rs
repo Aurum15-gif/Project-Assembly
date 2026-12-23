@@ -39,7 +39,6 @@ pub(super) fn pending(output: u64, size: u64) -> i64 {
 /// # Safety
 /// When size is nonzero, output must point to a writable range of size bytes.
 /// The address may be unaligned.
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_user_rt_sigpending_zero(
     output: *mut u8,
     size: u64,

@@ -190,7 +190,6 @@ pub(crate) mod kernel {
 
     /// # Safety
     /// The BSP must hold exclusive startup access to the AP and paging records.
-    #[no_mangle]
     pub unsafe extern "sysv64" fn ap_startup_map_page(
         target: u64, va: u64, pa: u64, flags: u32, cookie: u64,
     ) -> u32 {
@@ -199,7 +198,6 @@ pub(crate) mod kernel {
 
     /// # Safety
     /// The BSP must keep the target page tables, resolver and cache policy stable.
-    #[no_mangle]
     pub unsafe extern "sysv64" fn ap_startup_verify_page(
         target: u64, va: u64, pa: u64, flags: u32, cookie: u64,
     ) -> u32 {

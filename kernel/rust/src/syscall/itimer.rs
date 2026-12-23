@@ -186,7 +186,6 @@ fn store(which: u64, address: u64, value: [u64; 4]) -> i64 {
 ///
 /// # Safety
 /// The kernel range checker validates the complete user output range first.
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_getitimer(which: u64, current: u64) -> i64 {
     let left = if which == 0 { timers().left(own_pid(), now()) } else { [0, 0] };
     store(which, current, record(left))

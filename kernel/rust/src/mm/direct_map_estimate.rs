@@ -178,41 +178,12 @@ pub unsafe fn target_valid(
 
 #[cfg(not(test))]
 pub(crate) mod kernel {
-    /// Kernel ABI (unchanged): RDI = `DIRECT_MAP_INFO*`, RSI =
-    /// `DIRECT_MAP_INSTALL_INFO*`; EAX = `DIRECT_MAP_INSTALL_ERROR_*`. Only
-    /// the three estimate fields of the install record are written.
-    ///
-    /// # Safety
-    /// As for [`super::estimate`]; `install` must name a writable record.
-    #[no_mangle]
-    pub unsafe extern "sysv64" fn direct_map_install_estimate(info: u64, install: u64) -> u32 {
-        if install == 0 || install & 7 != 0 {
-            return super::INSTALL_ERROR_INPUT;
-        }
-        // SAFETY: forwarded caller contract.
-        match unsafe { super::estimate(info) } {
-            Ok(e) => {
-                let out = install as *mut u64;
-                // SAFETY: expected_4k_leaves, expected_2m_leaves and
-                // estimated_table_pages sit at byte offsets 16, 24 and 32.
-                unsafe {
-                    out.add(2).write(e.leaves_4k);
-                    out.add(3).write(e.leaves_2m);
-                    out.add(4).write(e.table_pages);
-                }
-                0
-            }
-            Err(status) => status,
-        }
-    }
-
     /// Kernel target-validator callback (unchanged): RDI = physical base,
     /// ESI = owner, EDX = map flags, RCX = `DIRECT_MAP_INFO*` cookie; RAX =
     /// 1 when the leaf is allowed, else 0.
     ///
     /// # Safety
     /// `info` is null or a readable direct-map plan record.
-    #[no_mangle]
     pub unsafe extern "sysv64" fn direct_map_install_target_validate(physical: u64, owner: u32, map_flags: u32, info: u64) -> u64 {
         let translate = |info: u64, physical: u64, length: u64| {
             let out = 0u64;

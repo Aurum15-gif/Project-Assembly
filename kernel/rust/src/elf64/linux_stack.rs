@@ -14,8 +14,8 @@
 //! still be owned by `PAGE_OWNER_USER_IMAGE` with a matching page-access
 //! generation, and it is written only through its verified direct-map alias;
 //! user addresses are derived from its virtual base. On success the user RSP
-//! and argv[0] address are published in `kernel_elf64_initial_stack_rsp` and
-//! `kernel_elf64_initial_stack_argv0`; every failure publishes zeros.
+//! and argv[0] address are published in `KERNEL_ELF64_INITIAL_STACK_RSP` and
+//! `KERNEL_ELF64_INITIAL_STACK_ARGV0`; every failure publishes zeros.
 
 use super::initial_stack::{
     StackPlatform, ACCESS_ALLOCATOR_GENERATION, ALLOCATOR_GENERATION, PAGE_OWNER_USER_IMAGE,
@@ -446,7 +446,6 @@ pub unsafe fn prepare_linux_stack(
 /// # Safety
 /// Nonzero arguments are live records; see [`prepare_linux_stack`].
 #[cfg(target_os = "none")]
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_elf64_prepare_linux_stack(
     plan: *const PagePlan,
     backing: *const BackingPlan,

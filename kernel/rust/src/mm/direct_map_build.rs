@@ -295,7 +295,6 @@ pub(crate) mod kernel {
     ///
     /// # Safety
     /// As for [`super::build`]; boot-time, BSP only.
-    #[no_mangle]
     pub unsafe extern "sysv64" fn direct_map_plan_build(paging: u64, usable: u64, info: u64, rows: u64, capacity: u32) -> u32 {
         // SAFETY: forwarded caller contract.
         unsafe { super::build(paging, usable, info, rows, capacity, &mut emit) }

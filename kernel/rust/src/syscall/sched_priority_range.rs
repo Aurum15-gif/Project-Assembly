@@ -19,7 +19,6 @@ const ERRNO_EINVAL: i64 = -22;
 ///
 /// SCHED_OTHER, SCHED_BATCH and SCHED_IDLE have a zero bound for both
 /// operations. SCHED_FIFO and SCHED_RR have the real-time bounds 1..99.
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_sched_priority_range(
     operation: u64,
     policy: u64,

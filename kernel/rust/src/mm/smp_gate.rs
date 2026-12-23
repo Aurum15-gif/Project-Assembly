@@ -120,7 +120,6 @@ pub(crate) mod kernel {
         u32::from(unsafe { check(info, active) })
     }
 
-    #[no_mangle]
     pub extern "sysv64" fn paging_smp_mutations_allowed() -> u32 {
         paging_smp_reclamation_allowed()
     }

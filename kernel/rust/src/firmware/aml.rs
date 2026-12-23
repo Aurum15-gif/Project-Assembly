@@ -71,7 +71,6 @@ unsafe fn enclosing<'a>(start: usize, end: usize) -> Option<&'a [u8]> {
 
 /// # Safety
 /// The nonempty enclosing range must be a readable, stable AML buffer.
-#[no_mangle]
 pub unsafe extern "sysv64" fn aml_package_fields(start: usize, end: usize) -> Package {
     // SAFETY: forwarded caller contract. Only the encoded length is inspected.
     unsafe { enclosing(start, end) }.and_then(package).unwrap_or_default()
@@ -79,7 +78,6 @@ pub unsafe extern "sysv64" fn aml_package_fields(start: usize, end: usize) -> Pa
 
 /// # Safety
 /// The nonempty enclosing range must be a readable, stable AML buffer.
-#[no_mangle]
 pub unsafe extern "sysv64" fn aml_name_end(start: usize, end: usize) -> usize {
     // SAFETY: forwarded caller contract. The returned offset stays in range.
     unsafe { enclosing(start, end) }.and_then(name_bytes)
@@ -286,7 +284,6 @@ unsafe fn terms_input<'a>(start: usize, end: usize) -> Option<&'a [u8]> {
 
 /// # Safety
 /// Supply a readable term list and a separate writable 32-byte summary.
-#[no_mangle]
 pub unsafe extern "sysv64" fn aml_package_summary(start: usize, end: usize, out: *mut Terms) -> usize {
     if out.is_null() { return 0; }
     // SAFETY: forwarded term list contract.
@@ -301,7 +298,6 @@ pub unsafe extern "sysv64" fn aml_package_summary(start: usize, end: usize, out:
 
 /// # Safety
 /// Supply a readable term list and a separate writable 64-byte summary.
-#[no_mangle]
 pub unsafe extern "sysv64" fn aml_namespace_summary(start: usize, end: usize, out: *mut Namespace) -> usize {
     if out.is_null() { return 0; }
     // SAFETY: forwarded term list contract.
@@ -467,7 +463,6 @@ impl System {
 /// Non-null inputs must be readable discovery summaries with stable, readable
 /// table storage as validated by ACPI discovery and FADT parsing. Non-null
 /// output must point to a separate writable 76-byte summary.
-#[no_mangle]
 pub unsafe extern "sysv64" fn aml_inventory_system_tables(
     acpi: *const AcpiInfo, fadt: *const FadtInfo, output: *mut System,
 ) -> u32 {

@@ -340,7 +340,6 @@ pub(crate) mod kernel {
     ///
     /// # Safety
     /// As for [`super::finalize_retired`].
-    #[no_mangle]
     pub unsafe extern "sysv64" fn paging_root_set_finalize_retired(context: u64) -> u32 {
         // SAFETY: forwarded caller contract.
         unsafe { super::finalize_retired(&mut Kernel, context) }

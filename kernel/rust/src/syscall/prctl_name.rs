@@ -9,7 +9,6 @@ const ERRNO_EFAULT: i64 = -14;
 /// output must name 16 writable bytes validated by syscall entry. current
 /// and default must each name 16 readable kernel bytes, and is_set must name
 /// one readable kernel byte. These ranges must not overlap the output.
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_user_prctl_name_get(
     output: *mut u8,
     current: *const u8,
@@ -35,7 +34,6 @@ pub unsafe extern "sysv64" fn kernel_user_prctl_name_get(
 /// input must name 16 readable bytes validated by syscall entry; current
 /// must name 16 writable kernel bytes and is_set one writable kernel byte.
 /// The input and kernel output ranges must not overlap.
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_user_prctl_name_set(
     input: *const u8,
     current: *mut u8,

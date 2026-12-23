@@ -41,7 +41,6 @@ extern "sysv64" {
     fn kernel_user_range_writable(address: u64, length: u64) -> u32;
 }
 
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_sched_getaffinity(
     pid: u64,
     length: u64,

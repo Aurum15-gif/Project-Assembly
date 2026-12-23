@@ -145,12 +145,23 @@ unsafe fn access_matches(address: u64, mappings: u64, generation: u64) -> bool {
 #[cfg(not(test))]
 use crate::cpu::ap_resources_allocate::kernel::ap_trampoline_resources_allocate;
 #[cfg(not(test))]
-use crate::cpu::ap_resources_lifecycle_begin::{
-    ap_trampoline_resources_runtime_smoke_release_lock,
-    ap_trampoline_resources_runtime_smoke_try_acquire_lock,
-};
-#[cfg(not(test))]
 use crate::serial::hardware::arch_serial_write;
+
+#[cfg(not(test))]
+extern "sysv64" {
+    fn paging_global_lock_try_acquire() -> u32;
+    fn paging_global_lock_release();
+}
+
+/// Take the paging lock, if interrupts are off.
+#[cfg(not(test))]
+fn lock() -> bool {
+    let rflags: u64;
+    // SAFETY: pushfq/pop read RFLAGS and balance the stack.
+    unsafe { core::arch::asm!("pushfq", "pop {}", out(reg) rflags) };
+    // SAFETY: the start-up processor calls this with interrupts off.
+    rflags & (1 << 9) == 0 && unsafe { paging_global_lock_try_acquire() } != 0
+}
 
 #[cfg(not(test))]
 fn serial(message: &'static [u8]) {
@@ -161,7 +172,7 @@ fn serial(message: &'static [u8]) {
 #[cfg(not(test))]
 unsafe fn release_and_reconcile(
     allocator: u64, record_address: u64, access_address: u64, mappings: u64,
-    width: u32, lock_owned: u32, ownership: &mut u32, result: &mut u32,
+    width: u32, ownership: &mut u32, result: &mut u32,
 ) {
     if *ownership & 2 != 0 {
         // SAFETY: the successful allocator call published these exact fields.
@@ -213,8 +224,8 @@ unsafe fn release_and_reconcile(
         unsafe { write(record_address, rec) };
     }
 
-    // Release is deliberately conditional on the successful acquisition bit.
-    let _ = ap_trampoline_resources_runtime_smoke_release_lock(lock_owned);
+    // SAFETY: the caller took the lock.
+    unsafe { paging_global_lock_release() };
 }
 
 /// The BSP AP resource runtime smoke.
@@ -227,7 +238,6 @@ unsafe fn release_and_reconcile(
 /// The caller must be the BSP before the production page-access registry is
 /// initialized; this routine obtains the global mutation lock itself.
 #[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn ap_trampoline_resources_runtime_smoke(
     allocator: u64, record_address: u64, request_address: u64,
     access_address: u64, mappings: u64, width: u32,
@@ -298,9 +308,7 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_runtime_smoke(
     };
     unsafe { write(record_address, rec); write(request_address, req); }
 
-    // The helper enforces IF=0 and the shared BSP mutation-lock policy.
-    let lock_owned = ap_trampoline_resources_runtime_smoke_try_acquire_lock();
-    if lock_owned == 0 { return LOCK_FAILURE; }
+    if !lock() { return LOCK_FAILURE; }
     serial(b"Project Rust: AP smoke lock acquired\r\n\0");
 
     // Snapshot allocator counters only after serialization is established.
@@ -365,7 +373,7 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_runtime_smoke(
             result = ACCOUNTING_INVALID;
             return unsafe {
                 finish(allocator, record_address, access_address, mappings,
-                    width, lock_owned, &mut ownership, &mut result)
+                    width, &mut ownership, &mut result)
             };
         };
         if free_pages.checked_sub(3) != Some(current.free_pages)
@@ -499,19 +507,17 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_runtime_smoke(
     }
 
     unsafe {
-        finish(allocator, record_address, access_address, mappings, width,
-            lock_owned, &mut ownership, &mut result)
+        finish(allocator, record_address, access_address, mappings, width, &mut ownership, &mut result)
     }
 }
 
 #[cfg(not(test))]
 unsafe fn finish(
-    allocator: u64, record: u64, access: u64, mappings: u64, width: u32,
-    lock_owned: u32, ownership: &mut u32, result: &mut u32,
+    allocator: u64, record: u64, access: u64, mappings: u64, width: u32, ownership: &mut u32, result: &mut u32,
 ) -> u32 {
     unsafe {
         release_and_reconcile(
-            allocator, record, access, mappings, width, lock_owned, ownership, result,
+            allocator, record, access, mappings, width, ownership, result,
         );
     }
     *result

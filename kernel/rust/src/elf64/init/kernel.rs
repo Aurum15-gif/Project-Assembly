@@ -46,9 +46,9 @@ const _: () = {
 };
 
 use crate::elf64::process_map::kernel::{
-    kernel_elf64_process_map_context, kernel_elf64_process_state,
+    KERNEL_ELF64_PROCESS_MAP_CONTEXT, kernel_elf64_process_state,
 };
-use crate::elf64::records::{kernel_init_env_home, kernel_init_env_term, kernel_init_path};
+use crate::elf64::records::{KERNEL_INIT_ENV_HOME, KERNEL_INIT_ENV_TERM, KERNEL_INIT_PATH};
 use crate::fs::ext4_mutation::ext4_path_scratch;
 use crate::fs::ext4_path::ext4_path_buffer;
 use crate::storage::{
@@ -140,14 +140,14 @@ fn copy_interpreter_name(name:u64)->Result<(),u32>{
     Err(ENAMETOOLONG)
 }
 fn reset_argv(interpreter:u64,argument:u64)->u32{
-    let (v,n)=script_argv(interpreter,argument,address!(kernel_init_path));
+    let (v,n)=script_argv(interpreter,argument,address!(KERNEL_INIT_PATH));
     // SAFETY: BSP has exclusive ownership of the initial argv vector.
     unsafe{ptr::write(address!(kernel_init_argv) as *mut [u64;3],v);}
     n
 }
 fn lookup_main()->Result<(u64,u32),u32>{
     // SAFETY: fixed, disjoint path buffers; copy includes the NUL byte.
-    unsafe{ptr::copy_nonoverlapping(address!(kernel_init_path, *const u8),
+    unsafe{ptr::copy_nonoverlapping(address!(KERNEL_INIT_PATH, *const u8),
         address!(ext4_path_buffer, *mut u8),6);}
     let row=lookup_path_buffer()?;
     Ok((row,reset_argv(0,0)))
@@ -199,12 +199,12 @@ fn write_exec_args(argv_count:u32,stack_index:u32,main_entry:u64,phdr:u64,phnum:
     let envp=address!(kernel_init_envp);
     // SAFETY: BSP exclusively owns the startup argument records.
     unsafe{
-        ptr::write(envp as *mut [u64;3],[address!(kernel_init_env_home),address!(kernel_init_env_term),0]);
+        ptr::write(envp as *mut [u64;3],[address!(KERNEL_INIT_ENV_HOME),address!(KERNEL_INIT_ENV_TERM),0]);
         let cpu=address!(cpu_info_record, *const CpuInfo);
         let hwcap=ptr::read_volatile(core::ptr::addr_of!((*cpu).leaf1_edx)) as u64;
         let mut args=ExecArgs{
             stack_segment_index:stack_index,argc:argv_count,envc:2,reserved:0,argv,envp,
-            execfn:address!(kernel_init_path),entry:main_entry,phdr,phnum,interp_base,hwcap,
+            execfn:address!(KERNEL_INIT_PATH),entry:main_entry,phdr,phnum,interp_base,hwcap,
             uid:0,euid:0,gid:0,egid:0,random:[0;16],
         };
         args.random[..8].copy_from_slice(&crate::syscall::getrandom::kernel_word().to_le_bytes());
@@ -243,12 +243,12 @@ fn prepare_and_enter(
     if rc!=0{return packed_result(failure_status(stack_stage,rc),0);}
     // SAFETY: this process-map context is a pinned static record.
     unsafe{
-        ptr::write_volatile((address!(kernel_elf64_process_map_context)
+        ptr::write_volatile((address!(KERNEL_ELF64_PROCESS_MAP_CONTEXT)
             + core::mem::offset_of!(ProcessMapContext,stack_segment_index) as u64) as *mut u32,
             layout.stack_segment_index);
     }
     // SAFETY: plans, backing and context have already been validated.
-    let rc=unsafe{kernel_elf64_map_backing_smoke(pages,backing,address!(kernel_elf64_process_map_context, *const _))};
+    let rc=unsafe{kernel_elf64_map_backing_smoke(pages,backing,address!(KERNEL_ELF64_PROCESS_MAP_CONTEXT, *const _))};
     if rc!=0{return packed_result(failure_status(map_stage,rc),0);}
     let state=process_state();
     if state.flags!=RETAINED_FLAGS{return packed_result(failure_status(map_stage,0xff),0);}
@@ -266,7 +266,6 @@ fn prepare_and_enter(
     packed_result(0,exit_status)
 }
 
-#[no_mangle]
 pub extern "sysv64" fn kernel_elf64_run_init_packed()->u64{
     // Keep the linked dynamic-loader fixture ahead of the mounted /init.
     let fixture_status=kernel_elf64_test_dynamic_plan();

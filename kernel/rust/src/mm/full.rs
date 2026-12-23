@@ -456,22 +456,11 @@ pub(crate) mod kernel {
         unsafe { commit_full(&mut Kernel, context, plan, alloc) }
     }
 
-    /// The same entry under its 4-KiB-era name.
-    ///
-    /// # Safety
-    /// As for [`commit_full`].
-    #[no_mangle]
-    pub unsafe extern "sysv64" fn paging_commit_map_4k_full(context: u64, plan: u64, alloc: u64) -> u32 {
-        // SAFETY: forwarded caller contract.
-        unsafe { commit_full(&mut Kernel, context, plan, alloc) }
-    }
-
     /// Kernel ABI (unchanged): as `paging_commit_map_full`, for one 4-KiB
     /// leaf under an exact alias-guard BEGIN.
     ///
     /// # Safety
     /// As for [`commit_full`].
-    #[no_mangle]
     pub unsafe extern "sysv64" fn paging_commit_map_4k_guarded(context: u64, plan: u64, alloc: u64) -> u32 {
         // SAFETY: forwarded caller contract.
         unsafe { commit_guarded(&mut Kernel, context, plan, alloc) }

@@ -11,7 +11,6 @@ static mut KERNEL_USER_CLEAR_CHILD_TID: u64 = 0;
 ///
 /// The address is intentionally not dereferenced or validated here. Linux
 /// defers the write until task exit, when the kernel will validate it.
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_set_tid_address(address: u64) -> u64 {
     // SAFETY: this is the single current task's kernel-owned registration word.
     unsafe {

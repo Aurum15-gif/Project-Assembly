@@ -167,7 +167,6 @@ pub(crate) mod kernel {
     /// # Safety
     /// A non-null, aligned descriptor must be resident and writable throughout
     /// interrupt handling or synchronous dispatch by the initiating CPU.
-    #[no_mangle]
     pub unsafe extern "sysv64" fn paging_smp_handle_tlb_ipi(row: u64) -> u32 {
         // SAFETY: forwarded descriptor contract and permanent kernel inventory.
         unsafe { handle(&Kernel, row) }

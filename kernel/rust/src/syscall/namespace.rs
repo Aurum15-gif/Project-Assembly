@@ -29,13 +29,11 @@ fn setns_result(descriptor_state: u32) -> i64 {
 }
 
 /// Linux unshare(flags).
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_unshare(flags: u64) -> i64 {
     unshare_result(flags)
 }
 
 /// Linux setns(fd, nstype). nstype cannot make a regular descriptor a namespace.
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_setns(fd: u64, _nstype: u64) -> i64 {
     let state = fd_table::kernel_user_fd_state_impl(fd);
     setns_result(state)

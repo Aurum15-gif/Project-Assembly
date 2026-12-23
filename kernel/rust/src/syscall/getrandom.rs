@@ -44,7 +44,6 @@ where
 }
 
 /// Linux getrandom(2): validate flags and the capped destination before filling.
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_getrandom(output: u64, count: u64, flags: u64) -> i64 {
     getrandom_with_hooks(
         output, count, flags, rdrand_available,
@@ -143,7 +142,6 @@ fn fill_with_rng(
 /// For nonzero count, output must point to a writable range of at least
 /// min(count, 4096) bytes which syscall entry has validated. The pointer
 /// may be unaligned.
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_user_getrandom_fill(
     output: *mut u8,
     count: u64,

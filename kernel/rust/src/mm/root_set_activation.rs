@@ -386,7 +386,6 @@ pub(crate) mod kernel {
     ///
     /// # Safety
     /// As for [`super::prepare_kernel_activation`].
-    #[no_mangle]
     pub unsafe extern "sysv64" fn paging_root_set_prepare_kernel_activation(set: u64, root: u64, generation: u64) -> u32 {
         // SAFETY: forwarded caller contract.
         unsafe { super::prepare_kernel_activation(&mut Kernel, set, root, generation) }
@@ -398,7 +397,6 @@ pub(crate) mod kernel {
     ///
     /// # Safety
     /// As for [`super::activate_kernel_root`].
-    #[no_mangle]
     pub unsafe extern "sysv64" fn paging_root_set_activate_kernel_root(set: u64, root: u64, generation: u64, space: u64) -> u32 {
         // SAFETY: forwarded caller contract.
         unsafe { super::activate_kernel_root(&mut Kernel, set, root, generation, space) }
@@ -410,7 +408,6 @@ pub(crate) mod kernel {
     ///
     /// # Safety
     /// As for [`super::switch_active_root`].
-    #[no_mangle]
     pub unsafe extern "sysv64" fn paging_root_set_switch_active_root(
         set: u64, root: u64, generation: u64, target_space: u64, current_space: u64,
     ) -> u32 {

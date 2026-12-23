@@ -620,7 +620,6 @@ fn check_filesystem(sectors: u64) {
 /// # Safety
 /// Only the boot processor runs, on the kernel root that maps the controller
 /// registers and identity-maps the kernel image.
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_storage_start() {
     let bar = ext4_device_registers();
     if bar == 0 {

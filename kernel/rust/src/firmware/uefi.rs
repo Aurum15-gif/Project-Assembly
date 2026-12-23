@@ -9,7 +9,6 @@ const ACPI_NVS: u32 = 10;
 /// # Safety
 /// A structurally valid map must be resident and stable, with the standard
 /// descriptor fields initialized. No memory at the requested address is read.
-#[no_mangle]
 pub unsafe extern "sysv64" fn uefi_acpi_range_valid(
     map: u64, map_bytes: u64, stride: u64, address: u64, bytes: u64,
 ) -> u32 {

@@ -204,10 +204,8 @@ pub(crate) mod kernel {
 
     use super::{CacheServices, Diagnostics};
 
-    #[no_mangle]
-    pub static mut direct_map_cache_failure_stage: u32 = 0;
-    #[no_mangle]
-    pub static mut direct_map_cache_inner_error: u32 = 0;
+    pub static mut DIRECT_MAP_CACHE_FAILURE_STAGE: u32 = 0;
+    pub static mut DIRECT_MAP_CACHE_INNER_ERROR: u32 = 0;
 
     struct Kernel;
 
@@ -232,7 +230,6 @@ pub(crate) mod kernel {
     ///
     /// # Safety
     /// As for [`super::validate`]; boot-time, BSP only.
-    #[no_mangle]
     pub unsafe extern "sysv64" fn direct_map_validate_cache(info: u64, policy: u64) -> u32 {
         let mut diag = Diagnostics::default();
         // SAFETY: forwarded caller contract.
@@ -247,8 +244,8 @@ pub(crate) mod kernel {
                 unsafe { ptr::write_volatile(address, $value) };
             }};
         }
-        store!(direct_map_cache_failure_stage, diag.stage);
-        store!(direct_map_cache_inner_error, diag.inner_error);
+        store!(DIRECT_MAP_CACHE_FAILURE_STAGE, diag.stage);
+        store!(DIRECT_MAP_CACHE_INNER_ERROR, diag.inner_error);
         status
     }
 }

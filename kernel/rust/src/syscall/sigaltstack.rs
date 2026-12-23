@@ -145,7 +145,6 @@ where
 }
 
 /// Linux sigaltstack(ss, old_ss) syscall implementation.
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_sigaltstack(new_stack: u64, old_stack: u64) -> i64 {
     // SAFETY: one current task owns this state; syscall entry serializes updates.
     unsafe {

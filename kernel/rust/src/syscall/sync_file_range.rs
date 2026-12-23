@@ -75,7 +75,6 @@ fn sync_file_range(fd: u64, offset: u64, length: u64, flags: u64) -> i64 {
 /// # Safety
 /// frame must point to the current writable, kernel-owned IRQ frame.
 #[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_user_sync_file_range_compat(
     frame: *mut IrqFrame,
 ) -> u32 {

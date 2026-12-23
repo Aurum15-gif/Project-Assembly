@@ -197,19 +197,12 @@ pub(crate) mod kernel {
     use super::*;
 
     // The startup failure path reads these by name.
-    #[no_mangle]
     pub static mut paging_uefi_resolver_diag_stage: u32 = 0;
-    #[no_mangle]
     pub static mut paging_uefi_resolver_diag_descriptor_type: u32 = 0;
-    #[no_mangle]
     pub static mut paging_uefi_resolver_diag_cover_found: u32 = 0;
-    #[no_mangle]
     pub static mut paging_uefi_resolver_diag_cover_type: u32 = 0;
-    #[no_mangle]
     pub static mut paging_uefi_resolver_diag_page: u64 = 0;
-    #[no_mangle]
     pub static mut paging_uefi_resolver_diag_descriptor_attributes: u64 = 0;
-    #[no_mangle]
     pub static mut paging_uefi_resolver_diag_cover_attributes: u64 = 0;
 
     /// Kernel ABI (unchanged): RDI = physical page base, RSI =

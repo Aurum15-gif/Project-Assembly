@@ -47,7 +47,7 @@ use crate::mm::mmio_registry::{
 use crate::mm::root_set_init::kernel::{
     paging_root_set_init_active, paging_validate_uefi_table_owner,
 };
-use crate::mm::smp_init::kernel::{paging_smp_init, paging_smp_init_failure_stage};
+use crate::mm::smp_init::kernel::{paging_smp_init, PAGING_SMP_INIT_FAILURE_STAGE};
 use crate::mm::uefi_resolver::kernel::paging_resolve_uefi_identity;
 use crate::storage::{
     apic_info_record, apic_probe_status, cache_policy_info_record, cpu_info_record,
@@ -143,7 +143,7 @@ fn record_processors() -> bool {
     let status = unsafe { paging_smp_init(addr_of!(context) as u64) };
     if status != 0 {
         print_value(c"Project Rust: paging_smp_init status (hex): ", status.into());
-        let stage = word!(paging_smp_init_failure_stage, u32);
+        let stage = word!(PAGING_SMP_INIT_FAILURE_STAGE, u32);
         print_value(c"Project Rust: paging_smp_init failure stage (hex): ", stage.into());
     }
     status == 0

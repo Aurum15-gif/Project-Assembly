@@ -1,6 +1,5 @@
-//! Shared fail-closed checks that a physical MMIO window is exclusively owned
-//! according to a complete UEFI memory inventory (used by the ECAM and Local
-//! APIC ownership preflights).
+//! Fail-closed checks that a physical MMIO window is exclusively owned
+//! according to a complete UEFI memory inventory.
 
 use crate::memory_info::*;
 use core::mem::size_of;

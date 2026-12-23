@@ -14,8 +14,6 @@
 //! * `ap_trampoline_validate_page(RDI=request) -> EAX=1|0`
 //! * `ap_trampoline_validate_root(RDI=request) -> EAX=1|0` (runs the page
 //!   proof first)
-//! * `ap_trampoline_validate_canonical(RDI=address, ESI=width) -> EAX=1|0`;
-//!   clobbers only RAX, RCX and RDX.
 
 use crate::mm::records::{
     PagingResult, PAGING_RESULT_NO_EXECUTE, PAGING_RESULT_PRESENT, PAGING_RESULT_USER,
@@ -605,36 +603,6 @@ unsafe fn check_kernel_reservation(ctx: u64, physical: u64, platform: &mut impl 
     Some(())
 }
 
-/// Keeps the original register contract: only RAX, RCX and RDX change.
-#[cfg(not(test))]
-#[no_mangle]
-#[unsafe(naked)]
-pub extern "sysv64" fn ap_trampoline_validate_canonical() {
-    core::arch::naked_asm!(
-        "mov ecx, esi",
-        "cmp ecx, 48",
-        "je 2f",
-        "cmp ecx, 57",
-        "jne 4f",
-        "mov ecx, 7",
-        "jmp 3f",
-        "2:",
-        "mov ecx, 16",
-        "3:",
-        "mov rax, rdi",
-        "mov rdx, rax",
-        "shl rdx, cl",
-        "sar rdx, cl",
-        "cmp rdx, rax",
-        "jne 4f",
-        "mov eax, 1",
-        "ret",
-        "4:",
-        "xor eax, eax",
-        "ret",
-    );
-}
-
 #[cfg(not(test))]
 pub(crate) mod kernel {
     use super::{validate_page, validate_root, Note, Platform, PAGING_ERROR_INPUT, PAGING_INFO_SIZE};
@@ -732,7 +700,6 @@ pub(crate) mod kernel {
     ///
     /// # Safety
     /// See [`validate_page`].
-    #[no_mangle]
     pub unsafe extern "sysv64" fn ap_trampoline_validate_page(request: u64) -> u32 {
         // SAFETY: forwarded caller contract.
         u32::from(unsafe { validate_page(request, &mut Kernel) })
@@ -742,7 +709,6 @@ pub(crate) mod kernel {
     ///
     /// # Safety
     /// See [`validate_root`].
-    #[no_mangle]
     pub unsafe extern "sysv64" fn ap_trampoline_validate_root(request: u64) -> u32 {
         // SAFETY: forwarded caller contract.
         u32::from(unsafe { validate_root(request, &mut Kernel) })

@@ -208,7 +208,6 @@ fn extent<T>(ptr: *const T, count: u32) -> Option<Extent> {
 /// The caller provides resident initialized inputs and writable, disjoint
 /// summary and range outputs for the given capacities. Invalid metadata
 /// produces an invalid plan without reading the backing arrays.
-#[no_mangle]
 pub unsafe extern "sysv64" fn memory_map_plan_usable(
     input: *const MemoryMapInfo, summary: *mut Plan, output: *mut Range, capacity: u32,
 ) -> u32 {

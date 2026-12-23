@@ -232,7 +232,6 @@ where
 
 /// Linux lseek(fd, offset, whence).
 #[cfg(not(test))]
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_lseek(fd: u64, offset: u64, whence: u64) -> i64 {
     lseek_with_validator(fd, offset, whence, |cookie, node| {
         // SAFETY: the descriptor row pins node and the ext4 stream validator

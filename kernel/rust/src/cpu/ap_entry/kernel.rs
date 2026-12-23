@@ -39,7 +39,6 @@ fn halt_ap() -> ! {
 /// # Safety
 /// The trampoline must have validated and mapped the complete CPU-local record,
 /// kernel entry code and private AP stack before transferring control here.
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_ap_entry_rust(
     cpu_local: u64,
     apic_id: u32,

@@ -702,17 +702,6 @@ mod kernel {
     /// `DIRECT_MAP_INSTALL_ERROR_*`.
     ///
     /// # Safety
-    /// As for [`super::preflight`].
-    #[no_mangle]
-    pub unsafe extern "sysv64" fn direct_map_install_preflight(context: u64) -> u32 {
-        // SAFETY: forwarded caller contract.
-        unsafe { super::preflight(&mut Kernel, context) }
-    }
-
-    /// Kernel ABI (unchanged): RDI = `DIRECT_MAP_INSTALL_CONTEXT*`; EAX =
-    /// `DIRECT_MAP_INSTALL_ERROR_*`.
-    ///
-    /// # Safety
     /// As for [`super::install`].
     #[no_mangle]
     pub unsafe extern "sysv64" fn direct_map_install(context: u64) -> u32 {

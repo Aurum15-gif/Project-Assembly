@@ -174,7 +174,6 @@ unsafe fn inode_timestamp(
 /// namespace, row and record point to live writable/readable ABI storage. The
 /// row must be one of the namespace's fixed slots; record contains inode_size
 /// bytes from the namespace's trusted inode reader.
-#[no_mangle]
 pub unsafe extern "sysv64" fn ext4_decode_row_metadata(
     namespace: u64,
     row: u64,

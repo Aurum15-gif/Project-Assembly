@@ -218,7 +218,6 @@ unsafe fn write_record(
 /// # Safety
 /// A non-null info pointer must point to a writable 112-byte range which the
 /// syscall entry has validated. The output may be unaligned.
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_user_sysinfo_write(
     info: *mut u8,
     tsc_base: u64,

@@ -211,7 +211,6 @@ fn run(image: &[u8], work: &mut Work) -> u32 {
 }
 
 /// See the module documentation.
-#[no_mangle]
 pub extern "sysv64" fn kernel_elf64_test_dynamic_plan() -> u32 {
     // SAFETY: the BSP runs this once at boot; nothing else uses the storage.
     let work = unsafe { &mut *STORAGE.0.get() };

@@ -130,7 +130,6 @@ fn check(stage: u64, address: u64, expected: Expected) {
 /// # Safety
 /// Only the boot processor runs, with interrupts off, once per boot. After
 /// this, only memory that the kernel's own page tables map may be used.
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_root_start() {
     let root = field!(inactive_root_smoke_target_info, PagingInfo, root_physical);
     activate(root);

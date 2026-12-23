@@ -132,7 +132,6 @@ fn parse_into(table: &[u8], info: &mut McfgInfo) -> bool {
 /// # Safety
 /// A non-null `info` must be writable; a non-null `table` must be readable
 /// for 8 bytes and, when those name a plausible MCFG, for its full length.
-#[no_mangle]
 pub unsafe extern "sysv64" fn mcfg_parse(table: *const u8, info: *mut McfgInfo) -> u64 {
     // SAFETY: the caller guarantees a non-null `info` is writable.
     let Some(info) = (unsafe { info.as_mut() }) else { return 1 };

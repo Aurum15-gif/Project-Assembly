@@ -68,7 +68,6 @@ where
 /// # Safety
 /// User addresses are validated by the kernel range checker before dereference.
 #[cfg(not(target_os = "none"))]
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_futex_syscall(
     address: u64,
     operation: u64,
@@ -409,7 +408,6 @@ unsafe fn futex2_wait_with_validator<F>(
     }
 }
 
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_futex_waitv_compat(
     waiters:u64,nr:u64,flags:u64,timeout:u64,clockid:u64
 )->i64 {
@@ -422,7 +420,6 @@ pub extern "sysv64" fn kernel_user_futex_waitv_compat(
     }
 }
 
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_futex2_wait_compat(
     address:u64,expected:u64,mask:u64,flags:u64,timeout:u64,clockid:u64
 )->i64 {

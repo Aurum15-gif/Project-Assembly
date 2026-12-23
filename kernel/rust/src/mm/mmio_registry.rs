@@ -31,7 +31,7 @@ struct Registry {
 
 #[repr(C)]
 #[derive(Default, Clone, Copy, PartialEq)]
-struct Entry {
+pub struct Entry {
     base: u64,
     length: u64,
     owner: u64,
@@ -43,7 +43,7 @@ struct Entry {
 
 #[repr(C)]
 #[derive(Default, Clone, Copy, Debug, PartialEq)]
-struct Handle {
+pub struct Handle {
     slot: u32,
     reserved: u32,
     generation: u64,
@@ -86,7 +86,6 @@ fn storage(header: Span, entries: u64, capacity: u32) -> Option<Span> {
 
 /// # Safety
 /// The caller supplies writable, unpublished header and table storage.
-#[no_mangle]
 pub unsafe extern "sysv64" fn mmio_registry_init(addr: u64, entries: u64, capacity: u32) -> u32 {
     if Span::record::<Registry>(addr).and_then(|h| storage(h, entries, capacity)).is_none() {
         return INVALID;
@@ -209,16 +208,7 @@ unsafe fn locked(
 }
 
 /// # Safety
-/// The initialized registry and its backing table must remain resident.
-#[no_mangle]
-pub unsafe extern "sysv64" fn mmio_registry_validate(addr: u64) -> u32 {
-    // SAFETY: caller keeps registry storage live. No external records used.
-    u32::from(unsafe { locked(addr, 0, 0, false, |_, _, _| OK) } == OK)
-}
-
-/// # Safety
 /// Caller keeps registry storage resident and supplies a writable output handle.
-#[no_mangle]
 pub unsafe extern "sysv64" fn mmio_registry_claim(
     addr: u64, base: u64, length: u64, owner: u64, kind: u32, out: u64,
 ) -> u32 {
@@ -253,33 +243,7 @@ fn matches(entry: &Entry, h: Handle) -> bool {
 }
 
 /// # Safety
-/// Caller keeps registry storage resident and supplies a readable, writable handle.
-#[no_mangle]
-pub unsafe extern "sysv64" fn mmio_registry_release(addr: u64, handle: u64) -> u32 {
-    if handle == 0 {
-        return INVALID;
-    }
-    let release = |slots: &mut [Entry], active: &mut u32, _: &mut u64| {
-        // SAFETY: locked checked the caller's handle before invoking this operation.
-        let h = unsafe { (handle as *const Handle).read() };
-        let Some(e) = slots.get_mut(h.slot as usize).filter(|e| matches(e, h))
-            else { return STALE };
-        if !paging::guarded(e.base, e.length) {
-            return GUARD;
-        }
-        *e = Entry::default();
-        *active -= 1;
-        // SAFETY: the matched handle is writable and disjoint from the table.
-        unsafe { (handle as *mut Handle).write(Handle::default()) };
-        OK
-    };
-    // SAFETY: caller keeps all storage live through release.
-    unsafe { locked(addr, handle, 0, true, release) }
-}
-
-/// # Safety
 /// Caller keeps registry storage and any supplied handle resident and stable.
-#[no_mangle]
 pub unsafe extern "sysv64" fn mmio_registry_authorize_mapping(
     addr: u64, handle: u64, base: u64, length: u64, flags: u32, cache: u64,
 ) -> u32 {
@@ -337,7 +301,7 @@ mod tests {
     fn address<T>(value: &mut T) -> u64 { value as *mut T as u64 }
 
     #[test]
-    fn same_kind_reuse_never_revives_a_handle() {
+    fn generations_never_wrap() {
         let mut header = Registry::default();
         let mut entry = Entry::default();
         let mut token = Handle::default();
@@ -346,19 +310,6 @@ mod tests {
         // SAFETY: all three records are live and disjoint for the entire transaction.
         unsafe {
             assert_eq!(mmio_registry_init(r, address(&mut entry), 1), OK);
-            for generation in 1..=8 {
-                assert_eq!(mmio_registry_claim(r, 4096, 4096, 42, 1, h), OK);
-                assert_eq!(token.generation, generation);
-                assert_eq!(mmio_registry_validate(r), 1);
-                let mut stale = token;
-                if generation > 1 {
-                    stale.generation -= 1;
-                    assert_eq!(mmio_registry_release(r, address(&mut stale)), STALE);
-                }
-                assert_eq!(mmio_registry_release(r, h), OK);
-                assert_eq!(token, Handle::default());
-                assert!(entry == Entry::default());
-            }
             header.next = u64::MAX;
             assert_eq!(mmio_registry_claim(r, 4096, 4096, 42, 1, h), GENERATION);
             assert_eq!(header.active, 0);
@@ -384,14 +335,10 @@ mod tests {
             header.lock.store(0, Ordering::Relaxed);
             assert_eq!(mmio_registry_claim(r, 4096, 8192, 1, 2, h), GUARD);
             assert_eq!(mmio_registry_claim(r, 4096, 4096, 1, 2, h), OK);
-            let saved = token;
             paging::RANGE.set((8192, 4096));
-            assert_eq!(mmio_registry_release(r, h), GUARD);
+            let saved = token;
             assert_eq!(mmio_registry_claim(r, 8192, 4096, 1, 2, h), CAPACITY);
-            paging::OWNER.set(false);
-            assert_eq!(mmio_registry_release(r, h), LOCK);
             assert_eq!(token, saved);
-            assert_eq!(mmio_registry_validate(r), 1);
             assert_eq!(header.active, 1);
         }
     }
@@ -433,7 +380,6 @@ mod tests {
             assert_eq!(map(h, 4096, uc, c), STALE);
             header.active = 0;
             assert_eq!(map(h, 4096, uc, c), CORRUPT);
-            assert_eq!(mmio_registry_validate(r), 0);
         }
     }
 

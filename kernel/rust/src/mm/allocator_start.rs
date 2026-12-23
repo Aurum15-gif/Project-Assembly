@@ -39,7 +39,6 @@ fn print_value(text: &'static CStr, value: u64) {
 /// # Safety
 /// Only the boot processor runs, once per boot, after the memory list and the
 /// plan for the page tables are complete.
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_page_allocator_start() -> u32 {
     let usable = address!(memory_usable_info_record);
     let allocator = address!(page_allocator_info_record);

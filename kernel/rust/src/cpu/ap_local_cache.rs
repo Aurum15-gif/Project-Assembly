@@ -495,7 +495,6 @@ pub(crate) mod kernel {
     ///
     /// # Safety
     /// See [`validate_local_cache`].
-    #[no_mangle]
     pub unsafe extern "sysv64" fn ap_trampoline_validate_local_cache(context: u64) -> u32 {
         // SAFETY: forwarded caller contract.
         u32::from(unsafe { validate_local_cache(context, &mut Kernel) })

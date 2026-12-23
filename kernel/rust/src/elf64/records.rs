@@ -47,9 +47,6 @@ records! {
     kernel_user_write_count: u64,
 }
 
-#[no_mangle]
-pub static kernel_init_path: [u8; 6] = *b"/init\0";
-#[no_mangle]
-pub static kernel_init_env_home: [u8; 7] = *b"HOME=/\0";
-#[no_mangle]
-pub static kernel_init_env_term: [u8; 11] = *b"TERM=linux\0";
+pub static KERNEL_INIT_PATH: [u8; 6] = *b"/init\0";
+pub static KERNEL_INIT_ENV_HOME: [u8; 7] = *b"HOME=/\0";
+pub static KERNEL_INIT_ENV_TERM: [u8; 11] = *b"TERM=linux\0";

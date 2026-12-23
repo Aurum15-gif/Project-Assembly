@@ -113,7 +113,6 @@ pub(super) fn setsid() -> i64 {
 /// # Safety
 /// record must be null or point to a live, aligned TaskIdentity record that
 /// remains readable for the duration of this call. A null pointer returns ESRCH.
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_user_task_identity_read(
     requested_pid: u32,
     field_offset: u32,

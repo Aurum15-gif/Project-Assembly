@@ -57,7 +57,6 @@ pub(crate) mod kernel {
     }
 
     /// See the module documentation.
-    #[no_mangle]
     pub extern "sysv64" fn arch_register_timer_irq_handler(handler: u64) -> u32 {
         let rflags: u64;
         // SAFETY: reads RFLAGS only.
@@ -69,7 +68,6 @@ pub(crate) mod kernel {
     ///
     /// # Safety
     /// `frame` is the entry stub's normalized interrupt frame.
-    #[no_mangle]
     pub unsafe extern "sysv64" fn kernel_timer_irq_dispatch(frame: u64) {
         // SAFETY: the stub's live frame.
         let vector = unsafe { core::ptr::read_volatile((frame + FRAME_VECTOR) as *const u64) };

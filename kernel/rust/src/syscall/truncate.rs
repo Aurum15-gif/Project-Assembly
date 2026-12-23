@@ -137,7 +137,6 @@ unsafe fn resize(row: u64, size: usize) -> i64 {
 }
 
 /// Linux truncate(path, length). The lookup follows the final symlink, and permissions are checked before resize.
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_truncate(path: u64, length: u64) -> i64 {
     let size = match checked_size(length) {
         Ok(value) => value,
@@ -174,7 +173,6 @@ pub extern "sysv64" fn kernel_user_truncate(path: u64, length: u64) -> i64 {
 
 /// Linux ftruncate(fd, length). Invalid descriptors take precedence over a
 /// negative length; only writable regular-file descriptions can be resized.
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_ftruncate(fd: u64, length: u64) -> i64 {
     let descriptor = u64::from(fd as u32);
     let state = fd_table::kernel_user_fd_state_impl(descriptor);

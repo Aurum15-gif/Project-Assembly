@@ -296,7 +296,6 @@ pub(super) fn access_common(path: u64, dirfd: i32, mode: u32, flags: u32) -> i64
 }
 
 /// Linux access(path, mode), using real IDs and real-root permitted DAC caps.
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_access(path: u64, mode: u64) -> i64 {
     let mode = match access_mode(mode as u32) {
         Ok(mode) => mode,
@@ -306,7 +305,6 @@ pub extern "sysv64" fn kernel_user_access(path: u64, mode: u64) -> i64 {
 }
 
 /// Linux faccessat(dirfd, path, mode), with no flags in the legacy ABI.
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_faccessat(dirfd: u64, path: u64, mode: u64) -> i64 {
     let mode = match access_mode(mode as u32) {
         Ok(mode) => mode,
@@ -316,7 +314,6 @@ pub extern "sysv64" fn kernel_user_faccessat(dirfd: u64, path: u64, mode: u64) -
 }
 
 /// Linux faccessat2(dirfd, path, mode, flags).
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_faccessat2(
     dirfd: u64,
     path: u64,

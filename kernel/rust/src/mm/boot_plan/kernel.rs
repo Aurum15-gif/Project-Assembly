@@ -37,7 +37,7 @@ const STAGE_FRAMEBUFFER: u32 = 8;
 
 use crate::mm::direct_map_build::kernel::direct_map_plan_build;
 use crate::mm::direct_map_cache::kernel::{
-    direct_map_cache_failure_stage, direct_map_cache_inner_error, direct_map_validate_cache,
+    DIRECT_MAP_CACHE_FAILURE_STAGE, DIRECT_MAP_CACHE_INNER_ERROR, direct_map_validate_cache,
 };
 use crate::storage::{
     acpi_info_record, boot_map_context_record, boot_map_plan_info_record, boot_map_ranges,
@@ -132,8 +132,8 @@ fn plan_direct_map() -> bool {
     if unsafe { direct_map_validate_cache(map, cache) } != 0 {
         // SAFETY: the validator leaves its error in the record.
         let error = unsafe { addr_of!((*info).last_error).read() };
-        let stage = word!(direct_map_cache_failure_stage, u32);
-        let inner = word!(direct_map_cache_inner_error, u32);
+        let stage = word!(DIRECT_MAP_CACHE_FAILURE_STAGE, u32);
+        let inner = word!(DIRECT_MAP_CACHE_INNER_ERROR, u32);
         print_value(c"Project Rust: effective WB range validation failed; error code (hex): ", error.into());
         print_value(c"Project Rust: cache validation failure stage (hex): ", stage.into());
         print_value(c"Project Rust: nested cache/address validation error (hex): ", inner.into());
@@ -239,7 +239,6 @@ fn plan_boot_map(boot: *const BootInfo) {
 /// Only the boot processor runs, once per boot, on the firmware's page
 /// tables, with `boot` already checked and the processor and paging records
 /// complete.
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_memory_and_devices_plan(boot: *const BootInfo) -> u32 {
     if !list_memory(boot) {
         return 0;

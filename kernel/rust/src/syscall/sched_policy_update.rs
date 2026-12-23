@@ -93,7 +93,6 @@ where
     pack(0, policy)
 }
 
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_sched_policy_update(
     operation: u64,
     pid: u64,

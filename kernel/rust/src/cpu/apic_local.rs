@@ -335,14 +335,12 @@ pub(crate) mod kernel {
     }
 
     /// `apic_enable_local() -> EAX=APIC_STATUS_*`.
-    #[no_mangle]
     pub extern "sysv64" fn apic_enable_local() -> u32 {
         // SAFETY: the APIC record is published before any caller runs.
         unsafe { enable_local(address!(apic_info_record), &mut Kernel) }
     }
 
     /// `apic_start_local_timer() -> EAX=APIC_STATUS_*`.
-    #[no_mangle]
     pub extern "sysv64" fn apic_start_local_timer() -> u32 {
         let status = address!(lapic_mapping_status);
         // SAFETY: a published 4-byte status word.
@@ -355,7 +353,6 @@ pub(crate) mod kernel {
     ///
     /// # Safety
     /// See [`probe_bsp`].
-    #[no_mangle]
     pub unsafe extern "sysv64" fn apic_probe_bsp(cpu: u64, madt: u64, out: u64) -> u32 {
         // SAFETY: forwarded caller contract.
         unsafe { probe_bsp(cpu, madt, out, &mut Kernel) }

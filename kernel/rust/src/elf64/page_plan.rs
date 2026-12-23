@@ -330,7 +330,6 @@ const PAGE_PLAN_BYTES: u64 = core::mem::size_of::<PagePlan>() as u64;
 /// # Safety
 /// A nonzero `plan` points at a readable `ELF64_LOAD_PLAN` (any alignment);
 /// a nonzero `out` at a writable page plan.
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_elf64_build_page_plan(plan: *const LoadPlan, out: *mut PagePlan) -> u32 {
     // Validate both objects and their separation before clearing the output:
     // a malformed pointer pair must not destroy the input plan.
@@ -355,7 +354,6 @@ pub unsafe extern "sysv64" fn kernel_elf64_build_page_plan(plan: *const LoadPlan
 ///
 /// # Safety
 /// Nonzero arguments point at page plans; `out` is writable.
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_elf64_combine_page_plans(
     main: *const PagePlan,
     interpreter: *const PagePlan,

@@ -118,7 +118,6 @@ pub(crate) mod kernel {
 
     /// # Safety
     /// The root must be detached and the caller must hold the mutation lock.
-    #[no_mangle]
     pub unsafe extern "sysv64" fn page_allocator_process_root_release(root: u64, owner: u32, info: u64) -> u32 {
         release_root(&Kernel, root, owner, info)
     }

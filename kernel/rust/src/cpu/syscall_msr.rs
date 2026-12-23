@@ -49,7 +49,6 @@ pub(crate) mod kernel {
     }
 
     /// See the module documentation.
-    #[no_mangle]
     pub extern "sysv64" fn arch_init_syscall() -> u32 {
         let entry = address!(isr_syscall_entry);
         // SAFETY: ring 0 boot path on the BSP; architectural MSRs.

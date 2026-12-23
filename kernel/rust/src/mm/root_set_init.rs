@@ -291,7 +291,6 @@ pub(crate) mod kernel {
     ///
     /// # Safety
     /// As for [`super::uefi_table_owner`].
-    #[no_mangle]
     pub unsafe extern "sysv64" fn paging_validate_uefi_table_owner(table: u64, owner: u32, map: u64) -> u32 {
         // SAFETY: forwarded caller contract.
         u32::from(unsafe { super::uefi_table_owner(table, owner, map) })
@@ -302,7 +301,6 @@ pub(crate) mod kernel {
     ///
     /// # Safety
     /// As for [`super::init_active`]; BSP-only, interrupts disabled.
-    #[no_mangle]
     pub unsafe extern "sysv64" fn paging_root_set_init_active(context: u64) -> u32 {
         // SAFETY: forwarded caller contract.
         unsafe { super::init_active(&mut Kernel, context) }

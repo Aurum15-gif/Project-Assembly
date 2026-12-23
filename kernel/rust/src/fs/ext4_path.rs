@@ -33,7 +33,6 @@ const ENAMETOOLONG: i64 = -36;
 #[no_mangle]
 pub static mut ext4_root_mode: u32 = 0;
 #[allow(non_upper_case_globals)]
-#[no_mangle]
 pub static mut ext4_path_buffer: [u8; PATH_MAX] = [0; PATH_MAX];
 
 /// Copy a NUL-terminated path once. Adjacent readable segments are

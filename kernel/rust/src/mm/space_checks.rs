@@ -263,7 +263,6 @@ pub(crate) mod kernel {
     ///
     /// # Safety
     /// Pure arithmetic; no memory is accessed.
-    #[no_mangle]
     #[unsafe(naked)]
     pub unsafe extern "sysv64" fn paging_space_ranges_disjoint(a: u64, a_len: u64, b: u64, b_len: u64) -> u32 {
         preserving_shim!(ranges_disjoint_body)
@@ -274,7 +273,6 @@ pub(crate) mod kernel {
     ///
     /// # Safety
     /// As for [`super::check_active_snapshot`]; CPL0.
-    #[no_mangle]
     #[unsafe(naked)]
     pub unsafe extern "sysv64" fn paging_space_check_active_snapshot(info: u64) -> u32 {
         preserving_shim!(check_active_snapshot_body)

@@ -8,15 +8,12 @@ use core::arch::asm;
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use crate::scheduler::kernel::{
-    kernel_scheduler_ap_timer_tick, kernel_scheduler_enabled, kernel_scheduler_tick,
+    kernel_scheduler_ap_timer_tick, KERNEL_SCHEDULER_ENABLED, kernel_scheduler_tick,
 };
 
-#[no_mangle]
-pub static kernel_irq_smoke_count: AtomicU64 = AtomicU64::new(0);
-#[no_mangle]
-pub static kernel_irq_smoke_frame_error: AtomicU64 = AtomicU64::new(0);
-#[no_mangle]
-pub static kernel_apic_timer_ticks: AtomicU64 = AtomicU64::new(0);
+pub static KERNEL_IRQ_SMOKE_COUNT: AtomicU64 = AtomicU64::new(0);
+pub static KERNEL_IRQ_SMOKE_FRAME_ERROR: AtomicU64 = AtomicU64::new(0);
+pub static KERNEL_APIC_TIMER_TICKS: AtomicU64 = AtomicU64::new(0);
 
 macro_rules! counter {
     ($name:path) => {{
@@ -29,7 +26,7 @@ macro_rules! counter {
 impl Timer for Kernel {
     fn msr(&mut self, index: u32, value: u32) { self.wrmsr(index, u64::from(value)) }
     fn mmio(&mut self, address: u64, value: u32) { self.mmio_write(address, value) }
-    fn reset_ticks(&mut self) { counter!(kernel_apic_timer_ticks).store(0, Relaxed); }
+    fn reset_ticks(&mut self) { counter!(KERNEL_APIC_TIMER_TICKS).store(0, Relaxed); }
     fn set_interrupts(&mut self, enabled: bool) {
         // SAFETY: the BSP has activated the root, installed the callback,
         // masked both PICs and armed the local timer before enabling IF.
@@ -43,7 +40,6 @@ impl Timer for Kernel {
 ///
 /// # Safety
 /// BSP only, after root activation and successful timer callback registration.
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_measure_bsp_timer(probe: u32) -> u32 {
     let (mode, base, mapped) = local_apic();
     u32::from(!measure(&mut Kernel, probe, mode, base, mapped, pit::POLL_LIMIT))
@@ -129,14 +125,14 @@ pub(in crate::cpu) unsafe fn acknowledge_user_tick() {
 struct Handler(u64);
 
 impl Callback for Handler {
-    fn error(&mut self, code: u64) { counter!(kernel_irq_smoke_frame_error).store(code, Relaxed); }
+    fn error(&mut self, code: u64) { counter!(KERNEL_IRQ_SMOKE_FRAME_ERROR).store(code, Relaxed); }
     fn smoke(&mut self) {
-        let count = counter!(kernel_irq_smoke_count);
+        let count = counter!(KERNEL_IRQ_SMOKE_COUNT);
         count.store(count.load(Relaxed).wrapping_add(1), Relaxed);
     }
     fn tick(&mut self) {
         // The BSP is the sole writer with IF clear. Avoid a locked RMW.
-        let ticks = counter!(kernel_apic_timer_ticks);
+        let ticks = counter!(KERNEL_APIC_TIMER_TICKS);
         ticks.store(ticks.load(Relaxed).wrapping_add(1), Relaxed);
     }
     fn eoi(&mut self) {
@@ -145,7 +141,7 @@ impl Callback for Handler {
         unsafe { tlb_ipi_eoi(record, &mut Kernel) }
     }
     fn scheduling(&self) -> bool {
-        let ptr = address!(kernel_scheduler_enabled);
+        let ptr = address!(KERNEL_SCHEDULER_ENABLED);
         // SAFETY: the BSP publishes this flag before starting dispatch.
         unsafe { (ptr as *const u8).read_volatile() != 0 }
     }
@@ -161,7 +157,6 @@ impl Callback for Handler {
 
 /// # Safety
 /// The registered callback receives a live normalized frame with IF clear.
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_irq_smoke_handler(frame: u64) {
     let ptr = frame as *const IrqFrame;
     // SAFETY: read only the three fields needed before the scheduler may

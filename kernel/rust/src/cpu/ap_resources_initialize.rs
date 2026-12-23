@@ -269,7 +269,6 @@ impl ActiveAliasExtentPlatform for NativeActiveAliasExtentPlatform {
 /// The context and its active paging/cache records must remain live and stable
 /// throughout the walk. The resolver obeys the paging walker contract.
 #[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn ap_trampoline_resources_init_verify_alias_extent(
     init_context: u64,
     physical_base: u64,
@@ -317,10 +316,6 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_verify_alias_extent(
         )
     }
 }
-
-
-
-
 
 const PAGING_FLAG_NXE: u32 = 1 << 1;
 const PAGING_FLAG_WRITE_PROTECT: u32 = 1 << 4;
@@ -410,7 +405,6 @@ fn validate_active_root_snapshot(input: &ActiveRootSnapshotValidation) -> u32 {
 /// disabled. The context, frame and all pointed-to records remain resident and
 /// stable for this bounded capture and validation.
 #[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_active_root(
     frame: u64,
     init_context: u64,
@@ -568,7 +562,6 @@ fn validate_allocator_snapshot(
 /// All records, the local frame and the declared caller stack must be resident
 /// and stable throughout this bounded read-only validation.
 #[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_allocator_context(
     frame: u64,
     record: u64,
@@ -730,7 +723,6 @@ fn validate_ready_resource_state(snapshot: &ReadyResourceStateSnapshot) -> u32 {
 /// The three records must be resident and stable for the duration of the
 /// bounded read-only snapshot. Their complete extents must not overlap.
 #[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_ready_state(
     record: u64,
     request: u64,
@@ -874,7 +866,6 @@ fn init_input_bundle_failure_stage(bundle: &InitInputBundle) -> u32 {
 /// frame and all four input objects must be resident. The caller owns the
 /// initializer lock with interrupts disabled for the duration of the copy.
 #[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn ap_trampoline_resources_init_capture_input_bundle(
     frame: u64,
     record: u64,
@@ -1056,7 +1047,6 @@ fn validate_space_context_snapshot(input: &SpaceContextSnapshotValidation) -> u3
 /// bounded operation. The caller holds the global paging mutation lock and
 /// interrupts are disabled.
 #[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_space_context(
     frame: u64,
     record: u64,
@@ -1303,7 +1293,6 @@ fn initializer_lock_gate_is_valid(
 /// The kernel is executing at CPL0. The caller is expected to hold the global
 /// mutation lock already; this function only observes the current state.
 #[cfg(not(test))]
-#[no_mangle]
 pub extern "sysv64" fn ap_trampoline_resources_init_validate_lock() -> u32 {
     let rflags: u64;
     // SAFETY: PUSHFQ/POP reads RFLAGS on the kernel stack and does not alter
@@ -1398,7 +1387,6 @@ fn canonical_stack_address(address: u64, bits: u32) -> bool {
 }
 
 #[cfg(not(test))]
-#[no_mangle]
 pub extern "sysv64" fn ap_trampoline_resources_init_validate_caller_stack(
     stack_base: u64,
     stack_bytes: u64,
@@ -1683,7 +1671,6 @@ fn extents_disjoint(
 /// # Safety
 /// All three input records must be live and readable; output must be live and
 /// writable for the duration of the call. The records may not overlap.
-#[no_mangle]
 pub unsafe extern "sysv64" fn ap_trampoline_resources_init_derive_resource_extents(
     record: u64,
     request: u64,
@@ -1763,8 +1750,6 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_derive_resource_exten
     }
     0
 }
-
-
 
 const ALIAS_INIT_FRAME_SIZE: u64 = 448;
 const ALIAS_RESOURCE_RECORD_SIZE: u64 = 96;
@@ -1864,7 +1849,6 @@ fn allocator_array_spans(
 /// # Safety
 /// frame and allocator must remain live, writable/readable records for the call.
 #[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_allocator_arrays(
     frame: u64,
     allocator: u64,
@@ -1946,7 +1930,6 @@ fn backing_array_bytes(
 /// # Safety
 /// The frame, control records, allocator, metadata records and backing arrays
 /// must remain resident and stable for this synchronous read-only validation.
-#[no_mangle]
 pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_backing_arrays(
     frame: u64,
     record: u64,
@@ -2223,10 +2206,6 @@ pub fn alias_range_disjoint_from_protected(
     true
 }
 
-
-
-
-
 /// Validate one initializer backing array against control blocks and metadata.
 ///
 /// The three allocator/space arrays must also remain separate from the local
@@ -2254,7 +2233,6 @@ pub fn array_range_disjoint_from_protected(
 ///
 /// # Safety
 /// frame and its referenced metadata records must remain live throughout the check.
-#[no_mangle]
 pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_array_disjoint(
     candidate_base: u64,
     candidate_bytes: u64,
@@ -2329,55 +2307,6 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_array_disjoi
     ))
 }
 
-/// Validate a metadata buffer against the four control records, caller stack
-/// and initializer scratch frame. Empty and overflowing ranges are rejected.
-pub fn buffer_range_disjoint_from_protected(
-    candidate_base: u64,
-    candidate_bytes: u64,
-    protected: &[(u64, u64)],
-) -> bool {
-    alias_range_disjoint_from_protected(candidate_base, candidate_bytes, protected)
-}
-
-/// SysV64 adapter for the initializer's fixed metadata-buffer disjointness set.
-///
-/// # Safety
-/// frame and every referenced input record must remain live for this check.
-#[no_mangle]
-pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_buffer_disjoint(
-    candidate_base: u64,
-    candidate_bytes: u64,
-    frame: u64,
-    record: u64,
-    request: u64,
-    transaction: u64,
-    context: u64,
-) -> u32 {
-    if !valid_extent(frame, ALIAS_INIT_FRAME_SIZE, 16) {
-        return 0;
-    }
-
-    // SAFETY: frame is a live, aligned 448-byte initializer scratch record.
-    let protected = unsafe {
-        [
-            (record, ALIAS_RESOURCE_RECORD_SIZE),
-            (request, ALIAS_REQUEST_SIZE),
-            (transaction, ALIAS_MAP_TRANSACTION_SIZE),
-            (context, ALIAS_INIT_CONTEXT_SIZE),
-            (
-                read_u64(frame + alias_frame::CALL_STACK_BASE),
-                read_u64(frame + alias_frame::CALL_STACK_BYTES),
-            ),
-            (frame, ALIAS_INIT_FRAME_SIZE),
-        ]
-    };
-    u32::from(buffer_range_disjoint_from_protected(
-        candidate_base,
-        candidate_bytes,
-        &protected,
-    ))
-}
-
 /// Validate one candidate alias against the initializer's complete protected
 /// object set, including the caller's declared stack and local scratch frame.
 ///
@@ -2391,7 +2320,6 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_buffer_disjo
 /// The frame and all referenced metadata/backing arrays remain live and stable
 /// under the caller-held paging mutation lock with interrupts disabled.
 #[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_alias_pair(
     frame: u64,
     record: u64,
@@ -2474,7 +2402,6 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_alias_pair(
     1
 }
 
-#[no_mangle]
 pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_alias_disjoint(
     candidate_base: u64,
     candidate_bytes: u64,
@@ -2631,8 +2558,6 @@ pub fn classify_existing_registry_row(
     }
 }
 
-
-
 const REGISTRY_MAX_ROWS: u32 = 256;
 
 mod registry_frame {
@@ -2734,7 +2659,6 @@ use crate::storage::{
 /// The global initializer diagnostics are only written while the BSP holds
 /// the initializer's serialization lock.
 #[cfg(not(test))]
-#[no_mangle]
 pub extern "sysv64" fn ap_trampoline_resources_init_debug_set_stage(stage: u32) {
     unsafe {
         core::arch::asm!(
@@ -2751,7 +2675,6 @@ pub extern "sysv64" fn ap_trampoline_resources_init_debug_set_stage(stage: u32) 
 /// # Safety
 /// The caller is the serialized registry scan and the cells are writable.
 #[cfg(not(test))]
-#[no_mangle]
 pub extern "sysv64" fn ap_trampoline_resources_init_debug_record_registry_row(
     index: u32,
     row_address: u64,
@@ -2800,7 +2723,6 @@ pub extern "sysv64" fn ap_trampoline_resources_init_debug_record_registry_row(
 /// # Safety
 /// frame and record must be live; the access registry and rows must remain
 /// stable until this read-only scan returns.
-#[no_mangle]
 pub unsafe extern "sysv64" fn ap_trampoline_resources_init_scan_registry_rows(
     frame: u64,
     record: u64,
@@ -2933,22 +2855,6 @@ pub fn registry_rows_fit(
     }
 }
 
-/// SysV64 adapter for the existing-row-aware capacity admission decision.
-#[no_mangle]
-pub extern "sysv64" fn ap_trampoline_resources_init_registry_rows_fit(
-    mapping_count: u32,
-    mapping_capacity: u32,
-    stack_existing: u32,
-    local_existing: u32,
-) -> u32 {
-    u32::from(registry_rows_fit(
-        mapping_count,
-        mapping_capacity,
-        stack_existing,
-        local_existing,
-    ))
-}
-
 const PAGE_ACCESS_ERROR_CAPACITY: u32 = 2;
 const PAGE_OWNER_AP_STACK: u32 = 6;
 const PAGE_OWNER_AP_CPU_LOCAL: u32 = 7;
@@ -3006,7 +2912,6 @@ pub fn validate_resource_owner_extents(
 }
 
 #[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_resource_owners(
     frame: u64,
     record: u64,
@@ -3234,7 +3139,6 @@ impl AliasRegistryPlatform for NativeAliasRegistryPlatform {
 /// disabled. The frame, resource record, allocator, access registry and every
 /// backing array remain resident and stable for this synchronous operation.
 #[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn ap_trampoline_resources_init_publish_zero_aliases(
     frame: u64,
     record: u64,
@@ -3279,9 +3183,6 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_publish_zero_aliases(
     )
 }
 
-
-
-
 const PAGE_ACCESS_ALLOCATOR_GENERATION: u64 = 24;
 
 /// Reconcile the exact existing stack/local rows against registry generation
@@ -3314,7 +3215,6 @@ fn registry_capacity_preflight(
 /// The initializer frame, access registry, resource record and allocator remain
 /// stable while the BSP owns the global paging/allocator mutation lock.
 #[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_registry_capacity(
     frame: u64,
     record: u64,
@@ -3399,8 +3299,6 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_registry_cap
     }
     u32::from(fits)
 }
-
-
 
 // These operation codes
 // let the same fail-closed sequence run against deterministic unit-test
@@ -3818,7 +3716,6 @@ impl InitializerPlatform for NativeInitializerPlatform {
 
 /// Native SysV64 entry for the complete BSP AP-resource initialization flow.
 #[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn ap_trampoline_resources_initialize(
     record: u64,
     request: u64,
@@ -5094,33 +4991,6 @@ mod tests {
     }
 
     #[test]
-    fn buffer_range_disjointness_rejects_control_record_stack_and_frame_aliases() {
-        let protected = [
-            (0x1000, ALIAS_RESOURCE_RECORD_SIZE),
-            (0x2000, ALIAS_REQUEST_SIZE),
-            (0x3000, ALIAS_MAP_TRANSACTION_SIZE),
-            (0x4000, ALIAS_INIT_CONTEXT_SIZE),
-            (0x5000, 0x1000),
-            (0x7000, ALIAS_INIT_FRAME_SIZE),
-        ];
-        assert!(buffer_range_disjoint_from_protected(0x9000, 0x100, &protected));
-        assert!(!buffer_range_disjoint_from_protected(0x1040, 0x100, &protected));
-        assert!(!buffer_range_disjoint_from_protected(0x2040, 0x100, &protected));
-        assert!(!buffer_range_disjoint_from_protected(0x3040, 0x100, &protected));
-        assert!(!buffer_range_disjoint_from_protected(0x4020, 0x100, &protected));
-        assert!(!buffer_range_disjoint_from_protected(0x5F00, 0x200, &protected));
-        assert!(!buffer_range_disjoint_from_protected(0x7080, 0x100, &protected));
-    }
-
-    #[test]
-    fn buffer_range_disjointness_rejects_empty_and_wrapping_candidates() {
-        let protected = [(0x1000, 0x100)];
-        assert!(!buffer_range_disjoint_from_protected(0x3000, 0, &protected));
-        assert!(!buffer_range_disjoint_from_protected(u64::MAX - 7, 16, &protected));
-        assert!(!buffer_range_disjoint_from_protected(0x3000, 0x100, &[(0x2000, 0)]));
-    }
-
-    #[test]
     fn array_range_disjointness_checks_candidate_and_backing_arrays_against_frame() {
         let protected = [
             (0x1000, 0x100),
@@ -5395,7 +5265,6 @@ mod tests {
         assert_eq!(derive_resource_extents(bad), Err(STATUS_INVALID));
     }
 
-
     fn page_result(
         physical_address: u64,
         page_size: u64,
@@ -5409,9 +5278,6 @@ mod tests {
             effective_flags,
         }
     }
-
-
-
 
     #[test]
     fn registry_capacity_accounts_for_reused_stack_and_local_rows() {
@@ -5684,7 +5550,6 @@ mod tests {
         }
     }
 
-
     #[test]
     fn caller_stack_extent_accepts_canonical_lower_and_upper_half_ranges() {
         let lower = validate_caller_stack_extent(
@@ -5882,6 +5747,4 @@ mod tests {
             STATUS_INVALID
         );
     }
-
-
 }

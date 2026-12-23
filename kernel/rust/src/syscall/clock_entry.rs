@@ -63,7 +63,6 @@ pub fn clock_snapshot() -> (u64, u64, u64) {
 }
 
 /// Syscall-dispatch entry for the Linux clock/time family.
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_clock_dispatch(frame: &IrqFrame) -> i64 {
     let (base, hz, _) = clock_snapshot();
     let needs_capability = matches!(
@@ -177,7 +176,6 @@ fn query_timex(frame: &IrqFrame, base: u64, hz: u64, epoch: u64, effective: u64)
 
 /// The dispatcher passes the current TSC calibration, two system-wide
 /// clock words and the effective capability mask for clock control calls.
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_clock_syscall(
     frame: &IrqFrame,
     base: u64,

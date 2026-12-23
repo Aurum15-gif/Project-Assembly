@@ -94,7 +94,6 @@ unsafe fn fill(base: u64, words: u64, color: u32) {
 /// A nonzero record must point to the readable BootInfo framebuffer fields.
 /// The framebuffer reservation and firmware mapping must remain live on the
 /// BSP until this call returns.
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_draw_boot_screen(record: u64) -> u32 {
     if record == 0 || record.checked_add(core::mem::size_of::<Gop>() as u64).is_none() {
         return 1;

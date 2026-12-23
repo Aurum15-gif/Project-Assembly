@@ -91,7 +91,6 @@ pub fn set_from_frame(frame: &IrqFrame) -> i64 {
 ///
 /// # Safety
 /// The group array must contain count initialized IDs from the current task.
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_user_getgroups(
     frame: &IrqFrame,
     groups: *const u32,
@@ -117,7 +116,6 @@ pub unsafe extern "sysv64" fn kernel_user_getgroups(
 ///
 /// # Safety
 /// The caller supplies the task's exclusive group array and count word.
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_user_setgroups(
     frame: &IrqFrame,
     groups: *mut u32,
@@ -148,7 +146,6 @@ pub unsafe extern "sysv64" fn kernel_user_setgroups(
 /// output must point to count writable u32 values validated by syscall entry.
 /// groups must point to the kernel's fixed GROUPS_CAPACITY-entry group array.
 /// Both pointers may be unaligned; count must not exceed GROUPS_CAPACITY.
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_user_groups_copy(
     output: *mut u32,
     groups: *const u32,
@@ -185,7 +182,6 @@ pub unsafe extern "sysv64" fn kernel_user_groups_copy(
 /// groups must point to GROUPS_CAPACITY writable u32 entries, group_count to
 /// one writable u32, and input (when count is nonzero) to count readable u32
 /// values validated by syscall entry. All pointers may be unaligned.
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_user_groups_replace(
     groups: *mut u32,
     group_count: *mut u32,

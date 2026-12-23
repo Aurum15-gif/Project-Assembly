@@ -232,7 +232,6 @@ impl ConfigSpace for Mechanism1 {
 /// # Safety
 /// A non-null, 8-byte-aligned, non-wrapping `info` must be writable.
 #[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn pci_enumerate(info: *mut PciInfo) -> u64 {
     let address = info as usize;
     if address == 0 || address % 8 != 0 || address.checked_add(core::mem::size_of::<PciInfo>()).is_none() {
@@ -254,7 +253,6 @@ pub unsafe extern "sysv64" fn pci_enumerate(info: *mut PciInfo) -> u64 {
 /// # Safety
 /// A non-null `info` must be a readable PCI_INFO; a non-null `nvme` writable.
 #[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn pci_find_nvme(info: *const PciInfo, nvme: *mut PciNvmeInfo) -> u64 {
     // SAFETY: caller contract.
     let Some(nvme) = (unsafe { nvme.as_mut() }) else { return 0 };
@@ -305,7 +303,6 @@ pub unsafe fn pci_xhci_enable_dma(xhci: &PciXhciInfo) -> u32 {
 ///
 /// # Safety
 /// A non-null, 8-byte-aligned `context` must point to a readable record.
-#[no_mangle]
 pub unsafe extern "sysv64" fn nvme_mapping_target_validate(
     physical: u64,
     owner: u32,
@@ -328,7 +325,6 @@ pub unsafe extern "sysv64" fn nvme_mapping_target_validate(
 /// # Safety
 /// `nvme` must point to a readable PCI_NVME_INFO from `pci_find_nvme`.
 #[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn pci_nvme_enable_dma(nvme: *const PciNvmeInfo) -> u64 {
     // SAFETY: caller contract.
     match unsafe { nvme.as_ref() } {

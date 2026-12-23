@@ -632,7 +632,6 @@ pub(crate) mod kernel {
     ///
     /// # Safety
     /// Each record is null or a live record of its kind.
-    #[no_mangle]
     #[unsafe(naked)]
     pub unsafe extern "sysv64" fn apic_send_fixed_ipi(record: u64, destination: u32, vector: u32) -> u32 {
         preserving_shim!(fixed_body)
@@ -642,7 +641,6 @@ pub(crate) mod kernel {
     ///
     /// # Safety
     /// Each record is null or a live record of its kind.
-    #[no_mangle]
     #[unsafe(naked)]
     pub unsafe extern "sysv64" fn apic_send_tlb_ipi(destination: u32, vector: u32, generation: u64, cpu: u64, record: u64) -> u32 {
         preserving_shim!(tlb_body)
@@ -652,7 +650,6 @@ pub(crate) mod kernel {
     ///
     /// # Safety
     /// Each record is null or a live record of its kind.
-    #[no_mangle]
     #[unsafe(naked)]
     pub unsafe extern "sysv64" fn apic_tlb_ipi_eoi(record: u64) {
         preserving_shim!(eoi_body)
@@ -662,7 +659,6 @@ pub(crate) mod kernel {
     ///
     /// # Safety
     /// Each record is null or a live record of its kind.
-    #[no_mangle]
     #[unsafe(naked)]
     pub unsafe extern "sysv64" fn apic_send_init_sequence(record: u64, sequence: u64) -> u32 {
         preserving_shim!(init_body, "rdx")
@@ -673,7 +669,6 @@ pub(crate) mod kernel {
     ///
     /// # Safety
     /// Each record is null or a live record of its kind.
-    #[no_mangle]
     #[unsafe(naked)]
     pub unsafe extern "sysv64" fn apic_send_startup_sequence(record: u64, sequence: u64, request: u64) -> u32 {
         preserving_shim!(startup_body, "rcx")

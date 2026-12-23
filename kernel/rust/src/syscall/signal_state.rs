@@ -181,7 +181,6 @@ where
 }
 
 /// Linux rt_sigaction syscall implementation.
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_rt_sigaction(
     signum: u64,
     act: u64,
@@ -205,7 +204,6 @@ pub extern "sysv64" fn kernel_user_rt_sigaction(
 }
 
 /// Linux rt_sigprocmask syscall implementation.
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_rt_sigprocmask(
     how: u64,
     set: u64,
@@ -498,7 +496,6 @@ pub(super) fn timed_wait(set: u64, info: u64, timeout: u64, size: u64) -> i64 {
 }
 
 /// Clear all dispositions and the blocked mask before entering a fresh task.
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_signal_state_reset() {
     // SAFETY: process setup runs while no user task can access the state.
     unsafe {

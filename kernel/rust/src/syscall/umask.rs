@@ -20,7 +20,6 @@ pub(crate) fn current_umask() -> u32 {
 }
 
 /// Update the process umask and return its previous value.
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_umask(mask: u64) -> i64 {
     // The Linux syscall argument is an unsigned 32-bit mode mask.
     // SAFETY: syscall dispatch serializes updates and file creation, which
@@ -38,7 +37,6 @@ pub extern "sysv64" fn kernel_user_umask(mask: u64) -> i64 {
 ///
 /// The kernel stores `mask ^ DEFAULT_UMASK`, so a zero-filled BSS word
 /// represents the conventional 022 default without an explicit initializer.
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_umask_update(mask: u32, stored_xor: u32) -> u64 {
     let previous = stored_xor ^ DEFAULT_UMASK;
     let next = (mask & PERMISSION_MASK) ^ DEFAULT_UMASK;

@@ -164,7 +164,6 @@ fn check_mapping(records: *mut Records) -> bool {
 /// # Safety
 /// Only the boot processor runs, once per boot, with the page allocator and
 /// the page-access registry ready.
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_new_root_create() -> u32 {
     let records = addr_of_mut!(RECORDS);
     check_active_tables_are_refused(records);

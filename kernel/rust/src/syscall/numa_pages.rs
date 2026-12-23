@@ -13,7 +13,6 @@ const ENODEV: i32 = -19;
 const EINVAL: i64 = -22;
 
 /// Dispatcher entry preserving the current effective CAP_SYS_NICE set.
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_move_pages_dispatch(frame: &IrqFrame) -> i64 {
     let effective = super::credentials::current_effective_capabilities();
     kernel_user_move_pages(frame, effective)
@@ -21,7 +20,6 @@ pub extern "sysv64" fn kernel_user_move_pages_dispatch(frame: &IrqFrame) -> i64 
 
 /// Either task spelling (self or PID 1) refers to the same set of pages.
 /// The single available node has no migration destination.
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_migrate_pages(frame: &IrqFrame) -> i64 {
     if frame.rdi as u32 > 1 {
         return ESRCH;
@@ -38,7 +36,6 @@ pub extern "sysv64" fn kernel_user_migrate_pages(frame: &IrqFrame) -> i64 {
 
 /// Report a status for each page. An invalid target node takes precedence
 /// over an unreadable page. Invalid arrays fail before any status is stored.
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_move_pages(frame: &IrqFrame, effective: u64) -> i64 {
     let flags = frame.r9 as u32;
     if flags & !(MOVE | MOVE_ALL) != 0 {

@@ -149,7 +149,6 @@ pub extern "sysv64" fn paging_smp_current_apic_id() -> u32 {
 ///
 /// # Safety
 /// A non-null `info` must be writable for 64 bytes.
-#[no_mangle]
 pub unsafe extern "sysv64" fn cpu_detect(info: *mut CpuInfo) -> u64 {
     if info.is_null() {
         return 0;

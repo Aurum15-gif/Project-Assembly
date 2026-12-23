@@ -112,7 +112,6 @@ where
 /// # Safety
 /// ids must point to the kernel-owned six-word ID table passed by the
 /// syscall entry. User output addresses are checked by the kernel range helper.
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_user_ids_read(
     operation: u64,
     real: u64,

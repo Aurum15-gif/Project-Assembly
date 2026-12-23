@@ -440,7 +440,6 @@ pub(crate) mod kernel {
     ///
     /// # Safety
     /// See [`prepare`].
-    #[no_mangle]
     pub unsafe extern "sysv64" fn ap_trampoline_prepare(request: u64) -> u32 {
         // SAFETY: forwarded caller contract.
         unsafe { prepare(request, &mut Kernel) }

@@ -162,7 +162,6 @@ impl Tables for KernelTables {
 /// validated immutable paging record and matching owner and resolver functions.
 /// Resolved tables must remain readable for the duration of the scan.
 #[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn paging_alias_scan_table(addr: u64, page: u64, level: u32) -> u32 {
     if addr == 0 || addr & 7 != 0 {
         return BAD;

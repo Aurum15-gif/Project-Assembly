@@ -319,7 +319,6 @@ fn readv_terminal(fd: u64, iov: u64, iovcnt: u64) -> i64 {
 
 /// Linux readv(fd, iov, iovcnt).
 #[cfg(not(test))]
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_readv(fd: u64, iov: u64, iovcnt: u64) -> i64 {
     // Linux declares fd as unsigned int, but iovcnt is an unsigned long.
     let state = fd_table::kernel_user_fd_state_impl(u64::from(fd as u32));
