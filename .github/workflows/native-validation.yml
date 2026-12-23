@@ -259,6 +259,11 @@ jobs:
           path: .debian-fixture/nvme-ext4-debian.img
           key: debian-image-${{ hashFiles('tools/make_debian_ext4_fixture.sh') }}
 
+      # The other jobs emulate the processor. Here a real one runs the kernel, which
+      # is much faster. Without it, this test emulates, too.
+      - name: Allow the use of hardware virtualization
+        run: if [[ -e /dev/kvm ]]; then sudo chmod 666 /dev/kvm; fi
+
       - name: Log in to Debian
         timeout-minutes: 25
         env:
