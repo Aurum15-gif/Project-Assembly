@@ -41,6 +41,9 @@ MARKER = b"PA_DEBIAN_LOGIN_OK"
 # Firefox hides the computer from the programs that show pages.
 RESTRICTED = b"sh /etc/sandbox-check && printf 'PA_DEBIAN_%s\\n' RESTRICTED\n"
 
+# PipeWire's thread for sound goes before all ordinary ones.
+PRIORITY = b"sh /etc/priority-check && printf 'PA_DEBIAN_%s\\n' PRIORITY\n"
+
 
 def reported_init_failure(output: str) -> int | None:
     match = re.search(
@@ -590,6 +593,10 @@ def run(args: argparse.Namespace) -> str:
                         answers(b"tail -n 60 /run/window/sound-log\n", [b"-"], 10)
                         show_window_log()
                         return "NO_PAGE_SOUND"
+                    if not answers(PRIORITY, [b"PA_DEBIAN_PRIORITY"], 20):
+                        print("PipeWire has no real-time priority")
+                        answers(b"tail -n 60 /run/window/sound-log\n", [b"-"], 10)
+                        return "NO_PRIORITY"
                     # By now a clock with a wrong speed is wrong, too.
                     lead = chip_lead(monitor)
                     print(f"QEMU's clock chip is {lead * 1000:.0f} ms ahead of this computer")

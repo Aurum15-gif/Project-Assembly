@@ -233,7 +233,8 @@ readlink(2) and readlinkat(2) resolve the final component without following it, 
 
 iopl and ioperm keep argument and port-range validation, the no-op disable paths, and the CAP_SYS_RAWIO check; user port I/O remains unavailable.
 
-`getpriority` and `setpriority` keep a nice value per process.
+`getpriority` and `setpriority` work for threads, process groups and users; the `nice` value
+changes how much processor time a thread gets ([docs/PROCESSORS.md](docs/PROCESSORS.md)).
 
 The kernel dispatches access, faccessat and faccessat2 to ext4 inode permission
 checks, including real-ID versus filesystem-ID selection, final-symlink policy
@@ -317,7 +318,8 @@ target node reports `-ENODEV`.
 `personality` keeps a 32-bit value and returns the previous one.
 
 `sched_setscheduler`, `sched_getscheduler`, `sched_setparam` and
-`sched_getparam` keep a policy that does not change who runs.
+`sched_getparam` work for any thread. Real-time threads go before all others. Raising a
+priority needs a right or the limits `RLIMIT_RTPRIO` and `RLIMIT_NICE`, the only ones that can be set.
 
 `getcpu` reports CPU 0 and node 0.
 
@@ -367,9 +369,7 @@ them, so each is built with the first item that does:
   the others, and `MADV_DONTNEED` keeps their contents.
 - **Processes:** `execve` of non-PIE dynamic programs and of set-user-ID
   files with their owner's rights;
-  user processes on the other processors; `setpriority` is stored, but does not
-  change who runs next, and any user may raise a priority; the real-time policies are refused;
-  `clock_gettime` is a system call, because there is no vDSO. The whole system can
+  user processes on the other processors; `clock_gettime` is a system call, because there is no vDSO. The whole system can
   have 252 regular files and 64 directories open at once, but no more than
   about 500 different ones, because it keeps 512 files' metadata in memory.
 - **Signals and terminals:** stopping and continuing processes (job control),
@@ -453,7 +453,7 @@ Both tests also record a USB microphone that they provide themselves, the second
 A page in Firefox plays its sound through PipeWire.
 The udev service knows the sound card. It has not been tried with the ROG Pelta.
 
-Missing: a real-time priority for PipeWire, which can be too late on a busy computer; names
+Missing: names
 that one thread gives another (`/proc/self/task/*/comm`); the volume of the device; and
 microphones that do not offer 48000 frames a second with 16 bits. There is no driver for
 QEMU's virtio-sound, because its USB sound card tests the driver that the target PC needs.

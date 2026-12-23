@@ -2,8 +2,8 @@
 
 use super::{
     system_admin,
-    fd_close, clock_entry, fd_cloexec, fd_dup, fd_table, flock, futex, getcpu, wait, getrusage, itimer, memory_control as memory, nr, personality, priority, robust_list, rseq,
-    sched_getaffinity, sched_policy_query, sched_policy_state, sched_policy_update, sched_priority_range, sched_rr_interval, sched_setaffinity,
+    fd_close, clock_entry, fd_cloexec, fd_dup, fd_table, flock, futex, getcpu, wait, getrusage, itimer, memory_control as memory, nr, personality, robust_list, rseq,
+    sched_getaffinity, sched_priority_range, sched_rr_interval, sched_setaffinity,
     set_tid_address, task_identity as task, credentials, fadvise, getrandom, groups, reboot, rlimit, sleep, sysinfo, umask, user_ids, utsname, IrqFrame,
 };
 
@@ -279,32 +279,12 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         nr::SCHED_YIELD => 0,
         #[cfg(target_os = "none")]
         nr::PAUSE => crate::process::kernel::pause(),
-        nr::SCHED_SETPARAM | nr::SCHED_SETSCHEDULER => {
-            let packed = sched_policy_update::kernel_user_sched_policy_update(
-                frame.rax, task::caller_as_one(a), b, c, sched_policy_state::current_policy(),
-            );
-            sched_policy_state::set_policy((packed >> 32) as u32);
-            (packed as u32 as i32) as i64
-        }
-        nr::SCHED_GETPARAM | nr::SCHED_GETSCHEDULER => {
-            // SAFETY: the helper validates its complete output range before writing.
-            unsafe {
-                sched_policy_query::kernel_user_sched_policy_query(
-                    task::caller_as_one(a), frame.rax,
-                    u64::from(sched_policy_state::current_policy()), b,
-                )
-            }
-        }
+        nr::SCHED_SETPARAM | nr::SCHED_SETSCHEDULER => super::scheduling::set_scheduler(frame),
+        nr::SCHED_GETPARAM | nr::SCHED_GETSCHEDULER => super::scheduling::get_scheduler(frame),
         nr::IOPRIO_GET | nr::IOPRIO_SET => {
             super::ioprio::read_from_frame(&IrqFrame { rsi: task::caller_as_one(b), ..*frame })
         },
-        nr::GETPRIORITY | nr::SETPRIORITY => {
-            let packed = priority::kernel_user_priority_syscall(
-                frame.rax, a, task::caller_as_one(b), c as u32, sched_policy_state::current_nice(),
-            );
-            sched_policy_state::set_nice((packed >> 32) as u32 as i32);
-            (packed as u32 as i32) as i64
-        }
+        nr::GETPRIORITY | nr::SETPRIORITY => super::scheduling::priority(frame),
         nr::SCHED_GET_PRIORITY_MAX | nr::SCHED_GET_PRIORITY_MIN => {
             sched_priority_range::kernel_user_sched_priority_range(frame.rax, a)
         }

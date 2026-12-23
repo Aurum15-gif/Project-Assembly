@@ -144,7 +144,7 @@ const STATE_PARTS: u32 = 0xE7;
 
 const _: () = assert!(size_of::<Registers>() <= PAGE as usize);
 
-pub(super) fn table() -> &'static mut Table {
+pub(crate) fn table() -> &'static mut Table {
     // SAFETY: system calls run one at a time with interrupts off. Every
     // caller finishes with this reference before another one is taken.
     let table = unsafe { &mut *(address!(TABLE, *mut Table)) };
@@ -911,7 +911,9 @@ fn go_on(
                     publish(process);
                 }
                 // SAFETY: only this function changes the word.
-                table.charge(time().wrapping_sub(unsafe { (address!(TURN_START, *const u64)).read() }));
+                let started = unsafe { (address!(TURN_START, *const u64)).read() };
+                let now = time();
+                table.charge(now.wrapping_sub(started), now);
                 table.publish();
             }
         }

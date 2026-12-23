@@ -58,7 +58,8 @@ Firefox opens a page of the harness. The page's script asks the harness for a co
 new one in each test, and the middle of the screen must take exactly this color within
 five minutes (`--page-timeout`); if not, the test ends with NO_PAGE. Then the harness presses a key, and the page plays a second of
 sound, whose frames have numbers; if the page does not say that it has finished, the test
-ends with NO_PAGE_SOUND and shows what PipeWire said. By then some
+ends with NO_PAGE_SOUND and shows what PipeWire said. A thread of PipeWire must have a
+real-time priority, or the test ends with NO_PRIORITY. By then some
 minutes have passed, and the guest's clock must still agree with QEMU's clock chip,
 where the kernel got the time, and may be at most 0.3 seconds behind it; if not, the
 test ends with WRONG_CLOCK. `/etc/sandbox-check` looks for a program of Firefox that runs

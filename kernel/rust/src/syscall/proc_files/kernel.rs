@@ -551,7 +551,16 @@ fn push_numbers(subject: &Subject, output: &mut Output) {
         line.push_number(number.into(), 10);
     }
     // No terminal is told, and neither faults nor processor time are counted.
-    line.push(b" 0 -1 0 0 0 0 0 0 0 0 0 20 0 ");
+    line.push(b" 0 -1 0 0 0 0 0 0 0 0 0");
+    // Small numbers go first: above zero ordinary threads, below it real-time ones.
+    let schedule = shown.schedule;
+    let nice = i64::from(schedule.nice);
+    let place = if schedule.is_real_time() { -1 - i64::from(schedule.priority) } else { 20 + nice };
+    for number in [place, nice] {
+        line.push(if number < 0 { b" -" } else { b" " });
+        line.push_number(number.unsigned_abs(), 10);
+    }
+    line.push(b" ");
     line.push_number(subject.threads(), 10);
     line.push(b" 0 ");
     line.push_number(ticks(shown.started), 10);
@@ -563,7 +572,11 @@ fn push_numbers(subject: &Subject, output: &mut Output) {
     line.push_number(subject.variable(signal_state::mask_address()).unwrap_or(0u64) & 0x7fff_ffff, 10);
     line.push(b" 0 0 0 0 0 ");
     line.push_number(shown.exit_signal.into(), 10);
-    line.push(b" 0 0 0 0 0 0 0 0 ");
+    line.push(b" 0 ");
+    line.push_number(schedule.priority.into(), 10);
+    line.push(b" ");
+    line.push_number(schedule.policy.into(), 10);
+    line.push(b" 0 0 0 0 0 ");
     line.push_number(subject.variable(brk::heap_base_address()).unwrap_or(0u64), 10);
     for number in [arguments.0, arguments.1, environment.0, environment.1] {
         line.push(b" ");

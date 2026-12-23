@@ -58,5 +58,6 @@ sound of several programs in shared memory (System V), which the kernel does not
 Programs that play at the same time need PipeWire, which takes the sound card and mixes
 them. It runs unchanged, with WirePlumber, which finds the card through the udev service, and
 pipewire-pulse, which offers the interface of PulseAudio that Firefox uses. `make
-debian-test` lets a page in Firefox play the pattern this way. PipeWire has no real-time
-priority, which the kernel does not give to programs yet, so on a busy computer it can be too late.
+debian-test` lets a page in Firefox play the pattern this way. PipeWire's
+threads for sound have a real-time priority, which the user needs a limit for (`rtprio` in
+`/etc/security/limits.d`), so they run before all ordinary programs ([PROCESSORS.md](PROCESSORS.md)).
