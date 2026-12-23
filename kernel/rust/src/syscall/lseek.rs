@@ -114,8 +114,11 @@ where
             if node == 0 {
                 return ERRNO_EIO;
             }
-            // SAFETY: the pinned EXT4_NODE has a 32-bit size field at offset 20.
-            u64::from(unsafe { read_u32(node as *const u8, NODE_SIZE_OFFSET) })
+            // SAFETY: the pinned row is that of a regular file.
+            match unsafe { super::ext4_user::ext4_user_regular_file_size(node) } {
+                size if size >= 0 => size as u64,
+                error => return error,
+            }
         } else {
             0
         };

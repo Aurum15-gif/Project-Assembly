@@ -351,6 +351,8 @@ mod kernel {
             read_ext4::mark_private_mapping(row);
             note(records, row, segments);
         }
+        // The program before may have had the last mappings of some.
+        crate::mm::user_memory::memory_files::kernel::free_closed();
     }
 
     fn random() -> [u8; 16] {

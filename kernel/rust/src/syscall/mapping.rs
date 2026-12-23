@@ -54,6 +54,8 @@ pub(super) struct File {
     pub size: u64,
     pub readable: bool,
     pub writable: bool,
+    /// It exists only in memory.
+    pub in_memory: bool,
 }
 
 /// As many as fit into the page with a process's `Records`.
@@ -68,6 +70,9 @@ const FILE_MAPPING_NODE_SHIFT: u32 = 20;
 const FILE_MAPPING_OFFSET_MASK: u32 = (1 << FILE_MAPPING_NODE_SHIFT) - 1;
 const FILE_MAPPING_NODE_MASK: u32 = (1 << 11) - 1;
 const FILE_MAPPING_BEYOND_EOF: u32 = 1 << 31;
+/// Added to the number of a file in memory whose mapping is shared.
+const SHARED_FILE: u16 = 1 << 10;
+const _: () = assert!(crate::mm::user_memory::MOST_FILES <= SHARED_FILE as usize);
 
 /// Two 40-bit page numbers and one 31-bit file identity/offset value fit
 /// in 14 bytes. The inode row itself carries the current file size and stays
@@ -135,12 +140,25 @@ impl FileMapping {
         let meta = offset_pages
             | (u32::from(node_index) << FILE_MAPPING_NODE_SHIFT)
             | if beyond_eof { FILE_MAPPING_BEYOND_EOF } else { 0 };
+        // A file in memory can be that long, and has no zeros to go on with.
+        if beyond_eof && node_index & SHARED_FILE != 0 {
+            return None;
+        }
         let mut mapping = Self::EMPTY.with_range(start, end)?;
         mapping.set_meta(meta);
         Some(mapping)
     }
 
     fn node_index(self) -> u16 {
+        self.key() & !SHARED_FILE
+    }
+
+    fn is_shared(self) -> bool {
+        self.key() & SHARED_FILE != 0
+    }
+
+    /// The number of the file, and whether the mapping is shared.
+    fn key(self) -> u16 {
         ((self.meta() >> FILE_MAPPING_NODE_SHIFT) & FILE_MAPPING_NODE_MASK) as u16
     }
 
@@ -157,7 +175,7 @@ impl FileMapping {
             return self.with_range(start, end);
         }
         let offset = self.offset().checked_add(delta)?;
-        Self::new(start, end, self.node_index(), offset)
+        Self::new(start, end, self.key(), offset)
     }
 
     fn merge_adjacent(left: Self, right: Self) -> Option<Self> {
@@ -165,7 +183,7 @@ impl FileMapping {
         let left_end = left.end();
         let right_start = right.start();
         let right_end = right.end();
-        if left_end != right_start || left.node_index() != right.node_index() {
+        if left_end != right_start || left.key() != right.key() {
             return None;
         }
         let contiguous = match (left.beyond_eof(), right.beyond_eof()) {
@@ -181,14 +199,15 @@ impl FileMapping {
         if left.beyond_eof() {
             left.with_range(left_start, right_end)
         } else {
-            Self::new(left_start, right_end, left.node_index(), left.offset())
+            Self::new(left_start, right_end, left.key(), left.offset())
         }
     }
 }
 
 const _: [(); FILE_MAPPING_RECORD_BYTES] = [(); core::mem::size_of::<FileMapping>()];
 
-/// Which file each private file mapping came from. The table is best effort: a
+/// Which file each private file mapping came from, and each shared one of a file in
+/// memory. The table is best effort: a
 /// mapping that finds no room works, but it cannot grow, and `MADV_DONTNEED`
 /// keeps its contents.
 #[repr(C)]
@@ -197,10 +216,12 @@ pub(crate) struct FileMappings {
     entries: [FileMapping; FILE_MAPPING_LIMIT],
     /// Only the entries before this one were ever used.
     used: u16,
+    /// A shared mapping went away, perhaps the last one of its file.
+    lost_shared: bool,
 }
 
 impl FileMappings {
-    const EMPTY: Self = Self { entries: [FileMapping::EMPTY; FILE_MAPPING_LIMIT], used: 0 };
+    const EMPTY: Self = Self { entries: [FileMapping::EMPTY; FILE_MAPPING_LIMIT], used: 0, lost_shared: false };
 
     fn used(&self) -> &[FileMapping] {
         self.entries.get(..usize::from(self.used)).unwrap_or(&self.entries)
@@ -230,6 +251,7 @@ impl FileMappings {
             if to <= start || end <= from {
                 continue;
             }
+            self.lost_shared |= mapping.is_shared();
             *slot = mapping.with_range(from, start).unwrap_or(FileMapping::EMPTY);
             if let Some(right) = (to > end).then(|| mapping.shifted(end, to, end - from)).flatten() {
                 self.push(right);
@@ -467,7 +489,7 @@ fn mmap_tracked<M: Memory>(
         if !file.readable || (shared && protection & PROT_WRITE != 0 && !file.writable) {
             return EACCES;
         }
-        if shared {
+        if shared && !file.in_memory {
             // The frames are mapped at once, so they have to exist.
             let Some(file_end) = round_up(file.size) else { return ENODEV };
             if offset >= file.size
@@ -478,6 +500,20 @@ fn mmap_tracked<M: Memory>(
         }
     }
     let Some(end) = start.checked_add(size) else { return ENOMEM };
+    if shared && file.is_none_or(|file| file.in_memory) {
+        let place = match file {
+            Some(file) => Some((file.node_index, offset / PAGE)),
+            None => space.new_shared_area(size).map(|area| (area, 0)),
+        };
+        let Some(place) = place else { return ENOMEM };
+        let no_write = file.is_some_and(|file| !file.writable);
+        let result = space.map_shared(start, end, access(protection), place, no_write);
+        let origin = result.ok().and_then(|()| FileMapping::new(start, end, place.0 | SHARED_FILE, place.1 * PAGE));
+        // Without a mapping, the area is not needed.
+        mappings.lost_shared |= file.is_none() && origin.is_none();
+        mappings.replace(start, end, origin);
+        return result.map_or_else(errno, |()| start as i64);
+    }
     if let Some(file) = file {
         if shared {
             let physical = match shared_backing(file.node, offset, size) {
@@ -559,12 +595,16 @@ fn mprotect<M: Memory>(
     }
 }
 
-/// Map pages with the contents of a private file from `from_offset` bytes into
-/// `backing`, or zeros without one.
+/// Map pages with the contents of a file from `from_offset` bytes into `backing`,
+/// or zeros without one. `no_write` is only for shared mappings.
 fn map_contents<M: Memory>(
     space: &mut AddressSpace<'_, M>, start: u64, end: u64, access: Access,
-    backing: Option<FileMapping>, from_offset: u64,
+    backing: Option<FileMapping>, from_offset: u64, no_write: bool,
 ) -> Result<(), Error> {
+    if let Some(shared) = backing.filter(|backing| backing.is_shared()) {
+        let place = (shared.node_index(), (shared.offset() + from_offset) / PAGE);
+        return space.map_shared(start, end, access, place, no_write);
+    }
     let file = backing.map(|backing| {
         let first = if backing.beyond_eof() { u64::MAX } else { (backing.offset() + from_offset) / PAGE };
         (backing.node_index(), first)
@@ -582,7 +622,7 @@ fn mremap<M: Memory>(
 
 /// Resize a mapping, and move it if it may move and cannot grow in place. New
 /// pages have the rights of the last old one and continue what it holds: zeros
-/// or its private file. A shared file mapping moves and shrinks only.
+/// or its file. A shared mapping of a file on the disk moves and shrinks only.
 fn mremap_tracked<M: Memory>(
     space: &mut AddressSpace<'_, M>, mappings: &mut FileMappings,
     frame: &IrqFrame, arena: (u64, u64),
@@ -618,6 +658,7 @@ fn mremap_tracked<M: Memory>(
         return EFAULT;
     }
     let backing = mappings.covering(old, old_end);
+    let no_write = space.is_write_protected(old_end - PAGE);
     let kept = old_size.min(new_size);
 
     if !fixed && new_size <= old_size {
@@ -644,7 +685,7 @@ fn mremap_tracked<M: Memory>(
         let Some(access) = grown else { return old as i64 };
         let end = old.checked_add(new_size).filter(|&end| end <= USER_END);
         if let Some(end) = end.filter(|&end| space.is_free(old_end, end)) {
-            if let Err(error) = map_contents(space, old_end, end, access, backing, old_size) {
+            if let Err(error) = map_contents(space, old_end, end, access, backing, old_size, no_write) {
                 return errno(error);
             }
             mappings.replace(old_end, end,
@@ -674,7 +715,7 @@ fn mremap_tracked<M: Memory>(
     }
     mappings.remove_range(start + kept, end);
     if let Some(access) = grown {
-        if let Err(error) = map_contents(space, start + kept, end, access, backing, kept) {
+        if let Err(error) = map_contents(space, start + kept, end, access, backing, kept, no_write) {
             return errno(error);
         }
     }
@@ -714,13 +755,13 @@ fn discard_tracked<M: Memory>(
     let (start, stop) = (address.min(USER_END), end.min(USER_END));
     // As on Linux, the mapped pages are discarded even if there are holes.
     let complete = space.discard(start, stop);
-    for mapping in mappings.used() {
+    for mapping in mappings.used().iter().filter(|mapping| !mapping.is_shared()) {
         let (from, to) = (start.max(mapping.start()), stop.min(mapping.end()));
         let mut page = from;
         while page < to {
             if let Some(access) = space.page_access(page) {
                 let restored = map_contents(
-                    space, page, page + PAGE, access, Some(*mapping), page - mapping.start(),
+                    space, page, page + PAGE, access, Some(*mapping), page - mapping.start(), false,
                 );
                 if let Err(error) = restored {
                     return errno(error);
@@ -775,7 +816,7 @@ mod kernel {
             Some(way) => Device::Sound(way),
             None => Device::Pictures(event_files::pictures(state)?),
         };
-        let file = File { node: 0, node_index: 0, size: u64::MAX & !PAGE_MASK, readable: true, writable: true };
+        let file = File { node: 0, node_index: 0, size: u64::MAX & !PAGE_MASK, readable: true, writable: true, in_memory: false };
         let shared = frame.r10 & MAP_TYPE == MAP_SHARED;
         Some((source, if shared { Ok(file) } else { Err(EINVAL) }))
     }
@@ -784,7 +825,14 @@ mod kernel {
     /// discarding `madvise`.
     pub fn mapping_dispatch(frame: &IrqFrame) -> i64 {
         let Some(records) = crate::process::kernel::records() else { return ENOMEM };
-        let mappings = &mut records.files;
+        let result = change(frame, &mut records.files);
+        if core::mem::take(&mut records.files.lost_shared) {
+            crate::mm::user_memory::memory_files::kernel::free_closed();
+        }
+        result
+    }
+
+    fn change(frame: &IrqFrame, mappings: &mut FileMappings) -> i64 {
         with_current(|space| {
             match frame.rax {
                 nr::MMAP => {
@@ -829,7 +877,9 @@ mod kernel {
                             }
                         }
                         read_ext4::accessed(node);
-                        if frame.r10 & MAP_TYPE == MAP_SHARED {
+                        let in_memory = opened.as_ref().and_then(|result| result.as_ref().ok())
+                            .is_some_and(|(_, file)| file.in_memory);
+                        if frame.r10 & MAP_TYPE == MAP_SHARED && !in_memory {
                             let status = read_ext4::mark_shared_mapping(node, writable);
                             if status != 0 {
                                 if let Some(size) = round_up(frame.rsi) {
@@ -865,7 +915,7 @@ mod tests {
     const ARENA: (u64, u64) = (0x5000_0000_0000, 0x7000_0000_0000);
     const TOP: u64 = ARENA.1;
     const SHARED_DATA: u64 = 0x8000_0000;
-    const LIBRARY: File = File { node: 7, node_index: 7, size: 0x1804, readable: true, writable: false };
+    const LIBRARY: File = File { node: 7, node_index: 7, size: 0x1804, readable: true, writable: false, in_memory: false };
 
     fn call(hint: u64, length: u64, protection: u64, flags: u64, offset: u64) -> IrqFrame {
         IrqFrame { rdi: hint, rsi: length, rdx: protection, r10: flags, r9: offset, ..IrqFrame::default() }
@@ -999,6 +1049,43 @@ mod tests {
     }
 
     #[test]
+    fn shared_mappings_of_files_in_memory_grow_with_their_file() {
+        const IN_MEMORY: File = File { node_index: 3, size: PAGE, writable: true, in_memory: true, ..LIBRARY };
+        let mut pool = pool();
+        let mut space = space(&mut pool);
+        space.pool.open_memory_file(3);
+        space.resize_memory_file(3, 8 * PAGE);
+        let mut mappings = FileMappings::EMPTY;
+        let map = |space: &mut Space<'_>, mappings: &mut FileMappings, protection, file| mmap_tracked(
+            space, mappings, &call(0, PAGE, protection, MAP_SHARED, PAGE), ARENA, Some(Ok(file)), |_, _, _| Err(ENODEV),
+        );
+        assert_eq!(anonymous(&mut space, call(0, PAGE, 3, ANONYMOUS, 0)) as u64, TOP - PAGE);
+        let old = map(&mut space, &mut mappings, 3, IN_MEMORY) as u64;
+        assert!(space.accessible(old, 1, true) && mappings.has_node(3));
+        let frame = entry(&space, old) & FRAME_MASK;
+        // Something is above it, so it has to move.
+        let resize = |space: &mut Space<'_>, mappings: &mut FileMappings, from, pages: u64| mremap_tracked(space, mappings, &IrqFrame {
+            rdi: from, rsi: PAGE, rdx: pages * PAGE, r10: MREMAP_MAYMOVE, ..IrqFrame::default()
+        }, ARENA);
+        let new = resize(&mut space, &mut mappings, old, 3) as u64;
+        assert_eq!(entry(&space, new) & FRAME_MASK, frame);
+        assert!(mappings.lost_shared && space.accessible(new + 2 * PAGE, 1, true));
+        assert_eq!(space.memory_file_page(3, 3, false), Ok(Some(entry(&space, new + 2 * PAGE) & FRAME_MASK)));
+        // Shared pages keep their contents.
+        assert_eq!(discard_tracked(&mut space, &mappings, new, 3 * PAGE), 0);
+        assert_eq!(entry(&space, new) & FRAME_MASK, frame);
+        assert!(space.memory.reads.is_empty());
+        // What a program must not write to stays that way.
+        let sealed = map(&mut space, &mut mappings, 1, File { writable: false, ..IN_MEMORY }) as u64;
+        let sealed = resize(&mut space, &mut mappings, sealed, 2) as u64;
+        assert_eq!(mprotect(&mut space, sealed + PAGE, PAGE, 3), EACCES);
+        for (at, pages) in [(new, 3), (sealed, 2)] {
+            assert_eq!(munmap_tracked(&mut space, &mut mappings, at, pages * PAGE), 0);
+        }
+        assert!(!mappings.has_node(3) && !space.pool.waits_for(3));
+    }
+
+    #[test]
     fn shared_file_mappings_cannot_extend_past_the_final_file_page() {
         let mut pool = pool();
         let mut space = space(&mut pool);
@@ -1051,7 +1138,7 @@ mod tests {
         assert_eq!(core::mem::size_of::<FileMapping>(), 14);
         let at = 0x2000_0000;
         let backed = FileMapping::new(at, at + 2 * PAGE, 2047, PAGE).unwrap();
-        assert_eq!(backed.node_index(), 2047);
+        assert!((backed.key(), backed.node_index()) == (2047, 1023) && backed.is_shared());
         assert_eq!(backed.offset(), PAGE);
 
         let maximum_offset = FileMapping::new(

@@ -30,7 +30,7 @@ use super::ext4_times::{
     ext4_snapshot_touch_ctime, ext4_snapshot_touch_data_times, ext4_snapshot_touch_new_times,
 };
 use super::ext4_writeback::{find_free_inode, names_are_checked};
-use super::ext4_user::{find_row, set_seals, with_kernel_root};
+use super::ext4_user::{find_row, keep_in_memory, set_seals, with_kernel_root};
 use crate::{elf64::plan_query::user_readable_span, syscall::umask::current_umask};
 
 use crate::syscall::inotify;
@@ -465,6 +465,7 @@ pub(crate) unsafe fn create_unnamed(seals: u8, executable: bool) -> Result<u64, 
         mark_new_row(row);
         ext4_snapshot_touch_new_times(row as *mut u8);
         set_seals(row, seals);
+        keep_in_memory(row);
         Ok(row)
     }
 }

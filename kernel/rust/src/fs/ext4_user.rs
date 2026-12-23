@@ -152,6 +152,61 @@ fn maps_file(_start: u64, _end: u64) -> bool {
 #[cfg(target_os = "none")]
 use crate::process::kernel::maps_file;
 
+/// The number of a file that exists only in memory, by its row. The system calls
+/// find its contents by this instead of in the row.
+///
+/// # Safety
+/// The caller serializes the namespace.
+#[cfg(target_os = "none")]
+pub(crate) unsafe fn memory_file(row: u64) -> Option<u16> {
+    let nodes = address!(ext4_namespace, *const u8) as u64 + NAMESPACE_NODES;
+    let index = row_index(nodes, row)? as u16;
+    memory_files::size(index).map(|_| index)
+}
+
+#[cfg(target_os = "none")]
+use crate::mm::user_memory::memory_files::{kernel as memory_files, LARGEST};
+
+/// Make the empty file of a new row one that exists only in memory.
+///
+/// # Safety
+/// As for `memory_file`.
+pub(super) unsafe fn keep_in_memory(row: u64) {
+    let nodes = address!(ext4_namespace, *const u8) as u64 + NAMESPACE_NODES;
+    let Some(index) = row_index(nodes, row) else { return };
+    #[cfg(target_os = "none")]
+    crate::mm::user_memory::kernel::with_current(|space| space.pool.open_memory_file(index as u16));
+    #[cfg(not(target_os = "none"))]
+    let _ = index;
+}
+
+/// Free what a file in memory has, as nobody can use this row's file any more.
+pub(super) fn forget_memory_file(index: usize) {
+    #[cfg(target_os = "none")]
+    {
+        crate::mm::user_memory::kernel::with_current(|space| space.close_memory_file(index as u16));
+        memory_files::free_closed();
+    }
+    #[cfg(not(target_os = "none"))]
+    let _ = index;
+}
+
+/// A descriptor of this row's file is closed.
+///
+/// # Safety
+/// The caller serializes the namespace and the descriptor table.
+#[cfg(target_os = "none")]
+pub(crate) unsafe fn closed(row: u64) {
+    // SAFETY: guaranteed by the caller.
+    unsafe {
+        if let Some(index) = memory_file(row) {
+            if !super::ext4_rows::is_open(row) {
+                forget_memory_file(index.into());
+            }
+        }
+    }
+}
+
 /// Whether a process still has this row's file mapped for sharing. Only files
 /// with a pin were mapped at some time.
 ///
@@ -191,10 +246,14 @@ pub(super) unsafe fn is_mapped(row: u64) -> bool {
         if crate::mm::user_memory::kernel::waits_for(index as u16) {
             return true;
         }
+        // SAFETY: guaranteed by the caller.
+        if unsafe { memory_file(row) }.is_some() {
+            return crate::process::kernel::maps_file_of(index as u16);
+        }
         let pins = address!(EXT4_SHARED_MAPPING_PINS, *const u8);
         // SAFETY: row_index bounds the index of the per-row pin table.
         return unsafe { pins.add(index).read_volatile() } & PRIVATE_MAPPING_PIN != 0
-            && crate::process::kernel::maps_private_file(index as u16);
+            && crate::process::kernel::maps_file_of(index as u16);
     }
     #[cfg(not(target_os = "none"))]
     false
@@ -206,6 +265,10 @@ pub(super) unsafe fn is_mapped(row: u64) -> bool {
 /// As for [`is_mapped`].
 #[cfg(target_os = "none")]
 pub(crate) unsafe fn is_mapped_writable(row: u64) -> bool {
+    // SAFETY: guaranteed by the caller.
+    if let Some(file) = unsafe { memory_file(row) } {
+        return crate::mm::user_memory::kernel::with_current(|space| space.is_memory_file_written(file));
+    }
     let nodes = address!(ext4_namespace, *const u8) as u64 + NAMESPACE_NODES;
     let Some(index) = row_index(nodes, row) else { return false };
     let pins = address!(EXT4_SHARED_MAPPING_PINS, *const u8);
@@ -343,15 +406,11 @@ pub unsafe extern "sysv64" fn ext4_user_mark_shared_mapping(
 /// The caller owns a pinned regular-file row in the current process and
 /// serializes snapshot mutation. Even a shrink needs the original bytes.
 pub unsafe extern "sysv64" fn ext4_user_resize_file(row: u64, size: usize) -> i64 {
-    if size > CACHE_BYTES {
-        return -28;
-    }
-    // SAFETY: the namespace header is live and the candidate is range checked.
-    if !unsafe { published_row(row) } {
-        return -5;
-    }
-    // SAFETY: the checked row stays pinned throughout this syscall.
-    let old = unsafe { r32(row + node::SIZE) as usize };
+    // SAFETY: the row stays pinned throughout this syscall.
+    let old = match unsafe { ext4_user_regular_file_size(row) } {
+        size if size >= 0 => size as usize,
+        error => return error,
+    };
     if old == size {
         return 0;
     }
@@ -359,6 +418,19 @@ pub unsafe extern "sysv64" fn ext4_user_resize_file(row: u64, size: usize) -> i6
     // SAFETY: as above.
     if unsafe { seals(row) } & sealed != 0 {
         return -1; // EPERM
+    }
+    #[cfg(target_os = "none")]
+    // SAFETY: as above.
+    if let Some(file) = unsafe { memory_file(row) } {
+        if size as u64 > LARGEST {
+            return -27; // EFBIG
+        }
+        crate::mm::user_memory::kernel::with_current(|space| space.resize_memory_file(file, size as u64));
+        super::ext4_times::ext4_snapshot_touch_data_times(row as *mut u8);
+        return 0;
+    }
+    if size > CACHE_BYTES {
+        return -28;
     }
     // SAFETY: the BSP serializes access to the validated row, its shared-map
     // pin table, and the snapshot's allocation metadata.
@@ -574,6 +646,11 @@ pub unsafe extern "sysv64" fn ext4_user_regular_file_size(row: u64) -> i64 {
     if kind != 1 {
         return -5;
     }
+    #[cfg(target_os = "none")]
+    // SAFETY: as above.
+    if let Some((size, _)) = unsafe { memory_file(row) }.and_then(memory_files::size) {
+        return size as i64;
+    }
     // SAFETY: node::SIZE is the bounded 32-bit logical length field.
     i64::from(unsafe { r32(size_address) })
 }
@@ -711,6 +788,13 @@ pub(crate) unsafe fn read_range(
     // before dereferencing the row or switching paging roots.
     if !unsafe { published_row(row) } {
         return Ok(-5);
+    }
+    #[cfg(target_os = "none")]
+    // SAFETY: the row is published, and the caller owns the destination.
+    unsafe {
+        if let Some((file, (size, _))) = memory_file(row).and_then(|file| Some((file, memory_files::size(file)?))) {
+            return Ok(memory_files::read(file, offset, count.min(size.saturating_sub(offset)), destination));
+        }
     }
     // SAFETY: the pinned row contains the complete size and data fields.
     let (size, data) = unsafe { (u64::from(r32(row + node::SIZE)), r64(row + node::DATA)) };

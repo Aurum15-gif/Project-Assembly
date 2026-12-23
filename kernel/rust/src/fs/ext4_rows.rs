@@ -621,6 +621,7 @@ pub(super) unsafe fn mark_new_row(row: u64) {
         address!(ext4_snapshot_dirty_rows, *mut u8).add(index).write_volatile(0);
         address!(EXT4_SHARED_MAPPING_PINS, *mut u8).add(index).write_volatile(0);
         super::ext4_writeback::forget_size(index);
+        super::ext4_user::forget_memory_file(index);
         mark_row(row, dirty::DATA | dirty::METADATA | dirty::WHOLE | dirty::FRESH);
     }
 }
@@ -656,7 +657,7 @@ pub(crate) struct InodeMetadata {
     pub uid: u32,
     pub gid: u32,
     pub nlink: u32,
-    pub size: u32,
+    pub size: u64,
     pub blocks: u64,
     pub block_size: u32,
     pub times: [[u64; 2]; 3],
@@ -672,14 +673,22 @@ pub(crate) unsafe fn metadata(row: u64) -> Option<InodeMetadata> {
     // SAFETY: index selects a complete 64-byte node and 48-byte times slot.
     // One serialized snapshot supplies both Linux record formats.
     unsafe {
+        #[cfg(target_os = "none")]
+        let in_memory = crate::mm::user_memory::memory_files::kernel::size(index as u16);
+        #[cfg(not(target_os = "none"))]
+        let in_memory: Option<(u64, u64)> = None;
+        let (size, blocks) = match in_memory {
+            Some((size, pages)) => (size, pages * 8),
+            None => (r32(row + node::SIZE).into(), r64(row + node::BLOCKS)),
+        };
         Some(InodeMetadata {
             inode: r32(row + node::INODE),
             mode: r32(row + node::MODE),
             uid: r32(row + node::UID),
             gid: r32(row + node::GID),
             nlink: r32(row + node::NLINK),
-            size: r32(row + node::SIZE),
-            blocks: r64(row + node::BLOCKS),
+            size,
+            blocks,
             block_size: r32(ns + NAMESPACE_BLOCK_SIZE),
             times: (times as *const [[u64; 2]; 3]).read_unaligned(),
         })
@@ -720,6 +729,16 @@ unsafe fn open_ext4_rows() -> impl Iterator<Item = u64> {
             Some(r64(descriptor + offset))
         }
     })
+}
+
+/// Whether a descriptor holds this row's file.
+///
+/// # Safety
+/// The caller serializes the descriptor table.
+#[cfg(target_os = "none")]
+pub(super) unsafe fn is_open(row: u64) -> bool {
+    // SAFETY: guaranteed by the caller.
+    unsafe { open_ext4_rows().any(|held| held == row) }
 }
 
 /// Whether a descriptor or a mapping holds this row's file.
@@ -826,6 +845,7 @@ unsafe fn release_contents(namespace: u64, index: usize) {
         }
         saved.write(0);
     }
+    super::ext4_user::forget_memory_file(index);
 }
 
 /// Release the contents of files that the disk has as well and that nobody has

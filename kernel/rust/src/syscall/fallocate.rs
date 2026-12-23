@@ -12,13 +12,12 @@ const ERRNO_EOPNOTSUPP: i64 = -95;
 
 const FD_TYPE_MASK: u32 = super::fd_table::FD_TYPE_MASK;
 const NODE_KIND_OFFSET: u64 = 56;
-const NODE_SIZE_OFFSET: u64 = 20;
 const NODE_KIND_REGULAR: u32 = 1;
 const O_ACCMODE: u32 = 3;
 
 use crate::storage::kernel_user_ext4_files;
 
-use crate::fs::ext4_user::{ext4_user_materialize_row, ext4_user_resize_file};
+use crate::fs::ext4_user::{ext4_user_materialize_row, ext4_user_regular_file_size, ext4_user_resize_file};
 
 #[inline]
 fn ext4_files_pointer() -> *mut u8 {
@@ -159,20 +158,12 @@ fn fallocate_file(fd: u64, mode: u64, offset: u64, length: u64) -> i64 {
     let Some(kind_address) = node.checked_add(NODE_KIND_OFFSET) else {
         return ERRNO_EIO;
     };
-    let Some(size_address) = node.checked_add(NODE_SIZE_OFFSET) else {
-        return ERRNO_EIO;
-    };
     // SAFETY: materialize_row validated and pinned the complete namespace row.
-    let (kind, old_size) = unsafe {
-        (
-            read_u32(kind_address),
-            u64::from(read_u32(size_address)),
-        )
-    };
-    if kind != NODE_KIND_REGULAR {
+    let (kind, old_size) = unsafe { (read_u32(kind_address), ext4_user_regular_file_size(node)) };
+    if kind != NODE_KIND_REGULAR || old_size < 0 {
         return ERRNO_EIO;
     }
-    let target = target_size(old_size, request_end);
+    let target = target_size(old_size as u64, request_end);
     let Ok(target) = usize::try_from(target) else {
         return ERRNO_EFBIG;
     };

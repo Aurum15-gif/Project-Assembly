@@ -132,7 +132,10 @@ rights. Private file mappings keep their inode and offset across descriptor
 closure and fork; they can grow or move with `mremap`, and `MADV_DONTNEED`
 reloads the original file bytes. A page gets its memory when it is first used, and private file pages are
 read then. `MAP_SHARED` mappings alias ext4 snapshot frames for coherent I/O and
-writeback. Resizing a file that a process has shared-mapped returns `EBUSY`.
+writeback. Resizing a file on the disk that a process has shared-mapped returns `EBUSY`.
+Files of `memfd_create` and shared memory without a file have pages of their own, only for
+the parts that are used. They can be larger than the memory, and grow and shrink while
+they are mapped, also with `mremap`.
 
 The kernel dispatches `brk(2)`, derives the initial break from the validated ELF plan, grows the heap past its pre-mapped reserve page by page, zeroes newly exposed bytes, preserves the break on invalid requests, and resets per-process break state.
 
@@ -362,10 +365,10 @@ them, so each is built with the first item that does:
 
 - **Memory:** All programs together get the largest free range of the computer's memory, without what the kernel keeps for itself. `MAP_SHARED` aliases 4 KiB-block ext4 snapshot frames for
   coherent shared I/O and writeback; resizing a
-  file that a process has shared-mapped returns `EBUSY`. File contents
+  file on the disk that a process has shared-mapped returns `EBUSY`. The contents of these files
   share up to 256 MiB of memory, and those that are saved and that nobody has open
   make room for others. Still missing:
-  growing a shared mapping with `mremap`; processes that use the same program or
+  growing a shared mapping of a file on the disk with `mremap`; processes that use the same program or
   library each have their own copy of the pages they use; a program's file can be
   overwritten while it runs, and pages not read yet then have the new contents. A process that has more than 288 private file mappings cannot grow
   the others, and `MADV_DONTNEED` keeps their contents.

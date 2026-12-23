@@ -164,6 +164,8 @@ pub(super) fn mappable(fd: u64) -> Result<(u64, super::mapping::File), i64> {
     let file = super::mapping::File {
         node, node_index, size: size as u64,
         readable: matches!(mode, 0 | 2), writable: matches!(mode, 1 | 2),
+        // SAFETY: as above.
+        in_memory: unsafe { crate::syscall::ext4_user::memory_file(node) }.is_some(),
     };
     Ok((node, file))
 }

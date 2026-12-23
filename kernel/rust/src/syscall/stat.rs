@@ -94,7 +94,7 @@ impl Stat {
             mode: info.mode,
             uid: info.uid,
             gid: info.gid,
-            size: u64::from(info.size),
+            size: info.size,
             block_size: u64::from(info.block_size),
             blocks: info.blocks,
             atime,
