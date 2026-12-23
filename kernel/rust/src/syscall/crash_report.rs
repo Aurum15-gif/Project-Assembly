@@ -32,8 +32,7 @@ fn write_place(address: u64) {
 }
 
 /// The running process ends because of this. `instruction` is where it was.
-pub fn report(fault: &Fault, frame: &crate::irq_frame::IrqFrame) {
-    let instruction = frame.rip;
+pub fn report(fault: &Fault, instruction: u64) {
     // SAFETY: the name is plain bytes, and the variables are the running thread's.
     let name = unsafe { (prctl::name_address() as *const [u8; 16]).read() };
     let length = name.iter().position(|&byte| byte == 0).unwrap_or(name.len());
@@ -52,28 +51,4 @@ pub fn report(fault: &Fault, frame: &crate::irq_frame::IrqFrame) {
     write(b", about 0x");
     write_place(fault.address);
     write(b"\r\n");
-    for (name, value) in [(b"rax ", frame.rax), (b"rbx ", frame.rbx), (b"rcx ", frame.rcx), (b"rdx ", frame.rdx),
-        (b"rsi ", frame.rsi), (b"rdi ", frame.rdi), (b"rbp ", frame.rbp), (b"rsp ", frame.rsp),
-        (b"r8  ", frame.r8), (b"r9  ", frame.r9), (b"r10 ", frame.r10), (b"r11 ", frame.r11),
-        (b"r12 ", frame.r12), (b"r13 ", frame.r13), (b"r14 ", frame.r14), (b"r15 ", frame.r15)] {
-        write(name);
-        write_place(value);
-        write(b"\r\n");
-    }
-    let mut told = 0;
-    for step in 0..1500u64 {
-        let at = (frame.rsp & !7) + step * 8;
-        if super::plan_query::kernel_user_range_readable(at, 8) == 0 || told == 70 {
-            break;
-        }
-        // SAFETY: just checked.
-        let value = unsafe { (at as *const u64).read() };
-        let page = value & !4095;
-        if step < 24 || value < 1 << 47 && processes::records().is_some_and(|records| records.part(page, page + 4096).1.is_some()) {
-            write(b"  ");
-            write_place(value);
-            write(b"\r\n");
-            told += 1;
-        }
-    }
 }

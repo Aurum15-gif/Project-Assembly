@@ -277,14 +277,7 @@ jobs:
               sudo chown -R "$(id -u):$(id -g)" .debian-fixture
             fi
           fi
-          failed=0
-          for round in 1 2 3 4 5 6 7 8; do
-            echo "ROUND $round"
-            python3 tools/qemu_debian_test.py --image "$PA_DEBIAN_IMAGE" --timeout 180 > out.txt 2>&1 || failed=1
-            grep -aE "showed the page|clock chip|Debian QEMU test|does not show" out.txt
-            grep -aA100 "crashed with" build/debian-test.serial.log || true
-          done
-          exit $failed
+          python3 tools/qemu_debian_test.py --image "$PA_DEBIAN_IMAGE" --timeout 180
 
       - name: Keep the logs
         if: always()
