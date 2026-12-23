@@ -10,9 +10,7 @@ const ERRNO_ENOSYS: i64 = -38;
 
 const GRND_VALID_FLAGS: u64 = 7;
 
-extern "sysv64" {
-    fn kernel_user_range_writable(address: u64, length: u64) -> u32;
-}
+use crate::elf64::plan_query::kernel_user_range_writable;
 
 fn getrandom_with_hooks<S, V, F>(
     output: u64,
@@ -48,8 +46,7 @@ pub extern "sysv64" fn kernel_user_getrandom(output: u64, count: u64, flags: u64
     getrandom_with_hooks(
         output, count, flags, rdrand_available,
         |address, length| {
-            // SAFETY: the kernel range checker validates the complete output range.
-            unsafe { kernel_user_range_writable(address, length) != 0 }
+            kernel_user_range_writable(address, length) != 0
         },
         |address, length| {
             // SAFETY: the range is checked immediately before this call.

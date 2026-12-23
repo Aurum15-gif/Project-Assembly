@@ -14,9 +14,7 @@ const ERRNO_ETIMEDOUT: i64 = -110;
 const ERRNO_ENOSYS: i64 = -38;
 const FUTEX_WORD_SIZE: u64 = 4;
 
-extern "sysv64" {
-    fn kernel_user_range_readable(address: u64, length: u64) -> u32;
-}
+use crate::elf64::plan_query::kernel_user_range_readable;
 
 /// Execute WAIT/WAKE with an injectable user-range validator.
 ///
@@ -291,7 +289,6 @@ mod tests {
         assert_eq!(calls, 0);
     }
 }
-
 
 pub const FUTEX_32: u64 = 2;
 pub const FUTEX_WAITV_MAX: u32 = 128;

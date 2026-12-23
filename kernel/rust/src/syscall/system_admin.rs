@@ -2,7 +2,6 @@
 
 use super::credentials::current_effective_capabilities;
 
-#[cfg(not(test))]
 use super::plan_query::{kernel_user_range_readable, kernel_user_range_writable};
 
 const ERRNO_EPERM: i64 = -1;
@@ -152,7 +151,6 @@ where
     0
 }
 
-#[cfg(not(test))]
 pub(super) fn scan_user_path(path: u64) -> i64 {
     path_scan_with_hooks(
         path,
@@ -165,12 +163,10 @@ pub(super) fn scan_user_path(path: u64) -> i64 {
     )
 }
 
-#[cfg(not(test))]
 pub extern "sysv64" fn kernel_user_chroot(path: u64) -> i64 {
     chroot_result(path, scan_user_path)
 }
 
-#[cfg(not(test))]
 pub extern "sysv64" fn kernel_user_pivot_root(new_root: u64, _put_old: u64) -> i64 {
     capability_path_result(
         current_effective_capabilities(),
@@ -180,7 +176,6 @@ pub extern "sysv64" fn kernel_user_pivot_root(new_root: u64, _put_old: u64) -> i
     )
 }
 
-#[cfg(not(test))]
 pub extern "sysv64" fn kernel_user_umount2(target: u64, flags: u64) -> i64 {
     umount2_result(
         flags,
@@ -190,7 +185,6 @@ pub extern "sysv64" fn kernel_user_umount2(target: u64, flags: u64) -> i64 {
     )
 }
 
-#[cfg(not(test))]
 pub extern "sysv64" fn kernel_user_swapon(path: u64) -> i64 {
     capability_path_result(
         current_effective_capabilities(),
@@ -200,7 +194,6 @@ pub extern "sysv64" fn kernel_user_swapon(path: u64) -> i64 {
     )
 }
 
-#[cfg(not(test))]
 pub extern "sysv64" fn kernel_user_swapoff(path: u64) -> i64 {
     capability_path_result(
         current_effective_capabilities(),
@@ -210,12 +203,10 @@ pub extern "sysv64" fn kernel_user_swapoff(path: u64) -> i64 {
     )
 }
 
-#[cfg(not(test))]
 pub extern "sysv64" fn kernel_user_acct(path: u64) -> i64 {
     acct_result(current_effective_capabilities(), path, scan_user_path)
 }
 
-#[cfg(not(test))]
 pub extern "sysv64" fn kernel_user_vhangup() -> i64 {
     vhangup_result(current_effective_capabilities(), || {
         #[cfg(target_os = "none")]
@@ -225,7 +216,6 @@ pub extern "sysv64" fn kernel_user_vhangup() -> i64 {
     })
 }
 
-#[cfg(not(test))]
 pub extern "sysv64" fn kernel_user_syslog(action: u64, buffer: u64, length: u64) -> i64 {
     syslog_result(
         action as u32,
@@ -361,4 +351,3 @@ mod tests {
         );
     }
 }
-

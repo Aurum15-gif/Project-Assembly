@@ -54,9 +54,7 @@ where
     }
 }
 
-extern "sysv64" {
-    fn kernel_user_range_writable(address: u64, length: u64) -> u32;
-}
+use crate::elf64::plan_query::kernel_user_range_writable;
 
 /// Read the current IA32_FS_BASE MSR.
 ///
@@ -139,10 +137,7 @@ pub unsafe extern "sysv64" fn kernel_user_arch_prctl(
 /// arch_prctl for the running task, with its saved FS-base words.
 #[cfg(target_os = "none")]
 pub(super) fn current_arch_prctl(operation: u64, argument: u64) -> i64 {
-    unsafe extern "C" {
-        static mut kernel_user_fs_saved: u8;
-        static mut kernel_user_saved_fs_base: u64;
-    }
+    use crate::storage::{kernel_user_fs_saved, kernel_user_saved_fs_base};
     let fs_saved = address!(kernel_user_fs_saved, *mut u8);
     let saved_fs_base = address!(kernel_user_saved_fs_base, *mut u64);
     // SAFETY: both words are live BSS state owned by the serialized syscall.

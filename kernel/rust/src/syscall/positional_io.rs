@@ -35,7 +35,6 @@ const fn positional_flags_supported(flags: u64) -> bool {
 /// reusing readv/writev. Other positional-vector requests preserve the current
 /// offset and descriptor error results until file-backed vectored positional
 /// I/O is implemented.
-#[cfg(not(test))]
 pub fn kernel_user_positional_vector(frame: &mut super::IrqFrame) -> u32 {
     let syscall = frame.rax;
     let is_v2 = syscall == super::nr::PREADV2 || syscall == super::nr::PWRITEV2;

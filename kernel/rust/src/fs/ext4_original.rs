@@ -18,6 +18,9 @@
 //!   copies an inline or block target, requires it to be NUL-free and zeroes
 //!   the rest of the page.
 
+use super::ext4_directory::{DirectoryStream, ReadBlockFn};
+use super::ext4_reference::NamespacePlatform;
+
 const KIND_DIRECTORY: u32 = 2;
 const PAGE_MASK: u64 = 4095;
 const S_IFMT: u16 = 0xF000;
@@ -65,23 +68,9 @@ pub trait Platform {
     fn validate(&mut self, page: u64, block_size: u32, inode_count: u32, has_filetype: u32, cookie: u64) -> u32;
     /// The shared 4 KiB original-data scratch page.
     fn scratch(&mut self) -> u64;
-    /// `ext4_directory_stream_lookup(RDI=inode record, RSI=name, EDX=length,
-    /// RCX=EXT4_DIRECTORY_STREAM*) -> RAX=inode|0|negative`.
+    /// `ext4_directory::stream_lookup` over an inode record and a name.
     fn stream_lookup(&mut self, inode: u64, name: u64, length: u32, stream: &DirectoryStream) -> i64;
 }
-
-/// `EXT4_DIRECTORY_STREAM`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct DirectoryStream {
-    pub block_size: u32,
-    pub inode_count: u32,
-    pub has_filetype: u32,
-    pub reserved: u32,
-    pub read_block: u64,
-    pub scratch: u64,
-}
-const _: () = assert!(core::mem::size_of::<DirectoryStream>() == 32);
 
 // SAFETY (all helpers): callers pass addresses inside live records.
 unsafe fn r16(address: u64) -> u16 {
@@ -246,8 +235,9 @@ pub unsafe fn directory_lookup(namespace: u64, row: u64, name: u64, length: u32,
             inode_count: r32(namespace + namespace::INODE_COUNT),
             has_filetype: r32(namespace + namespace::HAS_FILETYPE),
             reserved: 0,
-            read_block: r64(namespace + namespace::COPY_BLOCK),
-            scratch: platform.scratch(),
+            // SAFETY: zero, or the block copier that the mount set.
+            read_block: core::mem::transmute::<u64, Option<ReadBlockFn>>(r64(namespace + namespace::COPY_BLOCK)),
+            scratch: platform.scratch() as *mut u8,
         };
         platform.stream_lookup(record, name, length, &stream)
     }
@@ -317,132 +307,42 @@ pub unsafe fn symlink_target(namespace: u64, row: u64, page: u64, platform: &mut
     SYMLINK_VALID
 }
 
-#[cfg(not(test))]
-pub use kernel::{
-    ext4_original_canonical_entry, ext4_original_directory_block,
-    ext4_original_directory_validate, ext4_original_symlink_target,
-};
+/// See [`directory_block`].
+///
+/// # Safety
+/// See [`directory_block`].
+pub unsafe fn ext4_original_directory_block(
+    namespace: u64, row: u64, block: u32, page: u64, cookie: u64,
+) -> u32 {
+    // SAFETY: forwarded caller contract.
+    unsafe { directory_block(namespace, row, block, page, cookie, &mut NamespacePlatform) }
+}
 
-#[cfg(not(test))]
-mod kernel {
-    use super::{
-        canonical_entry, directory_block, directory_validate, symlink_target, DirectoryStream,
-        Platform,
-    };
+/// See [`canonical_entry`].
+///
+/// # Safety
+/// See [`canonical_entry`].
+pub unsafe fn ext4_original_canonical_entry(namespace: u64, row: u64, page: u64) -> u64 {
+    // SAFETY: forwarded caller contract.
+    unsafe { canonical_entry(namespace, row, page, &mut NamespacePlatform) }
+}
 
+/// See [`symlink_target`].
+///
+/// # Safety
+/// See [`symlink_target`].
+pub unsafe fn ext4_original_symlink_target(namespace: u64, row: u64, page: u64) -> u32 {
+    // SAFETY: forwarded caller contract.
+    unsafe { symlink_target(namespace, row, page, &mut NamespacePlatform) }
+}
 
-    // The BSP serializes original-directory and symlink reads through this
-    // private page.
-    #[cfg(target_os = "none")]
-    #[repr(C, align(4096))]
-    struct KernelScratch(core::cell::UnsafeCell<[u8; 4096]>);
-    // SAFETY: ext4 original-data operations are serialized on the BSP.
-    #[cfg(target_os = "none")]
-    unsafe impl Sync for KernelScratch {}
-    #[cfg(target_os = "none")]
-    static KERNEL_SCRATCH: KernelScratch =
-        KernelScratch(core::cell::UnsafeCell::new([0; 4096]));
-
-    /// The tests use a private page instead of the
-    /// kernel's shared scratch.
-    #[cfg(not(target_os = "none"))]
-    #[repr(C, align(4096))]
-    struct HostScratch(core::cell::UnsafeCell<[u8; 4096]>);
-    // SAFETY: host tests are single-threaded per namespace.
-    #[cfg(not(target_os = "none"))]
-    unsafe impl Sync for HostScratch {}
-    #[cfg(not(target_os = "none"))]
-    static HOST_SCRATCH: HostScratch = HostScratch(core::cell::UnsafeCell::new([0; 4096]));
-
-    type ReadInode = unsafe extern "sysv64" fn(u32) -> u64;
-    type CopyBlock = unsafe extern "sysv64" fn(u64, u32, u64) -> u32;
-
-    struct Kernel;
-
-    impl Platform for Kernel {
-        fn read_inode(&mut self, callback: u64, inode: u32) -> u64 {
-            // SAFETY: the namespace's nonzero inode reader.
-            unsafe { core::mem::transmute::<usize, ReadInode>(callback as usize)(inode) }
-        }
-        fn copy_block(&mut self, callback: u64, inode: u64, block: u32, page: u64) -> u32 {
-            // SAFETY: the namespace's nonzero block copier into a private page.
-            unsafe { core::mem::transmute::<usize, CopyBlock>(callback as usize)(inode, block, page) }
-        }
-        fn validate(&mut self, page: u64, block_size: u32, inode_count: u32, has_filetype: u32, cookie: u64) -> u32 {
-            // SAFETY: a readable page of `block_size` copied bytes.
-            unsafe {
-                super::super::ext4_directory::ext4_validate_directory(
-                    page as *const u8,
-                    u64::from(block_size),
-                    block_size,
-                    inode_count,
-                    has_filetype,
-                    cookie,
-                )
-            }
-        }
-        #[cfg(target_os = "none")]
-        fn scratch(&mut self) -> u64 {
-            address!(KERNEL_SCRATCH)
-        }
-        #[cfg(not(target_os = "none"))]
-        fn scratch(&mut self) -> u64 {
-            HOST_SCRATCH.0.get() as u64
-        }
-        fn stream_lookup(&mut self, inode: u64, name: u64, length: u32, stream: &DirectoryStream) -> i64 {
-            // SAFETY: a re-validated directory inode and a complete stream.
-            unsafe {
-                super::super::ext4_directory::ext4_directory_stream_lookup(
-                    inode as *const u8,
-                    name as *const u8,
-                    length,
-                    (stream as *const DirectoryStream).cast(),
-                )
-            }
-        }
-    }
-
-    /// See [`directory_block`].
-    ///
-    /// # Safety
-    /// See [`directory_block`].
-    #[no_mangle]
-    pub unsafe extern "sysv64" fn ext4_original_directory_block(
-        namespace: u64, row: u64, block: u32, page: u64, cookie: u64,
-    ) -> u32 {
-        // SAFETY: forwarded caller contract.
-        unsafe { directory_block(namespace, row, block, page, cookie, &mut Kernel) }
-    }
-
-    /// See [`canonical_entry`].
-    ///
-    /// # Safety
-    /// See [`canonical_entry`].
-    #[no_mangle]
-    pub unsafe extern "sysv64" fn ext4_original_canonical_entry(namespace: u64, row: u64, page: u64) -> u64 {
-        // SAFETY: forwarded caller contract.
-        unsafe { canonical_entry(namespace, row, page, &mut Kernel) }
-    }
-
-    /// See [`symlink_target`].
-    ///
-    /// # Safety
-    /// See [`symlink_target`].
-    #[no_mangle]
-    pub unsafe extern "sysv64" fn ext4_original_symlink_target(namespace: u64, row: u64, page: u64) -> u32 {
-        // SAFETY: forwarded caller contract.
-        unsafe { symlink_target(namespace, row, page, &mut Kernel) }
-    }
-
-    /// See [`directory_validate`].
-    ///
-    /// # Safety
-    /// See [`directory_validate`].
-    #[no_mangle]
-    pub unsafe extern "sysv64" fn ext4_original_directory_validate(namespace: u64, row: u64, cookie: u64) -> u32 {
-        // SAFETY: forwarded caller contract.
-        unsafe { directory_validate(namespace, row, cookie, &mut Kernel) }
-    }
+/// See [`directory_validate`].
+///
+/// # Safety
+/// See [`directory_validate`].
+pub unsafe fn ext4_original_directory_validate(namespace: u64, row: u64, cookie: u64) -> u32 {
+    // SAFETY: forwarded caller contract.
+    unsafe { directory_validate(namespace, row, cookie, &mut NamespacePlatform) }
 }
 
 #[cfg(test)]
@@ -639,8 +539,8 @@ mod tests {
         assert_eq!(unsafe { directory_lookup(addr(&ns), addr(&dir), 0x5000, 3, &mut fake) }, 103);
         let stream = fake.streams[0];
         assert_eq!((stream.block_size, stream.inode_count, stream.has_filetype), (1024, 100, 1));
-        assert_eq!(stream.read_block, COPY);
-        assert_eq!(stream.scratch, fake.scratch.0.as_ptr() as u64);
+        assert_eq!(stream.read_block.map(|read| read as usize as u64), Some(COPY));
+        assert_eq!(stream.scratch as u64, fake.scratch.0.as_ptr() as u64);
         let file = row(12, 3072, 0, 0, 1);
         // SAFETY: live test records.
         assert_eq!(unsafe { directory_lookup(addr(&ns), addr(&file), 0x5000, 3, &mut fake) }, EIO);

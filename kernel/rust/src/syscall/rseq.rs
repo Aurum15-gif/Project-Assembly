@@ -94,9 +94,7 @@ where
     0
 }
 
-extern "sysv64" {
-    fn kernel_user_range_writable(address: u64, length: u64) -> u32;
-}
+use crate::elf64::plan_query::kernel_user_range_writable;
 
 /// Linux rseq(ptr, len, flags, sig) registration and unregistration.
 pub extern "sysv64" fn kernel_user_rseq(
@@ -138,8 +136,7 @@ pub(crate) fn leave_sequence(frame: &mut super::IrqFrame) {
     const SEQUENCE: u64 = 8;
     // SAFETY: the running thread's own record.
     let state = unsafe { core::ptr::addr_of!(RSEQ_STATE).read() };
-    // SAFETY: the checker only looks at the range.
-    if !state.registered || unsafe { kernel_user_range_writable(state.pointer, u64::from(RSEQ_MIN_SIZE)) } == 0 {
+    if !state.registered || kernel_user_range_writable(state.pointer, u64::from(RSEQ_MIN_SIZE)) == 0 {
         return;
     }
     let word = (state.pointer + SEQUENCE) as *mut u64;
@@ -181,7 +178,6 @@ pub(crate) fn reset() {
 
 /// Reset the registration state between host tests.
 #[cfg(not(target_os = "none"))]
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_rseq_reset() {
     reset();
 }

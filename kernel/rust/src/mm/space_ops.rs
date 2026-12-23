@@ -26,18 +26,7 @@ const MAP_FLAG_NX: u32 = 1 << 2;
 const PAGE: u64 = 4096;
 const ROW_SIZE: u64 = core::mem::size_of::<PagingSpaceMapping>() as u64;
 
-/// `PAGING_SPACE_MAP_REQUEST` (32 bytes).
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct MapRequest {
-    pub virtual_base: u64,
-    pub physical_base: u64,
-    pub page_count: u64,
-    pub owner_id: u32,
-    pub map_flags: u32,
-}
-
-const _: () = assert!(core::mem::size_of::<MapRequest>() == 32);
+use crate::mm::records::MapRequest;
 
 /// Arguments of one target-validator call, published for diagnostics.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -60,7 +49,7 @@ pub trait OpsPlatform {
     fn lock_release(&mut self);
     /// `paging_alias_guard_held_for_range(physical, length) == 1`.
     fn alias_guard_held(&mut self, physical: u64, length: u64) -> bool;
-    /// `paging_guard_check_range` and `paging_aperture_check_range`: zero
+    /// `paging_guard_check_range`: zero
     /// when `[va, va + length)` in `root` is free of reservations.
     fn reservations(&mut self, root: u64, va: u64, length: u64) -> u32;
     /// The context's target validator; the raw return value.
@@ -363,7 +352,6 @@ pub(crate) mod kernel {
     use crate::mm::records::PagingResult;
 
     use crate::mm::alias_guard::paging_alias_guard_held_for_range;
-    use crate::mm::aperture_registry::paging_aperture_check_range;
     use crate::mm::guard_registry::paging_guard_check_range;
     use crate::mm::space_checks::kernel::{
         paging_space_check_active_snapshot, paging_space_checked_table_resolver,
@@ -376,11 +364,9 @@ pub(crate) mod kernel {
         address_space_ledger_owner_seen, address_space_ledger_pa_seen,
         address_space_ledger_return_seen, address_space_ledger_validator_seen,
     };
-    extern "sysv64" {
-        fn paging_global_lock_try_acquire() -> u32;
-        fn paging_global_lock_is_owned() -> u32;
-        fn paging_global_lock_release();
-    }
+    use crate::mm::paging_smp_lock::{
+        paging_global_lock_is_owned, paging_global_lock_release, paging_global_lock_try_acquire,
+    };
 
     type TargetValidator = unsafe extern "sysv64" fn(u64, u32, u32, u64) -> u32;
 
@@ -422,10 +408,7 @@ pub(crate) mod kernel {
             unsafe { paging_alias_guard_held_for_range(physical, length) == 1 }
         }
         fn reservations(&mut self, root: u64, va: u64, length: u64) -> u32 {
-            match paging_guard_check_range(root, va, length) {
-                0 => paging_aperture_check_range(root, va, length),
-                status => status,
-            }
+            paging_guard_check_range(root, va, length)
         }
         fn target_valid(&mut self, call: TargetCall) -> u32 {
             // SAFETY: the validated context's nonzero target validator.
@@ -601,7 +584,6 @@ mod tests {
             // SAFETY: test records.
             unsafe { register_verified(p, s, c, &r as *const _ as u64) }
         }
-
     }
 
     fn request(va: u64, pa: u64, pages: u64) -> MapRequest {

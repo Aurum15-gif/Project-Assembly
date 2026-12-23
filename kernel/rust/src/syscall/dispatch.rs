@@ -16,53 +16,36 @@ const ENOSYS: i64 = -38;
 pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
     let (a, b, c) = (frame.rdi, frame.rsi, frame.rdx);
     let result = match frame.rax {
-        #[cfg(not(test))]
         nr::READ | nr::WRITE | nr::READV | nr::WRITEV if super::sockets::is_socket(a) => {
             return super::sockets::read_or_write(frame);
         }
-        #[cfg(not(test))]
         nr::SENDTO | nr::SENDMSG => return super::sockets::send_call(frame),
-        #[cfg(not(test))]
         nr::SENDMMSG => return super::sockets::send_many(frame),
-        #[cfg(not(test))]
         nr::CONNECT | nr::ACCEPT | nr::ACCEPT4 | nr::RECVFROM | nr::RECVMSG | nr::SHUTDOWN
         | nr::BIND | nr::LISTEN | nr::GETSOCKNAME | nr::GETPEERNAME | nr::SETSOCKOPT
         | nr::GETSOCKOPT => super::sockets::call(frame).unwrap_or_else(|error| error),
-        #[cfg(not(test))]
         nr::CHROOT => system_admin::kernel_user_chroot(a),
-        #[cfg(not(test))]
         nr::PIVOT_ROOT => system_admin::kernel_user_pivot_root(a, b),
-        #[cfg(not(test))]
         nr::UMOUNT2 => system_admin::kernel_user_umount2(a, b),
-        #[cfg(not(test))]
         nr::SWAPON => system_admin::kernel_user_swapon(a),
-        #[cfg(not(test))]
         nr::SWAPOFF => system_admin::kernel_user_swapoff(a),
-        #[cfg(not(test))]
         nr::ACCT => system_admin::kernel_user_acct(a),
-        #[cfg(not(test))]
         nr::VHANGUP => system_admin::kernel_user_vhangup(),
-        #[cfg(not(test))]
         nr::SYSLOG => system_admin::kernel_user_syslog(a, b, c),
         nr::SETHOSTNAME | nr::SETDOMAINNAME => utsname::set_utsname_dispatch(frame),
-        #[cfg(not(test))]
         nr::REBOOT => reboot::read_from_frame(frame),
         nr::PRLIMIT64 => {
             rlimit::read_from_frame(&IrqFrame { rdi: task::caller_as_one(a), ..*frame })
         }
         nr::GETRLIMIT | nr::SETRLIMIT => rlimit::read_from_frame(frame),
-        #[cfg(not(test))]
         nr::IOCTL => super::terminal::ioctl(frame),
-        #[cfg(not(test))]
         nr::CAPGET | nr::CAPSET => super::capabilities::read_from_frame(frame),
-        #[cfg(not(test))]
         nr::SETUID | nr::SETGID | nr::SETREUID | nr::SETREGID
         | nr::SETRESUID | nr::SETRESGID | nr::SETFSUID | nr::SETFSGID => {
             credentials::read_from_frame(frame)
         }
         nr::SYSINFO => sysinfo::read_from_frame(frame),
         nr::GETGROUPS => groups::read_from_frame(frame),
-        #[cfg(not(test))]
         nr::SETGROUPS => groups::set_from_frame(frame),
         nr::FLOCK => flock::kernel_user_flock(a, b),
         nr::GETUID | nr::GETGID | nr::GETEUID | nr::GETEGID
@@ -71,13 +54,9 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         | nr::SETTIMEOFDAY | nr::CLOCK_SETTIME | nr::ADJTIMEX | nr::CLOCK_ADJTIME => {
             clock_entry::kernel_user_clock_dispatch(frame)
         }
-        #[cfg(not(test))]
         nr::UTIME => super::utime::kernel_user_utime(a, b),
-        #[cfg(not(test))]
         nr::UTIMES => super::utime::kernel_user_utimes(a, b),
-        #[cfg(not(test))]
         nr::FUTIMESAT => super::utime::kernel_user_futimesat(a, b, c),
-        #[cfg(not(test))]
         nr::UTIMENSAT => super::utime::kernel_user_utimensat(a, b, c, frame.r10),
         nr::NANOSLEEP => {
             let (_, tsc_hz, _) = clock_entry::clock_snapshot();
@@ -101,7 +80,6 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         nr::FACCESSAT2 => super::access::kernel_user_faccessat2(a, b, c, frame.r10),
         nr::UMASK => umask::kernel_user_umask(a),
         nr::GETCWD => super::getcwd::kernel_user_getcwd(a, b),
-        #[cfg(not(test))]
         nr::CHDIR | nr::FCHDIR => {
             use super::ext4_path::{change_directory, DirectoryTarget};
             let target = if frame.rax == nr::CHDIR {
@@ -118,24 +96,16 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         }
         nr::UNAME => utsname::kernel_user_uname(a),
         nr::WAIT4 => wait::wait4(a, b, c, frame.r10),
-        #[cfg(not(test))]
         nr::BRK => super::brk::kernel_user_brk_syscall(a),
         nr::WAITID => wait::waitid(a, b, c, frame.r10, frame.r8),
-        #[cfg(not(test))]
         nr::WRITE => return super::write::kernel_user_write(frame),
-        #[cfg(not(test))]
         nr::WRITEV => return super::writev::kernel_user_writev(frame),
-        #[cfg(not(test))]
         nr::PREADV | nr::PWRITEV | nr::PREADV2 | nr::PWRITEV2 => {
             return super::positional_io::kernel_user_positional_vector(frame);
         }
-        #[cfg(not(test))]
         nr::PWRITE64 => super::write::kernel_user_pwrite64(a, b, c, frame.r10),
-        #[cfg(not(test))]
         nr::PREAD64 => super::read_ext4::kernel_user_pread64(frame),
-        #[cfg(not(test))]
         nr::GETDENTS64 => super::getdents64::kernel_user_getdents64(frame),
-        #[cfg(not(test))]
         nr::STAT | nr::LSTAT | nr::FSTAT | nr::NEWFSTATAT | nr::STATX => {
             super::stat::read_from_frame(frame)
         }
@@ -143,14 +113,11 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         nr::STATFS => super::statfs::of_path(a, b),
         #[cfg(target_os = "none")]
         nr::FSTATFS => super::statfs::of_descriptor(a as u32, b),
-        #[cfg(not(test))]
         nr::CHMOD | nr::FCHMOD | nr::FCHMODAT | nr::FCHMODAT2
         | nr::CHOWN | nr::FCHOWN | nr::LCHOWN | nr::FCHOWNAT => {
             super::attributes::read_from_frame(frame)
         }
-        #[cfg(not(test))]
         nr::READ => super::read::kernel_user_read(frame),
-        #[cfg(not(test))]
         nr::READV => super::readv::kernel_user_readv(a, b, c),
         nr::CLOSE => fd_close::close(a),
         nr::FCNTL => match b as u32 {
@@ -224,87 +191,59 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         },
         #[cfg(target_os = "none")]
         nr::ARCH_PRCTL => super::arch_prctl::current_arch_prctl(a, b),
-        #[cfg(not(test))]
         nr::MEMFD_CREATE => super::open::memfd_create(a, b as u32),
-        #[cfg(not(test))]
         nr::OPEN | nr::OPENAT | nr::CREAT => {
             // SAFETY: the dispatcher owns the live writable frame.
             unsafe { super::open::kernel_user_open_compat(frame) };
             return COMPLETED;
         }
-        #[cfg(not(test))]
         nr::OPENAT2 => {
             // SAFETY: the dispatcher owns the live writable frame.
             unsafe { super::open::kernel_user_openat2_compat(frame) };
             return COMPLETED;
         }
-        #[cfg(not(test))]
         nr::SYNC_FILE_RANGE => {
             // SAFETY: the dispatcher owns the live writable frame.
             unsafe { super::sync_file_range::kernel_user_sync_file_range_compat(frame) };
             return COMPLETED;
         }
-        #[cfg(not(test))]
         nr::FALLOCATE => {
             // SAFETY: the dispatcher owns the live writable frame.
             unsafe { super::fallocate::kernel_user_fallocate_compat(frame) };
             return COMPLETED;
         }
-        #[cfg(not(test))]
         nr::EVENTFD | nr::EVENTFD2 => {
             let flags = if frame.rax == nr::EVENTFD { 0 } else { b as u32 };
             // SAFETY: the dispatcher owns the live writable frame.
             unsafe { super::eventfd::kernel_user_eventfd_compat(frame, flags) };
             return COMPLETED;
         }
-        #[cfg(not(test))]
         nr::TIMERFD_CREATE => super::event_files::create_timer(a as u32, b as u32),
-        #[cfg(not(test))]
         nr::TIMERFD_SETTIME => super::event_files::set_timer(a, b as u32, c, frame.r10),
-        #[cfg(not(test))]
         nr::TIMERFD_GETTIME => super::event_files::get_timer(a, b),
-        #[cfg(not(test))]
         nr::SIGNALFD => super::event_files::signals(a, b, c, 0),
-        #[cfg(not(test))]
         nr::SIGNALFD4 => super::event_files::signals(a, b, c, frame.r10 as u32),
-        #[cfg(not(test))]
         nr::INOTIFY_INIT => super::inotify::create(0),
-        #[cfg(not(test))]
         nr::INOTIFY_INIT1 => super::inotify::create(a as u32),
-        #[cfg(not(test))]
         nr::INOTIFY_ADD_WATCH => {
             super::inotify::add_watch(a, b, c as u32).unwrap_or_else(|error| error)
         }
-        #[cfg(not(test))]
         nr::INOTIFY_RM_WATCH => super::inotify::remove_watch(a, b as i32).unwrap_or_else(|error| error),
-        #[cfg(not(test))]
         nr::EPOLL_CREATE => super::epoll::create_sized(a),
-        #[cfg(not(test))]
         nr::EPOLL_CREATE1 => super::epoll::create(a as u32),
-        #[cfg(not(test))]
         nr::EPOLL_CTL => super::epoll::control(a, b, c, frame.r10),
-        #[cfg(not(test))]
         nr::EPOLL_WAIT | nr::EPOLL_PWAIT | nr::EPOLL_PWAIT2 => super::epoll::wait(frame),
-        #[cfg(not(test))]
         nr::PIPE => super::pipe_io::kernel_user_pipe_create_compat(a, 0),
-        #[cfg(not(test))]
         nr::PIPE2 => super::pipe_io::kernel_user_pipe_create_compat(a, b as u32),
-        #[cfg(not(test))]
         nr::READLINK => super::readlink::kernel_user_readlink_compat(
             a, super::ext4_path::AT_FDCWD, b, c,
         ),
-        #[cfg(not(test))]
         nr::READLINKAT => super::readlink::kernel_user_readlink_compat(b, a as i32, c, frame.r10),
-        #[cfg(not(test))]
         nr::IOPL => super::io_port::kernel_user_iopl_compat(a),
-        #[cfg(not(test))]
         nr::IOPERM => super::io_port::kernel_user_ioperm_compat(a, b, c),
         nr::POLL => super::poll::kernel_user_poll(a, b, c as i32),
-        #[cfg(not(test))]
         nr::PPOLL => super::poll::ppoll(frame),
-        #[cfg(not(test))]
         nr::SELECT => super::poll::select(frame, 1000),
-        #[cfg(not(test))]
         nr::PSELECT6 => super::poll::select(frame, 1),
         nr::CLOSE_RANGE => super::close_range::kernel_user_close_range(a, b, c),
         nr::FUTEX_WAITV => {
@@ -316,7 +255,6 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         nr::FUTEX_WAIT => {
             futex::kernel_user_futex2_wait_compat(a, b, c, frame.r10, frame.r8, frame.r9)
         }
-        #[cfg(not(test))]
         nr::PIDFD_OPEN => super::pidfd::open(a, b),
         nr::PIDFD_GETFD => super::pidfd::get_descriptor(a, b, c),
         nr::PROCESS_MRELEASE => super::pidfd::release_memory(a, b),
@@ -392,15 +330,12 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         nr::GETCPU => getcpu::kernel_user_getcpu(a, b),
         nr::GETRUSAGE => getrusage::kernel_user_getrusage(a as i64, b),
         nr::GETITIMER => itimer::kernel_user_getitimer(a, b),
-        #[cfg(not(test))]
         nr::SETITIMER => itimer::setitimer(a, b, c),
-        #[cfg(not(test))]
         nr::ALARM => itimer::alarm(a as u32),
         nr::PRCTL => super::prctl::prctl(frame),
         #[cfg(target_os = "none")]
         nr::SECCOMP => super::seccomp::kernel::seccomp(a as u32, b, c),
         nr::PERSONALITY => personality::kernel_user_personality(a) as i64,
-        #[cfg(not(test))]
         nr::LSEEK => super::lseek::kernel_user_lseek(a, b, c),
         #[cfg(target_os = "none")]
         nr::FUTEX => futex::futex(frame),
@@ -412,19 +347,14 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
             task::caller_as_one(a) as u32, b, c,
         ),
         nr::RSEQ => rseq::kernel_user_rseq(a, b, c, frame.r10),
-        #[cfg(not(test))]
         nr::MKDIR | nr::MKDIRAT | nr::RMDIR | nr::UNLINK | nr::UNLINKAT | nr::RENAME
         | nr::RENAMEAT | nr::RENAMEAT2 | nr::LINK | nr::LINKAT | nr::SYMLINK | nr::SYMLINKAT => {
             super::directory_entries::read_from_frame(frame)
         }
-        #[cfg(not(test))]
         nr::FSYNC | nr::FDATASYNC | nr::SYNC | nr::SYNCFS => {
             super::directory_entries::sync_from_frame(frame)
         }
-        #[cfg(not(test))]
         _ => super::unavailable::read_from_frame(frame).unwrap_or(ENOSYS),
-        #[cfg(test)]
-        _ => ENOSYS,
     };
 
     frame.rax = result as u64;

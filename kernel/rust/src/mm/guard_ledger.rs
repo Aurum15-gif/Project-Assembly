@@ -9,39 +9,7 @@ use core::mem::size_of;
 const PAGE_SIZE: u64 = 4096;
 const MAX_MAPPINGS: u32 = 256;
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct PagingSpaceInfo {
-    flags: u32,
-    last_error: u32,
-    root_physical: u64,
-    generation: u64,
-    mapping_count: u32,
-    mapping_capacity: u32,
-    mappings_pointer: u64,
-    pcid: u32,
-    level_count: u32,
-    activation_generation: u64,
-    table_page_release_failures: u32,
-    physical_address_bits: u32,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct PagingSpaceMapping {
-    virtual_base: u64,
-    physical_base: u64,
-    page_count: u64,
-    owner_id: u32,
-    map_flags: u32,
-    flags: u32,
-    reserved: u32,
-}
-
-const _: () = {
-    assert!(size_of::<PagingSpaceInfo>() == 64);
-    assert!(size_of::<PagingSpaceMapping>() == 40);
-};
+use crate::mm::records::{PagingSpaceInfo, PagingSpaceMapping};
 
 /// RDI = PAGING_SPACE_INFO *, RSI = virtual base, RDX = byte length.
 /// EAX = 1 when the interval is absent from every mapping; otherwise EAX = 0.

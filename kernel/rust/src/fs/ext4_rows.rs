@@ -76,7 +76,6 @@ pub(crate) fn checked_directory_block_pointer(
     Some(page)
 }
 
-
 // SAFETY (all helpers): callers pass addresses inside live rows.
 unsafe fn r8(address: u64) -> u8 {
     // SAFETY: see above.
@@ -543,7 +542,6 @@ unsafe fn reclaim_metadata_rows_inner(
 /// # Safety
 /// namespace is a live writable EXT4_NAMESPACE; protected is a readable
 /// `MAX_NODES`-byte pin map. The caller serializes namespace mutation.
-#[no_mangle]
 pub unsafe extern "sysv64" fn ext4_reclaim_metadata_rows(
     namespace: u64,
     protected: u64,
@@ -560,27 +558,21 @@ pub unsafe extern "sysv64" fn ext4_reclaim_metadata_rows(
     unsafe { reclaim_metadata_rows_inner(namespace, protected, desired, |_| false) }
 }
 
-#[cfg(not(test))]
-#[cfg(not(test))]
 use super::ext4_user::EXT4_SHARED_MAPPING_PINS;
 
 /// The rows that are free when a system call starts. A path needs one for every
 /// directory, link and file on its way that has none yet: `/lib` alone is a link
 /// to two directories on Debian.
-#[cfg(not(test))]
 const ROWS_PER_CALL: u32 = 16;
 /// The rows that one search for unused ones frees, so that it is seldom.
-#[cfg(not(test))]
 const ROWS_PER_SEARCH: u32 = 64;
 
 /// At least this many rows are free. The search looks at every row, so a system
 /// call does it only when this gets low.
-#[cfg(not(test))]
 #[no_mangle]
 pub static mut EXT4_FREE_ROWS: u32 = 0;
 
 /// A free row got a file.
-#[cfg(not(test))]
 pub(super) fn row_taken() {
     // SAFETY: only system calls use the namespace, one at a time.
     unsafe {
@@ -592,23 +584,15 @@ const RECLAIM_FD_IN_USE: u64 = 12;
 const RECLAIM_FD_DIR_NODE: u64 = 0;
 const RECLAIM_FD_NODE: u64 = 24;
 
-#[cfg(not(test))]
-extern "C" {
-    pub(super) static mut ext4_namespace: [u8; NAMESPACE_BYTES as usize];
-    pub(super) static mut ext4_writeback_failed: u8;
-    pub(super) static mut ext4_snapshot_capacities: [u32; MAX_NODES as usize];
-    static mut ext4_reclaim_protected: [u8; MAX_NODES as usize];
-    pub(super) static mut kernel_user_snapshot_dirty: u8;
-    pub(super) static mut ext4_snapshot_dirty_rows: [u8; MAX_NODES as usize];
-    pub(super) static mut kernel_user_cwd_node: u64;
-    pub(super) static mut kernel_user_ext4_files: [u8; fd_table::EXT4_FD_COUNT * fd_table::EXT4_FD_SIZE];
-}
+use crate::storage::{
+    ext4_namespace, ext4_reclaim_protected, ext4_snapshot_capacities, ext4_snapshot_dirty_rows,
+    ext4_writeback_failed, kernel_user_cwd_node, kernel_user_ext4_files, kernel_user_snapshot_dirty,
+};
 
 /// Note that the disk does not have these parts of a row any more.
 ///
 /// # Safety
 /// The caller serializes the namespace.
-#[cfg(not(test))]
 pub(super) unsafe fn mark_row(row: u64, bits: u8) {
     let nodes = address!(ext4_namespace, *const u8) as u64 + NAMESPACE_NODES;
     let Some(index) = row_index(nodes, row) else { return };
@@ -628,7 +612,6 @@ pub(super) unsafe fn mark_row(row: u64, bits: u8) {
 ///
 /// # Safety
 /// As for `mark_row`.
-#[cfg(not(test))]
 pub(super) unsafe fn mark_new_row(row: u64) {
     let nodes = address!(ext4_namespace, *const u8) as u64 + NAMESPACE_NODES;
     let Some(index) = row_index(nodes, row) else { return };
@@ -658,7 +641,6 @@ pub(super) fn row_index(nodes: u64, pointer: u64) -> Option<usize> {
 ///
 /// # Safety
 /// The caller owns the mounted namespace header for the duration of the check.
-#[cfg(not(test))]
 pub(super) unsafe fn published_index(ns: u64, row: u64) -> Option<usize> {
     let index = row_index(ns + NAMESPACE_NODES, row)?;
     // SAFETY: the published length is in the fixed namespace header.
@@ -668,7 +650,6 @@ pub(super) unsafe fn published_index(ns: u64, row: u64) -> Option<usize> {
 
 /// A copy of the fields visible through stat, including the parallel
 /// seconds/nanoseconds pairs in atime, mtime, ctime order.
-#[cfg(not(test))]
 pub(crate) struct InodeMetadata {
     pub inode: u32,
     pub mode: u32,
@@ -683,7 +664,6 @@ pub(crate) struct InodeMetadata {
 
 /// # Safety
 /// The caller serializes the mounted namespace and pins the selected row.
-#[cfg(not(test))]
 pub(crate) unsafe fn metadata(row: u64) -> Option<InodeMetadata> {
     let ns = address!(ext4_namespace, *const u8) as u64;
     // SAFETY: the serialized lookup pins the namespace throughout this read.
@@ -706,7 +686,6 @@ pub(crate) unsafe fn metadata(row: u64) -> Option<InodeMetadata> {
     }
 }
 
-#[cfg(not(test))]
 unsafe fn pin_reclamation_pointer(nodes: u64, protected: *mut u8, pointer: u64) {
     let Some(index) = row_index(nodes, pointer) else {
         return;
@@ -723,7 +702,6 @@ unsafe fn pin_reclamation_pointer(nodes: u64, protected: *mut u8, pointer: u64) 
 ///
 /// # Safety
 /// The caller must serialize access to the descriptor table during iteration.
-#[cfg(not(test))]
 unsafe fn open_ext4_rows() -> impl Iterator<Item = u64> {
     let descriptors = address!(kernel_user_ext4_files, *const u8) as u64;
     (0..fd_table::EXT4_FD_COUNT).filter_map(move |slot| {
@@ -749,7 +727,6 @@ unsafe fn open_ext4_rows() -> impl Iterator<Item = u64> {
 /// # Safety
 /// The row is published, and the caller serializes the namespace and the
 /// descriptor table.
-#[cfg(not(test))]
 pub(crate) unsafe fn in_use(row: u64) -> bool {
     // SAFETY: guaranteed by the caller.
     unsafe { open_ext4_rows().any(|held| held == row) || super::ext4_user::is_mapped(row) }
@@ -758,7 +735,7 @@ pub(crate) unsafe fn in_use(row: u64) -> bool {
 /// The working directories of the processes that are not running.
 #[cfg(target_os = "none")]
 use crate::process::kernel::parked_directories;
-#[cfg(all(not(target_os = "none"), not(test)))]
+#[cfg(not(target_os = "none"))]
 fn parked_directories() -> impl Iterator<Item = u64> {
     core::iter::empty()
 }
@@ -769,8 +746,6 @@ fn parked_directories() -> impl Iterator<Item = u64> {
 /// # Safety
 /// The caller must serialize namespace, cwd and descriptor access until it
 /// commits the selected row or abandons the operation.
-#[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn ext4_snapshot_reusable_row() -> u64 {
     let namespace = address!(ext4_namespace, *const u8) as u64;
     // SAFETY: count and cwd are fixed BSS fields. Reject an invalid high-water
@@ -793,7 +768,6 @@ pub unsafe extern "sysv64" fn ext4_snapshot_reusable_row() -> u64 {
 /// # Safety
 /// The row is one of the first `count` in the live table at `nodes`, and the
 /// system call owns the namespace, descriptors and working directories.
-#[cfg(not(test))]
 unsafe fn is_unused(nodes: u64, count: u32, cwd: u64, row: u64) -> bool {
     // SAFETY: the rows are live. Pointers read from descriptors and parents
     // are compared for equality only.
@@ -819,7 +793,6 @@ unsafe fn is_unused(nodes: u64, count: u32, cwd: u64, row: u64) -> bool {
 /// # Safety
 /// The row is published. The caller serializes the namespace, the descriptors
 /// and the processes, on a process's page tables.
-#[cfg(not(test))]
 pub(super) unsafe fn is_forgotten(row: u64) -> bool {
     let namespace = address!(ext4_namespace, *const u8) as u64;
     // SAFETY: resident words, and the caller's contract.
@@ -834,7 +807,6 @@ pub(super) unsafe fn is_forgotten(row: u64) -> bool {
 ///
 /// # Safety
 /// As for `is_forgotten`. Nothing points into the contents.
-#[cfg(not(test))]
 unsafe fn release_contents(namespace: u64, index: usize) {
     let row = namespace + NAMESPACE_NODES + index as u64 * NODE_SIZE;
     // SAFETY: the caller bounds the index of both tables.
@@ -859,7 +831,6 @@ unsafe fn release_contents(namespace: u64, index: usize) {
 /// # Safety
 /// As for `is_forgotten`. The caller does not use the contents of a file, and
 /// with `everything` no row at all, except for the row `kept`.
-#[cfg(not(test))]
 pub(super) unsafe fn release_saved(kept: u64, everything: bool) {
     const SOCKET: u8 = 6;
     if super::ext4_writeback::is_busy() {
@@ -915,7 +886,6 @@ pub(super) unsafe fn release_saved(kept: u64, everything: bool) {
 /// # Safety
 /// As for `ext4_snapshot_reusable_row`. No borrow of the allocation map is
 /// live.
-#[cfg(not(test))]
 pub(super) unsafe fn release_unused_files() {
     let namespace = address!(ext4_namespace, *const u8) as u64;
     // SAFETY: count is checked before any row is read, and each row is
@@ -944,7 +914,6 @@ pub(super) unsafe fn release_unused_files() {
 ///
 /// Rows whose file is on the disk can go. If too few are, everything is saved
 /// first. After a failed save, all rows stay.
-#[cfg(not(test))]
 #[no_mangle]
 pub unsafe extern "sysv64" fn ext4_reclaim_at_syscall_boundary() {
     let namespace = address!(ext4_namespace, *const u8) as u64;
@@ -982,9 +951,7 @@ pub unsafe extern "sysv64" fn ext4_reclaim_at_syscall_boundary() {
     }
 }
 
-#[cfg(not(test))]
 const CALLS_BETWEEN_SAVES: u32 = 1024;
-#[cfg(not(test))]
 #[no_mangle]
 static mut EXT4_RECLAIM_PAUSE: u32 = 0;
 
@@ -993,7 +960,6 @@ static mut EXT4_RECLAIM_PAUSE: u32 = 0;
 ///
 /// # Safety
 /// As for `is_forgotten`, with no save in progress.
-#[cfg(not(test))]
 unsafe fn reclaim_unprotected_rows(namespace: u64) -> u32 {
     let nodes = namespace + NAMESPACE_NODES;
     let protected = address!(ext4_reclaim_protected, *mut u8);
@@ -1026,7 +992,6 @@ unsafe fn reclaim_unprotected_rows(namespace: u64) -> u32 {
 /// # Safety
 /// namespace and inode_record are live kernel records; destination is writable
 /// for the returned positive byte count.
-#[cfg(not(test))]
 pub unsafe fn read_file_range(
     namespace: u64,
     inode_record: u64,
@@ -1163,7 +1128,6 @@ pub unsafe fn read_file_range(
 /// # Safety
 /// namespace and row are live records; destination is writable for the returned
 /// positive byte count.
-#[cfg(not(test))]
 pub unsafe fn ext4_read_original_range(
     namespace: u64,
     row: u64,
@@ -1218,7 +1182,6 @@ const NAMESPACE_COPY_BLOCK: u64 = 40;
 /// # Safety
 /// namespace, row and destination refer to a live namespace, row slot and
 /// writable reservation of capacity bytes.
-#[cfg(not(test))]
 unsafe fn materialize_original(
     namespace: u64,
     row: u64,
@@ -1286,7 +1249,6 @@ unsafe fn materialize_original(
 /// # Safety
 /// namespace, row and destination refer to a live namespace, row slot and
 /// writable reservation of capacity bytes.
-#[cfg(not(test))]
 unsafe fn materialize_directory(
     namespace: u64,
     row: u64,
@@ -1426,8 +1388,6 @@ unsafe fn materialize_directory(
 /// # Safety
 /// namespace, row and destination refer to a live namespace, row slot and
 /// writable reservation of capacity bytes.
-#[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn ext4_materialize_snapshot_row(
     namespace: u64,
     row: u64,
@@ -1463,7 +1423,6 @@ pub unsafe extern "sysv64" fn ext4_materialize_snapshot_row(
 /// # Safety
 /// `row` is a slot of the live namespace whose parent is one too. Nothing else
 /// uses the scratch page.
-#[cfg(not(test))]
 pub(super) unsafe fn directory_checks_out(namespace: u64, row: u64) -> bool {
     // SAFETY: the namespace, the row and its parent are live.
     let (block_size, size, inode, parent) = unsafe {
@@ -1508,7 +1467,6 @@ pub(super) unsafe fn directory_checks_out(namespace: u64, row: u64) -> bool {
     position >= 2
 }
 
-#[cfg(not(test))]
 unsafe fn discover_row_impl(namespace: u64, requested_parent: u64, inode: u32, kind: u32) -> u64 {
     if namespace == 0 || namespace & 7 != 0 || requested_parent == 0
         || !matches!(kind, 1 | KIND_DIRECTORY | KIND_SYMLINK)
@@ -1743,8 +1701,6 @@ unsafe fn discover_row_impl(namespace: u64, requested_parent: u64, inode: u32, k
 }
 
 /// Same as ext4_discover_regular_row (RDI=namespace, RSI=parent, EDX=inode).
-#[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn ext4_discover_regular_row(
     namespace: u64,
     parent: u64,
@@ -1755,8 +1711,6 @@ pub unsafe extern "sysv64" fn ext4_discover_regular_row(
 }
 
 /// Same as ext4_discover_directory_row (RDI=namespace, RSI=parent, EDX=inode).
-#[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn ext4_discover_directory_row(
     namespace: u64,
     parent: u64,
@@ -1767,8 +1721,6 @@ pub unsafe extern "sysv64" fn ext4_discover_directory_row(
 }
 
 /// Same as ext4_discover_symlink_row (RDI=namespace, RSI=parent, EDX=inode).
-#[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn ext4_discover_symlink_row(
     namespace: u64,
     parent: u64,

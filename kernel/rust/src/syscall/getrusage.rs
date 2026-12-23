@@ -5,9 +5,7 @@ pub const RUSAGE_SIZE: usize = 144;
 const ERRNO_EFAULT: i64 = -14;
 const ERRNO_EINVAL: i64 = -22;
 
-extern "sysv64" {
-    fn kernel_user_range_writable(address: u64, length: u64) -> u32;
-}
+use crate::elf64::plan_query::kernel_user_range_writable;
 
 fn valid_who(who: i64) -> bool {
     matches!(who, -1 | 0 | 1)

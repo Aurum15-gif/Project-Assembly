@@ -11,18 +11,7 @@ const ERRNO_ENOMEM: i64 = -12;
 const ERRNO_EFAULT: i64 = -14;
 const ERRNO_EINVAL: i64 = -22;
 
-#[cfg(not(test))]
-extern "C" {
-    static mut kernel_user_groups: [u32; GROUPS_CAPACITY as usize];
-    static mut kernel_user_group_count: u32;
-}
-
-#[cfg(test)]
-#[allow(non_upper_case_globals)]
-static mut kernel_user_groups: [u32; GROUPS_CAPACITY as usize] = [0; GROUPS_CAPACITY as usize];
-#[cfg(test)]
-#[allow(non_upper_case_globals)]
-static mut kernel_user_group_count: u32 = 0;
+use crate::storage::{kernel_user_group_count, kernel_user_groups};
 
 #[inline]
 fn group_array_pointer() -> *const u32 {
@@ -72,7 +61,6 @@ fn setgroups_with_state(
 
 /// Route setgroups using the current task's group storage and
 /// effective capability set.
-#[cfg(not(test))]
 pub fn set_from_frame(frame: &IrqFrame) -> i64 {
     let effective = super::credentials::current_effective_capabilities();
     // SAFETY: the pointers refer to the complete, disjoint kernel-owned
@@ -232,7 +220,6 @@ mod tests {
         frame.rsi = 0;
         assert_eq!(read_from_frame(&frame), 0);
     }
-
 
     #[test]
     fn setgroups_preserves_linux_count_privilege_and_storage_error_order() {

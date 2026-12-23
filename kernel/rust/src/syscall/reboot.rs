@@ -35,14 +35,10 @@ fn end_of(command: u32) -> Option<End> {
 use super::IrqFrame;
 
 #[cfg(target_os = "none")]
-extern "C" {
-    static mut kernel_user_cad_enabled: u8;
-}
+use crate::storage::kernel_user_cad_enabled;
 
 #[cfg(target_os = "none")]
-extern "sysv64" {
-    fn kernel_user_range_readable(address: u64, length: u64) -> u32;
-}
+use crate::elf64::plan_query::kernel_user_range_readable;
 
 #[cfg(target_os = "none")]
 fn cad_state_pointer() -> *mut u8 {
@@ -58,7 +54,6 @@ fn cad_state_pointer() -> *mut u8 {
 }
 
 /// Execute reboot(2) using the effective capability snapshot and shared CAD policy.
-#[cfg(not(test))]
 pub fn read_from_frame(frame: &IrqFrame) -> i64 {
     let effective = super::credentials::current_effective_capabilities();
     // SAFETY: this points to the single kernel-owned Ctrl-Alt-Del policy byte.
@@ -74,8 +69,7 @@ pub fn read_from_frame(frame: &IrqFrame) -> i64 {
     #[cfg(target_os = "none")]
     if let (0, Some(end)) = (result, end_of(frame.rdx as u32)) {
         // A text for the firmware comes with this one. No firmware here reads it.
-        // SAFETY: the check only looks at the program's memory map.
-        if frame.rdx as u32 == RESTART2 && unsafe { kernel_user_range_readable(frame.r10, 1) } == 0 {
+        if frame.rdx as u32 == RESTART2 && kernel_user_range_readable(frame.r10, 1) == 0 {
             return EFAULT;
         }
         finish(end);
@@ -185,4 +179,3 @@ mod tests {
         assert_eq!(cad, 0);
     }
 }
-

@@ -166,7 +166,6 @@ impl Allocator {
 
 /// # Safety
 /// The allocator and both ledger prefixes must be readable and stable.
-#[no_mangle]
 pub unsafe extern "sysv64" fn page_access_owner_contains(
     allocator: u64, start: u64, end: u64, owner: u32,
 ) -> u32 {
@@ -213,7 +212,6 @@ const _: () = {
 /// # Safety
 /// Supply unpublished, disjoint writable header and mapping storage and a
 /// readable allocator header. Keep the table resident until retirement.
-#[no_mangle]
 pub unsafe extern "sysv64" fn page_access_init(
     addr: u64, mappings: u64, capacity: u32, allocator: u64, width: u32,
 ) -> u32 {
@@ -390,11 +388,11 @@ impl Access {
 
 #[cfg(target_os = "none")]
 fn record_mismatch(expected: u32, actual: u32, index: u32) {
-    extern "sysv64" {
-        static mut ap_trampoline_resources_init_debug_zero_expected: u32;
-        static mut ap_trampoline_resources_init_debug_zero_actual: u32;
-        static mut ap_trampoline_resources_init_debug_zero_index: u32;
-    }
+    use crate::storage::{
+        ap_trampoline_resources_init_debug_zero_actual,
+        ap_trampoline_resources_init_debug_zero_expected,
+        ap_trampoline_resources_init_debug_zero_index,
+    };
     // SAFETY: serialized AP initialization owns the three diagnostic words.
     unsafe {
         // Direct RIP-relative stores keep external data out of the flat image's GOT.
@@ -432,7 +430,6 @@ unsafe fn access(addr: u64, allocator: u64, request: Mapping, register: bool) ->
 /// Caller provides an exclusive registry and a stable allocator. The window
 /// must already be verified as writable supervisor NX write-back RAM, disjoint
 /// from the registry and allocator, and remain so while the generation is live.
-#[no_mangle]
 pub unsafe extern "sysv64" fn page_access_register_verified(
     addr: u64, allocator: u64, virt: u64, phys: u64, pages: u64, owner: u32,
 ) -> u32 {
@@ -444,7 +441,6 @@ pub unsafe extern "sysv64" fn page_access_register_verified(
 /// # Safety
 /// Caller serializes allocator and registry mutations, keeps all registered
 /// windows live for their generation and owns the target bytes exclusively.
-#[no_mangle]
 pub unsafe extern "sysv64" fn page_access_zero_owned(
     addr: u64, allocator: u64, phys: u64, pages: u64, owner: u32,
 ) -> u32 {

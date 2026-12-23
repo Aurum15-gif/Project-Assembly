@@ -19,11 +19,12 @@ use super::ext4_permissions::{
     LINUX_CAP_DAC_READ_SEARCH,
 };
 use super::ext4_rows::{
-    dirty, ext4_namespace, ext4_snapshot_capacities, ext4_snapshot_reusable_row, 
-    mark_new_row, mark_row, namespace_find, node, published_index, r32, r64, w32, w64, KIND_DIRECTORY, KIND_SYMLINK,
-    MAX_NODES, NAMESPACE_BLOCK_SIZE, NAMESPACE_COUNT, NAMESPACE_HAS_FILETYPE,
-    NAMESPACE_NODES, NAMESPACE_RO_COMPAT, NAMESPACE_TIMES, NODE_SIZE, NODE_TIMES_BYTES,
+    dirty, ext4_snapshot_reusable_row, mark_new_row, mark_row, namespace_find, node,
+    published_index, r32, r64, w32, w64, KIND_DIRECTORY, KIND_SYMLINK, MAX_NODES,
+    NAMESPACE_BLOCK_SIZE, NAMESPACE_COUNT, NAMESPACE_HAS_FILETYPE, NAMESPACE_NODES,
+    NAMESPACE_RO_COMPAT, NAMESPACE_TIMES, NODE_SIZE, NODE_TIMES_BYTES,
 };
+use crate::storage::{ext4_namespace, ext4_snapshot_capacities};
 use super::ext4_times::{
     ext4_snapshot_touch_ctime, ext4_snapshot_touch_data_times, ext4_snapshot_touch_new_times,
 };

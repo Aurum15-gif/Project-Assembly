@@ -188,7 +188,7 @@ fn a_range_is_reached_through_the_direct_map() {
             paging_guard_host_walk_present_pa = PHYSICAL;
             page_allocator_host_walk_effective_flags = PRESENT | WRITABLE | NO_EXECUTE;
             page_allocator_host_cache_policy_status = 0;
-            page_allocator_inactive_mapping_data_base = 0xAB_CDEF;
+            PAGE_ALLOCATOR_INACTIVE_MAPPING_DATA_BASE = 0xAB_CDEF;
         }
     };
     let planned = || (
@@ -201,7 +201,7 @@ fn a_range_is_reached_through_the_direct_map() {
     let one = unsafe { page_allocator_mapping_resolve_direct_alias_one(PHYSICAL, world.lookup.at()) };
     assert_eq!((one, planned()), (ALIAS, (plan, PHYSICAL, PAGE)));
     assert_eq!(cached_range(), (world.cache.at(), PHYSICAL, PAGE));
-    assert_eq!(seen!(page_allocator_inactive_mapping_data_base), 0xAB_CDEF);
+    assert_eq!(seen!(PAGE_ALLOCATOR_INACTIVE_MAPPING_DATA_BASE), 0xAB_CDEF);
 
     assert_eq!((find(), planned()), (ALIAS, (plan, PHYSICAL, 3 * PAGE)));
     assert_eq!(cached_range(), (world.cache.at(), PHYSICAL, 3 * PAGE));

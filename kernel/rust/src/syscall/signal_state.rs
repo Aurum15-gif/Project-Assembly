@@ -34,10 +34,7 @@ static mut SIGNAL_ACTIONS: [SignalAction; SIGNAL_COUNT] = [SignalAction::DEFAULT
 #[cfg_attr(target_os = "none", link_section = ".bss.thread_state")]
 static mut SIGNAL_MASK: u64 = 0;
 
-extern "sysv64" {
-    fn kernel_user_range_readable(address: u64, length: u64) -> u32;
-    fn kernel_user_range_writable(address: u64, length: u64) -> u32;
-}
+use crate::elf64::plan_query::{kernel_user_range_readable, kernel_user_range_writable};
 
 #[inline]
 fn valid_signal(signum: u64) -> bool {
@@ -302,7 +299,6 @@ pub(super) fn raise_handled(signal: u64) {
 /// Return the registered handler pointer for a valid signal number.
 ///
 /// Shared by signal dispatch and the pipe write path.
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_signal_handler(signum: u64) -> u64 {
     if !valid_signal(signum) {
         return 0;
@@ -480,8 +476,7 @@ pub(super) fn timed_wait(set: u64, info: u64, timeout: u64, size: u64) -> i64 {
         Ok(limit) => limit,
         Err(error) => return error,
     };
-    // SAFETY: the checker only looks at the range.
-    if info != 0 && unsafe { kernel_user_range_writable(info, INFO_SIZE) } == 0 {
+    if info != 0 && kernel_user_range_writable(info, INFO_SIZE) == 0 {
         return ERRNO_EFAULT;
     }
     let Some((signal, record)) = crate::process::kernel::take_signal(wanted) else {

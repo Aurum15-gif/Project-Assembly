@@ -186,9 +186,7 @@ use crate::storage::{
     ap_trampoline_resources_init_debug_page_size, ap_trampoline_resources_init_debug_stage,
 };
 #[cfg(target_os = "none")]
-unsafe extern "sysv64" {
-    fn paging_global_lock_is_owned() -> u32;
-}
+use crate::mm::paging_smp_lock::paging_global_lock_is_owned;
 
 #[cfg(target_os = "none")]
 struct NativeActiveAliasExtentPlatform;

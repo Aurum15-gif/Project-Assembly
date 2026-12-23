@@ -28,7 +28,6 @@ pub extern "sysv64" fn kernel_user_personality(requested: u64) -> u64 {
 
 /// Host-only reset helper for independent syscall tests.
 #[cfg(not(target_os = "none"))]
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_personality_reset() {
     // SAFETY: host tests serialize access to the single-task personality state.
     unsafe {

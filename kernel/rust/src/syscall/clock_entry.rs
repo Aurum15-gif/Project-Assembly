@@ -26,15 +26,10 @@ const EFAULT: i64 = -14;
 const EINVAL: i64 = -22;
 const EOPNOTSUPP: i64 = -95;
 
-extern "sysv64" {
-    static mut kernel_tsc_base: u64;
-    static mut kernel_tsc_hz: u64;
-    static mut kernel_boot_epoch_seconds: u64;
-}
+use crate::cpu::timekeeping::{kernel_boot_epoch_seconds, kernel_tsc_base, kernel_tsc_hz};
 
 /// Per-process timezone retained by gettimeofday and settimeofday.
 #[allow(non_upper_case_globals)]
-#[no_mangle]
 pub static mut kernel_user_timezone: u64 = 0;
 
 #[inline]

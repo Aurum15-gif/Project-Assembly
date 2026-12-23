@@ -1,23 +1,17 @@
 //! ext4 directory block validation and streaming name lookup.
-//!
-//! The kernel's stream callback (in `ext4_boot.rs`) expects the
-//! caller's RBX (NVMe BAR0) unchanged, so the export is a naked shim that
-//! hands RBX to the inner function and [`call_read_block`] restores it.
-
-use core::arch::naked_asm;
 
 /// The on-disk snapshot row prefix needed by the pinned-directory adapter.
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Ext4DirectoryNodePrefix {
-    inode: u32,
-    mode: u32,
-    uid: u32,
-    gid: u32,
-    nlink: u32,
-    size: u32,
-    blocks: u64,
-    data: u64,
+pub struct Ext4DirectoryNodePrefix {
+    pub inode: u32,
+    pub mode: u32,
+    pub uid: u32,
+    pub gid: u32,
+    pub nlink: u32,
+    pub size: u32,
+    pub blocks: u64,
+    pub data: u64,
 }
 
 const _: () = {
@@ -26,22 +20,7 @@ const _: () = {
     assert!(core::mem::offset_of!(Ext4DirectoryNodePrefix, data) == 32);
 };
 
-#[cfg(not(test))]
-extern "C" {
-    static ext4_block_size: u32;
-    static ext4_inode_count: u32;
-    static ext4_dirent_has_filetype: u32;
-}
-
-#[cfg(test)]
-#[allow(non_upper_case_globals)]
-static mut ext4_block_size: u32 = 1024;
-#[cfg(test)]
-#[allow(non_upper_case_globals)]
-static mut ext4_inode_count: u32 = 42;
-#[cfg(test)]
-#[allow(non_upper_case_globals)]
-static mut ext4_dirent_has_filetype: u32 = 1;
+use crate::storage::{ext4_block_size, ext4_dirent_has_filetype, ext4_inode_count};
 
 #[inline]
 fn ext4_block_size_pointer() -> *const u32 {
@@ -62,7 +41,6 @@ fn ext4_dirent_filetype_pointer() -> *const u8 {
 ///
 /// The mount geometry is immutable while pinned directory descriptions are
 /// active, so a volatile read is sufficient for the syscall serializer.
-#[cfg(not(test))]
 pub(crate) fn ext4_directory_has_filetype() -> bool {
     // SAFETY: the pointer resolves to the mount-owned, initialized geometry byte.
     unsafe { core::ptr::read_volatile(ext4_dirent_filetype_pointer()) != 0 }
@@ -117,7 +95,6 @@ const CHECKSUM_TAIL_WORD: u32 = 0xDE00_000C;
 
 /// Directory-entry validation result; every other value is an error.
 pub const DIRECTORY_VALID: u32 = 0;
-
 
 fn u16_at(bytes: &[u8], offset: usize) -> u16 {
     match bytes.get(offset..offset.wrapping_add(2)) {
@@ -279,21 +256,6 @@ pub const LOOKUP_MAPPING: i64 = -1;
 pub const LOOKUP_TRANSFER: i64 = -2;
 pub const LOOKUP_MALFORMED: i64 = -3;
 
-/// Call `read` with the caller's RBX restored, as the callbacks expect.
-///
-/// # Safety
-/// `read` must honor the stream callback contract for its arguments.
-#[unsafe(naked)]
-pub unsafe extern "sysv64" fn call_read_block(
-    inode: *const u8,
-    logical: u32,
-    scratch: *mut u8,
-    read: ReadBlockFn,
-    rbx: u64,
-) -> i32 {
-    naked_asm!("push rbx", "mov rbx, r8", "call rcx", "pop rbx", "ret")
-}
-
 /// Look `name` up in the directory `inode` by reading and validating every
 /// block through `stream.read_block` into the stream's scratch page.
 /// Returns the first match's inode, 0 for a miss, or a negative LOOKUP_*.
@@ -302,7 +264,7 @@ pub unsafe extern "sysv64" fn call_read_block(
 /// # Safety
 /// `inode` must be a readable 128-byte inode, `stream.scratch` a writable
 /// page, and `read_block` must honor its contract.
-pub unsafe fn stream_lookup(inode: &[u8], name: &[u8], stream: &DirectoryStream, rbx: u64) -> i64 {
+pub unsafe fn stream_lookup(inode: &[u8], name: &[u8], stream: &DirectoryStream) -> i64 {
     if name.is_empty() || name.len() > 255 {
         return LOOKUP_MAPPING;
     }
@@ -324,7 +286,7 @@ pub unsafe fn stream_lookup(inode: &[u8], name: &[u8], stream: &DirectoryStream,
     let mut found = 0u32;
     for logical in 0..size / block_size {
         // SAFETY: the caller's contract for `read_block` and `scratch`.
-        let status = unsafe { call_read_block(inode.as_ptr(), logical, scratch, read_block, rbx) };
+        let status = unsafe { read_block(inode.as_ptr(), logical, scratch) };
         if status < 0 {
             return LOOKUP_TRANSFER;
         }
@@ -366,41 +328,6 @@ pub unsafe extern "sysv64" fn ext4_validate_directory(
     // SAFETY: non-null, non-wrapping and readable per the caller.
     let cache = unsafe { core::slice::from_raw_parts(cache, valid_bytes as usize) };
     validate(cache, block_size, inode_count, has_filetype != 0, cookie)
-}
-
-/// Kernel ABI (unchanged): RDI = directory inode, RSI = name, EDX = name
-/// length, RCX = `EXT4_DIRECTORY_STREAM*`; RAX = inode of the first match,
-/// 0 for a miss, -1 geometry/mapping, -2 transfer, -3 malformed records.
-///
-/// # Safety
-/// Non-null pointers must be valid as described for [`stream_lookup`].
-#[no_mangle]
-#[unsafe(naked)]
-pub unsafe extern "sysv64" fn ext4_directory_stream_lookup(
-    inode: *const u8,
-    name: *const u8,
-    name_length: u32,
-    stream: *const DirectoryStream,
-) -> i64 {
-    naked_asm!("mov r8, rbx", "jmp {entry}", entry = sym stream_lookup_entry)
-}
-
-unsafe extern "sysv64" fn stream_lookup_entry(
-    inode: *const u8,
-    name: *const u8,
-    name_length: u32,
-    stream: *const DirectoryStream,
-    rbx: u64,
-) -> i64 {
-    if inode.is_null() || name.is_null() || stream.is_null() || name_length == 0 || name_length > 255 {
-        return LOOKUP_MAPPING;
-    }
-    // SAFETY: non-null pointers to a 128-byte inode, the name and the stream.
-    unsafe {
-        let inode = core::slice::from_raw_parts(inode, 128);
-        let name = core::slice::from_raw_parts(name, name_length as usize);
-        stream_lookup(inode, name, &*stream, rbx)
-    }
 }
 
 #[cfg(test)]
@@ -633,7 +560,7 @@ mod tests {
                     BLOCKS.with(|blocks| blocks.borrow_mut().1.clear());
                     // SAFETY: the inode, the name and the stream are valid.
                     let found = unsafe {
-                        ext4_directory_stream_lookup(inode.as_ptr(), name.as_ptr(), name.len() as u32, &stream)
+                        stream_lookup(&inode, name, &stream)
                     };
                     (found, BLOCKS.with(|blocks| blocks.borrow().1.clone()))
                 };

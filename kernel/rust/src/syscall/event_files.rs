@@ -2,9 +2,7 @@
 //! signals, key presses and finished page flips that a program reads from a descriptor and can wait for together
 //! with other descriptors.
 
-#[cfg(not(test))]
 use super::fd_table::{self, FD_EVENTFD, FD_EVENT_FILE};
-#[cfg(not(test))]
 use super::plan_query::{kernel_user_range_readable, kernel_user_range_writable};
 
 use super::input::{self, Device, Queue};
@@ -14,20 +12,13 @@ const SECOND: u64 = 1_000_000_000;
 /// Later times count as this one, about 290 years after 1970.
 const LAST_SECOND: u64 = i64::MAX as u64 / SECOND;
 
-#[cfg(not(test))]
 const EBADF: i64 = -9;
-#[cfg(not(test))]
 const EAGAIN: i64 = -11;
-#[cfg(not(test))]
 const EFAULT: i64 = -14;
-#[cfg(not(test))]
 const ENODEV: i64 = -19;
-#[cfg(not(test))]
 const EISDIR: i64 = -21;
 const EINVAL: i64 = -22;
-#[cfg(not(test))]
 const ENFILE: i64 = -23;
-#[cfg(not(test))]
 const EMFILE: i64 = -24;
 const ECANCELED: i64 = -125;
 
@@ -214,7 +205,6 @@ pub(super) fn directory(state: u32) -> Option<u32> {
 
 /// Where the next entry of such a directory or the next byte of a file in `/sys`
 /// comes from.
-#[cfg(not(test))]
 pub(super) fn directory_position(state: u32) -> Option<&'static mut u64> {
     if state & FD_EVENT_FILE == 0 {
         return None;
@@ -227,7 +217,6 @@ pub(super) fn directory_position(state: u32) -> Option<&'static mut u64> {
 }
 
 /// The row of `/sys` that a descriptor stands for, and whether it only names it.
-#[cfg(not(test))]
 pub(super) fn system_file(state: u32) -> Option<(usize, bool)> {
     if state & FD_EVENT_FILE == 0 {
         return None;
@@ -239,7 +228,6 @@ pub(super) fn system_file(state: u32) -> Option<(usize, bool)> {
 }
 
 /// Open something in `/sys`.
-#[cfg(not(test))]
 pub(super) fn open_system_file(row: usize, only_path: bool, access: u32, flags: u32) -> i64 {
     create(Kind::System(System { row, position: 0, only_path, access }), flags)
 }
@@ -269,7 +257,6 @@ pub(super) fn access_mode(state: u32) -> u32 {
 
 /// `write` and `writev` on something in `/sys`. `vectors` is where the checked
 /// `iovec` records are.
-#[cfg(not(test))]
 pub(super) fn write_system_file(state: u32, vectors: u64, count: u64) -> i64 {
     /// More than any request that makes sense.
     const MOST: usize = 512;
@@ -297,7 +284,6 @@ pub(super) fn write_system_file(state: u32, vectors: u64, count: u64) -> i64 {
     super::system_files::write(row, bytes.get(..used).unwrap_or(&[]))
 }
 
-#[cfg(not(test))]
 pub(super) fn open_process(process: super::pidfd::Handle, flags: u32) -> i64 {
     create(Kind::Process(process), flags)
 }
@@ -314,7 +300,6 @@ pub(super) fn process(state: u32) -> Option<super::pidfd::Handle> {
 }
 
 /// Name a device file, by its number among them, without opening the device.
-#[cfg(not(test))]
 pub(super) fn name_device(number: usize, flags: u32) -> i64 {
     create(Kind::Named(number), flags)
 }
@@ -331,7 +316,6 @@ pub(super) fn named_device(state: u32) -> Option<usize> {
 }
 
 /// Open an instance of `inotify`.
-#[cfg(not(test))]
 pub(super) fn open_watcher(index: usize, flags: u32) -> i64 {
     create(Kind::Watcher(index), flags)
 }
@@ -348,7 +332,6 @@ pub(super) fn watcher(state: u32) -> Option<usize> {
 }
 
 /// Open a directory of device files.
-#[cfg(not(test))]
 pub(super) fn open_directory(node: u32, flags: u32) -> i64 {
     create(Kind::Directory(node, 0), flags)
 }
@@ -389,7 +372,6 @@ pub(super) fn share_buffer(index: usize, close_on_exec: bool) -> i64 {
 }
 
 /// The size of the buffer that a descriptor stands for.
-#[cfg(not(test))]
 pub(super) fn buffer_size(state: u32) -> Option<u64> {
     let index = buffer(state)?;
     #[cfg(target_os = "none")]
@@ -404,7 +386,6 @@ pub(super) fn buffer_size(state: u32) -> Option<u64> {
 /// An ioctl on the descriptor of a buffer. Programs announce when they start
 /// and stop drawing; the memory is the same for everybody, so nothing has to be
 /// done for that.
-#[cfg(not(test))]
 pub(super) fn control_buffer(request: u32, argument: u64) -> i64 {
     const SYNC: u32 = 0x4008_6200;
     const READ_OR_WRITE: u64 = 3;
@@ -430,7 +411,6 @@ pub(super) fn has_screen() -> bool {
 }
 
 /// Open the screen.
-#[cfg(not(test))]
 pub(super) fn open_screen(flags: u32) -> i64 {
     let fd = create(Kind::Screen, flags);
     #[cfg(target_os = "none")]
@@ -442,7 +422,6 @@ pub(super) fn open_screen(flags: u32) -> i64 {
 }
 
 /// An ioctl on the screen.
-#[cfg(not(test))]
 pub(super) fn control_screen(state: u32, request: u32, argument: u64) -> i64 {
     #[cfg(target_os = "none")]
     {
@@ -462,7 +441,6 @@ pub(super) fn control_screen(state: u32, request: u32, argument: u64) -> i64 {
 }
 
 /// Read whole events of the screen until the buffer is full.
-#[cfg(not(test))]
 fn read_screen(row: usize, buffer: u64, length: u64) -> i64 {
     #[cfg(target_os = "none")]
     {
@@ -492,7 +470,6 @@ fn read_screen(row: usize, buffer: u64, length: u64) -> i64 {
 }
 
 /// Open a keyboard or mouse.
-#[cfg(not(test))]
 pub(super) fn open_input(device: usize, flags: u32) -> i64 {
     let fd = create(Kind::Input(device), flags);
     if fd >= 0 {
@@ -505,7 +482,6 @@ pub(super) fn open_input(device: usize, flags: u32) -> i64 {
 }
 
 /// An ioctl on a keyboard or mouse.
-#[cfg(not(test))]
 pub(super) fn control_input(state: u32, device: usize, request: u32, argument: u64) -> i64 {
     struct Caller;
     impl input::User for Caller {
@@ -549,7 +525,6 @@ pub(super) fn control_input(state: u32, device: usize, request: u32, argument: u
 }
 
 /// Read whole events until the buffer is full.
-#[cfg(not(test))]
 fn read_input(row: usize, device: usize, buffer: u64, length: u64) -> i64 {
     use input::EVENT_BYTES;
     if is_keyboard(device).is_none() {
@@ -773,7 +748,6 @@ pub(super) fn set_nonblocking(state: u32, nonblocking: bool) {
     }
 }
 
-#[cfg(not(test))]
 fn create(kind: Kind, flags: u32) -> i64 {
     const O_NONBLOCK: u32 = 0x800;
     const O_CLOEXEC: u32 = 0x80000;
@@ -795,7 +769,6 @@ fn create(kind: Kind, flags: u32) -> i64 {
 }
 
 /// The file behind a descriptor.
-#[cfg(not(test))]
 fn open_file(fd: u64) -> Result<&'static mut File, i64> {
     match fd_table::kernel_user_fd_state_impl(u64::from(fd as u32)) {
         0 => Err(EBADF),
@@ -805,7 +778,6 @@ fn open_file(fd: u64) -> Result<&'static mut File, i64> {
 }
 
 /// `timerfd_create`. The clocks that wake a sleeping computer are missing.
-#[cfg(not(test))]
 pub(super) fn create_timer(clock: u32, flags: u32) -> i64 {
     const REALTIME: u32 = 0;
     const MONOTONIC: u32 = 1;
@@ -827,7 +799,6 @@ fn nanoseconds([seconds, fraction]: [i64; 2]) -> Result<u64, i64> {
 }
 
 /// Store an `itimerspec` for `timerfd_gettime`.
-#[cfg(not(test))]
 fn store_left(address: u64, [interval, left]: [u64; 2]) -> i64 {
     if kernel_user_range_writable(address, 32) == 0 {
         return EFAULT;
@@ -839,7 +810,6 @@ fn store_left(address: u64, [interval, left]: [u64; 2]) -> i64 {
 }
 
 /// `timerfd_settime(fd, flags, new, old)`.
-#[cfg(not(test))]
 pub(super) fn set_timer(fd: u64, flags: u32, new: u64, old: u64) -> i64 {
     const ABSOLUTE: u32 = 1;
     const CANCEL_ON_SET: u32 = 2;
@@ -870,7 +840,6 @@ pub(super) fn set_timer(fd: u64, flags: u32, new: u64, old: u64) -> i64 {
 }
 
 /// `timerfd_gettime`.
-#[cfg(not(test))]
 pub(super) fn get_timer(fd: u64, current: u64) -> i64 {
     match open_file(fd).map(|file| file.kind) {
         Ok(Kind::Timer(timer, _)) => store_left(current, timer.left(now())),
@@ -880,7 +849,6 @@ pub(super) fn get_timer(fd: u64, current: u64) -> i64 {
 }
 
 /// `signalfd4(fd, mask, size, flags)`, where -1 asks for a new descriptor.
-#[cfg(not(test))]
 pub(super) fn signals(fd: u64, mask: u64, size: u64, flags: u32) -> i64 {
     /// `SIGKILL` and `SIGSTOP` cannot be waited for.
     const NEVER: u64 = 1 << 8 | 1 << 18;
@@ -910,11 +878,9 @@ pub(super) fn signals(fd: u64, mask: u64, size: u64, flags: u32) -> i64 {
 }
 
 /// The size of `struct signalfd_siginfo`.
-#[cfg(not(test))]
 const SIGNAL_BYTES: u64 = 128;
 
 /// Take waiting signals until the buffer is full.
-#[cfg(not(test))]
 fn read_signals(wanted: u64, buffer: u64, length: u64) -> i64 {
     if length < SIGNAL_BYTES {
         return EINVAL;
@@ -948,7 +914,6 @@ fn signal_record(info: [u32; 32]) -> [u32; 32] {
 }
 
 /// `read`.
-#[cfg(not(test))]
 pub(super) fn read(fd: u64, buffer: u64, length: u64) -> i64 {
     let file = match open_file(fd) {
         Ok(file) => file,

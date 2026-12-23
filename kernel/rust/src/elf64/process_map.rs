@@ -8,10 +8,10 @@ use super::plan::{
     BACKING_SEGMENT_FLAG_VALID, MAX_LOAD_SEGMENTS, MAX_USER_PAGES, PAGE_MAP_NX, PAGE_MAP_USER,
     PAGE_MAP_WRITE, PAGE_MASK, PAGE_PLAN_FLAG_VALID, PAGE_SIZE, USER_ADDRESS_LIMIT, USER_MIN_ADDRESS,
 };
-use crate::mm::{
-    records::*, root_set_validate::INACTIVE, space_ledger::MAP_FLAG_VALID, space_ops::MapRequest,
-    walk::ERROR_NOT_PRESENT,
-};
+use crate::mm::records::{*, MapRequest};
+use crate::mm::root_set_validate::INACTIVE;
+use crate::mm::space_ledger::MAP_FLAG_VALID;
+use crate::mm::walk::ERROR_NOT_PRESENT;
 use crate::mm::direct_map_install::{
     InstallInfo as DirectMapInstallInfo, INFO_BUILT_INACTIVE as DIRECT_MAP_INSTALL_INFO_BUILT_INACTIVE,
     INFO_VALID as DIRECT_MAP_INSTALL_INFO_VALID,
@@ -300,7 +300,6 @@ fn retained(
         && context.target_paging_info == target && context.active_paging_info == active
         && root_generation != 0
 }
-
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]

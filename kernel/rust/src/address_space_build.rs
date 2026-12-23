@@ -7,16 +7,21 @@ use crate::cache_policy::CachePolicyInfo;
 use crate::address_space::{MappingOwnerContext, ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_VALID};
 use crate::mm::space_ledger::MAP_MASK;
 use crate::mm::space_ledger::MAX_PAGES_PER_MAP;
-use crate::mm::space_ops::MapRequest;
+use crate::mm::records::{
+    MapRequest, PageAllocatorInfo, PagingInfo, PagingResult, PagingRootDescriptor,
+    PagingRootSetInfo, PagingSpaceContext, PagingSpaceInfo, TableAllocContext, TableAllocCookie,
+    PAGING_FLAG_VALID, PAGING_RESULT_NO_EXECUTE, PAGING_RESULT_PRESENT, PAGING_RESULT_USER,
+    PAGING_RESULT_WRITABLE, PAGING_ROOT_SET_MAX_ROOTS, PAGING_SPACE_FLAG_EVER_ACTIVATED,
+    PAGING_SPACE_FLAG_RETIRING, PAGING_SPACE_FLAG_SEALED, PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED,
+    PAGING_SPACE_FLAG_VALID,
+};
 use crate::memory_info::MEMORY_MAP_MAX_RANGES;
 use crate::mm::direct_map_address::{
     FLAG_PLAN_ONLY as DIRECT_MAP_FLAG_PLAN_ONLY,
     RANGE_FLAG_VALID as DIRECT_MAP_RANGE_FLAG_VALID,
 };
 use crate::mm::direct_map_install::{
-    InstallContext as DirectMapInstallContext,
-    InstallInfo as DirectMapInstallInfo,
-    PageAllocatorInfo, TableAllocContext, TableAllocCookie,
+    InstallContext as DirectMapInstallContext, InstallInfo as DirectMapInstallInfo,
     INFO_BUILT_INACTIVE as DIRECT_MAP_INSTALL_INFO_BUILT_INACTIVE,
     INFO_VALID as DIRECT_MAP_INSTALL_INFO_VALID,
 };
@@ -28,14 +33,6 @@ use crate::paging_flags::{
     PAGING_MAP_FLAG_LARGE_2M, PAGING_MAP_FLAG_MASK, PAGING_MAP_FLAG_NX,
     PAGING_MAP_FLAG_PCD, PAGING_MAP_FLAG_PWT, PAGING_MAP_FLAG_USER,
     PAGING_MAP_FLAG_WRITE,
-};
-use crate::mm::records::{
-    PagingInfo, PagingResult, PagingRootDescriptor, PagingRootSetInfo,
-    PagingSpaceContext, PagingSpaceInfo, PAGING_FLAG_VALID,
-    PAGING_ROOT_SET_MAX_ROOTS, PAGING_SPACE_FLAG_EVER_ACTIVATED,
-    PAGING_SPACE_FLAG_SEALED, PAGING_SPACE_FLAG_VALID,
-    PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED, PAGING_SPACE_FLAG_RETIRING, PAGING_RESULT_NO_EXECUTE,
-    PAGING_RESULT_PRESENT, PAGING_RESULT_USER, PAGING_RESULT_WRITABLE,
 };
 
 const PAGE_SIZE: u64 = 4096;
@@ -245,10 +242,10 @@ use crate::mm::space_ledger::kernel::paging_space_validate_ledger;
 #[cfg(target_os = "none")]
 use crate::mm::space_ops::kernel::paging_space_seal_for_activation;
 #[cfg(target_os = "none")]
+use crate::mm::paging_smp_lock::{paging_global_lock_release, paging_global_lock_try_acquire};
+#[cfg(target_os = "none")]
 unsafe extern "sysv64" {
     fn address_space_build_range_set_stage(stage: u32);
-    fn paging_global_lock_try_acquire() -> u32;
-    fn paging_global_lock_release();
 }
 
 trait InactiveBuildPreflightPlatform {
@@ -321,7 +318,7 @@ unsafe fn inactive_build_preflight_inner<P: InactiveBuildPreflightPlatform>(
     platform.stage(0x103);
     if !transition_record_valid(
         context.boot_map_context,
-        core::mem::size_of::<BootMapContextView>(),
+        core::mem::size_of::<BootMapContext>(),
     ) {
         return ADDRESS_SPACE_BUILD_ERROR_INPUT;
     }
@@ -339,7 +336,7 @@ unsafe fn inactive_build_preflight_inner<P: InactiveBuildPreflightPlatform>(
         core::ptr::read(context.direct_map_context as *const DirectMapInstallContext)
     };
     let boot_context = unsafe {
-        core::ptr::read(context.boot_map_context as *const BootMapContextView)
+        core::ptr::read(context.boot_map_context as *const BootMapContext)
     };
     if !transition_record_valid(
         direct_context.target_paging_info,
@@ -617,7 +614,7 @@ unsafe fn prepare_activation_installer_accounting_inner(context_address: u64) ->
         )
         || !transition_record_valid(
             context.boot_map_context,
-            core::mem::size_of::<BootMapContextView>(),
+            core::mem::size_of::<BootMapContext>(),
         )
     {
         return ADDRESS_SPACE_BUILD_ERROR_INPUT;
@@ -634,7 +631,7 @@ unsafe fn prepare_activation_installer_accounting_inner(context_address: u64) ->
         precondition_read::<DirectMapInstallContext>(context.direct_map_context)
     };
     let boot_context = unsafe {
-        precondition_read::<BootMapContextView>(context.boot_map_context)
+        precondition_read::<BootMapContext>(context.boot_map_context)
     };
 
     if build_info.flags != ADDRESS_SPACE_BUILD_FLAGS_COMPLETE {
@@ -699,7 +696,7 @@ unsafe fn prepare_activation_installer_accounting_inner(context_address: u64) ->
         core::mem::size_of::<DirectMapInstallInfo>(),
     ) || !transition_record_valid(
         boot_context.install_info,
-        core::mem::size_of::<BootMapInstallInfoView>(),
+        core::mem::size_of::<BootMapInstallInfo>(),
     ) {
         return ADDRESS_SPACE_BUILD_ERROR_ALLOCATOR;
     }
@@ -708,7 +705,7 @@ unsafe fn prepare_activation_installer_accounting_inner(context_address: u64) ->
         precondition_read::<DirectMapInstallInfo>(direct_context.install_info)
     };
     let boot_install = unsafe {
-        precondition_read::<BootMapInstallInfoView>(boot_context.install_info)
+        precondition_read::<BootMapInstallInfo>(boot_context.install_info)
     };
 
     if direct_install.flags
@@ -799,7 +796,7 @@ unsafe fn publish_activation_ready_inner(context_address: u64) -> u32 {
         )
         || !transition_record_valid(
             context.boot_map_context,
-            core::mem::size_of::<BootMapContextView>(),
+            core::mem::size_of::<BootMapContext>(),
         )
     {
         return ADDRESS_SPACE_BUILD_ERROR_INPUT;
@@ -816,7 +813,7 @@ unsafe fn publish_activation_ready_inner(context_address: u64) -> u32 {
         precondition_read::<DirectMapInstallContext>(context.direct_map_context)
     };
     let boot = unsafe {
-        precondition_read::<BootMapContextView>(context.boot_map_context)
+        precondition_read::<BootMapContext>(context.boot_map_context)
     };
     if direct.flags != TRANSITION_DIRECT_CONTEXT_VALID
         || direct.reserved != 0
@@ -1283,7 +1280,7 @@ unsafe fn verify_activation_report_current_inner<P: ActivationReportCurrentPlatf
         || !transition_record_valid(context.paging_space_info, core::mem::size_of::<PagingSpaceInfo>())
         || !transition_record_valid(context.paging_space_context, core::mem::size_of::<PagingSpaceContext>())
         || !transition_record_valid(context.direct_map_context, core::mem::size_of::<DirectMapInstallContext>())
-        || !transition_record_valid(context.boot_map_context, core::mem::size_of::<BootMapContextView>())
+        || !transition_record_valid(context.boot_map_context, core::mem::size_of::<BootMapContext>())
     {
         return ADDRESS_SPACE_BUILD_ERROR_STALE;
     }
@@ -1306,7 +1303,7 @@ unsafe fn verify_activation_report_current_inner<P: ActivationReportCurrentPlatf
         precondition_read::<DirectMapInstallContext>(context.direct_map_context)
     };
     let boot = unsafe {
-        precondition_read::<BootMapContextView>(context.boot_map_context)
+        precondition_read::<BootMapContext>(context.boot_map_context)
     };
 
     if !transition_record_valid(direct.page_allocator_info, core::mem::size_of::<PageAllocatorInfo>())
@@ -1770,15 +1767,15 @@ pub(crate) struct AddressSpaceBuildInfo {
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct ActivationReportView {
-    pub(crate) flags: u32,
-    pub(crate) last_error: u32,
-    pub(crate) root_physical: u64,
-    pub(crate) space_generation: u64,
-    pub(crate) allocator_generation: u64,
-    pub(crate) activation_generation: u64,
-    pub(crate) required_cr3_flush: u32,
-    pub(crate) pcid: u32,
+pub struct ActivationReportView {
+    pub flags: u32,
+    pub last_error: u32,
+    pub root_physical: u64,
+    pub space_generation: u64,
+    pub allocator_generation: u64,
+    pub activation_generation: u64,
+    pub required_cr3_flush: u32,
+    pub pcid: u32,
 }
 
 const _: () = {
@@ -1787,47 +1784,21 @@ const _: () = {
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 #[allow(dead_code)]
-pub(crate) struct AddressSpaceBuildContext {
-    pub(crate) direct_map_context: u64,
-    pub(crate) boot_map_context: u64,
-    pub(crate) build_info: u64,
-    pub(crate) flags: u32,
-    pub(crate) reserved: u32,
-    pub(crate) paging_space_info: u64,
-    pub(crate) paging_space_context: u64,
-    pub(crate) activation_report: u64,
-    pub(crate) root_set: u64,
-    pub(crate) root_descriptor: u64,
-    pub(crate) mapping_owner_context: u64,
+pub struct AddressSpaceBuildContext {
+    pub direct_map_context: u64,
+    pub boot_map_context: u64,
+    pub build_info: u64,
+    pub flags: u32,
+    pub reserved: u32,
+    pub paging_space_info: u64,
+    pub paging_space_context: u64,
+    pub activation_report: u64,
+    pub root_set: u64,
+    pub root_descriptor: u64,
+    pub mapping_owner_context: u64,
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-struct BootMapPlanView {
-    flags: u32,
-    last_error: u32,
-    range_count: u32,
-    range_capacity: u32,
-    level_count: u32,
-    reserved: u32,
-    ranges_pointer: u64,
-    total_pages: u64,
-    total_bytes: u64,
-    table_pages: u64,
-    kernel_pages: u64,
-    loader_pages: u64,
-    acpi_pages: u64,
-    framebuffer_pages: u64,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-struct BootMapRangeView {
-    base: u64,
-    length: u64,
-    map_flags: u32,
-    owner_id: u32,
-}
+use crate::boot_map::{BootMapContext, BootMapInstallInfo, BootMapPlanInfo, BootMapRange};
 
 const BOOT_MAP_FLAG_VALID: u32 = 1;
 const BOOT_MAP_MAX_RANGES: u32 = MEMORY_MAP_MAX_RANGES + 8;
@@ -1839,31 +1810,9 @@ const BOOT_PREFLIGHT_MODE_MISMATCH: u32 = 0xFFFF_FFFE;
 const BOOT_MAP_RANGE_BYTES: u64 = 24;
 
 const _: () = {
-    assert!(core::mem::size_of::<BootMapPlanView>() == 88);
-    assert!(core::mem::size_of::<BootMapRangeView>() == 24);
+    assert!(core::mem::size_of::<BootMapPlanInfo>() == 88);
+    assert!(core::mem::size_of::<BootMapRange>() == 24);
 };
-
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-#[allow(dead_code)]
-struct BootMapContextView {
-    boot_info: u64,
-    memory_map_info: u64,
-    cache_policy_info: u64,
-    target_paging_info: u64,
-    direct_map_install_info: u64,
-    edit_context: u64,
-    commit_context: u64,
-    table_alloc_context: u64,
-    page_allocator_info: u64,
-    plan_info: u64,
-    install_info: u64,
-    install_lock: u64,
-    ranges_pointer: u64,
-    ranges_capacity: u32,
-    flags: u32,
-    reserved: u64,
-}
 
 /// Packed two-byte alignment matches the ten-byte SGDT/SIDT images in the
 /// existing 144-byte transition-state ABI.
@@ -1906,7 +1855,7 @@ struct AlignedBspTransitionState(BspTransitionState);
 const _: () = {
     assert!(core::mem::size_of::<AddressSpaceBuildInfo>() == 32);
     assert!(core::mem::size_of::<AddressSpaceBuildContext>() == 80);
-    assert!(core::mem::size_of::<BootMapContextView>() == 120);
+    assert!(core::mem::size_of::<BootMapContext>() == 120);
     assert!(core::mem::size_of::<BspTransitionState>() == 144);
     assert!(core::mem::offset_of!(BspTransitionState, gdtr_limit) == 32);
     assert!(core::mem::offset_of!(BspTransitionState, gdtr_base) == 34);
@@ -1947,7 +1896,7 @@ unsafe fn validate_boot_table_capacity_inner(build_address: u64) -> u32 {
     if build.flags != ADDRESS_SPACE_BUILD_CONTEXT_VALID || build.reserved != 0
         || !transition_record_valid(
             build.boot_map_context,
-            core::mem::size_of::<BootMapContextView>(),
+            core::mem::size_of::<BootMapContext>(),
         )
         || !transition_record_valid(
             build.direct_map_context,
@@ -1959,7 +1908,7 @@ unsafe fn validate_boot_table_capacity_inner(build_address: u64) -> u32 {
 
     // SAFETY: both install contexts passed their aligned extent checks.
     let boot = unsafe {
-        precondition_read::<BootMapContextView>(build.boot_map_context)
+        precondition_read::<BootMapContext>(build.boot_map_context)
     };
     let direct = unsafe {
         precondition_read::<DirectMapInstallContext>(build.direct_map_context)
@@ -1976,7 +1925,7 @@ unsafe fn validate_boot_table_capacity_inner(build_address: u64) -> u32 {
         )
         || !transition_record_valid(
             boot.plan_info,
-            core::mem::size_of::<BootMapPlanView>(),
+            core::mem::size_of::<BootMapPlanInfo>(),
         )
         || !transition_record_valid(
             direct.table_alloc_context,
@@ -1991,7 +1940,7 @@ unsafe fn validate_boot_table_capacity_inner(build_address: u64) -> u32 {
         precondition_read::<PagingInfo>(boot.target_paging_info)
     };
     let plan = unsafe {
-        precondition_read::<BootMapPlanView>(boot.plan_info)
+        precondition_read::<BootMapPlanInfo>(boot.plan_info)
     };
     let table_alloc = unsafe {
         precondition_read::<TableAllocContext>(direct.table_alloc_context)
@@ -2291,12 +2240,12 @@ unsafe fn verify_transition_state_inner<P: TransitionRangePlatform>(
         return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
     }
 
-    if !transition_record_valid(context.boot_map_context, core::mem::size_of::<BootMapContextView>()) {
+    if !transition_record_valid(context.boot_map_context, core::mem::size_of::<BootMapContext>()) {
         return ADDRESS_SPACE_BUILD_ERROR_INPUT;
     }
     // SAFETY: The boot-map context has a checked, aligned 120-byte extent.
     let boot_map = unsafe {
-        core::ptr::read(context.boot_map_context as *const BootMapContextView)
+        core::ptr::read(context.boot_map_context as *const BootMapContext)
     };
     if boot_map.flags != 1
         || boot_map.reserved != 0
@@ -2488,13 +2437,13 @@ unsafe fn verify_cpu_state_inner<P: TransitionCpuPlatform>(
 
     if !transition_record_valid(
         context.boot_map_context,
-        core::mem::size_of::<BootMapContextView>(),
+        core::mem::size_of::<BootMapContext>(),
     ) {
         return ADDRESS_SPACE_BUILD_ERROR_INPUT;
     }
     // SAFETY: The boot-map context view has a validated 120-byte extent.
     let boot_map = unsafe {
-        core::ptr::read(context.boot_map_context as *const BootMapContextView)
+        core::ptr::read(context.boot_map_context as *const BootMapContext)
     };
     if boot_map.flags != 1
         || boot_map.reserved != 0
@@ -3254,7 +3203,7 @@ unsafe fn verify_boot_mappings_inner<P: TransitionRangePlatform>(
     if context.flags != ADDRESS_SPACE_BUILD_CONTEXT_VALID || context.reserved != 0
         || !transition_record_valid(
             context.boot_map_context,
-            core::mem::size_of::<BootMapContextView>(),
+            core::mem::size_of::<BootMapContext>(),
         )
         || !transition_record_valid(
             context.paging_space_context,
@@ -3266,7 +3215,7 @@ unsafe fn verify_boot_mappings_inner<P: TransitionRangePlatform>(
 
     // SAFETY: Both nested records passed pointer alignment and extent validation.
     let boot_map = unsafe {
-        core::ptr::read(context.boot_map_context as *const BootMapContextView)
+        core::ptr::read(context.boot_map_context as *const BootMapContext)
     };
     let space_context = unsafe {
         core::ptr::read(context.paging_space_context as *const PagingSpaceContext)
@@ -3285,7 +3234,7 @@ unsafe fn verify_boot_mappings_inner<P: TransitionRangePlatform>(
         )
         || !transition_record_valid(
             boot_map.plan_info,
-            core::mem::size_of::<BootMapPlanView>(),
+            core::mem::size_of::<BootMapPlanInfo>(),
         )
     {
         return ADDRESS_SPACE_BUILD_ERROR_INPUT;
@@ -3293,7 +3242,7 @@ unsafe fn verify_boot_mappings_inner<P: TransitionRangePlatform>(
 
     // SAFETY: The plan record is aligned and fully inside its checked extent.
     let plan = unsafe {
-        core::ptr::read(boot_map.plan_info as *const BootMapPlanView)
+        core::ptr::read(boot_map.plan_info as *const BootMapPlanInfo)
     };
     let range_count = plan.range_count;
     if plan.flags & BOOT_MAP_FLAG_VALID == 0
@@ -3329,7 +3278,7 @@ unsafe fn verify_boot_mappings_inner<P: TransitionRangePlatform>(
         // SAFETY: The range array extent was checked and range_index is bounded
         // by range_count, which is no greater than both declared capacities.
         let range = unsafe {
-            core::ptr::read(range_address as *const BootMapRangeView)
+            core::ptr::read(range_address as *const BootMapRange)
         };
         let Some(end) = range.base.checked_add(range.length) else {
             return ADDRESS_SPACE_BUILD_ERROR_INPUT;
@@ -3790,25 +3739,9 @@ const TRANSITION_ROOT_SET_FLAGS: u32 = 0b111;
 const TRANSITION_ROOT_FLAG_VALID: u32 = 1 << 0;
 const TRANSITION_ROOT_FLAG_INACTIVE: u32 = 1 << 2;
 
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct BootMapInstallInfoView {
-    flags: u32,
-    last_error: u32,
-    root_physical: u64,
-    expected_pages: u64,
-    committed_pages: u64,
-    committed_bytes: u64,
-    estimated_table_pages: u64,
-    failed_physical: u64,
-    current_range: u32,
-    plan_error: u32,
-    allocator_generation: u64,
-}
-
 const _: () = {
-    assert!(core::mem::size_of::<BootMapInstallInfoView>() == 72);
-    assert!(core::mem::offset_of!(BootMapInstallInfoView, allocator_generation) == 64);
+    assert!(core::mem::size_of::<BootMapInstallInfo>() == 72);
+    assert!(core::mem::offset_of!(BootMapInstallInfo, allocator_generation) == 64);
 };
 
 #[derive(Clone, Copy)]
@@ -3820,10 +3753,10 @@ struct TransitionPreconditionSnapshot {
     target: PagingInfo,
     active: PagingInfo,
     direct_context: DirectMapInstallContext,
-    boot_context: BootMapContextView,
+    boot_context: BootMapContext,
     allocator: PageAllocatorInfo,
     direct_install: DirectMapInstallInfo,
-    boot_install: BootMapInstallInfoView,
+    boot_install: BootMapInstallInfo,
     root_set: PagingRootSetInfo,
 }
 
@@ -3899,8 +3832,8 @@ fn precondition_allocator_matches(a: &PageAllocatorInfo, b: &PageAllocatorInfo) 
 fn precondition_contexts_match(
     direct: &DirectMapInstallContext,
     direct_old: &DirectMapInstallContext,
-    boot: &BootMapContextView,
-    boot_old: &BootMapContextView,
+    boot: &BootMapContext,
+    boot_old: &BootMapContext,
 ) -> bool {
     direct.direct_map_info == direct_old.direct_map_info
         && direct.cache_policy_info == direct_old.cache_policy_info
@@ -3941,7 +3874,7 @@ unsafe fn capture_transition_preconditions<P: TransitionPreconditionsPlatform>(
         || !transition_record_valid(context.paging_space_info, core::mem::size_of::<PagingSpaceInfo>())
         || !transition_record_valid(context.paging_space_context, core::mem::size_of::<PagingSpaceContext>())
         || !transition_record_valid(context.direct_map_context, core::mem::size_of::<DirectMapInstallContext>())
-        || !transition_record_valid(context.boot_map_context, core::mem::size_of::<BootMapContextView>())
+        || !transition_record_valid(context.boot_map_context, core::mem::size_of::<BootMapContext>())
     {
         return Err(ADDRESS_SPACE_BUILD_ERROR_INPUT);
     }
@@ -4007,7 +3940,7 @@ unsafe fn capture_transition_preconditions<P: TransitionPreconditionsPlatform>(
         precondition_read::<DirectMapInstallContext>(context.direct_map_context)
     };
     let boot_context = unsafe {
-        precondition_read::<BootMapContextView>(context.boot_map_context)
+        precondition_read::<BootMapContext>(context.boot_map_context)
     };
     if direct_context.flags != TRANSITION_DIRECT_CONTEXT_VALID
         || direct_context.reserved != 0
@@ -4037,7 +3970,7 @@ unsafe fn capture_transition_preconditions<P: TransitionPreconditionsPlatform>(
         core::mem::size_of::<DirectMapInstallInfo>(),
     ) || !transition_record_valid(
         boot_context.install_info,
-        core::mem::size_of::<BootMapInstallInfoView>(),
+        core::mem::size_of::<BootMapInstallInfo>(),
     )
     {
         return Err(ADDRESS_SPACE_BUILD_ERROR_INPUT);
@@ -4050,7 +3983,7 @@ unsafe fn capture_transition_preconditions<P: TransitionPreconditionsPlatform>(
         precondition_read::<DirectMapInstallInfo>(direct_context.install_info)
     };
     let boot_install = unsafe {
-        precondition_read::<BootMapInstallInfoView>(boot_context.install_info)
+        precondition_read::<BootMapInstallInfo>(boot_context.install_info)
     };
     if allocator.flags != TRANSITION_ALLOCATOR_VALID
         || allocator.last_error != 0
@@ -4121,10 +4054,10 @@ unsafe fn revalidate_transition_preconditions<P: TransitionPreconditionsPlatform
     let target = unsafe { precondition_read::<PagingInfo>(old.space_context.target_paging_info) };
     let active = unsafe { precondition_read::<PagingInfo>(old.space_context.active_paging_info) };
     let direct_context = unsafe { precondition_read::<DirectMapInstallContext>(context.direct_map_context) };
-    let boot_context = unsafe { precondition_read::<BootMapContextView>(context.boot_map_context) };
+    let boot_context = unsafe { precondition_read::<BootMapContext>(context.boot_map_context) };
     let allocator = unsafe { precondition_read::<PageAllocatorInfo>(old.direct_context.page_allocator_info) };
     let direct_install = unsafe { precondition_read::<DirectMapInstallInfo>(old.direct_context.install_info) };
-    let boot_install = unsafe { precondition_read::<BootMapInstallInfoView>(old.boot_context.install_info) };
+    let boot_install = unsafe { precondition_read::<BootMapInstallInfo>(old.boot_context.install_info) };
     let root_set = unsafe { precondition_read::<PagingRootSetInfo>(context.root_set) };
 
     if build.flags != old.build_info.flags
@@ -4302,7 +4235,7 @@ unsafe fn seal_address_space_inner<P: AddressSpaceSealPlatform>(
         core::mem::size_of::<DirectMapInstallContext>(),
     ) || !transition_record_valid(
         context.boot_map_context,
-        core::mem::size_of::<BootMapContextView>(),
+        core::mem::size_of::<BootMapContext>(),
     ) || !transition_record_valid(
         context.build_info,
         core::mem::size_of::<AddressSpaceBuildInfo>(),
@@ -4315,7 +4248,7 @@ unsafe fn seal_address_space_inner<P: AddressSpaceSealPlatform>(
         precondition_read::<DirectMapInstallContext>(context.direct_map_context)
     };
     let boot_context = unsafe {
-        precondition_read::<BootMapContextView>(context.boot_map_context)
+        precondition_read::<BootMapContext>(context.boot_map_context)
     };
     let build_info = unsafe {
         precondition_read::<AddressSpaceBuildInfo>(context.build_info)
@@ -4354,13 +4287,13 @@ unsafe fn seal_address_space_inner<P: AddressSpaceSealPlatform>(
 
     if !transition_record_valid(
         boot_context.install_info,
-        core::mem::size_of::<BootMapInstallInfoView>(),
+        core::mem::size_of::<BootMapInstallInfo>(),
     ) {
         return seal_address_space_error(context.build_info, ADDRESS_SPACE_BUILD_ERROR_INCOMPLETE);
     }
     // SAFETY: The boot-map install-info view passed aligned extent checks.
     let boot_install = unsafe {
-        precondition_read::<BootMapInstallInfoView>(boot_context.install_info)
+        precondition_read::<BootMapInstallInfo>(boot_context.install_info)
     };
     if boot_install.flags != (TRANSITION_BOOT_INSTALL_VALID | TRANSITION_BOOT_INSTALL_BUILT_INACTIVE)
         || boot_install.last_error != 0
@@ -4814,7 +4747,7 @@ unsafe fn register_boot_ledger_ranges_inner<P: LedgerChunkPlatform>(
         || build.reserved != 0
         || !transition_record_valid(
             build.boot_map_context,
-            core::mem::size_of::<BootMapContextView>(),
+            core::mem::size_of::<BootMapContext>(),
         )
         || !transition_record_valid(
             build.paging_space_info,
@@ -4834,7 +4767,7 @@ unsafe fn register_boot_ledger_ranges_inner<P: LedgerChunkPlatform>(
 
     // SAFETY: all records have passed aligned extent validation.
     let boot = unsafe {
-        core::ptr::read(build.boot_map_context as *const BootMapContextView)
+        core::ptr::read(build.boot_map_context as *const BootMapContext)
     };
     if boot.flags != TRANSITION_BOOT_CONTEXT_VALID
         || boot.reserved != 0
@@ -4859,13 +4792,13 @@ unsafe fn register_boot_ledger_ranges_inner<P: LedgerChunkPlatform>(
     }
     if !transition_record_valid(
         boot.plan_info,
-        core::mem::size_of::<BootMapPlanView>(),
+        core::mem::size_of::<BootMapPlanInfo>(),
     ) {
         return reject_boot_ledger_range(platform);
     }
     // SAFETY: the plan pointer passed its aligned extent check.
     let plan = unsafe {
-        core::ptr::read(boot.plan_info as *const BootMapPlanView)
+        core::ptr::read(boot.plan_info as *const BootMapPlanInfo)
     };
     if plan.flags & BOOT_MAP_FLAG_VALID == 0
         || plan.last_error != 0
@@ -4882,7 +4815,7 @@ unsafe fn register_boot_ledger_ranges_inner<P: LedgerChunkPlatform>(
     }
 
     let Some(range_bytes) = u64::from(plan.range_count)
-        .checked_mul(core::mem::size_of::<BootMapRangeView>() as u64)
+        .checked_mul(core::mem::size_of::<BootMapRange>() as u64)
     else {
         return reject_boot_ledger_range(platform);
     };
@@ -4894,7 +4827,7 @@ unsafe fn register_boot_ledger_ranges_inner<P: LedgerChunkPlatform>(
     while index < plan.range_count {
         platform.record_range_index(index);
         let Some(offset) = u64::from(index)
-            .checked_mul(core::mem::size_of::<BootMapRangeView>() as u64)
+            .checked_mul(core::mem::size_of::<BootMapRange>() as u64)
         else {
             return reject_boot_ledger_range(platform);
         };
@@ -4902,14 +4835,14 @@ unsafe fn register_boot_ledger_ranges_inner<P: LedgerChunkPlatform>(
             return reject_boot_ledger_range(platform);
         };
         if range_address
-            .checked_add(core::mem::size_of::<BootMapRangeView>() as u64)
+            .checked_add(core::mem::size_of::<BootMapRange>() as u64)
             .is_none()
         {
             return reject_boot_ledger_range(platform);
         }
         // SAFETY: the row lies within the checked boot-map range array.
         let range = unsafe {
-            core::ptr::read(range_address as *const BootMapRangeView)
+            core::ptr::read(range_address as *const BootMapRange)
         };
         if range.base & (PAGE_SIZE - 1) != 0
             || range.length == 0
@@ -5021,7 +4954,7 @@ unsafe fn probe_boot_ledger_owners_inner<P: LedgerOwnerProbePlatform>(
         )
         || !transition_record_valid(
             build.boot_map_context,
-            core::mem::size_of::<BootMapContextView>(),
+            core::mem::size_of::<BootMapContext>(),
         )
         || !transition_record_valid(
             build.paging_space_context,
@@ -5040,7 +4973,7 @@ unsafe fn probe_boot_ledger_owners_inner<P: LedgerOwnerProbePlatform>(
         precondition_read::<DirectMapInstallContext>(build.direct_map_context)
     };
     let boot = unsafe {
-        precondition_read::<BootMapContextView>(build.boot_map_context)
+        precondition_read::<BootMapContext>(build.boot_map_context)
     };
     let owner = unsafe {
         precondition_read::<MappingOwnerContext>(build.mapping_owner_context)
@@ -5080,11 +5013,11 @@ unsafe fn probe_boot_ledger_owners_inner<P: LedgerOwnerProbePlatform>(
         return ADDRESS_SPACE_LEDGER_OWNER_CONTEXT_ERROR;
     }
 
-    if !transition_record_valid(boot.plan_info, core::mem::size_of::<BootMapPlanView>()) {
+    if !transition_record_valid(boot.plan_info, core::mem::size_of::<BootMapPlanInfo>()) {
         return ADDRESS_SPACE_LEDGER_OWNER_CONTEXT_ERROR;
     }
     // SAFETY: the boot-map plan record passed aligned extent validation.
-    let plan = unsafe { precondition_read::<BootMapPlanView>(boot.plan_info) };
+    let plan = unsafe { precondition_read::<BootMapPlanInfo>(boot.plan_info) };
     if plan.flags & BOOT_MAP_FLAG_VALID == 0
         || plan.reserved != 0
         || plan.range_count == 0
@@ -5099,7 +5032,7 @@ unsafe fn probe_boot_ledger_owners_inner<P: LedgerOwnerProbePlatform>(
         return ADDRESS_SPACE_LEDGER_OWNER_CONTEXT_ERROR;
     }
     let Some(range_bytes) = u64::from(plan.range_count)
-        .checked_mul(core::mem::size_of::<BootMapRangeView>() as u64)
+        .checked_mul(core::mem::size_of::<BootMapRange>() as u64)
     else {
         return ADDRESS_SPACE_LEDGER_OWNER_CONTEXT_ERROR;
     };
@@ -5108,7 +5041,7 @@ unsafe fn probe_boot_ledger_owners_inner<P: LedgerOwnerProbePlatform>(
     }
     // SAFETY: the first range lies within the checked immutable range array.
     let first = unsafe {
-        precondition_read::<BootMapRangeView>(plan.ranges_pointer)
+        precondition_read::<BootMapRange>(plan.ranges_pointer)
     };
     if first.base & (PAGE_SIZE - 1) != 0
         || first.length < PAGE_SIZE
@@ -5301,7 +5234,7 @@ unsafe fn inactive_build_install_info(
     let install_context_size = if direct {
         core::mem::size_of::<DirectMapInstallContext>()
     } else {
-        core::mem::size_of::<BootMapContextView>()
+        core::mem::size_of::<BootMapContext>()
     };
     if !transition_record_valid(install_context_address, install_context_size) {
         return None;
@@ -5328,20 +5261,20 @@ unsafe fn inactive_build_install_info(
     } else {
         // SAFETY: the boot-map context has a validated extent.
         let install_context = unsafe {
-            precondition_read::<BootMapContextView>(install_context_address)
+            precondition_read::<BootMapContext>(install_context_address)
         };
         if install_context.flags != TRANSITION_BOOT_CONTEXT_VALID
             || install_context.reserved != 0
             || !transition_record_valid(
                 install_context.install_info,
-                core::mem::size_of::<BootMapInstallInfoView>(),
+                core::mem::size_of::<BootMapInstallInfo>(),
             )
         {
             return None;
         }
         // SAFETY: the installer record passed aligned extent validation.
         let info = unsafe {
-            precondition_read::<BootMapInstallInfoView>(install_context.install_info)
+            precondition_read::<BootMapInstallInfo>(install_context.install_info)
         };
         Some((install_context.install_info, info.root_physical))
     }
@@ -5499,7 +5432,7 @@ unsafe fn inactive_build_inner<P: InactiveBuildPlatform>(
         return ADDRESS_SPACE_BUILD_ERROR_PARTIAL;
     };
     let boot_install = unsafe {
-        precondition_read::<BootMapInstallInfoView>(boot_install_address)
+        precondition_read::<BootMapInstallInfo>(boot_install_address)
     };
     if boot_install.flags
         != (TRANSITION_BOOT_INSTALL_VALID | TRANSITION_BOOT_INSTALL_BUILT_INACTIVE)
@@ -5553,7 +5486,7 @@ unsafe fn inactive_build_inner<P: InactiveBuildPlatform>(
         precondition_read::<DirectMapInstallContext>(context.direct_map_context)
     };
     let boot_context = unsafe {
-        precondition_read::<BootMapContextView>(context.boot_map_context)
+        precondition_read::<BootMapContext>(context.boot_map_context)
     };
     if !transition_record_valid(
         target_address,
@@ -5803,14 +5736,14 @@ mod tests {
             allocator_generation: 1,
             ..DirectMapInstallInfo::default()
         };
-        let mut boot_install = BootMapInstallInfoView {
+        let mut boot_install = BootMapInstallInfo {
             flags: TRANSITION_BOOT_INSTALL_VALID | TRANSITION_BOOT_INSTALL_BUILT_INACTIVE,
             root_physical: paging.root_physical,
             expected_pages: 2,
             committed_pages: 2,
             committed_bytes: 2 * PAGE_SIZE,
             allocator_generation: 1,
-            ..BootMapInstallInfoView::default()
+            ..BootMapInstallInfo::default()
         };
         let mut direct_context = DirectMapInstallContext {
             target_paging_info: &paging as *const PagingInfo as u64,
@@ -5819,12 +5752,12 @@ mod tests {
             flags: TRANSITION_DIRECT_CONTEXT_VALID,
             ..DirectMapInstallContext::default()
         };
-        let mut boot_context = BootMapContextView {
+        let mut boot_context = BootMapContext {
             target_paging_info: &paging as *const PagingInfo as u64,
             page_allocator_info: &allocator as *const PageAllocatorInfo as u64,
-            install_info: &mut boot_install as *mut BootMapInstallInfoView as u64,
+            install_info: &mut boot_install as *mut BootMapInstallInfo as u64,
             flags: TRANSITION_BOOT_CONTEXT_VALID,
-            ..BootMapContextView::default()
+            ..BootMapContext::default()
         };
         let mut space_info = PagingSpaceInfo {
             flags: PAGING_SPACE_FLAG_VALID,
@@ -5843,7 +5776,7 @@ mod tests {
         };
         let context = AlignedInactiveBuildTestContext(AddressSpaceBuildContext {
             direct_map_context: &direct_context as *const DirectMapInstallContext as u64,
-            boot_map_context: &boot_context as *const BootMapContextView as u64,
+            boot_map_context: &boot_context as *const BootMapContext as u64,
             build_info: &mut build_info as *mut AddressSpaceBuildInfo as u64,
             paging_space_info: &mut space_info as *mut PagingSpaceInfo as u64,
             paging_space_context: &space_context as *const PagingSpaceContext as u64,
@@ -5957,7 +5890,7 @@ mod tests {
         );
         assert_eq!(platform.calls, [1, 2, 3, 4]);
         assert_ne!(build_info.flags & ADDRESS_SPACE_BUILD_FLAG_FAILED, 0);
-        boot_context.install_info = &mut boot_install as *mut BootMapInstallInfoView as u64;
+        boot_context.install_info = &mut boot_install as *mut BootMapInstallInfo as u64;
 
         reset(&mut build_info);
         direct_install.flags = 0;
@@ -6081,13 +6014,13 @@ mod tests {
             page_allocator_info: &allocator as *const PageAllocatorInfo as u64,
             ..DirectMapInstallContext::default()
         };
-        let mut boot_context = BootMapContextView {
+        let mut boot_context = BootMapContext {
             target_paging_info: &paging as *const PagingInfo as u64,
-            ..BootMapContextView::default()
+            ..BootMapContext::default()
         };
         let owner_context = MappingOwnerContext {
             allocator_info: &allocator as *const PageAllocatorInfo as u64,
-            boot_map_context: &mut boot_context as *mut BootMapContextView as u64,
+            boot_map_context: &mut boot_context as *mut BootMapContext as u64,
             flags: ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_VALID,
             ..MappingOwnerContext::default()
         };
@@ -6107,7 +6040,7 @@ mod tests {
         };
         let context = AlignedInactiveBuildContext(AddressSpaceBuildContext {
             direct_map_context: &direct_context as *const DirectMapInstallContext as u64,
-            boot_map_context: &mut boot_context as *mut BootMapContextView as u64,
+            boot_map_context: &mut boot_context as *mut BootMapContext as u64,
             build_info: &mut build_info as *mut AddressSpaceBuildInfo as u64,
             flags: ADDRESS_SPACE_BUILD_CONTEXT_VALID,
             paging_space_info: &space_info as *const PagingSpaceInfo as u64,
@@ -6141,7 +6074,7 @@ mod tests {
         let mut mismatched_boot = boot_context;
         mismatched_boot.target_paging_info = 0x9000;
         let mut mismatched_context = context.0;
-        mismatched_context.boot_map_context = &mismatched_boot as *const BootMapContextView as u64;
+        mismatched_context.boot_map_context = &mismatched_boot as *const BootMapContext as u64;
         let mut untouched_info = AddressSpaceBuildInfo::default();
         mismatched_context.build_info = &mut untouched_info as *mut AddressSpaceBuildInfo as u64;
         let mismatched_context = AlignedInactiveBuildContext(mismatched_context);
@@ -6336,14 +6269,14 @@ mod tests {
             allocator_generation: 5,
             ..DirectMapInstallInfo::default()
         };
-        let mut boot_install = BootMapInstallInfoView {
+        let mut boot_install = BootMapInstallInfo {
             flags: TRANSITION_BOOT_INSTALL_VALID | TRANSITION_BOOT_INSTALL_BUILT_INACTIVE,
             root_physical: 0x1000,
             expected_pages: 3,
             committed_pages: 3,
             committed_bytes: 3 * PAGE_SIZE,
             allocator_generation: 6,
-            ..BootMapInstallInfoView::default()
+            ..BootMapInstallInfo::default()
         };
         let direct_context = DirectMapInstallContext {
             page_allocator_info: &mut allocator as *mut PageAllocatorInfo as u64,
@@ -6351,11 +6284,11 @@ mod tests {
             flags: TRANSITION_DIRECT_CONTEXT_VALID,
             ..DirectMapInstallContext::default()
         };
-        let boot_context = BootMapContextView {
+        let boot_context = BootMapContext {
             page_allocator_info: &allocator as *const PageAllocatorInfo as u64,
-            install_info: &mut boot_install as *mut BootMapInstallInfoView as u64,
+            install_info: &mut boot_install as *mut BootMapInstallInfo as u64,
             flags: TRANSITION_BOOT_CONTEXT_VALID,
-            ..BootMapContextView::default()
+            ..BootMapContext::default()
         };
         let build_info = AddressSpaceBuildInfo {
             flags: ADDRESS_SPACE_BUILD_FLAGS_COMPLETE,
@@ -6372,7 +6305,7 @@ mod tests {
         };
         let context = AlignedActivationAccountingContext(AddressSpaceBuildContext {
             direct_map_context: &direct_context as *const DirectMapInstallContext as u64,
-            boot_map_context: &boot_context as *const BootMapContextView as u64,
+            boot_map_context: &boot_context as *const BootMapContext as u64,
             build_info: &build_info as *const AddressSpaceBuildInfo as u64,
             activation_report: &mut report as *mut ActivationReportView as u64,
             flags: ADDRESS_SPACE_BUILD_CONTEXT_VALID,
@@ -6697,10 +6630,10 @@ mod tests {
             flags: TRANSITION_DIRECT_CONTEXT_VALID,
             ..DirectMapInstallContext::default()
         };
-        let boot_context = BootMapContextView {
+        let boot_context = BootMapContext {
             page_allocator_info: &allocator as *const PageAllocatorInfo as u64,
             flags: TRANSITION_BOOT_CONTEXT_VALID,
-            ..BootMapContextView::default()
+            ..BootMapContext::default()
         };
         let mut space_info = PagingSpaceInfo {
             flags: PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED,
@@ -6726,7 +6659,7 @@ mod tests {
         };
         let context = AlignedActivationFinishContext(AddressSpaceBuildContext {
             direct_map_context: &direct_context as *const DirectMapInstallContext as u64,
-            boot_map_context: &boot_context as *const BootMapContextView as u64,
+            boot_map_context: &boot_context as *const BootMapContext as u64,
             build_info: &mut build_info as *mut AddressSpaceBuildInfo as u64,
             flags: ADDRESS_SPACE_BUILD_CONTEXT_VALID,
             paging_space_info: &mut space_info as *mut PagingSpaceInfo as u64,
@@ -6810,10 +6743,10 @@ mod tests {
             flags: TRANSITION_DIRECT_CONTEXT_VALID,
             ..DirectMapInstallContext::default()
         };
-        let boot_context = BootMapContextView {
+        let boot_context = BootMapContext {
             page_allocator_info: &allocator as *const PageAllocatorInfo as u64,
             flags: TRANSITION_BOOT_CONTEXT_VALID,
-            ..BootMapContextView::default()
+            ..BootMapContext::default()
         };
         let mut space_info = PagingSpaceInfo {
             flags: PAGING_SPACE_FLAG_VALID
@@ -6838,7 +6771,7 @@ mod tests {
         };
         let context = AlignedActivationReadyContext(AddressSpaceBuildContext {
             direct_map_context: &direct_context as *const DirectMapInstallContext as u64,
-            boot_map_context: &boot_context as *const BootMapContextView as u64,
+            boot_map_context: &boot_context as *const BootMapContext as u64,
             build_info: &mut build_info as *mut AddressSpaceBuildInfo as u64,
             activation_report: &mut report as *mut ActivationReportView as u64,
             paging_space_info: &mut space_info as *mut PagingSpaceInfo as u64,
@@ -6915,10 +6848,10 @@ mod tests {
             flags: TRANSITION_DIRECT_CONTEXT_VALID,
             ..DirectMapInstallContext::default()
         };
-        let boot = BootMapContextView {
+        let boot = BootMapContext {
             page_allocator_info: &allocator as *const PageAllocatorInfo as u64,
             flags: TRANSITION_BOOT_CONTEXT_VALID,
-            ..BootMapContextView::default()
+            ..BootMapContext::default()
         };
         let mut report = ActivationReportView {
             flags: ACTIVATION_REPORT_READY_FLAGS,
@@ -6935,7 +6868,7 @@ mod tests {
             paging_space_info: &mut space_info as *mut PagingSpaceInfo as u64,
             paging_space_context: &space_context as *const PagingSpaceContext as u64,
             direct_map_context: &direct as *const DirectMapInstallContext as u64,
-            boot_map_context: &boot as *const BootMapContextView as u64,
+            boot_map_context: &boot as *const BootMapContext as u64,
             activation_report: &mut report as *mut ActivationReportView as u64,
             ..AddressSpaceBuildContext::default()
         });
@@ -7508,13 +7441,13 @@ mod tests {
             level_count: 4,
             ..PagingInfo::default()
         };
-        let mut plan = BootMapPlanView {
+        let mut plan = BootMapPlanInfo {
             flags: BOOT_MAP_FLAG_VALID,
             range_count: 1,
             range_capacity: 1,
             level_count: 4,
             table_pages: 250,
-            ..BootMapPlanView::default()
+            ..BootMapPlanInfo::default()
         };
         let mut cookie = TableAllocCookie {
             table_capacity: 256,
@@ -7532,15 +7465,15 @@ mod tests {
             flags: TRANSITION_DIRECT_CONTEXT_VALID,
             ..DirectMapInstallContext::default()
         };
-        let boot = BootMapContextView {
+        let boot = BootMapContext {
             target_paging_info: &paging as *const PagingInfo as u64,
-            plan_info: &mut plan as *mut BootMapPlanView as u64,
+            plan_info: &mut plan as *mut BootMapPlanInfo as u64,
             flags: TRANSITION_BOOT_CONTEXT_VALID,
-            ..BootMapContextView::default()
+            ..BootMapContext::default()
         };
         let build = AlignedBootCapacityBuildContext(AddressSpaceBuildContext {
             direct_map_context: &direct as *const DirectMapInstallContext as u64,
-            boot_map_context: &boot as *const BootMapContextView as u64,
+            boot_map_context: &boot as *const BootMapContext as u64,
             flags: ADDRESS_SPACE_BUILD_CONTEXT_VALID,
             ..AddressSpaceBuildContext::default()
         });
@@ -7578,13 +7511,13 @@ mod tests {
             level_count: 4,
             ..PagingInfo::default()
         };
-        let mut plan = BootMapPlanView {
+        let mut plan = BootMapPlanInfo {
             flags: BOOT_MAP_FLAG_VALID,
             range_count: 1,
             range_capacity: 1,
             level_count: 4,
             table_pages: u64::MAX,
-            ..BootMapPlanView::default()
+            ..BootMapPlanInfo::default()
         };
         let mut cookie = TableAllocCookie {
             table_capacity: 256,
@@ -7602,15 +7535,15 @@ mod tests {
             flags: TRANSITION_DIRECT_CONTEXT_VALID,
             ..DirectMapInstallContext::default()
         };
-        let boot = BootMapContextView {
+        let boot = BootMapContext {
             target_paging_info: &paging as *const PagingInfo as u64,
-            plan_info: &mut plan as *mut BootMapPlanView as u64,
+            plan_info: &mut plan as *mut BootMapPlanInfo as u64,
             flags: TRANSITION_BOOT_CONTEXT_VALID,
-            ..BootMapContextView::default()
+            ..BootMapContext::default()
         };
         let build = AlignedBootCapacityBuildContext(AddressSpaceBuildContext {
             direct_map_context: &direct as *const DirectMapInstallContext as u64,
-            boot_map_context: &boot as *const BootMapContextView as u64,
+            boot_map_context: &boot as *const BootMapContext as u64,
             flags: ADDRESS_SPACE_BUILD_CONTEXT_VALID,
             ..AddressSpaceBuildContext::default()
         });
@@ -7647,31 +7580,31 @@ mod tests {
             flags: 1,
             ..DirectMapInstallContext::default()
         };
-        let mut range = BootMapRangeView {
+        let mut range = BootMapRange {
             base: 0x2000,
             length: 0x5000,
             map_flags: 0xD,
             owner_id: 0x4B_4441_54,
         };
-        let plan = BootMapPlanView {
+        let plan = BootMapPlanInfo {
             flags: BOOT_MAP_FLAG_VALID,
             range_count: 1,
             range_capacity: 1,
-            ranges_pointer: &mut range as *mut BootMapRangeView as u64,
-            ..BootMapPlanView::default()
+            ranges_pointer: &mut range as *mut BootMapRange as u64,
+            ..BootMapPlanInfo::default()
         };
-        let boot = BootMapContextView {
+        let boot = BootMapContext {
             target_paging_info: &paging as *const PagingInfo as u64,
             page_allocator_info: 0xD000,
-            plan_info: &plan as *const BootMapPlanView as u64,
-            ranges_pointer: &range as *const BootMapRangeView as u64,
+            plan_info: &plan as *const BootMapPlanInfo as u64,
+            ranges_pointer: &range as *const BootMapRange as u64,
             ranges_capacity: 1,
             flags: 1,
-            ..BootMapContextView::default()
+            ..BootMapContext::default()
         };
         let owner = MappingOwnerContext {
             allocator_info: 0xD000,
-            boot_map_context: &boot as *const BootMapContextView as u64,
+            boot_map_context: &boot as *const BootMapContext as u64,
             flags: ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_VALID,
             ..MappingOwnerContext::default()
         };
@@ -7682,7 +7615,7 @@ mod tests {
         };
         let build = AlignedOwnerProbeBuildContext(AddressSpaceBuildContext {
             direct_map_context: &direct as *const DirectMapInstallContext as u64,
-            boot_map_context: &boot as *const BootMapContextView as u64,
+            boot_map_context: &boot as *const BootMapContext as u64,
             paging_space_context: &mut space as *mut PagingSpaceContext as u64,
             mapping_owner_context: &owner as *const MappingOwnerContext as u64,
             flags: 1,
@@ -7721,31 +7654,31 @@ mod tests {
             flags: 1,
             ..DirectMapInstallContext::default()
         };
-        let mut range = BootMapRangeView {
+        let mut range = BootMapRange {
             base: 0x2000,
             length: 0x5000,
             map_flags: 0x5,
             owner_id: 7,
         };
-        let plan = BootMapPlanView {
+        let plan = BootMapPlanInfo {
             flags: BOOT_MAP_FLAG_VALID,
             range_count: 1,
             range_capacity: 1,
-            ranges_pointer: &mut range as *mut BootMapRangeView as u64,
-            ..BootMapPlanView::default()
+            ranges_pointer: &mut range as *mut BootMapRange as u64,
+            ..BootMapPlanInfo::default()
         };
-        let boot = BootMapContextView {
+        let boot = BootMapContext {
             target_paging_info: &paging as *const PagingInfo as u64,
             page_allocator_info: 0xD000,
-            plan_info: &plan as *const BootMapPlanView as u64,
-            ranges_pointer: &range as *const BootMapRangeView as u64,
+            plan_info: &plan as *const BootMapPlanInfo as u64,
+            ranges_pointer: &range as *const BootMapRange as u64,
             ranges_capacity: 1,
             flags: 1,
-            ..BootMapContextView::default()
+            ..BootMapContext::default()
         };
         let owner = MappingOwnerContext {
             allocator_info: 0xD000,
-            boot_map_context: &boot as *const BootMapContextView as u64,
+            boot_map_context: &boot as *const BootMapContext as u64,
             flags: ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_VALID,
             ..MappingOwnerContext::default()
         };
@@ -7756,7 +7689,7 @@ mod tests {
         };
         let build = AlignedOwnerProbeBuildContext(AddressSpaceBuildContext {
             direct_map_context: &direct as *const DirectMapInstallContext as u64,
-            boot_map_context: &boot as *const BootMapContextView as u64,
+            boot_map_context: &boot as *const BootMapContext as u64,
             paging_space_context: &mut space as *mut PagingSpaceContext as u64,
             mapping_owner_context: &owner as *const MappingOwnerContext as u64,
             flags: 1,
@@ -7803,36 +7736,36 @@ mod tests {
             ..MappingOwnerContext::default()
         };
         let mut ranges = [
-            BootMapRangeView {
+            BootMapRange {
                 base: 0x20_0000,
                 length: 2 * PAGE_SIZE,
                 map_flags: 0xD,
                 owner_id: 0x41,
             },
-            BootMapRangeView {
+            BootMapRange {
                 base: 0x30_0000,
                 length: PAGE_SIZE,
                 map_flags: 0x2,
                 owner_id: 0x42,
             },
         ];
-        let plan = BootMapPlanView {
+        let plan = BootMapPlanInfo {
             flags: BOOT_MAP_FLAG_VALID,
             range_count: 2,
             range_capacity: 2,
             ranges_pointer: ranges.as_mut_ptr() as u64,
-            ..BootMapPlanView::default()
+            ..BootMapPlanInfo::default()
         };
-        let boot_context = BootMapContextView {
+        let boot_context = BootMapContext {
             page_allocator_info: 0xD000,
-            plan_info: &plan as *const BootMapPlanView as u64,
+            plan_info: &plan as *const BootMapPlanInfo as u64,
             ranges_pointer: ranges.as_ptr() as u64,
             ranges_capacity: 2,
             flags: TRANSITION_BOOT_CONTEXT_VALID,
-            ..BootMapContextView::default()
+            ..BootMapContext::default()
         };
         let mut owner_context = owner;
-        owner_context.boot_map_context = &boot_context as *const BootMapContextView as u64;
+        owner_context.boot_map_context = &boot_context as *const BootMapContext as u64;
         let space_info = PagingSpaceInfo {
             flags: PAGING_SPACE_FLAG_VALID,
             ..PagingSpaceInfo::default()
@@ -7844,7 +7777,7 @@ mod tests {
             ..PagingSpaceContext::default()
         };
         let build = AlignedBootLedgerBuildContext(AddressSpaceBuildContext {
-            boot_map_context: &boot_context as *const BootMapContextView as u64,
+            boot_map_context: &boot_context as *const BootMapContext as u64,
             paging_space_info: &space_info as *const PagingSpaceInfo as u64,
             paging_space_context: &space_context as *const PagingSpaceContext as u64,
             mapping_owner_context: &owner_context as *const MappingOwnerContext as u64,
@@ -7876,30 +7809,30 @@ mod tests {
 
     #[test]
     fn boot_ledger_range_registration_rejects_malformed_ranges_before_commit() {
-        let mut ranges = [BootMapRangeView {
+        let mut ranges = [BootMapRange {
             base: 0x20_0000,
             length: PAGE_SIZE - 1,
             map_flags: 1,
             owner_id: 0x41,
         }];
-        let plan = BootMapPlanView {
+        let plan = BootMapPlanInfo {
             flags: BOOT_MAP_FLAG_VALID,
             range_count: 1,
             range_capacity: 1,
             ranges_pointer: ranges.as_mut_ptr() as u64,
-            ..BootMapPlanView::default()
+            ..BootMapPlanInfo::default()
         };
-        let boot_context = BootMapContextView {
+        let boot_context = BootMapContext {
             page_allocator_info: 0xD000,
-            plan_info: &plan as *const BootMapPlanView as u64,
+            plan_info: &plan as *const BootMapPlanInfo as u64,
             ranges_pointer: ranges.as_ptr() as u64,
             ranges_capacity: 1,
             flags: TRANSITION_BOOT_CONTEXT_VALID,
-            ..BootMapContextView::default()
+            ..BootMapContext::default()
         };
         let mut owner_context = MappingOwnerContext {
             allocator_info: 0xD000,
-            boot_map_context: &boot_context as *const BootMapContextView as u64,
+            boot_map_context: &boot_context as *const BootMapContext as u64,
             flags: ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_VALID,
             ..MappingOwnerContext::default()
         };
@@ -7914,7 +7847,7 @@ mod tests {
             ..PagingSpaceContext::default()
         };
         let build = AlignedBootLedgerBuildContext(AddressSpaceBuildContext {
-            boot_map_context: &boot_context as *const BootMapContextView as u64,
+            boot_map_context: &boot_context as *const BootMapContext as u64,
             paging_space_info: &space_info as *const PagingSpaceInfo as u64,
             paging_space_context: &space_context as *const PagingSpaceContext as u64,
             mapping_owner_context: &mut owner_context as *mut MappingOwnerContext as u64,
@@ -8149,21 +8082,21 @@ mod tests {
             flags: TRANSITION_DIRECT_CONTEXT_VALID,
             ..DirectMapInstallContext::default()
         };
-        let mut boot_install = BootMapInstallInfoView {
+        let mut boot_install = BootMapInstallInfo {
             flags: TRANSITION_BOOT_INSTALL_VALID | TRANSITION_BOOT_INSTALL_BUILT_INACTIVE,
             root_physical: target.root_physical,
             expected_pages: 2,
             committed_pages: 2,
             committed_bytes: 2 * PAGE_SIZE,
             allocator_generation: 4,
-            ..BootMapInstallInfoView::default()
+            ..BootMapInstallInfo::default()
         };
-        let boot_context = BootMapContextView {
+        let boot_context = BootMapContext {
             target_paging_info: &target as *const PagingInfo as u64,
             page_allocator_info: &allocator as *const PageAllocatorInfo as u64,
-            install_info: &mut boot_install as *mut BootMapInstallInfoView as u64,
+            install_info: &mut boot_install as *mut BootMapInstallInfo as u64,
             flags: TRANSITION_BOOT_CONTEXT_VALID,
-            ..BootMapContextView::default()
+            ..BootMapContext::default()
         };
         let mut root_entries = [PagingRootDescriptor::default(); 4];
         let mut root_set = PagingRootSetInfo {
@@ -8185,7 +8118,7 @@ mod tests {
         };
         let context = AlignedSealContext(AddressSpaceBuildContext {
             direct_map_context: &direct_context as *const DirectMapInstallContext as u64,
-            boot_map_context: &boot_context as *const BootMapContextView as u64,
+            boot_map_context: &boot_context as *const BootMapContext as u64,
             build_info: &mut build_info as *mut AddressSpaceBuildInfo as u64,
             flags: TRANSITION_BUILD_CONTEXT_VALID,
             paging_space_info: &mut space_info as *mut PagingSpaceInfo as u64,
@@ -8316,19 +8249,19 @@ mod tests {
             flags: TRANSITION_DIRECT_CONTEXT_VALID,
             ..DirectMapInstallContext::default()
         };
-        let mut boot_install = BootMapInstallInfoView {
+        let mut boot_install = BootMapInstallInfo {
             flags: TRANSITION_BOOT_INSTALL_VALID | TRANSITION_BOOT_INSTALL_BUILT_INACTIVE,
             root_physical: target.root_physical,
             allocator_generation: allocator.generation,
-            ..BootMapInstallInfoView::default()
+            ..BootMapInstallInfo::default()
         };
-        let boot_context = BootMapContextView {
+        let boot_context = BootMapContext {
             cache_policy_info: &cache as *const CachePolicyInfo as u64,
             target_paging_info: &target as *const PagingInfo as u64,
             page_allocator_info: &allocator as *const PageAllocatorInfo as u64,
-            install_info: &mut boot_install as *mut BootMapInstallInfoView as u64,
+            install_info: &mut boot_install as *mut BootMapInstallInfo as u64,
             flags: TRANSITION_BOOT_CONTEXT_VALID,
-            ..BootMapContextView::default()
+            ..BootMapContext::default()
         };
         let mut descriptor = PagingRootDescriptor {
             paging_info: &target as *const PagingInfo as u64,
@@ -8355,7 +8288,7 @@ mod tests {
         };
         let context = AlignedPreconditionContext(AddressSpaceBuildContext {
             direct_map_context: &direct_context as *const DirectMapInstallContext as u64,
-            boot_map_context: &boot_context as *const BootMapContextView as u64,
+            boot_map_context: &boot_context as *const BootMapContext as u64,
             build_info: &mut build_info as *mut AddressSpaceBuildInfo as u64,
             flags: TRANSITION_BUILD_CONTEXT_VALID,
             paging_space_info: &mut space_info as *mut PagingSpaceInfo as u64,
@@ -8549,10 +8482,10 @@ mod tests {
             target_paging_info: target_address,
             ..DirectMapInstallContext::default()
         };
-        let boot_map = BootMapContextView {
+        let boot_map = BootMapContext {
             target_paging_info: target_address,
             flags: 1,
-            ..BootMapContextView::default()
+            ..BootMapContext::default()
         };
         let build_info = AddressSpaceBuildInfo {
             flags: ADDRESS_SPACE_BUILD_FLAGS_COMPLETE,
@@ -8561,7 +8494,7 @@ mod tests {
         };
         let context = AlignedBuildContext(AddressSpaceBuildContext {
             direct_map_context: &direct_map as *const DirectMapInstallContext as u64,
-            boot_map_context: &boot_map as *const BootMapContextView as u64,
+            boot_map_context: &boot_map as *const BootMapContext as u64,
             build_info: &build_info as *const AddressSpaceBuildInfo as u64,
             flags: ADDRESS_SPACE_BUILD_CONTEXT_VALID,
             paging_space_info: &space_info as *const PagingSpaceInfo as u64,
@@ -8775,10 +8708,10 @@ mod tests {
             target_paging_info: target_address,
             ..DirectMapInstallContext::default()
         };
-        let boot_map = BootMapContextView {
+        let boot_map = BootMapContext {
             target_paging_info: target_address,
             flags: 1,
-            ..BootMapContextView::default()
+            ..BootMapContext::default()
         };
         let mut build_info = AddressSpaceBuildInfo {
             flags: ADDRESS_SPACE_BUILD_FLAGS_COMPLETE,
@@ -8787,7 +8720,7 @@ mod tests {
         };
         let mut context = AddressSpaceBuildContext {
             direct_map_context: &direct_map as *const DirectMapInstallContext as u64,
-            boot_map_context: &boot_map as *const BootMapContextView as u64,
+            boot_map_context: &boot_map as *const BootMapContext as u64,
             build_info: &mut build_info as *mut AddressSpaceBuildInfo as u64,
             flags: ADDRESS_SPACE_BUILD_CONTEXT_VALID,
             paging_space_info: &space_info as *const PagingSpaceInfo as u64,
@@ -8881,10 +8814,10 @@ mod tests {
             target_paging_info: target_address,
             ..DirectMapInstallContext::default()
         };
-        let boot_map = BootMapContextView {
+        let boot_map = BootMapContext {
             target_paging_info: target_address,
             flags: 1,
-            ..BootMapContextView::default()
+            ..BootMapContext::default()
         };
         let mut space_context = PagingSpaceContext {
             target_paging_info: target_address,
@@ -8901,7 +8834,7 @@ mod tests {
         };
         let mut context = AddressSpaceBuildContext {
             direct_map_context: &direct_map as *const DirectMapInstallContext as u64,
-            boot_map_context: &boot_map as *const BootMapContextView as u64,
+            boot_map_context: &boot_map as *const BootMapContext as u64,
             build_info: &mut build_info as *mut AddressSpaceBuildInfo as u64,
             flags: ADDRESS_SPACE_BUILD_CONTEXT_VALID,
             paging_space_context: &mut space_context as *mut PagingSpaceContext as u64,
@@ -9167,33 +9100,33 @@ mod tests {
             ..PagingInfo::default()
         };
         let mut ranges = [
-            BootMapRangeView {
+            BootMapRange {
                 base: 0x4000,
                 length: PAGE_SIZE,
                 map_flags: 0,
                 owner_id: 1,
             },
-            BootMapRangeView {
+            BootMapRange {
                 base: 0x5000,
                 length: PAGE_SIZE,
                 map_flags: PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX,
                 owner_id: 2,
             },
         ];
-        let mut plan = BootMapPlanView {
+        let mut plan = BootMapPlanInfo {
             flags: BOOT_MAP_FLAG_VALID,
             range_count: ranges.len() as u32,
             range_capacity: ranges.len() as u32,
             ranges_pointer: ranges.as_mut_ptr() as u64,
-            ..BootMapPlanView::default()
+            ..BootMapPlanInfo::default()
         };
-        let mut boot_map = BootMapContextView {
+        let mut boot_map = BootMapContext {
             target_paging_info: &paging as *const PagingInfo as u64,
-            plan_info: &mut plan as *mut BootMapPlanView as u64,
+            plan_info: &mut plan as *mut BootMapPlanInfo as u64,
             ranges_pointer: ranges.as_mut_ptr() as u64,
             ranges_capacity: ranges.len() as u32,
             flags: 1,
-            ..BootMapContextView::default()
+            ..BootMapContext::default()
         };
         let space_context = PagingSpaceContext {
             target_paging_info: &paging as *const PagingInfo as u64,
@@ -9204,7 +9137,7 @@ mod tests {
             ..PagingSpaceContext::default()
         };
         let mut build_context = AddressSpaceBuildContext {
-            boot_map_context: &mut boot_map as *mut BootMapContextView as u64,
+            boot_map_context: &mut boot_map as *mut BootMapContext as u64,
             flags: ADDRESS_SPACE_BUILD_CONTEXT_VALID,
             paging_space_context: &space_context as *const PagingSpaceContext as u64,
             ..AddressSpaceBuildContext::default()

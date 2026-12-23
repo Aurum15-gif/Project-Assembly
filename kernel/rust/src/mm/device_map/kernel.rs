@@ -3,10 +3,11 @@
 use super::*;
 use crate::boot_map::BootMapInstallInfo;
 use crate::cpu::apic::ApicInfo;
-use crate::mm::allocator_mapping::{page_allocator_mapping_refresh_access, PageAccessInfo};
-use crate::mm::direct_map_install::{PageAllocatorInfo, TableAllocCookie};
-use crate::mm::records::{PagingCommitContext, PagingEditContext, PagingEditPlan, PagingSpaceInfo};
-use crate::mm::space_ops::MapRequest;
+use crate::mm::allocator_mapping::page_allocator_mapping_refresh_access;
+use crate::mm::records::{
+    MapRequest, PageAccessInfo, PageAllocatorInfo, PagingCommitContext, PagingEditContext,
+    PagingEditPlan, PagingSpaceInfo, TableAllocCookie,
+};
 use crate::pci_info::PciXhciInfo;
 use crate::paging_flags::{
     PAGING_MAP_FLAG_NX, PAGING_MAP_FLAG_PCD, PAGING_MAP_FLAG_PWT, PAGING_MAP_FLAG_WRITE,
@@ -57,7 +58,7 @@ use crate::bus::lapic_ownership::lapic_mapping_target_validate;
 use crate::bus::pci::nvme_mapping_target_validate;
 use crate::mm::alias_guard::{paging_alias_guard_callback, paging_global_mutation_lock};
 use crate::mm::allocator_mapping::{
-    page_allocator_inactive_mapping_data_base, page_allocator_mapping_resolve_writable_alias,
+    PAGE_ALLOCATOR_INACTIVE_MAPPING_DATA_BASE, page_allocator_mapping_resolve_writable_alias,
 };
 use crate::mm::allocator_owner_validation::page_allocator_validate_table_owner_claim;
 use crate::mm::full::kernel::paging_commit_map_4k_guarded;
@@ -109,7 +110,7 @@ fn publish(status: u64, mapped: bool) {
 fn refresh_registry() -> bool {
     let root = address!(page_allocator_root_smoke_context);
     let alias = address!(direct_map_alias_context);
-    let data = word!(page_allocator_inactive_mapping_data_base, u64);
+    let data = word!(PAGE_ALLOCATOR_INACTIVE_MAPPING_DATA_BASE, u64);
     let tables = address!(direct_map_table_cookie);
     // SAFETY: the records are resident and complete, and nothing else changes
     // the allocator or the page tables now.

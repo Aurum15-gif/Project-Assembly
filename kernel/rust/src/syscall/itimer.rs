@@ -3,7 +3,6 @@
 //! Every process has one timer that sends it `SIGALRM`. The two timers that
 //! count processor time are never set.
 
-#[cfg(not(test))]
 use super::plan_query::kernel_user_range_readable;
 
 pub const ITIMERVAL_SIZE: usize = 32;
@@ -15,9 +14,7 @@ const TIMERS: usize = 64;
 const MICROSECOND: u64 = 1000;
 const SECOND: u64 = 1_000_000_000;
 
-extern "sysv64" {
-    fn kernel_user_range_writable(address: u64, length: u64) -> u32;
-}
+use crate::elf64::plan_query::kernel_user_range_writable;
 
 /// Times are in nanoseconds since the start.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -192,7 +189,6 @@ pub extern "sysv64" fn kernel_user_getitimer(which: u64, current: u64) -> i64 {
 }
 
 /// `setitimer(which, new, old)`. No new value stops the timer.
-#[cfg(not(test))]
 pub(super) fn setitimer(which: u64, new: u64, old: u64) -> i64 {
     let mut value = [[0i64; 2]; 2];
     if new != 0 {
@@ -220,7 +216,6 @@ pub(super) fn setitimer(which: u64, new: u64, old: u64) -> i64 {
 }
 
 /// `alarm(seconds)`.
-#[cfg(not(test))]
 pub(super) fn alarm(seconds: u32) -> i64 {
     let now = now();
     let [_, left] = timers().left(own_pid(), now);

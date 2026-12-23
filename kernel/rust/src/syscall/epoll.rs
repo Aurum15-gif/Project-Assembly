@@ -21,15 +21,11 @@ const EDGE: u32 = 1 << 31;
 const MODES: u32 = 0xf << 28;
 
 const ENOENT: i64 = -2;
-#[cfg(not(test))]
 const EBADF: i64 = -9;
-#[cfg(not(test))]
 const EFAULT: i64 = -14;
 const EEXIST: i64 = -17;
 const EINVAL: i64 = -22;
-#[cfg(not(test))]
 const ENFILE: i64 = -23;
-#[cfg(not(test))]
 const EMFILE: i64 = -24;
 const ENOSPC: i64 = -28;
 const ELOOP: i64 = -40;
@@ -344,7 +340,6 @@ fn watchable(state: u32) -> Option<u32> {
     (state & waits != 0 && !other).then_some(state & FD_TYPE_MASK)
 }
 
-#[cfg(not(test))]
 fn open_file(fd: u64) -> Result<u32, i64> {
     match fd_table::kernel_user_fd_state_impl(u64::from(fd as u32)) {
         0 => Err(EBADF),
@@ -353,7 +348,6 @@ fn open_file(fd: u64) -> Result<u32, i64> {
 }
 
 /// `epoll_create1`.
-#[cfg(not(test))]
 pub(super) fn create(flags: u32) -> i64 {
     const O_CLOEXEC: u32 = 0x80000;
     if flags & !O_CLOEXEC != 0 {
@@ -371,17 +365,14 @@ pub(super) fn create(flags: u32) -> i64 {
 }
 
 /// `epoll_create`, whose size only has to be positive.
-#[cfg(not(test))]
 pub(super) fn create_sized(size: u64) -> i64 {
     if size as i32 <= 0 { EINVAL } else { create(0) }
 }
 
 /// The size of `struct epoll_event`, which is packed.
-#[cfg(not(test))]
 const EVENT: u64 = 12;
 
 /// `epoll_ctl(epfd, operation, fd, event)`.
-#[cfg(not(test))]
 pub(super) fn control(epfd: u64, operation: u64, fd: u64, event: u64) -> i64 {
     const DELETE: u32 = 2;
     const EPERM: i64 = -1;
@@ -411,7 +402,6 @@ pub(super) fn control(epfd: u64, operation: u64, fd: u64, event: u64) -> i64 {
 }
 
 /// `epoll_wait`, `epoll_pwait` and `epoll_pwait2`.
-#[cfg(not(test))]
 pub(super) fn wait(frame: &super::IrqFrame) -> i64 {
     use super::{nr, poll};
     let checked = || {

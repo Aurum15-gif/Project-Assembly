@@ -2,7 +2,7 @@
 
 use super::{inode::Inode, intact, Refusal, Result};
 use super::super::ext4_checksum;
-use super::super::ext4_extents::{call_read, map_extent_block, read_inode_record, InodeReader, MAP_HOLE};
+use super::super::ext4_extents::{map_extent_block, read_inode_record, InodeReader, MAP_HOLE};
 
 const CHECKSUM_CRC32C: u8 = 1;
 pub(crate) const RO_COMPAT_METADATA_CSUM: u32 = 0x400;
@@ -12,10 +12,8 @@ use crate::bus::nvme::kernel::ext4_cached_read_block;
 #[cfg(not(target_os = "none"))]
 use crate::host::ext4_cached_read_block;
 
+use crate::storage::{ext4_checksum_type, ext4_gdt_block, ext4_inode_reader};
 extern "sysv64" {
-    static mut ext4_inode_reader: InodeReader;
-    static mut ext4_gdt_block: [u8; 4096];
-    static mut ext4_checksum_type: u8;
     /// The mapped controller registers, or zero without a usable device.
     fn ext4_device_registers() -> u64;
     fn ext4_device_read(page: *mut u8, block: u64, registers: u64) -> u32;
@@ -142,9 +140,8 @@ impl Volume {
         if block == 0 {
             return self.read(block, page); // The cache does not have it.
         }
-        // SAFETY: the page is an exclusive, aligned transfer buffer, and the
-        // reader gets the registers that it expects.
-        intact(unsafe { call_read(page.0.as_mut_ptr(), block, ext4_cached_read_block, self.registers) } == 0)
+        // SAFETY: the page is an exclusive, aligned transfer buffer.
+        intact(unsafe { ext4_cached_read_block(page.0.as_mut_ptr(), block, self.registers) } == 0)
     }
 
     /// Begin to write one page of memory, which need not be a reference: a

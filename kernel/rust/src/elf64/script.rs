@@ -9,23 +9,12 @@ pub struct ScriptOffsets {
     pub argument: Option<usize>,
 }
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct Ext4NodePrefix {
-    inode: u32,
-    mode: u32,
-    uid: u32,
-    gid: u32,
-    nlink: u32,
-    size: u32,
-    blocks: u64,
-    data: u64,
-}
+use crate::fs::ext4_directory::Ext4DirectoryNodePrefix;
 
 const _: () = {
-    assert!(core::mem::size_of::<Ext4NodePrefix>() == 40);
-    assert!(core::mem::offset_of!(Ext4NodePrefix, size) == 20);
-    assert!(core::mem::offset_of!(Ext4NodePrefix, data) == 32);
+    assert!(core::mem::size_of::<Ext4DirectoryNodePrefix>() == 40);
+    assert!(core::mem::offset_of!(Ext4DirectoryNodePrefix, size) == 20);
+    assert!(core::mem::offset_of!(Ext4DirectoryNodePrefix, data) == 32);
 };
 
 #[inline]
@@ -151,22 +140,11 @@ pub fn parse_bytes(data: &[u8]) -> Result<(Option<ScriptOffsets>, [u8; BINPRM_BU
     Ok((parsed, buffer))
 }
 
-#[cfg(not(test))]
 extern "C" {
     static mut kernel_init_interp_name: u64;
     static mut kernel_init_interp_arg: u64;
     static mut kernel_init_script: [u8; BINPRM_BUF_SIZE];
 }
-
-#[cfg(test)]
-#[allow(non_upper_case_globals)]
-static mut kernel_init_interp_name: u64 = 0;
-#[cfg(test)]
-#[allow(non_upper_case_globals)]
-static mut kernel_init_interp_arg: u64 = 0;
-#[cfg(test)]
-#[allow(non_upper_case_globals)]
-static mut kernel_init_script: [u8; BINPRM_BUF_SIZE] = [0; BINPRM_BUF_SIZE];
 
 #[inline]
 fn interpreter_name_pointer() -> *mut u64 {
@@ -190,7 +168,6 @@ fn script_buffer_pointer() -> *mut u8 {
 /// # Safety
 /// row must point to at least the first 40 bytes of a materialized EXT4_NODE;
 /// when its data field is non-null, the first size bytes must be readable.
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_init_parse_script(row: *const u8) -> u32 {
     // SAFETY: these exported BSS words are owned by the BSP startup path.
     unsafe {
@@ -203,7 +180,7 @@ pub unsafe extern "sysv64" fn kernel_init_parse_script(row: *const u8) -> u32 {
     }
 
     // SAFETY: the caller guarantees a readable 40-byte EXT4_NODE prefix.
-    let prefix = unsafe { core::ptr::read_unaligned(row.cast::<Ext4NodePrefix>()) };
+    let prefix = unsafe { core::ptr::read_unaligned(row.cast::<Ext4DirectoryNodePrefix>()) };
     if prefix.size < 2 {
         return 0;
     }
@@ -255,9 +232,9 @@ mod tests {
 
     #[test]
     fn ext4_node_prefix_matches_the_row_layout() {
-        assert_eq!(core::mem::size_of::<Ext4NodePrefix>(), 40);
-        assert_eq!(core::mem::offset_of!(Ext4NodePrefix, size), 20);
-        assert_eq!(core::mem::offset_of!(Ext4NodePrefix, data), 32);
+        assert_eq!(core::mem::size_of::<Ext4DirectoryNodePrefix>(), 40);
+        assert_eq!(core::mem::offset_of!(Ext4DirectoryNodePrefix, size), 20);
+        assert_eq!(core::mem::offset_of!(Ext4DirectoryNodePrefix, data), 32);
     }
 
     #[test]

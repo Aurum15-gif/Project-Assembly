@@ -91,52 +91,38 @@ fn next_read_offset(offset: u64, bytes_read: u64) -> Option<u64> {
     offset.checked_add(bytes_read)
 }
 
-#[cfg(not(test))]
-unsafe extern "C" {
-    static mut kernel_user_ext4_files: u8;
-}
+use crate::storage::kernel_user_ext4_files;
 
-#[cfg(not(test))]
-unsafe extern "sysv64" {
-    fn ext4_user_regular_file_size(row: u64) -> i64;
-    fn ext4_user_read_range(row: u64, offset: u64, count: u64, destination: u64) -> i64;
-    fn ext4_user_read_for_call(row: u64, offset: u64, count: u64, destination: u64) -> i64;
-    fn ext4_user_materialize_row(row: u64) -> i64;
-    fn ext4_user_shared_mapping(row: u64, offset: u64, length: u64) -> u64;
-    fn ext4_user_mark_shared_mapping(row: u64, writable: u64) -> i64;
-    fn ext4_user_mark_private_mapping(row: u64) -> i64;
-    fn ext4_snapshot_touch_atime(row: *mut u8);
-    fn ext4_snapshot_touch_data_times(row: *mut u8);
-}
+use crate::fs::ext4_times::{ext4_snapshot_touch_atime, ext4_snapshot_touch_data_times};
+use crate::fs::ext4_user::{
+    ext4_user_mark_private_mapping, ext4_user_mark_shared_mapping, ext4_user_materialize_row,
+    ext4_user_read_for_call, ext4_user_read_range, ext4_user_regular_file_size,
+    ext4_user_shared_mapping,
+};
 
-#[cfg(not(test))]
 #[inline]
 fn ext4_files_pointer() -> *mut u8 {
     address!(kernel_user_ext4_files, *mut u8)
 }
 
-#[cfg(not(test))]
 #[inline]
 unsafe fn read_record_u32(record: *const u8, offset: usize) -> u32 {
     // SAFETY: record is a fixed descriptor row and offset is an in-row word.
     unsafe { core::ptr::read_unaligned(record.add(offset).cast::<u32>()) }
 }
 
-#[cfg(not(test))]
 #[inline]
 unsafe fn read_record_u64(record: *const u8, offset: usize) -> u64 {
     // SAFETY: record is a fixed descriptor row and offset is an in-row qword.
     unsafe { core::ptr::read_unaligned(record.add(offset).cast::<u64>()) }
 }
 
-#[cfg(not(test))]
 #[inline]
 unsafe fn write_record_u64(record: *mut u8, offset: usize, value: u64) {
     // SAFETY: record is a fixed descriptor row and offset is an in-row qword.
     unsafe { core::ptr::write_unaligned(record.add(offset).cast::<u64>(), value) };
 }
 
-#[cfg(not(test))]
 fn descriptor_record(index: usize) -> Result<*mut u8, i64> {
     if !(FILE_FD_BASE..FILE_FD_END).contains(&index) {
         return Err(ERRNO_EBADF);
@@ -248,8 +234,7 @@ pub(super) fn mark_shared_mapping(node: u64, writable: bool) -> i64 {
     // SAFETY: the open description pins the row for the mapping syscall.
     let status = unsafe { ext4_user_mark_shared_mapping(node, u64::from(writable)) };
     if status == 0 && writable {
-        // SAFETY: the same published row remains pinned during the syscall.
-        unsafe { ext4_snapshot_touch_data_times(node as *mut u8) };
+        ext4_snapshot_touch_data_times(node as *mut u8);
     }
     status
 }
@@ -264,16 +249,13 @@ pub(super) fn mark_private_mapping(node: u64) -> i64 {
 /// Note that a pinned file's contents were read.
 #[cfg(target_os = "none")]
 pub(super) fn accessed(node: u64) {
-    // SAFETY: the caller's descriptor pins the row.
-    unsafe { ext4_snapshot_touch_atime(node as *mut u8) };
+    ext4_snapshot_touch_atime(node as *mut u8);
 }
 
-#[cfg(not(test))]
 fn read_regular_file(fd: u64, buffer: u64, count: u64) -> i64 {
     read_regular_file_at(fd, buffer, count, None)
 }
 
-#[cfg(not(test))]
 fn read_regular_file_at(fd: u64, buffer: u64, count: u64, explicit_offset: Option<u64>) -> i64 {
     if selected_read_offset(0, explicit_offset).is_err() {
         return ERRNO_EINVAL;
@@ -368,7 +350,6 @@ fn read_regular_file_at(fd: u64, buffer: u64, count: u64, explicit_offset: Optio
 ///
 /// # Safety
 /// frame must point to the current writable, kernel-owned IRQ frame.
-#[cfg(not(test))]
 pub unsafe extern "sysv64" fn kernel_user_read_ext4_compat(frame: *mut IrqFrame) -> u32 {
     if frame.is_null() {
         return 0;
@@ -380,7 +361,6 @@ pub unsafe extern "sysv64" fn kernel_user_read_ext4_compat(frame: *mut IrqFrame)
 }
 
 /// Linux pread64(2) routing for the normalized syscall frame.
-#[cfg(not(test))]
 pub fn kernel_user_pread64(frame: &mut IrqFrame) -> i64 {
     let fd = u64::from(frame.rdi as u32);
     let state = fd_table::kernel_user_fd_state_impl(fd);

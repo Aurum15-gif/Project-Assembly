@@ -47,7 +47,7 @@ mod serial;
 mod startup;
 mod storage;
 
-#[cfg(not(any(target_os = "none", test)))]
+#[cfg(not(target_os = "none"))]
 pub mod host;
 
 /// The UEFI loader is a separate program. Only its tests run here.

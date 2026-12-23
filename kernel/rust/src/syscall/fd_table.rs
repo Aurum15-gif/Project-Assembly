@@ -11,9 +11,6 @@
 pub const NOFILE_LIMIT: usize = 1024;
 pub const FD_CONSOLE: u8 = 1;
 
-/// Byte storage with an alignment suitable for descriptor resource u32 fields.
-#[repr(C, align(16))]
-pub struct AlignedBytes<const N: usize>(pub [u8; N]);
 pub const FD_EXT4_READ: u32 = 0x08;
 pub const FD_EXT4_DIR: u32 = 0x04;
 pub const FD_PIPE_READ: u32 = 0x10;
@@ -125,7 +122,6 @@ pub const O_NONBLOCK: u32 = 0x800;
 const O_WRONLY: i64 = 1;
 const O_RDWR: i64 = 2;
 const EBADF: i64 = -9;
-#[cfg(not(test))]
 const ENOTDIR: i64 = -20;
 
 const fn initial_state(fd: u64) -> u8 {
@@ -142,33 +138,10 @@ pub const fn encode_state(fd: u64, state: u32) -> u8 {
     (state as u8) ^ initial_state(fd)
 }
 
-#[cfg(not(test))]
-extern "C" {
-    static mut kernel_user_fd_xor: AlignedBytes<NOFILE_LIMIT>;
-    static mut kernel_user_fd_high: AlignedBytes<NOFILE_LIMIT>;
-    static mut kernel_user_pipes: AlignedBytes<{ PIPE_COUNT * PIPE_SIZE }>;
-    static mut kernel_user_eventfds: AlignedBytes<{ EVENTFD_COUNT * EVENTFD_SIZE }>;
-    static mut kernel_user_ext4_files: AlignedBytes<{ EXT4_FD_COUNT * EXT4_FD_SIZE }>;
-}
-
-#[cfg(test)]
-#[allow(non_upper_case_globals)]
-static mut kernel_user_fd_xor: AlignedBytes<NOFILE_LIMIT> = AlignedBytes([0; NOFILE_LIMIT]);
-#[cfg(test)]
-#[allow(non_upper_case_globals)]
-static mut kernel_user_fd_high: AlignedBytes<NOFILE_LIMIT> = AlignedBytes([0; NOFILE_LIMIT]);
-#[cfg(test)]
-#[allow(non_upper_case_globals)]
-static mut kernel_user_pipes: AlignedBytes<{ PIPE_COUNT * PIPE_SIZE }> =
-    AlignedBytes([0; PIPE_COUNT * PIPE_SIZE]);
-#[cfg(test)]
-#[allow(non_upper_case_globals)]
-static mut kernel_user_eventfds: AlignedBytes<{ EVENTFD_COUNT * EVENTFD_SIZE }> =
-    AlignedBytes([0; EVENTFD_COUNT * EVENTFD_SIZE]);
-#[cfg(test)]
-#[allow(non_upper_case_globals)]
-static mut kernel_user_ext4_files: AlignedBytes<{ EXT4_FD_COUNT * EXT4_FD_SIZE }> =
-    AlignedBytes([0; EXT4_FD_COUNT * EXT4_FD_SIZE]);
+use crate::storage::{
+    kernel_user_eventfds, kernel_user_ext4_files, kernel_user_fd_high, kernel_user_fd_xor,
+    kernel_user_pipes,
+};
 
 #[inline]
 fn fd_table_pointer() -> *mut u8 {
@@ -200,7 +173,6 @@ fn ext4_files_pointer() -> *mut u8 {
 ///
 /// The index is derived from the validated descriptor type bits. Returning a
 /// raw pointer keeps ownership of the descriptor row with the shared table.
-#[cfg(not(test))]
 fn ext4_descriptor_row(index: usize) -> Option<*mut u8> {
     if index >= EXT4_FD_COUNT {
         return None;
@@ -213,7 +185,6 @@ fn ext4_descriptor_row(index: usize) -> Option<*mut u8> {
 
 /// Select a live directory description, ignoring close-on-exec. The directory
 /// marker also occurs in the slot index of regular files, pipes and eventfds.
-#[cfg(not(test))]
 pub(crate) fn directory_description(fd: u32) -> Result<*mut u8, i64> {
     let state = kernel_user_fd_state_impl(u64::from(fd));
     if state == 0 {
@@ -623,7 +594,6 @@ pub fn get_status_flags(fd: u64) -> i64 {
 /// Finish a read or write that found a pipe or eventfd not ready: unless the
 /// open file is non-blocking, the call is made again when another process has
 /// done something.
-#[cfg(not(test))]
 pub(crate) fn wait_if_blocking(fd: u64, result: i64) -> i64 {
     #[cfg(target_os = "none")]
     if result == -11 && get_status_flags(fd) & i64::from(O_NONBLOCK) == 0 {
@@ -634,7 +604,6 @@ pub(crate) fn wait_if_blocking(fd: u64, result: i64) -> i64 {
 }
 
 /// How much the running call has written before it was made again.
-#[cfg(not(test))]
 pub(crate) fn written_before() -> u64 {
     #[cfg(target_os = "none")]
     return *crate::process::kernel::wait_word();
@@ -646,7 +615,6 @@ pub(crate) fn written_before() -> u64 {
 /// more and got this result. Like on Linux, it ends only when all are written,
 /// unless the open file is non-blocking or something goes wrong. It is then
 /// made again when another process has done something.
-#[cfg(not(test))]
 pub(crate) fn finish_write(fd: u64, before: u64, wanted: u64, result: i64, may_wait: bool) -> i64 {
     let written = before + result.max(0) as u64;
     #[cfg(target_os = "none")]
@@ -782,7 +750,6 @@ pub extern "sysv64" fn kernel_user_fd_lowest_free_impl(first: u64) -> u64 {
     u64::MAX
 }
 
-
 // These wrappers keep several SysV caller-saved argument registers, which
 // their callers rely on.
 #[cfg(target_os = "none")]
@@ -887,22 +854,22 @@ mod tests {
         // SAFETY: this test module is the only user of the test table.
         unsafe {
             core::ptr::write_bytes(
-                core::ptr::addr_of_mut!(kernel_user_fd_xor.0).cast::<u8>(),
+                core::ptr::addr_of_mut!(kernel_user_fd_xor).cast::<u8>(),
                 0,
                 NOFILE_LIMIT,
             );
             core::ptr::write_bytes(
-                core::ptr::addr_of_mut!(kernel_user_pipes.0).cast::<u8>(),
+                core::ptr::addr_of_mut!(kernel_user_pipes).cast::<u8>(),
                 0,
                 PIPE_COUNT * PIPE_SIZE,
             );
             core::ptr::write_bytes(
-                core::ptr::addr_of_mut!(kernel_user_eventfds.0).cast::<u8>(),
+                core::ptr::addr_of_mut!(kernel_user_eventfds).cast::<u8>(),
                 0,
                 EVENTFD_COUNT * EVENTFD_SIZE,
             );
             core::ptr::write_bytes(
-                core::ptr::addr_of_mut!(kernel_user_ext4_files.0).cast::<u8>(),
+                core::ptr::addr_of_mut!(kernel_user_ext4_files).cast::<u8>(),
                 0,
                 EXT4_FD_COUNT * EXT4_FD_SIZE,
             );
@@ -980,7 +947,7 @@ mod tests {
 
         // ext4 file duplicates retain their slot until the final close.
         unsafe {
-            let files = core::ptr::addr_of_mut!(kernel_user_ext4_files.0).cast::<u8>();
+            let files = core::ptr::addr_of_mut!(kernel_user_ext4_files).cast::<u8>();
             write_u32(files, 2 * EXT4_FD_SIZE + EXT4_FD_IN_USE_OFFSET, 1);
         }
         kernel_user_fd_store_impl(20, FD_EXT4_READ | 2);
@@ -988,41 +955,41 @@ mod tests {
         kernel_user_fd_acquire_impl(20, FD_EXT4_READ | 2);
         kernel_user_fd_acquire_impl(21, FD_EXT4_READ | 2);
         unsafe {
-            let files = core::ptr::addr_of_mut!(kernel_user_ext4_files.0).cast::<u8>();
+            let files = core::ptr::addr_of_mut!(kernel_user_ext4_files).cast::<u8>();
             assert_eq!(read_u32(files, 2 * EXT4_FD_SIZE + EXT4_FD_REFS_OFFSET), 2);
         }
         kernel_user_fd_release_impl(20);
         unsafe {
-            let files = core::ptr::addr_of_mut!(kernel_user_ext4_files.0).cast::<u8>();
+            let files = core::ptr::addr_of_mut!(kernel_user_ext4_files).cast::<u8>();
             assert_eq!(read_u32(files, 2 * EXT4_FD_SIZE + EXT4_FD_REFS_OFFSET), 1);
             assert_eq!(read_u32(files, 2 * EXT4_FD_SIZE + EXT4_FD_IN_USE_OFFSET), 1);
         }
         kernel_user_fd_release_impl(21);
         unsafe {
-            let files = core::ptr::addr_of_mut!(kernel_user_ext4_files.0).cast::<u8>();
+            let files = core::ptr::addr_of_mut!(kernel_user_ext4_files).cast::<u8>();
             assert_eq!(read_u32(files, 2 * EXT4_FD_SIZE + EXT4_FD_REFS_OFFSET), 0);
             assert_eq!(read_u32(files, 2 * EXT4_FD_SIZE + EXT4_FD_IN_USE_OFFSET), 0);
         }
 
         // Directory descriptors use their smaller index mask.
         unsafe {
-            let files = core::ptr::addr_of_mut!(kernel_user_ext4_files.0).cast::<u8>();
+            let files = core::ptr::addr_of_mut!(kernel_user_ext4_files).cast::<u8>();
             write_u32(files, 3 * EXT4_FD_SIZE + EXT4_FD_IN_USE_OFFSET, 1);
         }
         kernel_user_fd_store_impl(22, FD_EXT4_DIR | 3);
         kernel_user_fd_acquire_impl(22, FD_EXT4_DIR | 3);
         kernel_user_fd_release_impl(22);
         unsafe {
-            let files = core::ptr::addr_of_mut!(kernel_user_ext4_files.0).cast::<u8>();
+            let files = core::ptr::addr_of_mut!(kernel_user_ext4_files).cast::<u8>();
             assert_eq!(read_u32(files, 3 * EXT4_FD_SIZE + EXT4_FD_REFS_OFFSET), 0);
             assert_eq!(read_u32(files, 3 * EXT4_FD_SIZE + EXT4_FD_IN_USE_OFFSET), 0);
         }
 
         // eventfd and pipe slots are freed only after their last references.
         unsafe {
-            let eventfds = core::ptr::addr_of_mut!(kernel_user_eventfds.0).cast::<u8>();
+            let eventfds = core::ptr::addr_of_mut!(kernel_user_eventfds).cast::<u8>();
             write_u8(eventfds, 5 * EVENTFD_SIZE + EVENTFD_IN_USE_OFFSET, 1);
-            let pipes = core::ptr::addr_of_mut!(kernel_user_pipes.0).cast::<u8>();
+            let pipes = core::ptr::addr_of_mut!(kernel_user_pipes).cast::<u8>();
             write_u8(pipes, 6 * PIPE_SIZE + PIPE_IN_USE_OFFSET, 1);
             write_u32(pipes, 6 * PIPE_SIZE + PIPE_COUNT_OFFSET, 29);
         }
@@ -1030,7 +997,7 @@ mod tests {
         kernel_user_fd_acquire_impl(23, FD_EVENTFD | 5);
         kernel_user_fd_release_impl(23);
         unsafe {
-            let eventfds = core::ptr::addr_of_mut!(kernel_user_eventfds.0).cast::<u8>();
+            let eventfds = core::ptr::addr_of_mut!(kernel_user_eventfds).cast::<u8>();
             assert_eq!(read_u32(eventfds, 5 * EVENTFD_SIZE + EVENTFD_REFS_OFFSET), 0);
             assert_eq!(read_u8(eventfds, 5 * EVENTFD_SIZE + EVENTFD_IN_USE_OFFSET), 0);
         }
@@ -1040,7 +1007,7 @@ mod tests {
         kernel_user_fd_acquire_impl(24, FD_PIPE_READ | 6);
         kernel_user_fd_acquire_impl(25, FD_PIPE_WRITE | 6);
         unsafe {
-            let pipes = core::ptr::addr_of_mut!(kernel_user_pipes.0).cast::<u8>();
+            let pipes = core::ptr::addr_of_mut!(kernel_user_pipes).cast::<u8>();
             assert_eq!(read_u8(pipes, 6 * PIPE_SIZE + PIPE_READERS_OFFSET), 1);
             assert_eq!(read_u8(pipes, 6 * PIPE_SIZE + PIPE_WRITERS_OFFSET), 1);
             assert_eq!(read_u8(pipes, 6 * PIPE_SIZE + PIPE_IN_USE_OFFSET), 1);
@@ -1049,14 +1016,14 @@ mod tests {
         assert_eq!(pipe_buffered_count(FD_PIPE_WRITE | 6), Some(29));
         kernel_user_fd_release_impl(24);
         unsafe {
-            let pipes = core::ptr::addr_of_mut!(kernel_user_pipes.0).cast::<u8>();
+            let pipes = core::ptr::addr_of_mut!(kernel_user_pipes).cast::<u8>();
             assert_eq!(read_u8(pipes, 6 * PIPE_SIZE + PIPE_READERS_OFFSET), 0);
             assert_eq!(read_u8(pipes, 6 * PIPE_SIZE + PIPE_WRITERS_OFFSET), 1);
             assert_eq!(read_u8(pipes, 6 * PIPE_SIZE + PIPE_IN_USE_OFFSET), 1);
         }
         kernel_user_fd_release_impl(25);
         unsafe {
-            let pipes = core::ptr::addr_of_mut!(kernel_user_pipes.0).cast::<u8>();
+            let pipes = core::ptr::addr_of_mut!(kernel_user_pipes).cast::<u8>();
             assert_eq!(read_u8(pipes, 6 * PIPE_SIZE + PIPE_READERS_OFFSET), 0);
             assert_eq!(read_u8(pipes, 6 * PIPE_SIZE + PIPE_WRITERS_OFFSET), 0);
             assert_eq!(read_u8(pipes, 6 * PIPE_SIZE + PIPE_IN_USE_OFFSET), 0);
@@ -1077,10 +1044,10 @@ mod tests {
         assert_eq!(set_status_flags(1024, u64::from(O_NONBLOCK)), EBADF);
 
         unsafe {
-            let files = core::ptr::addr_of_mut!(kernel_user_ext4_files.0).cast::<u8>();
+            let files = core::ptr::addr_of_mut!(kernel_user_ext4_files).cast::<u8>();
             write_u32(files, 2 * EXT4_FD_SIZE + EXT4_FD_FLAGS_OFFSET, 0x4001);
             write_u32(files, 3 * EXT4_FD_SIZE + EXT4_FD_FLAGS_OFFSET, 0x10001);
-            let eventfds = core::ptr::addr_of_mut!(kernel_user_eventfds.0).cast::<u8>();
+            let eventfds = core::ptr::addr_of_mut!(kernel_user_eventfds).cast::<u8>();
             write_u8(eventfds, 5 * EVENTFD_SIZE + EVENTFD_FLAGS_OFFSET, EVENTFD_SEMAPHORE_FLAG);
         }
         kernel_user_fd_store_impl(30, FD_EXT4_READ | 2);
@@ -1099,7 +1066,7 @@ mod tests {
         assert_eq!(get_status_flags(32), O_RDWR | i64::from(O_NONBLOCK));
         assert_eq!(set_status_flags(32, 0), 0);
         unsafe {
-            let eventfds = core::ptr::addr_of_mut!(kernel_user_eventfds.0).cast::<u8>();
+            let eventfds = core::ptr::addr_of_mut!(kernel_user_eventfds).cast::<u8>();
             assert_eq!(
                 read_u8(eventfds, 5 * EVENTFD_SIZE + EVENTFD_FLAGS_OFFSET),
                 EVENTFD_SEMAPHORE_FLAG
@@ -1119,7 +1086,7 @@ mod tests {
         assert_eq!(get_status_flags(33), 0);
         assert_eq!(get_status_flags(34), O_WRONLY | i64::from(O_NONBLOCK));
         unsafe {
-            let pipes = core::ptr::addr_of_mut!(kernel_user_pipes.0).cast::<u8>();
+            let pipes = core::ptr::addr_of_mut!(kernel_user_pipes).cast::<u8>();
             assert_eq!(
                 read_u8(pipes, 6 * PIPE_SIZE + PIPE_FLAGS_OFFSET),
                 PIPE_NONBLOCK_WRITE

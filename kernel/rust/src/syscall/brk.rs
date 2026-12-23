@@ -6,23 +6,16 @@ use core::ptr;
 use crate::mm::user_memory::{Access, AddressSpace, Memory, PAGE, USER_END};
 
 #[allow(non_upper_case_globals)]
-#[no_mangle]
 #[cfg_attr(target_os = "none", link_section = ".bss.process_state")]
 pub static mut kernel_user_current_break: u64 = 0;
 
-#[cfg(not(test))]
-extern "C" {
-    static mut kernel_user_heap_base: u64;
-    static mut kernel_user_heap_limit: u64;
-}
+use crate::storage::{kernel_user_heap_base, kernel_user_heap_limit};
 
-#[cfg(not(test))]
 #[inline]
 fn heap_base_pointer() -> *const u64 {
     address!(kernel_user_heap_base, *const u64)
 }
 
-#[cfg(not(test))]
 #[inline]
 fn heap_limit_pointer() -> *const u64 {
     address!(kernel_user_heap_limit, *const u64)
@@ -81,12 +74,10 @@ unsafe fn update_break(current: u64, requested: u64, base: u64, limit: u64) -> u
     requested
 }
 
-
 /// Linux brk(2), including lazy initialization from the validated ELF plan.
 ///
 /// The current break is kept in per-process state, reset before the next
 /// executable starts, and returned unchanged for requests that cannot be met.
-#[cfg(not(test))]
 pub extern "sysv64" fn kernel_user_brk_syscall(requested: u64) -> i64 {
     let current_pointer = current_break_pointer();
     // SAFETY: syscall entry serializes access to the current process state.

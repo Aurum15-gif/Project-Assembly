@@ -15,9 +15,7 @@ const ENOMEM: i64 = -12;
 pub(super) const EINVAL: i64 = -22;
 const ENOSPC: i64 = -28;
 
-extern "sysv64" {
-    fn kernel_user_range_readable(address: u64, length: u64) -> u32;
-}
+use crate::elf64::plan_query::kernel_user_range_readable;
 
 /// Return a page-aligned start and byte count, rejecting both forms of overflow.
 pub(super) fn page_range(address: u64, length: u64) -> Option<(u64, u64)> {
@@ -33,8 +31,7 @@ fn check_pages(address: u64, length: u64, overflow_error: i64) -> i64 {
     let Some((start, count)) = page_range(address, length) else {
         return overflow_error;
     };
-    // SAFETY: the active process plan is stable while checking the complete span.
-    if count != 0 && unsafe { kernel_user_range_readable(start, count) } == 0 {
+    if count != 0 && kernel_user_range_readable(start, count) == 0 {
         return ENOMEM;
     }
     0

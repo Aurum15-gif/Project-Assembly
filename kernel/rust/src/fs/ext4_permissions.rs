@@ -1,6 +1,5 @@
 //! ext4 inode permission checks shared by path lookup and mutations.
 
-#[cfg(not(test))]
 use crate::user_capabilities::current_sets;
 
 pub const GROUPS_CAPACITY: usize = 32;
@@ -83,19 +82,14 @@ fn sticky_mutation_result(
     }
 }
 
-#[cfg(not(test))]
-extern "sysv64" {
-    static mut kernel_user_ids: [u32; 6];
-    static mut kernel_user_group_count: u32;
-    static mut kernel_user_groups: [u32; GROUPS_CAPACITY];
-    static mut kernel_user_fsids: [u32; 2];
-}
+use crate::storage::{
+    kernel_user_fsids, kernel_user_group_count, kernel_user_groups, kernel_user_ids,
+};
 
 /// Read one 32-bit field from an already-validated ext4 namespace row.
 ///
 /// # Safety
 /// `node` must address a readable 64-byte EXT4_NODE record.
-#[cfg(not(test))]
 unsafe fn read_node_word(node: *const u8, offset: usize) -> u32 {
     // SAFETY: the caller guarantees that the complete EXT4_NODE record is readable.
     unsafe { node.wrapping_add(offset).cast::<u32>().read_unaligned() }
@@ -106,8 +100,6 @@ unsafe fn read_node_word(node: *const u8, offset: usize) -> u32 {
 ///
 /// # Safety
 /// A non-null node must point to a live EXT4_NODE for the duration of the call.
-#[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn ext4_node_permission(
     node: *const u8,
     requested: u32,
@@ -181,7 +173,6 @@ pub unsafe extern "sysv64" fn ext4_node_permission(
 /// # Safety
 /// Parent and victim must each be null or a live EXT4_NODE. The calling
 /// process must have exclusive access to its credential records.
-#[cfg(not(test))]
 pub unsafe fn ext4_mutation_permission(
     parent: *const u8,
     victim: *const u8,
@@ -224,20 +215,17 @@ pub unsafe fn ext4_mutation_permission(
 }
 
 /// The filesystem UID and GID given to a new inode.
-#[cfg(not(test))]
 pub(crate) fn filesystem_ids() -> (u32, u32) {
     let ids = address!(kernel_user_fsids, *const u32);
     // SAFETY: the process record holds both words, stable during a syscall.
     unsafe { (ids.read_volatile(), ids.add(1).read_volatile()) }
 }
 
-#[cfg(not(test))]
 pub(crate) fn effective_capability(bit: u32) -> bool {
     current_sets().effective & (1 << bit) != 0
 }
 
 /// Caller owns the inode or holds CAP_FOWNER for the current operation.
-#[cfg(not(test))]
 pub(crate) fn owner_or_fowner(uid: u32) -> bool {
     let fsids = address!(kernel_user_fsids, *const u32);
     // SAFETY: the serialized syscall keeps the current filesystem IDs and
@@ -248,14 +236,12 @@ pub(crate) fn owner_or_fowner(uid: u32) -> bool {
     }
 }
 
-#[cfg(not(test))]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AttributeChange {
     Mode(u32),
     Owner(u32, u32),
 }
 
-#[cfg(not(test))]
 pub(crate) fn in_group(gid: u32) -> Result<bool, i64> {
     let ids = address!(kernel_user_fsids, *const u32);
     // SAFETY: the process has two filesystem IDs, stable during this syscall.
@@ -274,11 +260,9 @@ pub(crate) fn in_group(gid: u32) -> Result<bool, i64> {
 ///
 /// # Safety
 /// The caller serializes changes to the namespace, credentials and dirty map.
-#[cfg(not(test))]
 pub(crate) unsafe fn change_attributes(row: u64, change: AttributeChange) -> Result<(), i64> {
-    use super::ext4_rows::{
-        dirty, ext4_namespace, mark_row, node, published_index, r32, w32, KIND_SYMLINK,
-    };
+    use super::ext4_rows::{dirty, mark_row, node, published_index, r32, w32, KIND_SYMLINK};
+    use crate::storage::ext4_namespace;
     const CAP_CHOWN: u64 = 1;
     const CAP_FSETID: u64 = 1 << 4;
     const SEAL_EXEC: u8 = 0x20;

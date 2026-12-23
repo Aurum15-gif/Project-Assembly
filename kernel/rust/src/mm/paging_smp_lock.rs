@@ -12,6 +12,16 @@ const INTERRUPT_FLAG: u64 = 1 << 9;
 /// Owner sidecar: zero means unpublished/unlocked; otherwise APIC ID plus one.
 pub static PAGING_LOCK_OWNER: AtomicU64 = AtomicU64::new(0);
 
+extern "sysv64" {
+    /// Take the lock; 1 if this processor has it now. Interrupts must be off.
+    pub(crate) fn paging_global_lock_try_acquire() -> u32;
+    /// 1 if this processor has the lock.
+    pub(crate) fn paging_global_lock_is_owned() -> u32;
+    /// 1 if the processor with this APIC ID has the lock.
+    pub(crate) fn paging_global_lock_is_held_by(apic_id: u64) -> u32;
+    pub(crate) fn paging_global_lock_release();
+}
+
 #[cfg(target_os = "none")]
 extern "C" {
     // SAFETY: mm::alias_guard defines the shared, 64-byte-aligned qword lock.
@@ -19,26 +29,21 @@ extern "C" {
 }
 
 #[cfg(target_os = "none")]
-extern "sysv64" {
-    fn paging_smp_current_apic_id() -> u32;
-}
+use crate::cpu::cpuid::paging_smp_current_apic_id;
 
 #[cfg(not(target_os = "none"))]
 #[repr(C, align(64))]
 pub struct HostMutationLockWord(pub AtomicU64);
 
 #[cfg(not(target_os = "none"))]
-#[no_mangle]
-pub static paging_smp_host_mutation_lock: HostMutationLockWord =
+pub static PAGING_SMP_HOST_MUTATION_LOCK: HostMutationLockWord =
     HostMutationLockWord(AtomicU64::new(0));
 
 #[cfg(not(target_os = "none"))]
-#[no_mangle]
-pub static mut paging_smp_host_apic_id: u32 = 0;
+pub static mut PAGING_SMP_HOST_APIC_ID: u32 = 0;
 
 #[cfg(not(target_os = "none"))]
-#[no_mangle]
-pub static mut paging_smp_host_interrupts_enabled: u32 = 0;
+pub static mut PAGING_SMP_HOST_INTERRUPTS_ENABLED: u32 = 0;
 
 #[inline(always)]
 fn mutation_lock_word() -> &'static AtomicU64 {
@@ -50,7 +55,7 @@ fn mutation_lock_word() -> &'static AtomicU64 {
     }
     #[cfg(not(target_os = "none"))]
     {
-        &paging_smp_host_mutation_lock.0
+        &PAGING_SMP_HOST_MUTATION_LOCK.0
     }
 }
 
@@ -75,22 +80,21 @@ fn interrupts_enabled() -> bool {
 fn interrupts_enabled() -> bool {
     // SAFETY: native tests serialize updates to this host-only IF fixture.
     unsafe {
-        core::ptr::read_volatile(core::ptr::addr_of!(paging_smp_host_interrupts_enabled)) != 0
+        core::ptr::read_volatile(core::ptr::addr_of!(PAGING_SMP_HOST_INTERRUPTS_ENABLED)) != 0
     }
 }
 
 #[cfg(target_os = "none")]
 #[inline(always)]
 fn current_apic_id() -> u32 {
-    // SAFETY: the existing CPUID discovery routine is a no-argument SysV ABI leaf.
-    unsafe { paging_smp_current_apic_id() }
+    paging_smp_current_apic_id()
 }
 
 #[cfg(not(target_os = "none"))]
 #[inline(always)]
 fn current_apic_id() -> u32 {
     // SAFETY: native tests serialize updates to this host-only APIC-ID fixture.
-    unsafe { core::ptr::read_volatile(core::ptr::addr_of!(paging_smp_host_apic_id)) }
+    unsafe { core::ptr::read_volatile(core::ptr::addr_of!(PAGING_SMP_HOST_APIC_ID)) }
 }
 
 /// Try to acquire the shared mutation lock without spinning.
@@ -282,4 +286,3 @@ core::arch::global_asm!(
     "ret",
     ".size paging_global_lock_release, .-paging_global_lock_release",
 );
-

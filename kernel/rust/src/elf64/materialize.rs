@@ -413,10 +413,7 @@ pub unsafe fn preflight(
 mod kernel {
     use super::BackingPlatform;
 
-    extern "sysv64" {
-        fn paging_global_lock_try_acquire() -> u32;
-        fn paging_global_lock_release();
-    }
+    use crate::mm::paging_smp_lock::{paging_global_lock_release, paging_global_lock_try_acquire};
 
     pub struct Kernel;
 

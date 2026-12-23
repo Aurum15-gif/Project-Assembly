@@ -37,19 +37,7 @@ const PAGING_FLAG_LA57: u32 = 1 << 2;
 const LINK_FLAGS: u64 = 1 | 2 | 4;
 const MAX_TABLES: usize = 4;
 
-/// `PAGING_TABLE_ALLOC_CONTEXT` (40 bytes).
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct TableAllocContext {
-    pub allocate_page: u64,
-    pub allocate_cookie: u64,
-    pub release_page: u64,
-    pub release_cookie: u64,
-    pub flags: u32,
-    pub reserved: u32,
-}
-
-const _: () = assert!(size_of::<TableAllocContext>() == 40);
+use crate::mm::records::TableAllocContext;
 
 /// What the full commit needs beyond the simple commit's services.
 pub trait FullPlatform: CommitPlatform {
@@ -351,10 +339,9 @@ impl Transaction {
             if core::ptr::read_volatile(slot(leaf_table, leaf_index)) != 0 {
                 return Err(COMMIT_STALE);
             }
-            for status in [p.policy(context, plan), p.aperture(context, plan)] {
-                if status != 0 {
-                    return Err(status);
-                }
+            let status = p.policy(context, plan);
+            if status != 0 {
+                return Err(status);
             }
             // Commit point: only aligned stores remain.
             fence();
@@ -413,9 +400,7 @@ pub(crate) mod kernel {
     use super::*;
     use crate::mm::commit::kernel::Kernel;
 
-    extern "sysv64" {
-        fn paging_global_lock_is_owned() -> u32;
-    }
+    use crate::mm::paging_smp_lock::paging_global_lock_is_owned;
 
     #[repr(C)]
     struct Allocation {
@@ -543,9 +528,6 @@ mod tests {
             0
         }
         fn policy(&mut self, _: u64, _: u64) -> u32 {
-            0
-        }
-        fn aperture(&mut self, _: u64, _: u64) -> u32 {
             0
         }
     }

@@ -2,9 +2,8 @@
 
 use super::*;
 use crate::cpu::apic::ApicInfo;
-use crate::mm::allocator_mapping::PageAccessInfo;
-use crate::mm::direct_map_resolver::{direct_map_resolve_table, ResolverContext, RESOLVER_CONTEXT_VALID};
-use crate::mm::records::{PagingInfo, PagingRootSetInfo};
+use crate::mm::records::{DirectMapResolverContext, PageAccessInfo, PagingInfo, PagingRootSetInfo};
+use crate::mm::direct_map_resolver::{direct_map_resolve_table, RESOLVER_CONTEXT_VALID};
 use crate::mm::walk::{paging_walk_virtual, ERROR_NOT_PRESENT};
 use crate::serial::hardware::{arch_serial_write, arch_serial_write_hex64, kernel_halt};
 use core::arch::asm;
@@ -21,10 +20,7 @@ use crate::storage::{
     page_access_info_record, paging_info_record, paging_root_set_info_record,
     paging_smp_info_record,
 };
-extern "sysv64" {
-    fn paging_global_lock_try_acquire() -> u32;
-    fn paging_global_lock_release();
-}
+use crate::mm::paging_smp_lock::{paging_global_lock_release, paging_global_lock_try_acquire};
 
 /// Read one field of a kernel record.
 macro_rules! field {
@@ -142,14 +138,14 @@ pub unsafe extern "sysv64" fn kernel_root_start() {
 
     // The resolver accepts the direct map only while its own tables are live.
     let context = address!(kernel_root_resolver_context);
-    let resolver = ResolverContext {
+    let resolver = DirectMapResolverContext {
         plan_info: address!(direct_map_info_record),
         install_info: address!(direct_map_install_info),
         flags: RESOLVER_CONTEXT_VALID,
         reserved: 0,
     };
     // SAFETY: the context is resident, and only this processor uses it.
-    unsafe { (context as *mut ResolverContext).write_volatile(resolver) };
+    unsafe { (context as *mut DirectMapResolverContext).write_volatile(resolver) };
 
     let code = address!(kernel_root_start);
     check(1, code, Expected::Code(code));

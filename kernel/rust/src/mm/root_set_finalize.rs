@@ -1,7 +1,7 @@
 //! Final release of a retired, empty inactive root.
 //!
 //! A finalization gate, not a recursive tree destroyer: the root must be
-//! retiring, inactive on every CPU, have no mappings, no aperture reservation,
+//! retiring, inactive on every CPU, have no mappings,
 //! no leaked child tables and an all-zero top-level table. The root stays in
 //! the inventory until its release callback succeeds, so a failed callback
 //! leaves a retryable, owned root. On success the descriptor is removed, the
@@ -146,9 +146,6 @@ unsafe fn locked(p: &mut impl FinalizePlatform, c: &PagingRootSetFinalizeContext
         return Err(STATUS_METADATA);
     }
     space_ok(p, c)?;
-    if p.root_has_reservation(root) {
-        return Err(PAGING_ROOT_SET_STATUS_NOT_EMPTY);
-    }
     let space_state = |s: &PagingSpaceInfo| -> Result<(), u32> {
         if s.flags != SPACE_RETIRING {
             Err(STATUS_STATE)
@@ -260,17 +257,13 @@ pub(crate) mod kernel {
     use super::FinalizePlatform;
     use crate::mm::root_set_lifecycle::LifecyclePlatform;
 
-    use crate::mm::aperture_registry::paging_aperture_root_has_reservation;
     use crate::mm::guard_registry::paging_guard_forget_root;
     use crate::mm::smp_lookup::paging_smp_root_quiescent;
     use crate::mm::space_checks::kernel::{
         paging_space_checked_table_resolver, paging_space_validate_pair,
     };
     use crate::mm::space_ledger::kernel::paging_space_validate_ledger;
-    extern "sysv64" {
-        fn paging_global_lock_try_acquire() -> u32;
-        fn paging_global_lock_release();
-    }
+    use crate::mm::paging_smp_lock::{paging_global_lock_release, paging_global_lock_try_acquire};
 
     type Release = unsafe extern "sysv64" fn(u64, u32, u64) -> u32;
 
@@ -304,9 +297,6 @@ pub(crate) mod kernel {
             // SAFETY: CPL0 read of CR3.
             unsafe { core::arch::asm!("mov {}, cr3", out(reg) cr3, options(nomem, nostack, preserves_flags)) };
             cr3
-        }
-        fn root_has_reservation(&mut self, root: u64) -> bool {
-            paging_aperture_root_has_reservation(root) != 0
         }
         fn validate_space_pair(&mut self, info: u64, space: u64) -> u32 {
             // SAFETY: aligned, disjoint paging-space records.
@@ -389,9 +379,6 @@ mod tests {
         }
         fn cr3(&self) -> u64 {
             0x1000
-        }
-        fn root_has_reservation(&mut self, _: u64) -> bool {
-            false
         }
         fn validate_space_pair(&mut self, _: u64, _: u64) -> u32 {
             0

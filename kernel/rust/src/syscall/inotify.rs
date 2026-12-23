@@ -17,9 +17,7 @@ const NAME: usize = 256;
 pub(crate) const ACCESS: u32 = 0x1;
 pub(crate) const MODIFY: u32 = 0x2;
 pub(crate) const ATTRIB: u32 = 0x4;
-#[cfg(not(test))]
 const CLOSE_WRITE: u32 = 0x8;
-#[cfg(not(test))]
 const CLOSE_NOWRITE: u32 = 0x10;
 pub(crate) const OPEN: u32 = 0x20;
 pub(crate) const MOVED_FROM: u32 = 0x40;
@@ -268,20 +266,13 @@ pub(super) fn close(index: usize) {
     watcher().close(index);
 }
 
-#[cfg(not(test))]
 pub(super) use calls::{add_watch, closed, create, read, remove_watch};
-#[cfg(not(test))]
 pub(crate) use calls::{about, about_device, entry, gone, is_active, new_cookie, settle};
 
 /// These tests have no files that could be watched.
-#[cfg(test)]
-pub(super) fn closed(_row: u64, _flags: u32) {}
-#[cfg(test)]
-pub(crate) unsafe fn about(_row: u64, _mask: u32) {}
 
 /// The system calls, and what the file system reports. A row is the address of
 /// a file's published record.
-#[cfg(not(test))]
 mod calls {
     use super::*;
     use super::super::{

@@ -104,9 +104,10 @@ unsafe fn quiescent(root: u64, validated_inventory: impl FnOnce() -> u64) -> boo
 }
 
 #[cfg(target_os = "none")]
+use crate::mm::smp_init::kernel::PAGING_SMP_GLOBAL_INFO_POINTER;
+#[cfg(target_os = "none")]
 extern "sysv64" {
     fn paging_smp_reclamation_allowed() -> u32;
-    static paging_smp_global_info_pointer: u64;
 }
 
 /// Read the permanent singleton without a GOT relocation in the flat kernel.
@@ -117,7 +118,7 @@ pub(super) fn published() -> u64 {
     unsafe {
         core::arch::asm!(
             "mov {}, qword ptr [rip + {}]",
-            out(reg) info, sym paging_smp_global_info_pointer,
+            out(reg) info, sym PAGING_SMP_GLOBAL_INFO_POINTER,
             options(readonly, nostack, preserves_flags),
         );
     }

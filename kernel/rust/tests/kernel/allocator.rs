@@ -147,9 +147,9 @@ fn needs_the_lock_and_no_other_processor(
     locked(|| {
         set!(page_allocator_host_reclamation_allowed = 0;);
         refused(ledger, PROCESSORS, &call);
-        set!(page_allocator_host_reclamation_allowed = 1; paging_smp_host_interrupts_enabled = 1;);
+        set!(page_allocator_host_reclamation_allowed = 1; PAGING_SMP_HOST_INTERRUPTS_ENABLED = 1;);
         refused(ledger, LOCK, &call);
-        set!(paging_smp_host_interrupts_enabled = 0;);
+        set!(PAGING_SMP_HOST_INTERRUPTS_ENABLED = 0;);
     });
 }
 
@@ -327,9 +327,9 @@ fn the_check_at_start_up_leaves_the_allocator_as_it_was() {
 
     set!(paging_guard_host_lock_available = 0;);
     assert_eq!(smoke(&sound), 2);
-    set!(paging_guard_host_lock_available = 1; paging_smp_host_interrupts_enabled = 1;);
+    set!(paging_guard_host_lock_available = 1; PAGING_SMP_HOST_INTERRUPTS_ENABLED = 1;);
     assert_eq!(smoke(&sound), 2);
-    set!(paging_smp_host_interrupts_enabled = 0;);
+    set!(PAGING_SMP_HOST_INTERRUPTS_ENABLED = 0;);
     sound.change(|tables| tables.header.flags = 0);
     assert_eq!(smoke(&sound), 1);
 
@@ -478,9 +478,9 @@ fn a_claim_needs_a_sound_ledger(owner: u32, holds: &dyn Fn(u64, u64) -> u32) {
 
     set!(paging_guard_host_lock_available = 0;);
     assert_eq!(holds(0x2000, tables.at()), 0);
-    set!(paging_guard_host_lock_available = 1; paging_smp_host_interrupts_enabled = 1;);
+    set!(paging_guard_host_lock_available = 1; PAGING_SMP_HOST_INTERRUPTS_ENABLED = 1;);
     assert_eq!(holds(0x2000, tables.at()), 0);
-    set!(paging_smp_host_interrupts_enabled = 0;);
+    set!(PAGING_SMP_HOST_INTERRUPTS_ENABLED = 0;);
 
     let damage: [fn(&mut Tables); 12] = [
         |tables| tables.header.flags = 0,

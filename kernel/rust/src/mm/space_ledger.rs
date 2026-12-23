@@ -276,9 +276,7 @@ pub(crate) mod kernel {
 
     use crate::mm::alias_guard::paging_global_mutation_lock;
     use crate::mm::space_checks::kernel::paging_space_check_active_snapshot;
-    extern "sysv64" {
-        fn paging_global_lock_try_acquire() -> u32;
-    }
+    use crate::mm::paging_smp_lock::paging_global_lock_try_acquire;
 
     type Validator = unsafe extern "sysv64" fn(u64, u32, u64) -> u32;
 

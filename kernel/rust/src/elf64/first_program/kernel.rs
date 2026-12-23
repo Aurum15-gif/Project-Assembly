@@ -3,7 +3,12 @@
 use super::*;
 use crate::elf64::fixture::{kernel_elf64_test_image, SIZE};
 use crate::elf64::init::kernel::{
-    kernel_elf64_run_init_packed, prepare_user_memory, process_state, seal_root, set_process_globals, PageAccessInfo,
+    kernel_elf64_run_init_packed, prepare_user_memory, process_state, seal_root,
+    set_process_globals,
+};
+use crate::mm::records::{
+    PageAccessInfo, PageAllocatorInfo, PagingInfo, PagingResult, PagingSpaceInfo,
+    PAGING_SPACE_FLAG_SEALED, PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED, PAGING_SPACE_FLAG_VALID,
 };
 use crate::elf64::initial_stack::{
     KERNEL_ELF64_INITIAL_STACK_ARGV0, KERNEL_ELF64_INITIAL_STACK_DIAG_STAGE,
@@ -25,16 +30,10 @@ use crate::elf64::records::{
     kernel_elf64_test_page_plan, kernel_elf64_test_plan, kernel_user_exit_count,
     kernel_user_write_count,
 };
-use crate::mm::{
-    allocator_mapping::DirectAliasContext,
-    direct_map_install::{InstallInfo, PageAllocatorInfo},
-    page_access::page_access_owner_contains,
-    records::{
-        PagingInfo, PagingResult, PagingSpaceInfo, PAGING_SPACE_FLAG_SEALED,
-        PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED, PAGING_SPACE_FLAG_VALID,
-    },
-    walk::paging_walk_virtual,
-};
+use crate::mm::allocator_mapping::DirectAliasContext;
+use crate::mm::direct_map_install::InstallInfo;
+use crate::mm::page_access::page_access_owner_contains;
+use crate::mm::walk::paging_walk_virtual;
 use crate::serial::hardware::{arch_serial_write, arch_serial_write_hex64, kernel_halt};
 use core::ptr::{addr_of_mut, null};
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};

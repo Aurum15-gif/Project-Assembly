@@ -4,22 +4,25 @@
 
 use super::*;
 use crate::elf64::initial_stack::KERNEL_ELF64_INITIAL_STACK_RSP;
-use crate::mm::{
-    allocator_claim::page_allocator_allocate,
-    allocator_mapping::{page_allocator_mapping_resolve_direct_alias, page_allocator_mapping_resolve_direct_alias_one},
-    allocator_owner_validation::{page_allocator_validate_mapping_owner_claim, page_allocator_validate_table_owner_claim},
-    direct_map_install::{
-        InstallContext as DirectMapInstallContext, InstallInfo as DirectMapInstallInfo,
-        PageAllocatorInfo, TableAllocContext, TableAllocCookie,
-    },
-    direct_map_resolver::ResolverContext,
-    full::paging_commit_map_full,
-    unmap::paging_space_unmap_page,
-    page_access::{page_access_init, page_access_register_verified},
-    root_set_init::{PAGE_OWNER_PAGE_TABLE, PAGING_FLAG_UEFI_IDENTITY_VALIDATED},
-    space_checks::SPACE_CONTEXT_VALID,
-    space_ledger::MAX_MAPPINGS,
-    walk::paging_walk_virtual,
+use crate::mm::allocator_claim::page_allocator_allocate;
+use crate::mm::allocator_mapping::{
+    page_allocator_mapping_resolve_direct_alias, page_allocator_mapping_resolve_direct_alias_one,
+};
+use crate::mm::allocator_owner_validation::{
+    page_allocator_validate_mapping_owner_claim, page_allocator_validate_table_owner_claim,
+};
+use crate::mm::direct_map_install::{
+    InstallContext as DirectMapInstallContext, InstallInfo as DirectMapInstallInfo,
+};
+use crate::mm::full::paging_commit_map_full;
+use crate::mm::unmap::paging_space_unmap_page;
+use crate::mm::page_access::{page_access_init, page_access_register_verified};
+use crate::mm::root_set_init::{PAGE_OWNER_PAGE_TABLE, PAGING_FLAG_UEFI_IDENTITY_VALIDATED};
+use crate::mm::space_checks::SPACE_CONTEXT_VALID;
+use crate::mm::space_ledger::MAX_MAPPINGS;
+use crate::mm::walk::paging_walk_virtual;
+use crate::mm::records::{
+    PageAllocatorInfo, TableAllocContext, TableAllocCookie, DirectMapResolverContext,
 };
 use core::arch::asm;
 use core::mem::size_of;
@@ -45,10 +48,7 @@ use crate::mm::root_set_lifecycle::kernel::{
 use crate::mm::space_checks::kernel::paging_space_validate_pair;
 use crate::mm::space_ledger::kernel::{paging_space_init, paging_space_validate_ledger};
 use crate::mm::space_ops::kernel::paging_space_register_verified;
-extern "sysv64" {
-    fn paging_global_lock_try_acquire() -> u32;
-    fn paging_global_lock_release();
-}
+use crate::mm::paging_smp_lock::{paging_global_lock_release, paging_global_lock_try_acquire};
 
 use crate::storage::{
     address_space_mapping_owner_context_record, boot_map_commit_context, boot_map_context_record,
@@ -518,61 +518,16 @@ fn outside<T>(ptr: *const T, work: u64) -> bool {
             .is_some_and(|end| end <= work || base >= work + size_of::<Workspace>() as u64)
 }
 
+use crate::boot_map::BootMapContext;
 
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-struct ProcessBootMapContext {
-    boot_info: u64,
-    memory_map_info: u64,
-    cache_policy_info: u64,
-    target_paging_info: u64,
-    direct_map_install_info: u64,
-    edit_context: u64,
-    commit_context: u64,
-    table_alloc_context: u64,
-    page_allocator_info: u64,
-    plan_info: u64,
-    install_info: u64,
-    install_lock: u64,
-    ranges_pointer: u64,
-    ranges_capacity: u32,
-    flags: u32,
-    reserved: u64,
-}
+use crate::address_space_build::AddressSpaceBuildContext;
 
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-struct ProcessAddressSpaceBuildContext {
-    direct_map_context: u64,
-    boot_map_context: u64,
-    build_info: u64,
-    flags: u32,
-    reserved: u32,
-    paging_space_info: u64,
-    paging_space_context: u64,
-    activation_report: u64,
-    root_set: u64,
-    root_descriptor: u64,
-    mapping_owner_context: u64,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-struct ProcessActivationReport {
-    flags: u32,
-    last_error: u32,
-    root_physical: u64,
-    space_generation: u64,
-    allocator_generation: u64,
-    activation_generation: u64,
-    required_cr3_flush: u32,
-    pcid: u32,
-}
+use crate::address_space_build::ActivationReportView;
 
 const _: () = {
-    assert!(size_of::<ProcessBootMapContext>() == 120);
-    assert!(size_of::<ProcessAddressSpaceBuildContext>() == 80);
-    assert!(size_of::<ProcessActivationReport>() == 48);
+    assert!(size_of::<BootMapContext>() == 120);
+    assert!(size_of::<AddressSpaceBuildContext>() == 80);
+    assert!(size_of::<ActivationReportView>() == 48);
 };
 
 #[repr(C, align(16))]
@@ -585,13 +540,13 @@ struct ProcessKernelMapWorkspace {
     direct_install_lock: u64,
     boot_edit: PagingEditContext,
     boot_commit: PagingCommitContext,
-    boot_context: ProcessBootMapContext,
+    boot_context: BootMapContext,
     boot_install_info: KernelMapBootInstallInfo,
     boot_install_lock: u64,
     mapping_owner: MappingOwnerContext,
-    build_context: ProcessAddressSpaceBuildContext,
+    build_context: AddressSpaceBuildContext,
     build_info: KernelMapBuildInfo,
-    activation_report: ProcessActivationReport,
+    activation_report: ActivationReportView,
 }
 
 // SAFETY: every field is a C-layout record of integer fields. The BSP owns this
@@ -691,7 +646,7 @@ pub unsafe extern "sysv64" fn kernel_elf64_build_process_kernel_mappings(
     if !process_map_extent_valid(active_address, size_of::<PagingInfo>())
         || !process_map_extent_valid(
             process_context.direct_map_context,
-            size_of::<ResolverContext>(),
+            size_of::<DirectMapResolverContext>(),
         )
     {
         return INPUT;
@@ -704,7 +659,7 @@ pub unsafe extern "sysv64" fn kernel_elf64_build_process_kernel_mappings(
             ptr::read(space as *const PagingSpaceInfo),
             ptr::read(context as *const PagingSpaceContext),
             ptr::read(descriptor as *const PagingRootDescriptor),
-            ptr::read(process_context.direct_map_context as *const ResolverContext),
+            ptr::read(process_context.direct_map_context as *const DirectMapResolverContext),
         )
     };
     if active.flags & PAGING_FLAG_VALID == 0
@@ -862,7 +817,7 @@ pub unsafe extern "sysv64" fn kernel_elf64_build_process_kernel_mappings(
     unsafe { ptr::write(boot_commit_address as *mut PagingCommitContext, boot_commit) };
 
     let mut boot_map = unsafe {
-        ptr::read(address!(boot_map_context_record, *const ProcessBootMapContext))
+        ptr::read(address!(boot_map_context_record, *const BootMapContext))
     };
     boot_map.target_paging_info = paging;
     boot_map.direct_map_install_info = direct_info_address;
@@ -871,7 +826,7 @@ pub unsafe extern "sysv64" fn kernel_elf64_build_process_kernel_mappings(
     boot_map.table_alloc_context = tables;
     boot_map.install_info = boot_info_address;
     boot_map.install_lock = boot_lock_address;
-    unsafe { ptr::write(boot_context_address as *mut ProcessBootMapContext, boot_map) };
+    unsafe { ptr::write(boot_context_address as *mut BootMapContext, boot_map) };
 
     let mut mapping_owner = unsafe {
         ptr::read(address!(address_space_mapping_owner_context_record, *const MappingOwnerContext))
@@ -879,7 +834,7 @@ pub unsafe extern "sysv64" fn kernel_elf64_build_process_kernel_mappings(
     mapping_owner.boot_map_context = boot_context_address;
     unsafe { ptr::write(owner_address as *mut MappingOwnerContext, mapping_owner) };
 
-    let build_context = ProcessAddressSpaceBuildContext {
+    let build_context = AddressSpaceBuildContext {
         direct_map_context: direct_install_address,
         boot_map_context: boot_context_address,
         build_info: build_info_address,
@@ -894,7 +849,7 @@ pub unsafe extern "sysv64" fn kernel_elf64_build_process_kernel_mappings(
     };
     unsafe {
         ptr::write(
-            build_context_address as *mut ProcessAddressSpaceBuildContext,
+            build_context_address as *mut AddressSpaceBuildContext,
             build_context,
         );
     }

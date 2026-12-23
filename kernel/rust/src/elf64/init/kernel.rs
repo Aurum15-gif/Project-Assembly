@@ -10,8 +10,7 @@ use crate::elf64::plan::PagePlan;
 use crate::elf64::linux_stack::ExecArgs;
 use crate::elf64::process_map::{ProcessMapContext, ProcessState};
 use crate::cpu_info::CpuInfo;
-use crate::mm::direct_map_install::PageAllocatorInfo;
-use crate::mm::records::PagingSpaceInfo;
+use crate::mm::records::{PageAccessInfo, PageAllocatorInfo, PagingSpaceInfo};
 use core::ptr;
 
 const ENOENT: u32 = 2;
@@ -34,15 +33,8 @@ struct Ext4Node {
     inode: u32, mode: u32, uid: u32, gid: u32, nlink: u32, size: u32,
     blocks: u64, data: u64, parent: u64, entry_cookie: u64, kind: u32, references: u32,
 }
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-pub(in crate::elf64) struct PageAccessInfo {
-    pub flags: u32, last_error: u32, pub mapping_count: u32, mapping_capacity: u32,
-    mappings_pointer: u64, pub allocator_generation: u64, virtual_address_bits: u32, reserved: u32,
-}
 const _: () = {
     assert!(core::mem::size_of::<Ext4Node>() == 64);
-    assert!(core::mem::size_of::<PageAccessInfo>() == 40);
 };
 
 use crate::elf64::process_map::kernel::{

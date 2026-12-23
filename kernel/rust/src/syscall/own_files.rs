@@ -3,16 +3,11 @@
 //!
 //! Also links on the disk that lead to files which are not on it.
 
-#[cfg(not(test))]
 use super::{devices, event_files, ext4_path, system_files};
 
-#[cfg(not(test))]
-extern "sysv64" {
-    fn ext4_user_symlink_target(row: u64) -> u64;
-}
+use crate::fs::ext4_stream::ext4_user_symlink_target;
 
 /// What such a path leads to.
-#[cfg(not(test))]
 pub enum Target {
     Device(&'static devices::Node),
     /// A row of `/sys`.
@@ -22,14 +17,12 @@ pub enum Target {
 }
 
 /// `None` for every path that does not end with such a link.
-#[cfg(not(test))]
 pub fn lookup(dirfd: i32, path: u64) -> Option<Result<Target, i64>> {
     let row = system_files::lookup(dirfd, path, true)?.ok()?;
     system_files::is_opened(row).then(|| super::proc_files::link_target(row))
 }
 
 /// What a descriptor of the caller stands for.
-#[cfg(not(test))]
 pub(super) fn open_file(state: u32) -> Result<Target, i64> {
     const ENOENT: i64 = -2;
     const ENXIO: i64 = -6;
@@ -48,7 +41,6 @@ pub(super) fn open_file(state: u32) -> Result<Target, i64> {
 /// For a path that the disk could not follow to its end: what it leads to if its
 /// last part is a link on the disk to a file in `/dev`, `/sys` or `/proc`. The
 /// link has to hold an absolute path.
-#[cfg(not(test))]
 pub fn behind_link(dirfd: i32, path: u64) -> Option<Result<Target, i64>> {
     const SIZE: u64 = 20;
     const KIND: u64 = 56;
@@ -89,13 +81,7 @@ pub fn behind_link(dirfd: i32, path: u64) -> Option<Result<Target, i64>> {
     None
 }
 
-#[cfg(target_os = "none")]
 fn next_link(path: &[u8]) -> Option<u64> {
     // SAFETY: as for every path of the disk during a system call.
     unsafe { ext4_path::resolve_kernel(path, ext4_path::AT_FDCWD, false) }.ok()
-}
-
-#[cfg(not(any(test, target_os = "none")))]
-fn next_link(_: &[u8]) -> Option<u64> {
-    None
 }

@@ -248,3 +248,119 @@ pub const PAGING_RESULT_USER: u64 = 1 << 2;
 pub const PAGING_RESULT_NO_EXECUTE: u64 = 1 << 3;
 
 const _: () = assert!(size_of::<PagingResult>() == 32);
+
+/// The page allocator: its tables of free and owned ranges.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PageAllocatorInfo {
+    pub flags: u32,
+    pub last_error: u32,
+    pub free_range_count: u32,
+    pub free_range_capacity: u32,
+    pub owner_count: u32,
+    pub owner_capacity: u32,
+    pub total_pages: u64,
+    pub free_pages: u64,
+    pub owned_pages: u64,
+    pub free_ranges_pointer: u64,
+    pub owners_pointer: u64,
+    pub generation: u64,
+}
+
+/// What maps the pages of the allocator so that the kernel can reach them.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct PageAccessInfo {
+    pub flags: u32,
+    pub last_error: u32,
+    pub mapping_count: u32,
+    pub mapping_capacity: u32,
+    pub mappings_pointer: u64,
+    pub allocator_generation: u64,
+    pub virtual_address_bits: u32,
+    pub reserved: u32,
+}
+
+/// Pages that belong to one owner.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct PageOwnerRange {
+    pub base: u64,
+    pub page_count: u64,
+    pub owner_id: u32,
+    pub flags: u32,
+}
+
+/// How to get and give back a page for a page table.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct TableAllocContext {
+    pub allocate_page: u64,
+    pub allocate_cookie: u64,
+    pub release_page: u64,
+    pub release_cookie: u64,
+    pub flags: u32,
+    pub reserved: u32,
+}
+
+/// Where the page tables of a new root come from.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TableAllocCookie {
+    pub allocator_info: u64,
+    pub table_pages_pointer: u64,
+    pub table_capacity: u32,
+    pub table_count: u32,
+    pub flags: u32,
+    pub reserved: u32,
+}
+
+/// `MEMORY_USABLE_INFO` (48 bytes).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct MemoryUsableInfo {
+    pub flags: u32,
+    pub candidate_count: u32,
+    pub blocked_count: u32,
+    pub output_count: u32,
+    pub usable_bytes: u64,
+    pub page_count: u64,
+    pub ranges_pointer: u64,
+    pub ranges_capacity: u32,
+    pub reserved0: u32,
+}
+
+/// `PAGING_SPACE_MAP_REQUEST` (32 bytes).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MapRequest {
+    pub virtual_base: u64,
+    pub physical_base: u64,
+    pub page_count: u64,
+    pub owner_id: u32,
+    pub map_flags: u32,
+}
+
+/// What finds a page table through the direct map.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DirectMapResolverContext {
+    pub plan_info: u64,
+    pub install_info: u64,
+    pub flags: u32,
+    pub reserved: u32,
+}
+
+const _: () = {
+    assert!(size_of::<PageAllocatorInfo>() == 72);
+    assert!(size_of::<PageAccessInfo>() == 40);
+    assert!(size_of::<TableAllocCookie>() == 32);
+    assert!(size_of::<DirectMapResolverContext>() == 24);
+    assert!(size_of::<TableAllocContext>() == 40);
+    assert!(size_of::<MapRequest>() == 32);
+    assert!(size_of::<MemoryUsableInfo>() == 48);
+    assert!(size_of::<PageOwnerRange>() == 24);
+    assert!(offset_of!(PageAllocatorInfo, generation) == 64);
+    assert!(offset_of!(MemoryUsableInfo, usable_bytes) == 16);
+    assert!(offset_of!(MemoryUsableInfo, ranges_pointer) == 32);
+};

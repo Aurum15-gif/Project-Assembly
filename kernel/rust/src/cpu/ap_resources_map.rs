@@ -180,33 +180,10 @@ pub const PAGE_OWNER_AP_CPU_LOCAL: u32 = 7;
 const GUARD_OWNER_AP_STACK: u32 = 1;
 const GUARD_RESERVATION_VALID: u32 = 1;
 
-/// `PAGING_GUARD_RESERVATION`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct GuardReservation {
-    pub guard_virtual_base: u64,
-    pub stack_virtual_base: u64,
-    pub stack_page_count: u64,
-    pub launch_generation: u64,
-    pub apic_id: u32,
-    pub owner_id: u32,
-    pub virtual_address_bits: u32,
-    pub flags: u32,
-    pub reserved: u32,
-    pub reserved2: u32,
-}
-const _: () = assert!(core::mem::size_of::<GuardReservation>() == 56);
+use crate::mm::guard_registry::PagingGuardReservation;
+const _: () = assert!(core::mem::size_of::<PagingGuardReservation>() == 56);
 
-/// `PAGING_SPACE_MAP_REQUEST`.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct MapRequest {
-    pub virtual_base: u64,
-    pub physical_base: u64,
-    pub page_count: u64,
-    pub owner_id: u32,
-    pub map_flags: u32,
-}
+use crate::mm::records::MapRequest;
 
 /// Kernel services the mapping transaction depends on.
 pub trait Platform {
@@ -220,8 +197,8 @@ pub trait Platform {
     fn register(&mut self, info: u64, context: u64, request: &MapRequest) -> u32;
     /// `paging_space_unmap_page`.
     fn unmap(&mut self, info: u64, unmap_context: u64, virtual_address: u64, owner: u32) -> u32;
-    fn guard_reserve(&mut self, info: u64, context: u64, reservation: &GuardReservation) -> u32;
-    fn guard_release(&mut self, info: u64, context: u64, reservation: &GuardReservation) -> u32;
+    fn guard_reserve(&mut self, info: u64, context: u64, reservation: &PagingGuardReservation) -> u32;
+    fn guard_release(&mut self, info: u64, context: u64, reservation: &PagingGuardReservation) -> u32;
 }
 
 // SAFETY (all helpers): callers pass addresses inside records validated to
@@ -618,7 +595,7 @@ unsafe fn reserve_guard(job: &Job, req: u64, platform: &mut impl Platform) -> Re
     let guard = job.stack_virtual.checked_sub(PAGE).ok_or(STATUS_GUARD)?;
     // SAFETY: validated record and request.
     let reservation = unsafe {
-        GuardReservation {
+        PagingGuardReservation {
             guard_virtual_base: guard,
             stack_virtual_base: job.stack_virtual,
             stack_page_count: job.stack_pages,
@@ -881,7 +858,7 @@ fn rollback(t: u64, info: u64, adapter: u64, status: u32, platform: &mut impl Pl
         if target == 0 {
             return fail(SPACE_ERROR_LEDGER);
         }
-        let reservation = GuardReservation {
+        let reservation = PagingGuardReservation {
             guard_virtual_base: guard,
             stack_virtual_base: stack_virtual,
             stack_page_count: r64(t + txn::STACK_PAGE_COUNT),
@@ -907,7 +884,7 @@ fn rollback(t: u64, info: u64, adapter: u64, status: u32, platform: &mut impl Pl
 
 #[cfg(target_os = "none")]
 pub(crate) mod kernel {
-    use super::{map, GuardReservation, MapRequest, Platform, MODE_INITIAL};
+    use super::{map, PagingGuardReservation, MapRequest, Platform, MODE_INITIAL};
 
     use crate::mm::guard_registry::{paging_guard_release, paging_guard_reserve};
     use crate::mm::space_checks::kernel::paging_space_validate_pair;
@@ -948,11 +925,11 @@ pub(crate) mod kernel {
             // SAFETY: validated paging space and unmap context.
             unsafe { paging_space_unmap_page(info, unmap, va, owner) }
         }
-        fn guard_reserve(&mut self, info: u64, context: u64, reservation: &GuardReservation) -> u32 {
+        fn guard_reserve(&mut self, info: u64, context: u64, reservation: &PagingGuardReservation) -> u32 {
             // SAFETY: validated paging space.
             unsafe { paging_guard_reserve(info, context, reservation as *const _ as u64) }
         }
-        fn guard_release(&mut self, info: u64, context: u64, reservation: &GuardReservation) -> u32 {
+        fn guard_release(&mut self, info: u64, context: u64, reservation: &PagingGuardReservation) -> u32 {
             // SAFETY: validated paging space.
             unsafe { paging_guard_release(info, context, reservation as *const _ as u64) }
         }
@@ -1096,8 +1073,8 @@ mod tests {
         guard_release_error: u32,
         registered: Vec<MapRequest>,
         unmapped: Vec<(u64, u32)>,
-        reserves: Vec<GuardReservation>,
-        releases: Vec<GuardReservation>,
+        reserves: Vec<PagingGuardReservation>,
+        releases: Vec<PagingGuardReservation>,
         interrupts: bool,
     }
 
@@ -1141,11 +1118,11 @@ mod tests {
             self.unmapped.push((va, owner));
             0
         }
-        fn guard_reserve(&mut self, _: u64, _: u64, reservation: &GuardReservation) -> u32 {
+        fn guard_reserve(&mut self, _: u64, _: u64, reservation: &PagingGuardReservation) -> u32 {
             self.reserves.push(*reservation);
             0
         }
-        fn guard_release(&mut self, _: u64, _: u64, reservation: &GuardReservation) -> u32 {
+        fn guard_release(&mut self, _: u64, _: u64, reservation: &PagingGuardReservation) -> u32 {
             self.releases.push(*reservation);
             self.guard_release_error
         }

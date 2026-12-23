@@ -57,6 +57,3 @@ pub mod smp_gate;
 pub mod smp_membership;
 pub mod guard_ledger;
 pub mod guard_registry;
-
-#[cfg(not(test))]
-pub mod aperture_registry;

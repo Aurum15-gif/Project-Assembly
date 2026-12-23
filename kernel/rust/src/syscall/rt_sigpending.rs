@@ -5,16 +5,13 @@ pub const SIGSET_BYTES: u64 = 8;
 const ERRNO_EFAULT: i64 = -14;
 const ERRNO_EINVAL: i64 = -22;
 
-extern "sysv64" {
-    fn kernel_user_range_writable(address: u64, length: u64) -> u32;
-}
+use crate::elf64::plan_query::kernel_user_range_writable;
 
 pub(super) fn pending(output: u64, size: u64) -> i64 {
     if size > SIGSET_BYTES {
         return ERRNO_EINVAL;
     }
-    // SAFETY: the current task's plan stays fixed during the check and store.
-    if size != 0 && unsafe { kernel_user_range_writable(output, size) } == 0 {
+    if size != 0 && kernel_user_range_writable(output, size) == 0 {
         return ERRNO_EFAULT;
     }
     // SAFETY: every nonempty output has been checked in full.

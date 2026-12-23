@@ -482,9 +482,7 @@ pub(crate) mod kernel {
     use crate::storage::{apic_info_record, lapic_mapping_status, paging_smp_info_record};
 
     use crate::cpu::apic::apic_prepare_startup_sequence;
-    extern "sysv64" {
-        fn paging_global_lock_is_owned() -> u32;
-    }
+    use crate::mm::paging_smp_lock::paging_global_lock_is_owned;
 
     const SMP_INFO_ONLINE_COUNT: u64 = 12;
 

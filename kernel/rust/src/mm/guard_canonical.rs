@@ -7,7 +7,6 @@
 /// RDI = base, RSI = nonzero byte length, EDX = 48/57 canonical width.
 /// EAX = 1 only when the inclusive final byte and base are canonical and stay
 /// in the same canonical half; otherwise EAX = 0.
-#[no_mangle]
 pub extern "sysv64" fn paging_guard_canonical_range(
     base: u64,
     length: u64,

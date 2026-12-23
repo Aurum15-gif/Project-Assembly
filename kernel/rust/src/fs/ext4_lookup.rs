@@ -180,7 +180,6 @@ unsafe fn lookup_ram_directory(
 /// # Safety
 /// The BSP owns this mounted namespace and its pinned parent directory.
 /// The kernel root, mount callbacks and scratch page are available.
-#[cfg(not(test))]
 pub(super) unsafe fn discover_missing_row(namespace: u64, parent: u64, inode: u32) -> u64 {
     // SAFETY: each attempt validates the directory references and inode
     // before publishing a row. No failed attempt advances the high-water mark.
@@ -197,7 +196,6 @@ pub(super) unsafe fn discover_missing_row(namespace: u64, parent: u64, inode: u3
     }
 }
 
-#[cfg(not(test))]
 unsafe fn namespace_lookup_inner(
     namespace: u64,
     start: u64,
@@ -556,7 +554,6 @@ unsafe fn namespace_lookup_inner(
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -642,8 +639,6 @@ mod tests {
 /// two writable PATH_MAX halves disjoint from the namespace and input path;
 /// output is writable for one qword. The kernel root is active. If the search-permission flag is set,
 /// the seventh argument is a valid SysV64 callback.
-#[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn ext4_namespace_lookup(
     namespace: u64,
     start: u64,

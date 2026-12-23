@@ -10,24 +10,18 @@ const ERRNO_EFAULT: i64 = -14;
 
 use super::IrqFrame;
 
+#[cfg(not(target_os = "none"))]
 const PAGE_ALLOCATOR_INFO_SIZE: usize = 72;
 const TOTAL_PAGES_OFFSET: usize = 24;
 #[cfg(not(target_os = "none"))]
 const FREE_PAGES_OFFSET: usize = 32;
 
-extern "sysv64" {
-    fn kernel_user_range_writable(address: u64, length: u64) -> u32;
-}
+use crate::elf64::plan_query::kernel_user_range_writable;
 
-extern "C" {
-    static mut kernel_tsc_base: u64;
-    static mut kernel_tsc_hz: u64;
-}
+use crate::cpu::timekeeping::{kernel_tsc_base, kernel_tsc_hz};
 
 #[cfg(target_os = "none")]
-extern "C" {
-    static mut page_allocator_info_record: [u8; PAGE_ALLOCATOR_INFO_SIZE];
-}
+use crate::storage::page_allocator_info_record;
 
 #[cfg(not(target_os = "none"))]
 static mut HOST_PAGE_ALLOCATOR_INFO: [u8; PAGE_ALLOCATOR_INFO_SIZE] =
@@ -108,8 +102,7 @@ pub fn read_from_frame(frame: &IrqFrame) -> i64 {
     sysinfo_with_hooks(
         frame.rdi,
         |address, length| {
-            // SAFETY: the kernel range checker validates the complete user output.
-            unsafe { kernel_user_range_writable(address, length) != 0 }
+            kernel_user_range_writable(address, length) != 0
         },
         || {
             // SAFETY: these globals are kernel-owned. The allocator ABI is a

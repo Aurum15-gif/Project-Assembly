@@ -31,5 +31,4 @@ mod settings;
 mod signals;
 mod stack_guards;
 mod startup;
-mod table_windows;
 mod vectors;

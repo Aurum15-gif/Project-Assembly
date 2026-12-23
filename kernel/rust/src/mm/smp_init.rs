@@ -215,15 +215,11 @@ pub(crate) mod kernel {
 
     pub static PAGING_SMP_INIT_FAILURE_STAGE: AtomicU32 = AtomicU32::new(0);
     pub static PAGING_SMP_INIT_FAILURE_STATUS: AtomicU32 = AtomicU32::new(0);
-    #[no_mangle]
-    pub static paging_smp_global_info_pointer: AtomicU64 = AtomicU64::new(0);
+    pub static PAGING_SMP_GLOBAL_INFO_POINTER: AtomicU64 = AtomicU64::new(0);
 
     use crate::cpu::cpuid::paging_smp_current_apic_id;
     use crate::mm::root_set_validate::kernel::paging_root_set_validate_locked;
-    extern "sysv64" {
-        fn paging_global_lock_try_acquire() -> u32;
-        fn paging_global_lock_release();
-    }
+    use crate::mm::paging_smp_lock::{paging_global_lock_release, paging_global_lock_try_acquire};
 
     // Keep references to the three exported ABI words RIP-relative.
     macro_rules! word {
@@ -261,7 +257,7 @@ pub(crate) mod kernel {
             unsafe { paging_root_set_validate_locked(roots) != 0 }
         }
         fn publish(&self, info: u64) {
-            word!(paging_smp_global_info_pointer, AtomicU64).store(info, Ordering::Release);
+            word!(PAGING_SMP_GLOBAL_INFO_POINTER, AtomicU64).store(info, Ordering::Release);
         }
         fn release(&self) {
             // SAFETY: only the acquiring BSP executes this path.

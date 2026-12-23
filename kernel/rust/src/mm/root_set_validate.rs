@@ -226,9 +226,7 @@ unsafe fn smp_root(p: &impl ValidatePlatform, smp: u64, physical: u64, generatio
 pub(crate) mod kernel {
     use super::ValidatePlatform;
 
-    extern "sysv64" {
-        fn paging_global_lock_is_owned() -> u32;
-    }
+    use crate::mm::paging_smp_lock::paging_global_lock_is_owned;
 
     pub(crate) struct Kernel;
 

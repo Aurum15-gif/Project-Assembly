@@ -12,13 +12,9 @@ pub const SYS_GETRESGID: u64 = 120;
 const ERRNO_EFAULT: i64 = -14;
 const ERRNO_EINVAL: i64 = -22;
 
-extern "sysv64" {
-    fn kernel_user_range_writable(address: u64, length: u64) -> u32;
-}
+use crate::elf64::plan_query::kernel_user_range_writable;
 
-extern "C" {
-    static mut kernel_user_ids: [u32; 6];
-}
+use crate::storage::kernel_user_ids;
 
 #[inline]
 fn kernel_ids_pointer() -> *const u32 {

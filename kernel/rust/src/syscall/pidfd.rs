@@ -78,7 +78,6 @@ fn check_open(pid: i32, flags: u32) -> Result<u32, i64> {
 }
 
 /// `pidfd_open(pid, flags)`. The descriptor is always close-on-exec.
-#[cfg(not(test))]
 pub(super) fn open(pid: u64, flags: u64) -> i64 {
     let flags = flags as u32;
     match check_open(pid as i32, flags).and_then(Handle::find) {

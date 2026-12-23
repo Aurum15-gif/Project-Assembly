@@ -57,11 +57,9 @@ fn classify_descriptor(state: u32) -> Result<ReadKind, i64> {
     Ok(ReadKind::Invalid)
 }
 
-#[cfg(not(test))]
 use super::{plan_query::kernel_user_range_writable, IrqFrame};
 
 /// Run the Linux read(2) descriptor routing on the current syscall arguments.
-#[cfg(not(test))]
 pub fn kernel_user_read(frame: &mut IrqFrame) -> i64 {
     // Linux declares fd as an unsigned 32-bit argument.
     let descriptor = u64::from(frame.rdi as u32);
@@ -144,5 +142,4 @@ mod tests {
             Ok(ReadKind::PipeRead)
         );
     }
-
 }

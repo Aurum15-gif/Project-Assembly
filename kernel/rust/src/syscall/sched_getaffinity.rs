@@ -37,9 +37,7 @@ where
     CPUMASK_BYTES as i64
 }
 
-extern "sysv64" {
-    fn kernel_user_range_writable(address: u64, length: u64) -> u32;
-}
+use crate::elf64::plan_query::kernel_user_range_writable;
 
 pub extern "sysv64" fn kernel_user_sched_getaffinity(
     pid: u64,

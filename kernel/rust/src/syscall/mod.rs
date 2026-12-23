@@ -1,7 +1,6 @@
 //! Linux system calls.
 
 pub(crate) use crate::elf64::{plan, plan_query};
-#[cfg(not(test))]
 pub(crate) use crate::fs::{
     ext4_directory, ext4_entries, ext4_growth, ext4_mutation, ext4_path, ext4_permissions, ext4_rows, ext4_stream, ext4_times,
     ext4_user,
@@ -56,11 +55,8 @@ pub mod sigaltstack;
 pub mod getrandom;
 pub mod getcwd;
 pub mod getdents64;
-#[cfg(not(test))]
 pub mod stat;
-#[cfg(not(test))]
 pub mod attributes;
-#[cfg(not(test))]
 pub mod directory_entries;
 pub mod adjtimex;
 pub mod prctl_name;
@@ -99,7 +95,6 @@ pub mod sched_rr_interval;
 pub mod rt_sigpending;
 pub mod signal_state;
 pub mod system_admin;
-#[cfg(not(test))]
 pub mod unavailable;
 pub mod ioprio;
 pub mod priority;

@@ -270,9 +270,7 @@ pub(crate) mod kernel {
 
     use crate::cpu::ap_trampoline_validate::kernel::ap_trampoline_validate_root;
     use crate::mm::page_access::page_access_owner_contains;
-    extern "sysv64" {
-        fn paging_global_lock_is_owned() -> u32;
-    }
+    use crate::mm::paging_smp_lock::paging_global_lock_is_owned;
 
     struct Kernel;
 

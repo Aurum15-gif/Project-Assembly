@@ -272,23 +272,20 @@ impl super::ext4_original::Platform for NamespacePlatform {
         inode: u64,
         name: u64,
         length: u32,
-        stream: &super::ext4_original::DirectoryStream,
+        stream: &super::ext4_directory::DirectoryStream,
     ) -> i64 {
         if inode == 0 || name == 0 {
             return -5;
         }
-        // SAFETY: the stream ABI is shared with ext4_directory.rs; both records
-        // remain live for this synchronous call.
-        unsafe extern "sysv64" {
-            fn ext4_directory_stream_lookup(
-                inode: u64,
-                name: u64,
-                length: u32,
-                stream: *const super::ext4_original::DirectoryStream,
-            ) -> i64;
+        // SAFETY: the caller has a full inode record and `length` bytes of the
+        // name, and nothing else uses the scratch page.
+        unsafe {
+            super::ext4_directory::stream_lookup(
+                core::slice::from_raw_parts(inode as *const u8, 128),
+                core::slice::from_raw_parts(name as *const u8, length as usize),
+                stream,
+            )
         }
-        // SAFETY: caller-supplied namespace records and callbacks remain live.
-        unsafe { ext4_directory_stream_lookup(inode, name, length, stream) }
     }
 }
 

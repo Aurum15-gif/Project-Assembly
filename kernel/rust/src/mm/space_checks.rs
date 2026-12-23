@@ -1,5 +1,4 @@
-//! Paging-space record checks shared by the space, guard, aperture and root
-//! modules.
+//! Paging-space record checks shared by the space, guard and root modules.
 //!
 //! Many callers keep values in caller-saved registers across these calls, so each export is a
 //! naked shim that preserves every register except RAX around the Rust body.

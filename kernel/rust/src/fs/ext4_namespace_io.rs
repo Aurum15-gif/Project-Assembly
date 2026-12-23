@@ -1,8 +1,7 @@
 //! Initial ext4 namespace block and inode callbacks.
 //!
 //! These adapters connect the ext4 inode/extent reader to the existing
-//! pinned namespace builder. The NVMe BAR0 value is passed explicitly through
-//! the reader's RBX-preserving callback trampoline.
+//! pinned namespace builder.
 
 #[cfg(target_os = "none")]
 use crate::bus::nvme::kernel::ext4_cached_read_block;
@@ -113,7 +112,6 @@ unsafe extern "sysv64" fn ext4_load_inode_with_bar0(
 /// # Safety
 /// Called only by the serialized namespace builder with a mounted inode number.
 #[cfg(target_os = "none")]
-#[no_mangle]
 pub unsafe extern "sysv64" fn ext4_namespace_read_inode(inode: u32) -> u64 {
     // SAFETY: forwards the namespace's pinned inode number and the BSP's
     // discovered BAR0 to the same inode-reader implementation used at boot.
@@ -136,8 +134,7 @@ unsafe fn map_inode_block(inode: u64, logical: u32, bar0: u64) -> i64 {
         core::slice::from_raw_parts(inode as *const u8, INODE_PREFIX_BYTES)
     };
     let symbols = namespace_symbols();
-    // SAFETY: the extent reader uses its own page-aligned scratch and restores
-    // RBX around each cached NVMe read callback.
+    // SAFETY: the extent reader uses its own page-aligned scratch.
     unsafe {
         ext4_extents::map_extent_block(
             inode_bytes,
@@ -155,7 +152,6 @@ unsafe fn map_inode_block(inode: u64, logical: u32, bar0: u64) -> i64 {
 /// # Safety
 /// inode is a live inode record and destination is a writable aligned block.
 #[cfg(target_os = "none")]
-#[no_mangle]
 pub unsafe extern "sysv64" fn ext4_namespace_copy_block(
     inode: u64,
     logical: u32,
@@ -178,15 +174,9 @@ pub unsafe extern "sysv64" fn ext4_namespace_copy_block(
     }
 
     let scratch = symbols.data_block;
-    // SAFETY: ext4_data_block is a page-aligned kernel scratch page. call_read
-    // sets and restores RBX to bar0 around the NVMe callback.
+    // SAFETY: ext4_data_block is a page-aligned kernel scratch page.
     let status = unsafe {
-        ext4_extents::call_read(
-            scratch,
-            mapped as u64,
-            symbols.cached_read_block,
-            bar0,
-        )
+        (symbols.cached_read_block)(scratch, mapped as u64, bar0)
     };
     let result = namespace_copy_result(mapped, Some(status));
     if result != 0 {

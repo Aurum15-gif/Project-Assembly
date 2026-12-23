@@ -16,18 +16,10 @@ const NODE_SIZE_OFFSET: u64 = 20;
 const NODE_KIND_REGULAR: u32 = 1;
 const O_ACCMODE: u32 = 3;
 
-#[cfg(not(test))]
-unsafe extern "C" {
-    static mut kernel_user_ext4_files: u8;
-}
+use crate::storage::kernel_user_ext4_files;
 
-#[cfg(not(test))]
-unsafe extern "sysv64" {
-    fn ext4_user_materialize_row(row: u64) -> i64;
-    fn ext4_user_resize_file(row: u64, size: usize) -> i64;
-}
+use crate::fs::ext4_user::{ext4_user_materialize_row, ext4_user_resize_file};
 
-#[cfg(not(test))]
 #[inline]
 fn ext4_files_pointer() -> *mut u8 {
     address!(kernel_user_ext4_files, *mut u8)
@@ -73,7 +65,6 @@ fn request_end(mode: u32, offset: u64, length: u64) -> Result<u64, i64> {
 
 const ERRNO_EFBIG: i64 = -27;
 
-
 #[inline]
 const fn writable_open_flags(flags: u32) -> bool {
     matches!(flags & O_ACCMODE, 1 | 2)
@@ -89,21 +80,18 @@ const fn target_size(old_size: u64, request_end: u64) -> u64 {
     }
 }
 
-#[cfg(not(test))]
 #[inline]
 unsafe fn read_u32(address: u64) -> u32 {
     // SAFETY: caller checks the descriptor or node row and field offset.
     unsafe { core::ptr::read_unaligned(address as *const u32) }
 }
 
-#[cfg(not(test))]
 #[inline]
 unsafe fn read_u64(address: u64) -> u64 {
     // SAFETY: caller checks the descriptor row and field offset.
     unsafe { core::ptr::read_unaligned(address as *const u64) }
 }
 
-#[cfg(not(test))]
 fn descriptor_record(index: usize) -> Result<u64, i64> {
     if index >= fd_table::EXT4_FD_COUNT {
         return Err(ERRNO_EBADF);
@@ -115,7 +103,6 @@ fn descriptor_record(index: usize) -> Result<u64, i64> {
     base.checked_add(offset as u64).ok_or(ERRNO_EIO)
 }
 
-#[cfg(not(test))]
 fn fallocate_file(fd: u64, mode: u64, offset: u64, length: u64) -> i64 {
     let fd = u64::from(fd as u32);
     let state = fd_table::kernel_user_fd_state_impl(fd);
@@ -204,7 +191,6 @@ fn fallocate_file(fd: u64, mode: u64, offset: u64, length: u64) -> i64 {
 ///
 /// # Safety
 /// frame must point to the current writable kernel-owned IRQ frame.
-#[cfg(not(test))]
 pub unsafe extern "sysv64" fn kernel_user_fallocate_compat(frame: *mut IrqFrame) -> u32 {
     if frame.is_null() {
         return 0;
@@ -247,7 +233,6 @@ mod tests {
             Ok(6)
         );
     }
-
 
     #[test]
     fn regular_file_rows_exclude_the_directory_description_slots() {
