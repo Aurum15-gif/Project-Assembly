@@ -4,6 +4,7 @@ use super::fault::{self, Fault, SIGSEGV};
 use super::signal_frame::{information, places, SignalFrame, FRAME_SIZE};
 use super::*;
 use crate::syscall::mapping::Records;
+use crate::syscall::crash_report;
 use crate::syscall::seccomp::{self, Verdict};
 use crate::fs::ext4_user::save_in_background;
 use crate::irq_frame::IrqFrame;
@@ -794,6 +795,9 @@ pub fn take_fault(frame: &mut IrqFrame, fault: &Fault) -> Option<Next> {
     }
     if table.current().pid == INIT {
         return None;
+    }
+    if fault.call.is_none() {
+        crash_report::report(fault, frame.rip);
     }
     Some(go_on(table, frame, Err(End { status: ending, alone: false }), false))
 }
