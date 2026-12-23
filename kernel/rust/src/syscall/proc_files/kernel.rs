@@ -88,7 +88,8 @@ impl Subject {
     fn state(&self) -> u8 {
         match self.shown.state {
             State::Zombie(_) | State::Ended(_) | State::Free => b'Z',
-            State::Ready => b'R',
+            State::Ready | State::Arrived(_) => b'R',
+            State::Disk(..) => b'D',
             _ => b'S',
         }
     }

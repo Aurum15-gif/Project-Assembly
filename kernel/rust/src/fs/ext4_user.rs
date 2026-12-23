@@ -655,6 +655,13 @@ pub unsafe extern "sysv64" fn ext4_user_read_for_call(
     unsafe { ext4_user_read_range(row, offset, count, destination) }
 }
 
+/// Take what the disk has read for the programs.
+#[cfg(target_os = "none")]
+pub(crate) fn poll_reads() {
+    // SAFETY: the BSP owns the live process, and only the queue is used.
+    unsafe { with_kernel_root(|| crate::bus::nvme::kernel::poll()) }
+}
+
 /// How many blocks to read ahead beyond what is wanted.
 #[cfg(target_os = "none")]
 const AHEAD: u64 = 16;
@@ -669,7 +676,7 @@ unsafe fn read_piece(
     (ns, row, bounce): (u64, u64, u64), at: u64, count: u64, end: u64, start: u64, patience: Patience,
 ) -> Option<i64> {
     use crate::bus::nvme::kernel as disk;
-    use crate::process::kernel::{disk_attempts, time};
+    use crate::process::kernel::{disk_attempts, need_block, time};
     // After so many, blocks that share a slot of the cache displace each other.
     const MOST_ATTEMPTS: u32 = 32;
     let second = super::ext4_times::ticks_per_second();
@@ -711,6 +718,7 @@ unsafe fn read_piece(
                 return Some(read(at, count));
             }
             if is_late() {
+                need_block(missed.block);
                 return None;
             }
             // SAFETY: this runs on the kernel root.

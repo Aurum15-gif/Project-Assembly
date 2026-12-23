@@ -24,6 +24,11 @@ pub enum State {
     Ready,
     /// Make the system call again once `Table::changes` differs from this.
     Retry(u64, u64),
+    /// Waits for this block of the disk, to make a system call again or else to
+    /// repeat an instruction.
+    Disk(u64, bool),
+    /// The block has arrived.
+    Arrived(bool),
     /// Continue at this processor time. A signal ends the sleep earlier; the
     /// time that was left then goes to this address, unless it is zero.
     Sleeping(u64, u64),
@@ -208,6 +213,10 @@ pub struct Table {
     /// The entries from this one on have not been needed yet.
     used: usize,
     current: usize,
+    /// The last one that ran because it was its turn.
+    turn: usize,
+    /// The running one goes before the others because its block has arrived.
+    is_ahead: bool,
     last_pid: u32,
     /// Counts completed system calls. Nothing else can end a wait.
     pub changes: u64,
@@ -220,13 +229,14 @@ pub struct Table {
 impl Table {
     /// Unused until `reset`; all zero, so that it takes no room in the image.
     pub const EMPTY: Self =
-        Self { processes: [Process::NONE; PROCESSES], used: 0, current: 0, last_pid: 0, changes: 0, sent: 0, created: 0 };
+        Self { processes: [Process::NONE; PROCESSES], used: 0, current: 0, turn: 0, is_ahead: false, last_pid: 0, changes: 0, sent: 0, created: 0 };
 
     /// Only the first process exists, and it is running.
     pub fn reset(&mut self) {
         // In place, as the table is too large for the stack.
         self.processes.iter_mut().for_each(|process| *process = Process::NONE);
         (self.used, self.current, self.changes, self.sent, self.created) = (1, 0, 0, 0, 0);
+        (self.turn, self.is_ahead) = (0, false);
         self.last_pid = INIT;
         if let Some(first) = self.processes.first_mut() {
             *first = Process::FIRST;
@@ -582,20 +592,60 @@ impl Table {
         moved
     }
 
-    /// Choose the next process, in turn, and make it the running one.
+    /// Note which blocks have arrived. Returns whether a thread waits to use one,
+    /// and `None` if no thread needs the disk.
+    pub fn note_arrivals(&mut self, is_reading: impl Fn(u64) -> bool) -> Option<bool> {
+        let mut any = None;
+        for process in self.used_mut() {
+            if let State::Disk(block, is_call) = process.state {
+                if !is_reading(block) {
+                    process.state = State::Arrived(is_call);
+                }
+            }
+            any = match process.state {
+                State::Arrived(_) => Some(true),
+                State::Disk(..) => any.or(Some(false)),
+                _ => any,
+            };
+        }
+        any
+    }
+
+    pub fn waits_for_disk(&self) -> bool {
+        self.processes.iter().take(self.used).any(|process| matches!(process.state, State::Disk(..) | State::Arrived(_)))
+    }
+
+    /// Whether the running thread was put before those whose turn it was.
+    pub fn is_ahead_of_turn(&self) -> bool {
+        self.is_ahead
+    }
+
+    /// Choose the next process, in turn, and make it the running one. One whose
+    /// block has arrived goes first, but not after another such one, so that the
+    /// others have their turns.
     /// Returns the state it was in, or `None` while nobody can run. After
     /// `Retry` it has to make its system call again, and after `Sleeping` it
     /// may have to go on sleeping. After `Futex` nobody has woken it: its time
     /// is over or a signal has come.
     pub fn switch(&mut self, now: u64) -> Option<State> {
+        if !self.is_ahead {
+            for step in 1..=self.used {
+                let Some(index) = (self.turn + step).checked_rem(self.used) else { break };
+                let Some(process) = self.processes.get_mut(index) else { continue };
+                if let State::Arrived(_) = process.state {
+                    (self.current, self.is_ahead) = (index, true);
+                    return Some(core::mem::replace(&mut process.state, State::Ready));
+                }
+            }
+        }
         for step in 1..=self.used {
-            let Some(index) = (self.current + step).checked_rem(self.used) else { break };
+            let Some(index) = (self.turn + step).checked_rem(self.used) else { break };
             let Some(&thread) = self.processes.get(index) else { continue };
             let signalled = matches!(thread.state, State::Sleeping(..) | State::Futex(..))
                 && self.signals_for(&thread) & !thread.blocked != 0;
             let Some(process) = self.processes.get_mut(index) else { continue };
             let before = match process.state {
-                State::Ready | State::Woken => process.state,
+                State::Ready | State::Woken | State::Arrived(_) => process.state,
                 State::Retry(seen, until) if seen != self.changes || now >= until => process.state,
                 State::Sleeping(until, _) if now >= until => State::Ready,
                 State::Futex(_, _, until) if now >= until => process.state,
@@ -603,7 +653,7 @@ impl Table {
                 _ => continue,
             };
             process.state = State::Ready;
-            self.current = index;
+            (self.current, self.turn, self.is_ahead) = (index, index, false);
             return Some(before);
         }
         None
@@ -726,6 +776,40 @@ mod tests {
         table.changes += 1;
         assert!(matches!(table.switch(10), Some(State::Retry(..))));
         assert_eq!(table.current().pid, 1);
+    }
+
+    #[test]
+    fn who_waited_for_the_disk_goes_first_but_not_twice() {
+        let mut table = table();
+        for pid in 2..=4 {
+            assert_eq!(table.add_child(Process::NONE), Some(pid));
+        }
+        run(&mut table, 3);
+        table.current_mut().unwrap().state = State::Disk(70, true);
+        assert_eq!(table.note_arrivals(|block| block == 70), Some(false));
+        let mut order = Vec::new();
+        for _ in 0..3 {
+            assert_eq!(table.switch(0), Some(State::Ready));
+            order.push(table.current().pid);
+        }
+        assert_eq!(order, [4, 1, 2]);
+        // Its data keeps arriving at once. The others run in between, and it has
+        // a turn of its own.
+        order.clear();
+        table.used_mut()[2].state = State::Disk(71, false);
+        for _ in 0..8 {
+            table.note_arrivals(|_| false);
+            let before = table.switch(0).unwrap();
+            order.push(table.current().pid);
+            if table.current().pid == 3 {
+                assert_eq!(before, State::Arrived(false));
+                table.current_mut().unwrap().state = State::Disk(72, false);
+            }
+        }
+        assert_eq!(order, [3, 3, 3, 4, 3, 1, 3, 2]);
+        table.used_mut()[2].state = State::Ready;
+        assert!(!table.waits_for_disk());
+        assert_eq!(table.note_arrivals(|_| true), None);
     }
 
     #[test]

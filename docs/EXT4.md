@@ -54,9 +54,12 @@ success. The BSP serializes the cache with its NVMe queue.
 of a mapped page do not wait for a missing block. The device puts it straight into
 its slot of the cache, together with up to 31 blocks that follow: all that the
 call wants, and 16 beyond. The program looks again for a quarter of a
-millisecond, which a fast disk needs at most. Then others have their turn, and the
-system call or instruction is repeated. Signals wait until such a call has ended,
-as on Linux. The block tag appears when the read ends, unless the block was written
+millisecond, which a fast disk needs at most. Then others have their turn until
+the block has arrived, which the kernel looks for at each timer interrupt and
+system call that ends a turn. Whoever waited for it goes next, but not twice in a
+row, so that programs that compute have their turns too. The system call or
+instruction is then repeated. Signals wait until such a call has ended, as on
+Linux. The block tag appears when the read ends, unless the block was written
 meanwhile. After 32 reads without progress, which happens if blocks displace each
 other, or if a read fails, the kernel waits for the disk as everywhere else.
 

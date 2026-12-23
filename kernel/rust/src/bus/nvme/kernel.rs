@@ -399,7 +399,7 @@ unsafe extern "sysv64" fn cached(page: *mut u8, block: u64, bar: u64) -> u32 {
 /// Why an operation failed that must not wait for the disk.
 #[derive(Clone, Copy)]
 pub struct Missed {
-    block: u64,
+    pub block: u64,
     /// Whether this attempt began the read, and none before.
     pub began: bool,
 }
@@ -417,6 +417,16 @@ pub fn without_waiting<T>(operation: impl FnOnce() -> T) -> (T, Option<Missed>) 
         let began = (address!(BEGAN) as *const bool).read();
         (result, (block != 0).then_some(Missed { block, began }))
     }
+}
+
+/// Whether this block is on its way to the cache.
+pub fn is_reading(block: u64) -> bool {
+    queue().is_reading(block)
+}
+
+/// Note everything that the device has done. The kernel's page root is live.
+pub fn poll() {
+    queue().poll(&mut Device::io(ext4_device_registers()));
 }
 
 /// Wait until the read of this block has ended, or `is_late`.
