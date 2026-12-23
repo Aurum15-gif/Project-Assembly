@@ -378,7 +378,7 @@ macro_rules! field {
         })+
     };
 }
-field!(u32, u64);
+field!(u16, u32, u64);
 
 pub fn get<T: Field>(table: &[u8], offset: usize) -> T {
     T::load(&table[offset..])

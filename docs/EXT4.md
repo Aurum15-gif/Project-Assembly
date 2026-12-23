@@ -34,7 +34,7 @@ a code `0xE401` to `0xE40A` (`Stage` in `ext4_boot.rs`).
 Anything from the disk is checked before it is used: directories completely, record by
 record, and extent trees along the way that is taken. A damaged directory gives `EIO`,
 never a part of the names. An inode number is only given to a new file if the disk says
-that it is free and no name leads to it; if that cannot be read, it counts as used.
+that it is free and no row has it; if that cannot be read, it counts as used.
 
 ### Room for contents
 

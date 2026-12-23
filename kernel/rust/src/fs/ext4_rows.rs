@@ -1,12 +1,10 @@
-//! Small read-only queries over the ext4 snapshot's `EXT4_NODE` rows.
+//! The `EXT4_NODE` rows of the ext4 snapshot: files whose metadata is in memory.
 //!
-//! * `ext4_namespace_find(RDI=namespace, ESI=inode) -> RAX=row|0`
-//! * `ext4_canonical_entry(RDI=row) -> RAX=directory record|0` resolves the
-//!   row's parent-relative entry cookie against the parent's backing bytes.
-//! * `ext4_symlink_metadata_target_valid(RDI=row, RSI=target) -> EAX=1|0`
-//! * `ext4_decode_row_metadata(RDI=namespace, RSI=row, RDX=inode record) -> EAX=status`
-//!
-//! Each export keeps every caller register except RAX.
+//! * `namespace_find` looks for the row of an inode.
+//! * `canonical_entry` resolves a row's parent-relative entry cookie against
+//!   the parent's backing bytes.
+//! * `ext4_decode_row_metadata` fills a row from an inode on the disk.
+//! * `ext4_discover_*_row` give an inode that a directory names a row.
 
 #[cfg(target_os = "none")]
 use crate::syscall::fd_table;
@@ -40,7 +38,7 @@ pub(super) const NAMESPACE_HAS_FILETYPE: u64 = 24;
 pub const NAMESPACE_RO_COMPAT: u64 = 28;
 pub const NAMESPACE_COUNT: u64 = 48;
 pub(super) const NAMESPACE_INODE_COUNT: u64 = 20;
-const NAMESPACE_READ_INODE: u64 = 32;
+pub(super) const NAMESPACE_READ_INODE: u64 = 32;
 pub const NAMESPACE_INODE_SIZE: u64 = 52;
 pub const NAMESPACE_NODES: u64 = 56;
 pub(super) const NODE_TIMES_BYTES: u64 = 48;
@@ -567,30 +565,6 @@ pub unsafe extern "sysv64" fn ext4_reclaim_metadata_rows(
     unsafe { reclaim_metadata_rows_inner(namespace, protected, desired, |_| false) }
 }
 
-/// Compatibility entry point for regular-row-only callers; the policy now
-/// reclaims regular/symlink metadata first and then eligible leaf directories.
-///
-/// # Safety
-/// Same contract as ext4_reclaim_metadata_rows.
-#[no_mangle]
-pub unsafe extern "sysv64" fn ext4_reclaim_regular_rows(
-    namespace: u64,
-    protected: u64,
-    desired: u32,
-) -> u32 {
-    // SAFETY: forwarded namespace and pin-map contract. The kernel's
-    // mapping predicate includes active and saved private-file VMAs.
-    #[cfg(target_os = "none")]
-    unsafe {
-        reclaim_metadata_rows_inner(namespace, protected, desired,
-            |row| unsafe { super::ext4_user::is_mapped(row) })
-    }
-    #[cfg(not(target_os = "none"))]
-    unsafe { reclaim_metadata_rows_inner(namespace, protected, desired, |_| false) }
-}
-
-
-
 #[cfg(target_os = "none")]
 macro_rules! kernel_symbol_pointer {
     ($symbol:ident, $pointer:ty) => {{
@@ -1079,173 +1053,14 @@ unsafe fn reclaim_unprotected_rows(namespace: u64) -> u32 {
     }
 }
 
-/// Reconcile sparse/deferred directory entries against the currently published
-/// namespace rows. Missing regular-file rows are permitted; every other
-/// nonzero directory entry must have a matching row and type.
+/// Read a regular inode byte range. Sparse blocks are zero-filled; an error
+/// after progress returns the short byte count, otherwise -EIO.
 ///
 /// # Safety
-/// namespace is a live, writable EXT4_NAMESPACE. The BSP serializes namespace
-/// access and original-directory callbacks.
-#[no_mangle]
-pub unsafe extern "sysv64" fn ext4_validate_sparse_rows(namespace: u64) -> u32 {
-    if namespace == 0 || namespace & 7 != 0 {
-        return 5;
-    }
-    let Some(namespace_end) = namespace.checked_add(NAMESPACE_BYTES) else {
-        return 5;
-    };
-    let Some(nodes) = namespace.checked_add(NAMESPACE_NODES) else {
-        return 5;
-    };
-    let Some(node_bytes) = u64::from(MAX_NODES).checked_mul(NODE_SIZE) else {
-        return 5;
-    };
-    let Some(nodes_end) = nodes.checked_add(node_bytes) else {
-        return 5;
-    };
-    if nodes_end > namespace_end {
-        return 5;
-    }
-
-    // SAFETY: namespace header is within its validated fixed-size extent.
-    let (count, block_size, inode_count, has_filetype) = unsafe {
-        (
-            r32(namespace + NAMESPACE_COUNT),
-            r32(namespace + NAMESPACE_BLOCK_SIZE),
-            r32(namespace + NAMESPACE_INODE_COUNT),
-            r32(namespace + NAMESPACE_HAS_FILETYPE) != 0,
-        )
-    };
-    if count > MAX_NODES || !(1024..=4096).contains(&block_size)
-        || !block_size.is_power_of_two()
-    {
-        return 5;
-    }
-
-    let mut platform = super::ext4_reference::NamespacePlatform;
-    let scratch = super::ext4_original::Platform::scratch(&mut platform);
-    if scratch == 0 || scratch & 4095 != 0
-        || checked_directory_block_pointer(scratch, 0, block_size).is_none()
-    {
-        return 5;
-    }
-
-    let mut index = 0u64;
-    while index < u64::from(count) {
-        let Some(displacement) = index.checked_mul(NODE_SIZE) else {
-            return 5;
-        };
-        let Some(row) = nodes.checked_add(displacement) else {
-            return 5;
-        };
-        // SAFETY: row is a complete slot in the checked published-row prefix.
-        let (kind, size, data) = unsafe {
-            (
-                r32(row + node::KIND),
-                r32(row + node::SIZE),
-                r64(row + node::DATA),
-            )
-        };
-        if kind != KIND_DIRECTORY {
-            index += 1;
-            continue;
-        }
-        if size == 0 || size % block_size != 0 {
-            return 5;
-        }
-
-        let mut directory_offset = 0u32;
-        while directory_offset < size {
-            let page = if data != 0 {
-                let Some(page) = checked_directory_block_pointer(data, u64::from(directory_offset), block_size) else {
-                    return 5;
-                };
-                page
-            } else {
-                let logical = directory_offset / block_size;
-                // SAFETY: original::directory_block checks inode geometry,
-                // callback results and the full directory record chain.
-                let status = unsafe {
-                    super::ext4_original::directory_block(
-                        namespace,
-                        row,
-                        logical,
-                        scratch,
-                        0,
-                        &mut platform,
-                    )
-                };
-                if status != super::ext4_original::BLOCK_VALID {
-                    return 5;
-                }
-                scratch
-            };
-
-            // SAFETY: backed data supplies a complete block, or original reads
-            // populated a complete block in the private scratch page.
-            let bytes = unsafe {
-                core::slice::from_raw_parts(page as *const u8, block_size as usize)
-            };
-            if data != 0
-                && super::ext4_directory::validate(
-                    bytes,
-                    block_size,
-                    inode_count,
-                    has_filetype,
-                    0,
-                ) != super::ext4_directory::DIRECTORY_VALID
-            {
-                return 5;
-            }
-
-            let mut local = 0usize;
-            while local < block_size as usize {
-                let Some(header_end) = local.checked_add(8) else {
-                    return 5;
-                };
-                let Some(header) = bytes.get(local..header_end) else {
-                    return 5;
-                };
-                let inode = u32::from_le_bytes([header[0], header[1], header[2], header[3]]);
-                let record_length = usize::from(u16::from_le_bytes([header[4], header[5]]));
-                let file_type = u32::from(header[7]);
-                let Some(record_end) = local.checked_add(record_length) else {
-                    return 5;
-                };
-                if record_length < 8 || record_length & 3 != 0
-                    || record_end > block_size as usize
-                {
-                    return 5;
-                }
-                if inode != 0 {
-                    // SAFETY: namespace_find scans the bounded published prefix.
-                    let found = unsafe { namespace_find(namespace, inode) };
-                    if found == 0 {
-                        if file_type != 1 {
-                            return 5;
-                        }
-                    } else if file_type != 0 {
-                        // SAFETY: found is a complete row inside the published prefix.
-                        if unsafe { r32(found + node::KIND) } != file_type {
-                            return 5;
-                        }
-                    }
-                }
-                local = record_end;
-            }
-
-            let Some(next_offset) = directory_offset.checked_add(block_size) else {
-                return 5;
-            };
-            directory_offset = next_offset;
-        }
-        index += 1;
-    }
-    0
-}
-
+/// namespace and inode_record are live kernel records; destination is writable
+/// for the returned positive byte count.
 #[cfg(not(test))]
-unsafe fn read_file_range_inner(
+pub unsafe fn read_file_range(
     namespace: u64,
     inode_record: u64,
     offset: u64,
@@ -1376,27 +1191,13 @@ unsafe fn read_file_range_inner(
     copied_total as i64
 }
 
-/// Read a regular inode byte range. Sparse blocks are zero-filled; an error
-/// after progress returns the short byte count, otherwise -EIO.
+/// Resolve a stable regular-file row's on-disk inode and read a bounded range.
 ///
 /// # Safety
-/// namespace and inode_record are live kernel records; destination is writable
-/// for the returned positive byte count.
+/// namespace and row are live records; destination is writable for the returned
+/// positive byte count.
 #[cfg(not(test))]
-#[no_mangle]
-pub unsafe extern "sysv64" fn ext4_read_file_range(
-    namespace: u64,
-    inode_record: u64,
-    offset: u64,
-    count: u64,
-    destination: u64,
-) -> i64 {
-    // SAFETY: forwarded caller contract; the helper validates range arithmetic.
-    unsafe { read_file_range_inner(namespace, inode_record, offset, count, destination) }
-}
-
-#[cfg(not(test))]
-unsafe fn read_original_range_inner(
+pub unsafe fn ext4_read_original_range(
     namespace: u64,
     row: u64,
     offset: u64,
@@ -1441,177 +1242,17 @@ unsafe fn read_original_range_inner(
         return -5;
     }
     // SAFETY: record has already passed the complete inode extent check.
-    unsafe { read_file_range_inner(namespace, record, offset, count, destination) }
-}
-
-/// Resolve a stable regular-file row's on-disk inode and read a bounded range.
-///
-/// # Safety
-/// namespace and row are live records; destination is writable for the returned
-/// positive byte count.
-#[cfg(not(test))]
-#[no_mangle]
-pub unsafe extern "sysv64" fn ext4_read_original_range(
-    namespace: u64,
-    row: u64,
-    offset: u64,
-    count: u64,
-    destination: u64,
-) -> i64 {
-    // SAFETY: forwarded caller contract; all record and range extents are checked.
-    unsafe { read_original_range_inner(namespace, row, offset, count, destination) }
+    unsafe { read_file_range(namespace, record, offset, count, destination) }
 }
 
 const NAMESPACE_COPY_BLOCK: u64 = 40;
-const INODE_INLINE_BLOCKS: u64 = 0x28;
-
+/// Fill a private regular-file reservation; publish only after the full read.
+///
+/// # Safety
+/// namespace, row and destination refer to a live namespace, row slot and
+/// writable reservation of capacity bytes.
 #[cfg(not(test))]
-#[no_mangle]
-pub unsafe extern "sysv64" fn ext4_namespace_copy(
-    namespace: u64,
-    row: u64,
-    record: u64,
-) -> u32 {
-    if namespace == 0 || namespace & 7 != 0 || row == 0 || row & 7 != 0 || record == 0 {
-        return 4;
-    }
-    let Some(namespace_end) = namespace.checked_add(NAMESPACE_BYTES) else {
-        return 4;
-    };
-    let Some(nodes) = namespace.checked_add(NAMESPACE_NODES) else {
-        return 4;
-    };
-    let Some(nodes_bytes) = u64::from(MAX_NODES).checked_mul(NODE_SIZE) else {
-        return 4;
-    };
-    let Some(nodes_end) = nodes.checked_add(nodes_bytes) else {
-        return 4;
-    };
-    let Some(row_end) = row.checked_add(NODE_SIZE) else {
-        return 4;
-    };
-    if nodes_end > namespace_end || row < nodes || row_end > nodes_end
-        || (row - nodes) % NODE_SIZE != 0
-    {
-        return 4;
-    }
-
-    // SAFETY: the namespace and row headers lie in the checked fixed-size ABI.
-    let (kind, size, data, blocks, block_size, inode_size, copy_callback) = unsafe {
-        (
-            r32(row + node::KIND),
-            r32(row + node::SIZE),
-            r64(row + node::DATA),
-            r64(row + node::BLOCKS),
-            r32(namespace + NAMESPACE_BLOCK_SIZE),
-            r32(namespace + NAMESPACE_INODE_SIZE),
-            r64(namespace + NAMESPACE_COPY_BLOCK),
-        )
-    };
-    if data == 0 || inode_size < 128
-        || record.checked_add(u64::from(inode_size)).is_none()
-    {
-        return 4;
-    }
-
-    if kind == 1 {
-        if !(1024..=4096).contains(&block_size) || !block_size.is_power_of_two() {
-            return 4;
-        }
-        // SAFETY: the range reader validates the inode/range and writes
-        // at most size bytes to the caller-owned materialization buffer.
-        let copied = unsafe {
-            ext4_read_file_range(namespace, record, 0, u64::from(size), data)
-        };
-        if copied != i64::from(size) {
-            return 4;
-        }
-        let padding = (0u64.wrapping_sub(u64::from(size))) & u64::from(block_size - 1);
-        let Some(end_offset) = u64::from(size).checked_add(padding) else {
-            return 4;
-        };
-        let Some(_end) = data.checked_add(end_offset) else {
-            return 4;
-        };
-        let Some(padding_start) = data.checked_add(u64::from(size)) else {
-            return 4;
-        };
-        // SAFETY: materialization allocated the rounded-to-block destination;
-        // the checked arithmetic bounds the deterministic unused tail.
-        unsafe {
-            core::ptr::write_bytes(padding_start as *mut u8, 0, padding as usize);
-        }
-        return 0;
-    }
-
-    let inline_symlink = kind == KIND_SYMLINK && blocks == 0;
-    if kind == KIND_SYMLINK && (size == 0 || size >= 4096) {
-        return 6;
-    }
-    if inline_symlink {
-        if size > 60 {
-            return 6;
-        }
-        let Some(source) = record.checked_add(INODE_INLINE_BLOCKS) else {
-            return 4;
-        };
-        // SAFETY: record covers inode_size>=128 and inline symlink bytes occupy
-        // the fixed 60-byte i_block field. The destination is the owned row data.
-        unsafe {
-            core::ptr::copy(source as *const u8, data as *mut u8, size as usize);
-        }
-    } else {
-        if !(1024..=4096).contains(&block_size) || !block_size.is_power_of_two()
-            || copy_callback == 0
-        {
-            return 4;
-        }
-        let mut platform = super::ext4_reference::NamespacePlatform;
-        let mut offset = 0u64;
-        let mut block = 0u32;
-        while offset < u64::from(size) {
-            let Some(destination) = data.checked_add(offset) else {
-                return 4;
-            };
-            // SAFETY: the namespace callback receives the validated resident inode
-            // record, logical block number and caller-owned materialization page.
-            let status = super::ext4_original::Platform::copy_block(
-                &mut platform,
-                copy_callback,
-                record,
-                block,
-                destination,
-            );
-            if status != 0 {
-                return 4;
-            }
-            let Some(next) = offset.checked_add(u64::from(block_size)) else {
-                return 4;
-            };
-            offset = next;
-            let Some(next_block) = block.checked_add(1) else {
-                return 4;
-            };
-            block = next_block;
-        }
-    }
-
-    if kind == KIND_SYMLINK {
-        // SAFETY: successful inline/block copy populated size bytes at data.
-        let bytes = unsafe {
-            core::slice::from_raw_parts(data as *const u8, size as usize)
-        };
-        // `iter().any` keeps core's memchr (built with unwind tables) out of
-        // the host harness, which links without an unwinding personality.
-        if bytes.iter().any(|&byte| byte == 0) {
-            return 6;
-        }
-    }
-    0
-}
-
-#[cfg(not(test))]
-unsafe fn materialize_original_inner(
+unsafe fn materialize_original(
     namespace: u64,
     row: u64,
     destination: u64,
@@ -1673,8 +1314,13 @@ unsafe fn materialize_original_inner(
     0
 }
 
+/// Fill and validate a private directory reservation; publish on full success.
+///
+/// # Safety
+/// namespace, row and destination refer to a live namespace, row slot and
+/// writable reservation of capacity bytes.
 #[cfg(not(test))]
-unsafe fn materialize_directory_inner(
+unsafe fn materialize_directory(
     namespace: u64,
     row: u64,
     destination: u64,
@@ -1808,40 +1454,6 @@ unsafe fn materialize_directory_inner(
     0
 }
 
-/// Fill a private regular-file reservation; publish only after the full read.
-///
-/// # Safety
-/// namespace, row and destination refer to a live namespace, row slot and
-/// writable reservation of capacity bytes.
-#[cfg(not(test))]
-#[no_mangle]
-pub unsafe extern "sysv64" fn ext4_materialize_original(
-    namespace: u64,
-    row: u64,
-    destination: u64,
-    capacity: u64,
-) -> i64 {
-    // SAFETY: forwarded caller contract; the helper validates every extent.
-    unsafe { materialize_original_inner(namespace, row, destination, capacity) }
-}
-
-/// Fill and validate a private directory reservation; publish on full success.
-///
-/// # Safety
-/// namespace, row and destination refer to a live namespace, row slot and
-/// writable reservation of capacity bytes.
-#[cfg(not(test))]
-#[no_mangle]
-pub unsafe extern "sysv64" fn ext4_materialize_directory(
-    namespace: u64,
-    row: u64,
-    destination: u64,
-    capacity: u64,
-) -> u32 {
-    // SAFETY: forwarded caller contract; the helper validates every extent.
-    unsafe { materialize_directory_inner(namespace, row, destination, capacity) }
-}
-
 /// Unified mutation fill with the legacy Linux errno mapping.
 ///
 /// # Safety
@@ -1864,11 +1476,11 @@ pub unsafe extern "sysv64" fn ext4_materialize_snapshot_row(
     match unsafe { r32(row + node::KIND) } {
         1 => {
             // SAFETY: the unified entry forwards the checked reservation.
-            unsafe { materialize_original_inner(namespace, row, destination, capacity) }
+            unsafe { materialize_original(namespace, row, destination, capacity) }
         }
         KIND_DIRECTORY => {
             // SAFETY: the unified entry forwards the checked reservation.
-            match unsafe { materialize_directory_inner(namespace, row, destination, capacity) } {
+            match unsafe { materialize_directory(namespace, row, destination, capacity) } {
                 0 => 0,
                 3 => -28,
                 _ => -5,
@@ -1878,281 +1490,55 @@ pub unsafe extern "sysv64" fn ext4_materialize_snapshot_row(
     }
 }
 
-unsafe fn namespace_queue_inner(namespace: u64, row: u64, flags: u32) -> u32 {
-    if namespace == 0 || namespace & 7 != 0 || row == 0 || row & 7 != 0 {
-        return 5;
-    }
-    let Some(namespace_end) = namespace.checked_add(NAMESPACE_BYTES) else {
-        return 5;
-    };
-    let Some(nodes) = namespace.checked_add(NAMESPACE_NODES) else {
-        return 5;
-    };
-    let Some(node_bytes) = u64::from(MAX_NODES).checked_mul(NODE_SIZE) else {
-        return 5;
-    };
-    let Some(nodes_end) = nodes.checked_add(node_bytes) else {
-        return 5;
-    };
-    if nodes_end > namespace_end {
-        return 5;
-    }
-    let Some(row_end) = row.checked_add(NODE_SIZE) else {
-        return 5;
-    };
-    if row < nodes || row_end > nodes_end || (row - nodes) % NODE_SIZE != 0 {
-        return 5;
-    }
-
-    // SAFETY: namespace header and current row are within the checked ABI extents.
-    let (block_size, inode_count, has_filetype, mut count, directory_size, data, inode, parent) =
-        unsafe {
-            (
-                r32(namespace + NAMESPACE_BLOCK_SIZE),
-                r32(namespace + NAMESPACE_INODE_COUNT),
-                r32(namespace + NAMESPACE_HAS_FILETYPE) != 0,
-                r32(namespace + NAMESPACE_COUNT),
-                r32(row + node::SIZE),
-                r64(row + node::DATA),
-                r32(row + node::INODE),
-                r64(row + node::PARENT),
-            )
-        };
-    if count > MAX_NODES || inode == 0 || directory_size == 0
-        || !(1024..=4096).contains(&block_size) || !block_size.is_power_of_two()
-        || directory_size % block_size != 0
-    {
-        return 5;
-    }
-    let Some(parent_end) = parent.checked_add(NODE_SIZE) else {
-        return 5;
-    };
-    if parent == 0 || parent < nodes || parent_end > nodes_end
-        || (parent - nodes) % NODE_SIZE != 0
-    {
-        return 5;
-    }
-    // SAFETY: parent is a complete row inside the checked namespace node array.
-    let (parent_kind, parent_inode) = unsafe {
-        (
-            r32(parent + node::KIND),
-            r32(parent + node::INODE),
-        )
-    };
-    if parent_kind != KIND_DIRECTORY || parent_inode == 0
-        || unsafe { r32(row + node::KIND) } != KIND_DIRECTORY
-    {
-        return 5;
-    }
-
-    let mut platform = super::ext4_reference::NamespacePlatform;
-    let scratch = super::ext4_original::Platform::scratch(&mut platform);
-    if scratch == 0 || scratch & 4095 != 0
-        || checked_directory_block_pointer(scratch, 0, block_size).is_none()
-    {
-        return 5;
-    }
-
-    let mut dot_count = 0u32;
-    let mut directory_offset = 0u32;
-    while directory_offset < directory_size {
-        let page = if data != 0 {
-            let Some(page) = checked_directory_block_pointer(data, u64::from(directory_offset), block_size) else {
-                return 5;
-            };
-            page
-        } else {
-            let block = directory_offset / block_size;
-            // SAFETY: original::directory_block checks the inode, logical block,
-            // callback and complete record chain before returning the scratch page.
-            let status = unsafe {
-                super::ext4_original::directory_block(
-                    namespace,
-                    row,
-                    block,
-                    scratch,
-                    0,
-                    &mut platform,
-                )
-            };
-            if status != super::ext4_original::BLOCK_VALID {
-                return 5;
-            }
-            scratch
-        };
-
-        // SAFETY: backed directories provide the complete block at data+offset;
-        // original-directory reads have just populated the complete scratch block.
-        let bytes = unsafe {
-            core::slice::from_raw_parts(page as *const u8, block_size as usize)
-        };
-        if data != 0
-            && super::ext4_directory::validate(
-                bytes,
-                block_size,
-                inode_count,
-                has_filetype,
-                0,
-            ) != super::ext4_directory::DIRECTORY_VALID
-        {
-            return 5;
-        }
-
-        let mut local = 0usize;
-        while local < block_size as usize {
-            let Some(header_end) = local.checked_add(8) else {
-                return 5;
-            };
-            let Some(header) = bytes.get(local..header_end) else {
-                return 5;
-            };
-            let child_inode = u32::from_le_bytes([
-                header[0], header[1], header[2], header[3],
-            ]);
-            let record_length = usize::from(u16::from_le_bytes([header[4], header[5]]));
-            let name_length = usize::from(header[6]);
-            let child_kind = u32::from(header[7]);
-            let Some(record_end) = local.checked_add(record_length) else {
-                return 5;
-            };
-            if record_length < 8 || record_length & 3 != 0
-                || record_end > block_size as usize
-                || name_length > record_length.saturating_sub(8)
-            {
-                return 5;
-            }
-            let Some(name_end) = local.checked_add(8).and_then(|n| n.checked_add(name_length)) else {
-                return 5;
-            };
-            let Some(name) = bytes.get(local + 8..name_end) else {
-                return 5;
-            };
-
-            if dot_count == 0 {
-                if child_kind != 0 && child_kind != KIND_DIRECTORY
-                    || name_length != 1 || name.first().copied() != Some(b'.')
-                    || child_inode != inode
-                {
-                    return 5;
-                }
-                dot_count = 1;
-            } else if dot_count == 1 {
-                if child_kind != 0 && child_kind != KIND_DIRECTORY
-                    || name_length != 2 || name != b".."
-                    || child_inode != parent_inode
-                {
-                    return 5;
-                }
-                dot_count = 2;
-            } else if child_inode != 0 {
-                if name == b"." || name == b".." {
-                    return 5;
-                }
-
-                if flags & 8 != 0 {
-                    // Validate-only discovery must reject a non-dot self-link.
-                    if child_inode == inode {
-                        return 5;
-                    }
-                } else {
-                    // SAFETY: namespace is a checked live node table.
-                    let existing = unsafe { namespace_find(namespace, child_inode) };
-                    if existing != 0 {
-                        // SAFETY: namespace_find returned one complete published row.
-                        let (existing_kind, references) = unsafe {
-                            (
-                                r32(existing + node::KIND),
-                                r32(existing + node::REFERENCES),
-                            )
-                        };
-                        if existing_kind == KIND_DIRECTORY || child_kind == KIND_DIRECTORY {
-                            return 5;
-                        }
-                        if child_kind != 0 {
-                            if existing_kind == 0 {
-                                // SAFETY: existing points at a published fixed row.
-                                unsafe { w32(existing + node::KIND, child_kind) };
-                            } else if existing_kind != child_kind {
-                                return 5;
-                            }
-                        }
-                        let Some(next_references) = references.checked_add(1) else {
-                            return 5;
-                        };
-                        // SAFETY: existing is a published row in the validated table.
-                        unsafe { w32(existing + node::REFERENCES, next_references) };
-                    } else {
-                        if flags & 2 != 0 {
-                            if child_kind == 1 {
-                                local = record_end;
-                                continue;
-                            }
-                            if child_kind == 0 {
-                                return 3;
-                            }
-                        }
-                        if count >= MAX_NODES {
-                            return 3;
-                        }
-                        let Some(slot_offset) = u64::from(count).checked_mul(NODE_SIZE) else {
-                            return 5;
-                        };
-                        let Some(child_row) = nodes.checked_add(slot_offset) else {
-                            return 5;
-                        };
-                        let Some(child_row_end) = child_row.checked_add(NODE_SIZE) else {
-                            return 5;
-                        };
-                        if child_row_end > nodes_end {
-                            return 5;
-                        }
-                        let Some(cookie) = u64::from(directory_offset)
-                            .checked_add(u64::try_from(local).unwrap_or(u64::MAX))
-                            .and_then(|value| value.checked_add(1))
-                        else {
-                            return 5;
-                        };
-                        // SAFETY: child_row is the next unused complete row slot.
-                        unsafe {
-                            w32(child_row + node::INODE, child_inode);
-                            w64(child_row + node::PARENT, row);
-                            w64(child_row + node::ENTRY_COOKIE, cookie);
-                            w32(child_row + node::KIND, child_kind);
-                            w32(child_row + node::REFERENCES, 1);
-                            w32(namespace + NAMESPACE_COUNT, count + 1);
-                        }
-                        count += 1;
-                    }
-                }
-            }
-            local = record_end;
-        }
-
-        let Some(next_offset) = directory_offset.checked_add(block_size) else {
-            return 5;
-        };
-        directory_offset = next_offset;
-    }
-    if dot_count == 2 { 0 } else { 5 }
-}
-
-/// Validate a directory and queue its child metadata rows.
-///
-/// flags bit 1 skips regular files and rejects unknown file types when lazy
-/// materialization is active. flags bit 3 validates only and never queues or
-/// increments child references.
+/// Whether every block of a directory on the disk is well formed, and it starts
+/// with its own names for itself and its parent.
 ///
 /// # Safety
-/// namespace and row are live writable ext4 ABI records; the BSP serializes
-/// namespace mutation and original-directory I/O.
-#[no_mangle]
-pub unsafe extern "sysv64" fn ext4_namespace_queue(
-    namespace: u64,
-    row: u64,
-    flags: u32,
-) -> u32 {
-    // SAFETY: forwarded live namespace/row contract.
-    unsafe { namespace_queue_inner(namespace, row, flags) }
+/// `row` is a slot of the live namespace whose parent is one too. Nothing else
+/// uses the scratch page.
+#[cfg(not(test))]
+pub(super) unsafe fn directory_checks_out(namespace: u64, row: u64) -> bool {
+    // SAFETY: the namespace, the row and its parent are live.
+    let (block_size, size, inode, parent) = unsafe {
+        (
+            r32(namespace + NAMESPACE_BLOCK_SIZE),
+            r32(row + node::SIZE),
+            r32(row + node::INODE),
+            r32(r64(row + node::PARENT) + node::INODE),
+        )
+    };
+    if !matches!(block_size, 1024 | 2048 | 4096) || size == 0 || size & (block_size - 1) != 0 {
+        return false;
+    }
+    let mut platform = super::ext4_reference::NamespacePlatform;
+    let scratch = super::ext4_original::Platform::scratch(&mut platform);
+    let mut position = 0usize;
+    for logical in 0..size >> block_size.trailing_zeros() {
+        // SAFETY: the page is private and holds a whole block.
+        let status = unsafe {
+            super::ext4_original::directory_block(namespace, row, logical, scratch, 0, &mut platform)
+        };
+        if status != super::ext4_original::BLOCK_VALID {
+            return false;
+        }
+        // SAFETY: the call above has filled the block.
+        let block = unsafe { core::slice::from_raw_parts(scratch as *const u8, block_size as usize) };
+        for record in super::ext4_directory::records(block) {
+            let good = match position {
+                0 => record.name == b"." && record.inode == inode && matches!(record.kind, 0 | 2),
+                1 => record.name == b".." && record.inode == parent && matches!(record.kind, 0 | 2),
+                _ => {
+                    record.inode == 0
+                        || record.name != b"." && record.name != b".." && record.inode != inode
+                }
+            };
+            if !good {
+                return false;
+            }
+            position = position.saturating_add(1);
+        }
+    }
+    position >= 2
 }
 
 #[cfg(not(test))]
@@ -2362,10 +1748,8 @@ unsafe fn discover_row_impl(namespace: u64, requested_parent: u64, inode: u32, k
             }
         }
     } else {
-        // The legacy queue helper performs exact dot/dotdot and child-record
-        // validation with flag 8, without publishing any descendants.
-        // SAFETY: new_row is a complete unpublished row; flag 8 is validate-only.
-        if unsafe { ext4_namespace_queue(namespace, new_row, 8) } != 0 {
+        // SAFETY: new_row is a complete unpublished row below a published one.
+        if !unsafe { directory_checks_out(namespace, new_row) } {
             // SAFETY: clear the failed directory row and timestamp slot.
             let _ = unsafe { clear_reclaim_slot(namespace, new_row, slot) };
             return 0;
@@ -2506,62 +1890,6 @@ pub unsafe fn symlink_target_valid(row: u64, target: u64) -> bool {
         }
         let cached = r64(row + node::DATA);
         cached == 0 || (0..length).all(|offset| r8(cached + offset) == r8(target + offset))
-    }
-}
-
-#[cfg(not(test))]
-mod kernel {
-    use super::{canonical_entry, namespace_find, symlink_target_valid};
-    use core::arch::naked_asm;
-
-    extern "sysv64" fn find_body(namespace: u64, inode: u32) -> u64 {
-        // SAFETY: callers pass the published namespace.
-        unsafe { namespace_find(namespace, inode) }
-    }
-    extern "sysv64" fn canonical_body(row: u64) -> u64 {
-        // SAFETY: callers pass a live row.
-        unsafe { canonical_entry(row) }
-    }
-    extern "sysv64" fn symlink_body(row: u64, target: u64) -> u64 {
-        // SAFETY: callers pass a live row and its target buffer.
-        u64::from(unsafe { symlink_target_valid(row, target) })
-    }
-
-    macro_rules! preserving_shim {
-        ($body:ident) => {
-            naked_asm!(
-                "push rcx", "push rdx", "push rsi", "push rdi",
-                "push r8", "push r9", "push r10", "push r11",
-                "sub rsp, 8",
-                "call {body}",
-                "add rsp, 8",
-                "pop r11", "pop r10", "pop r9", "pop r8",
-                "pop rdi", "pop rsi", "pop rdx", "pop rcx",
-                "ret",
-                body = sym $body,
-            )
-        };
-    }
-
-    /// `ext4_namespace_find(RDI=namespace, ESI=inode) -> RAX=row|0`.
-    #[no_mangle]
-    #[unsafe(naked)]
-    pub extern "sysv64" fn ext4_namespace_find() {
-        preserving_shim!(find_body)
-    }
-
-    /// `ext4_canonical_entry(RDI=row) -> RAX=record|0`.
-    #[no_mangle]
-    #[unsafe(naked)]
-    pub extern "sysv64" fn ext4_canonical_entry() {
-        preserving_shim!(canonical_body)
-    }
-
-    /// `ext4_symlink_metadata_target_valid(RDI=row, RSI=target) -> EAX=1|0`.
-    #[no_mangle]
-    #[unsafe(naked)]
-    pub extern "sysv64" fn ext4_symlink_metadata_target_valid() {
-        preserving_shim!(symlink_body)
     }
 }
 
@@ -2835,7 +2163,7 @@ mod tests {
         let data = (NAMESPACE_NODES as usize) + 4 * NODE_SIZE as usize + node::DATA as usize;
         put64(&mut namespace, data, 0);
         // SAFETY: namespace and pin map remain complete and disjoint.
-        assert_eq!(unsafe { ext4_reclaim_regular_rows(ns, pins, 4) }, 4);
+        assert_eq!(unsafe { ext4_reclaim_metadata_rows(ns, pins, 4) }, 4);
         // SAFETY: file rows and their leaf directory have been cleared.
         unsafe {
             let rows = ns + NAMESPACE_NODES;

@@ -229,19 +229,17 @@ mod mount {
     use super::super::ext4_growth::CACHE_BYTES;
     use super::super::ext4_rows::{
         ext4_discover_regular_row, ext4_namespace, ext4_namespace_sparse, node, r32, r64,
-        NAMESPACE_COUNT, NAMESPACE_NODES, NODE_SIZE,
+        NAMESPACE_COUNT, NAMESPACE_NODES,
     };
+    use super::super::ext4_mount::ext4_namespace_build;
     use crate::serial::hardware::{arch_serial_write, arch_serial_write_hex64, kernel_halt};
 
-    const NAMESPACE_USED: u64 = 12;
     const MOST_PAGES: u64 = CACHE_BYTES as u64 / 4096;
     const FEWEST_PAGES: u64 = 1024;
     const OWNER_DRIVER: u32 = 4;
     const KIND_REGULAR: u32 = 1;
-    const KIND_DIRECTORY: u32 = 2;
 
-    // Mount failures. The builder reports its own as 1 to 6.
-    const NOT_DEFERRED: u32 = 5;
+    // Mount failures. The builder reports its own as 1 to 5.
     const NO_ARENA: u32 = 7;
     const FILE_DIFFERS: u32 = 8;
     const NOT_RELEASED: u32 = 9;
@@ -277,8 +275,6 @@ mod mount {
             -> u64;
         fn ext4_namespace_read_inode(inode: u32) -> u64;
         fn ext4_namespace_copy_block(inode: u64, logical: u32, destination: u64) -> i32;
-        fn ext4_namespace_build_demand_metadata(namespace: u64) -> u32;
-        fn ext4_namespace_find(namespace: u64, inode: u32) -> u64;
         fn ext4_materialize_row(row: u64) -> i64;
     }
 
@@ -337,7 +333,7 @@ mod mount {
         }
     }
 
-    /// Fill the namespace, then check the deferred rows and the file.
+    /// Fill the namespace, then check the file.
     fn build(namespace: u64, arena: u64, pages: u64, found: &Found) -> Result<(), u32> {
         let reader = found.geometry.reader;
         let sparse = kernel_symbol_pointer!(ext4_namespace_sparse, *mut u8);
@@ -358,29 +354,18 @@ mod mount {
                 inode_size: reader.inode_size,
             });
             sparse.write(0);
-            match ext4_namespace_build_demand_metadata(namespace) {
+            match ext4_namespace_build(namespace) {
                 // Directories resolve the metadata of their children on demand.
                 0 => sparse.write(1),
                 status => return Err(status),
             }
 
-            let rows = namespace + NAMESPACE_NODES;
-            let count = u64::from(r32(namespace + NAMESPACE_COUNT));
-            let deferred = r32(namespace + NAMESPACE_USED) == 0
-                && count != 0
-                && r32(rows + node::KIND) == KIND_DIRECTORY
-                && (0..count).all(|row| r64(rows + row * NODE_SIZE + node::DATA) == 0);
-            if !deferred {
-                return Err(NOT_DEFERRED);
-            }
+            let root = namespace + NAMESPACE_NODES;
             // Nothing in the arena has been abandoned yet.
             kernel_symbol_pointer!(ext4_snapshot_free_blocks, *mut u8)
                 .write_bytes(0, CACHE_BYTES / 1024);
 
-            let mut row = ext4_namespace_find(namespace, found.inode);
-            if row == 0 {
-                row = ext4_discover_regular_row(namespace, rows, found.inode);
-            }
+            let row = ext4_discover_regular_row(namespace, root, found.inode);
             let same = row != 0
                 && r32(row + node::KIND) == KIND_REGULAR
                 && r32(row + node::SIZE) as usize == NEW_TEXT.len()
