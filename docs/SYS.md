@@ -22,8 +22,9 @@ Not shown: the connectors of the screen, and all other hardware.
 ## News about devices
 
 Netlink sockets of the family `NETLINK_KOBJECT_UEVENT`
-(`kernel/rust/src/syscall/sockets.rs`) carry news about devices; the other
-netlink families do not exist. When root writes an action such as `add` or `change` to a
+(`kernel/rust/src/syscall/sockets.rs`) carry news about devices. Those of
+`NETLINK_ROUTE` are about the network ([NETWORK.md](NETWORK.md)); the other netlink
+families do not exist. When root writes an action such as `add` or `change` to a
 `uevent` file, optionally with a UUID and further facts, the kernel sends the
 message that Linux sends to group 1. That is how the udev service learns about
 devices that were there before it. A keyboard, mouse or sound card

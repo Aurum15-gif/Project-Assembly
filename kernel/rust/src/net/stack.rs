@@ -75,6 +75,10 @@ impl Stack {
         self.client.lease()
     }
 
+    pub fn mac(&self) -> Mac {
+        self.mac
+    }
+
     fn address(&self) -> u32 {
         self.lease().map_or(0, |lease| lease.address)
     }

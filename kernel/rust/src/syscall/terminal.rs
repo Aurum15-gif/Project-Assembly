@@ -660,6 +660,11 @@ pub fn ioctl(frame: &IrqFrame) -> i64 {
         unsafe { (frame.rdx as *mut u32).write_unaligned(super::inotify::waiting(index)) };
         return 0;
     }
+    if let (true, Some(result)) =
+        (state & fd_table::FD_SOCKET != 0, super::sockets::control(state, frame.rsi as u32, frame.rdx))
+    {
+        return result.err().unwrap_or(0);
+    }
     let mut user = User {
         readable: |address, length| kernel_user_range_readable(address, length) != 0,
         writable: |address, length| kernel_user_range_writable(address, length) != 0,

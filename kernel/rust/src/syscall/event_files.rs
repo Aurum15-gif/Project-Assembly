@@ -818,6 +818,7 @@ pub(crate) fn poll() -> bool {
     let now = now();
     let mut any = poll_input(now);
     any |= crate::net::kernel::poll(now.elapsed, super::sockets::arrive);
+    any |= super::sockets::tell_about_network();
     // Whether programs were told that the speaker and the microphone are there.
     static mut HAD_SOUND: [bool; 2] = [false; 2];
     // SAFETY: only this function uses it, and it does not run twice at once.

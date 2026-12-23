@@ -276,7 +276,7 @@ and `signalfd` (`kernel/rust/src/syscall/event_files.rs`, 64 in all). Up to 256 
 instances can have 2048 watches together. Unix
 sockets (`kernel/rust/src/syscall/sockets.rs`, 1024 in all) work as pairs and
 with names, which are abstract or files that last until a restart. They pass open files and tell who sent something. Netlink sockets exist for news
-about devices only. The
+about devices, and for questions and news about the network. The
 CPL3 `/init` probe checks separate and shared memory, a pipe wait and exit
 status collection. Resource usage is reported as zero.
 
@@ -436,8 +436,8 @@ The network cards of QEMU work, the kernel gets an address with DHCP, and progra
 can use UDP and TCP, which is enough for `curl` to download with HTTPS
 ([docs/NETWORK.md](docs/NETWORK.md), `make debian-test`). The driver for the
 target PC's card exists, but only the part that it shares with an older card in
-QEMU was tested; it has never run on the target PC. Missing: IPv6, and telling
-programs about the network card.
+QEMU was tested; it has never run on the target PC. Programs can ask
+for the card, its address and the routes, and are told when they change. Missing: IPv6.
 
 **Test:** `curl https://example.com` succeeds. This passes in QEMU; on the target PC
 it has not been tried.
@@ -479,8 +479,8 @@ debian-test` does this with Debian's Chromium.
 Discord's own program for Linux updates itself, opens its window and shows the login
 screen, drawn by the processor. `make debian-test` does this if Discord's servers answer
 ([docs/DEBIAN_TEST.md](docs/DEBIAN_TEST.md)). Missing on the way there, without stopping it: `oom_score_adj` and
-`/proc/sys/fs/inotify/max_user_watches`, `ptrace` for its crash reports, netlink sockets
-for network changes and the system's D-Bus. Its
+`/proc/sys/fs/inotify/max_user_watches`, `ptrace` for its crash reports
+and the system's D-Bus. Its
 microphone, sound and calls have not been tried.
 
 **Test:** Discord (Electron) reaches its login screen (`make debian-test`).

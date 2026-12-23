@@ -316,6 +316,11 @@ pub fn send(port: u16, to: End, length: usize, fill: impl FnOnce(&mut [u8])) -> 
     stack.send_datagram(card, now(), port, to, length, fill)
 }
 
+/// The hardware address of the card, if there is one.
+pub fn mac() -> Option<Mac> {
+    Some(network()?.stack.mac())
+}
+
 /// What the network lets this computer use.
 pub fn lease() -> Option<&'static Lease> {
     network()?.stack.lease()

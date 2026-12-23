@@ -37,6 +37,20 @@ name servers in `/proc/net/pnp`, in the format of Linux; `/etc/resolv.conf` can
 be a link to that file. It is empty until there is an address. Nothing else in
 `/proc/net` exists yet; [SYS.md](SYS.md) has the rest of `/proc`.
 
+## What programs can learn
+
+`kernel/rust/src/syscall/route.rs` tells programs about the interfaces `lo` and
+`eth0`, over sockets of the family `NETLINK_ROUTE` and with `ioctl` (`SIOCGIFCONF`,
+`SIOCGIFADDR` and others). They can list interfaces, IPv4 addresses and routes, ask
+for one interface, and ask for the way to one address. A list comes with its end in
+one message.
+
+Programs that listen to the groups for interfaces, IPv4 addresses or routes are told
+when the address comes, goes or changes. The kernel does not watch the cable:
+`eth0` counts as connected while it has an address. Nobody can change the
+settings; the attempt fails with `EPERM`, or `EOPNOTSUPP` for root. A request has
+at most 1024 bytes.
+
 ## UDP
 
 `AF_INET` sockets of the type `SOCK_DGRAM` work, also inside this computer
@@ -85,7 +99,8 @@ Segments inside this computer arrive before the system call returns.
 
 What arrives is found the way input is: whenever the kernel chooses which program
 runs next, and all the time while none can run. When nothing has arrived, this
-reads one word of memory and compares one time. The card does not interrupt. The
+reads one word of memory, compares one time, and compares the address with the one
+that programs were told. The card does not interrupt. The
 card is reached through I/O ports and its memory is in the kernel's image, so page
 tables are not switched. Telling a card about a frame through a port makes the
 processor wait for the bus. Registers in memory would avoid that, but programs' page
@@ -96,6 +111,6 @@ target PC nothing was measured.
 
 ## Missing
 
-IPv6, `recvmmsg`, telling
-programs about the network card (`/sys/class/net`, `ioctl` and route sockets),
+IPv6, `recvmmsg`, `/sys/class/net`, `/proc/net/dev` and `/proc/net/route`,
+neighbors over route sockets, the state of the cable,
 settings by hand, and raw sockets.

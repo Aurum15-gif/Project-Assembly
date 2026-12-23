@@ -183,6 +183,22 @@ for second in 1 2 3 4 5 6 7 8 9 10; do
     /bin/busybox sleep 1
 done
 /bin/busybox grep -qx 'nameserver 10.0.2.3' /proc/net/pnp || exit 105
+# Programs learn about the card over a netlink socket and with ioctl.
+card=$(echo $(/bin/busybox ip addr show dev eth0))
+case "$card" in
+    *'UP,LOWER_UP> mtu 1500 link/ether '*' inet 10.0.2.15/24 brd 10.0.2.255 scope global eth0') ;;
+    *) echo "wrong card: $card"; exit 122 ;;
+esac
+way=$(echo $(/bin/busybox ip route))
+test "$way" = 'default via 10.0.2.2 dev eth0 src 10.0.2.15 10.0.2.0/24 dev eth0 scope link src 10.0.2.15' || { echo "wrong routes: $way"; exit 123; }
+way=$(echo $(/bin/busybox ip route get 1.1.1.1))
+test "$way" = '1.1.1.1 via 10.0.2.2 dev eth0 src 10.0.2.15' || { echo "wrong route: $way"; exit 124; }
+/bin/busybox ip addr add 10.0.2.16/24 dev eth0 2>/dev/null && exit 125
+card=$(echo $(/bin/busybox ifconfig 2>/dev/null))
+case "$card" in
+    eth0*'inet addr:10.0.2.15 Bcast:10.0.2.255 Mask:255.255.255.0 '*' lo '*'inet addr:127.0.0.1 '*) ;;
+    *) echo "wrong interfaces: $card"; exit 126 ;;
+esac
 # News about devices reach programs that listen.
 /tests/thread input-news
 code=$?
