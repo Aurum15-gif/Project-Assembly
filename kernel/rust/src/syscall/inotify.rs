@@ -8,11 +8,14 @@
 
 use super::sockets::{Queue, CAPACITY};
 
-const INSTANCES: usize = 16;
-const WATCHES: usize = 256;
+pub(super) const INSTANCES: usize = 16;
+pub(super) const WATCHES: usize = 256;
 /// The size of an event without its name. A name takes a multiple of this.
 const HEADER: usize = 16;
 const NAME: usize = 256;
+/// The most events that can wait at one instance, if none has a name. The last
+/// place is for the one that tells of an overflow.
+pub(super) const MOST_EVENTS: usize = CAPACITY as usize / HEADER - 1;
 
 pub(crate) const ACCESS: u32 = 0x1;
 pub(crate) const MODIFY: u32 = 0x2;

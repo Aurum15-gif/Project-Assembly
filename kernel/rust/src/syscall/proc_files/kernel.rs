@@ -4,7 +4,7 @@ use super::super::{
     access, brk, clock_entry, credentials, devices, event_files, fd_table, getcwd, own_files, places::{self, Place}, prctl, seccomp, signal_state, sysinfo,
     system_files::{Line, Output},
 };
-use super::{descriptor, is_private, namespace_name, push_abilities, thread, what, Mapping, What, BEHIND};
+use super::{descriptor, expendable, is_private, namespace_name, push_abilities, thread, what, Mapping, What, BEHIND};
 use crate::elf64::plan::PROCESS_STACK_TOP;
 use crate::fs::ext4_permissions::{capabilities_over, filesystem_ids, LINUX_CAP_DAC_OVERRIDE};
 use crate::mm::user_memory::{kernel as memory, Region, PAGE, USER_END};
@@ -16,6 +16,7 @@ use crate::user_capabilities::{self, Stored};
 const ENOENT: i64 = -2;
 const ESRCH: i64 = -3;
 const EACCES: i64 = -13;
+const CAP_SYS_RESOURCE: u32 = 24;
 const EINVAL: i64 = -22;
 /// What programs expect a clock tick to be.
 const TICKS: u64 = 100;
@@ -148,9 +149,9 @@ fn may_look(row: usize) -> Result<(), i64> {
     }
 }
 
-/// Whether the caller may set up the namespace of a process with this file.
+/// Whether the caller may write to this file of a process.
 pub fn may_write(row: usize) -> bool {
-    if !matches!(what(row), What::UserMap | What::GroupMap | What::GroupRule) {
+    if !matches!(what(row), What::UserMap | What::GroupMap | What::GroupRule | What::Expendable) {
         return false;
     }
     let (user, group) = owner(row);
@@ -162,14 +163,19 @@ pub fn may_write(row: usize) -> bool {
 }
 
 pub fn write(row: usize, text: &[u8]) -> i64 {
-    let users = match Subject::of(row) {
-        Ok(subject) => subject.namespaces().users,
+    let subject = match Subject::of(row) {
+        Ok(subject) => subject,
         Err(error) => return error,
     };
+    let users = subject.namespaces().users;
     let result = match what(row) {
         What::UserMap => namespaces::set_map(users, Kind::User, text, &credentials::caller()),
         What::GroupMap => namespaces::set_map(users, Kind::Group, text, &credentials::caller()),
         What::GroupRule => namespaces::write_group_rule(users, text),
+        What::Expendable => expendable(text).ok_or(EINVAL).and_then(|wanted| {
+            let may_lower = namespaces::has(&credentials::caller(), 0, CAP_SYS_RESOURCE);
+            processes::set_expendable(subject.shown.pid, wanted, may_lower)
+        }),
         _ => Err(EACCES),
     };
     result.map_or_else(|error| error, |()| text.len() as i64)
@@ -388,6 +394,14 @@ fn push_process(row: usize, subject: &Subject, output: &mut Output) {
         What::UserMap => push_map(subject, Kind::User, output),
         What::GroupMap => push_map(subject, Kind::Group, output),
         What::GroupRule => output.push(namespaces::group_rule(subject.namespaces().users)),
+        What::Expendable => {
+            let [number, _] = subject.shown.expendable;
+            let mut line = <Line>::EMPTY;
+            line.push(if number < 0 { b"-" } else { b"" });
+            line.push_number(number.unsigned_abs().into(), 10);
+            line.push(b"\n");
+            output.push(line.text());
+        }
         What::Mounts => output.push(
             b"/dev/root / ext4 rw,relatime 0 0\nsysfs /sys sysfs rw,relatime 0 0\nproc /proc proc rw,relatime 0 0\n",
         ),

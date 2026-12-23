@@ -53,15 +53,22 @@ and for everything in `/sys` and `/proc`; they give no right to read.
 ## Programs and the computer in `/proc`
 
 `kernel/rust/src/syscall/proc_files.rs` makes up `/proc` in the format of Linux. It
-is always there. Only the maps of a namespace of users can be written.
+is always there. Only the maps of a namespace of users and `oom_score_adj` can be
+written.
 
 - `/proc/PID` and `/proc/PID/task/TID` have `cmdline`, `comm`, `cwd`, `environ`,
-  `exe`, `fd`, `fdinfo`, `maps`, `mountinfo`, `mounts`, `ns`, `root`, `stat`, `statm` and `status`,
+  `exe`, `fd`, `fdinfo`, `maps`, `mountinfo`, `mounts`, `ns`, `oom_score_adj`, `root`, `stat`, `statm` and `status`,
   and `uid_map`, `gid_map` and `setgroups` ([PROGRAMS.md](PROGRAMS.md)).
   `self` and `thread-self` lead to those of the caller.
 - `cpuinfo`, `filesystems`, `meminfo`, `mounts`, `stat` and `uptime` are about the
   whole computer. `cpuinfo` shows one processor, because programs run on one.
 - `net` has the name servers ([NETWORK.md](NETWORK.md)).
+- `sys/fs/inotify` has the limits of `inotify`. They hold for all programs together and
+  cannot be changed. Nothing else in `sys` exists yet.
+
+`oom_score_adj` says how soon a program should end when memory runs out, from -1000 to
+1000. New processes inherit it, and only `CAP_SYS_RESOURCE` allows a lower number than
+the last that was set with that right. It has no effect, because the kernel ends no program for memory.
 
 Only the same user, without fewer rights and in the same namespace, and programs with
 `CAP_SYS_PTRACE` can see the memory, environment, open files, namespaces and

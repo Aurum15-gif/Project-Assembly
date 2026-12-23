@@ -382,7 +382,7 @@ them, so each is built with the first item that does:
   the timers of `setitimer` that count processor time, and that time in `times` and
   `getrusage`; `int3` as `SIGTRAP`.
 - **`/dev`, `/proc`, `/sys`:** in `/proc` ([docs/SYS.md](docs/SYS.md)) used processor
-  time, `oom_score_adj`, `cgroup` and `sys`; `/sys` beyond the screen, the sound card
+  time, `cgroup` and most of `sys`; `/sys` beyond the screen, the sound card
   and input devices; paths that go on behind links such as `/proc/self/cwd`; `mount` for
   all three; opening links and sockets with `O_PATH`.
 - **Limits:** those for memory, processor time, file sizes, locked memory, signals and the
@@ -478,8 +478,7 @@ debian-test` does this with Debian's Chromium.
 
 Discord's own program for Linux updates itself, opens its window and shows the login
 screen, drawn by the processor. `make debian-test` does this if Discord's servers answer
-([docs/DEBIAN_TEST.md](docs/DEBIAN_TEST.md)). Missing on the way there, without stopping it: `oom_score_adj` and
-`/proc/sys/fs/inotify/max_user_watches`, `ptrace` for its crash reports
+([docs/DEBIAN_TEST.md](docs/DEBIAN_TEST.md)). Missing on the way there, without stopping it: `ptrace` for its crash reports
 and the system's D-Bus. Its
 microphone, sound and calls have not been tried.
 
