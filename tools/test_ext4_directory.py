@@ -1,7 +1,7 @@
 """Exercise block boundaries and malformed tails in the native ext4 validator.
 
 The native validator is the kernel module (kernel/rust/src/fs/
-ext4_directory.rs, M665), loaded through tools/rust_harness.py.
+ext4_directory.rs), loaded through tools/rust_harness.py.
 """
 
 import ctypes

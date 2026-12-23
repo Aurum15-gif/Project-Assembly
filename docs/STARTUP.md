@@ -1,0 +1,78 @@
+# Starting the computer
+
+## The loader
+
+`boot/uefi/loader.rs` runs as a UEFI program. It
+
+1. finds a 32-bit RGB or BGR screen (GOP) and the ACPI tables,
+2. reads `EFI/PROJECT/KERNEL.BIN` into an 8 MiB region. The file starts with a 32-byte
+   header; magic, version, entry point and memory size are checked,
+3. reads `EFI/PROJECT/APTRAMP.BIN`, the 4 KiB page on which the other processors start,
+   to an address below 1 MiB,
+4. fills in the boot information block,
+5. ends the firmware's services, disables interrupts and jumps to the kernel with the
+   address of the block in `RDI`.
+
+`GetMemoryMap` and `ExitBootServices` belong together: any firmware call between them
+can change the memory map and make the second one fail. So nothing is called between
+them, and a failure repeats both, three times at most. After that, and after success, no
+firmware service may be used any more.
+
+`kernel/rust/src/boot_info.rs` defines the header and the block. Both programs compile
+this file. A change of the layout needs a new version number, because the kernel refuses
+a block with another version or size. The block, the kernel image, the memory map and
+the low page stay reserved.
+
+## The kernel image
+
+The firmware chooses where the kernel lies, so the image works at any address. It is
+linked at zero and nothing is relocated when it is loaded. Therefore:
+
+- Code and data are only reached relative to the instruction pointer. In `asm!` use
+  `lea reg, [rip + symbol]` and relative calls.
+- No table may hold an address: no `static` with pointers, function pointers or `dyn`.
+
+`tools/check_relocations.py` refuses a kernel that breaks this. The image with all its
+cleared memory must fit in 8 MiB.
+
+## The order
+
+`kernel/rust/src/startup/kernel.rs` calls the steps one after another:
+
+1. `kernel_entry` turns interrupts off, takes its own stack and clears the kernel's
+   memory. Nothing may be called before that.
+2. Descriptor tables, serial port, `SYSCALL`, clocks and processor features. Only then
+   is the boot information checked and used.
+3. The memory is listed, the page allocator starts, and the kernel's own page tables are
+   built ([MEMORY.md](MEMORY.md)). The firmware's page tables are still in use.
+4. The firmware's ACPI tables are read. This has to happen here, because the kernel's
+   page tables do not map them.
+5. The boot screen is drawn, after its address, size and format were checked.
+6. The kernel switches to its own page tables.
+7. The disk, USB and the network start.
+8. A small built-in program checks the way into user mode and back. Then `/init` runs
+   ([PROGRAMS.md](PROGRAMS.md)).
+9. After `/init` has ended, the timer is checked, the other processors start and the
+   kernel threads run ([PROCESSORS.md](PROCESSORS.md)). An installed system never gets
+   this far, because its `/init` does not end.
+
+A step that fails says why on the serial port. If nothing can work without it, the
+kernel halts.
+
+## Firmware tables and devices
+
+- **ACPI.** Lengths and checksums are checked before a table is used. MADT gives the
+  processors and interrupt controllers, FADT the ports for turning off
+  ([POWER.md](POWER.md)), and MCFG the memory for PCIe settings. The kernel only makes
+  an inventory of the AML code in DSDT and SSDT and never runs it.
+- **PCI.** Devices are listed through the ports `0xCF8` and `0xCFC`. Listing changes
+  nothing. The drivers turn on what they need themselves.
+- **Disk.** The first processor drives the NVMe disk without interrupts: queue 1 has
+  room for reads and writes that run while programs go on.
+
+## Tests
+
+`cargo test` in `make check-boot` runs the loader against a pretend firmware and the
+parsers against broken tables. `make boot-test` starts everything in QEMU with OVMF.
+`tools/qemu_fault_delivery_test.py` and the two `qemu-user-*` tests check that errors
+stop the kernel with the right message.

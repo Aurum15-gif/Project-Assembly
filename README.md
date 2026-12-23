@@ -11,7 +11,7 @@ An x86-64 operating system for one computer: the HP Pavilion Gaming Desktop TG01
 - [`STATUS.md`](STATUS.md) — what exists, what is in progress, what still needs to be built.
 - [`docs/VISION.md`](docs/VISION.md) — target hardware, exclusions, priorities and 1.0 scope.
 - [`AGENTS.md`](AGENTS.md) — rules for the AI agents that develop the project.
-- [`docs/`](docs/) — subsystem contracts and design documents.
+- [`docs/`](docs/) — how each part works and the rules for changing it.
 
 ## Boot protocol
 

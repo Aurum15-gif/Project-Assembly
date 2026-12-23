@@ -342,7 +342,7 @@ fn writeback(b: &mut Buffer) {
 #[inline(never)]
 #[link_section = ".create"]
 fn create_unlink(b: &mut Buffer) {
-    let path = b"/lost+found/m403\0".as_ptr();
+    let path = b"/lost+found/file\0".as_ptr();
     let fd = sys!(CREAT, path, 0o666);
     check(fd >= 0 && sys!(WRITE, fd, b"X".as_ptr(), 1) == 1);
     close(fd);
@@ -374,7 +374,7 @@ fn directory_growth(b: &mut Buffer) {
         cwd(b);
         check(sys!(FCHDIR, 3) == 0);
     }
-    let path = b"/m406\0".as_ptr();
+    let path = b"/made\0".as_ptr();
     check(sys!(MKDIR, path, 0o755) == 0 && sys!(MKDIR, path, 0o755) == EEXIST);
     check(sys!(STAT, path, b.ptr()) == 0 && b.word(16) == 2 && b.dword(24) & 0o170000 == 0o040000);
     check(sys!(RMDIR, path) == 0 && sys!(STAT, path, b.ptr()) == ENOENT);

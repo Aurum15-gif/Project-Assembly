@@ -43,7 +43,7 @@ class UserExitStatusPatchTests(unittest.TestCase):
         expected = (
             bytes.fromhex("B8") + struct.pack("<I", 60)
             + bytes.fromhex("BF") + struct.pack("<I", 42)
-            + bytes.fromhex("0F 05 0F 0B")  # M227: SYSCALL, then UD2
+            + bytes.fromhex("0F 05 0F 0B")  # SYSCALL, then UD2
         )
         self.assertEqual(USER_EXIT_STATUS_SYSCALL, expected)
 

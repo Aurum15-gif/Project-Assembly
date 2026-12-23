@@ -51,7 +51,7 @@ def reported_init_failure(output: str) -> int | None:
 
 
 def classify_debian_output(output: str) -> str:
-    """Distinguish M597's deliberate dynamic-execution guard from a kernel fatal."""
+    """Tell why /init could not be started, and tell that from a kernel fatal."""
     if INIT_FAILED_MARKER in output:
         failure_status = reported_init_failure(output)
         if failure_status is None:

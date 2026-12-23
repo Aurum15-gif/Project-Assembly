@@ -1,0 +1,152 @@
+# Programs
+
+How the kernel starts programs, and what they get. `kernel/rust/src/elf64/` starts the
+first program, `syscall/exec.rs` all others.
+
+## Which files can be started
+
+- ELF for x86-64: fixed (`ET_EXEC`) or position-independent (`ET_DYN`). Only the latter
+  can name an interpreter (`PT_INTERP`), as Debian's programs do; it must be `ET_DYN`
+  itself and must not name another one. The kernel applies no relocations; the
+  interpreter does that, as on Linux.
+- At most 32 program headers and 16 segments, two of which the kernel needs for the
+  first program's stack and heap.
+- Segments must lie inside the file and the user half of the addresses, must not overlap
+  or share a page, and must not be writable and executable at once. The entry point must
+  lie in an executable one.
+- Scripts that start with `#!`.
+
+`PT_TLS`, `PT_NOTE`, `PT_GNU_STACK`, `PT_GNU_RELRO` and other headers are ignored.
+
+## The first program
+
+Before `/init`, the kernel runs a small built-in program
+(`kernel/rust/fixtures/bootstrap.rs`), which prints `hello` and checks some system
+calls. If it fails, the computer halts. Two QEMU tests damage it on purpose; they find
+the places to change by address, which its linker script fixes.
+
+Then the kernel starts `/init` from the disk as process 1. It follows links, checks
+permissions as for root and passes the arguments `{"/init"}` and the environment
+`{"HOME=/", "TERM=linux"}`. Without `/init` the start goes on. If it cannot be started,
+the kernel prints `Project Rust: init: /init could not be started; status (hex): ` with
+the step in the high digits and the error in the low two:
+
+| Step | What failed |
+| --- | --- |
+| `0x100` | finding `/init` |
+| `0x200` | it is not a file that root may execute |
+| `0x300` | taking down the built-in program or getting memory |
+| `0x400` | reading the program; from `0x420` the interpreter |
+| `0x500`–`0x700` | planning and loading a fixed program |
+| `0x800`–`0xA00` | its stack, mapping and final check |
+| `0xB00` | the interpreter of a `#!` script |
+
+A script's first line is read as on Linux: the interpreter and one optional argument
+from the first 256 bytes. For `/init` the interpreter must be an ELF file.
+
+## Programs started by `execve`
+
+`syscall/exec.rs` handles `execve` and `execveat`. It copies the path, arguments and
+environment to kernel memory (at most 1024 strings and 64 KiB, otherwise `E2BIG`), reads
+the first page of the file, follows up to five `#!` interpreters, and plans the image
+with the same parser as `/init`; the program headers and the interpreter's path must lie
+in that first page. `PT_DYNAMIC` images without an interpreter (static PIE) can be
+started too.
+
+The new page-table root starts with the kernel's mappings only. Segments are filled
+straight from the file, without loading the whole file. Until that root is complete
+every error returns to the caller unchanged. Then the process switches to it and its old
+memory is freed, or returned to the parent after `vfork`. The root the first process was
+loaded into stays registered with the paging code, so only its user pages are freed.
+
+Descriptors marked close-on-exec are closed and caught signals return to their default
+action. Identity, working directory, ignored signals, the signal mask and the other
+descriptors stay. Set-user-ID bits are ignored.
+
+## Where things are
+
+| Range | Use |
+| --- | --- |
+| from `0x40000000` | a position-independent program, or the address in a fixed one |
+| after the program | the heap that `brk` grows |
+| from `0x1000000000` | the interpreter |
+| below `0x7FFF00000000` | `mmap`, from the top down |
+| below `0x7FFFFFFFF000` | the stack, with an unmapped page below it |
+
+The first program has 256 KiB for its stack, and programs started by `execve` have 8
+MiB, as on Linux. Only used pages take up memory.
+
+## What a program finds on its stack
+
+The same as on Linux: arguments, environment and the auxiliary vector, below them the
+texts and 16 random bytes. `AT_ENTRY` is the entry of the program and `AT_BASE` the
+place of the interpreter. There is no vDSO (`AT_SYSINFO_EHDR`) and no `AT_MINSIGSTKSZ`.
+
+## Memory of a program
+
+`mm/user_memory.rs` manages what the running process maps. The page tables hold every
+page, its frame and its rights: `mmap` places a mapping in the highest free range below
+`0x7FFF00000000`, and the kernel's checks of user pointers read the same entries. A page
+without rights keeps a non-present entry with a software bit set, which holds its
+address and its frame.
+
+A page gets its frame when it is first used. Until then its entry is not present but
+holds the rights, and for a private file mapping or a segment of a program started by
+`execve` also the row of the file and the page in it. The page fault
+(`AddressSpace::provide`) then takes a zeroed frame or reads the page from the file.
+Pages of the same file next to it, up to 16 in an aligned group, are read at the same
+time. The first and last page of a segment, which hold file bytes and zeros, are filled
+at once, as is the first process's program. A count for each file of its unread pages
+keeps the file's row.
+
+The kernel never causes such a fault: `accessible`, which every system call asks before
+it touches user memory, gives all pages of the range their frames first, and for writing
+also breaks up shared ones. If there is no memory left or the file cannot be read, the
+system call returns `EFAULT` and a program that touches the page gets `SIGBUS`. `mmap`
+succeeds without enough free memory, but not for a writable mapping larger than all
+memory.
+
+The price is one page fault for each page or group on its first use. A program that must
+not wait then can call `mlock`, which loads the range at once.
+
+A table per process keeps the file and offset of its private file mappings, up to 288
+after joining neighbours. `fork` copies it and `exec` clears it, and it keeps the file's
+row while any process has the file mapped, even without a name or descriptor. With it
+`mremap` grows such a mapping with the file's next bytes, and after `MADV_DONTNEED` the
+pages come from the file again. When the table is full, further mappings work but cannot
+grow, and `MADV_DONTNEED` keeps their contents.
+
+Frames and new page tables come from one range of the page allocator, the largest that
+is free before the first process starts, and at most 16 GiB. All processes share it.
+Frames of the first program are not part of it.
+
+## System calls
+
+A program calls the kernel with `SYSCALL`; the number and arguments are in the registers
+that Linux uses. `syscall/dispatch.rs` finds the function, and only `rax`, `rcx` and
+`r11` change. The kernel checks every address with the page tables before it uses it, so
+a bad pointer gives `EFAULT` and not an error in the kernel.
+
+A call that must wait returns before it has changed anything, and is made again once
+something has happened. There is no switch inside a system call. Handlers of signals run
+when a call returns to the program.
+
+## Several processes
+
+`process.rs` holds the table of up to 1024 threads and processes and decides who runs;
+`process/kernel.rs` does the work on the machine. When another one goes on, the kernel
+saves the registers, floating-point state, FS base and the variables of the old one (the
+`.bss.process_state` section) and loads those of the next one with its page tables.
+
+`fork` copies the page tables, and both processes use the same frames, read-only. A
+count for each frame tells how many more users it has. The first write to a shared frame
+faults and gets a copy; the last user writes to the frame itself. The entries for kernel
+mappings are shared too, so the kernel runs on any process's page tables. Only the first
+process's are registered with the paging code, so disk access passes through them. When
+the first process ends, all others end with it.
+
+## Tests
+
+`make qemu-init-test` starts `tools/fixtures/init_probe.rs` as `/init`, directly,
+without permission to execute, through a script and with several interpreters.
+`make busybox-test` and `make debian-test` run real programs.
