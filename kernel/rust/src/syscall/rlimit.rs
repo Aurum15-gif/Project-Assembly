@@ -50,10 +50,42 @@ fn dispatch_with_stack_bytes(frame: &IrqFrame, stack_bytes: u64) -> i64 {
 
 /// Read the current stack-size state and route the limits syscall.
 pub fn read_from_frame(frame: &IrqFrame) -> i64 {
+    let (pid, resource, new, old) = match frame.rax {
+        SYS_GETRLIMIT => (0, frame.rdi, 0, frame.rsi),
+        SYS_SETRLIMIT => (0, frame.rdi, frame.rsi, 0),
+        _ => (frame.rdi, frame.rsi, frame.rdx, frame.r10),
+    };
+    if let (Some(present), true) = (super::scheduling::limit(resource), pid <= INIT_PID) {
+        return change_limit(resource, present, new, old, frame.rax);
+    }
     dispatch_with_stack_bytes(frame, current_stack_bytes())
 }
 
-use crate::elf64::plan_query::kernel_user_range_writable;
+use crate::elf64::plan_query::{kernel_user_range_readable, kernel_user_range_writable};
+
+/// Read a limit that programs may change, and set it. `prlimit64` may leave out either
+/// record, which is then at zero.
+fn change_limit(resource: u64, present: [u64; 2], new: u64, old: u64, number: u64) -> i64 {
+    if new != 0 || number == SYS_SETRLIMIT {
+        if kernel_user_range_readable(new, RLIMIT_RECORD_SIZE) == 0 {
+            return ERRNO_EFAULT;
+        }
+        // SAFETY: the whole record can be read; programs need not align it.
+        let result = super::scheduling::set_limit(resource, unsafe { (new as *const [u64; 2]).read_unaligned() });
+        if result != 0 {
+            return result;
+        }
+    }
+    if old == 0 && number != SYS_GETRLIMIT {
+        return 0;
+    }
+    if kernel_user_range_writable(old, RLIMIT_RECORD_SIZE) == 0 {
+        return ERRNO_EFAULT;
+    }
+    // SAFETY: the whole record can be written.
+    unsafe { (old as *mut [u64; 2]).write_unaligned(present) };
+    0
+}
 
 #[inline]
 fn limit_value(resource: u64, stack_bytes: u64) -> u64 {

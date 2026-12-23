@@ -74,8 +74,17 @@ time runs next (`Table::next` in `process.rs`), so one that mostly waits, for in
 for sound, goes before those that compute. After a long wait it is at most about 5 ms of
 processor time ahead of the others.
 
+Programs can change this order as on Linux (`process/schedule.rs`). Threads with a
+real-time policy (`SCHED_FIFO`, `SCHED_RR`) go before all others, the highest priority
+first, and those of the same priority take turns of about 10 ms with both policies. After
+each second in which they used more than 95 %, they count as ordinary threads for the rest of it,
+so that one that never waits cannot hold up the computer. Among ordinary threads the time counts
+less or more with the `nice` value, with the weights of Linux, and `SCHED_IDLE` gets almost
+nothing while others compute. Raising a priority needs `CAP_SYS_NICE`, or
+the limits `RLIMIT_RTPRIO` and `RLIMIT_NICE`, which `pam_limits` sets at login.
+
 The timer interrupts the running thread every millisecond, and the kernel then looks at
-the devices. The thread gives way if another one can go on that had used less time when
+the devices. The thread gives way if another one can go on that has a higher priority or had used less time when
 its turn began, and otherwise after about 10 ms. So a thread that mostly waits runs no more than
 about 1 ms after what it waited for, even if programs compute all the time. This costs
 1000 short interrupts a second while a program runs.

@@ -277,7 +277,6 @@ pub(super) fn ids_address() -> u64 {
 }
 
 /// The real, effective and saved user of the running process.
-#[cfg(target_os = "none")]
 pub(crate) fn users() -> [u32; 3] {
     let [real, effective, saved, ..] = ids();
     [real, effective, saved]

@@ -9,6 +9,7 @@
 //! it: its number is that of the process, and its entry stays until the
 //! process has ended and was collected.
 
+use schedule::{Budget, Limits, Schedule};
 use crate::mm::user_memory::Word;
 use crate::namespaces::{self, Kind, Namespaces};
 use crate::syscall::places::Place;
@@ -52,6 +53,13 @@ pub enum State {
     Zombie(u32),
 }
 
+/// See `Table::order`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Order {
+    RealTime(core::cmp::Reverse<u8>),
+    Time(u64),
+}
+
 /// What a waiting call is about. The kernel looks at it itself, so that the thread
 /// runs only when it can go on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,8 +89,11 @@ pub struct Process {
     pub state: State,
     /// What a call in `State::Retry` waits for.
     pub awaited: Awaited,
-    /// The processor time that the thread has used. Who has the least runs next.
+    /// The processor time that the thread has used, as `Schedule` counts it. Of the
+    /// threads without a real-time priority, who has the least runs next.
     time: u64,
+    pub schedule: Schedule,
+    pub limits: Limits,
     /// The number of the process, which all its threads share.
     pub pid: u32,
     pub thread: u32,
@@ -199,7 +210,9 @@ impl Signals {
 
 impl Process {
     const NONE: Self = Self {
-        state: State::Free, awaited: Awaited::Anything, time: 0, pid: 0, thread: 0, leader: 0, parent: 0, group: 0, session: 0, root: 0, registers: 0,
+        state: State::Free, awaited: Awaited::Anything, time: 0,
+        schedule: Schedule { policy: 0, priority: 0, nice: 0, resets: false },
+        limits: Limits { nice: [0; 2], priority: [0; 2] }, pid: 0, thread: 0, leader: 0, parent: 0, group: 0, session: 0, root: 0, registers: 0,
         variables: 0, descriptors: 0, records: 0, started: 0, directory: 0, top: 0, view: 0, own: Signals::NONE, shared: Signals::NONE,
         exit_signal: 0, blocked: 0, real_user: 0, saved_user: 0, forgets_children: false,
         namespaces: Namespaces::FIRST,
@@ -267,6 +280,7 @@ pub struct Table {
     /// The most time that one had when it was chosen. A thread that waited gets no
     /// more than `HEAD_START` for the time it did not use.
     level: u64,
+    real_time: Budget,
     last_pid: u32,
     /// Counts completed system calls. Nothing else can end a wait.
     pub changes: u64,
@@ -279,14 +293,14 @@ pub struct Table {
 impl Table {
     /// Unused until `reset`; all zero, so that it takes no room in the image.
     pub const EMPTY: Self =
-        Self { processes: [Process::NONE; PROCESSES], used: 0, current: 0, level: 0, last_pid: 0, changes: 0, sent: 0, created: 0 };
+        Self { processes: [Process::NONE; PROCESSES], used: 0, current: 0, level: 0, real_time: Budget::NEW, last_pid: 0, changes: 0, sent: 0, created: 0 };
 
     /// Only the first process exists, and it is running.
     pub fn reset(&mut self) {
         // In place, as the table is too large for the stack.
         self.processes.iter_mut().for_each(|process| *process = Process::NONE);
         (self.used, self.current, self.changes, self.sent, self.created) = (1, 0, 0, 0, 0);
-        self.level = 0;
+        (self.level, self.real_time) = (0, Budget::NEW);
         self.last_pid = INIT;
         if let Some(first) = self.processes.first_mut() {
             *first = Process::FIRST;
@@ -387,7 +401,8 @@ impl Table {
         let place = self.used().iter().position(|process| !process.exists()).unwrap_or(self.used);
         let slot = self.processes.get_mut(place)?;
         *slot = Process {
-            state: State::Ready, time: parent.time, thread: pid, leader: if is_thread { leader } else { place }, group: parent.group, session: parent.session, serial,
+            state: State::Ready, time: parent.time, schedule: parent.schedule.for_child(), limits: parent.limits,
+            thread: pid, leader: if is_thread { leader } else { place }, group: parent.group, session: parent.session, serial,
             filter: parent.filter, no_new_privs: parent.no_new_privs, view: if is_thread { parent.view } else { serial },
             ..if is_thread {
                 Process { parent: parent.parent, ..child }
@@ -764,58 +779,77 @@ impl Table {
         }
     }
 
-    /// The thread that should run next, the state it goes on in and the time it has
-    /// used. The running one comes last among equals.
-    fn next(&self, now: u64, others_only: bool) -> Option<(usize, State, u64)> {
-        let mut best: Option<(usize, State, u64)> = None;
+    /// What decides who runs: threads with the smallest order go first. For those
+    /// without a real-time priority that is their time.
+    fn order(&self, thread: &Process, now: u64) -> Order {
+        if thread.schedule.is_real_time() && self.real_time.is_left(now) {
+            return Order::RealTime(core::cmp::Reverse(thread.schedule.priority));
+        }
+        Order::Time(thread.time.max(self.level.saturating_sub(HEAD_START)))
+    }
+
+    /// The thread that should run next, the state it goes on in and its order. The
+    /// running one comes last among equals.
+    fn next(&self, now: u64, others_only: bool) -> Option<(usize, State, Order)> {
+        let mut best: Option<(usize, State, Order)> = None;
         for step in 1..=self.used - usize::from(others_only) {
             let Some(index) = (self.current + step).checked_rem(self.used) else { break };
             let Some(thread) = self.processes.get(index) else { continue };
-            let time = thread.time.max(self.level.saturating_sub(HEAD_START));
-            if best.is_some_and(|(_, _, least)| time >= least) {
+            let order = self.order(thread, now);
+            if best.is_some_and(|(_, _, least)| order >= least) {
                 continue;
             }
             if let Some(state) = self.next_state(thread, now) {
-                best = Some((index, state, time));
+                best = Some((index, state, order));
             }
         }
         best
     }
 
     /// The running thread has used this much processor time since it was chosen.
-    pub fn charge(&mut self, ticks: u64) {
-        if let Some(thread) = self.current_mut() {
-            thread.time = thread.time.wrapping_add(ticks);
+    pub fn charge(&mut self, ticks: u64, now: u64) {
+        let Some(thread) = self.current_mut() else { return };
+        let schedule = thread.schedule;
+        thread.time = thread.time.saturating_add(schedule.weigh(ticks));
+        if schedule.is_real_time() {
+            self.real_time.take(ticks, now);
         }
     }
 
-    /// Whether another thread, which can go on, had used less time than the running
-    /// one when that was chosen. So it has waited since then.
+    /// Whether another thread, which can go on, has a higher priority, or had used less
+    /// time than the running one when that was chosen. So it has waited since then.
     pub fn has_one_before(&self, now: u64) -> bool {
-        self.next(now, true).is_some_and(|(_, _, time)| time < self.current().time)
+        let running = self.current();
+        let own = match self.order(&running, now) {
+            Order::Time(_) => Order::Time(running.time),
+            order => order,
+        };
+        self.next(now, true).is_some_and(|(_, _, order)| order < own)
     }
 
     /// Put the running thread behind another one that can go on (`sched_yield`).
     pub fn give_way(&mut self, now: u64) {
-        let least = self.next(now, true).map_or(0, |(_, _, time)| time);
-        if let Some(thread) = self.current_mut() {
+        if let (Some((_, _, Order::Time(least))), Some(thread)) = (self.next(now, true), self.current_mut()) {
             thread.time = thread.time.max(least);
         }
     }
 
     /// Choose the next thread and make it the running one: of those that can go on,
-    /// the one that has used the least time. So one that mostly waits runs soon after
+    /// the one with the highest real-time priority, or else the one that has used the least time. So one that mostly waits runs soon after
     /// what it waited for, and those that compute share the rest.
     /// Returns the state it was in, or `None` while nobody can run. After
     /// `Retry` it has to make its system call again, and after `Sleeping` it
     /// may have to go on sleeping. After `Futex` nobody has woken it: its time
     /// is over or a signal has come.
     pub fn switch(&mut self, now: u64) -> Option<State> {
-        let (index, state, time) = self.next(now, false)?;
+        let (index, state, order) = self.next(now, false)?;
         let thread = self.processes.get_mut(index)?;
-        (thread.state, thread.time) = (State::Ready, time);
+        thread.state = State::Ready;
         self.current = index;
-        self.level = self.level.max(time);
+        if let Order::Time(time) = order {
+            thread.time = time;
+            self.level = self.level.max(time);
+        }
         Some(state)
     }
 
@@ -904,6 +938,7 @@ pub mod kernel;
 pub mod threads;
 pub mod fault;
 pub mod signal_frame;
+pub mod schedule;
 
 #[cfg(test)]
 mod tests {
@@ -987,7 +1022,7 @@ mod tests {
             assert!(table.switch(0).is_some());
             let thread = table.current().thread;
             let ticks = run(table, thread);
-            table.charge(ticks);
+            table.charge(ticks, 0);
             thread
         }).collect()
     }
@@ -1036,7 +1071,7 @@ mod tests {
         // It gets a head start, but not all the time that it did not use.
         assert_eq!(table.switch(10), Some(State::Ready));
         assert_eq!(table.current().pid, 3);
-        table.charge(1);
+        table.charge(1, 10);
         let order = order(&mut table, 9, |_, _| HEAD_START);
         assert_eq!(order.iter().filter(|&&pid| pid == 3).count(), 4, "{order:?}");
         // Who gives way lets another one run, even if it used less.

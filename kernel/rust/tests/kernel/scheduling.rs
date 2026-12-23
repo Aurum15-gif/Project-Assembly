@@ -3,6 +3,9 @@
 use crate::machine::*;
 
 const OTHER: u64 = 2;
+/// Capabilities.
+const NICE: u32 = 23;
+const RESOURCE: u32 = 24;
 
 #[test]
 fn policies_and_their_priorities() {
@@ -29,12 +32,67 @@ fn policies_and_their_priorities() {
         0 => SCHED_SETSCHEDULER(1, 0, address);
         0 => SCHED_GETSCHEDULER(0);
         0 => SCHED_GETPARAM(0, address);
+        EFAULT => SCHED_SETSCHEDULER(0, 0, address + 4);
+        EINVAL => SCHED_SETSCHEDULER(0, 1, address);
+        ESRCH => SCHED_GETPARAM(OTHER, address);
     }
+}
+
+#[test]
+fn real_time_priorities() {
+    const RESET_ON_FORK: u64 = 0x4000_0000;
+    let machine = Machine::new();
+    let mut priority = 88u32;
+    let address = at(&mut priority);
+    machine.map(&[(address, 4, PF_R | PF_W)]);
+    calls! { machine; EPERM => SCHED_SETSCHEDULER(0, 1, address); }
+    machine.allow(&[NICE]);
+    calls! { machine;
+        EINVAL => SCHED_SETSCHEDULER(0, 0, address);
+        0 => SCHED_SETSCHEDULER(0, 1 | RESET_ON_FORK, address);
+        1 | RESET_ON_FORK as i64 => SCHED_GETSCHEDULER(1);
+    }
+    priority = 7;
+    calls! { machine; 0 => SCHED_SETPARAM(0, address); }
+    priority = 0;
+    calls! { machine; 0 => SCHED_GETPARAM(0, address); }
+    assert_eq!(priority, 7);
+    priority = 100;
+    calls! { machine; EINVAL => SCHED_SETPARAM(0, address); }
+    priority = 0;
+    calls! { machine; 0 => SCHED_SETSCHEDULER(0, 0, address); 0 => SCHED_GETSCHEDULER(0); }
+}
+
+#[test]
+fn limits_for_priorities_can_be_set() {
+    const PRIORITY: u64 = 14;
+    let machine = Machine::new();
+    let mut limits = [95u64, 99, 7, 7];
+    let (new, old) = (at(&mut limits), at(&mut limits) + 16);
+    machine.map(&[(new, 32, PF_R | PF_W)]);
+    calls! { machine; EPERM => SETRLIMIT(PRIORITY, new); }
+    machine.allow(&[RESOURCE]);
+    calls! { machine;
+        0 => PRLIMIT64(0, PRIORITY, new, old);
+        EFAULT => SETRLIMIT(PRIORITY, 0);
+        EFAULT => PRLIMIT64(0, PRIORITY, new + 24, 0);
+        0 => PRLIMIT64(0, PRIORITY);
+    }
+    assert_eq!(limits[2..], [0, 0]);
+    calls! { machine; 0 => GETRLIMIT(PRIORITY, old); }
+    assert_eq!(limits[2..], [95, 99]);
+    limits = [2, 1, 0, 0];
+    calls! { machine; EINVAL => SETRLIMIT(PRIORITY, new); }
+    limits = [0; 4];
+    calls! { machine; 0 => SETRLIMIT(PRIORITY, new); 0 => GETRLIMIT(PRIORITY, new); }
+    assert_eq!(limits, [0; 4]);
 }
 
 #[test]
 fn nice_values_are_kept_in_range() {
     let machine = Machine::new();
+    calls! { machine; 0 => SETPRIORITY(0, 0, 5); EACCES => SETPRIORITY(0, 0, 4); 15 => GETPRIORITY(0, 0); }
+    machine.allow(&[NICE]);
     for (nice, answer) in [(-100i64, 40), (-20, 40), (19, 1), (100, 1), (0, 20)] {
         calls! { machine; 0 => SETPRIORITY(0, 0, nice); answer => GETPRIORITY(0, 0); }
     }
@@ -112,7 +170,7 @@ fn a_time_slice_is_written_whole_or_not_at_all() {
 }
 
 #[test]
-fn limits_are_fixed() {
+fn other_limits_are_fixed() {
     const STACK: u64 = 3;
     const FILES: u64 = 7;
     let machine = Machine::new();

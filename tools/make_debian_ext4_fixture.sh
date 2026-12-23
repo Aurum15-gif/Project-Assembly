@@ -162,6 +162,23 @@ install -d -m 700 -o stage7 -g stage7 /run/window
 mkdir -p /run/systemd/seats /run/systemd/sessions /run/systemd/users /run/systemd/machines
 exec runuser -u stage7 -- /bin/sh /etc/window-user > /run/window-log 2>&1
 WINDOW
+# Debian's login programs let this user's programs ask for these priorities, as the
+# package of PipeWire recommends for sound. The login test runs the check.
+cat > "$CONTENT/etc/security/limits.d/90-sound.conf" <<'LIMITS'
+stage7 - rtprio 95
+stage7 - nice -11
+LIMITS
+cat > "$CONTENT/etc/priority-check" <<'PRIORITY'
+for stat in /proc/[0-9]*/task/[0-9]*/stat; do
+    process=${stat%/task/*}
+    test "$(cat $process/comm 2> /dev/null)" = pipewire || continue
+    # From the state on, the 38th field is the priority and the 39th the policy.
+    set -- $(sed 's/.*) //' $stat)
+    echo "a thread of pipewire has the policy ${39} and the priority ${38}"
+    test "${39}" = 1 && test "${38}" -gt 0 && exit
+done
+exit 1
+PRIORITY
 # PipeWire takes the sound card and mixes what programs play. WirePlumber finds the
 # card for it, and pipewire-pulse listens where Firefox looks for a sound server.
 cat > "$CONTENT/etc/sound-service" <<'SERVICE'
