@@ -3,14 +3,17 @@
 //!
 //! Tests of a single function belong beside it in `kernel/rust/src`.
 
+mod allocator;
 mod arguments;
 mod capabilities;
 mod clocks;
 mod descriptors;
 mod files;
+mod first_mappings;
 mod identity;
 mod machine;
 mod memory;
+mod page_aliases;
 mod paging_lock;
 mod pipes;
 mod process;

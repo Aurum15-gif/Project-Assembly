@@ -765,10 +765,6 @@ pub static mut page_allocator_host_mapping_leaves: [HostMappingLeaf; 8] =
 #[no_mangle]
 pub static mut page_allocator_host_mapping_plan_status: u32 = 0;
 #[no_mangle]
-pub static mut page_allocator_host_mapping_commit_status: u32 = 0;
-#[no_mangle]
-pub static mut page_allocator_host_mapping_register_status: u32 = 0;
-#[no_mangle]
 pub static mut page_allocator_host_mapping_unmap_status: u32 = 0;
 #[no_mangle]
 pub static mut page_allocator_host_mapping_commit_calls: u32 = 0;
@@ -1086,8 +1082,6 @@ pub static mut page_allocator_host_root_register_status: u32 = 0;
 pub static mut page_allocator_host_root_unregister_status: u32 = 0;
 #[no_mangle]
 pub static mut page_allocator_host_root_validate_result: u32 = 1;
-#[no_mangle]
-pub static mut page_allocator_host_space_init_status: u32 = 0;
 
 #[no_mangle]
 pub extern "sysv64" fn paging_root_set_register_inactive(
@@ -1205,8 +1199,6 @@ pub extern "sysv64" fn paging_space_init(
     if unsafe { paging_global_lock_try_acquire() } != 1 { return 30; }
     let result = (|| -> u32 {
         unsafe {
-        let injected=core::ptr::read_volatile(core::ptr::addr_of!(page_allocator_host_space_init_status));
-        if injected!=0 { return injected; }
         if info_address==0 || info_address&7!=0 || rows==0 || rows&7!=0
             || context_address==0 || context_address&7!=0 || capacity==0 || capacity>256
             || u64::from(capacity).checked_mul(40).and_then(|bytes| rows.checked_add(bytes)).is_none()
@@ -1376,10 +1368,6 @@ pub extern "sysv64" fn paging_commit_map_full(
     unsafe {
         let calls = core::ptr::addr_of_mut!(page_allocator_host_mapping_commit_calls);
         calls.write_volatile(calls.read_volatile().saturating_add(1));
-        let injected = core::ptr::read_volatile(
-            core::ptr::addr_of!(page_allocator_host_mapping_commit_status)
-        );
-        if injected != 0 { return injected; }
         if context_address == 0 || context_address & 7 != 0
             || plan_address == 0 || plan_address & 7 != 0
             || allocation_address == 0 || allocation_address & 7 != 0
@@ -1511,10 +1499,6 @@ pub extern "sysv64" fn paging_space_register_verified(
     unsafe {
         let calls = core::ptr::addr_of_mut!(page_allocator_host_mapping_register_calls);
         calls.write_volatile(calls.read_volatile().saturating_add(1));
-        let injected = core::ptr::read_volatile(
-            core::ptr::addr_of!(page_allocator_host_mapping_register_status)
-        );
-        if injected != 0 { return injected; }
         if paging_global_lock_try_acquire() != 1 { return 30; }
         let status = (|| -> u32 {
             unsafe {
