@@ -1,5 +1,4 @@
-//! Entry points for verified, read-only PCIe ECAM configuration access
-//! (ported from `kernel/bus/pcie_ecam_read.asm`).
+//! Entry points for verified, read-only PCIe ECAM configuration access.
 //!
 //! These are access primitives, not a mapper or an enumerator: the selected
 //! MCFG aperture must already have a live MMIO registry claim and a mapping.
@@ -10,7 +9,7 @@
 //! record, the resolver cookie or the registry entry array lies in the stack
 //! scratch window the entry reserved below its caller's stack pointer: the
 //! 216 bytes under six saved registers for `pcie_ecam_read32` and 40 bytes
-//! for the two probe wrappers, as in the NASM entries. Naked shims pass the entry stack pointer in; the
+//! for the two probe wrappers. Naked shims pass the entry stack pointer in; the
 //! read backend then separates the records from each other and the array.
 
 use super::pcie_ecam_context::ReadContext;

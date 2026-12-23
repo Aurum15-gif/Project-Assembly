@@ -1,10 +1,8 @@
 //! The Project Rust kernel.
 //!
-//! This crate replaces the NASM kernel modules one at a time. It is linked
-//! as a static library into the same flat kernel image as the remaining
-//! NASM objects, so every exported function keeps the symbol name, System V
-//! AMD64 calling convention and observable behavior of the routine it
-//! replaces. See "Being built now: the Rust port" in STATUS.md.
+//! It is linked as a static library into a flat kernel image. Functions that
+//! `global_asm!` code and the native tests reach by symbol name are exported
+//! with the System V AMD64 calling convention.
 
 #![cfg_attr(not(test), no_std)]
 #![deny(unsafe_op_in_unsafe_fn)]
@@ -29,7 +27,7 @@ pub mod mcfg_info;
 pub mod memory_info;
 pub mod memory_ownership;
 pub mod mm;
-mod nasm;
+mod direct_call;
 pub mod net;
 pub mod paging_flags;
 pub mod pci_info;

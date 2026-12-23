@@ -55,7 +55,7 @@ kernel ABI, not a userspace API.
 
 ## Validation still required
 
-The Rust implementation is tested by `cargo test` in `make check-boot`,
+The implementation is tested by `cargo test` in `make check-boot`,
 and startup behavior by the QEMU boot test (`make boot-test`).
 
 ## FADT metadata

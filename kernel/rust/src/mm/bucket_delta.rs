@@ -1,6 +1,4 @@
-//! Translation-table bucket counting for page-table budget estimates
-//! (ported from `direct_map_install_bucket_delta` in
-//! `kernel/mm/direct_map_install.asm`). Self-contained, so the host harness
+//! Translation-table bucket counting for page-table budget estimates. Self-contained, so the host harness
 //! can build it for the native tests.
 
 /// Buckets of `1 << shift` bytes newly touched by `[start, end)`.

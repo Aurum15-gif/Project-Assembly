@@ -11,8 +11,7 @@ use core::arch::{asm, global_asm, naked_asm};
 use core::ptr::{addr_of, addr_of_mut};
 
 // The header the loader checks, at the start of the image. The image is linked
-// at address zero, so the entry point is an offset. This is assembly because
-// Rust would put these two addresses in writable memory.
+// at address zero, so the entry point is an offset. This is `global_asm!` because a static would put these two addresses in writable memory.
 global_asm!(
     ".pushsection .kernel_header, \"a\", @progbits",
     ".balign 8",
@@ -29,7 +28,7 @@ global_asm!(
 
 /// The loader jumps here with the address of its block in RDI, on its own
 /// stack. The image file leaves out the kernel's cleared memory, so clear it,
-/// including the first stack, before Rust uses any of it.
+/// including the first stack, before code uses any of it.
 #[no_mangle]
 #[link_section = ".kernel_entry"]
 #[unsafe(naked)]

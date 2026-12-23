@@ -143,7 +143,7 @@ presence, absence, and conflict. These result codes prevent a callback's
 uncertain PTE store from being confused with a failed map or a ledger-only
 retry.
 
-## Milestone 85 — NASM mapping transaction adapter
+## Milestone 85 — Mapping transaction adapter
 
 Added the exported `ap_trampoline_resources_map` entry point and its internal
 one-page ledger publisher. The entry point binds the supplied request root to
@@ -209,7 +209,6 @@ ledger and all root entries are empty and the SMP quiescence proof succeeds.
 The root is already permanently RETIRING and non-mappable at that point.
 Detailed policy, ABI, and validation coverage are in
 `docs/AP_STACK_GUARD.md`.
-
 
 ## Milestone 192 — startup maps the first AP's resources
 

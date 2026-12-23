@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise capget(2)/capset(2) through the Rust syscall dispatcher."""
+"""Exercise capget(2)/capset(2) through the syscall dispatcher."""
 from __future__ import annotations
 
 import ctypes as c

@@ -1,5 +1,4 @@
-//! The BSP two-thread demonstration scheduler and the per-AP scheduler
-//! (ported from `kernel/scheduler.asm`).
+//! The BSP two-thread demonstration scheduler and the per-AP scheduler.
 //!
 //! BSP: vector 32 alternates two kernel threads, A and B, by saving the
 //! interrupted normalized `IRQ_FRAME` and publishing the other thread's saved
@@ -299,7 +298,7 @@ pub fn ap_tick(frame: u64, interrupted_r12: u64, apic_id: u32, fallback: u64) {
     l.bump(local::SWITCH_COUNT);
 }
 
-/// BSP scheduler state, mirrored by the NASM-visible globals.
+/// BSP scheduler state, mirrored by the exported globals.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BspScheduler {
     pub started: bool,
@@ -372,7 +371,7 @@ mod kernel {
     use core::cell::UnsafeCell;
 
     use super::{ap_admit, ap_tick, local, write_entry_frame, AdmitPlatform, ApEntries, BspScheduler, IrqFrame, Local};
-    use crate::nasm::nasm_call;
+    use crate::direct_call::direct_call;
     use crate::serial::hardware::arch_serial_write;
 
     extern "sysv64" {
@@ -509,7 +508,7 @@ mod kernel {
     impl AdmitPlatform for Kernel {
         fn enable_local_apic(&mut self) -> u32 {
             // SAFETY: the executing AP's local APIC, IF clear.
-            unsafe { nasm_call!(apic_enable_local) as u32 }
+            unsafe { direct_call!(apic_enable_local) as u32 }
         }
         fn cr3(&self) -> u64 {
             let cr3: u64;
@@ -524,7 +523,7 @@ mod kernel {
         }
         fn start_local_timer(&mut self) -> u32 {
             // SAFETY: the executing AP's local APIC, enabled above.
-            unsafe { nasm_call!(apic_start_local_timer) as u32 }
+            unsafe { direct_call!(apic_start_local_timer) as u32 }
         }
         fn pause(&mut self) {
             core::hint::spin_loop();
@@ -556,7 +555,7 @@ mod kernel {
         ap_tick(frame, interrupted_r12, apic_id, fallback);
         let apic = address_of!(apic_info_record);
         // SAFETY: completes this AP's local timer interrupt.
-        let _ = unsafe { nasm_call!(apic_tlb_ipi_eoi, apic) };
+        let _ = unsafe { direct_call!(apic_tlb_ipi_eoi, apic) };
     }
 
     /// Saves every general register except RAX around a System V body.

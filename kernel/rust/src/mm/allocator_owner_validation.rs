@@ -1,7 +1,7 @@
 //! Page-owner predicates shared by root inventory and mapping validation.
 //!
 //! These callbacks translate the existing allocator/page-access status API
-//! into the one-or-zero predicate ABI consumed by NASM paging callers.
+//! into the one-or-zero predicate ABI of the paging callers.
 
 const PAGE_SIZE: u64 = 4096;
 const OWNER_PAGE_TABLE: u32 = 2;

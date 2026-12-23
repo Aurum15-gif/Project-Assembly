@@ -1,4 +1,4 @@
-//! Mutable scheduling-policy and nice state shared by Rust syscall handlers.
+//! Mutable scheduling-policy and nice state shared by syscall handlers.
 
 #[allow(non_upper_case_globals)]
 #[no_mangle]

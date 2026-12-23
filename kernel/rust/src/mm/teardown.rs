@@ -1,5 +1,4 @@
-//! Bounded teardown of a retired, never-activated address space (ported from
-//! `kernel/mm/paging_teardown.asm`).
+//! Bounded teardown of a retired, never-activated address space.
 //!
 //! Each step removes at most `page_budget` ledger-backed 4-KiB leaves by
 //! calling `paging_space_unmap_page` for the first ledger row, then invokes
@@ -79,8 +78,7 @@ pub trait TeardownPlatform {
     fn interrupts_enabled(&self) -> bool;
     fn try_acquire(&mut self) -> bool;
     fn release(&mut self);
-    /// `paging_space_ranges_disjoint` (lengths zero-extended from 32 bits,
-    /// as the NASM passed them).
+    /// `paging_space_ranges_disjoint` (lengths zero-extended from 32 bits).
     fn disjoint(&mut self, a: u64, a_len: u64, b: u64, b_len: u64) -> bool;
     fn validate_pair(&mut self, info: u64, space: u64) -> u32;
     fn validate_ledger(&mut self, info: u64, space: u64) -> u32;

@@ -26,7 +26,7 @@ def _toolchain_installed() -> bool:
 
 
 class BootstrapToolchainTests(unittest.TestCase):
-    PACKAGES = ("make", "nasm", "qemu-system-x86", "ovmf", "python3", "e2fsprogs")
+    PACKAGES = ("make", "qemu-system-x86", "ovmf", "python3", "e2fsprogs")
     # Force the apt path even when the host already has every tool.
     FORCE_ENV = {"BOOTSTRAP_IGNORE_INSTALLED": "1"}
 
@@ -97,7 +97,7 @@ class BootstrapToolchainTests(unittest.TestCase):
             self.assertIn("No changes made", result.stdout)
             self.assertIn("sudo tools/bootstrap_toolchain.sh --apply", result.stdout)
             self.assertNotIn("sudo apt-get update", result.stdout)
-            self.assertIn("nasm", result.stdout)
+            self.assertIn("qemu-system-x86", result.stdout)
             self.assertFalse(log.exists())
 
     def test_apply_refreshes_indexes_checks_candidates_then_installs(self) -> None:
@@ -114,12 +114,11 @@ class BootstrapToolchainTests(unittest.TestCase):
             self.assertTrue(calls[0].endswith("update"))
             self.assertTrue(calls[1].startswith("install -y --no-install-recommends"))
             self.assertIn("make", calls[1])
-            self.assertIn("nasm", calls[1])
             self.assertIn("qemu-system-x86", calls[1])
             self.assertIn("ovmf", calls[1])
             self.assertIn("python3", calls[1])
             self.assertIn("e2fsprogs", calls[1])
-            self.assertEqual(cache_log.read_text(encoding="utf-8").splitlines(), ["policy make nasm qemu-system-x86 ovmf python3 e2fsprogs"])
+            self.assertEqual(cache_log.read_text(encoding="utf-8").splitlines(), ["policy make qemu-system-x86 ovmf python3 e2fsprogs"])
             self.assertIn("Verifying package candidates", result.stdout)
 
     def test_optional_debian_fixture_dependency_uses_guarded_package_preflight(self) -> None:

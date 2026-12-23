@@ -1,5 +1,5 @@
 //! Transactional construction of 4-KiB and 2-MiB mappings in an inactive
-//! root (ported from `kernel/mm/paging_commit_full.asm`).
+//! root.
 //!
 //! Every missing intermediate table is allocated, owner-checked, given a
 //! verified writable alias and zeroed before any link is stored. All

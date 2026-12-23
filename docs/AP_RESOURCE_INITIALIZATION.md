@@ -2,7 +2,7 @@
 
 ## Scope and activation boundary
 
-`ap_trampoline_resources_initialize` is the Rust-owned BSP post-mapping operation. Current startup invokes it for the first AP's resource set after mapping and before any AP launch operation. It accepts only a READY resource record whose mapping transaction is in the
+`ap_trampoline_resources_initialize` is the BSP post-mapping operation. Current startup invokes it for the first AP's resource set after mapping and before any AP launch operation. It accepts only a READY resource record whose mapping transaction is in the
 LEDGERED state. The target address space must remain inactive, unsealed, and
 not previously activated. The function does not modify that target root; it
 uses a separately proven alias in the currently active BSP root to initialize
@@ -10,7 +10,7 @@ the already allocated AP stack and CPU-local physical extents.
 
 The API is called from BSP kernel startup, not from AP startup. INIT/SIPI delivery,
 AP admission, CR3 activation, TLB invalidation, and multicore execution remain
-disabled during initialization. Both initializer orchestration and the BSP runtime smoke are Rust, in
+disabled during initialization. The initializer and the BSP runtime smoke are in
 `kernel/rust/src/cpu/ap_resources_initialize.rs` and
 `kernel/rust/src/cpu/ap_resources_runtime_smoke.rs`. Guard
 pages are not yet implemented.
@@ -36,7 +36,7 @@ under the current 48- or 57-bit paging mode, sufficiently large for the current
 frame and helper call frames, and disjoint from every candidate zeroing alias.
 
 The caller must execute with interrupts disabled, own the global page-table
-mutation lock as the BSP, and have no pending SMP reclamation barrier. Rust
+mutation lock as the BSP, and have no pending SMP reclamation barrier. The kernel
 rechecks the live interrupt flag, lock ownership and reclamation gate before
 capturing the active-root snapshot or validating resource owners. The allocator
 generation and AP owner records must remain stable throughout the operation.
@@ -44,7 +44,7 @@ The target paging root must differ from the captured active root.
 
 ## Input bundle
 
-Rust validates the four primary control records as complete, aligned,
+The kernel validates the four primary control records as complete, aligned,
 pairwise-disjoint extents and snapshots the context's active paging, CPU,
 resolver/cookie, cache, page-access, stack alias, CPU-local alias, valid/reserved
 flags and BSP call-stack bounds into its checked initializer frame. The
@@ -52,7 +52,7 @@ context is exactly 88 bytes.
 
 ## Resource-state preflight
 
-Rust validates the AP resource record as READY with its exact valid
+The kernel validates the AP resource record as READY with its exact valid
 flags, clear errors/reserved fields and a nonzero launch generation. The
 request and map transaction must carry that same generation. The map
 transaction must be LEDGERED, name the same resource-record pointer, and have
@@ -61,13 +61,13 @@ and malformed-identity failures retain distinct initializer status paths.
 
 ## Ready state and allocator preflight
 
-Rust validates the AP resource record as READY with its exact valid
+The kernel validates the AP resource record as READY with its exact valid
 flags, clear errors/reserved fields and a nonzero launch generation. The
 request and map transaction must carry that same generation. The map
 transaction must be LEDGERED, name the same resource-record pointer, and have
 no pending page, last error, rollback error or reserved data.
 
-Rust also validates the allocator descriptor and generation before reading
+The kernel also validates the allocator descriptor and generation before reading
 its owner/free ledgers. The allocator must carry the valid flag, have a
 nonzero generation no older than the resource record's claim epoch, and be
 disjoint from the record, request, map transaction, initialization context,
@@ -75,41 +75,41 @@ scratch frame and declared BSP caller stack.
 
 The input-bundle gate also proves that the full initializer frame, saved
 registers and return address fit inside the declared caller stack, with the
-extra page of downward-growing helper-call space reserved. Rust validates
+extra page of downward-growing helper-call space reserved. The kernel validates
 both stack endpoints as canonical for the active 48- or 57-bit paging mode
 and rejects a range that crosses canonical halves.
 
 ## Target paging-space validation
 
-Rust validates the target `PAGING_SPACE_INFO`, `PAGING_SPACE_CONTEXT` and
+The kernel validates the target `PAGING_SPACE_INFO`, `PAGING_SPACE_CONTEXT` and
 `PAGING_INFO` records before consuming the target mapping ledger. The records
 and mapping array must have complete aligned, non-wrapping extents that remain
 disjoint from control records, metadata, the caller stack and scratch frame.
 The target root must match both the launch request and target paging record,
 remain distinct from the active root, and have no sealed, previously activated,
 retiring or destroyed state. Resolver and cookie identity must agree with the
-paging-space context. Rust invokes the existing paging-space pair and ledger
+paging-space context. The kernel invokes the existing paging-space pair and ledger
 validators before resource initialization continues.
 
-Rust validates active paging, CPU, cache-policy and page-access metadata
+The kernel validates active paging, CPU, cache-policy and page-access metadata
 buffers against control records, the caller stack, target-space records and
 all backing arrays, and checks the four metadata buffers pairwise. It also
 proves that allocator free-range, owner and paging-space mapping arrays are
 pairwise disjoint before any registry row is read or changed.
 
-Rust validates both caller-supplied aliases as one pair before either
+The kernel validates both caller-supplied aliases as one pair before either
 page walk. The intervals must be nonempty, non-wrapping, page-aligned and
 mutually disjoint; each complete range must also avoid control metadata and
 all backing arrays.
 
-Rust performs the bounded existing-row scan and registry capacity admission
+The kernel performs the bounded existing-row scan and registry capacity admission
 as one operation. A stale allocator generation is rebuilt against two fresh
 rows; a current generation reuses only exact stack/local mappings found by the
 scan. Capacity rejection happens before either new registry row is published.
 
 ## Alias proof and initialization order
 
-Rust captures the active paging context again and validates its root and
+The kernel captures the active paging context again and validates its root and
 CR3 identity against the original BSP snapshot. It also checks that the
 address-space context still names the same active and target paging records,
 resolver and cookie; the target root is not active, sealed, retiring or already
@@ -118,7 +118,7 @@ and CR0.WP; and the cache snapshot and access registry describe that same
 physical/virtual paging mode. Capture and snapshot mismatches retain distinct
 alias, generation, state and invalid-input outcomes.
 
-Rust validates that the allocator descriptor has its exact valid flag and a
+The kernel validates that the allocator descriptor has its exact valid flag and a
 nonzero generation no older than the resource-record claim epoch. The
 allocator's storage must be disjoint from control records, scratch frame and
 caller stack. It then verifies both physical resource extents against their
@@ -130,14 +130,14 @@ assumed. The initializer does not use `direct_map_plan_address`: that API
 returns prospective addresses which are not dereferenceable until a separate
 backend installs the map.
 
-Rust validates the declared BSP call-stack interval and walks every 4-KiB
+The kernel validates the declared BSP call-stack interval and walks every 4-KiB
 page of both caller-supplied aliases through the active root before either
 registry entry is published. Every translation must resolve to the exact
 corresponding physical page and have effective PRESENT and WRITABLE
 permissions and supervisor access. NX is not required on this temporary alias
 in the inherited active UEFI root: startup does not rewrite that root, and the
 AP stack and CPU-local mappings in the inactive target root are independently
-verified RW/NX. Rust also requires PAT index zero and calls the existing
+verified RW/NX. The kernel also requires PAT index zero and calls the existing
 `cache_policy_range_is_wb` validator to prove effective WB under the captured
 MTRR/PAT policy, including live PAT and CR0 consistency checks. A supplied
 alias that is not already mapped with those properties fails closed.
@@ -149,7 +149,7 @@ physical extent, page count, and owner tuple can be reused; any partial or
 conflicting overlap fails before new registrations are published. The
 registry's configured capacity is preflighted for both additions together.
 
-Rust publishes both `PAGE_OWNER_AP_STACK` and
+The kernel publishes both `PAGE_OWNER_AP_STACK` and
 `PAGE_OWNER_AP_CPU_LOCAL` rows through `page_access_register_verified` only
 after both complete alias extents have passed their checks. It then zeroes the
 stack extent and CPU-local extent through `page_access_zero_owned`, recording
@@ -160,7 +160,7 @@ sequence without reporting success. The stack allocation is page-granular;
 the CPU-local object may span up to five backing pages when its requested
 virtual start is not page-aligned.
 
-Rust validates cache/access backing-array counts, capacities, aligned pointers
+The kernel validates cache/access backing-array counts, capacities, aligned pointers
 and non-wrapping extents before either array is dereferenced. Control records,
 active and target paging metadata, allocator ledgers, paging-space ledger,
 cache/access backing arrays, and the declared BSP call-stack interval are
@@ -181,16 +181,15 @@ rows are idempotent. A registry capacity or conflict error fails closed.
 After both registrations, the zeroing routine revalidates the allocator
 ownership and registered range before writing. This is a bounded synchronous
 operation under the caller-held lock; it is not a page-fault recovery mechanism.
-The Rust page-walk policy and caller-stack geometry are covered by kernel
+The page-walk policy and caller-stack geometry are covered by kernel
 unit tests using deterministic fixtures. The native build, relocation audit and
 OVMF boot check are the acceptance tests for their linked ABI and execution
 behavior.
 
 ## Validation
 
-The Rust implementation is tested by `cargo test` in `make check-boot`,
+The implementation is tested by `cargo test` in `make check-boot`,
 and startup behavior by the QEMU boot test (`make boot-test`).
-
 
 ## Startup integration after page-table allocation
 

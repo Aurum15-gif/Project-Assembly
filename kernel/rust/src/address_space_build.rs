@@ -1,8 +1,7 @@
 //! Transition-critical address-range verification for inactive roots.
 //!
 //! The verifier retains the legacy internal R10 cache-policy argument through
-//! a small global_asm ABI shim, then performs range policy and page validation
-//! in Rust. It never changes the target page tables.
+//! a small global_asm ABI shim, then performs range policy and page validation. It never changes the target page tables.
 
 use crate::cache_policy::CachePolicyInfo;
 use crate::address_space::{MappingOwnerContext, ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_VALID};
@@ -149,7 +148,7 @@ impl TransitionRangePlatform for NativeTransitionRangePlatform {
     }
 
     fn verify_live_cache_snapshot(&mut self, cache_policy: u64) -> u32 {
-        // SAFETY: The assembly caller supplies a stable, aligned cache-policy
+        // SAFETY: The caller supplies a stable, aligned cache-policy
         // snapshot that remains resident for the complete verification.
         unsafe {
             cache_policy_verify_live_snapshot(
@@ -216,7 +215,7 @@ impl DirectMapRewalkPlatform for NativeTransitionRangePlatform {
 core::arch::global_asm!(
     ".intel_syntax noprefix",
     ".section .text,\"ax\",@progbits",
-    "# Preserve the internal R10 cache-policy argument used by existing assembly callers.",
+    "# Preserve the internal R10 cache-policy argument used by the callers.",
     ".global address_space_transition_verify_range",
     ".type address_space_transition_verify_range,@function",
     "address_space_transition_verify_range:",
@@ -432,7 +431,7 @@ unsafe fn inactive_build_preflight_inner<P: InactiveBuildPreflightPlatform>(
     0
 }
 
-/// SysV64 preflight adapter for the remaining NASM inactive-build orchestrator.
+/// SysV64 preflight adapter for the inactive-build orchestrator.
 ///
 /// # Safety
 /// The context must reference a writable aligned build context whose nested
@@ -2088,7 +2087,7 @@ unsafe fn validate_boot_table_capacity_inner(build_address: u64) -> u32 {
     0
 }
 
-/// SysV64 entry used by the remaining NASM inactive-root builder.
+/// SysV64 entry used by the inactive-root builder.
 ///
 /// # Safety
 /// The build context and all records it references must remain resident and
@@ -3347,7 +3346,7 @@ pub unsafe extern "sysv64" fn address_space_build_verify_fault_path(
 ) -> u32 {
     let mut platform = NativeTransitionRangePlatform;
     let mut bounds = FaultPathBounds::default();
-    // SAFETY: The global-assembly accessor fills all 22 bound cells using
+    // SAFETY: The global_asm! accessor fills all 22 bound cells using
     // RIP-relative LEA operations against linker-visible symbols.
     unsafe { address_space_read_fault_path_bounds(&mut bounds) };
     // SAFETY: Forwarded caller contract and stable linker-backed extents.
@@ -4551,7 +4550,7 @@ unsafe fn seal_address_space_inner<P: AddressSpaceSealPlatform>(
         return seal_address_space_error(context.build_info, ADDRESS_SPACE_BUILD_ERROR_GENERATION);
     }
 
-    // Keep the same order as the assembly contract: boot-map translations
+    // Keep the same order as the contract: boot-map translations
     // first, then every allocator-RAM direct-map leaf.
     let boot_status = platform.verify_boot_mappings(context_address);
     if boot_status != 0 {
@@ -4912,7 +4911,7 @@ unsafe fn register_ledger_chunks_inner<P: LedgerChunkPlatform>(
         request.page_count = remaining;
     }
 
-    // Preserve the former helper's final request advancement.
+    // Advance the request once more at the end.
     unsafe { core::ptr::write(request_address as *mut MapRequest, request) };
     0
 }
@@ -5080,7 +5079,7 @@ unsafe fn register_boot_ledger_ranges_inner<P: LedgerChunkPlatform>(
     0
 }
 
-/// Register all boot-map ranges without retaining a NASM request frame.
+/// Register all boot-map ranges without retaining a request frame.
 ///
 /// # Safety
 /// All build, paging-space, owner and boot-map records must remain stable for
@@ -5123,8 +5122,8 @@ impl LedgerOwnerProbePlatform for NativeLedgerOwnerProbePlatform {
     }
 
     fn record_status(&mut self, status: u32) {
-        // Use an explicit RIP-relative store: a direct Rust reference to this
-        // writable NASM-owned diagnostic cell emits a GOTPCREL relocation,
+        // Use an explicit RIP-relative store: a direct reference to this
+        // writable diagnostic cell emits a GOTPCREL relocation,
         // which is not permitted in the relocatable kernel image.
         unsafe {
             core::arch::asm!(
@@ -5287,7 +5286,7 @@ unsafe fn probe_boot_ledger_owners_inner<P: LedgerOwnerProbePlatform>(
     0
 }
 
-/// Bind the Rust owner callback and probe both ends of the first boot range.
+/// Bind the owner callback and probe both ends of the first boot range.
 ///
 /// # Safety
 /// The build context, both installer contexts, paging-space context, owner
@@ -5334,7 +5333,7 @@ impl InactiveBuildPlatform for NativeInactiveBuildPlatform {
     }
 
     fn preflight(&mut self, context: u64) -> u32 {
-        // SAFETY: the Rust preflight validates the context and every nested record.
+        // SAFETY: the preflight validates the context and every nested record.
         unsafe { address_space_build_preflight(context) }
     }
 
@@ -5489,8 +5488,7 @@ unsafe fn inactive_build_install_info(
 
 /// Run the inactive-root installation and ledger-registration transaction.
 ///
-/// This is the former top-level assembly orchestration routine. Its callees
-/// remain the native Rust installers and verifiers; error publication and
+/// Its callees are the installers and verifiers; error publication and
 /// stage ordering are kept here so the SysV64 entry has one implementation.
 ///
 /// # Safety
@@ -5790,7 +5788,7 @@ unsafe fn inactive_build_inner<P: InactiveBuildPlatform>(
     0
 }
 
-/// SysV64 entry replacing the former assembly inactive-root builder.
+/// SysV64 entry of the inactive-root builder.
 ///
 /// # Safety
 /// The caller must keep the complete build context and nested paging/installer

@@ -1,4 +1,4 @@
-//! Rust implementation of the bounded physical page allocator initializer.
+//! The bounded physical page allocator initializer.
 //!
 //! The routine consumes the already-validated usable-memory plan, constructs
 //! the initial free extents and clears the owner ledger. It only reads and

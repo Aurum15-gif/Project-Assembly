@@ -32,7 +32,7 @@ from qemu_boot_test import (
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
-PROBE_SOURCE = ROOT / "tools" / "fixtures" / "init_probe.asm"
+FIXTURES = ROOT / "tools" / "fixtures"
 PROBE_OK = "PA_INIT_PROBE_OK"
 PROBE_FAIL = "PA_INIT_PROBE_FAIL"
 PROBE_EXIT_STATUS = 7
@@ -77,23 +77,35 @@ CASES = (
 )
 
 
+def compile_probe(name: str, output: Path, *link_args: str, relocation_model: str = "static") -> None:
+    """Compile a test program of tools/fixtures."""
+    subprocess.run(
+        ["rustc", "--edition=2021", "--crate-type=bin", "--target=x86_64-unknown-none",
+         "-Cpanic=abort", "-Copt-level=s", "-Ccodegen-units=1", "-Cstrip=symbols", "-Crelro-level=off",
+         f"-Crelocation-model={relocation_model}", "-Clinker=ld.lld",
+         *(f"-Clink-arg={argument}" for argument in link_args),
+         str(FIXTURES / name), "-o", str(output)],
+        # kernel/rust/rust-toolchain.toml pins the compiler.
+        cwd=ROOT / "kernel" / "rust", check=True,
+    )
+
+
 def build_probe(directory: Path) -> Path:
     probe = directory / "init"
-    subprocess.run(
-        ["nasm", "-f", "bin", "-o", str(probe), str(PROBE_SOURCE)],
-        check=True, capture_output=True, text=True,
-    )
+    # Each segment starts on its own page of the file, as the probe expects.
+    compile_probe("init_probe.rs", probe, "--image-base=0x400000", "-zseparate-loadable-segments",
+                  "--undefined=thread_template", "--undefined=thread_zeros")
+    image = bytearray(probe.read_bytes())
+    image[7] = 3  # ELFOSABI_GNU, which Linux accepts for static programs.
+    probe.write_bytes(image)
     return probe
 
 
 def build_dynamic_interpreter(directory: Path) -> bytes:
-    """Assemble a tiny ET_DYN interpreter that checks AT_BASE and AT_ENTRY."""
+    """Compile the code of a tiny loader that checks AT_BASE and AT_ENTRY."""
     output = directory / "dynamic-interpreter-entry.bin"
-    subprocess.run(
-        ["nasm", "-f", "bin", "-o", str(output),
-         str(ROOT / "tools" / "fixtures" / "dynamic_interpreter_entry.asm")],
-        check=True, capture_output=True, text=True,
-    )
+    compile_probe("interpreter_probe.rs", output, f"-T{FIXTURES / 'interpreter_probe.ld'}",
+                  "--oformat=binary", "-no-pie", relocation_model="pic")
     return output.read_bytes()
 
 

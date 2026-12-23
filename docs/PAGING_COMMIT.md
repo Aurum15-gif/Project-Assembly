@@ -121,8 +121,7 @@ no-handle UC mapping path. Direct-map and boot-map installers must provide the
 same cache-policy record in their commit context.
 
 `docs/PAGING_MMIO_POLICY.md` describes lock ordering, the ABI extension, and
-remaining runtime boundaries. Native assembly/link and VM boot are still
-required before these source-level changes can be considered executable.
+remaining runtime boundaries.
 
 ## Explicit limitations and next steps
 
@@ -134,9 +133,8 @@ Neither path unmaps, handles huge-page demotion, shares/clones kernel mappings,
 or activates a new root. The exclusive-ownership callback is enforced by the
 current address-space owner context and remains a trust boundary.
 
-The Rust implementation is tested by `cargo test` in `make check-boot`,
+The implementation is tested by `cargo test` in `make check-boot`,
 and startup behavior by the QEMU boot test (`make boot-test`).
-
 
 ## Root lifecycle requirement
 

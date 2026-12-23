@@ -24,7 +24,7 @@ extern "C" {
 #[inline]
 fn kernel_ids_pointer() -> *const u32 {
     let address: u64;
-    // SAFETY: RIP-relative LEA obtains the NASM-owned identity table address
+    // SAFETY: RIP-relative LEA obtains the identity table address
     // without adding an unsupported GOT relocation to the flat kernel image.
     unsafe {
         core::arch::asm!(
@@ -128,7 +128,7 @@ where
 /// SysV64 entry for getuid/geteuid/getgid/getegid/getresuid/getresgid.
 ///
 /// # Safety
-/// ids must point to the kernel-owned six-word ID table passed by the NASM
+/// ids must point to the kernel-owned six-word ID table passed by the
 /// syscall entry. User output addresses are checked by the kernel range helper.
 #[no_mangle]
 pub unsafe extern "sysv64" fn kernel_user_ids_read(
@@ -138,7 +138,7 @@ pub unsafe extern "sysv64" fn kernel_user_ids_read(
     saved: u64,
     ids: *const u32,
 ) -> i64 {
-    // SAFETY: the assembly caller passes the live six-word BSS table; each
+    // SAFETY: the caller passes the live six-word BSS table; each
     // user output range is validated immediately before the values are copied.
     unsafe {
         read_with_validator(operation, real, effective, saved, ids, |address, length| {

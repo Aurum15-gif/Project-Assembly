@@ -125,7 +125,7 @@ def payloads():
 def saved_payload(name: str, contents: bytes, split: int, expected: bytes) -> None:
     """Boot with this file. The disk must then have what the program saved, and
     must start again."""
-    with tempfile.TemporaryDirectory(prefix="assembly-ext4-") as work:
+    with tempfile.TemporaryDirectory(prefix="project-rust-ext4-") as work:
         image = prepare_nvme_image(Path(work))
         nested_files(image, contents)
         if split:
@@ -186,7 +186,7 @@ def main() -> None:
     parser.add_argument("--writeback-only", action="store_true",
                         help="run only the fixtures whose files the kernel changes")
     args = parser.parse_args()
-    with tempfile.TemporaryDirectory(prefix="assembly-ext4-") as work:
+    with tempfile.TemporaryDirectory(prefix="project-rust-ext4-") as work:
         image = prepare_nvme_image(Path(work))
         parent_field = nested_files(image)
         for name, payload, split, expected in payloads():
@@ -194,7 +194,7 @@ def main() -> None:
         # More original regular files than the fixed row table can hold.
         # The M501 demand mount must still reach READY with only the root
         # and bootstrap hello row; all other metadata stays undiscovered.
-        with tempfile.TemporaryDirectory(prefix="assembly-ext4-sparse-") as large:
+        with tempfile.TemporaryDirectory(prefix="project-rust-ext4-sparse-") as large:
             volume = prepare_nvme_image(Path(large))
             commands = "".join(f"write /dev/null /extra-{i:03d}\n" for i in range(150))
             subprocess.run(["debugfs", "-w", str(volume)], input=commands + "quit\n",
@@ -209,7 +209,7 @@ def main() -> None:
             stream.write(struct.pack("<I", 2))  # should point at /lost+found
         boot(image, "wrong-parent", rejected_directory=True)
 
-    with tempfile.TemporaryDirectory(prefix="assembly-ext4-") as work:
+    with tempfile.TemporaryDirectory(prefix="project-rust-ext4-") as work:
         image = prepare_nvme_image(Path(work))
         tail = multiblock_root(image)
         boot(image, "multiblock")
@@ -220,7 +220,7 @@ def main() -> None:
             stream.write(struct.pack("<H", 12 + 240))
         boot(image, "cross-block", rejected_stage=0xE406)
 
-    with tempfile.TemporaryDirectory(prefix="assembly-ext4-") as work:
+    with tempfile.TemporaryDirectory(prefix="project-rust-ext4-") as work:
         image = prepare_nvme_image(Path(work))
         child = indexed_root(image)
         boot(image, "indexed")

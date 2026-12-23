@@ -1,12 +1,12 @@
 //! ext4 directory block validation and streaming name lookup.
 //!
-//! Replaces kernel/fs/ext4_directory.asm. Self-contained (no `crate::`
+//! Self-contained (no `crate::`
 //! paths) so tools/rust_harness.py can also build it into the host library
 //! that the Python tests drive.
 //!
 //! The kernel's stream callback (in `ext4_boot.rs`) expects the
 //! caller's RBX (NVMe BAR0) unchanged, so the export is a naked shim that
-//! hands RBX to the Rust code and [`call_read_block`] restores it.
+//! hands RBX to the inner function and [`call_read_block`] restores it.
 
 use core::arch::naked_asm;
 
@@ -324,7 +324,7 @@ pub const LOOKUP_MAPPING: i64 = -1;
 pub const LOOKUP_TRANSFER: i64 = -2;
 pub const LOOKUP_MALFORMED: i64 = -3;
 
-/// Call `read` with the caller's RBX restored, as the NASM callbacks expect.
+/// Call `read` with the caller's RBX restored, as the callbacks expect.
 ///
 /// # Safety
 /// `read` must honor the stream callback contract for its arguments.

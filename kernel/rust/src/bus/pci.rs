@@ -1,7 +1,7 @@
 //! Early PCI inventory through Configuration Mechanism #1, plus the NVMe
 //! discovery, BAR0 mapping-target callback and DMA enable used by storage.
 //!
-//! Replaces kernel/bus/pci.asm. Enumeration is read-only; only
+//! Enumeration is read-only; only
 //! `pci_nvme_enable_dma` writes configuration space (the command register).
 
 use crate::address_space::{MappingOwnerContext, ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_VALID};
@@ -239,7 +239,7 @@ pub unsafe extern "sysv64" fn pci_enumerate(info: *mut PciInfo) -> u64 {
         return 0;
     }
     // SAFETY: valid per the caller's contract; zero the whole 1-MiB record in
-    // place (never through a stack temporary) as the NASM routine did.
+    // place (never through a stack temporary).
     let info = unsafe {
         core::ptr::write_bytes(info, 0, 1);
         &mut *info

@@ -1,6 +1,6 @@
 //! Initial ext4 namespace block and inode callbacks.
 //!
-//! These adapters connect the Rust ext4 inode/extent reader to the existing
+//! These adapters connect the ext4 inode/extent reader to the existing
 //! pinned namespace builder. The NVMe BAR0 value is passed explicitly through
 //! the reader's RBX-preserving callback trampoline.
 
@@ -54,7 +54,7 @@ struct NamespaceSymbols {
     cached_read_block: ReadFn,
 }
 
-// Address data symbols with RIP-relative LEA instructions. Direct Rust
+// Address data symbols with RIP-relative LEA instructions. Direct
 // references to external data symbols produce GOTPCREL relocations on this
 // target, which are not valid in the relocatable flat kernel image.
 #[cfg(target_os = "none")]
@@ -92,7 +92,7 @@ core::arch::global_asm!(
 #[inline]
 fn namespace_symbols() -> NamespaceSymbols {
     let mut output = core::mem::MaybeUninit::<NamespaceSymbols>::uninit();
-    // SAFETY: the assembly helper writes every pointer-sized field in the
+    // SAFETY: the `global_asm!` helper writes every pointer-sized field in the
     // repr(C) output object before returning.
     unsafe {
         ext4_namespace_get_symbols(output.as_mut_ptr());
@@ -129,7 +129,7 @@ unsafe extern "sysv64" fn ext4_load_inode_with_bar0(
     let inode_page = symbols.inode_block;
 
     // SAFETY: these are the three fixed, page-aligned kernel-owned ext4
-    // scratch/state objects used by the original assembly adapter.
+    // scratch/state objects used by this adapter.
     let offset = unsafe {
         ext4_extents::read_inode_record(
             inode,

@@ -547,7 +547,7 @@ mod system_tests {
 }
 
 // SAFETY: these four legacy entry points return carry and, for PkgLength,
-// two extra registers. Each adapter aligns the stack for the SysV Rust call,
+// two extra registers. Each adapter aligns the stack for the SysV call,
 // restores it before setting carry and preserves all callee-saved registers.
 core::arch::global_asm!(
     ".text",

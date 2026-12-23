@@ -1,5 +1,5 @@
 # Host-side shared library built from selected kernel modules so the Python
-# reference-model tests (tools/rust_harness.py) can call the Rust code that
+# tests (tools/rust_harness.py) can call the code that
 # the kernel links. Only self-contained modules (no `crate::` paths) belong
 # here.
 [package]
@@ -11,7 +11,7 @@ publish = false
 [lib]
 name = "project_rust_host_harness"
 path = "src/lib.rs"
-crate-type = ["cdylib", "staticlib"]
+crate-type = ["cdylib"]
 doctest = false
 test = false
 

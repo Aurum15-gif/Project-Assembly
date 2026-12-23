@@ -1,5 +1,4 @@
-//! Structural validation of the sealed page-table root inventory (ported
-//! from `paging_root_set_validate_locked` in `kernel/mm/paging_root_set.asm`).
+//! Structural validation of the sealed page-table root inventory.
 //!
 //! A cheap ledger check run with the global paging lock held: exactly one
 //! live root (the firmware root in slot 0, or a kernel-covered root), every

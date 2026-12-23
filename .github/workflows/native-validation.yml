@@ -48,7 +48,7 @@ jobs:
         if: steps.scope.outputs.host == 'true' || steps.scope.outputs.boot == 'true'
         run: make doctor
 
-      - name: Assemble and link UEFI loader and kernel
+      - name: Compile and link UEFI loader and kernel
         if: steps.scope.outputs.host == 'true' || steps.scope.outputs.boot == 'true'
         run: make native-build
 

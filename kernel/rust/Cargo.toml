@@ -3,7 +3,7 @@ name = "project-rust-kernel"
 version = "0.1.0"
 edition = "2021"
 publish = false
-description = "Project Rust kernel (Rust port of the NASM kernel modules)"
+description = "The Project Rust kernel"
 
 [lib]
 name = "project_rust_kernel"

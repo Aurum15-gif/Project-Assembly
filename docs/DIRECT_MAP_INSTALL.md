@@ -90,8 +90,6 @@ published mappings. A partial root is permanently ineligible for activation;
 the caller must destroy the whole inactive root tree and reclaim its owned
 pages through a separate audited teardown path.
 
-
-
 After every installer attempt, startup rebases the active-root page-access
 registry to the allocator's current generation and re-registers the root, the
 four retained smoke data pages, and all still-owned table pages after fresh
@@ -105,20 +103,8 @@ constructed and verified in an inactive root.
 
 ## Validation status
 
-The Rust implementation is tested by `cargo test` in `make check-boot`,
+The implementation is tested by `cargo test` in `make check-boot`,
 and startup behavior by the QEMU boot test (`make boot-test`).
-
-M174 passed GitHub Actions PR run
-[#48921362494](https://github.com/Aurum15-gif/Project-Rust/actions/runs/48921362494)
-and push run
-[#48921359646](https://github.com/Aurum15-gif/Project-Rust/actions/runs/48921359646)
-on head `3da839c81ba12787bbabd64421a1c251bbe034c9`. Both runs passed host
-regressions, NASM assembly/link, OVMF/QEMU boot with the installer and
-access-registry marker, NMI, machine-check, double-fault/IST1, and final
-outcome enforcement. The milestone was merged to `main` at
-`4354886e976cd8b840749ed6ae3f01c9ec244045`. Physical-hardware testing remains
-outstanding; do not treat the inactive root as activation-ready.
-
 
 M175 uses the M174 direct-map installation as the first stage of the ordered
 inactive address-space build. It then installs boot-continuity identity ranges
@@ -126,7 +112,6 @@ and registers those ranges in the per-root lifecycle ledger. The direct-map
 leaves themselves remain outside that generic ledger, so this does not make the
 candidate root activation-ready. See `docs/BOOT_CONTINUITY_MAP.md` and
 `docs/PAGING_SPACE.md`.
-
 
 ## Final-boundary direct-map rewalk — Milestone 177
 

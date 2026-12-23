@@ -2,7 +2,7 @@
 
 ## Milestone 5 scope
 
-`kernel/rust/src/cpu/cpuid.rs` (Rust since M645; formerly `kernel/cpu/cpuid.asm`) provides a read-only CPUID probe. It is called by the
+`kernel/rust/src/cpu/cpuid.rs` provides a read-only CPUID probe. It is called by the
 kernel after the BSS area has been cleared, the private GDT/IDT/TSS have been
 installed, and the optional serial console has been initialized.
 
@@ -56,6 +56,4 @@ CPU initialization and scheduler work.
 
 Source-level checks confirm that the routine is part of the kernel link inputs,
 that optional leaves are guarded, and that it avoids XGETBV, WRMSR, and control-
-register writes. NASM assembly, link integration, VM behavior, and target CPU
-results remain unverified because NASM and QEMU are unavailable in the current
-workspace.
+register writes. Results on the target CPU remain unverified.

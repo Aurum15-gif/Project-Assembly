@@ -356,7 +356,7 @@ pub fn kernel_user_getdents64(frame: &IrqFrame) -> i64 {
     result
 }
 
-/// Native adapter that exercises the production Rust syscall dispatcher.
+/// Native adapter that exercises the production syscall dispatcher.
 #[cfg(all(not(test), not(target_os = "none")))]
 #[no_mangle]
 pub extern "sysv64" fn kernel_user_getdents64_host(fd: u64, buffer: u64, count: u64) -> i64 {

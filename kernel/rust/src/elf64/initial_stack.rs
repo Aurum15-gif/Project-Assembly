@@ -241,7 +241,7 @@ pub(super) mod kernel {
         fn paging_global_lock_release();
     }
 
-    /// The address of a Rust-owned exported static, kept PC-relative for the
+    /// The address of an exported static, kept PC-relative for the
     /// flat image.
     macro_rules! static_address {
         ($symbol:path) => {{

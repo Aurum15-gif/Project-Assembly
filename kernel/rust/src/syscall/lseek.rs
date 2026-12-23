@@ -232,7 +232,7 @@ where
         Ok(value) => value,
         Err(error) => return error,
     };
-    // Match the old handler's validation order: reject an unsupported whence
+    // Reject an unsupported whence
     // or negative result before loading the pinned directory node pointer.
     // SAFETY: the directory descriptor pins its node in the first qword.
     let node = unsafe { read_u64(row, DIRECTORY_NODE_OFFSET) };

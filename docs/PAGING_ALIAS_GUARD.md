@@ -79,8 +79,7 @@ project; SMP activation and AP-side lock/recovery policy are not implemented.
 
 ## Limits and safety boundary
 
-This is a source implementation, not an executed kernel feature. NASM assembly/link and QEMU/OVMF execution remain
-required. No root inventory is currently populated or sealed by startup, and
+No root inventory is currently populated or sealed by startup, and
 startup does not call the guard or the ECAM authorization transaction.
 
 The mapping backends are serialized by the global lock and both current PTE

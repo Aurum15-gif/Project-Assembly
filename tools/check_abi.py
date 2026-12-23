@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
-"""Audit assembly symbol linkage and first-call x86-64 ABI stack alignment.
+"""Check exported symbols and the stack alignment of `global_asm!` entry points.
 
-This is a source-level gate. It does not replace NASM assembly, relocation
-inspection, or runtime validation.
+This reads the source. It does not replace the build, relocation inspection
+or running the code.
 """
 from __future__ import annotations
 
 import ast
-import operator
 import re
 import sys
 from collections import defaultdict
@@ -15,19 +14,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-
-_BINARY_OPS = {
-    ast.Add: operator.add,
-    ast.Sub: operator.sub,
-    ast.Mult: operator.mul,
-    ast.FloorDiv: operator.floordiv,
-    ast.LShift: operator.lshift,
-    ast.RShift: operator.rshift,
-    ast.BitOr: operator.or_,
-    ast.BitAnd: operator.and_,
-}
-_UNARY_OPS = {ast.USub: operator.neg, ast.UAdd: operator.pos, ast.Invert: operator.invert}
-
 
 RUST_SOURCES = ROOT / "kernel" / "rust" / "src"
 _RUST_EXPORT = re.compile(
@@ -111,168 +97,47 @@ class CallSite:
     routine: str
     instruction: str
     rsp_mod16: int | None
-    stack_depth: int | None
 
 
-def _code(line: str) -> str:
-    return line.split(";", 1)[0].strip()
-
-
-def _eval_integer(expression: str, defines: dict[str, int]) -> int:
-    """Evaluate the arithmetic subset used in stack-frame NASM constants."""
-    node = ast.parse(expression, mode="eval").body
-
-    def visit(item: ast.AST) -> int:
-        if isinstance(item, ast.Constant) and isinstance(item.value, int):
-            return item.value
-        if isinstance(item, ast.Name) and item.id.lower() in defines:
-            return defines[item.id.lower()]
-        if isinstance(item, ast.BinOp) and type(item.op) in _BINARY_OPS:
-            return _BINARY_OPS[type(item.op)](visit(item.left), visit(item.right))
-        if isinstance(item, ast.UnaryOp) and type(item.op) in _UNARY_OPS:
-            return _UNARY_OPS[type(item.op)](visit(item.operand))
-        raise ValueError(f"unsupported integer expression: {expression}")
-
-    return visit(node)
-
-
-def _labels(lines: list[str]) -> tuple[dict[str, int], dict[str, int]]:
-    top_level: dict[str, int] = {}
-    local: dict[str, int] = {}
-    parent = ""
-    # Single-parameter macros whose body defines a `prefix%1:` label export
-    # that label at each invocation, as the ISR stub macros do.
-    label_macros: dict[str, list[str]] = {}
-    current_macro = ""
-    for line in lines:
-        value = _code(line)
-        start = re.match(r"^%macro\s+(\w+)\s+1\b", value, re.IGNORECASE)
-        if start:
-            current_macro = start.group(1).lower()
-            continue
-        if re.match(r"^%endmacro\b", value, re.IGNORECASE):
-            current_macro = ""
-            continue
-        generated = re.match(r"^([A-Za-z_$?@][\w$?@]*)%1:$", value)
-        if current_macro and generated:
-            label_macros.setdefault(current_macro, []).append(generated.group(1))
+def _labels(lines: list[str]) -> dict[str, int]:
+    labels = {}
     for index, line in enumerate(lines):
-        value = _code(line)
-        invocation = re.match(r"^(\w+)\s+(\w+)$", value)
-        if invocation and invocation.group(1).lower() in label_macros:
-            for prefix in label_macros[invocation.group(1).lower()]:
-                top_level.setdefault(f"{prefix}{invocation.group(2)}", index)
-            continue
-        match = re.match(r"^([A-Za-z_.$?@][\w.$?@]*):$", value)
-        if not match:
-            continue
-        name = match.group(1)
-        if name.startswith("."):
-            if parent:
-                local[f"{parent}{name}"] = index
-        else:
-            parent = name
-            top_level[name] = index
-    return top_level, local
+        match = re.match(r"^([A-Za-z_][\w$]*):$", line.strip())
+        if match:
+            labels[match.group(1)] = index
+    return labels
 
 
-def _first_call_site(
-    source: Path,
-    lines: list[str],
-    start: int,
-    defines: dict[str, int],
-    macro_callers: dict[str, list[str]],
-    abi: str,
-    routine: str,
-    *,
-    stop_at_return: bool = False,
-) -> CallSite | None:
-    """Check the first call in one routine's label scope.
-
-    Local labels are also used as callable helpers. For those helpers, stop at
-    their first RET so sequential source text belonging to the next helper is
-    not incorrectly attributed to the previous entry point.
-    """
-    top_level, _ = _labels(lines)
-    ends = [position for position in top_level.values() if position > start]
+def _first_call_site(source: Path, lines: list[str], start: int, routine: str) -> CallSite | None:
+    """Find the first call after a label, and how the stack is aligned there."""
+    ends = [position for position in _labels(lines).values() if position > start]
     end = min(ends) if ends else len(lines)
     rsp_mod16: int | None = 8
-    stack_depth: int | None = 0
-    in_macro = False
 
     for index in range(start + 1, end):
-        raw = _code(lines[index])
-        if not raw:
-            continue
-        if re.match(r"^%macro\b", raw, re.IGNORECASE):
-            in_macro = True
-            continue
-        if in_macro:
-            if re.match(r"^%endmacro\b", raw, re.IGNORECASE):
-                in_macro = False
-            continue
-
-        is_call = bool(re.match(r"^call\s+", raw, re.IGNORECASE))
-        mnemonic = raw.split(None, 1)[0].lower()
-        if not is_call and mnemonic in macro_callers:
-            is_call = True
-        if is_call:
-            return CallSite(
-                source=source,
-                line=index + 1,
-                routine=routine,
-                instruction=raw,
-                rsp_mod16=rsp_mod16,
-                stack_depth=stack_depth,
-            )
-
-        if stop_at_return and re.match(r"^ret(?:f)?(?:\s+|$)", raw, re.IGNORECASE):
-            break
-
+        raw = lines[index].strip()
+        if re.match(r"^call\s+", raw, re.IGNORECASE):
+            return CallSite(source, index + 1, routine, raw, rsp_mod16)
+        change = None
         if re.match(r"^push(?:f|fd|fq)?(?:\s+|$)", raw, re.IGNORECASE):
-            if rsp_mod16 is not None:
-                rsp_mod16 = (rsp_mod16 - 8) % 16
-            if stack_depth is not None:
-                stack_depth += 8
-            continue
-        if re.match(r"^pop(?:f|fd|fq)?(?:\s+|$)", raw, re.IGNORECASE):
-            if rsp_mod16 is not None:
-                rsp_mod16 = (rsp_mod16 + 8) % 16
-            if stack_depth is not None:
-                stack_depth -= 8
-            continue
-
-        adjustment = re.match(r"^(sub|add)\s+rsp\s*,\s*(.+)$", raw, re.IGNORECASE)
-        if adjustment:
-            operation, expression = adjustment.groups()
+            change = -8
+        elif re.match(r"^pop(?:f|fd|fq)?(?:\s+|$)", raw, re.IGNORECASE):
+            change = 8
+        elif match := re.match(r"^(sub|add)\s+rsp\s*,\s*(.+)$", raw, re.IGNORECASE):
             try:
-                amount = _eval_integer(expression.strip(), defines)
-            except (SyntaxError, ValueError, ZeroDivisionError):
+                amount = int(match.group(2), 0)
+            except ValueError:
                 rsp_mod16 = None
-                stack_depth = None
                 continue
-            if rsp_mod16 is not None:
-                rsp_mod16 = (rsp_mod16 - amount if operation.lower() == "sub" else rsp_mod16 + amount) % 16
-            if stack_depth is not None:
-                stack_depth += amount if operation.lower() == "sub" else -amount
-            continue
-
-        if re.match(r"^and\s+rsp\s*,\s*-16\b", raw, re.IGNORECASE):
+            change = -amount if match.group(1).lower() == "sub" else amount
+        elif re.match(r"^and\s+rsp\s*,\s*-16\b", raw, re.IGNORECASE):
             rsp_mod16 = 0
-            stack_depth = None
             continue
-
-        # LEA stack unwind/adjustment used where condition flags must survive.
-        lea = re.match(r"^lea\s+rsp\s*,\s*\[rsp\s*([+-])\s*(0x[0-9a-f]+|\d+)\]$", raw, re.IGNORECASE)
-        if lea:
-            sign, amount_text = lea.groups()
-            amount = int(amount_text, 0)
-            amount = amount if sign == "+" else -amount
-            if rsp_mod16 is not None:
-                rsp_mod16 = (rsp_mod16 + amount) % 16
-            if stack_depth is not None:
-                stack_depth -= amount
-
+        # LEA adjusts the stack where condition flags must survive.
+        elif match := re.match(r"^lea\s+rsp\s*,\s*\[rsp\s*([+-])\s*(0x[0-9a-f]+|\d+)\]$", raw, re.IGNORECASE):
+            change = int(match.group(1) + match.group(2), 0)
+        if change is not None and rsp_mod16 is not None:
+            rsp_mod16 = (rsp_mod16 + change) % 16
     return None
 
 
@@ -291,13 +156,13 @@ def audit() -> tuple[list[str], int, int]:
     # global_asm! blocks are kernel entry points. The first call in each one
     # must be reached with an aligned stack.
     for source, lines, symbols in rust_global_asm_blocks():
-        top_level, _local = _labels(lines)
+        labels = _labels(lines)
         for symbol in symbols:
-            start = top_level.get(symbol)
+            start = labels.get(symbol)
             if start is None:
                 errors.append(f"{source.relative_to(ROOT)}: global_asm! export {symbol} has no matching label")
                 continue
-            call = _first_call_site(source, lines, start, {}, {}, "sysv", symbol)
+            call = _first_call_site(source, lines, start, symbol)
             if call is None:
                 continue
             checked_calls += 1

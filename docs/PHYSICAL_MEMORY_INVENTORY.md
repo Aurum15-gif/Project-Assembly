@@ -93,5 +93,5 @@ continues to restrict firmware table reads to ACPI Reclaim/NVS descriptors.
 
 ## Validation
 
-The Rust implementation is tested by `cargo test` in `make check-boot`,
+The implementation is tested by `cargo test` in `make check-boot`,
 and startup behavior by the QEMU boot test (`make boot-test`).

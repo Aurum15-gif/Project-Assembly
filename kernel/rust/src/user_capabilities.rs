@@ -1,7 +1,6 @@
 //! The current Linux capability sets for the single initial user process.
 //!
-//! The ABI entry is a tiny global-assembly leaf because existing NASM callers
-//! consume three return registers: RAX (effective), RDX (permitted), and RCX
+//! The ABI entry is a tiny global_asm! leaf because callers consume three return registers: RAX (effective), RDX (permitted), and RCX
 //! (inheritable). The mask covers capability bits 0 through 40.
 
 pub const CAPABILITY_LAST: u32 = 40;
@@ -121,7 +120,7 @@ mod tests {
     }
 }
 
-/// Kernel-owned capability state consumed by the assembly ABI leaf above.
+/// Kernel-owned capability state consumed by the ABI leaf above.
 #[allow(non_upper_case_globals)]
 #[no_mangle]
 #[cfg_attr(target_os = "none", link_section = ".bss.process_state")]

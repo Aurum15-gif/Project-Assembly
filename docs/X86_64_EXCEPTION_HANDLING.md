@@ -12,7 +12,7 @@ The 104-byte TSS currently contains a ring-transition `RSP0`, an I/O-map base
 that points just beyond the TSS limit (so no I/O bitmap is present), and three
 IST stack pointers. The bootstrap allocates distinct 16 KiB stacks for the
 privilege-transition stack, double faults, NMIs, and machine-check exceptions.
-The BSP stacks are page-aligned Rust statics. Each AP installs a private TSS
+The BSP stacks are page-aligned statics. Each AP installs a private TSS
 and stack set before loading the shared IDT.
 
 A 256-entry IDT is allocated in kernel BSS. Each entry is a 16-byte 64-bit
@@ -168,8 +168,6 @@ exit markers, and QEMU still running in the fatal HLT loop. The normal ESP
 and production exit-status constant remain unchanged. This is a controlled
 negative test of the fixed bootstrap ABI, not a general process-exit policy.
 
-
-
 ## Explicit limitations
 
 - Hardware interrupts remain disabled; `STI` is not executed.
@@ -193,9 +191,7 @@ one online BSP and one test exit.
 ## Validation status
 
 Source-structure checks verify GDT/TSS/IDT setup, the three IST assignments, all
-32 exception stubs, and the selected error-code vector set. GitHub Actions run
-#466 assembles and links the module, boots the ordinary kernel path under
-QEMU/OVMF, and then uses separate QEMU runs to verify NMI vector-2/IST2 delivery,
+32 exception stubs, and the selected error-code vector set. The QEMU tests boot the ordinary kernel path and use separate runs to verify NMI vector-2/IST2 delivery,
 synthetic uncorrected machine-check vector-18/IST3 delivery, and generated
 double-fault vector-8/IST1 delivery. The double-fault test uses a private
 QMP/GDB session and a one-shot test-armed NMI return to wake the BSP from HLT;
@@ -212,10 +208,9 @@ fatal. These isolated NMI/MCE/double-fault injection paths do not change CR3.
 The ordinary boot path separately runs the M211 BSP-only user-root round trip
 described above.
 
-
 ## Fatal diagnostic output
 
-The Rust dispatcher in `kernel/rust/src/cpu/exception.rs` resumes a
+The dispatcher in `kernel/rust/src/cpu/exception.rs` resumes a
 breakpoint, a validated user call or fault, a TLB interrupt or the single test-armed
 NMI. The TLB path records the receiving CPU's mailbox status before EOI,
 including a missing-CPU error. A self-IPI consumes the test flag only on the
@@ -231,7 +226,7 @@ UART cannot prevent the terminal halt.
 
 `address_space_build_verify_fault_path` first checks the descriptor state,
 including all 256 IDT gates and the full RSP0 and IST stack extents. The
-linker supplies bounds for the common exception entry, Rust dispatcher,
+linker supplies bounds for the common exception entry, dispatcher,
 string and hexadecimal UART output, diagnostic labels and markers, the
 one-shot NMI flag, the ten fault slots and the UART-ready byte.
 
@@ -254,7 +249,6 @@ This API is not called by startup, the build seal, or activation READY. The
 normal QEMU boot does not call it and does not inject these events. The audit
 adds no CR/MSR writes, page-table writes, TLB invalidations, or CR3 switch.
 
-
 ## QEMU NMI delivery smoke test — Milestone 153
 
 After the normal boot test reaches READY and all ordered startup milestones,
@@ -270,7 +264,6 @@ entry and IST2 path. It does not generate an actual double fault or machine
 check, does not test NMI nesting or machine-check recovery, and does not prove
 physical-hardware NMI routing. It is a separate CI gate after normal QEMU boot;
 normal kernel startup is unchanged.
-
 
 ## QEMU machine-check delivery smoke test — Milestone 154
 
@@ -289,7 +282,6 @@ fails the gate. It does not represent physical machine-check hardware,
 decode MCG_STATUS or MCA banks, implement recovery, or validate AP-local MCE
 handling. No CR3 transition occurs.
 
-
 ## Double-fault fatal-path diagnostic contract — Milestone 156
 
 M156 adds a vector-8-specific fatal diagnostic. The dispatcher emits
@@ -305,8 +297,6 @@ from unrelated fatal exceptions. It is a diagnostic and mapping-contract
 change, not a double-fault injection test. No new fault is triggered during
 normal startup, and the code does not change the IDT, TSS, IST pointers,
 control registers, MSRs, paging structures, TLB state, or CR3.
-
-
 
 ## QEMU double-fault delivery smoke test — Milestone 157
 
@@ -332,7 +322,6 @@ selection, not a physical-hardware test or recovery design. The GDB socket
 exists only for this private test VM; only that VM's RIP/RSP are changed. The
 test does not load CR3, change paging structures, or add a trigger to normal
 startup. The candidate-root verifier remains opt-in.
-
 
 ## Recoverable breakpoint exception — Milestone 185
 

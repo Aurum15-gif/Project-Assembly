@@ -16,7 +16,7 @@ extern "sysv64" {
     fn kernel_user_caps_load() -> u64;
 }
 
-/// Rust dispatcher entry preserving the current effective CAP_SYS_NICE set.
+/// Dispatcher entry preserving the current effective CAP_SYS_NICE set.
 #[no_mangle]
 pub extern "sysv64" fn kernel_user_move_pages_dispatch(frame: &IrqFrame) -> i64 {
     // SAFETY: the capability helper reads only kernel-owned capability state.

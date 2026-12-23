@@ -490,7 +490,7 @@ pub unsafe extern "sysv64" fn kernel_elf64_materialize_backing(
     let (plan, context) = unsafe { (&*plan, &*context) };
     // A misaligned table is rejected before it is read.
     if !table.is_null() && table as u64 & 7 != 0 {
-        // Plan errors still take precedence, as in the NASM routine.
+        // Plan errors take precedence.
         if plan.image_size < EHDR_SIZE || plan.flags != PAGE_PLAN_FLAG_VALID || plan.reserved != 0
             || plan.reserved2 != 0 || plan.image_size == u64::MAX
         {

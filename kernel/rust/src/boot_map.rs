@@ -1,4 +1,4 @@
-//! Rust implementation of the boot-continuity identity-map planner and installer.
+//! The boot-continuity identity-map planner and installer.
 //!
 //! This module owns descriptor lookup, range validation, plan construction,
 //! inactive-root commits and post-commit translation verification.
@@ -1405,7 +1405,7 @@ fn reset_diagnostics(requested_base: u64, requested_length: u64, requested_type:
 
 #[cfg(not(test))]
 fn reset_diagnostics(requested_base: u64, requested_length: u64, requested_type: u32) {
-    // SAFETY: Calls are serialized and the global-assembly routine owns the diagnostic cells.
+    // SAFETY: Calls are serialized and the global_asm! routine owns the diagnostic cells.
     unsafe { boot_map_descriptor_diag_reset(requested_base, requested_length, requested_type) };
 }
 
@@ -1430,7 +1430,7 @@ fn boot_map_linker_bounds() -> BootMapLinkerBounds {
 #[cfg(not(test))]
 fn boot_map_linker_bounds() -> BootMapLinkerBounds {
     let mut bounds = BootMapLinkerBounds::default();
-    // SAFETY: The assembly routine fills a caller-provided record using
+    // SAFETY: The `global_asm!` routine fills a caller-provided record using
     // RIP-relative LEA operations against the final linker symbols.
     unsafe { boot_map_read_linker_bounds(&mut bounds) };
     bounds
@@ -1450,7 +1450,7 @@ fn plan_diag_reset() {
 
 #[cfg(not(test))]
 fn plan_diag_reset() {
-    // SAFETY: The global-assembly routine clears the diagnostic cells.
+    // SAFETY: The global_asm! routine clears the diagnostic cells.
     unsafe { boot_map_plan_diag_reset() };
 }
 
@@ -1506,7 +1506,7 @@ fn diagnostic_overlap_count() -> u32 {
 
 #[cfg(not(test))]
 fn diagnostic_overlap_count() -> u32 {
-    // SAFETY: The RIP-relative global-assembly accessor reads the diagnostic cell.
+    // SAFETY: The RIP-relative global_asm! accessor reads the diagnostic cell.
     unsafe { boot_map_descriptor_diag_get_overlap_count() }
 }
 
@@ -1524,7 +1524,7 @@ fn record_overlap(range: MemoryRange, count: u32) {
 
 #[cfg(not(test))]
 fn record_overlap(range: MemoryRange, count: u32) {
-    // SAFETY: The stack copy remains readable for the synchronous NASM store.
+    // SAFETY: The stack copy remains readable for the synchronous store.
     unsafe { boot_map_descriptor_diag_record(&range, count) };
 }
 
@@ -1539,7 +1539,7 @@ fn record_overlap(range: MemoryRange, count: u32) {
 /// fields describe a complete inventory, ranges_pointer must point to
 /// stored_count readable, aligned MemoryRange records. The records must
 /// remain stable during the call. Calls must be serialized because the
-/// diagnostic symbols are shared with NASM.
+/// diagnostic symbols are shared.
 #[no_mangle]
 pub unsafe extern "sysv64" fn boot_map_descriptor_find(
     memory_map: u64,
@@ -2355,7 +2355,7 @@ fn boot_map_install_early_error(context_address: u64, error: u32) -> u32 {
     {
         return error;
     }
-    // SAFETY: The assembly ABI requires the caller to provide a readable
+    // SAFETY: The ABI requires the caller to provide a readable
     // context record before any nested install-info output can be considered.
     let context = unsafe { &*(context_address as *const BootMapContext) };
     if context.flags != BOOT_MAP_CONTEXT_VALID || context.reserved != 0 {

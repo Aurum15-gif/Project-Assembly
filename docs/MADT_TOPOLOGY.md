@@ -70,7 +70,6 @@ tables.
 
 ## Validation still required
 
-- Assemble and link with NASM.
 - Test synthetic MADTs containing type 0, 1, 2, 3, 4, 5, 9, and 10 records.
 - Test zero-length, undersized, overrun, checksum-invalid, and over-capacity
   entries in a controlled parser harness.

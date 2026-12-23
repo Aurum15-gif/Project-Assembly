@@ -86,5 +86,5 @@ for ACPI Reclaim and boot-services memory, and test under real UEFI firmware.
 
 ## Validation
 
-The Rust implementation is tested by `cargo test` in `make check-boot`,
+The implementation is tested by `cargo test` in `make check-boot`,
 and startup behavior by the QEMU boot test (`make boot-test`).

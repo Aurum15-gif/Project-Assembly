@@ -6,8 +6,7 @@
 //! * `ext4_symlink_metadata_target_valid(RDI=row, RSI=target) -> EAX=1|0`
 //! * `ext4_decode_row_metadata(RDI=namespace, RSI=row, RDX=inode record) -> EAX=status`
 //!
-//! Each export keeps every caller register except RAX, as the NASM
-//! routines they replace did.
+//! Each export keeps every caller register except RAX.
 
 #[cfg(target_os = "none")]
 use crate::syscall::fd_table;
@@ -1407,7 +1406,7 @@ unsafe fn read_original_range_inner(
     if namespace == 0 || row == 0 {
         return -5;
     }
-    // Like the NASM routines they replace, these entry points take any live
+    // These entry points take any live
     // row the caller owns; it need not be a slot of this namespace's table.
     // SAFETY: row and namespace are inside their checked fixed ABI extents.
     let (kind, inode, row_size, inode_count, inode_size, read_callback) = unsafe {
@@ -1473,11 +1472,6 @@ pub unsafe extern "sysv64" fn ext4_namespace_copy(
     row: u64,
     record: u64,
 ) -> u32 {
-    #[cfg(all(not(test), not(target_os = "none")))]
-    // SAFETY: this selector takes the no-op arm; the call retains host-only
-    // range/materializer exports in the static archive for ctypes consumers.
-    unsafe { ext4_namespace_range_host_link_anchor(u32::MAX); }
-
     if namespace == 0 || namespace & 7 != 0 || row == 0 || row & 7 != 0 || record == 0 {
         return 4;
     }
@@ -1524,7 +1518,7 @@ pub unsafe extern "sysv64" fn ext4_namespace_copy(
         if !(1024..=4096).contains(&block_size) || !block_size.is_power_of_two() {
             return 4;
         }
-        // SAFETY: the Rust range reader validates the inode/range and writes
+        // SAFETY: the range reader validates the inode/range and writes
         // at most size bytes to the caller-owned materialization buffer.
         let copied = unsafe {
             ext4_read_file_range(namespace, record, 0, u64::from(size), data)
@@ -1626,7 +1620,7 @@ unsafe fn materialize_original_inner(
     if namespace == 0 || row == 0 || destination == 0 {
         return -5;
     }
-    // Like the NASM routines they replace, these entry points take any live
+    // These entry points take any live
     // row the caller owns; it need not be a slot of this namespace's table.
 
     // SAFETY: the namespace and row are inside their checked fixed-size ABI extents.
@@ -1652,7 +1646,7 @@ unsafe fn materialize_original_inner(
         return -5;
     }
 
-    // SAFETY: the Rust original-range reader rechecks the disk inode and
+    // SAFETY: the original-range reader rechecks the disk inode and
     // writes no more than size bytes into the private reservation.
     let copied = unsafe {
         ext4_read_original_range(namespace, row, 0, u64::from(size), destination)
@@ -1689,7 +1683,7 @@ unsafe fn materialize_directory_inner(
     if namespace == 0 || row == 0 {
         return 5;
     }
-    // Like the NASM routines they replace, these entry points take any live
+    // These entry points take any live
     // row the caller owns; it need not be a slot of this namespace's table.
 
     // SAFETY: the namespace and row are inside their checked fixed-size ABI extents.
@@ -1864,7 +1858,7 @@ pub unsafe extern "sysv64" fn ext4_materialize_snapshot_row(
     if namespace == 0 || row == 0 {
         return -5;
     }
-    // Like the NASM routines they replace, these entry points take any live
+    // These entry points take any live
     // row the caller owns; it need not be a slot of this namespace's table.
     // SAFETY: row is a complete slot in the checked fixed node array.
     match unsafe { r32(row + node::KIND) } {
@@ -1881,21 +1875,6 @@ pub unsafe extern "sysv64" fn ext4_materialize_snapshot_row(
             }
         }
         _ => -5,
-    }
-}
-
-#[cfg(all(not(test), not(target_os = "none")))]
-#[inline(never)]
-unsafe extern "sysv64" fn ext4_namespace_range_host_link_anchor(selector: u32) -> u64 {
-    match selector {
-        0 => unsafe { ext4_read_file_range(0, 0, 0, 0, 0) as u64 },
-        1 => unsafe { ext4_read_original_range(0, 0, 0, 0, 0) as u64 },
-        2 => unsafe { ext4_namespace_copy(0, 0, 0) as u64 },
-        3 => unsafe { ext4_materialize_original(0, 0, 0, 0) as u64 },
-        4 => unsafe { ext4_materialize_directory(0, 0, 0, 0) as u64 },
-        5 => unsafe { ext4_materialize_snapshot_row(0, 0, 0, 0) as u64 },
-        6 => unsafe { ext4_namespace_builder_host_link_anchor(0, u32::MAX) as u64 },
-        _ => 0,
     }
 }
 
@@ -2412,7 +2391,7 @@ unsafe fn discover_row_impl(namespace: u64, requested_parent: u64, inode: u32, k
     new_row
 }
 
-/// Rust replacement for ext4_discover_regular_row (RDI=namespace, RSI=parent, EDX=inode).
+/// Same as ext4_discover_regular_row (RDI=namespace, RSI=parent, EDX=inode).
 #[cfg(not(test))]
 #[no_mangle]
 pub unsafe extern "sysv64" fn ext4_discover_regular_row(
@@ -2424,7 +2403,7 @@ pub unsafe extern "sysv64" fn ext4_discover_regular_row(
     unsafe { discover_row_impl(namespace, parent, inode, 1) }
 }
 
-/// Rust replacement for ext4_discover_directory_row (RDI=namespace, RSI=parent, EDX=inode).
+/// Same as ext4_discover_directory_row (RDI=namespace, RSI=parent, EDX=inode).
 #[cfg(not(test))]
 #[no_mangle]
 pub unsafe extern "sysv64" fn ext4_discover_directory_row(
@@ -2436,7 +2415,7 @@ pub unsafe extern "sysv64" fn ext4_discover_directory_row(
     unsafe { discover_row_impl(namespace, parent, inode, KIND_DIRECTORY) }
 }
 
-/// Rust replacement for ext4_discover_symlink_row (RDI=namespace, RSI=parent, EDX=inode).
+/// Same as ext4_discover_symlink_row (RDI=namespace, RSI=parent, EDX=inode).
 #[cfg(not(test))]
 #[no_mangle]
 pub unsafe extern "sysv64" fn ext4_discover_symlink_row(
@@ -2448,32 +2427,11 @@ pub unsafe extern "sysv64" fn ext4_discover_symlink_row(
     unsafe { discover_row_impl(namespace, parent, inode, KIND_SYMLINK) }
 }
 
-/// Host static-archive link anchor: the NASM object references row helpers,
-/// while Python calls the mount builders through ctypes. The direct calls keep
-/// the builder code-generation unit reachable when that archive is linked
-/// without --whole-archive. This is host-only and emits no kernel relocation.
-#[cfg(all(not(test), not(target_os = "none")))]
-#[no_mangle]
-#[inline(never)]
-#[inline(never)]
-pub unsafe extern "sysv64" fn ext4_namespace_builder_host_link_anchor(
-    namespace: u64,
-    selector: u32,
-) -> u32 {
-    match selector {
-        0 => unsafe { super::ext4_lookup::ext4_namespace_lookup(namespace, 0, 0, 0, 0, 0, 0) },
-        _ => 1,
-    }
-}
 /// The first published row for `inode`, or zero.
 ///
 /// # Safety
 /// `namespace` is a live `EXT4_NAMESPACE`.
 pub unsafe fn namespace_find(namespace: u64, inode: u32) -> u64 {
-    #[cfg(all(not(test), not(target_os = "none")))]
-    // SAFETY: maximum selector takes the anchor's no-op arm; this ensures
-    // assembly-linked host row queries retain every Rust mount-builder export.
-    unsafe { ext4_namespace_builder_host_link_anchor(0, u32::MAX); }
     if inode == 0 {
         return 0;
     }

@@ -249,7 +249,7 @@ fn user_writable(address: u64, length: u64) -> bool {
     super::plan_query::kernel_user_range_writable(address, length) != 0
 }
 
-// Host harness callers use controlled, live Rust buffers. Kernel unit tests
+// Host harness callers use controlled, live buffers. Kernel unit tests
 // inject range validators directly and do not rely on this host-only check.
 #[cfg(not(target_os = "none"))]
 fn user_readable(address: u64, length: u64) -> bool {

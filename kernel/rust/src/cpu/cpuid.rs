@@ -1,6 +1,6 @@
 //! x86-64 CPU feature discovery.
 //!
-//! Replaces kernel/cpu/cpuid.asm. Reads CPUID only: no XGETBV, no
+//! Reads CPUID only: no XGETBV, no
 //! control-register changes and no optional instructions.
 
 use crate::cpu_info::CpuInfo;
@@ -58,7 +58,7 @@ fn features_from(register: u32, map: &[(u32, u32)]) -> u64 {
 }
 
 /// Build the CPU record from a CPUID oracle `cpuid(leaf, subleaf)`, querying
-/// exactly the leaves the NASM routine queried, in the same order.
+/// each leaf once, in a fixed order.
 pub fn detect(mut cpuid: impl FnMut(u32, u32) -> Leaf) -> CpuInfo {
     let mut info = CpuInfo::default();
     let mut features = 0u64;

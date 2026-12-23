@@ -1,6 +1,6 @@
 
 #!/usr/bin/env python3
-"""Exercise the Rust write(2)/pwrite64(2) dispatcher through the native harness."""
+"""Exercise the write(2)/pwrite64(2) dispatcher through the native harness."""
 from __future__ import annotations
 
 import ctypes as c
@@ -75,7 +75,7 @@ class WriteSyscallTests(unittest.TestCase):
         self.plan = self.record(c.c_uint8 * LOAD_PLAN_BYTES, "kernel_elf64_test_plan")
 
     def set_readable_plan(self, address: int, length: int) -> None:
-        # The real Rust segment validator permits reads only from this exact
+        # The real segment validator permits reads only from this exact
         # source span; PF_R is the ELF readable-segment bit.
         c.c_uint32.from_buffer(self.plan, 16).value = 1
         c.c_uint32.from_buffer(self.plan, 20).value = 1

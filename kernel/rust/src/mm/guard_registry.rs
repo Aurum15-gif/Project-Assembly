@@ -1,7 +1,6 @@
 //! AP stack guard registry storage, validation, reservation, and release.
 //!
-//! The NASM paging module retains its existing callers and resolves these
-//! stable System V exports and registry statics. The record layouts are
+//! Callers reach these System V exports and registry statics by symbol name. The record layouts are
 //! fixed by the size assertions below.
 
 use core::mem::size_of;
@@ -61,7 +60,7 @@ pub static mut paging_guard_registry_rows: [PagingGuardRange; MAX_RANGES as usiz
     [PagingGuardRange::EMPTY; MAX_RANGES as usize];
 
 /// Compute permanent registry addresses with RIP-relative LEA instructions.
-/// Direct Rust references to these exported globals can emit GOTPCREL
+/// Direct references to these exported globals can emit GOTPCREL
 /// relocations, which are not valid in the flat kernel image.
 // The freestanding kernel is PIE with a deliberately strict relocation
 // audit: exported registry globals must be addressed with RIP-relative LEA.
@@ -120,7 +119,7 @@ extern "sysv64" {
 /// Validate registry state and all stored rows.
 /// EAX = 1 for a valid empty or populated registry, otherwise EAX = 0.
 ///
-/// This keeps the no-argument internal ABI used by paging_space.asm.
+/// This keeps the no-argument internal ABI of the callers.
 ///
 /// # Safety
 /// Readers may call this while a registry writer is active: the state marker
@@ -249,7 +248,7 @@ pub extern "sysv64" fn paging_guard_check_range(
 
     let (state_ptr, count_ptr, _, rows_ptr) = registry_storage();
     // SAFETY: these fixed statics remain resident; volatile access preserves
-    // the busy marker/count observation used by the assembly reader.
+    // the busy marker/count observation of the reader.
     let state = unsafe { read_volatile(state_ptr) };
     if state == 0 {
         return 0;
@@ -275,8 +274,7 @@ pub extern "sysv64" fn paging_guard_check_range(
 
 /// Public registry-validation entry point used by AP setup and diagnostics.
 ///
-/// Preserves the original no-argument System V AMD64 ABI and result of the
-/// assembly trampoline.
+/// No-argument System V AMD64 entry.
 #[no_mangle]
 pub extern "sysv64" fn paging_guard_validate_registry() -> u32 {
     paging_guard_registry_validate_internal()
@@ -323,7 +321,7 @@ pub extern "sysv64" fn paging_guard_forget_root(root_physical: u64) -> u32 {
 
     let (state_ptr, count_ptr, generation_ptr, rows_ptr) = registry_storage();
     // SAFETY: these are fixed registry statics. Mutation is serialized by the
-    // ownership check above; volatile accesses preserve the assembly ABI.
+    // ownership check above; volatile accesses keep the order of the stores.
     let count = unsafe { read_volatile(count_ptr) };
     let generation = unsafe { read_volatile(generation_ptr) };
     let rows = rows_ptr;
@@ -347,7 +345,7 @@ pub extern "sysv64" fn paging_guard_forget_root(root_physical: u64) -> u32 {
     }
 
     // Publish the busy marker before changing any row, then fence the marker
-    // ahead of the compacted data just as the former NASM implementation did.
+    // ahead of the compacted data.
     unsafe {
         write_volatile(state_ptr, 2);
     }
@@ -494,7 +492,7 @@ unsafe fn space_is_inactive(space_info: u64) -> bool {
 #[inline(always)]
 fn checked_table_resolver_address() -> u64 {
     let address: u64;
-    // SAFETY: LEA takes the address of the kernel's assembly resolver using
+    // SAFETY: LEA takes the address of the kernel's resolver using
     // a supported image-relative relocation, without invoking or dereferencing it.
     unsafe {
         core::arch::asm!(

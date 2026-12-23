@@ -1,5 +1,5 @@
 //! Interrupt boundary for the shared IDT. Only the processor-specific stack
-//! switch, register transfers and IRETQ live in assembly. Every path delivers
+//! switch, register transfers and IRETQ live in `global_asm!`. Every path delivers
 //! the same 176-byte scheduler frame, with a vector and one error word.
 
 use crate::scheduler::local;

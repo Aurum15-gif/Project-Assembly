@@ -1,4 +1,4 @@
-//! Linux x86-64 system-call numbers handled by the Rust dispatcher.
+//! Linux x86-64 system-call numbers handled by the dispatcher.
 
 pub const CLOSE: u64 = 3;
 pub const STAT: u64 = 4;

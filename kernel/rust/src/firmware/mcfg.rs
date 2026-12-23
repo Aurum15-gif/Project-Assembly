@@ -1,6 +1,6 @@
 //! Bounded ACPI MCFG / PCIe ECAM aperture inventory.
 //!
-//! Replaces kernel/firmware/mcfg.asm. Validates the table envelope
+//! Validates the table envelope
 //! and checksum, then inventories non-overlapping ECAM windows; an invalid
 //! allocation record is rejected while later records are still inspected.
 //! Metadata only: no ECAM address is mapped or dereferenced.

@@ -1,5 +1,5 @@
 //! Direct-map installation into an exclusive, kernel-owned INACTIVE paging
-//! root (ported from `kernel/mm/direct_map_install.asm`).
+//! root.
 //!
 //! The installer maps allocator-managed, WB-verified RAM only: 2-MiB leaves
 //! for aligned interiors and 4-KiB leaves for partial 2-MiB boundaries, all
@@ -607,7 +607,7 @@ unsafe fn build(p: &mut impl InstallPlatform, c: &InstallContext, info: &Record)
         }
         // SAFETY: index < count <= capacity preflighted rows.
         let row: DirectMapRange = unsafe { load(dm.ranges_pointer + u64::from(index) * 32) };
-        // The NASM installer recorded the row's page count here; kept as is.
+        // This records the row's page count.
         info.update(|i| i.current_range = row.page_count as u32);
         let offset = row.physical_base & (PAGE_2M - 1);
         let prefix = if offset == 0 { 0 } else { ((PAGE_2M - offset) >> 12).min(row.page_count) };

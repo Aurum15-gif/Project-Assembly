@@ -77,7 +77,7 @@ qemu-user-exit-status-test: native-build
 	python3 tools/qemu_user_exit_status_test.py --timeout 90
 
 # Boot with a probe executable stored as /init in the ext4 image, then with a
-# non-executable /init. Requires nasm and e2fsprogs.
+# non-executable /init. Requires rustc and e2fsprogs.
 qemu-init-test: native-build
 	python3 tools/qemu_init_test.py --timeout 90
 

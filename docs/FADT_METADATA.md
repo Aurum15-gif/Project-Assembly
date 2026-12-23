@@ -61,9 +61,7 @@ installs its own page tables.
 ## Validation status and remaining work
 
 Source checks verify parser integration, table bounds, checksum/DSDT validation,
-record size, build inclusion, and absence of hardware I/O instructions. These
-checks do not execute the assembly parser. NASM assembly, synthetic binary
-fixture tests, OVMF/QEMU boot, and target hardware comparison remain required.
+record size, build inclusion, and absence of hardware I/O instructions. Comparison with the target hardware remains required.
 
 The DSDT payload range is a descriptor only. The parser does not interpret AML,
 validate AML opcodes or package lengths, validate or use FACS, derive

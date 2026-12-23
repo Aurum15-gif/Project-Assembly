@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise writev(2) through the Rust syscall dispatcher in the native harness."""
+"""Exercise writev(2) through the syscall dispatcher in the native harness."""
 from __future__ import annotations
 
 import ctypes as c

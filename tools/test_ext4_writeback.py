@@ -282,7 +282,7 @@ class SaveFixture(unittest.TestCase):
         lib.ext4_namespace_build_demand_metadata.argtypes = [c.c_void_p]
 
     def setUp(self):
-        work = tempfile.TemporaryDirectory(prefix="assembly-writeback-")
+        work = tempfile.TemporaryDirectory(prefix="project-rust-writeback-")
         self.addCleanup(work.cleanup)
         self.work = Path(work.name)
         self.shadow = self.work / "shadow"

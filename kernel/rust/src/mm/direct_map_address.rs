@@ -1,5 +1,4 @@
-//! Physical-to-direct-map address translation against a prospective plan
-//! (ported from `direct_map_plan_address` in `kernel/mm/direct_map.asm`).
+//! Physical-to-direct-map address translation against a prospective plan.
 //!
 //! Before translating, the whole bounded extent ledger is revalidated: plan
 //! flags and shape, the 4/5-level direct-map base, width limits, every range

@@ -1,7 +1,5 @@
 //! Inactive-root registration, retirement and removal in the sealed root
-//! inventory (ported from `paging_root_set_register_inactive`,
-//! `paging_root_set_retire_inactive` and `paging_root_set_unregister_inactive`
-//! in `kernel/mm/paging_root_set.asm`).
+//! inventory.
 //!
 //! Every operation runs with interrupts disabled under the global paging
 //! lock, on a set that passes the locked structural validation, and only

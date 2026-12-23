@@ -136,7 +136,7 @@ fi
 
 python3 "$ROOT/tools/verify_artifacts.py" --build-dir "$BUILD"
 
-# Promote only a fully assembled, linked, and verified build. Keep the prior
+# Promote only a fully compiled, linked, and verified build. Keep the prior
 # output as a rollback copy until the new tree is in its final location.
 if [[ -e "$FINAL_BUILD" || -L "$FINAL_BUILD" ]]; then
     if [[ -L "$FINAL_BUILD" || ! -d "$FINAL_BUILD" ]]; then

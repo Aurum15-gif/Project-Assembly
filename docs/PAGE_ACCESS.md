@@ -3,7 +3,7 @@
 ## Purpose and trust boundary
 
 The page allocator stores physical addresses as numbers. A physical address is
-not automatically a valid C/assembly pointer in the kernel's current virtual
+not automatically a valid pointer in the kernel's current virtual
 address space. The project continues to run under the firmware-provided active root; the
 inactive address-space construction path is not activated. The AP resource
 initializer is the current trusted caller of the registration API. It walks
@@ -110,10 +110,6 @@ and that the allocator generation/owner ledger are unchanged by those rejected
 operations. After releasing the extents, the registry is reinitialized at the
 final allocator epoch.
 
-GitHub Actions run #619 (run ID 48904078421) passed on commit
-99cfac6d1211669712c34adbd8941b9e1b3f8921, including native assembly/link,
-OVMF/QEMU boot with both smoke diagnostics, and final CI enforcement.
-
 This is a negative-path runtime test only. It does not exercise
 page_access_register_verified, a successful zero, or the complete AP resource
 initializer's active-root PTE/cache-policy verification path.
@@ -129,19 +125,14 @@ effective WB with the live cache-policy verifier. Only then does it rebase
 one-page identity alias, and call `page_access_zero_owned`. All 512 root
 entries are read back through the verified alias and required to be zero.
 
-This is the one successful NASM runtime use of
+This is the one successful runtime use of
 `page_access_register_verified` and `page_access_zero_owned` currently
 executed by startup. It accesses only the empty inactive-root page; it does
 not zero AP stack or CPU-local pages, install a direct map, or make the new
 root activation-ready. The access row remains valid for the root page because
 the allocator does not mutate after the smoke.
 
-GitHub Actions run #645 (run ID 48906668501) passed on commit
-`aa97e6fcd127e1220229fbd1dd274abc96497b0d`. The ordered QEMU log confirms
-the empty inactive root was registered before idle; all native, host, and
-exception-delivery checks passed.
-
 ## Validation
 
-The Rust implementation is tested by `cargo test` in `make check-boot`,
+The implementation is tested by `cargo test` in `make check-boot`,
 and startup behavior by the QEMU boot test (`make boot-test`).

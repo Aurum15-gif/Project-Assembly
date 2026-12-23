@@ -23,8 +23,7 @@ pub struct CpuInfo {
     pub physical_address_bits: u8,
     pub virtual_address_bits: u8,
     pub reserved: u16,
-    /// 64-bit feature bitmap at byte offset 52. NASM `struc` does not align
-    /// it, so it is stored as two little-endian dwords; see [`Self::features`].
+    /// 64-bit feature bitmap at byte offset 52. It is not aligned, so it is stored as two little-endian dwords; see [`Self::features`].
     pub features_words: [u32; 2],
     pub padding: u32,
 }

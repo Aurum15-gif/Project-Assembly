@@ -266,7 +266,7 @@ def release(state: Allocator, base: int, pages: int, owner_id: int) -> bool:
 
 
 def test_rust_allocator_init() -> None:
-    """Drive the Rust initializer through its exported System V ABI."""
+    """Drive the initializer through its exported System V ABI."""
     library = load_rust_harness()
 
     class UsableRange(ctypes.Structure):
@@ -401,11 +401,11 @@ def test_rust_allocator_init() -> None:
     )
     assert byte_overflow == 0 and byte_overflow_out.last_error == ERR_OVERFLOW
 
-    print("Rust page allocator initialization: validated plans, capacities, empty plans, and transactional rejection passed.")
+    print("Page allocator initialization: validated plans, capacities, empty plans, and transactional rejection passed.")
 
 
 def test_rust_allocator_owner_validation() -> None:
-    """Exercise both Rust owner callbacks against the real page-access ledger."""
+    """Exercise both owner callbacks against the real page-access ledger."""
     library = load_rust_harness()
 
     class FreeRange(ctypes.Structure):
@@ -465,7 +465,7 @@ def test_rust_allocator_owner_validation() -> None:
     info.flags = 0
     assert table(0x2000, 2, address) == 0
     assert mapping(0x5000, 5, 0, address) == 0
-    print("Rust page allocator owner callbacks: exact owner, page bounds, overflow, and invalid-ledger checks passed.")
+    print("Page allocator owner callbacks: exact owner, page bounds, overflow, and invalid-ledger checks passed.")
 
 
 def test_rust_allocator_table_owner_claim() -> None:
@@ -570,7 +570,7 @@ def test_rust_allocator_table_owner_claim() -> None:
     info.flags = 0
     assert callback(0x2000, 2, address) == 0
     assert is_owned() == 0
-    print("Rust page-table owner-claim validator: ledger corruption and lock borrow/acquire/release checks passed.")
+    print("Page-table owner-claim validator: ledger corruption and lock borrow/acquire/release checks passed.")
 
 
 def test_rust_allocator_mapping_owner_claim() -> None:
@@ -664,11 +664,11 @@ def test_rust_allocator_mapping_owner_claim() -> None:
     host_if.value = 0
     info.flags = 0
     assert callback(0x2000, 8, user, address) == 0
-    print("Rust mapping-owner validator: user permissions, exclusive ownership, checked extents and lock policy passed.")
+    print("Mapping-owner validator: user permissions, exclusive ownership, checked extents and lock policy passed.")
 
 
 def test_rust_direct_alias_one_adapter() -> None:
-    """The one-page adapter reaches the Rust direct-map verifier with count one."""
+    """The one-page adapter reaches the direct-map verifier with count one."""
     library = load_rust_harness()
 
     class PagingInfo(ctypes.Structure):
@@ -754,7 +754,7 @@ def test_rust_direct_alias_one_adapter() -> None:
         ctypes.addressof(cache), physical, PAGE_SIZE,
     )
     assert data_base.value == 0xABCDEF
-    print("Rust one-page direct-alias adapter: one-page plan, live translation and WB proof passed.")
+    print("One-page direct-alias adapter: one-page plan, live translation and WB proof passed.")
 
 
 def test_rust_direct_alias_range_resolver() -> None:
@@ -916,11 +916,11 @@ def test_rust_direct_alias_range_resolver() -> None:
     context.cache_policy_info = 0
     assert resolve(physical, 3, address) == 0
 
-    print("Rust direct-alias resolver: installation epoch, whole-range plan, translation and WB policy passed.")
+    print("Direct-alias resolver: installation epoch, whole-range plan, translation and WB policy passed.")
 
 
 def test_rust_writable_identity_alias_resolver() -> None:
-    """Exercise the Rust identity-alias proof and each failure gate."""
+    """Exercise the identity-alias proof and each failure gate."""
     library = load_rust_harness()
 
     class PagingInfo(ctypes.Structure):
@@ -1072,7 +1072,7 @@ def test_rust_writable_identity_alias_resolver() -> None:
     assert resolver(physical, context_address) == 0
     paging.physical_address_bits = 52
 
-    print("Rust writable identity-alias resolver: paging, PAT, permission and WB checks passed.")
+    print("Writable identity-alias resolver: paging, PAT, permission and WB checks passed.")
 
 
 def test_rust_allocator_mapping_refresh_access() -> None:
@@ -1264,7 +1264,7 @@ def test_rust_allocator_mapping_refresh_access() -> None:
     assert refresh(smoke_address, alias_address, 0, 0, 0, 0) == 0
     smoke.target_paging_info = target_address
 
-    print("Rust access-registry refresh: root, data and table verification plus validation failure paths passed.")
+    print("Access-registry refresh: root, data and table verification plus validation failure paths passed.")
 
 
 def test_rust_allocator_claim_transaction() -> None:
@@ -1437,7 +1437,7 @@ def test_rust_allocator_claim_transaction() -> None:
     record.free = U64_MAX - 7
     assert under_lock(record, 0xC00000, 1, 5) == 0 and record.last_error == 3
 
-    print("Rust allocator claim: split/trim/remove, owner ledger, counters and lock/SMP paths passed.")
+    print("Allocator claim: split/trim/remove, owner ledger, counters and lock/SMP paths passed.")
 
 
 def test_rust_allocator_allocate_aligned_first_fit() -> None:
@@ -1582,7 +1582,7 @@ def test_rust_allocator_allocate_aligned_first_fit() -> None:
     finally:
         release()
 
-    print("Rust allocator allocate: aligned first-fit, alias checks and commit-only output passed.")
+    print("Allocator allocate: aligned first-fit, alias checks and commit-only output passed.")
 
 
 def test_rust_allocator_release_transaction() -> None:
@@ -1776,11 +1776,11 @@ def test_rust_allocator_release_transaction() -> None:
     finally:
         unlock()
 
-    print("Rust allocator release: coalescing, owner transforms, ledger and lock/SMP validation passed.")
+    print("Allocator release: coalescing, owner transforms, ledger and lock/SMP validation passed.")
 
 
 def test_rust_allocator_runtime_smoke_round_trip() -> None:
-    """Run the startup smoke against a live Rust allocator record and lock fixture."""
+    """Run the startup smoke against a live allocator record and lock fixture."""
     library = load_rust_harness()
 
     class FreeRange(ctypes.Structure):
@@ -1856,11 +1856,11 @@ def test_rust_allocator_runtime_smoke_round_trip() -> None:
     assert info.owner_count == 0 and info.generation == 5
     assert lock_owned.value == 0
 
-    print("Rust allocator runtime smoke: lock gate, invalid request, aligned round-trip and first-fit reuse passed.")
+    print("Allocator runtime smoke: lock gate, invalid request, aligned round-trip and first-fit reuse passed.")
 
 
 def test_rust_inactive_root_smoke_transaction_and_rollback() -> None:
-    """Exercise the Rust inactive-root build, publication and rollback paths."""
+    """Exercise the inactive-root build, publication and rollback paths."""
     library = load_rust_harness()
 
     class FreeRange(ctypes.Structure):
@@ -2113,11 +2113,11 @@ def test_rust_inactive_root_smoke_transaction_and_rollback() -> None:
     assert smoke(ctypes.addressof(locked_world["context"])) == 2
     lock_available.value = 1
     assert lock_owned.value == 0
-    print("Rust inactive-root smoke: identity/WB verification, registry zeroing, registration and rollback passed.")
+    print("Inactive-root smoke: identity/WB verification, registry zeroing, registration and rollback passed.")
 
 
 def test_rust_inactive_mapping_smoke_maps_verifies_unmaps_and_reclaims_tables() -> None:
-    """Run the Rust mapping smoke against live allocator and access ledgers."""
+    """Run the mapping smoke against live allocator and access ledgers."""
     library = load_rust_harness()
 
     class FreeRange(ctypes.Structure):
@@ -2419,7 +2419,7 @@ def test_rust_inactive_mapping_smoke_maps_verifies_unmaps_and_reclaims_tables() 
     assert partial_tables["access"].generation == partial_tables["allocator"].generation
     assert lock_owned.value == 0
 
-    print("Rust inactive-mapping smoke: RX/RW+NX mappings, target walks, hole, four unmaps, table reclamation and failure ownership passed.")
+    print("Inactive-mapping smoke: RX/RW+NX mappings, target walks, hole, four unmaps, table reclamation and failure ownership passed.")
 
 
 def main() -> None:

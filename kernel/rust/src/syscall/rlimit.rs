@@ -29,7 +29,7 @@ static mut HOST_STACK_BYTES: u64 = 0x8000;
 #[cfg(target_os = "none")]
 fn current_stack_bytes() -> u64 {
     let address: u64;
-    // SAFETY: RIP-relative LEA obtains the NASM-owned stack-size word address
+    // SAFETY: RIP-relative LEA obtains the stack-size word address
     // without introducing a GOT relocation into the flat kernel image.
     unsafe {
         core::arch::asm!(
@@ -49,7 +49,7 @@ fn current_stack_bytes() -> u64 {
     unsafe { core::ptr::read_volatile(core::ptr::addr_of!(HOST_STACK_BYTES)) }
 }
 
-/// Dispatch the limits syscalls through the existing Rust behavior routines.
+/// Dispatch the limits syscalls through the existing behavior routines.
 fn dispatch_with_stack_bytes(frame: &IrqFrame, stack_bytes: u64) -> i64 {
     match frame.rax {
         SYS_GETRLIMIT | SYS_SETRLIMIT => {
@@ -76,7 +76,7 @@ fn dispatch_with_stack_bytes(frame: &IrqFrame, stack_bytes: u64) -> i64 {
     }
 }
 
-/// Read the current stack-size state and route the limits syscall in Rust.
+/// Read the current stack-size state and route the limits syscall.
 pub fn read_from_frame(frame: &IrqFrame) -> i64 {
     dispatch_with_stack_bytes(frame, current_stack_bytes())
 }

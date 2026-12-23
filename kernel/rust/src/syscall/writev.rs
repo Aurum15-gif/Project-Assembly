@@ -281,7 +281,7 @@ pub fn kernel_user_writev(frame: &mut IrqFrame) -> u32 {
     }
 }
 
-/// Host adapter that exercises the production Rust syscall dispatcher.
+/// Host adapter that exercises the production syscall dispatcher.
 #[cfg(all(not(test), not(target_os = "none")))]
 #[no_mangle]
 pub extern "sysv64" fn kernel_user_writev_host(fd: u64, iovecs: u64, count: u64) -> i64 {

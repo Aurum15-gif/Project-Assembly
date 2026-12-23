@@ -708,7 +708,7 @@ pub unsafe fn validate_step_entry(lifecycle: u64, context: u64) -> u32 {
         }
 
         // The coordinator owns these control pointers. Reject any callback
-        // context that aliases one before the assembly caller reads or passes
+        // context that aliases one before the caller reads or passes
         // the referenced records to the transaction validator.
         let (record_address, request_address, transaction, space) = (
             r64(lifecycle + life::RESOURCE_RECORD),
@@ -2613,7 +2613,7 @@ fn map_dispatch_callback_result(
 
 /// Select the only legal map/recovery entry point for a durable transaction
 /// state. The dispatcher consumes this result rather than reinterpreting the
-/// journal tags in assembly.
+/// journal tags.
 fn select_map_dispatch_action(state: u32) -> u32 {
     match state {
         TXN_EMPTY | TXN_PREPARED => DISPATCH_MAP_ACTION_INITIAL,
@@ -3253,7 +3253,7 @@ pub unsafe fn apply_callback_result(
 
 /// Advance one successful lifecycle callback to the next durable phase.
 ///
-/// The assembly coordinator performs callback invocation and the full
+/// The coordinator performs callback invocation and the full
 /// pre/postcondition audit. This routine owns phase advancement, including
 /// completion bits and reverse-order unmap cursors.
 ///
@@ -3837,8 +3837,8 @@ mod kernel {
             );
         }
 
-        // The old NASM entry checked IF before entering any resource callback.
-        // Keep the same fail-closed lock retry when interrupts are enabled.
+        // Check IF before entering any resource callback: enabled
+        // interrupts give a fail-closed lock retry.
         if ap_trampoline_resources_lifecycle_validate_interrupts_disabled() != 0 {
             return callback_registers(super::CALLBACK_RETRY, super::STATUS_LOCK);
         }
@@ -3864,7 +3864,7 @@ mod kernel {
                 })
             }
             super::LIFE_BIND | super::LIFE_INITIALIZE => {
-                // SAFETY: the Rust adapter acquires/releases the shared IF=0
+                // SAFETY: the adapter acquires/releases the shared IF=0
                 // mutation lock and preserves the low-level operation ABI.
                 callback_registers_from_packed(unsafe {
                     ap_trampoline_resources_lifecycle_invoke_locked_resource_action(
@@ -3874,7 +3874,7 @@ mod kernel {
                 })
             }
             super::LIFE_RETIRE_ROOT => {
-                // SAFETY: the Rust root-retirement operation repeats launch,
+                // SAFETY: the root-retirement operation repeats launch,
                 // paging-space and inventory proofs under the mutation lock.
                 let outcome = unsafe {
                     ap_trampoline_resources_lifecycle_retire_root(lifecycle, adapter)
@@ -3882,7 +3882,7 @@ mod kernel {
                 callback_registers_from_simple_status(outcome)
             }
             super::LIFE_UNMAP_CPU_LOCAL | super::LIFE_UNMAP_STACK => {
-                // SAFETY: the Rust unmap executor proves launch quiescence,
+                // SAFETY: the unmap executor proves launch quiescence,
                 // derives the cursor target, verifies PTE/ledger state, unmaps,
                 // and classifies the post-state before returning.
                 callback_registers_from_packed(unsafe {
@@ -3902,7 +3902,7 @@ mod kernel {
                 callback_registers_from_simple_status(outcome)
             }
             super::LIFE_RELEASE_CPU_LOCAL => {
-                // SAFETY: Rust requires the terminal root proof and reconciles
+                // SAFETY: the operation requires the terminal root proof and reconciles
                 // exact owner/free ledger state before releasing this extent.
                 let outcome = unsafe {
                     ap_trampoline_resources_lifecycle_release_operation(
@@ -3929,7 +3929,7 @@ mod kernel {
         }
     }
 
-    /// Execute one durable lifecycle step through the Rust coordinator.
+    /// Execute one durable lifecycle step through the coordinator.
     ///
     /// # Safety
     /// The lifecycle journal, callback context and every referenced control
@@ -3953,7 +3953,7 @@ mod kernel {
 
     /// Invoke the existing low-level map routine selected by the durable
     /// transaction action. This preserves the six-argument SysV64 mapper ABI
-    /// while moving the recovery-call routing out of the NASM dispatcher.
+    /// and routes the recovery calls.
     ///
     /// # Safety
     /// The adapter and all child records must remain resident and stable. The
@@ -4394,7 +4394,7 @@ mod kernel {
     }
 
     /// Run MAP/recovery selection, invocation, durable-result classification,
-    /// and full PTE/ledger verification as one Rust-owned dispatcher operation.
+    /// and full PTE/ledger verification as one dispatcher operation.
     ///
     /// # Safety
     /// The adapter and every child record remain live and stable. The complete
@@ -4787,7 +4787,7 @@ mod kernel {
     /// Run the complete FINALIZE_ROOT operation and verify terminal state.
     ///
     /// The bounded paging-space teardown executor performs one drain/finalize
-    /// step. Rust classifies COMPLETE/RETRY/FATAL, then confirms the space is
+    /// step. It classifies COMPLETE/RETRY/FATAL, then confirms the space is
     /// exactly DESTROYED and the target root is absent from the sealed inventory.
     ///
     /// # Safety
@@ -5343,7 +5343,7 @@ mod kernel {
 
     /// Run the complete RETIRE_ROOT operation and verify its durable result.
     ///
-    /// The root-set API owns its initial retirement lock. Rust then reacquires
+    /// The root-set API owns its initial retirement lock. This step then reacquires
     /// the shared mutation lock to revalidate the paging-space ledger and exact
     /// retiring-root inventory before returning DONE or ALREADY.
     ///

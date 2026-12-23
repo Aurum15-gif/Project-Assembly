@@ -135,7 +135,7 @@ where
         return 0;
     }
 
-    // The assembly ABI checks NULL before the signed 32-bit length.
+    // Check NULL before the signed 32-bit length.
     if buffer == 0 {
         return ERRNO_EINVAL;
     }

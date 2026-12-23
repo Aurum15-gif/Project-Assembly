@@ -218,7 +218,7 @@ pub unsafe extern "sysv64" fn kernel_user_eventfd_compat(
     0
 }
 
-/// SysV adapter for the assembly read syscall handler.
+/// SysV adapter for the read syscall handler.
 #[cfg(not(test))]
 #[no_mangle]
 pub unsafe extern "sysv64" fn kernel_user_eventfd_read_compat(
@@ -252,7 +252,7 @@ pub unsafe extern "sysv64" fn kernel_user_eventfd_read_compat(
     0
 }
 
-/// SysV adapter for the assembly write syscall handler.
+/// SysV adapter for the write syscall handler.
 #[cfg(not(test))]
 #[no_mangle]
 pub unsafe extern "sysv64" fn kernel_user_eventfd_write_compat(

@@ -1,6 +1,6 @@
 //! Fail-closed ownership check for one ECAM physical aperture.
 //!
-//! Replaces kernel/bus/pcie_ecam_ownership.asm. Both inventories
+//! Both inventories
 //! must be complete. Nothing is mapped, reserved or dereferenced in ECAM;
 //! no page table or PCI state is touched.
 
@@ -52,7 +52,7 @@ pub unsafe fn validate_resource_ownership(
     mmio_owner_count(ranges, base, end) == Some(1) && reservations_clear(reservations, base, end)
 }
 
-/// Kernel ABI (unchanged from the NASM routine):
+/// Kernel ABI:
 /// RDI = validated `MCFG_INFO*`, RSI = complete `MEMORY_MAP_INFO*` from
 /// `memory_map_inventory`, EDX = zero-based MCFG allocation index;
 /// returns RAX = 1 only when exactly one EFI_MEMORY_MAPPED_IO descriptor

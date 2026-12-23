@@ -1,6 +1,6 @@
 //! Canonical virtual-range validation shared by AP stack guard reservations.
 //!
-//! The assembly registry calls this through the System V AMD64 ABI. A range
+//! The registry calls this through the System V AMD64 ABI. A range
 //! must be nonempty, not wrap, have canonical endpoints, and stay within one
 //! canonical half (lower or upper).
 

@@ -69,13 +69,8 @@ implementation status.
 
 ## Validation
 
-The Rust implementation is tested by `cargo test` in `make check-boot`,
+The implementation is tested by `cargo test` in `make check-boot`,
 and startup behavior by the QEMU boot test (`make boot-test`).
-
-`make check` is a source-level validation suite. NASM assembly/linking,
-execution-level tests of the Assembly helpers, fuzzing, UEFI VM boot, and physical
-hardware testing are still required. NASM and QEMU are not available in the
-current build environment.
 
 ## Specification references
 

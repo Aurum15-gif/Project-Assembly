@@ -1,6 +1,6 @@
 //! Guard-reservation checks against the inactive address-space mapping ledger.
 //!
-//! The assembly guard registry calls this predicate only after the space
+//! The guard registry calls this predicate only after the space
 //! header and ledger have been validated and while the shared mutation lock
 //! is held. A malformed range or table fails closed.
 

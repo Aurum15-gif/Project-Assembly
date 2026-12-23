@@ -1,6 +1,6 @@
 //! Fixed records of the first process and `/init`. The two run one after the
 //! other on the boot processor and share the main image's plans. Several
-//! modules, some of them assembly text, reach these records by symbol name.
+//! modules, some of them in `global_asm!`, reach these records by symbol name.
 
 use super::linux_stack::ExecArgs;
 use super::materialize::BackingSourceTable;

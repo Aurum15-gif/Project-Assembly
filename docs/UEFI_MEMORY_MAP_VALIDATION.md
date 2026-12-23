@@ -59,7 +59,7 @@ tables are ignored while later root entries remain eligible for validation.
 
 ## Validation
 
-The Rust implementation is tested by `cargo test` in `make check-boot`,
+The implementation is tested by `cargo test` in `make check-boot`,
 and startup behavior by the QEMU boot test (`make boot-test`).
 
 ## Specification references

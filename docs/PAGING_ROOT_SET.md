@@ -184,14 +184,6 @@ an empty `PAGING_SPACE_INFO` ledger for the same root and verifies generation
 verified active identity alias remains the sole page-access row created by
 this smoke.
 
-GitHub Actions run #645 (run ID 48906668501) passed on commit
-`aa97e6fcd127e1220229fbd1dd274abc96497b0d`. The ordered QEMU serial log
-contains the inactive-root registration success marker before the kernel
-idle-loop marker. Source/ABI audits, all host-validation groups, native
-NASM assembly/link, normal OVMF/QEMU boot, NMI/vector-2,
-machine-check/vector-18, and double-fault/vector-8 via IST1 passed; final CI
-outcome enforcement passed.
-
 This smoke proves only construction and metadata registration of an empty
 inactive root. The newly added root has not yet undergone a second independent
 full-tree alias scan, has no kernel/boot/direct-map leaves, and is not
@@ -201,9 +193,8 @@ outstanding.
 
 ## Validation
 
-The Rust implementation is tested by `cargo test` in `make check-boot`,
+The implementation is tested by `cargo test` in `make check-boot`,
 and startup behavior by the QEMU boot test (`make boot-test`).
-
 
 ## Kernel-root inventory handoff preflight — Milestone 178
 
@@ -228,7 +219,6 @@ root remains active.
 M178 provides the inventory state needed by a later activation transaction; it
 does not perform that transaction. No CR3 load, PGE toggle, TLB invalidation,
 AP launch, or physical-hardware activation is claimed.
-
 
 ## BSP kernel-root activation — Milestones 179–181
 

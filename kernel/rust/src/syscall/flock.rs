@@ -25,7 +25,7 @@ pub const fn flock_result(fd_state: u32, operation: u64) -> i64 {
 /// Linux flock(fd, operation) implementation.
 #[no_mangle]
 pub extern "sysv64" fn kernel_user_flock(fd: u64, operation: u64) -> i64 {
-    // Match the original NASM mov-EDI-from-memory zero-extension semantics.
+    // Only the low 32 bits count.
     let state = super::fd_table::kernel_user_fd_state_impl(u64::from(fd as u32));
     let result = flock_result(state, operation);
     #[cfg(target_os = "none")]

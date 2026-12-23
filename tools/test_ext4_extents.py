@@ -37,7 +37,7 @@ def node(depth, *entries, size=60, magic=0xF30A, maximum=None, count=None):
 class ExtentLookupTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        # M666: the lookups are Rust; the host harness builds the kernel source.
+        # The host harness builds the kernel source.
         cls.library = rust_harness.load()
         cls.native = cls.library.ext4_map_extent_block
         cls.native.restype = ctypes.c_int64

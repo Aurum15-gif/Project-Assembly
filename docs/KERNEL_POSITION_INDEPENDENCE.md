@@ -15,9 +15,9 @@ valid when one common load base is added to every image section.
 
 ## Source rules
 
-Compiled Rust reaches code and data relative to the instruction pointer
+Compiled code reaches code and data relative to the instruction pointer
 (`-C relocation-model` and `-C relro-level=off` in `kernel/rust/.cargo/config.toml`).
-Assembly inside Rust files must do the same: use `lea reg, [rip + symbol]` and
+`asm!` and `global_asm!` blocks must do the same: use `lea reg, [rip + symbol]` and
 relative calls, never a symbol's address as an immediate or absolute operand.
 
 The image header holds the only two permitted absolute values: the entry offset
@@ -30,8 +30,7 @@ zero.
 every build and rejects any absolute relocation outside those two header fields.
 
 Runtime callback addresses must be computed RIP-relatively, never embedded as
-link-time image offsets. The direct-map installer (now Rust,
-`kernel/rust/src/mm/direct_map_install.rs`) compares the edit context's target
+link-time image offsets. The direct-map installer (`kernel/rust/src/mm/direct_map_install.rs`) compares the edit context's target
 validator against the address of `direct_map_install_target_validate`, which it
 takes with a `lea ..., [rip + ...]`, so the identity check holds at any kernel
 load base.

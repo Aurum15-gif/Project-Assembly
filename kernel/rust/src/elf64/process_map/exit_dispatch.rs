@@ -75,7 +75,7 @@ pub unsafe extern "sysv64" fn kernel_user_exit_handler(frame: *mut IrqFrame) -> 
         None
     } else {
         // SAFETY: a nonzero space_info is the pinned paging-space record
-        // published with ProcessState; the assembly path used this same field.
+        // published with ProcessState.
         Some(unsafe { core::ptr::read_volatile(core::ptr::addr_of!((*space_ptr).flags)) })
     };
 

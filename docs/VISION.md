@@ -89,23 +89,20 @@ framebuffer provides the display.
 
 ## Languages
 
-**Rust is the core language** (owner decision, December 2026). All existing
-NASM code is being ported to Rust, one module at a time, while the kernel
-keeps booting and passing its tests. **The end state is 100% Rust source:
-no `.asm` files anywhere** (owner direction, December 2026), including the
-UEFI loader (built for the `x86_64-unknown-uefi` target) and the 16-bit AP
-startup trampoline. The few instructions Rust cannot express as ordinary
-code (port I/O, control registers, `iretq`/`sysretq`, interrupt and syscall
-entry, context switching, real-mode AP startup) live inside Rust files as
-`asm!`, `global_asm!` or naked functions, as in every other Rust kernel. C is
-allowed only for large reused components that are written in C (for example
-NVIDIA's open kernel modules and their OS-interface layer).
+**All code is Rust** (owner decision, December 2026): the kernel, the UEFI
+loader (built for the `x86_64-unknown-uefi` target), the page on which the
+other processors start, and the test programs. The few instructions Rust
+cannot express as ordinary code (port I/O, control registers,
+`iretq`/`sysretq`, interrupt and syscall entry, context switching, real-mode
+AP startup) live inside Rust files as `asm!`, `global_asm!` or naked
+functions, as in every other Rust kernel. C is allowed only for large reused
+components that are written in C (for example NVIDIA's open kernel modules
+and their OS-interface layer). The host tools and tests are Python and shell
+scripts.
 
-**Formal verification is no longer required** (owner decision, December
-2026). The Lean proofs checked exact NASM bytes and do not carry over to
-Rust; they were retired. Correctness rests on Rust's type and memory-safety
-guarantees, Rust unit tests and native harness tests that run the real
-kernel code, and the QEMU tests.
+**Formal verification is not required** (owner decision, December 2026).
+Correctness rests on Rust's type and memory-safety guarantees, Rust unit tests
+and native harness tests that run the real kernel code, and the QEMU tests.
 
 ## Installation
 

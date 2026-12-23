@@ -69,7 +69,7 @@ pinned bookworm image. The kernel mounted `PA-STAGE7`, read and rewrote
 
 A second boot of a fresh copy retained the complete exception frame.
 Vector 6 at CS `0x23`, RIP `0x400280` was the deliberate `UD2` after
-the root `fstat` check in `kernel/elf64.asm`. R14 held 18, matching
+the root `fstat` check of the embedded test program. R14 held 18, matching
 `debugfs -R 'stat /'` on the image. The probe accepted only 3 or 5.
 The fault establishes the first blocker. It says nothing about whether
 dynamic init, authentication or a shell can run.
@@ -87,7 +87,6 @@ the complete login, shell-prompt and `PA_DEBIAN_LOGIN_OK` output sequence
 counts as success. A kernel READY marker alone is not Debian acceptance.
 The host protocol tests continue to exercise fragmented prompts, missing
 login, failed authentication and rejection of echoed or partial markers.
-
 
 ## M590 — root link-count cross-check
 
@@ -125,7 +124,6 @@ M602. The loader does not yet allocate/populate or map either image as one
 process, apply relocations, enter the interpreter, or publish `AT_BASE`.
 Those dynamic-execution steps remain open Stage 7 work.
 
-
 M603 advances the synthetic dynamic-interpreter init case to status `0x483`:
 the main process reserves and page plan are built and combined with the
 separately placed interpreter page plan. This is a page-planning boundary,
@@ -152,7 +150,6 @@ backing is changed. This synthetic case exercises the actual linked caller
 and relocation routine for both main and interpreter images; it still stops
 before interpreter entry and nonzero AT_BASE. The optional Debian login-shell
 measurement has not been rerun for M606.
-
 
 ## M607 — Synthetic interpreter handoff
 

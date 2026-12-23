@@ -79,7 +79,7 @@ mod tests {
         assert_eq!(close_with(&mut descriptors, 5), ERRNO_EBADF);
         assert_eq!(descriptors.release_calls, 1);
 
-        // High bits are ignored like the assembly entry's zero-extension of EDI.
+        // High bits are ignored (EDI).
         assert_eq!(close_with(&mut descriptors, (1u64 << 32) | 4), 0);
         assert_eq!(descriptors.state(4), 0);
         assert_eq!(descriptors.release_calls, 2);

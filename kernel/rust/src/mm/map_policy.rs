@@ -1,6 +1,6 @@
 //! Mapping publication policy gate.
 //!
-//! Replaces kernel/mm/paging_map_policy.asm. Runs with the global
+//! Runs with the global
 //! page-table mutation lock held and IF=0. Every new mapping consults the
 //! MMIO registry: a claimed resource needs its matching live handle and is
 //! mapped supervisor/NX with PAT index 3 after a fresh PAT[3]=UC proof;
@@ -94,7 +94,7 @@ unsafe fn target_not_retiring(platform: &mut impl PolicyPlatform, edit: u64) -> 
 ///
 /// # Safety
 /// Every non-null, 8-byte-aligned, non-wrapping record named by `context`
-/// must be readable, as in the NASM ABI.
+/// must be readable.
 pub unsafe fn validate(platform: &mut impl PolicyPlatform, context: u64, plan: u64) -> u32 {
     const CONTEXT: u32 = PAGING_ERROR_COMMIT_CONTEXT;
     const POLICY: u32 = PAGING_ERROR_COMMIT_POLICY;

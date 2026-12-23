@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the Rust read(2) dispatcher through the native kernel harness."""
+"""Exercise the read(2) dispatcher through the native kernel harness."""
 from __future__ import annotations
 
 import ctypes as c
@@ -82,7 +82,7 @@ class ReadSyscallTests(unittest.TestCase):
         self.plan = self.record(c.c_uint8 * LOAD_PLAN_BYTES, "kernel_elf64_test_plan")
 
     def set_writable_plan(self, address: int, length: int) -> None:
-        # One writable PT_LOAD makes the real Rust range validator accept only
+        # One writable PT_LOAD makes the real range validator accept only
         # the exact host buffer passed to the syscall.
         c.c_uint32.from_buffer(self.plan, 16).value = 1
         c.c_uint32.from_buffer(self.plan, 20).value = 1

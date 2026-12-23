@@ -1,5 +1,4 @@
-//! Final release of a retired, empty inactive root (ported from
-//! `paging_root_set_finalize_retired` in `kernel/mm/paging_root_set.asm`).
+//! Final release of a retired, empty inactive root.
 //!
 //! A finalization gate, not a recursive tree destroyer: the root must be
 //! retiring, inactive on every CPU, have no mappings, no aperture reservation,

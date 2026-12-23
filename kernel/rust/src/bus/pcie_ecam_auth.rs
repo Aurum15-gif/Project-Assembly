@@ -90,7 +90,7 @@ unsafe fn preflight(ctx: *const AuthContext, guard: u64) -> Option<(AuthContext,
     if flags != 1 || reserved != 0 || map.reservations_capacity != MEMORY_MAP_MAX_RESERVATIONS {
         return None;
     }
-    // MMIO_REGISTRY_ENTRY and CACHE_MTRR_RANGE sizes from their NASM ABIs.
+    // MMIO_REGISTRY_ENTRY and CACHE_MTRR_RANGE sizes.
     let slots = array(entries, capacity, 64, 48)?;
     if !slots.disjoint(header) || fixed.iter().any(|&record| !slots.disjoint(record)) {
         return None;
@@ -140,7 +140,7 @@ extern "sysv64" {
 pub unsafe extern "sysv64" fn pcie_ecam_authorize_resource(ctx: *const AuthContext) -> u32 {
     use super::pcie_ecam_ownership::pcie_ecam_validate_resource_ownership;
     use super::pcie_ecam_uc::pcie_ecam_validate_uc_aperture;
-    use crate::nasm::nasm_call;
+    use crate::direct_call::direct_call;
 
     let guard: u64;
     // SAFETY: obtain the concrete callback address with a PC-relative relocation.
@@ -163,9 +163,9 @@ pub unsafe extern "sysv64" fn pcie_ecam_authorize_resource(ctx: *const AuthConte
             ) as u32,
             Step::Begin | Step::End => {
                 let op = if step == Step::Begin { 1 } else { 2 };
-                nasm_call!(paging_alias_guard_callback, op, base, len, c.cache, c.cookie) as u32
+                direct_call!(paging_alias_guard_callback, op, base, len, c.cache, c.cookie) as u32
             }
-            Step::Claim => nasm_call!(mmio_registry_claim, c.registry, base, len,
+            Step::Claim => direct_call!(mmio_registry_claim, c.registry, base, len,
                                      c.owner, 1, c.output) as u32,
         }
     })

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build and load the host Rust harness.
+"""Build and load the host harness.
 
 kernel/rust/host-harness compiles selected kernel modules (the exact source
 the kernel links) into a host shared library, so Python tests can call the

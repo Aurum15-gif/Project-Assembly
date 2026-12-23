@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regression tests for source-level x86-64 ABI/linkage auditing."""
+"""Tests of the check of exported symbols and stack alignment."""
 from __future__ import annotations
 
 import unittest
@@ -53,9 +53,9 @@ class AbiAuditTests(unittest.TestCase):
             self.assertEqual(len(blocks), 1)
             _path, lines, exports = blocks[0]
             self.assertEqual(exports, ["wrapped_export"])
-            top_level, _ = _labels(lines)
+            labels = _labels(lines)
             call = _first_call_site(
-                source, lines, top_level["wrapped_export"], {}, {}, "sysv", "wrapped_export"
+                source, lines, labels["wrapped_export"], "wrapped_export"
             )
             self.assertIsNotNone(call)
             assert call is not None
@@ -63,50 +63,27 @@ class AbiAuditTests(unittest.TestCase):
 
     def test_misaligned_sysv_call_is_detected(self) -> None:
         lines = ["bad_entry:", "    call target", "target:", "    ret"]
-        top_level, _ = _labels(lines)
-        call = _first_call_site(Path("synthetic.asm"), lines, top_level["bad_entry"], {}, {}, "sysv", "bad_entry")
+        labels = _labels(lines)
+        call = _first_call_site(Path("synthetic.rs"), lines, labels["bad_entry"], "bad_entry")
         self.assertIsNotNone(call)
         assert call is not None
         self.assertEqual(call.rsp_mod16, 8)
 
     def test_single_push_aligns_sysv_call(self) -> None:
         lines = ["good_entry:", "    push rbx", "    call target", "target:", "    ret"]
-        top_level, _ = _labels(lines)
-        call = _first_call_site(Path("synthetic.asm"), lines, top_level["good_entry"], {}, {}, "sysv", "good_entry")
+        labels = _labels(lines)
+        call = _first_call_site(Path("synthetic.rs"), lines, labels["good_entry"], "good_entry")
         self.assertIsNotNone(call)
         assert call is not None
         self.assertEqual(call.rsp_mod16, 0)
 
-    def test_win64_shadow_space_is_visible_at_first_call(self) -> None:
+    def test_pushes_and_a_frame_add_up(self) -> None:
         lines = ["efi_main:", "    push rbp", "    push r12", "    push r13", "    push r14", "    push r15", "    push rbx", "    push rsi", "    push rdi", "    sub rsp, 40", "    call firmware", "firmware:", "    ret"]
-        top_level, _ = _labels(lines)
-        call = _first_call_site(Path("synthetic.asm"), lines, top_level["efi_main"], {}, {}, "win64", "efi_main")
+        labels = _labels(lines)
+        call = _first_call_site(Path("synthetic.rs"), lines, labels["efi_main"], "efi_main")
         self.assertIsNotNone(call)
         assert call is not None
         self.assertEqual(call.rsp_mod16, 0)
-        self.assertGreaterEqual(call.stack_depth or 0, 32)
-
-    def test_local_helper_scan_stops_at_its_return(self) -> None:
-        lines = [
-            "entry:",
-            "    call .helper",
-            "    ret",
-            ".helper:",
-            "    push rbx",
-            "    pop rbx",
-            "    ret",
-            ".next_helper:",
-            "    call target",
-            "    ret",
-            "target:",
-            "    ret",
-        ]
-        _, local = _labels(lines)
-        call = _first_call_site(
-            Path("synthetic.asm"), lines, local["entry.helper"], {}, {}, "sysv", "entry.helper",
-            stop_at_return=True,
-        )
-        self.assertIsNone(call)
 
 
 if __name__ == "__main__":

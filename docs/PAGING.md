@@ -76,7 +76,6 @@ The walker and resolver do not write CR0/CR3/CR4/EFER, page-table entries, or
 TLB state. The resolver does not zero memory. The page-access registry remains
 empty and `page_access_zero_owned` is not called.
 
-
 ## Read-only 4-KiB / 2-MiB mapping preflight — Milestones 23 and 30
 
 `paging_plan_map` (also exported as `paging_plan_map_4k` for compatibility)
@@ -125,11 +124,6 @@ or protection-key policy, and it does not handle memory-encryption address
 attributes. It cannot be used to register writable normal-RAM mappings without
 further cache-type, ownership, and access-policy validation.
 
-These checks do not execute NASM. NASM is unavailable in the current workspace,
-so assembly and link validation remain outstanding. QEMU/OVMF and physical
-hardware boot tests have not been run. Until those tests pass, page zeroing and
-page-table modification must remain disabled.
-
 ## ABI
 
 `kernel/rust/src/mm/records.rs` defines:
@@ -146,7 +140,6 @@ page-table modification must remain disabled.
 identity virtual alias only when descriptor validation succeeds, or zero on
 failure. `paging_walk_virtual` retains its prior ABI and accepts the resolver
 function plus cookie.
-
 
 ## Controlled inactive-root leaf commit — Milestone 24
 
@@ -172,9 +165,8 @@ the root is inactive and the parent table is exclusive to it, this operation
 does not alter the active address space and does not require `INVLPG`. A future
 CR3 activation must implement an explicit PCID/translation-flush policy.
 
-The Rust implementation is tested by `cargo test` in `make check-boot`,
+The implementation is tested by `cargo test` in `make check-boot`,
 and startup behavior by the QEMU boot test (`make boot-test`).
-
 
 ## Allocator-RAM direct-map layout — Milestone 28
 

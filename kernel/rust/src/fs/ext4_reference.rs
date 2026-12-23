@@ -239,7 +239,7 @@ pub(crate) unsafe fn directory_reference_scan(
     }
 }
 
-/// Assembly ABI: RDI=namespace, RSI=directory, EDX=target inode, ECX=expected
+/// ABI: RDI=namespace, RSI=directory, EDX=target inode, ECX=expected
 /// dirent type (0 any, 1 regular/unknown, 2 directory excluding dot entries,
 /// 7 symlink/unknown). RAX=match count or -1; RDX=first absolute cookie.
 ///

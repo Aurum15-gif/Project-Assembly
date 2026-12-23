@@ -75,7 +75,7 @@ class NativePreflightTests(unittest.TestCase):
             self.assertFalse(any(repo.glob(".build-backup.*")))
             self.assertEqual(sorted(path.name for path in repo.iterdir()), before_entries)
 
-    def test_preflight_failure_does_not_report_assembly_or_link_success(self) -> None:
+    def test_preflight_failure_does_not_report_a_successful_build(self) -> None:
         with tempfile.TemporaryDirectory(prefix="project-rust-doctor-") as temporary:
             fake_bin = Path(temporary)
             for name in ("bash", "dirname", "python3", "lld-link"):

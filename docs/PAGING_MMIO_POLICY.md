@@ -8,8 +8,6 @@ mapping from silently introducing a memory-type alias over a registered
 resource, and it requires a fresh cache-policy proof for every complete leaf.
 Startup now uses this policy for the guarded xAPIC LAPIC mapping in the
 inactive kernel root. ECAM mapping and generic device MMIO remain disabled.
-The native assembly/link and OVMF/QEMU path have not yet been validated for
-this integration.
 
 ## Publication order
 
@@ -71,7 +69,7 @@ and the narrow inherited framebuffer UC case.
 
 ## Validation and remaining limits
 
-The Rust implementation is tested by `cargo test` in `make check-boot`,
+The implementation is tested by `cargo test` in `make check-boot`,
 and startup behavior by the QEMU boot test (`make boot-test`).
 
 The alias guard depends on the sealed root inventory built during startup.
@@ -80,5 +78,4 @@ ECAM authorization and generic device mappings remain disabled. The lock
 scheme remains BSP-only; AP/SMP synchronization, interrupt reentrancy, root
 lifecycle mutation, and recovery from a stuck/corrupt lock are future work.
 The policy does not map ECAM, access PCI configuration space, enable devices,
-or make the OS installable. NASM native assembly/link and QEMU/OVMF boot remain
-mandatory before any physical-hardware test.
+or make the OS installable.

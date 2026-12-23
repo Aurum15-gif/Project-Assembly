@@ -100,7 +100,7 @@ class BootTests(unittest.TestCase):
         expected = before[:at] + NEW + b"\n" + before[at + len(NEW) + 1:]
         self.assertEqual(bytes(self.image.data), expected)
         self.assertEqual(self.read()[1].value, NEW)
-        with tempfile.NamedTemporaryFile(prefix="assembly-boot-") as disk:
+        with tempfile.NamedTemporaryFile(prefix="project-rust-boot-") as disk:
             disk.write(expected)
             disk.flush()
             check = subprocess.run(["e2fsck", "-fn", disk.name], capture_output=True, timeout=60)
