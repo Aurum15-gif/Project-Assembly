@@ -1,8 +1,9 @@
-//! `/dev/snd`: how programs play sound, in the format of ALSA.
+//! `/dev/snd`: how programs play and record sound, in the format of ALSA.
 //!
 //! A program writes into one buffer, which the sound device reads directly. So
 //! what is written is heard as soon as everything before it was played, and
-//! nothing is copied or collected in between.
+//! nothing is copied or collected in between. What the microphone sends goes into
+//! another buffer as soon as the kernel hears of it.
 
 use crate::bus::xhci::audio::{CHANNELS, FRAME_BYTES, RATE};
 
@@ -22,19 +23,27 @@ const ENOENT: i64 = -2;
 const ENODEV: i64 = -19;
 const SECOND: u64 = 1_000_000_000;
 
+/// The way that sound goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Way {
+    Play = 0,
+    Record = 1,
+}
+
 /// The program's memory, the buffer and the sound device.
 pub trait Machine {
     fn load(&self, address: u64, bytes: &mut [u8]) -> Option<()>;
     fn store(&mut self, address: u64, bytes: &[u8]) -> Option<()>;
-    /// Copy sound of the program to this place in the buffer.
-    fn fill(&mut self, place: u64, address: u64, bytes: u64) -> Option<()>;
+    /// Copy sound of the program to this place in the buffer, or recorded sound from
+    /// there to the program.
+    fn copy(&mut self, way: Way, place: u64, address: u64, bytes: u64) -> Option<()>;
     fn clear(&mut self, place: u64, bytes: u64);
     /// Whether the device is still plugged in.
     fn is_there(&self) -> bool;
-    /// Frames played since the last `silence`.
+    /// Frames played or recorded since the last `silence`.
     fn played(&self) -> u64;
     /// Play a buffer of `size` frames up to this position. If more may follow, a
-    /// packet that is not full can wait for it.
+    /// packet that is not full can wait for it. A microphone just goes on recording.
     fn play(&mut self, size: u64, until: u64, is_last: bool);
     fn silence(&mut self);
     /// Whether the device may still read the buffer after `silence`.
@@ -53,7 +62,7 @@ enum State {
     Running = 3,
     /// The program was too slow.
     Late = 4,
-    /// Playing what is left.
+    /// Playing what is left, or stopped with a rest to read.
     Draining = 5,
     /// The device was unplugged.
     Gone = 8,
@@ -78,15 +87,19 @@ impl Wishes {
     };
 }
 
-/// The one stream of sound. Positions count frames since it was prepared.
+/// The one stream of sound for each way. Positions count frames since it was
+/// prepared.
 pub struct Stream {
+    way: Way,
     /// The open file that has it.
     pub owner: Option<usize>,
     state: State,
     period: u64,
     size: u64,
     wishes: Wishes,
+    /// How far the program is: what it has written, or read if it records.
     written: u64,
+    /// How far the device is: what it has played or recorded.
     played: u64,
     /// When `played` was looked at, and when the state changed last.
     looked: u64,
@@ -109,10 +122,12 @@ pub const WAITING: [u32; 2] = [0xC260_4111, 0x4140];
 type Parameters = [u32; 152];
 
 impl Stream {
-    pub const FREE: Self = Self {
-        owner: None, state: State::Open, period: 0, size: 0, wishes: Wishes::NONE, written: 0, played: 0,
-        looked: 0, changed: 0, most_room: 0,
-    };
+    pub const fn new(way: Way) -> Self {
+        Self {
+            way, owner: None, state: State::Open, period: 0, size: 0, wishes: Wishes::NONE, written: 0, played: 0,
+            looked: 0, changed: 0, most_room: 0,
+        }
+    }
 
     /// The state as `poll` and `epoll` compare it.
     pub fn activity(&self) -> u32 {
@@ -121,13 +136,13 @@ impl Stream {
 
     /// Give it to an open file.
     pub fn open(&mut self, file: usize) {
-        *self = Self { owner: Some(file), ..Self::FREE };
+        *self = Self { owner: Some(file), ..Self::new(self.way) };
     }
 
     pub fn close(&mut self, file: usize, machine: &mut impl Machine) {
         if self.owner == Some(file) {
             machine.silence();
-            *self = Self::FREE;
+            *self = Self::new(self.way);
         }
     }
 
@@ -142,10 +157,21 @@ impl Stream {
         boundary
     }
 
-    /// The frames that the program can write now. More than the buffer has if
+    /// The frames that the program can write or read now. More than the buffer has if
     /// it is late.
     fn room(&self) -> u64 {
-        (self.played + self.size).saturating_sub(self.written)
+        match self.way {
+            Way::Play => (self.played + self.size).saturating_sub(self.written),
+            Way::Record => self.played.saturating_sub(self.written),
+        }
+    }
+
+    /// The frames that were written but not played, or recorded but not read.
+    fn delay(&self) -> u64 {
+        match self.way {
+            Way::Play => self.written.wrapping_sub(self.played),
+            Way::Record => self.room(),
+        }
     }
 
     fn change(&mut self, state: State, machine: &impl Machine) {
@@ -163,10 +189,16 @@ impl Stream {
         if !matches!(self.state, State::Running | State::Draining) {
             return false;
         }
+        if (self.way, self.state) == (Way::Record, State::Draining) {
+            if self.room() == 0 {
+                self.change(State::SetUp, machine);
+            }
+            return false;
+        }
         let played = machine.played().max(self.played);
         let any = played != self.played;
         if any {
-            if self.wishes.silence >= self.boundary() {
+            if self.way == Way::Play && self.wishes.silence >= self.boundary() {
                 let bytes = self.size * FRAME_BYTES;
                 let (from, length) = (self.played * FRAME_BYTES, (played - self.played) * FRAME_BYTES);
                 if let Some(place) = from.checked_rem(bytes) {
@@ -202,7 +234,7 @@ impl Stream {
     pub fn readiness(&self) -> [bool; 2] {
         match self.state {
             State::Prepared | State::Running => [self.room() >= self.wishes.least_room, false],
-            State::Draining => [false, false],
+            State::Draining => [self.way == Way::Record, false],
             _ => [true, true],
         }
     }
@@ -220,7 +252,7 @@ impl Stream {
         if self.state != State::Prepared {
             return Err(EBADFD);
         }
-        if self.written == self.played && self.wishes.stop <= self.size {
+        if self.way == Way::Play && self.written == self.played && self.wishes.stop <= self.size {
             return Err(EPIPE);
         }
         self.change(State::Running, machine);
@@ -229,12 +261,15 @@ impl Stream {
         Ok(())
     }
 
-    /// Take up to so many frames of the program, as far as there is room.
-    pub fn write(&mut self, address: u64, frames: u64, machine: &mut impl Machine) -> Result<u64, i64> {
+    /// Take up to so many frames of the program, as far as there is room, or give it
+    /// up to so many that were recorded.
+    pub fn transfer(&mut self, address: u64, frames: u64, machine: &mut impl Machine) -> Result<u64, i64> {
         self.advance(machine);
         self.check_running()?;
-        if self.state == State::Draining {
-            return Err(EBADFD);
+        match (self.way, self.state) {
+            (Way::Play, State::Draining) => return Err(EBADFD),
+            (Way::Record, State::Prepared) if frames >= self.wishes.start => self.start(machine)?,
+            _ => {}
         }
         let mut done = 0;
         while done < frames {
@@ -243,7 +278,7 @@ impl Stream {
             if part == 0 {
                 break;
             }
-            if machine.fill(place * FRAME_BYTES, address.wrapping_add(done * FRAME_BYTES), part * FRAME_BYTES).is_none() {
+            if machine.copy(self.way, place * FRAME_BYTES, address.wrapping_add(done * FRAME_BYTES), part * FRAME_BYTES).is_none() {
                 if done == 0 {
                     return Err(EFAULT);
                 }
@@ -252,7 +287,7 @@ impl Stream {
             self.written += part;
             done += part;
         }
-        if self.state == State::Prepared && done != 0 && self.written - self.played >= self.wishes.start {
+        if self.way == Way::Play && self.state == State::Prepared && done != 0 && self.written - self.played >= self.wishes.start {
             self.start(machine)?;
         } else if self.state == State::Running {
             self.advance(machine);
@@ -266,7 +301,11 @@ impl Stream {
         if written == self.written {
             return Ok(());
         }
-        if written >= self.boundary() || written > self.played + self.size {
+        let is_right = match self.way {
+            Way::Play => written <= self.played + self.size,
+            Way::Record => written <= self.played && self.played - written <= self.size,
+        };
+        if written >= self.boundary() || !is_right {
             return Err(EINVAL);
         }
         self.written = written;
@@ -311,7 +350,7 @@ impl Stream {
         }
         match request {
             0x8004_4100 => put(machine, argument, &0x0002_000Fu32.to_le_bytes()),
-            0x8120_4101 => put(machine, argument, &information()),
+            0x8120_4101 => put(machine, argument, &information(self.way)),
             // How to tell the time, and which version the program knows.
             0x4004_4102 | 0x4004_4104 => Ok(()),
             0x4004_4103 => {
@@ -340,7 +379,7 @@ impl Stream {
             0x8098_4120 | 0xC098_4124 => self.tell_status(argument, machine),
             0x8008_4121 => {
                 self.check_running()?;
-                put(machine, argument, &self.written.wrapping_sub(self.played).to_le_bytes())
+                put(machine, argument, &self.delay().to_le_bytes())
             }
             0x4122 => self.check_running(),
             0xC088_4123 => self.synchronize(argument, machine),
@@ -387,7 +426,11 @@ impl Stream {
                 self.check_running()?;
                 let wanted = u64::from_le_bytes(get(machine, argument)?);
                 let moved = if request == 0x4008_4146 {
-                    let moved = wanted.min(self.written.saturating_sub(self.played));
+                    let most = match self.way {
+                        Way::Play => self.written.saturating_sub(self.played),
+                        Way::Record => self.size.saturating_sub(self.room()).min(self.written),
+                    };
+                    let moved = wanted.min(most);
                     self.written -= moved;
                     moved
                 } else {
@@ -411,6 +454,13 @@ impl Stream {
             State::SetUp => Ok(()),
             State::Late => {
                 self.change(State::SetUp, machine);
+                Ok(())
+            }
+            // What was recorded can still be read, and nothing has to be waited for.
+            State::Prepared | State::Running | State::Draining if self.way == Way::Record => {
+                machine.silence();
+                let state = if self.room() == 0 { State::SetUp } else { State::Draining };
+                self.change(state, machine);
                 Ok(())
             }
             State::Draining => Err(EAGAIN),
@@ -471,7 +521,7 @@ impl Stream {
         let room = if self.state == State::Open { 0 } else { self.room() };
         let known = [
             u64::from(self.state as u32), changed, a, now, b, self.written, self.played,
-            self.written.wrapping_sub(self.played), room, self.most_room.max(room),
+            self.delay(), room, self.most_room.max(room),
         ];
         for (word, value) in words.iter_mut().zip(known) {
             *word = value;
@@ -552,8 +602,9 @@ const NAME: &[u8] = b"USB sound";
 pub const ID: &[u8] = b"Headset";
 
 /// `struct snd_pcm_info`.
-fn information() -> [u8; 288] {
+fn information(way: Way) -> [u8; 288] {
     let mut bytes = [0; 288];
+    text(&mut bytes, 8, &[way as u8]);
     text(&mut bytes, 16, NAME);
     text(&mut bytes, 80, NAME);
     text(&mut bytes, 160, b"subdevice #0");
@@ -563,8 +614,8 @@ fn information() -> [u8; 288] {
 }
 
 /// An ioctl on `/dev/snd/controlC0`, which describes the card. It has nothing to
-/// adjust.
-pub fn control_card(request: u32, argument: u64, machine: &mut impl Machine) -> Result<(), i64> {
+/// adjust. `has` says whether it plays and whether it records.
+pub fn control_card(request: u32, argument: u64, machine: &mut impl Machine, has: [bool; 2]) -> Result<(), i64> {
     const NONE: [u8; 4] = (-1i32).to_le_bytes();
     match request {
         0x8004_5500 => put(machine, argument, &0x0002_0009u32.to_le_bytes()),
@@ -592,8 +643,9 @@ pub fn control_card(request: u32, argument: u64, machine: &mut impl Machine) -> 
             let mut words = [0; 3];
             read_words(machine, argument, &mut words)?;
             match words {
-                [0, 0, 0] => put(machine, argument, &information()),
-                [0, 0, 1] => Err(ENOENT),
+                [0, 0, 0] if has[0] => put(machine, argument, &information(Way::Play)),
+                [0, 0, 1] if has[1] => put(machine, argument, &information(Way::Record)),
+                [0, 0, 0 | 1] => Err(ENOENT),
                 _ => Err(ENXIO),
             }
         }
@@ -859,22 +911,40 @@ pub mod kernel {
     #[repr(C, align(65536))]
     struct Buffer([u8; BUFFER_BYTES]);
 
-    static mut BUFFER: Buffer = Buffer([0; BUFFER_BYTES]);
-    static mut STREAM: Stream = Stream::FREE;
+    static mut PLAYED: Buffer = Buffer([0; BUFFER_BYTES]);
+    static mut RECORDED: Buffer = Buffer([0; BUFFER_BYTES]);
+    static mut SPEAKER: Stream = Stream::new(Way::Play);
+    static mut MICROPHONE: Stream = Stream::new(Way::Record);
 
-    pub fn stream() -> &'static mut Stream {
+    pub fn stream(way: Way) -> &'static mut Stream {
         // SAFETY: system calls and the work between them run one at a time, and
         // no caller keeps the reference while it takes another one.
-        unsafe { &mut *address!(STREAM, *mut Stream) }
+        unsafe {
+            match way {
+                Way::Play => &mut *address!(SPEAKER, *mut Stream),
+                Way::Record => &mut *address!(MICROPHONE, *mut Stream),
+            }
+        }
     }
 
     /// The buffer has the same address for the device and the kernel.
-    pub fn buffer() -> u64 {
-        address!(BUFFER)
+    pub fn buffer(way: Way) -> u64 {
+        match way {
+            Way::Play => address!(PLAYED),
+            Way::Record => address!(RECORDED),
+        }
     }
 
-    /// The program that makes the call, and the USB device.
-    pub struct Hardware;
+    /// Whether the computer can do this.
+    pub fn has(way: Way) -> bool {
+        match way {
+            Way::Play => usb::has_speaker(),
+            Way::Record => usb::has_microphone(),
+        }
+    }
+
+    /// The program that makes the call, and the USB device for this way.
+    pub struct Hardware(pub Way);
 
     impl Machine for Hardware {
         fn load(&self, address: u64, bytes: &mut [u8]) -> Option<()> {
@@ -895,42 +965,56 @@ pub mod kernel {
             Some(())
         }
 
-        fn fill(&mut self, place: u64, address: u64, bytes: u64) -> Option<()> {
+        fn copy(&mut self, way: Way, place: u64, address: u64, bytes: u64) -> Option<()> {
             let fits = place.checked_add(bytes)? <= BUFFER_BYTES as u64;
-            if !fits || kernel_user_range_readable(address, bytes) == 0 {
+            let own = buffer(way) + place;
+            let (is_right, from, to) = match way {
+                Way::Play => (kernel_user_range_readable(address, bytes), address, own),
+                Way::Record => (kernel_user_range_writable(address, bytes), own, address),
+            };
+            if !fits || is_right == 0 {
                 return None;
             }
             // SAFETY: both ranges were just checked. A program that mapped the
             // buffer may pass that, so they can overlap.
-            unsafe { core::ptr::copy(address as *const u8, (buffer() + place) as *mut u8, bytes as usize) };
+            unsafe { core::ptr::copy(from as *const u8, to as *mut u8, bytes as usize) };
             Some(())
         }
 
         fn clear(&mut self, place: u64, bytes: u64) {
             if place.saturating_add(bytes) <= BUFFER_BYTES as u64 {
                 // SAFETY: a part of the buffer.
-                unsafe { ((buffer() + place) as *mut u8).write_bytes(0, bytes as usize) };
+                unsafe { ((buffer(self.0) + place) as *mut u8).write_bytes(0, bytes as usize) };
             }
         }
 
         fn is_there(&self) -> bool {
-            usb::has_speaker()
+            has(self.0)
         }
 
         fn played(&self) -> u64 {
-            usb::played()
+            match self.0 {
+                Way::Play => usb::played(),
+                Way::Record => usb::recorded(),
+            }
         }
 
         fn play(&mut self, size: u64, until: u64, is_last: bool) {
-            usb::play(buffer(), size, until, is_last);
+            match self.0 {
+                Way::Play => usb::play(buffer(self.0), size, until, is_last),
+                Way::Record => usb::record(buffer(self.0), size),
+            }
         }
 
         fn silence(&mut self) {
-            usb::silence();
+            match self.0 {
+                Way::Play => usb::silence(),
+                Way::Record => usb::stop_recording(),
+            }
         }
 
         fn is_stopping(&self) -> bool {
-            usb::is_stopping()
+            self.0 == Way::Play && usb::is_stopping()
         }
 
         fn time(&self) -> [u64; 2] {

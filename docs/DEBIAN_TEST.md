@@ -43,7 +43,8 @@ the middle must have many colors and must have changed. If not, the test ends wi
 NO_WINDOW and shows what the compositor said. Then QEMU plugs in a second mouse and
 pulls it out again. The udev service and the compositor must notice both; if not, the
 test ends with NOT_PLUGGED_IN or NOT_PULLED_OUT. `/etc/sound-check` asks the udev service
-about the sound card and plays a file with `aplay`; if that fails, the test ends with
+about the sound card, plays a file with `aplay` and records the harness's USB microphone
+with `arecord` for a second, whose frames have numbers; if that fails, the test ends with
 NO_SOUND. After everything else, each frame of the file must be in the recording of
 QEMU's sound card, or the test ends with WRONG_SOUND. Then `/etc/resolv.conf` must name
 QEMU's name server, and a program sends a UDP datagram to the harness and prints the

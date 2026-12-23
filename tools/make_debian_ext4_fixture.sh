@@ -81,8 +81,10 @@ echo "the keyboard was not taken away"
 cat /run/window-log
 exit 1
 CHECK
-# Debian's service for devices knows the sound card, and its program plays a file.
-# The test compares that with what QEMU's sound card has heard.
+# Debian's service for devices knows the sound card, and its programs play a file and
+# record one. The test compares the first with what QEMU's sound card has heard. The
+# frames of the test's microphone have numbers (tools/usb_microphone.py), and only
+# whole packets of them may be lost.
 cat > "$CONTENT/etc/sound-check" <<'SOUND'
 udevadm info -q property -p /sys/class/sound/card0 > /tmp/card
 grep -qx SOUND_INITIALIZED=1 /tmp/card || { echo "the sound card is not known"; cat /tmp/card; exit 1; }
@@ -93,7 +95,19 @@ perl -e 'my $frames = 48000;
         my $sample = $number * 25717 & 0xFFFF;
         print pack("vv", $sample, $sample ^ 0xFFFF);
     }' > /tmp/sound.wav
-aplay -D hw:0,0 /tmp/sound.wav
+aplay -D hw:0,0 /tmp/sound.wav || exit 1
+arecord -D hw:0,0 -f S16_LE -r 48000 -c 2 -d 1 /tmp/recorded.wav || exit 1
+perl -e 'local $/; open(my $file, "<:raw", "/tmp/recorded.wav"); my @samples = unpack("v*", substr(<$file>, 44));
+    my ($expected, $count) = (undef, 0);
+    while (my ($left, $right) = splice(@samples, 0, 2)) {
+        my $number = $left * 19421 & 0xFFFF;
+        $expected //= $number;
+        $left == $right && $number < 65520 && ($number == $expected || $number % 48 + $expected % 48 == 0)
+            or die "frame $count is $left, $right, number $number instead of $expected\n";
+        $expected = ($number + 1) % 65520;
+        $count++;
+    }
+    $count == 48000 or die "recorded $count frames\n";'
 SOUND
 # What programs learn about themselves and others in /proc. The login test runs
 # this as an ordinary user.

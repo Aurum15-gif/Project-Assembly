@@ -162,6 +162,7 @@ def run_busybox_test(
         key_press=BUSYBOX_KEY_PRESS,
         screenshot=screenshot,
         recording=recording,
+        microphone=True,
     )
     if not boot.success:
         return BusyBoxTestResult(

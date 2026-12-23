@@ -1,6 +1,7 @@
-//! A program that plays sound, for the BusyBox disk: first by handing it to the
-//! kernel, then by writing into the mapped buffer. The frames follow a pattern,
-//! so the test can tell from QEMU's recording whether all of them were heard.
+//! A program that plays and records sound, for the BusyBox disk: first by handing it
+//! to the kernel or asking for it, then with the mapped buffer. The frames follow a
+//! pattern, so the test can tell from QEMU's recording whether all of them were
+//! heard, and this program whether the microphone was recorded as it is.
 #![no_std]
 #![no_main]
 
@@ -19,8 +20,11 @@ const PARAMETERS: u64 = 0xC260_4111;
 const WISHES: u64 = 0xC088_4113;
 const SYNCHRONIZE: u64 = 0xC088_4123;
 const PREPARE: u64 = 0x4140;
+const DROP: u64 = 0x4143;
 const DRAIN: u64 = 0x4144;
 const WRITE: u64 = 0x4018_4150;
+const READ: u64 = 0x8018_4151;
+const START: u64 = 0x4142;
 
 const PERIOD: u32 = 480;
 const SIZE: u32 = 9600;
@@ -67,8 +71,9 @@ fn frame(number: u32) -> u32 {
     number | (number ^ 0xFFFF) << 16
 }
 
-/// Choose the format and sizes, with sound handed over in this way.
-fn set_up(file: u64, way: u32) {
+/// Choose the format and sizes, with sound handed over in this way. It starts when
+/// so many frames are written or asked for.
+fn set_up(file: u64, way: u32, start: u32) {
     const RANGES: usize = 65;
     let mut parameters = [0u32; 152];
     for (index, word) in parameters.iter_mut().enumerate().skip(1) {
@@ -89,15 +94,14 @@ fn set_up(file: u64, way: u32) {
     // SAFETY: the kernel changed the live record.
     let rate = unsafe { (&raw const parameters[RANGES + 9]).read_volatile() };
     require(rate == 48000, 12);
-    // Start when the buffer is full, and stop when it is empty.
     let mut wishes = [0u64; 17];
-    [wishes[2], wishes[4], wishes[5]] = [PERIOD.into(), SIZE.into(), SIZE.into()];
+    [wishes[2], wishes[4], wishes[5]] = [PERIOD.into(), start.into(), SIZE.into()];
     require(control(file, WISHES, &mut wishes) == 0, 13);
     require(call(IOCTL, [file, PREPARE, 0, 0, 0, 0]) == 0, 14);
 }
 
 fn hand_over(file: u64) {
-    set_up(file, 1 << 3);
+    set_up(file, 1 << 3, SIZE);
     let mut sound = [0u32; 1000];
     for first in (0..FRAMES).step_by(sound.len()) {
         for (number, slot) in (first..).zip(&mut sound) {
@@ -113,7 +117,7 @@ fn hand_over(file: u64) {
 
 /// Play silence, stop in the middle of it, and return the speaker opened again.
 fn give_up(file: u64) -> u64 {
-    set_up(file, 1 << 3);
+    set_up(file, 1 << 3, SIZE);
     let silence = [0u32; 1000];
     for _ in 0..12 {
         let mut transfer = [0u64, silence.as_ptr() as u64, silence.len() as u64];
@@ -132,7 +136,7 @@ fn write_early(mut file: u64) -> u64 {
     const MUNMAP: u64 = 11;
     for _ in 0..10 {
         file = give_up(file);
-        set_up(file, 1);
+        set_up(file, 1, SIZE);
         let buffer = map(file);
         for number in 0..SIZE {
             // SAFETY: a frame of the buffer that was just mapped.
@@ -162,8 +166,7 @@ fn synchronize(file: u64, written: u32) -> u64 {
 
 fn write_mapped(file: u64) {
     const POLLOUT: u64 = 4;
-    const START: u64 = 0x4142;
-    set_up(file, 1);
+    set_up(file, 1, SIZE);
     let buffer = map(file);
     let mut written = 0;
     while written < FRAMES {
@@ -190,6 +193,85 @@ fn write_mapped(file: u64) {
     require(call(IOCTL, [file, DRAIN, 0, 0, 0, 0]) == 0, 23);
 }
 
+/// Follow the frames of the microphone, which say their numbers.
+struct Listener {
+    /// The number of the last frame, and packets that were lost.
+    last: Option<u32>,
+    lost: u32,
+}
+
+impl Listener {
+    fn hear(&mut self, frame: u32) {
+        /// The numbers repeat after so many, and a packet has so many.
+        const NUMBERS: u32 = 65520;
+        const PACKET: u32 = 48;
+        // The number whose product with 25717 is this sample.
+        let number = (frame & 0xFFFF) * 19421 & 0xFFFF;
+        // One channel is heard on both sides.
+        require(frame >> 16 == frame & 0xFFFF && number < NUMBERS, 40);
+        let expected = self.last.map_or(number - number % PACKET, |last| (last + 1) % NUMBERS);
+        if number != expected {
+            // USB does not repeat what was lost, but only whole packets can be.
+            require(number % PACKET == 0 && expected % PACKET == 0, 41);
+            self.lost += (number + NUMBERS - expected) % NUMBERS / PACKET;
+            require(self.lost < 300, 42);
+        }
+        self.last = Some(number);
+    }
+}
+
+fn record() {
+    const PAUSE: u64 = 10_000_000;
+    const NANOSLEEP: u64 = 35;
+    const POLLIN: u64 = 1;
+    let mut file = -1;
+    // It may still be getting ready.
+    for _ in 0..500 {
+        file = open(c"/dev/snd/pcmC0D0c");
+        if file >= 0 {
+            break;
+        }
+        call(NANOSLEEP, [&[0, PAUSE] as *const [u64; 2] as u64, 0, 0, 0, 0, 0]);
+    }
+    require(file >= 0, 43);
+    let file = file as u64;
+    let mut sound = [0u32; 1000];
+    // Reading starts it if it asks for this much.
+    set_up(file, 1 << 3, 1000);
+    let mut listener = Listener { last: None, lost: 0 };
+    for _ in 0..FRAMES as usize / sound.len() {
+        let mut transfer = [0u64, sound.as_mut_ptr() as u64, sound.len() as u64];
+        require(control(file, READ, &mut transfer) == 0, 44);
+        for slot in &sound {
+            // SAFETY: the kernel changed the live array.
+            listener.hear(unsafe { (slot as *const u32).read_volatile() });
+        }
+    }
+    require(call(IOCTL, [file, DROP, 0, 0, 0, 0]) == 0, 45);
+    // Again, from the mapped buffer. Nothing from before may be in it.
+    set_up(file, 1, SIZE);
+    let buffer = map(file);
+    require(call(IOCTL, [file, START, 0, 0, 0, 0]) == 0, 46);
+    let mut read = 0;
+    while read < FRAMES {
+        let there = synchronize(file, read) as u32;
+        if there - read < PERIOD {
+            let mut wait = file | POLLIN << 32;
+            require(call(POLL, [&raw mut wait as u64, 1, 5000, 0, 0, 0]) == 1, 47);
+            // SAFETY: the kernel changed the live record.
+            require(unsafe { (&raw const wait).read_volatile() } >> 48 == POLLIN, 48);
+            continue;
+        }
+        for number in read..read + PERIOD {
+            let place = buffer + u64::from(number % SIZE) * 4;
+            // SAFETY: a frame of the mapped buffer.
+            listener.hear(unsafe { (place as *const u32).read_volatile() });
+        }
+        read += PERIOD;
+    }
+    require(call(CLOSE, [file, 0, 0, 0, 0, 0]) == 0, 49);
+}
+
 extern "sysv64" fn run() -> ! {
     let card = open(c"/dev/snd/controlC0");
     require(card >= 0, 24);
@@ -207,6 +289,7 @@ extern "sysv64" fn run() -> ! {
     require(call(CLOSE, [file, 0, 0, 0, 0, 0]) == 0, 29);
     // It is free again.
     require(open(c"/dev/snd/pcmC0D0p") == file as i64, 30);
+    record();
     exit(0)
 }
 

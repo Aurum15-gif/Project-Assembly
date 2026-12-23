@@ -28,6 +28,7 @@ from qemu_boot_test import (
     fastest_accelerator, nvme_image_path, _stop_process, classify_serial_output,
 )
 from qemu_busybox_test import sound_fault
+from usb_microphone import Microphone
 
 ROOT = Path(__file__).resolve().parents[1]
 IMAGE_SIZE = 2 * 1024 * 1024 * 1024
@@ -94,7 +95,7 @@ PULLED_OUT = (
     b" && grep -q 'event2 .*device removed' /run/window-log && printf 'PA_DEBIAN_%s\\n' PULLED_OUT && break; sleep 1; done\n"
 )
 
-# Debian's program plays a file on the sound card.
+# Debian's programs play a file on the sound card and record another one.
 SOUND = b"sh /etc/sound-check && printf 'PA_DEBIAN_%s\\n' SOUND\n"
 
 # QEMU gives the address and names itself as the name server. The file is a link
@@ -407,12 +408,14 @@ def run(args: argparse.Namespace) -> str:
         recording = directory / "sound.wav"
         place = command.index("-audiodev") + 1
         command[place] = command[place].replace("none", f"wav,path={recording}", 1)
+        command += Microphone.arguments(directory / "microphone")
         monitor = directory / "monitor"
         command[command.index("-monitor") + 1] = f"unix:{monitor},server=on,wait=off"
         session = LoginSession()
         # A certificate made later would not be valid yet if the guest's clock is a little behind.
         servers = start_file_servers(directory)
-        with args.serial_log.open("wb") as serial, args.stderr_log.open("wb") as stderr:
+        with (args.serial_log.open("wb") as serial, args.stderr_log.open("wb") as stderr,
+              Microphone(directory / "microphone")):
             process = subprocess.Popen(
                 command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr,
                 start_new_session=True,
