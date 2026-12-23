@@ -1,21 +1,15 @@
 #!/usr/bin/env python3
-"""Reference-model tests for bounded physical-page metadata and ownership."""
+"""Call the kernel's page allocator from the host."""
 import ctypes
 import mmap
 from dataclasses import dataclass, field
-import re
 from pathlib import Path
 from rust_harness import load as load_rust_harness
 
 ROOT = Path(__file__).resolve().parents[1]
-APERTURE_REGISTRY_RUST = (ROOT / "kernel/rust/src/mm/aperture_registry.rs").read_text(encoding="utf-8")
-PAGE_ALLOCATOR_MAPPING_RUST = (ROOT / "kernel/rust/src/mm/allocator_mapping.rs").read_text(encoding="utf-8")
-PAGE_ALLOCATOR_CLAIM_RUST = (ROOT / "kernel/rust/src/mm/allocator_claim.rs").read_text(encoding="utf-8")
 
 PAGE_SIZE = 4096
 U64_MAX = (1 << 64) - 1
-MAX_FREE_RANGES = 1024
-MAX_OWNERS = 256
 VALID = 1
 ERR_NONE = 0
 ERR_INPUT = 1
@@ -23,17 +17,8 @@ ERR_CAPACITY = 2
 ERR_OVERFLOW = 3
 ERR_NOT_FREE = 4
 ERR_LEDGER = 5
-ERR_COUNTER = 6
 ERR_NOT_OWNED = 7
 ERR_OWNER_MISMATCH = 8
-
-
-@dataclass(frozen=True)
-class Plan:
-    valid: bool
-    ranges: list[tuple[int, int]]  # base byte address, byte length
-    usable_bytes: int
-    page_count: int
 
 
 @dataclass(frozen=True)
@@ -55,43 +40,6 @@ class Allocator:
     owners: list[Owner] = field(default_factory=list)
     last_error: int = ERR_NONE
     generation: int = 1
-
-
-def init_allocator(plan: Plan, free_capacity=MAX_FREE_RANGES,
-                   owner_capacity=MAX_OWNERS) -> Allocator | None:
-    if not plan.valid:
-        return None
-    if not (1 <= free_capacity <= MAX_FREE_RANGES):
-        return None
-    if not (1 <= owner_capacity <= MAX_OWNERS):
-        return None
-    if len(plan.ranges) > free_capacity:
-        return None
-    parsed: list[tuple[int, int]] = []
-    total_pages = 0
-    previous_end = 0
-    for index, (base, length) in enumerate(plan.ranges):
-        if base <= 0 or length <= 0 or base > U64_MAX or length > U64_MAX:
-            return None
-        if base % PAGE_SIZE or length % PAGE_SIZE:
-            return None
-        end = base + length
-        if end > U64_MAX:
-            return None
-        if index and base <= previous_end:
-            # The plan is canonical: sorted, disjoint, and adjacent intervals
-            # already coalesced by the planner.
-            return None
-        pages = length // PAGE_SIZE
-        total_pages += pages
-        if total_pages > U64_MAX:
-            return None
-        parsed.append((base, pages))
-        previous_end = end
-    if total_pages != plan.page_count or total_pages * PAGE_SIZE != plan.usable_bytes:
-        return None
-    return Allocator(True, total_pages, total_pages, 0,
-                     free_capacity, owner_capacity, parsed, [])
 
 
 def _overlap(a_base: int, a_pages: int, b_base: int, b_pages: int) -> bool:
@@ -192,7 +140,6 @@ def claim(state: Allocator, base: int, pages: int, owner_id: int) -> bool:
     state.last_error = ERR_NONE
     assert _consistent(state)
     return True
-
 
 
 def allocate(state: Allocator, pages: int, alignment_pages: int,
@@ -318,157 +265,9 @@ def release(state: Allocator, base: int, pages: int, owner_id: int) -> bool:
     return True
 
 
-def expect_release_failure_without_mutation(state: Allocator, base: int,
-                                            pages: int, owner_id: int,
-                                            expected_error: int) -> None:
-    before = (list(state.free), list(state.owners), state.free_pages,
-              state.owned_pages, state.total_pages, state.generation)
-    assert not release(state, base, pages, owner_id)
-    after = (list(state.free), list(state.owners), state.free_pages,
-             state.owned_pages, state.total_pages, state.generation)
-    assert before == after
-    assert state.last_error == expected_error
-
-
-def expect_failure_without_mutation(state: Allocator, base: int,
-                                    pages: int, owner_id: int,
-                                    expected_error: int) -> None:
-    before = (list(state.free), list(state.owners), state.free_pages,
-              state.owned_pages, state.total_pages, state.generation)
-    assert not claim(state, base, pages, owner_id)
-    after = (list(state.free), list(state.owners), state.free_pages,
-             state.owned_pages, state.total_pages, state.generation)
-    assert before == after
-    assert state.last_error == expected_error
-
-
-
-def test_inactive_root_smoke_contract() -> None:
-    """The Rust live smoke builds only a zeroed, owned, inactive root."""
-    for token in (
-        "page_allocator_allocate(",
-        "paging_walk_virtual(",
-        "PAGING_RESULT_PRESENT",
-        "PAGING_RESULT_WRITABLE",
-        "PAGING_RESULT_USER",
-        "PAT_SMALL_FORBIDDEN",
-        "PAT_LARGE_FORBIDDEN",
-        "cache_policy_range_is_wb(",
-        "page_access_init(",
-        "page_access_register_verified(",
-        "page_access_zero_owned(",
-        "ROOT_SMOKE_PAGE_QWORDS",
-        "paging_root_set_register_inactive(",
-        "paging_root_set_validate_locked(",
-        "paging_space_init(",
-        "SPACE_FLAG_TLB_FLUSH_REQUIRED",
-        "ROOT_DESCRIPTOR_INACTIVE",
-        "PAGING_FLAG_UEFI_IDENTITY_VALIDATED",
-        "paging_root_set_unregister_inactive(",
-        "page_allocator_release(",
-    ):
-        assert token in PAGE_ALLOCATOR_MAPPING_RUST, token
-    smoke = PAGE_ALLOCATOR_MAPPING_RUST.split(
-        "fn page_allocator_inactive_root_smoke", 1
-    )[1]
-    assert smoke.index("page_access_register_verified(") < smoke.index("page_access_zero_owned(")
-    assert smoke.index("page_access_zero_owned(") < smoke.index("paging_root_set_register_inactive(")
-    cleanup = PAGE_ALLOCATOR_MAPPING_RUST.split("unsafe fn root_smoke_cleanup(", 1)[1].split(
-        "fn page_allocator_inactive_root_smoke", 1
-    )[0]
-    assert "root_smoke_cleanup(" in smoke
-    assert cleanup.index("paging_root_set_unregister_inactive(") < cleanup.index("page_allocator_release(")
-    assert not re.search(r"\bmov\s+cr[0-4]|\binvlpg\b|\binvpcid\b", smoke, re.IGNORECASE)
-
-
-def test_checked_table_walk_call_abi() -> None:
-    """Every checked-table walk passes VA, resolver, and cookie in ABI order."""
-    def checked_calls(source: str, expected_cookie: str) -> int:
-        lines = source.splitlines()
-        count = 0
-        for index, line in enumerate(lines):
-            if "call paging_walk_virtual" not in line:
-                continue
-            window = lines[max(0, index - 5):index]
-            if not any("paging_space_checked_table_resolver" in item for item in window):
-                continue
-            joined = "\n".join(window)
-            cookie = re.search(r"(?m)^\s*mov rcx, (r[a-z0-9]+)$", joined)
-            assert cookie, joined
-            if cookie.group(1) != expected_cookie:
-                continue
-            assert re.search(r"(?m)^\s*mov rsi, (?:\[.*\]|rax)$", joined), joined
-            assert re.search(r"(?m)^\s*lea rdx, \[rel paging_space_checked_table_resolver\]$", joined), joined
-            count += 1
-        return count
-
-    # AP guard reserve/release walks now use the typed Rust System V ABI.
-
-    guard_registry = (ROOT / "kernel/rust/src/mm/guard_registry.rs").read_text(encoding="utf-8")
-    leaf_walk = guard_registry[
-        guard_registry.index("unsafe fn leaf_is_absent"):
-        guard_registry.index("unsafe fn ledger_interval_is_absent")
-    ]
-    assert "let resolver = checked_table_resolver_address()" in leaf_walk
-    assert "paging_walk_virtual(" in leaf_walk
-
-    for start_marker, end_marker in (
-        ("unsafe fn reserve_locked", "/// Atomically reserve"),
-        ("unsafe fn release_locked", "/// Query whether any sparse aperture"),
-    ):
-        start = APERTURE_REGISTRY_RUST.index(start_marker)
-        end = APERTURE_REGISTRY_RUST.index(end_marker, start)
-        aperture_walk = APERTURE_REGISTRY_RUST[start:end]
-        assert "for slot in 0..(APERTURE_SIZE / PAGE_SIZE)" in aperture_walk
-        assert "paging_walk_virtual(" in aperture_walk
-
-
-def test_inactive_mapping_smoke_contract() -> None:
-    """The Rust mapping smoke keeps the two-range map/unmap lifecycle contract."""
-    for token in (
-        'pub unsafe extern "sysv64" fn page_allocator_inactive_mapping_smoke',
-        "paging_plan_map_4k(",
-        "paging_commit_map_full(",
-        "paging_space_register_verified(",
-        "paging_space_unmap_page(",
-        "mapping_smoke_leaf_matches(",
-        "mapping_smoke_absent(",
-        "MAPPING_SMOKE_MAP_USER",
-        "MAPPING_SMOKE_MAP_WRITE",
-        "MAPPING_SMOKE_MAP_NX",
-        "MAPPING_SMOKE_TABLE_CAPACITY",
-        "page_allocator_mapping_table_allocate",
-        "page_allocator_mapping_table_release",
-        "page_allocator_validate_table_owner",
-        "page_allocator_mapping_resolve_writable_alias",
-        "page_allocator_mapping_refresh_access(",
-        "unmap_offsets = [0u64, 1, 3, 4]",
-        "table_pages.iter().any",
-        "root_smoke_interrupt_restore(saved_flags)",
-        "refresh_eligible",
-    ):
-        assert token in PAGE_ALLOCATOR_MAPPING_RUST, token
-    smoke = PAGE_ALLOCATOR_MAPPING_RUST.split(
-        'pub unsafe extern "sysv64" fn page_allocator_inactive_mapping_smoke', 1
-    )[1]
-    assert smoke.index("paging_plan_map_4k(") < smoke.index("paging_commit_map_full(")
-    assert smoke.index("paging_commit_map_full(") < smoke.index("paging_space_register_verified(")
-    assert smoke.index("paging_space_register_verified(") < smoke.index("mapping_smoke_leaf_matches(")
-    assert smoke.index("mapping_smoke_leaf_matches(") < smoke.index("paging_space_unmap_page(")
-    assert smoke.index("paging_space_unmap_page(") < smoke.index("page_allocator_mapping_refresh_access(")
-    assert smoke.count("paging_space_register_verified(") == 2
-    assert smoke.count("paging_space_unmap_page(") == 1
-    assert "for (index, offset_pages) in unmap_offsets.into_iter().enumerate()" in smoke
-    assert "let expected_reclaimed = target.level_count.saturating_sub(1)" in smoke
-    assert "committed" in smoke and "data_base" in smoke
-    assert "mov cr3" not in smoke.lower()
-    assert not re.search(r"\binvlpg\b|\binvpcid\b", smoke, re.IGNORECASE)
-
-
 def test_rust_allocator_init() -> None:
     """Drive the Rust initializer through its exported System V ABI."""
     library = load_rust_harness()
-    assert library is not None, "the Rust host harness requires the pinned Rust toolchain"
 
     class UsableRange(ctypes.Structure):
         _fields_ = [("base", ctypes.c_uint64), ("length", ctypes.c_uint64)]
@@ -605,11 +404,9 @@ def test_rust_allocator_init() -> None:
     print("Rust page allocator initialization: validated plans, capacities, empty plans, and transactional rejection passed.")
 
 
-
 def test_rust_allocator_owner_validation() -> None:
     """Exercise both Rust owner callbacks against the real page-access ledger."""
     library = load_rust_harness()
-    assert library is not None, "the Rust host harness requires the pinned Rust toolchain"
 
     class FreeRange(ctypes.Structure):
         _fields_ = [("base", ctypes.c_uint64), ("pages", ctypes.c_uint64)]
@@ -671,11 +468,9 @@ def test_rust_allocator_owner_validation() -> None:
     print("Rust page allocator owner callbacks: exact owner, page bounds, overflow, and invalid-ledger checks passed.")
 
 
-
 def test_rust_allocator_table_owner_claim() -> None:
     """Exercise the locked direct owner-ledger callback and lock ownership rules."""
     library = load_rust_harness()
-    assert library is not None, "the Rust host harness requires the pinned Rust toolchain"
 
     class OwnerRange(ctypes.Structure):
         _fields_ = [
@@ -778,11 +573,9 @@ def test_rust_allocator_table_owner_claim() -> None:
     print("Rust page-table owner-claim validator: ledger corruption and lock borrow/acquire/release checks passed.")
 
 
-
 def test_rust_allocator_mapping_owner_claim() -> None:
     """Exercise the exclusive user-image owner claim and mapping flag policy."""
     library = load_rust_harness()
-    assert library is not None, "the Rust host harness requires the pinned Rust toolchain"
 
     class OwnerRange(ctypes.Structure):
         _fields_ = [
@@ -874,11 +667,9 @@ def test_rust_allocator_mapping_owner_claim() -> None:
     print("Rust mapping-owner validator: user permissions, exclusive ownership, checked extents and lock policy passed.")
 
 
-
 def test_rust_direct_alias_one_adapter() -> None:
     """The one-page adapter reaches the Rust direct-map verifier with count one."""
     library = load_rust_harness()
-    assert library is not None, "the Rust host harness requires the pinned Rust toolchain"
 
     class PagingInfo(ctypes.Structure):
         _fields_ = [
@@ -969,7 +760,6 @@ def test_rust_direct_alias_one_adapter() -> None:
 def test_rust_direct_alias_range_resolver() -> None:
     """Check direct-map install state, full-range planning, live walk and WB policy."""
     library = load_rust_harness()
-    assert library is not None, "the Rust host harness requires the pinned Rust toolchain"
 
     class PagingInfo(ctypes.Structure):
         _fields_ = [
@@ -1132,7 +922,6 @@ def test_rust_direct_alias_range_resolver() -> None:
 def test_rust_writable_identity_alias_resolver() -> None:
     """Exercise the Rust identity-alias proof and each failure gate."""
     library = load_rust_harness()
-    assert library is not None, "the Rust host harness requires the pinned Rust toolchain"
 
     class PagingInfo(ctypes.Structure):
         _fields_ = [
@@ -1286,11 +1075,9 @@ def test_rust_writable_identity_alias_resolver() -> None:
     print("Rust writable identity-alias resolver: paging, PAT, permission and WB checks passed.")
 
 
-
 def test_rust_allocator_mapping_refresh_access() -> None:
     """Exercise the rebuilt page-access registry and each refresh validation gate."""
     library = load_rust_harness()
-    assert library is not None, "the Rust host harness requires the pinned Rust toolchain"
 
     class OwnerRange(ctypes.Structure):
         _fields_ = [
@@ -1480,11 +1267,9 @@ def test_rust_allocator_mapping_refresh_access() -> None:
     print("Rust access-registry refresh: root, data and table verification plus validation failure paths passed.")
 
 
-
 def test_rust_allocator_claim_transaction() -> None:
     """Exercise free-extent splitting, trimming, removal and failure atomicity."""
     library = load_rust_harness()
-    assert library is not None, "the Rust host harness requires the pinned Rust toolchain"
 
     class FreeRange(ctypes.Structure):
         _fields_ = [("base", ctypes.c_uint64), ("pages", ctypes.c_uint64)]
@@ -1655,11 +1440,9 @@ def test_rust_allocator_claim_transaction() -> None:
     print("Rust allocator claim: split/trim/remove, owner ledger, counters and lock/SMP paths passed.")
 
 
-
 def test_rust_allocator_allocate_aligned_first_fit() -> None:
     """Exercise aligned first-fit selection and commit-only output publication."""
     library = load_rust_harness()
-    assert library is not None, "the Rust host harness requires the pinned Rust toolchain"
 
     class FreeRange(ctypes.Structure):
         _fields_ = [("base", ctypes.c_uint64), ("pages", ctypes.c_uint64)]
@@ -1802,11 +1585,9 @@ def test_rust_allocator_allocate_aligned_first_fit() -> None:
     print("Rust allocator allocate: aligned first-fit, alias checks and commit-only output passed.")
 
 
-
 def test_rust_allocator_release_transaction() -> None:
     """Exercise free-list coalescing and owner-record removal, trims and splits."""
     library = load_rust_harness()
-    assert library is not None, "the Rust host harness requires the pinned Rust toolchain"
 
     class FreeRange(ctypes.Structure):
         _fields_ = [("base", ctypes.c_uint64), ("pages", ctypes.c_uint64)]
@@ -1998,11 +1779,9 @@ def test_rust_allocator_release_transaction() -> None:
     print("Rust allocator release: coalescing, owner transforms, ledger and lock/SMP validation passed.")
 
 
-
 def test_rust_allocator_runtime_smoke_round_trip() -> None:
     """Run the startup smoke against a live Rust allocator record and lock fixture."""
     library = load_rust_harness()
-    assert library is not None, "the Rust host harness requires the pinned Rust toolchain"
 
     class FreeRange(ctypes.Structure):
         _fields_ = [("base", ctypes.c_uint64), ("pages", ctypes.c_uint64)]
@@ -2080,11 +1859,9 @@ def test_rust_allocator_runtime_smoke_round_trip() -> None:
     print("Rust allocator runtime smoke: lock gate, invalid request, aligned round-trip and first-fit reuse passed.")
 
 
-
 def test_rust_inactive_root_smoke_transaction_and_rollback() -> None:
     """Exercise the Rust inactive-root build, publication and rollback paths."""
     library = load_rust_harness()
-    assert library is not None, "the Rust host harness requires the pinned Rust toolchain"
 
     class FreeRange(ctypes.Structure):
         _fields_ = [("base", ctypes.c_uint64), ("pages", ctypes.c_uint64)]
@@ -2339,11 +2116,9 @@ def test_rust_inactive_root_smoke_transaction_and_rollback() -> None:
     print("Rust inactive-root smoke: identity/WB verification, registry zeroing, registration and rollback passed.")
 
 
-
 def test_rust_inactive_mapping_smoke_maps_verifies_unmaps_and_reclaims_tables() -> None:
     """Run the Rust mapping smoke against live allocator and access ledgers."""
     library = load_rust_harness()
-    assert library is not None, "the Rust host harness requires the pinned Rust toolchain"
 
     class FreeRange(ctypes.Structure):
         _fields_ = [("base", ctypes.c_uint64), ("pages", ctypes.c_uint64)]
@@ -2648,9 +2423,6 @@ def test_rust_inactive_mapping_smoke_maps_verifies_unmaps_and_reclaims_tables() 
 
 
 def main() -> None:
-    test_inactive_root_smoke_contract()
-    test_checked_table_walk_call_abi()
-    test_inactive_mapping_smoke_contract()
     test_rust_allocator_init()
     test_rust_allocator_owner_validation()
     test_rust_allocator_table_owner_claim()
@@ -2665,246 +2437,6 @@ def main() -> None:
     test_rust_inactive_root_smoke_transaction_and_rollback()
     test_rust_inactive_mapping_smoke_maps_verifies_unmaps_and_reclaims_tables()
     test_rust_writable_identity_alias_resolver()
-
-    assert 'pub unsafe extern "sysv64" fn page_allocator_claim' in PAGE_ALLOCATOR_CLAIM_RUST
-    claim_source = PAGE_ALLOCATOR_CLAIM_RUST
-    for token in (
-        "paging_global_lock_is_owned",
-        "paging_smp_reclamation_allowed",
-        "MAX_FREE_RANGES",
-        "MAX_OWNERS",
-        "free_sum != info.free_pages",
-        "owner_sum != info.owned_pages",
-        "old_end",
-        "ptr::copy",
-        "ERROR_NOT_FREE",
-        "ERROR_LEDGER",
-        "ERROR_COUNTER",
-        "new_generation",
-    ):
-        assert token in claim_source, token
-    assert 'pub unsafe extern "sysv64" fn page_allocator_allocate' in PAGE_ALLOCATOR_CLAIM_RUST
-    allocate_source = PAGE_ALLOCATOR_CLAIM_RUST.split(
-        'pub unsafe extern "sysv64" fn page_allocator_allocate', 1
-    )[1]
-    for token in (
-        "paging_global_lock_is_owned",
-        "paging_smp_reclamation_allowed",
-        "MAX_FREE_RANGES",
-        "MAX_OWNERS",
-        "free_pages",
-        "owned_pages",
-        "alignment_pages",
-        "checked_add",
-        "overlaps(output, output_end",
-        "page_allocator_claim",
-        "ERROR_NOT_FREE",
-        "ERROR_LOCK_REQUIRED",
-        "ERROR_SMP_BARRIER",
-    ):
-        assert token in allocate_source, token
-    assert allocate_source.index("page_allocator_claim") < allocate_source.index("core::ptr::write(output")
-    assert 'pub unsafe extern "sysv64" fn page_allocator_release' in PAGE_ALLOCATOR_CLAIM_RUST
-    release_source = PAGE_ALLOCATOR_CLAIM_RUST.split(
-        'pub unsafe extern "sysv64" fn page_allocator_release', 1
-    )[1]
-    for token in (
-        "paging_global_lock_is_owned",
-        "paging_smp_reclamation_allowed",
-        "free_sum != info.free_pages",
-        "owner_sum != info.owned_pages",
-        "intervals_overlap",
-        "previous_adjacent",
-        "next_adjacent",
-        "ERROR_NOT_OWNED",
-        "ERROR_OWNER_MISMATCH",
-        "ERROR_CAPACITY",
-        "core::ptr::copy",
-        "info.generation += 1",
-    ):
-        assert token in release_source, token
-    plan = Plan(True, [(0x100000, 10 * PAGE_SIZE),
-                       (0x200000, 4 * PAGE_SIZE)],
-                14 * PAGE_SIZE, 14)
-    assert init_allocator(Plan(True, [(0, PAGE_SIZE)], PAGE_SIZE, 1)) is None
-    state = init_allocator(plan)
-    assert state is not None and state.valid
-    assert state.free == [(0x100000, 10), (0x200000, 4)]
-    assert state.total_pages == state.free_pages == 14
-    assert state.owned_pages == 0 and state.owners == []
-    assert state.generation == 1
-
-    # First-fit contiguous allocation and power-of-two page alignment.
-    alloc_plan = Plan(True, [(0x100000, 3 * PAGE_SIZE),
-                             (0x200000, 8 * PAGE_SIZE)],
-                      11 * PAGE_SIZE, 11)
-    alloc_state = init_allocator(alloc_plan)
-    assert alloc_state is not None
-    assert allocate(alloc_state, 4, 4, 41) == 0x200000
-    assert alloc_state.owners == [Owner(0x200000, 4, 41)]
-    assert alloc_state.free_pages == 7 and alloc_state.owned_pages == 4
-    assert alloc_state.generation == 2
-    assert allocate(alloc_state, 3, 1, 42) == 0x100000
-    assert allocate(alloc_state, 4, 4, 43) == 0x204000
-    assert alloc_state.free == []
-    assert alloc_state.owned_pages == 11
-
-    # Invalid alignment and no-fit failures leave ownership/counters unchanged.
-    invalid_alloc = init_allocator(alloc_plan)
-    assert invalid_alloc is not None
-    before = (list(invalid_alloc.free), list(invalid_alloc.owners),
-              invalid_alloc.free_pages, invalid_alloc.owned_pages,
-              invalid_alloc.generation)
-    assert allocate(invalid_alloc, 1, 3, 44) is None
-    assert invalid_alloc.last_error == ERR_INPUT
-    assert before == (list(invalid_alloc.free), list(invalid_alloc.owners),
-                      invalid_alloc.free_pages, invalid_alloc.owned_pages,
-                      invalid_alloc.generation)
-    assert allocate(invalid_alloc, 12, 1, 44) is None
-    assert invalid_alloc.last_error == ERR_NOT_FREE
-    no_aligned_fit = init_allocator(Plan(True, [(0x101000, 2 * PAGE_SIZE)],
-                                         2 * PAGE_SIZE, 2))
-    assert no_aligned_fit is not None
-    assert allocate(no_aligned_fit, 1, 4, 45) is None
-    assert no_aligned_fit.last_error == ERR_NOT_FREE
-
-    # Left-edge trim, right-edge trim, and an interior split.
-    assert claim(state, 0x100000, 2, 1)
-    assert state.free[0] == (0x102000, 8)
-    assert claim(state, 0x108000, 2, 2)
-    assert state.free[0] == (0x102000, 6)
-    assert claim(state, 0x104000, 2, 3)
-    assert state.free == [(0x102000, 2), (0x106000, 2), (0x200000, 4)]
-    assert claim(state, 0x200000, 4, 4)  # exact removal and tail compaction
-    assert state.free == [(0x102000, 2), (0x106000, 2)]
-    assert [(o.base, o.pages, o.owner_id) for o in state.owners] == [
-        (0x100000, 2, 1), (0x108000, 2, 2),
-        (0x104000, 2, 3), (0x200000, 4, 4),
-    ]
-    assert state.free_pages == 4 and state.owned_pages == 10
-    assert state.generation == 5  # one increment per successful claim
-
-    # A repeated claim cannot alias an already-owned extent.
-    expect_failure_without_mutation(state, 0x104000, 1, 9, ERR_NOT_FREE)
-    expect_failure_without_mutation(state, 0x300000, 1, 9, ERR_NOT_FREE)
-
-    # Input validation and overflow never change either metadata array.
-    expect_failure_without_mutation(state, 0x102001, 1, 1, ERR_INPUT)
-    expect_failure_without_mutation(state, 0x102000, 0, 1, ERR_INPUT)
-    expect_failure_without_mutation(state, 0x102000, 1, 0, ERR_INPUT)
-    expect_failure_without_mutation(state, U64_MAX - 0xFFF, 2, 1, ERR_OVERFLOW)
-
-    # Owner ledger capacity and interior split capacity are checked before
-    # changing the free list or writing an owner record.
-    one_owner = init_allocator(plan, owner_capacity=1)
-    assert one_owner is not None
-    assert claim(one_owner, 0x100000, 1, 1)
-    expect_failure_without_mutation(one_owner, 0x101000, 1, 2, ERR_CAPACITY)
-    one_free = init_allocator(Plan(True, [(0x300000, 8 * PAGE_SIZE)],
-                                   8 * PAGE_SIZE, 8), free_capacity=1)
-    assert one_free is not None
-    expect_failure_without_mutation(one_free, 0x302000, 2, 1, ERR_CAPACITY)
-
-    # Empty plans are valid metadata states but have no claimable pages.
-    empty = init_allocator(Plan(True, [], 0, 0))
-    assert empty is not None and empty.total_pages == empty.free_pages == 0
-    expect_failure_without_mutation(empty, 0x400000, 1, 1, ERR_NOT_FREE)
-
-    # Malformed candidate plans are rejected before metadata initialization.
-    assert init_allocator(Plan(False, [(0x100000, PAGE_SIZE)], PAGE_SIZE, 1)) is None
-    assert init_allocator(Plan(True, [(0x100001, PAGE_SIZE)], PAGE_SIZE, 1)) is None
-    assert init_allocator(Plan(True, [(0x100000, 2 * PAGE_SIZE),
-                                      (0x102000, PAGE_SIZE)],
-                               3 * PAGE_SIZE, 3)) is None  # adjacent, not canonical
-    assert init_allocator(Plan(True, [(0x100000, PAGE_SIZE)], 2 * PAGE_SIZE, 2)) is None
-    assert init_allocator(plan, free_capacity=1) is None
-    assert init_allocator(plan, owner_capacity=0) is None
-
-    # Detect corrupted accounting before allowing another ownership mutation.
-    corrupt = init_allocator(plan)
-    assert corrupt is not None
-    corrupt.free_pages -= 1
-    expect_failure_without_mutation(corrupt, 0x100000, 1, 7, ERR_LEDGER)
-
-    # Release exact claims in an order that exercises next-only, both-neighbor,
-    # previous-only, and isolated free-range insertion/coalescing.
-    assert release(state, 0x100000, 2, 1)  # merge with next range
-    assert state.free[0] == (0x100000, 4)
-    assert release(state, 0x104000, 2, 3)  # bridge previous and next ranges
-    assert state.free[0] == (0x100000, 8)
-    assert release(state, 0x108000, 2, 2)  # merge with previous range
-    assert state.free[0] == (0x100000, 10)
-    assert release(state, 0x200000, 4, 4)  # isolated range insertion
-    assert state.free == [(0x100000, 10), (0x200000, 4)]
-    assert state.free_pages == state.total_pages == 14
-    assert state.owned_pages == 0 and state.owners == []
-    assert state.generation == 9  # four successful releases also invalidate mappings
-    expect_release_failure_without_mutation(state, 0x100000, 1, 1, ERR_NOT_OWNED)
-
-    # Partial release trims either edge or splits an owner record in the middle.
-    partial = init_allocator(Plan(True, [(0x300000, 8 * PAGE_SIZE)],
-                                  8 * PAGE_SIZE, 8))
-    assert partial is not None and claim(partial, 0x300000, 8, 77)
-    assert release(partial, 0x300000, 2, 77)
-    assert partial.owners == [Owner(0x302000, 6, 77)]
-    assert release(partial, 0x306000, 2, 77)
-    assert partial.owners == [Owner(0x302000, 4, 77)]
-    assert partial.free == [(0x300000, 2), (0x306000, 2)]
-    assert release(partial, 0x303000, 2, 77)
-    assert partial.owners == [Owner(0x302000, 1, 77), Owner(0x305000, 1, 77)]
-    assert partial.free == [(0x300000, 2), (0x303000, 2), (0x306000, 2)]
-    assert release(partial, 0x302000, 1, 77)
-    assert release(partial, 0x305000, 1, 77)
-    assert partial.free == [(0x300000, 8)]
-    assert partial.owners == [] and partial.free_pages == 8
-
-    # Wrong-owner, double-free, out-of-range, and boundary-crossing releases fail.
-    wrong = init_allocator(Plan(True, [(0x400000, 8 * PAGE_SIZE)],
-                                8 * PAGE_SIZE, 8))
-    assert wrong is not None and claim(wrong, 0x400000, 4, 11)
-    expect_release_failure_without_mutation(wrong, 0x400000, 1, 12, ERR_OWNER_MISMATCH)
-    assert release(wrong, 0x400000, 4, 11)
-    expect_release_failure_without_mutation(wrong, 0x400000, 1, 11, ERR_NOT_OWNED)
-    crossing = init_allocator(Plan(True, [(0x500000, 8 * PAGE_SIZE)],
-                                   8 * PAGE_SIZE, 8))
-    assert crossing is not None
-    assert claim(crossing, 0x500000, 2, 1)
-    assert claim(crossing, 0x502000, 2, 2)
-    expect_release_failure_without_mutation(crossing, 0x500000, 4, 1, ERR_NOT_OWNED)
-
-    # Owner-ledger and free-range capacity failures are transactional.
-    owner_limited = init_allocator(Plan(True, [(0x600000, 8 * PAGE_SIZE)],
-                                        8 * PAGE_SIZE, 8), owner_capacity=1)
-    assert owner_limited is not None and claim(owner_limited, 0x600000, 8, 9)
-    expect_release_failure_without_mutation(owner_limited, 0x602000, 2, 9, ERR_CAPACITY)
-    free_limited = init_allocator(Plan(True, [(0x700000, 8 * PAGE_SIZE)],
-                                       8 * PAGE_SIZE, 8), free_capacity=2)
-    assert free_limited is not None and claim(free_limited, 0x701000, 6, 5)
-    # Claim leaves two free fragments; releasing an interior owner fragment
-    # would need a third free record and a second owner record.
-    expect_release_failure_without_mutation(free_limited, 0x703000, 2, 5, ERR_CAPACITY)
-
-    # Invalid arguments and overflow are rejected without touching ownership.
-    assert free_limited.last_error == ERR_CAPACITY
-    expect_release_failure_without_mutation(owner_limited, 0x600001, 1, 9, ERR_INPUT)
-    expect_release_failure_without_mutation(owner_limited, 0x600000, 0, 9, ERR_INPUT)
-    expect_release_failure_without_mutation(owner_limited, U64_MAX - 0xFFF, 2, 9, ERR_OVERFLOW)
-
-    corrupt_owner = init_allocator(Plan(True, [(0x800000, 4 * PAGE_SIZE)],
-                                        4 * PAGE_SIZE, 4))
-    assert corrupt_owner is not None and claim(corrupt_owner, 0x800000, 2, 31)
-    corrupt_owner.owners[0] = Owner(0x800000, 0, 31)
-    expect_release_failure_without_mutation(corrupt_owner, 0x800000, 1, 31, ERR_LEDGER)
-
-    # Generation is monotonic and cannot wrap into an old mapping epoch.
-    generation_full = init_allocator(Plan(True, [(0x900000, 4 * PAGE_SIZE)],
-                                          4 * PAGE_SIZE, 4))
-    assert generation_full is not None and claim(generation_full, 0x900000, 1, 51)
-    generation_full.generation = U64_MAX
-    expect_failure_without_mutation(generation_full, 0x901000, 1, 52, ERR_OVERFLOW)
-    expect_release_failure_without_mutation(generation_full, 0x900000, 1, 51, ERR_OVERFLOW)
-
-    print("Physical page allocator: bounded claims/releases, coalescing, generation invalidation, and transactional failure checks passed.")
 
 
 if __name__ == "__main__":

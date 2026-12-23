@@ -226,7 +226,7 @@ firmware page-table page.
 
 ## Validation requirements
 
-- Host reference model: enumerate a multi-level tree, deduplicate table pages,
+- Host tests: enumerate a multi-level tree, deduplicate table pages,
   reject cycles and budget exhaustion, and distinguish complete coverage from
   root-only coverage.
 - Memory ownership cases: accept only complete pages in one valid reserved

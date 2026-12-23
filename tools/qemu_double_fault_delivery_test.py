@@ -170,14 +170,6 @@ class GdbRemote:
             raise RuntimeError(f"unexpected GDB acknowledgement byte: {first!r}")
         raise RuntimeError(f"QEMU GDB stub rejected request: {command}")
 
-    def interrupt(self) -> str:
-        """Interrupt a running guest and return its stop reply."""
-        self.connection.sendall(b"\x03")
-        reply = self._read_packet()
-        if not reply.startswith(("T", "S", "W", "X")):
-            raise RuntimeError(f"QEMU GDB stub did not report a stopped CPU: {reply!r}")
-        return reply
-
     def read_register(self, register_number: int) -> int:
         response = self.request(f"p{register_number:x}")
         if response.startswith("E") or not response:
@@ -223,10 +215,6 @@ class GdbRemote:
             raise RuntimeError(f"QEMU GDB stub rejected memory write at 0x{address:x}: {response!r}")
         if self.read_memory(address, len(data)) != data:
             raise RuntimeError(f"QEMU GDB memory write did not persist at 0x{address:x}")
-
-    def continue_guest(self) -> None:
-        # QEMU acknowledges the continue request before resuming the vCPU.
-        self.connection.sendall(encode_rsp_packet("c"))
 
 
 def parse_stopped_thread_id(stop_reply: str) -> str:

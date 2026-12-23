@@ -223,8 +223,7 @@ After the write interrupt returns to CPL3, the fixture compares EAX
 against the required seven-byte count. A failed comparison executes `UD2`;
 only an exact count reaches the exit request. The exit return RIP therefore
 includes this user-mode check and is kept in sync with the encoded fixture.
-This verifies the returned byte count in actual user instructions, not just
-in the host reference model.
+This verifies the returned byte count in actual user instructions.
 
 M214 adds a companion negative boot. Its QEMU harness makes a
 private copy of the generated ESP and changes only the embedded fixture's
@@ -242,14 +241,11 @@ reject the unsupported status, return to CPL3, and execute the trailing UD2.
 The validator requires literal `hello\r\n`, vector 6, saved user RIP
 `0x400024`, and saved CS selector `0x23`; it rejects CPL3/exit success
 markers and requires QEMU to remain halted. The original build ESP is not
-modified. The boot is wired into the native-validation outcome gate and report.
+modified.
 It tests the fixed exit-status guard, not a general process exit API.
 
 The QEMU READY gate requires the literal `hello\r\n` bytes before the
-CPL3 round-trip and user-hello success markers. The Python reference model
-covers successful write/exit ordering and rejects bad pointers, lengths,
-return sites, stacks, root identities, data bytes, repeated writes, and exit
-before write. This is a fixture-only bootstrap ABI, not Linux `write`, not a
+CPL3 round-trip and user-hello success markers. This is a fixture-only bootstrap ABI, not Linux `write`, not a
 general syscall table, and not a reusable user-output API. Stage 4 remains
 open until QEMU demonstrates the actual user output and exit on boot.
 
@@ -315,8 +311,7 @@ becomes the ELF image to load and runs with argv
 `{interpreter, [argument], "/init"}`; `AT_EXECFN` stays `"/init"`, as on
 Linux. The interpreter must be an ELF executable; nested scripts are refused
 with `ENOEXEC`. A script interpreter may itself be a dynamic ELF image with
-a supported `PT_INTERP`. `tools/elf64_model.py` mirrors the parsing in
-`parse_script_interpreter` and the argv in `script_argv`.
+a supported `PT_INTERP`.
 
 The BusyBox test image's `/init` is a symbolic link to `/tests/busybox.sh`,
 whose `#!/bin/sh` line runs the test script under BusyBox `sh` with argv
@@ -508,10 +503,7 @@ relocation table.
 `/init` receives argv `{"/init"}`, envp `{"HOME=/", "TERM=linux"}` and
 `AT_EXECFN` `"/init"`. A script receives argv
 `{interpreter, [argument], "/init"}`, while `AT_EXECFN` remains
-`"/init"`. `tools/elf64_model.py` mirrors the reserves
-(`append_process_reserves`), `AT_PHDR` (`phdr_address`), the stack builder
-(`build_linux_initial_stack`) and the syscall state of a started process
-(`process_syscall_state`). `tools/qemu_init_test.py` (`make qemu-init-test`,
+`"/init"`. `tools/qemu_init_test.py` (`make qemu-init-test`,
 also run by CI's boot step) stores the probe executable built from
 `tools/fixtures/init_probe.asm` as `/init`. The probe checks its entry stack,
 `brk`, `mmap` with and without a file, `mprotect`, `munmap`, `/dev/zero`,

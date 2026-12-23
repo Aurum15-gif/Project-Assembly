@@ -83,10 +83,10 @@ state; a mismatched or malformed state is rejected. Do not bind, initialize,
 launch, or free the resource set until recovery returns success and the mapper
 has reached `LEDGERED`.
 
-The Python reference contract models `ALLOCATED`, `MAPPING_STACK`,
+The journal states are `ALLOCATED`, `MAPPING_STACK`,
 `MAPPING_LOCAL`, `MAPPINGS_COMMITTED`, `LEDGER_PARTIAL`,
 `COMMITTED_UNLEDGERED`, `LEDGERED`, `ROLLBACK_REQUIRED`, and
-`MAPPING_RECOVERY`. The runtime journal uses the fixed state constants in
+`MAPPING_RECOVERY`. Their constants are in
 `kernel/rust/src/cpu/ap_records.rs`. The separate map and ledger recovery modes are
 intentional: an uncertain PTE commit must first be independently reconciled,
 whereas a committed-but-unledgered page must never be remapped.
@@ -184,10 +184,7 @@ Rollback recovery requires a cleared pending tuple and mapped/ledgered counter
 equality, then retries the existing reverse-order unmap helper.
 
 The three APIs preserve the 136-byte mapping journal and 40-byte callback
-context ABIs. The focused AP resource-map suite now has 94 passing tests,
-including regression checks for capacity-limit preservation during recovery
-and exact stack-frame restoration. These remain Python reference/source-contract checks, not execution of NASM
-machine code. This M88 validation note predates M191/M192 native integration:
+context ABIs. This M88 validation note predates M191/M192 native integration:
 M192 now maps and initializes the first AP's resources in the inactive kernel
 root, while SIPI launch and AP CR3 activation remain disabled.
 

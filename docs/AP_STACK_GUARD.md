@@ -66,16 +66,13 @@ space ABIs are unchanged. Constants and field offsets are defined in
 
 ## Validation boundary
 
-`tools/test_paging_guard.py` contains reference-policy and source-contract
-tests for canonicality, overflow, root scoping, idempotent recovery, mapping
+`tools/test_paging_guard.py` tests canonicality, overflow, root scoping, idempotent recovery, mapping
 planner and ledger enforcement, registry corruption, safe release, rollback
 retry, and root retirement. The canonical-range, lifecycle-ledger overlap, registry-integrity, and
 guard-conflict predicates, together with the public validator,
 root-retirement cleanup, and reserve/release transaction entry points, are
 called through the native host harness. This exercises the same Rust ABI
-functions and registry storage used by the kernel. The Python reference
-policy and assembly wiring checks continue to cover AP rollback sequencing
-and caller integration.
+functions and registry storage used by the kernel.
 Native assembly/link, QEMU/OVMF boot, and hardware validation remain required.
 The feature is not called by startup and does not activate an AP or a target
 root.

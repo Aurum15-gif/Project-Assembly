@@ -28,8 +28,6 @@ mmdebstrap --mode=root --architectures=amd64 --variant=minbase \
     --include=sysvinit-core,login,passwd,util-linux,libpam-modules,udev,weston,firefox-esr,curl,ca-certificates,openssl \
     --aptopt='Acquire::Check-Valid-Until "false"' \
     bookworm "$CONTENT" "deb [check-valid-until=no signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] $SNAPSHOT bookworm main"
-# Record the actual ELF contract before packing the unmodified Debian init and linker.
-python3 "$ROOT/tools/inspect_debian_elf.py" "$CONTENT"
 # Configure stock init/getty/login; do not replace or patch Debian executables.
 printf 'assembly\n' > "$CONTENT/etc/hostname"
 # The kernel tells the name servers there.

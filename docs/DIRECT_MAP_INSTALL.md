@@ -54,7 +54,7 @@ separation, paging mode, physical-address width, target-root ownership, and the
 current active paging snapshot before allowing construction.
 
 For a single aligned 16-GiB extent beginning at physical address zero, the
-reference model expects 8,192 2-MiB leaves and 17 intermediate pages for
+map needs 8,192 2-MiB leaves and 17 intermediate pages for
 four-level paging (16 PD + 1 PDPT). Five-level paging adds one PML4 page, for
 18 intermediate pages. The root itself is not included in these counts.
 

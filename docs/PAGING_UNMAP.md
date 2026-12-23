@@ -112,9 +112,7 @@ then removes the second mapping and verifies that every now-empty child table
 is reclaimed, the ledger is empty, the root and data pages remain owned, and
 the page-access registry matches the final allocator generation.
 
-The reference model includes two-page trim-then-prune, three-page interior
-split and outer trimming, and two disjoint-range independent-unmap sequences.
-Source contracts cover all supported active-root alias leaf sizes. The M171 OVMF/QEMU
+The M171 OVMF/QEMU
 runtime path and exception-delivery gates passed in GitHub Actions run #719;
 final documentation-inclusive validation passed in GitHub Actions run #737
 (run ID `48914977303`) on commit

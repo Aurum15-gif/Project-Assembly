@@ -171,14 +171,12 @@ APIs remain responsible for their own validation and serialization.
 
 ## Validation coverage
 
-`tools/test_page_allocator.py` contains the allocator reference-model tests,
-Rust ABI behavior tests and the host-harness tests for both startup smokes.
+`tools/test_page_allocator.py` calls the allocator through the host
+harness, with tests for both startup smokes.
 The inactive-mapping behavior case checks the RX and RW+NX mappings, the
 unmapped virtual hole, all four unmaps, table reclamation, allocator
 accounting, page-access generation refresh, and both pre-commit and
 post-commit failure ownership.
 
-`tools/check_source.py` checks Rust ABI exports, startup
-ordering, build integration and the absence of the retired NASM allocator
-object. GitHub Actions on the exact PR head is the authoritative build and
+GitHub Actions on the exact PR head is the authoritative build and
 QEMU validation gate.

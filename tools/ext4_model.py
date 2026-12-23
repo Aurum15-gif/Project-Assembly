@@ -502,63 +502,6 @@ def ext4_namespace_lookup(
             return current
 
 
-class Ext4InodeReader:
-    """Demand inode reads with a single cached primary descriptor block."""
-
-    def __init__(self, *, blocks, gdt_start, inode_count, inodes_per_group,
-                 block_size, inode_size, desc_size, read_block):
-        self.blocks = blocks
-        self.gdt_start = gdt_start
-        self.inode_count = inode_count
-        self.inodes_per_group = inodes_per_group
-        self.block_size = block_size
-        self.inode_size = inode_size
-        self.desc_size = desc_size
-        self.read_block = read_block
-        self.cached_gdt = 0
-        self.descriptor = b""
-        self.disk_block = self.inode_offset = 0
-
-    def read(self, inode):
-        self.disk_block = self.inode_offset = 0
-        b, i, d, g = (self.block_size, self.inode_size, self.desc_size,
-                      self.inodes_per_group)
-        if (not 1 <= inode <= self.inode_count or b not in (1024, 2048, 4096)
-                or i < 128 or b % i or not b // i <= g <= b * 8
-                or not (d == 32 or 64 <= d <= 1024) or b % d
-                or not self.gdt_start):
-            return None
-        group, index = divmod(inode - 1, g)
-        block, offset = divmod(group * d, b)
-        block += self.gdt_start
-        if block >= self.blocks:
-            return None
-        try:
-            if block != self.cached_gdt:
-                self.cached_gdt = 0
-                data = self.read_block(block)
-                if len(data) != b:
-                    return None
-                self.descriptor = data
-                self.cached_gdt = block
-            table = struct.unpack_from("<I", self.descriptor, offset + 8)[0]
-            if d >= 64:
-                table |= struct.unpack_from("<I", self.descriptor, offset + 40)[0] << 32
-            if not table:
-                return None
-            relative, offset = divmod(index * i, b)
-            block = table + relative
-            if block >= self.blocks:
-                return None
-            data = self.read_block(block)
-            if len(data) != b:
-                return None
-        except (OSError, KeyError):
-            return None
-        self.disk_block, self.inode_offset = block, offset
-        return data[offset:offset + i]
-
-
 def ext4_stream_directory_lookup(raw, name, *, block_size, inode_count,
                                  has_filetype, read_block):
     """Scan one block at a time; return first inode, miss, or -1/-2/-3."""
@@ -591,38 +534,6 @@ def ext4_stream_directory_lookup(raw, name, *, block_size, inode_count,
             if inode and entry == name and not found:
                 found = inode
     return found
-
-
-class Ext4ReadCache:
-    """Four clean physical-block slots, invalidated before device writes."""
-
-    def __init__(self, block_size, read_block):
-        if block_size not in (1024, 2048, 4096):
-            raise ValueError("unsupported block size")
-        self.block_size = block_size
-        self.read_block = read_block
-        self.invalidate()
-
-    def invalidate(self):
-        self.tags = [0] * 4
-        self.data = [None] * 4
-
-    def read(self, block):
-        if not 0 < block < 1 << 64:
-            return None
-        index = block & 3
-        if self.tags[index] == block:
-            return self.data[index]
-        self.tags[index] = 0
-        try:
-            data = self.read_block(block)
-        except (OSError, KeyError):
-            return None
-        if len(data) != self.block_size:
-            return None
-        self.data[index] = bytes(data)
-        self.tags[index] = block
-        return self.data[index]
 
 
 def ext4_read_original_range(inode, kind, row_size, offset, count, *,
@@ -855,11 +766,6 @@ def ext4_reclaim_metadata_rows(nodes, protected, desired=2, *, capacity=EXT4_CAC
             free += 1
             changed = True
     return capacity - len(nodes)
-
-
-def ext4_reclaim_regular_rows(nodes, protected, desired=2, *, capacity=EXT4_CACHE_MAX_NODES):
-    """Compatibility alias for the expanded metadata-row reclaimer."""
-    return ext4_reclaim_metadata_rows(nodes, protected, desired, capacity=capacity)
 
 
 def ext4_symlink_metadata_target_valid(node, original):

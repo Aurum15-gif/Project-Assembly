@@ -19,7 +19,7 @@ import tempfile
 import unittest
 
 import rust_harness
-from test_ext4_namespace import CONTEXT_SIZE, HEADER, NODES, ROW
+from test_ext4_namespace import CONTEXT_SIZE, HEADER, NODES
 
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "nvme-ext4.img.gz"
 BLOCK = 4096
@@ -274,8 +274,6 @@ class SaveFixture(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.lib = lib = rust_harness.load()
-        if lib is None:
-            raise unittest.SkipTest("x86-64 Linux Rust host harness is unavailable")
         lib.ext4_boot_read.argtypes = [c.c_void_p, c.c_uint64, c.c_void_p]
         lib.ext4_boot_read.restype = c.c_uint32
         lib.ext4_host_prepare_writer.argtypes = [c.c_bool]

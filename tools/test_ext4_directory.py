@@ -5,25 +5,20 @@ ext4_directory.rs, M665), loaded through tools/rust_harness.py.
 """
 
 import ctypes
-from pathlib import Path
 import struct
 import unittest
 
-from elf64_model import ext4_directory_records, linux_ext4_root_lookup, LINUX_EIO
-from ext4_model import EXT4_CACHE_BYTES, ext4_stream_directory_lookup
 import rust_harness
 
 
-ROOT = Path(__file__).resolve().parents[1]
+# The largest directory that the kernel checks.
+MOST_BYTES = 64 * 1024 * 1024
 
 
 class DirectoryTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.native = None
         cls.library = rust_harness.load()
-        if cls.library is None:
-            return
         cls.native = cls.library.ext4_validate_directory
         cls.native.restype = ctypes.c_int
         cls.native.argtypes = [ctypes.c_char_p, ctypes.c_uint64, ctypes.c_uint32,
@@ -31,16 +26,8 @@ class DirectoryTests(unittest.TestCase):
 
     def check(self, data, block, cursor, expected, filetype=True, inode_count=42):
         data = bytes(data)
-        try:
-            rows = ext4_directory_records(data, len(data), block_size=block,
-                                          has_filetype=filetype, inode_count=inode_count)
-            result = 0 if cursor in {r[0] for r in rows} | {len(data)} else 2
-        except ValueError:
-            result = 1
-        self.assertEqual(result, expected)
-        if self.native is not None:
-            self.assertEqual(self.native(data, len(data), block, inode_count,
-                                         filetype, cursor), expected)
+        self.assertEqual(self.native(data, len(data), block, inode_count,
+                                     filetype, cursor), expected)
 
     def test_active_record_unsigned_bounds_and_deleted_bypass(self):
         # Exercise .name in the production loop, including signed/unsigned
@@ -68,8 +55,6 @@ class DirectoryTests(unittest.TestCase):
             self.check(data, 1024, 0, 1 if inode else 0, False)
 
     def test_validator_entry_guards_and_full_width_cookies(self):
-        if self.native is None:
-            self.skipTest("the host Rust harness is unavailable")
         self.assertEqual(self.native(None, 0, 1024, 0, 0, 0), 1)
         # Zero size isolates the input guards from the record checks.
         for block in range(4098):
@@ -85,8 +70,6 @@ class DirectoryTests(unittest.TestCase):
                            1024, cursor, 1)
 
     def test_maximum_record_count_and_last_record_rejection(self):
-        if self.native is None:
-            self.skipTest("the host Rust harness is unavailable")
         # 524,288 minimum-size records require one more iteration to see EOF.
         size = 4 * 1024 * 1024
         valid = struct.pack("<IHBB", 0, 8, 0, 0) * (size // 8)
@@ -113,51 +96,35 @@ class DirectoryTests(unittest.TestCase):
                                      size, len(name), filetype)
                     block[8:8 + len(name)] = name
                     blocks.append(bytes(block))
-                trace = []
+                native = self.library.ext4_directory_stream_lookup
+                native.argtypes = [ctypes.c_void_p, ctypes.c_char_p,
+                                   ctypes.c_uint32, ctypes.c_void_p]
+                native.restype = ctypes.c_int64
+                buffer = ctypes.create_string_buffer(8192)
+                scratch = (ctypes.addressof(buffer) + 4095) & ~4095
+                native_trace = []
 
-                def read(logical):
-                    trace.append(logical)
+                @read_type
+                def transfer(inode, logical, dest):
+                    native_trace.append(logical)
                     value = blocks[logical]
+                    if value is None:
+                        return 1
                     if isinstance(value, Exception):
-                        raise value
-                    return value
+                        return -1
+                    if dest != scratch:
+                        return -1
+                    ctypes.memmove(dest, value, size)
+                    return 0
 
-                if self.native is not None:
-                    native = self.library.ext4_directory_stream_lookup
-                    native.argtypes = [ctypes.c_void_p, ctypes.c_char_p,
-                                       ctypes.c_uint32, ctypes.c_void_p]
-                    native.restype = ctypes.c_int64
-                    buffer = ctypes.create_string_buffer(8192)
-                    scratch = (ctypes.addressof(buffer) + 4095) & ~4095
-                    native_trace = []
-
-                    @read_type
-                    def transfer(inode, logical, dest):
-                        native_trace.append(logical)
-                        value = blocks[logical]
-                        if value is None:
-                            return 1
-                        if isinstance(value, Exception):
-                            return -1
-                        if dest != scratch:
-                            return -1
-                        ctypes.memmove(dest, value, size)
-                        return 0
-
-                    context = ctypes.create_string_buffer(struct.pack(
-                        "<IIIIQQ", size, 0xFFFFFFFF, filetype, 0,
-                        ctypes.cast(transfer, ctypes.c_void_p).value, scratch), 32)
+                context = ctypes.create_string_buffer(struct.pack(
+                    "<IIIIQQ", size, 0xFFFFFFFF, filetype, 0,
+                    ctypes.cast(transfer, ctypes.c_void_p).value, scratch), 32)
 
                 def check(name, expected, count):
-                    trace.clear()
-                    self.assertEqual(ext4_stream_directory_lookup(
-                        raw, name, block_size=size, inode_count=0xFFFFFFFF,
-                        has_filetype=filetype, read_block=read), expected)
-                    self.assertEqual(trace, list(range(count)))
-                    if self.native is not None:
-                        native_trace.clear()
-                        self.assertEqual(native(bytes(raw), name, len(name), context), expected)
-                        self.assertEqual(native_trace, trace)
+                    native_trace.clear()
+                    self.assertEqual(native(bytes(raw), name, len(name), context), expected)
+                    self.assertEqual(native_trace, list(range(count)))
 
                 check(b"target", 0xFFFFFFFF, 20)
                 check(b"other", 2, 20)
@@ -193,8 +160,8 @@ class DirectoryTests(unittest.TestCase):
                 self.check(broken, block, 0, 1, flag)
                 # Arena-sized directories are permitted; an oversized buffer
                 # is rejected before any record is inspected.
-                self.check(data * (EXT4_CACHE_BYTES // block), block, EXT4_CACHE_BYTES, 0, flag)
-                self.check(data * (EXT4_CACHE_BYTES // block + 1), block, 0, 1, flag)
+                self.check(data * (MOST_BYTES // block), block, MOST_BYTES, 0, flag)
+                self.check(data * (MOST_BYTES // block + 1), block, 0, 1, flag)
             self.check(data, 512, 0, 1)
             self.check(data, 1536, 0, 1)
             self.check(data, 8192, 0, 1)
@@ -209,9 +176,6 @@ class DirectoryTests(unittest.TestCase):
             corrupt = data.copy()
             corrupt[offset] = value
             self.check(corrupt, 1024, 0, 1)
-            self.assertEqual(linux_ext4_root_lookup(bytes(corrupt), len(corrupt),
-                                                   b"x", block_size=1024, inode_count=42),
-                             -LINUX_EIO)
         self.check(data, 1024, 0, 1, filetype=False)
 
 

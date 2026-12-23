@@ -36,8 +36,7 @@ existing legacy CF8/CFC scan remains the only active PCI configuration-space
 scan. Before ECAM access can be enabled, a separate backend must prove an
 appropriate UC MMIO mapping, address-width constraints, and resource ownership.
 
-The Python tests exercise a byte-oriented reference model and static source
-contracts. They do not execute the NASM routine. Native assembly/link, QEMU /
+Native assembly/link, QEMU /
 OVMF boot, and target-hardware validation are still required.
 
 
@@ -62,8 +61,6 @@ physical address and is not called by startup.
 The next ECAM milestone must establish a verified uncached mapping, check the
 CPU physical-address width, provide a safe MMIO access backend, and coordinate
 resource ownership before this calculation can be used for hardware access.
-The Python tests are a reference model and static source contract; they do not
-execute the NASM routine.
 
 
 ## CPU physical-address-width validation — Milestone 62
@@ -107,12 +104,6 @@ the resulting translations/cache attributes must be independently walked and
 verified. The proof also relies on MTRRs remaining unchanged since capture;
 any MTRR change requires recapture. No ECAM backend is called during startup.
 
-The Python reference/source-contract suite covers PAT[3], PAT0 consistency,
-CR0 cache mode, MCFG bounds, CPU/cache width agreement, complete aperture
-limits, malformed metadata, and out-of-range allocation indices. It does not
-execute the NASM routines. Native assembly/link and QEMU/OVMF validation remain
-required.
-
 ## UEFI MMIO ownership preflight — Milestone 64
 
 `pcie_ecam_validate_resource_ownership` performs a read-only cross-check between
@@ -139,9 +130,5 @@ resource claims, install the mapping in a controlled inactive root, and verify
 the final translations before any ECAM read is permitted. The function is not
 called during startup.
 
-The 32-case Python reference/source-contract suite covers a complete single
-MMIO owner, containment and half-open boundaries, missing or partial ledgers,
-RAM and duplicate-descriptor aliases, split ownership, UC/WB attributes,
-explicit reservation conflicts, malformed intervals, and MCFG/index damage.
-It does not execute the NASM function. Native assembly/link and QEMU/OVMF boot
+Native assembly/link and QEMU/OVMF boot
 remain required before treating the assembly behavior as verified.

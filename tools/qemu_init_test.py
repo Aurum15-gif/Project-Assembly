@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ovmf_firmware import resolve_ovmf_pair
-from test_elf64 import make_dynamic_pie, make_elf
+from elf_images import make_dynamic_pie, make_elf
 from qemu_boot_test import (
     INIT_EXITED_MARKER,
     INIT_FAILED_MARKER,

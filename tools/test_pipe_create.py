@@ -32,8 +32,6 @@ class PipeCreateTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.library = rust_harness.load()
-        if cls.library is None:
-            raise unittest.SkipTest("x86-64 Linux Rust host harness is unavailable")
         cls.create_pipe = cls.library.kernel_user_pipe_create_compat
         cls.create_pipe.argtypes = (c.c_uint64, c.c_uint32)
         cls.create_pipe.restype = c.c_int64
