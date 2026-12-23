@@ -611,6 +611,12 @@ class QemuBootHarnessTests(unittest.TestCase):
                     printf '%s\\n' 'Project Rust: fatal CPU exception; system halted' > "$SERIAL"
                     sleep 20
                     ;;
+                fatal-in-pieces)
+                    printf '%s' 'Project Rust: init: /init could not be started; status (hex):' > "$SERIAL"
+                    sleep 0.3
+                    printf ' %s\\n' '000000000000020D' >> "$SERIAL"
+                    sleep 20
+                    ;;
                 timeout) sleep 20 ;;
                 exit) exit 9 ;;
             esac
@@ -653,6 +659,7 @@ class QemuBootHarnessTests(unittest.TestCase):
                 "FAKE_QEMU_CAPTURE_BYTES": str(capture_bytes),
             },
         )
+        self.last_output = result.serial_log.read_text(encoding="utf-8")
         self.assertTrue(capture_path.is_file(), "fake QEMU did not receive a writable VARS overlay")
         overlay = Path(capture_path.read_text(encoding="utf-8").strip())
         self.assertTrue(capture_bytes.is_file())
@@ -724,6 +731,10 @@ class QemuBootHarnessTests(unittest.TestCase):
         result = self._run_fake("fatal")
         self.assertFalse(result.success)
         self.assertEqual(result.status, "FATAL")
+
+    def test_fake_qemu_may_finish_its_fatal_line(self):
+        self.assertEqual(self._run_fake("fatal-in-pieces").status, "FATAL")
+        self.assertTrue(self.last_output.endswith("status (hex): 000000000000020D\n"), self.last_output)
 
     def test_fake_qemu_timeout_is_failure(self):
         result = self._run_fake("timeout", timeout=0.25)
