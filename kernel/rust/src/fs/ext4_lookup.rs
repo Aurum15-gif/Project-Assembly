@@ -15,12 +15,13 @@ pub(super) const PATH_MAX: usize = 4096;
 pub(super) const NAME_MAX: usize = 255;
 const SYMLINK_MAX: u32 = 40;
 const FLAGS_VALID: u32 = 237;
-pub(super) const FLAG_FOLLOW_FINAL: u32 = 1;
-pub(super) const FLAG_SEARCH_PERMISSION: u32 = 4;
-pub(super) const FLAG_REAL_IDS: u32 = 8;
+pub const FLAG_FOLLOW_FINAL: u32 = 1;
+pub const FLAG_SEARCH_PERMISSION: u32 = 4;
+pub const FLAG_REAL_IDS: u32 = 8;
 const FLAG_MIXED: u32 = 32;
-pub(super) const FLAG_DISK_IO: u32 = 64;
-const FLAG_DEMAND: u32 = 128;
+pub const FLAG_DISK_IO: u32 = 64;
+/// Directories, links and files may still be on the disk only.
+pub const FLAG_DEMAND: u32 = 128;
 #[cfg(not(test))]
 pub(super) const PRIVATE_DEMAND_FLAGS: u32 = FLAG_MIXED | FLAG_DEMAND;
 const FLAG_ROW_DISCOVERY: u32 = FLAG_MIXED | FLAG_DEMAND;

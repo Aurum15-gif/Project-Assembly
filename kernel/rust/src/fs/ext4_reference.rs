@@ -1,25 +1,18 @@
-//! Conservative ext4 inode-reference queries used before reclaiming snapshot rows.
+//! Where directories name an inode.
 //!
 //! A directory is authoritative while its RAM copy exists. Otherwise each
 //! original directory block is re-read and validated through the namespace's
-//! inode/block callbacks. Any malformed block or I/O failure is treated as
-//! "referenced" so metadata is never reclaimed on incomplete evidence.
+//! inode/block callbacks. A malformed block or a failed read is an error.
 
 const NAMESPACE_BLOCK_SIZE: u64 = 16;
 const NAMESPACE_INODE_COUNT: u64 = 20;
 const NAMESPACE_HAS_FILETYPE: u64 = 24;
-const NAMESPACE_READ_INODE: u64 = 32;
-const NAMESPACE_COUNT: u64 = 48;
-const NAMESPACE_NODES: u64 = 56;
 
 const NODE_SIZE: u64 = 20;
 const NODE_DATA: u64 = 32;
 const NODE_KIND: u64 = 56;
-const NODE_SIZE_BYTES: u64 = 64;
 const NODE_KIND_DIRECTORY: u32 = 2;
 
-const INODE_LINKS: u64 = 0x1A;
-const MAX_NODES: u32 = super::ext4_rows::MAX_NODES;
 const DIRECTORY_VALID: u32 = 0;
 const DIRECTORY_BLOCK_VALID: u32 = 0;
 
@@ -48,11 +41,6 @@ fn reference_scratch_address() -> u64 {
         // SAFETY: the host harness serializes ext4 read callbacks just like the BSP.
         unsafe { core::ptr::addr_of_mut!(REFERENCE_SCRATCH.0) as *mut u8 as u64 }
     }
-}
-
-unsafe fn read_u16(address: u64) -> u16 {
-    // SAFETY: the caller provides an address inside a live ext4 record/block.
-    unsafe { core::ptr::read_unaligned(address as *const u16) }
 }
 
 unsafe fn read_u32(address: u64) -> u32 {
@@ -239,32 +227,6 @@ pub(crate) unsafe fn directory_reference_scan(
     }
 }
 
-/// ABI: RDI=namespace, RSI=directory, EDX=target inode, ECX=expected
-/// dirent type (0 any, 1 regular/unknown, 2 directory excluding dot entries,
-/// 7 symlink/unknown). RAX=match count or -1; RDX=first absolute cookie.
-///
-/// A u128 SysV64 return is carried in RDX:RAX. Encoding the count in the low
-/// word and first cookie in the high word preserves the legacy two-register
-/// result consumed by ext4_discover_row_impl without a shim.
-///
-/// # Safety
-/// The namespace and directory row are live and resident. The BSP serializes
-/// ext4 namespace I/O while unbacked directory blocks use the shared scratch.
-#[no_mangle]
-pub unsafe extern "sysv64" fn ext4_directory_reference_scan(
-    namespace: u64,
-    directory: u64,
-    target: u32,
-    expected_type: u32,
-) -> u128 {
-    // SAFETY: forwarded caller contract; malformed ext4 contents fail closed.
-    match unsafe { directory_reference_scan(namespace, directory, target, expected_type) } {
-        Ok((count, first)) => (u128::from(first) << 64) | u128::from(count),
-        Err(()) => u128::from(u64::MAX),
-    }
-}
-
-
 pub(crate) struct NamespacePlatform;
 
 impl super::ext4_original::Platform for NamespacePlatform {
@@ -350,99 +312,9 @@ impl super::ext4_original::Platform for NamespacePlatform {
 
 pub(super) const FIRST_INODE: u32 = 11;
 
-/// Every inode number that a new file can have, starting after `last`.
-pub(super) fn inodes_after(last: u32, count: u32) -> impl Iterator<Item = u32> {
-    let last = last.clamp(FIRST_INODE - 1, count.max(FIRST_INODE - 1));
-    (last + 1..=count).chain(FIRST_INODE..=last)
-}
-
-/// Return EAX=1 when an inode is referenced or its status is uncertain, else 0.
-///
-/// The on-disk i_links_count is read first. Only an inode without links there is
-/// looked for in every directory that has a row.
-///
-/// # Safety
-/// namespace is a live EXT4_NAMESPACE; its node rows and inode callback remain
-/// resident. The BSP caller serializes ext4 namespace I/O because original
-/// directory reads use a module-owned scratch page.
-#[no_mangle]
-pub unsafe extern "sysv64" fn ext4_namespace_inode_referenced(
-    namespace: u64,
-    inode: u32,
-) -> u32 {
-    if namespace == 0 || namespace & 7 != 0 || inode == 0 {
-        return 1;
-    }
-
-    // SAFETY: namespace is a live EXT4_NAMESPACE supplied by the BSP.
-    let (inode_count, count, nodes) = unsafe {
-        (
-            read_u32(namespace + NAMESPACE_INODE_COUNT),
-            read_u32(namespace + NAMESPACE_COUNT),
-            namespace + NAMESPACE_NODES,
-        )
-    };
-    if inode > inode_count || count > MAX_NODES {
-        return 1;
-    }
-
-    // The disk's own link count comes first: it is quick to read, and nearly all
-    // inodes in use have one. It also covers directories without a row.
-    // SAFETY: inode-reader callback belongs to the live namespace.
-    let read_callback = unsafe { read_u64(namespace + NAMESPACE_READ_INODE) };
-    if read_callback == 0 {
-        return 1;
-    }
-    let mut platform = NamespacePlatform;
-    let record = super::ext4_original::Platform::read_inode(
-        &mut platform,
-        read_callback,
-        inode,
-    );
-    if record == 0 || record.checked_add(INODE_LINKS + 2).is_none() {
-        return 1;
-    }
-    // SAFETY: reader returned a complete inode record for this bounded inode.
-    if unsafe { read_u16(record + INODE_LINKS) } != 0 {
-        return 1;
-    }
-
-    for index in 0..u64::from(count) {
-        let Some(displacement) = index.checked_mul(NODE_SIZE_BYTES) else {
-            return 1;
-        };
-        let Some(row) = nodes.checked_add(displacement) else {
-            return 1;
-        };
-        if row & 7 != 0 || row.checked_add(NODE_SIZE_BYTES).is_none() {
-            return 1;
-        }
-        // SAFETY: the namespace node array contains count fixed-size rows.
-        let kind = unsafe { read_u32(row + NODE_KIND) };
-        if kind != NODE_KIND_DIRECTORY {
-            continue;
-        }
-        // SAFETY: each directory row is part of the live namespace snapshot.
-        match unsafe { directory_reference_scan(namespace, row, inode, 0) } {
-            Ok((0, _)) => {}
-            Ok((_, _)) | Err(()) => return 1,
-        }
-    }
-    0
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_search_for_an_inode_goes_on_after_the_last_one_and_covers_all() {
-        assert!(inodes_after(0, 13).eq([11, 12, 13]));
-        assert!(inodes_after(12, 14).eq([13, 14, 11, 12]));
-        assert!(inodes_after(14, 14).eq([11, 12, 13, 14]));
-        assert!(inodes_after(99, 12).eq([11, 12]));
-        assert_eq!(inodes_after(5, 10).count(), 0);
-    }
 
     #[test]
     fn directory_reference_scan_preserves_type_dot_and_first_cookie_rules() {

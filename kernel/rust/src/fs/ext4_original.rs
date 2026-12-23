@@ -11,9 +11,8 @@
 //! * `ext4_original_directory_validate(RDI=namespace, RSI=directory row,
 //!   RDX=absolute cookie) -> EAX=0|1|2` validates every block, so corruption
 //!   anywhere outranks an invalid cookie, as for the RAM validator.
-//! * `ext4_original_directory_lookup(RDI=namespace, RSI=directory row,
-//!   RDX=name, ECX=length) -> RAX=inode|0|negative` streams the on-disk
-//!   directory through the shared scratch page.
+//! * `directory_lookup` streams the on-disk directory through the shared
+//!   scratch page: the inode, zero for a missing name, or a negative error.
 //! * `ext4_original_symlink_target(RDI=namespace, RSI=symlink row,
 //!   RDX=private 4 KiB page) -> EAX=0 valid, 4 I/O failure, 6 malformed`
 //!   copies an inline or block target, requires it to be NUL-free and zeroes
@@ -319,7 +318,7 @@ pub unsafe fn symlink_target(namespace: u64, row: u64, page: u64, platform: &mut
 }
 
 #[cfg(not(test))]
-pub(super) use kernel::{
+pub use kernel::{
     ext4_original_canonical_entry, ext4_original_directory_block,
     ext4_original_directory_validate, ext4_original_symlink_target,
 };
@@ -327,7 +326,7 @@ pub(super) use kernel::{
 #[cfg(not(test))]
 mod kernel {
     use super::{
-        canonical_entry, directory_block, directory_lookup, directory_validate, symlink_target, DirectoryStream,
+        canonical_entry, directory_block, directory_validate, symlink_target, DirectoryStream,
         Platform,
     };
 
@@ -429,16 +428,6 @@ mod kernel {
     pub unsafe extern "sysv64" fn ext4_original_canonical_entry(namespace: u64, row: u64, page: u64) -> u64 {
         // SAFETY: forwarded caller contract.
         unsafe { canonical_entry(namespace, row, page, &mut Kernel) }
-    }
-
-    /// See [`directory_lookup`].
-    ///
-    /// # Safety
-    /// See [`directory_lookup`].
-    #[no_mangle]
-    pub unsafe extern "sysv64" fn ext4_original_directory_lookup(namespace: u64, row: u64, name: u64, length: u32) -> i64 {
-        // SAFETY: forwarded caller contract.
-        unsafe { directory_lookup(namespace, row, name, length, &mut Kernel) }
     }
 
     /// See [`symlink_target`].

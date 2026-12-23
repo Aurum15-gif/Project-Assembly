@@ -143,7 +143,7 @@ class System:
         HEADER.pack_into(namespace, 0, self.arena_at, memory, 0, BLOCK, self.get("ext4_inode_count"), 1,
                          struct.unpack_from("<I", superblock, 0x64)[0], callback("ext4_host_read_inode"),
                          callback("ext4_host_copy_block"), 0, INODE_BYTES)
-        assert self.lib.ext4_namespace_build_demand_metadata(namespace) == 0
+        assert self.lib.ext4_namespace_build(namespace) == 0
         self.set("ext4_namespace_sparse", 1)
 
     def call(self, name, *arguments):
@@ -277,7 +277,7 @@ class SaveFixture(unittest.TestCase):
         lib.ext4_host_prepare_writer.argtypes = [c.c_bool]
         lib.ext4_host_save_a_little.restype = c.c_bool
         lib.kernel_user_dispatch.restype = c.c_uint32
-        lib.ext4_namespace_build_demand_metadata.argtypes = [c.c_void_p]
+        lib.ext4_namespace_build.argtypes = [c.c_void_p]
 
     def setUp(self):
         work = tempfile.TemporaryDirectory(prefix="project-rust-writeback-")
