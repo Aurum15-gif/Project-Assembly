@@ -30,6 +30,8 @@ Project Rust runs on exactly one PC. Support nothing else.
 
 - No Bluetooth support, ever (the mouse and headset use their USB dongles).
 - No Wi-Fi support, ever.
+- No USB hubs: every device is plugged straight into the computer (owner
+  decision, December 2026).
 - No drivers for hardware not listed above. Do not add generic or
   "just in case" device support.
 

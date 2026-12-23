@@ -392,7 +392,7 @@ them, so each is built with the first item that does:
 The USB controller starts, and programs can read keyboards and mice from
 `/dev/input/event0` to `event7`. They can be plugged in and pulled out at any
 time. Only the first controller is started. A device whose endpoint reports an
-error stays unused until it is plugged in again. Missing: hubs, the keyboard lights, more than the simple reports (extra keys of the SK-8165 keyboard and
+error stays unused until it is plugged in again. Missing: the keyboard lights, more than the simple reports (extra keys of the SK-8165 keyboard and
 buttons of the AW720M mouse).
 
 Programs can draw through `/dev/dri/card0`: dumb buffers, also shared through
