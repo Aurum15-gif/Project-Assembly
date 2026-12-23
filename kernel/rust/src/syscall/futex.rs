@@ -83,18 +83,6 @@ pub extern "sysv64" fn kernel_user_futex_syscall(
     }
 }
 
-/// Host-only entry point for tests using live process buffers.
-#[cfg(not(target_os = "none"))]
-#[no_mangle]
-pub extern "sysv64" fn kernel_user_futex_host(
-    address: u64,
-    operation: u64,
-    expected: u64,
-) -> i64 {
-    // SAFETY: tests pass aligned live buffers; validation is deliberately injected.
-    unsafe { futex_with_validator(address, operation, expected, |_, _| true) }
-}
-
 /// The arithmetic of FUTEX_WAKE_OP: the new value of the second word, and
 /// whether its old value also wakes threads that wait for it.
 #[cfg(any(test, target_os = "none"))]

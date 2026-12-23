@@ -162,34 +162,6 @@ pub(super) fn current_arch_prctl(operation: u64, argument: u64) -> i64 {
     unsafe { kernel_user_arch_prctl(operation, argument, fs_saved, saved_fs_base) }
 }
 
-/// Host-only implementation that substitutes a normal memory word for the FS MSR.
-#[cfg(not(target_os = "none"))]
-#[no_mangle]
-pub unsafe extern "sysv64" fn kernel_user_arch_prctl_host(
-    operation: u64,
-    argument: u64,
-    fs_saved: *mut u8,
-    saved_fs_base: *mut u64,
-    current_fs_base: *mut u64,
-    output_writable: u64,
-) -> i64 {
-    if fs_saved.is_null() || saved_fs_base.is_null() || current_fs_base.is_null() {
-        return ERRNO_EINVAL;
-    }
-    // SAFETY: host tests pass live state words and a simulated FS-base word.
-    unsafe {
-        arch_prctl_with_ops(
-            operation,
-            argument,
-            &mut *fs_saved,
-            &mut *saved_fs_base,
-            |_, length| output_writable != 0 && length == FS_BASE_SIZE,
-            || core::ptr::read_volatile(current_fs_base),
-            |value| core::ptr::write_volatile(current_fs_base, value),
-        )
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

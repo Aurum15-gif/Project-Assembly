@@ -1,0 +1,216 @@
+//! Priorities, processors, limits and what a thread registers.
+
+use crate::machine::*;
+
+const OTHER: u64 = 2;
+
+#[test]
+fn policies_and_their_priorities() {
+    let machine = Machine::new();
+    let mut priority = 0u32;
+    let address = at(&mut priority);
+    machine.map(&[(address, 4, PF_R | PF_W)]);
+    for policy in [0, 3, 5] {
+        calls! { machine; 0 => SCHED_GET_PRIORITY_MAX(policy); 0 => SCHED_GET_PRIORITY_MIN(policy); }
+    }
+    for policy in [1, 2] {
+        calls! { machine; 99 => SCHED_GET_PRIORITY_MAX(policy); 1 => SCHED_GET_PRIORITY_MIN(policy); }
+    }
+    for policy in [4, 6, 7, 1u64 << 32, u64::MAX] {
+        calls! { machine; EINVAL => SCHED_GET_PRIORITY_MAX(policy); }
+    }
+    calls! { machine;
+        0 => SCHED_YIELD();
+        EINVAL => SCHED_SETSCHEDULER(u64::MAX, 0, address);
+        EINVAL => SCHED_SETSCHEDULER(1, 0, 0);
+        ESRCH => SCHED_SETSCHEDULER(OTHER, 0, address);
+        0 => SCHED_SETSCHEDULER(1, 3, address);
+        3 => SCHED_GETSCHEDULER(0);
+        0 => SCHED_SETSCHEDULER(1, 0, address);
+        0 => SCHED_GETSCHEDULER(0);
+        0 => SCHED_GETPARAM(0, address);
+    }
+}
+
+#[test]
+fn nice_values_are_kept_in_range() {
+    let machine = Machine::new();
+    for (nice, answer) in [(-100i64, 40), (-20, 40), (19, 1), (100, 1), (0, 20)] {
+        calls! { machine; 0 => SETPRIORITY(0, 0, nice); answer => GETPRIORITY(0, 0); }
+    }
+    calls! { machine;
+        EINVAL => GETPRIORITY(3, 0);
+        EINVAL => GETPRIORITY(1u64 << 32, 0);
+        ESRCH => GETPRIORITY(0, OTHER);
+        ESRCH => GETPRIORITY(0, 1u64 << 32 | OTHER);
+        ESRCH => GETPRIORITY(2, 1);
+    }
+}
+
+#[test]
+fn priorities_for_reading_and_writing() {
+    const BEST_EFFORT: u64 = 2 << 13;
+    const IDLE: u64 = 3 << 13;
+    let machine = Machine::new();
+    for value in [BEST_EFFORT, BEST_EFFORT | 7, IDLE, 0] {
+        calls! { machine; 0 => IOPRIO_SET(1, 0, value); value => IOPRIO_GET(1, 0); }
+    }
+    // Real time needs a capability; the others are malformed.
+    for (value, error) in
+        [(1 << 13, EPERM), (4 << 13, EINVAL), (BEST_EFFORT | 8, EINVAL), (1, EINVAL), (IDLE | 1, EINVAL)]
+    {
+        calls! { machine; error => IOPRIO_SET(1, 0, value); 0 => IOPRIO_GET(1, 0); }
+    }
+    calls! { machine;
+        EINVAL => IOPRIO_GET(0, 0);
+        EINVAL => IOPRIO_GET(4, 0);
+        ESRCH => IOPRIO_GET(1, OTHER);
+        ESRCH => IOPRIO_GET(3, 1);
+    }
+}
+
+#[test]
+fn there_is_one_processor() {
+    let machine = Machine::new();
+    let mut mask = 0u64;
+    let address = at(&mut mask);
+    machine.map(&[(address, 8, PF_R | PF_W)]);
+    calls! { machine;
+        8 => SCHED_GETAFFINITY(0, 8, address);
+        0 => SCHED_SETAFFINITY(1, 8, address);
+        ESRCH => SCHED_GETAFFINITY(OTHER, 8, 0);
+        ESRCH => SCHED_GETAFFINITY(u64::MAX, 8, 0);
+        EINVAL => SCHED_GETAFFINITY(0, 7, 0);
+        EINVAL => SCHED_GETAFFINITY(1, 9, 0);
+        0 => GETCPU(0, 0);
+    }
+    assert_eq!(mask, 1);
+    calls! { machine; EFAULT => GETCPU(address, address + 8); 0 => GETCPU(address, address + 4); }
+    assert_eq!(mask, 0);
+}
+
+#[test]
+fn a_time_slice_is_written_whole_or_not_at_all() {
+    let machine = Machine::new();
+    let mut bytes = [0xA5u8; 18];
+    let address = at(&mut bytes) + 1;
+    calls! { machine;
+        EINVAL => SCHED_RR_GET_INTERVAL(u64::MAX, 0);
+        EINVAL => SCHED_RR_GET_INTERVAL(1u64 << 63, 0);
+        ESRCH => SCHED_RR_GET_INTERVAL(OTHER, 0);
+        ESRCH => SCHED_RR_GET_INTERVAL(i64::MAX, 0);
+        EFAULT => SCHED_RR_GET_INTERVAL(0, 0);
+    }
+    for (length, access) in [(15, PF_W), (16, PF_R)] {
+        machine.map(&[(address, length, access)]);
+        calls! { machine; EFAULT => SCHED_RR_GET_INTERVAL(1, address); }
+    }
+    assert_eq!(bytes, [0xA5; 18]);
+    machine.map(&[(address, 16, PF_W)]);
+    calls! { machine; 0 => SCHED_RR_GET_INTERVAL(0, address); }
+    assert_eq!((bytes[0], &bytes[1..17], bytes[17]), (0xA5, &[0; 16][..], 0xA5));
+}
+
+#[test]
+fn limits_are_fixed() {
+    const STACK: u64 = 3;
+    const FILES: u64 = 7;
+    let machine = Machine::new();
+    let mut limit = [0u64; 2];
+    let address = at(&mut limit);
+    machine.map(&[(address, 16, PF_W)]);
+    for (resource, value) in [(STACK, 0x8000), (FILES, 1024), (0, u64::MAX)] {
+        calls! { machine; 0 => GETRLIMIT(resource, address); }
+        assert_eq!(limit, [value; 2]);
+        limit = [0; 2];
+        calls! { machine; 0 => PRLIMIT64(0, resource, 0, address); }
+        assert_eq!(limit, [value; 2]);
+    }
+    calls! { machine;
+        EINVAL => SETRLIMIT(16);
+        EPERM => SETRLIMIT(STACK);
+        EINVAL => GETRLIMIT(16);
+        EFAULT => GETRLIMIT(STACK, address + 1);
+        ESRCH => PRLIMIT64(OTHER, STACK, 0, address);
+        EINVAL => PRLIMIT64(1, 16, 0, address);
+        EPERM => PRLIMIT64(1, STACK, address, 0);
+        EFAULT => PRLIMIT64(1, STACK, 0, address + 1);
+        0 => PRLIMIT64(0, STACK);
+        EINVAL => GETRUSAGE(-2i64, 0);
+        EINVAL => GETRUSAGE(2, 0);
+        EINVAL => GETRUSAGE(1u64 << 63, 0);
+        EFAULT => GETRUSAGE(0, address);
+    }
+}
+
+#[test]
+fn a_futex_word_is_compared_before_waiting() {
+    const WAIT: u64 = 0;
+    const WAKE: u64 = 1;
+    const PRIVATE: u64 = 128;
+    let machine = Machine::new();
+    let mut word = 7u32;
+    let address = at(&mut word);
+    machine.map(&[(address, 4, PF_R)]);
+    // Nobody else runs here, so a wait can only time out.
+    calls! { machine;
+        ETIMEDOUT => FUTEX(address, WAIT | PRIVATE, 7);
+        EAGAIN => FUTEX(address, WAIT | PRIVATE, 8);
+        EINVAL => FUTEX(address + 1, WAIT, 7);
+        EFAULT => FUTEX(address + 4, WAIT, 7);
+        0 => FUTEX(address, WAKE | PRIVATE, 1);
+        0 => FUTEX(address, WAKE, 1);
+        EFAULT => FUTEX(address + 4, WAKE, 1);
+        EINVAL => FUTEX(address + 1, WAKE | PRIVATE, 1);
+        ENOSYS => FUTEX(address, 2, 0);
+    }
+}
+
+#[test]
+fn a_thread_registers_one_area_for_restartable_sequences() {
+    const END: u64 = 1;
+    #[repr(align(32))]
+    struct Areas([u8; 64]);
+    let machine = Machine::new();
+    let mut areas = Areas([0xA5; 64]);
+    let area = at(&mut areas);
+    calls! { machine; EFAULT => RSEQ(area, 32, 0, 5); }
+    machine.map(&[(area, 64, PF_R | PF_W)]);
+    calls! { machine;
+        EINVAL => RSEQ(0, 32, 0, 5);
+        EINVAL => RSEQ(area + 1, 32, 0, 5);
+        EINVAL => RSEQ(area, 31, 0, 5);
+        EINVAL => RSEQ(area, 32, 2, 5);
+        EINVAL => RSEQ(area, 32, END, 5);
+        // The upper halves do not count.
+        0 => RSEQ(area, 1u64 << 32 | 32, 1u64 << 32, 1u64 << 32 | 5);
+        EBUSY => RSEQ(area, 32, 0, 5);
+        EINVAL => RSEQ(area + 32, 32, 0, 5);
+        EPERM => RSEQ(area, 32, 0, 6);
+        EPERM => RSEQ(area, 32, END, 6);
+        0 => RSEQ(area, 32, 1u64 << 32 | END, 5);
+        EINVAL => RSEQ(area, 32, END, 5);
+    }
+    assert_eq!((&areas.0[..8], areas.0[8]), (&[0; 8][..], 0xA5));
+}
+
+#[test]
+fn addresses_for_the_end_of_a_thread() {
+    let machine = Machine::new();
+    let mut answer = [0u64; 2];
+    let (head, size) = (at(&mut answer), at(&mut answer) + 8);
+    machine.map(&[(head, 16, PF_W)]);
+    calls! { machine;
+        1 => SET_TID_ADDRESS(0x1234_5678_9ABC_DEF0);
+        1 => SET_TID_ADDRESS(0);
+        0 => SET_ROBUST_LIST(0x1234_5678_9ABC_DEF0, 24);
+        ESRCH => GET_ROBUST_LIST(OTHER, 0, 0);
+        ESRCH => GET_ROBUST_LIST(0xFFFF_FFFF, 0, 0);
+        0 => GET_ROBUST_LIST(0, head, size);
+    }
+    for length in [0, 23, 25, 1u64 << 32, u64::MAX] {
+        calls! { machine; EINVAL => SET_ROBUST_LIST(1, length); }
+    }
+    assert_eq!(answer, [0x1234_5678_9ABC_DEF0, 24]);
+    calls! { machine; 0 => SET_ROBUST_LIST(0, 24); }
+}

@@ -137,15 +137,6 @@ fn fill_with_rng(
     Ok(written)
 }
 
-/// Return whether this CPU advertises the RDRAND instruction.
-///
-/// This small query exists for host-harness tests; syscall entry uses its
-/// captured CPUID record for the production feature gate.
-#[no_mangle]
-pub extern "sysv64" fn kernel_user_getrandom_rdrand_supported() -> u32 {
-    u32::from(rdrand_available())
-}
-
 /// Fill up to 4096 bytes and return the number written, or a Linux errno.
 ///
 /// # Safety
@@ -243,6 +234,13 @@ mod tests {
             ERRNO_EFAULT
         );
         assert_eq!(fill_calls, 0);
+    }
+
+    #[test]
+    fn nothing_is_written_through_a_null_pointer() {
+        // SAFETY: neither call writes.
+        let result = |count| unsafe { kernel_user_getrandom_fill(core::ptr::null_mut(), count) };
+        assert_eq!((result(0), result(1)), (0, ERRNO_EFAULT));
     }
 
     #[test]

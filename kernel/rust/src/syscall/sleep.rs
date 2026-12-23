@@ -267,52 +267,6 @@ pub unsafe extern "sysv64" fn kernel_user_clock_nanosleep(
     }
 }
 
-/// Host harness entry point using live userspace buffers.
-#[cfg(not(target_os = "none"))]
-#[no_mangle]
-pub extern "sysv64" fn kernel_user_nanosleep_host(
-    request: u64,
-    tsc_hz: u64,
-) -> i64 {
-    // SAFETY: host tests pass live timespec objects; null is rejected by the validator.
-    unsafe {
-        nanosleep_with_validator(
-            request,
-            tsc_hz,
-            |address, length| address != 0 && length == TIMESPEC_SIZE,
-            read_tsc,
-            pause_cpu,
-        )
-    }
-}
-
-/// Host harness entry point for absolute and relative clock_nanosleep tests.
-#[cfg(not(target_os = "none"))]
-#[no_mangle]
-pub extern "sysv64" fn kernel_user_clock_nanosleep_host(
-    clock: u64,
-    flags: u64,
-    request: u64,
-    tsc_base: u64,
-    tsc_hz: u64,
-    boot_epoch_seconds: u64,
-) -> i64 {
-    // SAFETY: host tests pass live timespec objects; null is rejected by the validator.
-    unsafe {
-        clock_nanosleep_with_validator(
-            clock,
-            flags,
-            request,
-            tsc_base,
-            tsc_hz,
-            boot_epoch_seconds,
-            |address, length| address != 0 && length == TIMESPEC_SIZE,
-            read_tsc,
-            pause_cpu,
-        )
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

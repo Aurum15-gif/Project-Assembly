@@ -33,7 +33,6 @@ check-boot:
 	python3 tools/test_qemu_power.py
 	python3 tools/test_qemu_save.py
 	python3 tools/test_run_qemu.py
-	python3 tools/test_syscalls.py
 	python3 tools/test_ext4_namespace.py
 	python3 tools/test_ext4_lookup.py
 	python3 tools/test_ext4_writeback.py

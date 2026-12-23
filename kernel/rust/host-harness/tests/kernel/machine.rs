@@ -9,17 +9,36 @@ pub use kernel::plan::{PF_R, PF_W};
 pub use kernel::{nr, IrqFrame};
 
 pub const EPERM: i64 = -1;
+pub const ENOENT: i64 = -2;
 pub const ESRCH: i64 = -3;
+pub const E2BIG: i64 = -7;
+pub const ENOEXEC: i64 = -8;
 pub const EBADF: i64 = -9;
 pub const EAGAIN: i64 = -11;
+pub const ENOMEM: i64 = -12;
+pub const EACCES: i64 = -13;
 pub const EFAULT: i64 = -14;
+pub const EBUSY: i64 = -16;
+pub const EXDEV: i64 = -18;
+pub const ENODEV: i64 = -19;
 pub const EISDIR: i64 = -21;
 pub const EINVAL: i64 = -22;
 pub const ENFILE: i64 = -23;
 pub const EMFILE: i64 = -24;
+pub const ENOTTY: i64 = -25;
+pub const ENOSPC: i64 = -28;
 pub const ESPIPE: i64 = -29;
+pub const ENAMETOOLONG: i64 = -36;
+pub const ENOSYS: i64 = -38;
 pub const EOVERFLOW: i64 = -75;
+pub const ENOTSOCK: i64 = -88;
+pub const EPROTONOSUPPORT: i64 = -93;
+pub const ESOCKTNOSUPPORT: i64 = -94;
 pub const EOPNOTSUPP: i64 = -95;
+pub const EAFNOSUPPORT: i64 = -97;
+pub const ENOTCONN: i64 = -107;
+pub const ETIMEDOUT: i64 = -110;
+pub const ESTALE: i64 = -116;
 
 const COMPLETED: u32 = 1;
 const EXIT: u32 = 2;
@@ -37,9 +56,46 @@ macro_rules! clear {
     };
 }
 
+/// Check a list of system calls: `calls!(machine; EBADF => FSYNC(9); …)`.
+macro_rules! calls {
+    ($machine:expr; $($result:expr => $name:ident($($argument:expr),* $(,)?);)+) => {
+        $(
+            assert_eq!(
+                $machine.call(crate::machine::nr::$name, &[$($argument as u64),*]),
+                $result as i64,
+                "{}", stringify!($name($($argument),*)),
+            );
+        )+
+    };
+}
+pub(crate) use calls;
+
 /// The address of a value, as a program would pass it.
 pub fn at<T: ?Sized>(value: &mut T) -> u64 {
     (value as *mut T).cast::<u8>() as u64
+}
+
+/// Memory that the program and the kernel both change.
+pub struct Shared<T>(Box<core::cell::UnsafeCell<T>>);
+
+impl<T: Copy> Shared<T> {
+    pub fn new(value: T) -> Self {
+        Self(Box::new(core::cell::UnsafeCell::new(value)))
+    }
+
+    pub fn at(&self) -> u64 {
+        self.0.get() as u64
+    }
+
+    pub fn get(&self) -> T {
+        // SAFETY: the kernel only writes during a call.
+        unsafe { self.0.get().read_volatile() }
+    }
+
+    pub fn set(&self, value: T) {
+        // SAFETY: as above, and nobody holds a reference.
+        unsafe { self.0.get().write_volatile(value) };
+    }
 }
 
 /// An entry of the array that `readv` and `writev` take.
@@ -54,6 +110,11 @@ impl Machine {
     pub fn new() -> Self {
         // A failed test leaves nothing behind that the next reset would miss.
         let alone = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+        clear!(kernel::kernel_user_fd_xor, kernel::kernel_user_fd_high);
+        kernel::process_reset::kernel_user_process_reset();
+        kernel::terminal::kernel_user_terminal_reset();
+        kernel::rseq::kernel_user_rseq_reset();
+        kernel::personality::kernel_user_personality_reset();
         clear!(
             kernel::kernel_user_fd_xor,
             kernel::kernel_user_fd_high,
@@ -73,6 +134,15 @@ impl Machine {
             kernel::kernel_user_test_effective_caps,
             kernel::kernel_user_test_permitted_caps,
             kernel::user_capabilities::kernel_user_cap_inheritable,
+            kernel::kernel_user_ids,
+            kernel::kernel_user_fsids,
+            kernel::kernel_user_groups,
+            kernel::kernel_user_group_count,
+            kernel::kernel_tsc_hz,
+            kernel::kernel_tsc_base,
+            kernel::kernel_boot_epoch_seconds,
+            kernel::clock_entry::kernel_user_timezone,
+            kernel::umask::kernel_user_umask_xor,
         );
         // SAFETY: the lock is held. Two means that changed rows are listed.
         unsafe { kernel::kernel_user_snapshot_dirty = 2 };
@@ -113,6 +183,27 @@ impl Machine {
         self.try_call(number, arguments).expect("the program ended")
     }
 
+    /// The capabilities that the program may use, by number.
+    pub fn allow(&self, capabilities: &[u32]) {
+        let set = capabilities.iter().fold(0, |set, number| set | 1 << number);
+        // SAFETY: the lock is held.
+        unsafe { kernel::kernel_user_test_effective_caps = set };
+    }
+
+    /// The clock: ticks in a second, and the time at which it was zero.
+    pub fn set_clock(&self, hertz: u64, epoch: u64) {
+        // SAFETY: the lock is held.
+        unsafe {
+            kernel::kernel_tsc_hz = hertz;
+            kernel::kernel_boot_epoch_seconds = epoch;
+        }
+    }
+
+    pub fn epoch(&self) -> u64 {
+        // SAFETY: the lock is held.
+        unsafe { kernel::kernel_boot_epoch_seconds }
+    }
+
     pub fn descriptor(&self, fd: u64) -> u32 {
         fd_table::kernel_user_fd_state_impl(fd)
     }
@@ -135,7 +226,11 @@ impl Machine {
 
     /// The open file behind the descriptors of [`FILE_ROW`].
     pub fn open_file(&self) -> &mut [u8] {
-        row(&raw mut kernel::kernel_user_ext4_files, FILE_ROW, EXT4_FD_SIZE)
+        self.open_row(FILE_ROW)
+    }
+
+    pub fn open_row(&self, index: usize) -> &mut [u8] {
+        row(&raw mut kernel::kernel_user_ext4_files, index, EXT4_FD_SIZE)
     }
 
     /// Open a regular file with these contents, already in memory, as `fd`.
