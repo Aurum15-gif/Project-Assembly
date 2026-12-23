@@ -742,6 +742,24 @@ pub(crate) fn poll() -> bool {
     any
 }
 
+/// The same, but only as often as the line needs. To ask the port takes a microsecond,
+/// far longer than the rest of what the kernel looks at between two programs.
+#[cfg(target_os = "none")]
+pub(crate) fn poll_in_time() -> bool {
+    /// The port keeps 16 bytes, which take 1.4 milliseconds to arrive.
+    const POLLS_PER_SECOND: u64 = 1000;
+    static mut LAST: u64 = 0;
+    let (_, hz, _) = super::clock_entry::clock_snapshot();
+    let now = crate::process::kernel::time();
+    // SAFETY: only this function uses it, and it does not run twice at once.
+    let last = unsafe { &mut *address!(LAST, *mut u64) };
+    if now.wrapping_sub(*last) < hz / POLLS_PER_SECOND {
+        return false;
+    }
+    *last = now;
+    poll()
+}
+
 extern "sysv64" {
     fn arch_serial_write_bytes(data: *const u8, count: usize);
 }

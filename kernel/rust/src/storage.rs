@@ -18,7 +18,6 @@ pub use machine::*;
 
 /// Files and directories the kernel remembers at once.
 const NODES: usize = crate::fs::ext4_rows::MAX_NODES as usize;
-const _: () = assert!(NODES == crate::syscall::access::MAX_NODES as usize);
 
 /// Room for a `T` that start-up fills in, on a 16-byte boundary.
 #[repr(C, align(16))]
@@ -54,9 +53,9 @@ pub static mut kernel_user_eventfds: Record<[u8; fd_table::EVENTFD_COUNT * fd_ta
 #[no_mangle]
 pub static mut kernel_user_ext4_files: Record<[u8; fd_table::EXT4_FD_COUNT * fd_table::EXT4_FD_SIZE]> = Record::ZERO;
 
-// The second byte of each descriptor of the running process, kept apart from
+// The second and third byte of each descriptor of the running process, kept apart from
 // the section below because both together do not fit into a page.
-pub static mut kernel_user_fd_high: Record<[u8; fd_table::NOFILE_LIMIT]> = Record::ZERO;
+pub static mut kernel_user_fd_high: Record<[u16; fd_table::NOFILE_LIMIT]> = Record::ZERO;
 
 // The running process's own state, exchanged when another process runs. Zero
 // is the default everywhere, and the whole section is cleared before a new

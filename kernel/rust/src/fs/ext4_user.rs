@@ -229,6 +229,25 @@ unsafe fn is_mapped_shared(row: u64) -> bool {
     }
 }
 
+/// Whether this row's file is mapped in a way that the records of the processes do not
+/// tell.
+///
+/// # Safety
+/// As for `is_mapped`.
+pub(super) unsafe fn is_mapped_unrecorded(row: u64) -> bool {
+    // SAFETY: guaranteed by the caller.
+    if unsafe { is_mapped_shared(row) } {
+        return true;
+    }
+    #[cfg(target_os = "none")]
+    {
+        let nodes = address!(ext4_namespace, *const u8) as u64 + NAMESPACE_NODES;
+        row_index(nodes, row).is_some_and(|index| crate::mm::user_memory::kernel::waits_for(index as u16))
+    }
+    #[cfg(not(target_os = "none"))]
+    false
+}
+
 /// Whether a process still has this row's file mapped in any way. The file may
 /// have neither a name nor a descriptor any more.
 ///

@@ -893,9 +893,15 @@ pub(super) unsafe fn held() -> Held {
     let mut held = [false; ROWS];
     if state().phase == Phase::Contents || state().phase == Phase::Idle {
         let deleted = |row: &Row| row.links() == 0 && row.inode() != 0;
+        let nodes = namespace() + NAMESPACE_NODES;
+        let mut found = None;
         for row in rows().filter(|row| deleted(row) && (row.dirty() != 0 || is_listed(row.index))) {
-            // SAFETY: the row is published; the rest is the caller's contract.
-            let used = unsafe { !super::ext4_rows::is_forgotten(row.address) };
+            // SAFETY: the rows are published; the rest is the caller's contract.
+            let used = unsafe {
+                let count = r32(namespace() + NAMESPACE_COUNT).min(MAX_NODES);
+                let found = found.get_or_insert_with(|| super::ext4_rows::files_in_use(nodes));
+                !super::ext4_rows::is_unused(nodes, count, row.address, found)
+            };
             if let Some(held) = held.get_mut(row.index) {
                 *held = used;
             }

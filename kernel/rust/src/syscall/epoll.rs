@@ -8,8 +8,11 @@
 
 use super::fd_table::{self, FD_CONSOLE, FD_EPOLL, FD_EVENTFD, FD_PIPE_READ, FD_PIPE_WRITE, FD_TYPE_MASK};
 
-const INSTANCES: usize = 32;
-const WATCHES: usize = 512;
+const INSTANCES: usize = 256;
+const WATCHES: usize = 2048;
+/// How many instances may watch each other in a row, as on Linux. This also limits
+/// how deep a look goes.
+const NESTED: usize = 5;
 
 const POLLIN: u16 = 0x001;
 /// Errors and hang-ups are always reported.
@@ -33,7 +36,9 @@ const ELOOP: i64 = -40;
 #[derive(Clone, Copy)]
 struct Watch {
     /// One more than the number of the instance, or zero if this is free.
-    owner: u8,
+    owner: u16,
+    /// The next watch of the same instance, as in `Epolls::first`.
+    next: u16,
     /// What the last look found, and how much had happened by then.
     last: u16,
     seen: u32,
@@ -51,92 +56,161 @@ trait Files {
 }
 
 struct Epolls {
-    /// How many descriptors each instance has, and where its next look starts.
+    /// How many descriptors each instance has.
     users: [u32; INSTANCES],
-    next: [usize; INSTANCES],
+    /// One more than the number of the first watch of each instance, or zero.
+    first: [u16; INSTANCES],
+    /// The watch at which its next look starts, in the same way.
+    resume: [u16; INSTANCES],
     watches: [Watch; WATCHES],
+    /// All watches from here on are free.
+    end: usize,
 }
 
 const fn is_instance(file: u32) -> bool {
     file & FD_EPOLL != 0
 }
 
-const fn bit(instance: usize) -> u32 {
-    1 << (instance % INSTANCES)
+/// Some of the instances.
+#[derive(Clone, Copy)]
+struct Instances([u64; INSTANCES / 64]);
+
+impl Instances {
+    const NONE: Self = Self([0; INSTANCES / 64]);
+
+    fn has(&self, instance: usize) -> bool {
+        self.0.get(instance / 64).is_some_and(|bits| bits >> (instance % 64) & 1 != 0)
+    }
+
+    /// Returns whether it was missing.
+    fn add(&mut self, instance: usize) -> bool {
+        let is_new = !self.has(instance);
+        if let Some(bits) = self.0.get_mut(instance / 64) {
+            *bits |= 1 << (instance % 64);
+        }
+        is_new
+    }
+}
+
+/// What a look at the instances found so far, so that it looks at each only once.
+#[derive(Clone, Copy)]
+pub(super) struct Found {
+    looked: Instances,
+    ready: Instances,
+}
+
+impl Found {
+    pub(super) const NOTHING: Self = Self { looked: Instances::NONE, ready: Instances::NONE };
 }
 
 impl Watch {
-    const FREE: Self = Self { owner: 0, last: 0, seen: 0, events: 0, file: 0, fd: 0, data: 0 };
+    const FREE: Self = Self { owner: 0, next: 0, last: 0, seen: 0, events: 0, file: 0, fd: 0, data: 0 };
+}
 
-    fn belongs_to(&self, instances: u32) -> bool {
-        self.owner != 0 && instances & bit(usize::from(self.owner) - 1) != 0
-    }
+/// The number of a watch in a list, if there is one.
+const fn listed(place: u16) -> Option<usize> {
+    (place as usize).checked_sub(1)
 }
 
 impl Epolls {
-    const NEW: Self =
-        Self { users: [0; INSTANCES], next: [0; INSTANCES], watches: [Watch::FREE; WATCHES] };
+    const NEW: Self = Self {
+        users: [0; INSTANCES], first: [0; INSTANCES], resume: [0; INSTANCES],
+        watches: [Watch::FREE; WATCHES], end: 0,
+    };
 
-    /// This instance and all that it watches, directly or not.
-    fn reached(&self, instance: usize) -> u32 {
-        let mut found = bit(instance);
-        loop {
-            let before = found;
-            for watch in &self.watches {
-                if watch.belongs_to(found) && is_instance(watch.file) {
-                    found |= bit(fd_table::object_index(watch.file));
-                }
-            }
-            if found == before {
-                return found;
-            }
-        }
+    /// The watches of an instance, with their numbers.
+    fn watches_of(&self, instance: usize) -> impl Iterator<Item = (usize, &Watch)> {
+        self.watches_from(self.first.get(instance).copied().unwrap_or(0))
+    }
+
+    fn watches_from(&self, place: u16) -> impl Iterator<Item = (usize, &Watch)> {
+        let mut place = place;
+        core::iter::from_fn(move || {
+            let index = listed(place)?;
+            let watch = self.watches.get(index)?;
+            place = watch.next;
+            Some((index, watch))
+        })
+    }
+
+    /// All watches in use.
+    fn all(&self) -> impl Iterator<Item = &Watch> {
+        self.watches.iter().take(self.end).filter(|watch| watch.owner != 0)
+    }
+
+    /// Whether an instance is another one or watches it, directly or not.
+    fn reaches(&self, instance: usize, other: usize) -> bool {
+        instance == other || self.watches_of(instance).any(|(_, watch)| {
+            is_instance(watch.file) && self.reaches(fd_table::object_index(watch.file), other)
+        })
+    }
+
+    /// How many instances there are in the longest row that starts with this one.
+    fn below(&self, instance: usize) -> usize {
+        1 + self.watches_of(instance)
+            .filter(|(_, watch)| is_instance(watch.file))
+            .map(|(_, watch)| self.below(fd_table::object_index(watch.file)))
+            .max().unwrap_or(0)
+    }
+
+    /// The same for the longest row that ends with it.
+    fn above(&self, instance: usize) -> usize {
+        1 + self.all()
+            .filter(|watch| is_instance(watch.file) && fd_table::object_index(watch.file) == instance)
+            .map(|watch| self.above(usize::from(watch.owner) - 1))
+            .max().unwrap_or(0)
     }
 
     fn activity(&self, file: u32, files: &impl Files) -> u32 {
-        if !is_instance(file) {
-            return files.activity(file);
+        if is_instance(file) {
+            self.activity_of(fd_table::object_index(file), &mut { Instances::NONE }, files)
+        } else {
+            files.activity(file)
         }
-        let instances = self.reached(fd_table::object_index(file));
-        self.watches.iter()
-            .filter(|watch| watch.belongs_to(instances) && !is_instance(watch.file))
-            .fold(0, |sum, watch| sum.wrapping_add(files.activity(watch.file)))
     }
 
-    /// What this watch reports, given the instances that have a report, and
-    /// what it found.
-    fn look(&self, watch: &Watch, instances: u32, files: &impl Files) -> (u16, u16) {
+    /// What happened to the files of an instance and of all that it watches.
+    fn activity_of(&self, instance: usize, counted: &mut Instances, files: &impl Files) -> u32 {
+        if !counted.add(instance) {
+            return 0;
+        }
+        let mut sum = 0u32;
+        for (_, watch) in self.watches_of(instance) {
+            sum = sum.wrapping_add(if is_instance(watch.file) {
+                self.activity_of(fd_table::object_index(watch.file), counted, files)
+            } else {
+                files.activity(watch.file)
+            });
+        }
+        sum
+    }
+
+    /// What this watch reports, and what it found.
+    fn look(&self, watch: &Watch, found: &mut Found, files: &impl Files) -> (u16, u16) {
         let asked = watch.events as u16;
-        let found = if asked == 0 {
+        let now = if asked == 0 {
             0
         } else if !is_instance(watch.file) {
             files.ready(watch.file, asked) & asked
-        } else if instances & bit(fd_table::object_index(watch.file)) != 0 {
+        } else if self.is_ready(fd_table::object_index(watch.file), found, files) {
             POLLIN & asked
         } else {
             0
         };
         let old = watch.events & EDGE != 0
-            && found & !watch.last == 0
+            && now & !watch.last == 0
             && self.activity(watch.file, files) == watch.seen;
-        (if old { 0 } else { found }, found)
+        (if old { 0 } else { now }, now)
     }
 
-    /// The instances with something to report.
-    fn ready(&self, files: &impl Files) -> u32 {
-        let mut ready = 0;
-        loop {
-            let before = ready;
-            for watch in self.watches.iter().filter(|watch| watch.owner != 0) {
-                // Skip the instances that are known already.
-                if !watch.belongs_to(ready) && self.look(watch, ready, files).0 != 0 {
-                    ready |= bit(usize::from(watch.owner) - 1);
-                }
-            }
-            if ready == before {
-                return ready;
-            }
+    /// Whether an instance has something to report.
+    fn is_ready(&self, instance: usize, found: &mut Found, files: &impl Files) -> bool {
+        if found.looked.add(instance)
+            && self.watches_of(instance).any(|(_, watch)| self.look(watch, found, files).0 != 0)
+        {
+            found.ready.add(instance);
         }
+        found.ready.has(instance)
     }
 
     /// Hand up to `limit` reports to `store`, which returns false when the
@@ -145,22 +219,29 @@ impl Epolls {
         &mut self, instance: usize, limit: usize, files: &impl Files,
         mut store: impl FnMut(usize, u32, u64) -> bool,
     ) -> Result<usize, usize> {
-        let ready = self.ready(files);
-        let first = self.next.get(instance).copied().unwrap_or(0);
-        let mut count = 0;
-        for index in (first..WATCHES).chain(0..first) {
-            let Some(mut watch) = self.watches.get(index).copied() else { break };
-            if !watch.belongs_to(bit(instance)) {
-                continue;
+        let first = self.first.get(instance).copied().unwrap_or(0);
+        let resume = match self.resume.get(instance) {
+            Some(&resume) if resume != 0 => resume,
+            _ => first,
+        };
+        let (mut found, mut count, mut place, mut wrapped) = (Found::NOTHING, 0, resume, false);
+        loop {
+            if place == 0 && !wrapped {
+                (place, wrapped) = (first, true);
             }
-            let (report, found) = self.look(&watch, ready, files);
-            if found == 0 {
+            if wrapped && place == resume {
+                break;
+            }
+            let Some(index) = listed(place) else { break };
+            let Some(mut watch) = self.watches.get(index).copied() else { break };
+            let (report, now) = self.look(&watch, &mut found, files);
+            if now == 0 {
                 watch.last = 0;
             } else if report != 0 {
                 if count == limit {
                     // The others come first the next time.
-                    if let Some(next) = self.next.get_mut(instance) {
-                        *next = index;
+                    if let Some(resume) = self.resume.get_mut(instance) {
+                        *resume = place;
                     }
                     break;
                 }
@@ -168,12 +249,13 @@ impl Epolls {
                     return Err(count);
                 }
                 count += 1;
-                watch.last = found;
+                watch.last = now;
                 watch.seen = self.activity(watch.file, files);
                 if watch.events & ONE_SHOT != 0 {
                     watch.events &= MODES;
                 }
             }
+            place = watch.next;
             if let Some(slot) = self.watches.get_mut(index) {
                 *slot = watch;
             }
@@ -188,40 +270,88 @@ impl Epolls {
         const ADD: u32 = 1;
         const DELETE: u32 = 2;
         const MODIFY: u32 = 3;
-        let own = bit(instance);
         if is_instance(file) && fd_table::object_index(file) == instance {
             return Err(EINVAL);
         }
         if operation != DELETE && events & EXCLUSIVE != 0 && (operation == MODIFY || is_instance(file)) {
             return Err(EINVAL);
         }
-        let known = self.watches.iter()
-            .position(|watch| watch.belongs_to(own) && watch.file == file && watch.fd == fd);
-        let new = Watch { owner: instance as u8 + 1, events: events | ALWAYS, file, fd, data, ..Watch::FREE };
-        let (index, value) = match (operation, known) {
+        let known = self.watches_of(instance)
+            .find(|(_, watch)| watch.file == file && watch.fd == fd)
+            .map(|(index, watch)| (index, watch.next));
+        let new = Watch { owner: instance as u16 + 1, events: events | ALWAYS, file, fd, data, ..Watch::FREE };
+        match (operation, known) {
             (ADD, Some(_)) => return Err(EEXIST),
             (ADD, None) => {
-                if is_instance(file) && self.reached(fd_table::object_index(file)) & own != 0 {
-                    return Err(ELOOP);
+                if is_instance(file) {
+                    let other = fd_table::object_index(file);
+                    if self.reaches(other, instance) || self.above(instance) + self.below(other) > NESTED {
+                        return Err(ELOOP);
+                    }
                 }
-                (self.watches.iter().position(|watch| watch.owner == 0).ok_or(ENOSPC)?, new)
+                let index = self.watches.iter().take(self.end)
+                    .position(|watch| watch.owner == 0).unwrap_or(self.end);
+                *self.watches.get_mut(index).ok_or(ENOSPC)? = new;
+                self.end = self.end.max(index + 1);
+                self.append(instance, index as u16 + 1);
             }
-            (DELETE, Some(index)) => (index, Watch::FREE),
-            (MODIFY, Some(index)) => (index, new),
+            (DELETE, Some((index, _))) => self.remove(index),
+            (MODIFY, Some((index, next))) => {
+                if let Some(slot) = self.watches.get_mut(index) {
+                    *slot = Watch { next, ..new };
+                }
+            }
             (DELETE | MODIFY, None) => return Err(ENOENT),
             _ => return Err(EINVAL),
-        };
-        if let Some(slot) = self.watches.get_mut(index) {
-            *slot = value;
         }
         Ok(())
     }
 
+    /// Put a watch at the end of the list of its instance.
+    fn append(&mut self, instance: usize, place: u16) {
+        let last = self.watches_of(instance).last().map(|(index, _)| index);
+        let link = match last {
+            Some(index) => self.watches.get_mut(index).map(|watch| &mut watch.next),
+            None => self.first.get_mut(instance),
+        };
+        if let Some(link) = link {
+            *link = place;
+        }
+    }
+
+    /// Free a watch and take it out of the list of its instance.
+    fn remove(&mut self, index: usize) {
+        let Some(watch) = self.watches.get(index).copied() else { return };
+        let Some(instance) = listed(watch.owner) else { return };
+        let before = self.watches_of(instance)
+            .find(|(_, other)| listed(other.next) == Some(index)).map(|(before, _)| before);
+        let link = match before {
+            Some(before) => self.watches.get_mut(before).map(|watch| &mut watch.next),
+            None => self.first.get_mut(instance),
+        };
+        if let Some(link) = link {
+            *link = watch.next;
+        }
+        if let Some(resume) = self.resume.get_mut(instance) {
+            if listed(*resume) == Some(index) {
+                *resume = watch.next;
+            }
+        }
+        if let Some(slot) = self.watches.get_mut(index) {
+            *slot = Watch::FREE;
+        }
+        while self.end.checked_sub(1).and_then(|last| self.watches.get(last))
+            .is_some_and(|watch| watch.owner == 0)
+        {
+            self.end -= 1;
+        }
+    }
+
     /// The last descriptor of a file was closed.
     fn forget(&mut self, file: u32) {
-        for watch in &mut self.watches {
-            if watch.owner != 0 && watch.file == file {
-                *watch = Watch::FREE;
+        for index in (0..self.end).rev() {
+            if self.watches.get(index).is_some_and(|watch| watch.owner != 0 && watch.file == file) {
+                self.remove(index);
             }
         }
     }
@@ -232,13 +362,8 @@ impl Epolls {
         if *users != 0 {
             return;
         }
-        for watch in &mut self.watches {
-            if watch.belongs_to(bit(instance)) {
-                *watch = Watch::FREE;
-            }
-        }
-        if let Some(next) = self.next.get_mut(instance) {
-            *next = 0;
+        while let Some(index) = self.first.get(instance).and_then(|&first| listed(first)) {
+            self.remove(index);
         }
         self.forget(FD_EPOLL | FD_EVENTFD | fd_table::object_bits(instance));
     }
@@ -329,18 +454,16 @@ impl Files for FromOutside {
     }
 }
 
-/// The instances for which `epoll_wait` may return something, one bit for each.
-pub(super) fn ready_instances(has_signals: bool) -> u32 {
-    epolls().ready(&FromOutside(has_signals))
-}
-
-pub(super) fn is_among(state: u32, instances: u32) -> bool {
-    instances & bit(fd_table::object_index(state)) != 0
+/// Whether `epoll_wait` may return something in a thread that waits. `found` is only
+/// for threads that are alike in `has_signals`.
+#[cfg(target_os = "none")]
+pub(super) fn is_ready_outside(state: u32, has_signals: bool, found: &mut Found) -> bool {
+    epolls().is_ready(fd_table::object_index(state), found, &FromOutside(has_signals))
 }
 
 /// Whether `epoll_wait` would return something.
 pub(super) fn is_ready(state: u32) -> bool {
-    is_among(state, epolls().ready(&Open))
+    epolls().is_ready(fd_table::object_index(state), &mut { Found::NOTHING }, &Open)
 }
 
 pub(super) fn acquire(state: u32) {
@@ -600,16 +723,56 @@ mod tests {
         epolls.control(2, ADD, file(3), 7, IN, 3).unwrap();
         assert_eq!(epolls.control(0, ADD, instance(0), 4, IN, 0), Err(EINVAL));
         assert_eq!(epolls.control(2, ADD, instance(0), 4, IN, 0), Err(ELOOP));
-        assert_eq!(epolls.ready(&files), 0);
+        let ready = |epolls: &Epolls, files: &Mock| {
+            let mut found = Found::NOTHING;
+            [0, 1, 2].map(|instance| epolls.is_ready(instance, &mut found, files))
+        };
+        assert_eq!(ready(&epolls, &files), [false; 3]);
         files.set(3, IN);
-        assert_eq!(epolls.ready(&files), 0b111);
+        assert_eq!(ready(&epolls, &files), [true; 3]);
         assert_eq!(look(&mut epolls, 0, 8, &files), [(IN, 1)]);
         assert_eq!(look(&mut epolls, 0, 8, &files), []);
         files.set(3, IN);
         assert_eq!(look(&mut epolls, 0, 8, &files), [(IN, 1)]);
         // The end of the instance in the middle ends both of its watches.
         epolls.release(1);
-        assert_eq!(epolls.watches.iter().filter(|watch| watch.owner != 0).count(), 1);
+        assert_eq!(epolls.all().count(), 1);
+    }
+
+    #[test]
+    fn only_five_instances_watch_each_other_in_a_row() {
+        let mut epolls = new();
+        for index in [0, 1, 3, 4] {
+            epolls.control(index, ADD, instance(index + 1), 5, IN, 0).unwrap();
+        }
+        // 0, 1, 2 and 3, 4, 5 would be six.
+        assert_eq!(epolls.control(2, ADD, instance(3), 5, IN, 0), Err(ELOOP));
+        epolls.control(2, ADD, instance(4), 5, IN, 0).unwrap();
+        assert_eq!(epolls.control(5, ADD, instance(6), 5, IN, 0), Err(ELOOP));
+    }
+
+    #[test]
+    fn a_look_goes_on_after_the_watch_that_was_next_is_gone() {
+        let (mut epolls, files) = (new(), Mock::default());
+        for index in 0..4 {
+            files.set(index, IN);
+            epolls.control(0, ADD, file(index), index as u32, IN, index as u64).unwrap();
+            epolls.control(INSTANCES - 1, ADD, file(index), index as u32, IN, 10 + index as u64).unwrap();
+        }
+        assert_eq!(look(&mut epolls, 0, 1, &files), [(IN, 0)]);
+        epolls.control(0, DELETE, file(1), 1, 0, 0).unwrap();
+        assert_eq!(look(&mut epolls, 0, 8, &files), [(IN, 2), (IN, 3), (IN, 0)]);
+        // The last one is gone, so the next look starts at the first again.
+        assert_eq!(look(&mut epolls, 0, 2, &files), [(IN, 2), (IN, 3)]);
+        epolls.control(0, DELETE, file(0), 0, 0, 0).unwrap();
+        assert_eq!(look(&mut epolls, 0, 8, &files), [(IN, 2), (IN, 3)]);
+        // The other instance has kept all of its own.
+        assert_eq!(look(&mut epolls, INSTANCES - 1, 8, &files).len(), 4);
+        epolls.forget(file(2));
+        epolls.release(0);
+        assert_eq!(epolls.all().count(), 3);
+        epolls.release(INSTANCES - 1);
+        assert_eq!(epolls.end, 0);
     }
 
     #[test]

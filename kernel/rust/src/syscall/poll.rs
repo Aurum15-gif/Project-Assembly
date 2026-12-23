@@ -167,24 +167,22 @@ pub(super) fn file_readiness(state: u32, events: u16) -> u16 {
 /// Whether waiting calls can go on, seen from outside of their processes.
 #[cfg(target_os = "none")]
 pub(crate) struct Look {
-    /// The `epoll` instances that have something to report, once they are needed: for
-    /// threads without and with signals.
-    instances: [Option<u32>; 2],
+    /// What was found out about `epoll` instances: for threads without and with signals.
+    instances: [super::epoll::Found; 2],
 }
 
 #[cfg(target_os = "none")]
 impl Look {
     pub(crate) const fn new() -> Self {
-        Self { instances: [None; 2] }
+        Self { instances: [super::epoll::Found::NOTHING; 2] }
     }
 
     pub(crate) fn is_due(&mut self, files: &[(u32, u16)], has_signals: bool) -> bool {
         files.iter().any(|&(file, events)| {
             if file & fd_table::FD_EPOLL != 0 {
                 let [without, with] = &mut self.instances;
-                let instances = if has_signals { with } else { without };
-                let ready = *instances.get_or_insert_with(|| super::epoll::ready_instances(has_signals));
-                return super::epoll::is_among(file, ready);
+                let found = if has_signals { with } else { without };
+                return super::epoll::is_ready_outside(file, has_signals, found);
             }
             if super::event_files::is_about_signals(file) {
                 return has_signals;

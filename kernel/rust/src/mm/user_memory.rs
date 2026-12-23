@@ -56,9 +56,27 @@ const FRAME: u64 = 0x000F_FFFF_FFFF_F000;
 
 /// How `IN_FILE` entries are divided. The file system knows fewer files, and they
 /// are shorter.
-const PAGE_BITS: u32 = 30;
+const PAGE_BITS: u32 = 28;
 pub const MOST_FILES: usize = 1 << (40 - PAGE_BITS);
 const MOST_PAGES: u64 = 1 << PAGE_BITS;
+
+/// Some of the files, by their numbers. To ask about many files at once is much
+/// faster than to look for each.
+pub struct FileSet([u64; MOST_FILES / 64]);
+
+impl FileSet {
+    pub const EMPTY: Self = Self([0; MOST_FILES / 64]);
+
+    pub fn add(&mut self, file: usize) {
+        if let Some(bits) = self.0.get_mut(file / 64) {
+            *bits |= 1 << (file % 64);
+        }
+    }
+
+    pub fn has(&self, file: usize) -> bool {
+        self.0.get(file / 64).is_some_and(|bits| bits >> (file % 64) & 1 != 0)
+    }
+}
 /// When a page of a file is read, its neighbors in a group of this size are too.
 const GROUP: u64 = 16;
 
@@ -200,6 +218,58 @@ impl Borrowed {
     }
 }
 
+/// How many pages an address space has, and how many of them are in memory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sizes {
+    root: u64,
+    pub mapped: u64,
+    pub present: u64,
+}
+
+impl Sizes {
+    const NONE: Self = Self { root: 0, mapped: 0, present: 0 };
+}
+
+/// The sizes that somebody has asked for. They are kept right from then on, since
+/// Electron asks for those of all its processes many times a second.
+struct KnownSizes {
+    sizes: [Sizes; KNOWN_SIZES],
+    /// The next one that makes room for another.
+    next: usize,
+    /// The address space that was looked for last, and where its sizes are, if
+    /// they are here.
+    last: (u64, usize),
+}
+
+const KNOWN_SIZES: usize = 64;
+
+impl KnownSizes {
+    const EMPTY: Self = Self { sizes: [Sizes::NONE; KNOWN_SIZES], next: 0, last: (0, 0) };
+
+    fn find(&mut self, root: u64) -> Option<&mut Sizes> {
+        if self.last.0 != root {
+            let place = self.sizes.iter().position(|sizes| sizes.root == root);
+            self.last = (root, place.unwrap_or(KNOWN_SIZES));
+        }
+        self.sizes.get_mut(self.last.1).filter(|sizes| sizes.root == root)
+    }
+
+    fn add(&mut self, sizes: Sizes) {
+        if let Some(place) = self.sizes.get_mut(self.next) {
+            *place = sizes;
+        }
+        self.next = (self.next + 1) % KNOWN_SIZES;
+        self.last = (0, 0);
+    }
+
+    fn forget(&mut self, root: u64) {
+        if let Some(sizes) = self.find(root) {
+            *sizes = Sizes::NONE;
+        }
+        self.last = (0, 0);
+    }
+}
+
 /// The frames processes may use, one bit each; a set bit is in use.
 pub struct FramePool {
     base: u64,
@@ -215,12 +285,14 @@ pub struct FramePool {
     /// How many of them have no descriptor any more.
     closed_files: u32,
     pub borrowed: Borrowed,
+    known_sizes: KnownSizes,
 }
 
 impl FramePool {
     pub const EMPTY: Self = Self { base: 0, count: 0, free: 0, next: 0, used: None,
         shares: None, waiting: [0; MOST_FILES],
-        files: [memory_files::MemoryFile::NONE; MOST_FILES], closed_files: 0, borrowed: Borrowed::EMPTY };
+        files: [memory_files::MemoryFile::NONE; MOST_FILES], closed_files: 0, borrowed: Borrowed::EMPTY,
+        known_sizes: KnownSizes::EMPTY };
 
     /// Take over frames from `base`, all free: as many as `shares` has counts.
     /// `used` has a bit for each.
@@ -242,6 +314,7 @@ impl FramePool {
         self.files.fill(memory_files::MemoryFile::NONE);
         self.closed_files = 0;
         self.borrowed.clear();
+        self.known_sizes = KnownSizes::EMPTY;
     }
 
     /// Whether some page that was not read yet belongs to this file.
@@ -722,7 +795,7 @@ impl<M: Memory> AddressSpace<'_, M> {
                 },
             };
             let old = self.memory.read(slot);
-            self.replace(page, slot, entry);
+            self.replace_area(page, slot, entry, covered);
             self.forget(old);
             page += covered;
         }
@@ -773,12 +846,39 @@ impl<M: Memory> AddressSpace<'_, M> {
     }
 
     fn replace(&mut self, page: u64, slot: u64, entry: u64) {
-        // The processor does not remember entries that are not present.
-        let was_present = self.memory.read(slot) & PRESENT != 0;
+        self.replace_area(page, slot, entry, PAGE);
+    }
+
+    /// Change an entry that is for this many bytes.
+    fn replace_area(&mut self, page: u64, slot: u64, entry: u64, size: u64) {
+        let old = self.memory.read(slot);
         self.memory.write(slot, entry);
-        if was_present {
+        // The processor does not remember entries that are not present.
+        if old & PRESENT != 0 {
             self.memory.flush(page);
         }
+        if let Some(sizes) = self.pool.known_sizes.find(self.root) {
+            let pages = |entry| if is_user(entry, 1) { size / PAGE } else { 0 };
+            let frames = |entry| u64::from(is_user(entry, 1) && frame_of(entry) != 0);
+            sizes.mapped = sizes.mapped + pages(entry) - pages(old);
+            sizes.present = sizes.present + frames(entry) - frames(old);
+        }
+    }
+
+    /// How large the address space is.
+    pub fn sizes(&mut self) -> Sizes {
+        if let Some(sizes) = self.pool.known_sizes.find(self.root) {
+            return *sizes;
+        }
+        let mut sizes = Sizes { root: self.root, ..Sizes::NONE };
+        let mut from = 0;
+        while let Some(region) = self.region(from) {
+            sizes.mapped += (region.end - region.start) / PAGE;
+            sizes.present += region.present;
+            from = region.end;
+        }
+        self.pool.known_sizes.add(sizes);
+        sizes
     }
 
     /// Unmap the page-aligned range. Holes in it are allowed. Without memory for
@@ -797,7 +897,7 @@ impl<M: Memory> AddressSpace<'_, M> {
                     page + PAGE
                 }
                 Slot::Area(slot, _, size) => {
-                    self.memory.write(slot, 0);
+                    self.replace_area(page, slot, 0, size);
                     page + size
                 }
                 Slot::Hole(size) | Slot::Large(size) => (page & !(size - 1)) + size,
@@ -854,11 +954,22 @@ impl<M: Memory> AddressSpace<'_, M> {
     pub fn region(&self, from: u64) -> Option<Region> {
         let mut page = from;
         let mut found: Option<Region> = None;
+        // Where the entry of `page` is, if it is in the same table as the one before.
+        // A browser has some 100,000 pages, and it asks about them all the time.
+        let mut near = 0;
         while page < USER_END {
             let mut next = page + PAGE;
-            let entry = match self.slot(page) {
+            let slot = match near % PAGE {
+                0 => self.slot(page),
+                _ => Slot::Page(near, self.memory.read(near)),
+            };
+            near = 0;
+            let entry = match slot {
                 // The kernel has pages of its own here as well.
-                Slot::Page(_, entry) => if is_user(entry, 1) { entry } else { 0 },
+                Slot::Page(at, entry) => {
+                    near = at + 8;
+                    if is_user(entry, 1) { entry } else { 0 }
+                }
                 Slot::Area(_, entry, size) => {
                     next = (page & !(size - 1)) + size;
                     entry
@@ -1076,6 +1187,7 @@ impl<M: Memory> AddressSpace<'_, M> {
 
     /// Free the process's pages but keep the root and its tables.
     pub fn empty(&mut self, root: u64) {
+        self.pool.known_sizes.forget(root);
         self.empty_table(root, self.levels);
     }
 
@@ -1096,6 +1208,7 @@ impl<M: Memory> AddressSpace<'_, M> {
 
     /// Free an address space that no processor uses any more, with its root.
     pub fn free(&mut self, root: u64) {
+        self.pool.known_sizes.forget(root);
         self.free_table(root, self.levels);
     }
 
@@ -1841,6 +1954,7 @@ pub(crate) mod tests {
 
         // A part can be used, and the rest stays as it is.
         let part = AT + 5 * GIB + 3 * MIB;
+        assert_eq!(space.sizes().mapped, (end - start) / PAGE);
         space.protect(part, part + 3 * PAGE, RW).unwrap();
         assert!(space.accessible(part + PAGE, PAGE, true));
         assert_eq!(space.page_access(part - PAGE), Some(NONE));
@@ -1849,10 +1963,14 @@ pub(crate) mod tests {
         }));
         assert!(space.discard(start, end));
         assert_eq!(space.region(part).unwrap().present, 0);
+        let counted = space.sizes();
+        space.pool.known_sizes.forget(ROOT);
+        assert_eq!(space.sizes(), counted);
 
         let copy = space.duplicate().unwrap();
         space.unmap(start, end).unwrap();
         assert!(space.is_free(start, end));
+        assert_eq!((space.sizes().mapped, space.sizes().present), (0, 0));
         space.root = copy;
         assert!(space.is_mapped(start, end));
         assert_eq!(space.page_access(part), Some(RW));
@@ -2127,6 +2245,12 @@ pub(crate) mod tests {
             for (page, &mapped) in mapped.iter().enumerate() {
                 let frame = FILE_DATA + page as u64 * PAGE;
                 assert_eq!(space.pool.borrowed.is_mapped(frame, frame + 1), mapped);
+            }
+            for &root in &roots {
+                space.root = root;
+                let kept = space.sizes();
+                space.pool.known_sizes.forget(root);
+                assert_eq!(space.sizes(), kept);
             }
         }
     }

@@ -6,7 +6,7 @@
 //!
 //! The low byte says what a descriptor is and whether it closes on `execve`.
 //! Its low three bits also number the pipe, event counter or file, and the
-//! next byte, in a table of its own, holds the rest of that number.
+//! next two bytes, in a table of their own, hold the rest of that number.
 
 pub const NOFILE_LIMIT: usize = 1024;
 pub const FD_CONSOLE: u8 = 1;
@@ -24,26 +24,28 @@ pub const FD_EVENT_FILE: u32 = 0x4000;
 /// A Unix socket, which also has the eventfd bit.
 pub const FD_SOCKET: u32 = 0x2000;
 /// Everything but the close-on-exec flag.
-pub const FD_TYPE_MASK: u32 = 0xff7f;
+pub const FD_TYPE_MASK: u32 = 0xff_ff7f;
+/// The next five bits of the number, and the eight after those.
 const HIGH_INDEX_MASK: u32 = 0x1f00;
+const TOP_INDEX_MASK: u32 = 0xff_0000;
 
 /// Which pipe, event counter or regular file a descriptor stands for. Only
 /// states of existing objects are stored, so this is inside its table.
 pub const fn object_index(state: u32) -> usize {
-    (state & FD_PIPE_INDEX_MASK | (state & HIGH_INDEX_MASK) >> 5) as usize
+    (state & FD_PIPE_INDEX_MASK | (state & HIGH_INDEX_MASK) >> 5 | (state & TOP_INDEX_MASK) >> 8) as usize
 }
 
 /// The bits of a descriptor state that hold this number.
 pub const fn object_bits(index: usize) -> u32 {
     let index = index as u32;
-    index & FD_PIPE_INDEX_MASK | index << 5 & HIGH_INDEX_MASK
+    index & FD_PIPE_INDEX_MASK | index << 5 & HIGH_INDEX_MASK | index << 8 & TOP_INDEX_MASK
 }
 
 /// The row of an open directory. The directory bit takes one of the three low
 /// index bits, so directories have a numbering of their own: the first four
 /// have the first rows, and the others follow the regular files.
 pub const fn directory_row(state: u32) -> usize {
-    directory_row_of((state & 3 | (state & HIGH_INDEX_MASK) >> 6) as usize)
+    directory_row_of((state & 3 | (state & HIGH_INDEX_MASK) >> 6 | (state & TOP_INDEX_MASK) >> 9) as usize)
 }
 
 pub const fn directory_row_of(number: usize) -> usize {
@@ -53,11 +55,11 @@ pub const fn directory_row_of(number: usize) -> usize {
 /// The bits of a descriptor state that hold a directory's number.
 pub const fn directory_bits(number: usize) -> u32 {
     let number = number as u32;
-    number & 3 | number << 6 & HIGH_INDEX_MASK
+    number & 3 | number << 6 & HIGH_INDEX_MASK | number << 9 & TOP_INDEX_MASK
 }
 
-const _: () = assert!(PIPE_COUNT <= 256 && EVENTFD_COUNT <= 256 && FILE_FD_END <= 256);
-const _: () = assert!(DIRECTORY_FD_COUNT >= FILE_FD_BASE && DIRECTORY_FD_COUNT <= 128);
+const _: () = assert!(PIPE_COUNT <= 1 << 16 && EVENTFD_COUNT <= 1 << 16 && FILE_FD_END <= 1 << 16);
+const _: () = assert!(DIRECTORY_FD_COUNT >= FILE_FD_BASE && DIRECTORY_FD_COUNT <= 1 << 15);
 pub const FD_EVENTFD: u32 = 0x40;
 /// A device without a description of its own; the low bits say which one.
 /// No pipe descriptor has both pipe bits, so this pattern is free.
@@ -81,10 +83,10 @@ pub const fn is_terminal(state: u32) -> bool {
 }
 
 /// How many directories may be open at once in the whole system.
-pub const DIRECTORY_FD_COUNT: usize = 64;
+pub const DIRECTORY_FD_COUNT: usize = 256;
 /// The rows of the regular files.
 pub const FILE_FD_BASE: usize = 4;
-pub const FILE_FD_END: usize = 256;
+pub const FILE_FD_END: usize = 2048;
 pub const EXT4_FD_COUNT: usize = FILE_FD_END + DIRECTORY_FD_COUNT - FILE_FD_BASE;
 pub const EXT4_FD_SIZE: usize = 32;
 pub const EXT4_FD_REFS_OFFSET: usize = 8;
@@ -102,7 +104,7 @@ pub const PIPE_READERS_OFFSET: usize = 8;
 pub const PIPE_WRITERS_OFFSET: usize = 9;
 pub const PIPE_IN_USE_OFFSET: usize = 11;
 
-pub const EVENTFD_COUNT: usize = 256;
+pub const EVENTFD_COUNT: usize = 2048;
 pub const EVENTFD_SIZE: usize = 16;
 pub const EVENTFD_REFS_OFFSET: usize = 8;
 pub const EVENTFD_FLAGS_OFFSET: usize = 12;
@@ -148,10 +150,10 @@ fn fd_table_pointer() -> *mut u8 {
     address!(kernel_user_fd_xor, *mut u8)
 }
 
-/// The second byte of every descriptor state, for each process its own.
+/// The second and third byte of every descriptor state, for each process its own.
 #[inline]
-pub(crate) fn high_table_pointer() -> *mut u8 {
-    address!(kernel_user_fd_high, *mut u8)
+pub(crate) fn high_table_pointer() -> *mut u16 {
+    address!(kernel_user_fd_high, *mut u16)
 }
 
 #[inline]
@@ -252,7 +254,7 @@ pub(super) fn state_of(process: &crate::process::Process, fd: u32) -> u32 {
     let stored = unsafe { processes::variable::<u8>(process, fd_table_pointer() as u64 + u64::from(fd)) };
     // SAFETY: the other bytes of a process that does not run are in this frame.
     let high = unsafe {
-        (crate::mm::user_memory::kernel::alias(process.descriptors) as *const u8).add(fd as usize).read()
+        (crate::mm::user_memory::kernel::alias(process.descriptors) as *const u16).add(fd as usize).read()
     };
     stored.map_or(0, |stored| u32::from(decode_state(u64::from(fd), stored)) | u32::from(high) << 8)
 }
@@ -267,7 +269,7 @@ pub extern "sysv64" fn kernel_user_fd_store_impl(fd: u64, state: u32) {
     // SAFETY: the bound check above proves the table index is in range.
     unsafe {
         write_encoded(fd as usize, encoded);
-        high_table_pointer().add(fd as usize).write_volatile((state >> 8) as u8);
+        high_table_pointer().add(fd as usize).write_volatile((state >> 8) as u16);
     }
 }
 
@@ -923,7 +925,7 @@ mod tests {
 
     #[test]
     fn object_numbers_beyond_the_low_byte_leave_the_kind_alone() {
-        for index in [0, 7, 8, 31, 63, 255] {
+        for index in [0, 7, 8, 31, 63, 255, 256, 2047, 65535] {
             for kind in [FD_EVENTFD, FD_PIPE_READ, FD_PIPE_WRITE, FD_EXT4_READ] {
                 let state = kind | object_bits(index) | 0x80;
                 assert_eq!(object_index(state), index);

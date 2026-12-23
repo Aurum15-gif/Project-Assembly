@@ -45,7 +45,7 @@ fn times_after(machine: &Machine, touch: extern "sysv64" fn(*mut u8), offset: us
     const EPOCH: u64 = 1_700_000_000;
     machine.set_clock(1_000_000_000, EPOCH);
     const HEADER: usize = 56;
-    const TIMES: usize = HEADER + 512 * 64;
+    const TIMES: usize = HEADER + crate::disk::ROWS * 64;
     // SAFETY: the machine is held, and both rows are inside the table.
     let (row, times) = unsafe {
         (&raw mut kernel::ext4_snapshot_dirty_rows).write_bytes(0, 1);

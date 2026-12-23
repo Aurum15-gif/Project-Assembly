@@ -6,13 +6,14 @@
 //! * `ext4_decode_row_metadata` fills a row from an inode on the disk.
 //! * `ext4_discover_*_row` give an inode that a directory names a row.
 
+use crate::mm::user_memory::FileSet;
 use crate::syscall::fd_table;
 
 pub const KIND_DIRECTORY: u32 = 2;
 pub const KIND_SYMLINK: u32 = 7;
 /// Files and directories whose metadata is in memory at once. A desktop has
-/// some hundred libraries in use.
-pub const MAX_NODES: u32 = 512;
+/// some hundred libraries in use, and browsers as many files that they share.
+pub const MAX_NODES: u32 = 2048;
 pub const NODE_SIZE: u64 = 64;
 
 pub mod node {
@@ -783,8 +784,39 @@ pub unsafe extern "sysv64" fn ext4_snapshot_reusable_row() -> u64 {
     let nodes = namespace + NAMESPACE_NODES;
     let mut rows = (0..u64::from(count)).map(|index| nodes + index * NODE_SIZE);
     // SAFETY: every address comes from the checked prefix of the row table.
-    rows.find(|&row| unsafe { r32(row + node::INODE) == 0 || is_unused(nodes, count, row) })
+    let used = unsafe { files_in_use(nodes) };
+    // SAFETY: as above.
+    rows.find(|&row| unsafe { r32(row + node::INODE) == 0 || is_unused(nodes, count, row, &used) })
         .unwrap_or(0)
+}
+
+/// The rows of the files that descriptors, working directories and the records of the
+/// processes hold. `is_held` tells the rest.
+///
+/// # Safety
+/// The caller serializes the namespace, the descriptors and the processes.
+pub(super) unsafe fn files_in_use(nodes: u64) -> FileSet {
+    #[cfg(target_os = "none")]
+    let mut used = crate::process::kernel::mapped_files();
+    #[cfg(not(target_os = "none"))]
+    let mut used = FileSet::EMPTY;
+    // SAFETY: guaranteed by the caller.
+    for held in held_directories().chain(unsafe { open_ext4_rows() }) {
+        if let Some(index) = row_index(nodes, held) {
+            used.add(index);
+        }
+    }
+    used
+}
+
+/// Whether a descriptor, a mapping or a process holds this row's file.
+///
+/// # Safety
+/// As for `files_in_use`, which found `used`. The row is published.
+unsafe fn is_held(nodes: u64, row: u64, used: &FileSet) -> bool {
+    row_index(nodes, row).is_none_or(|index| used.has(index))
+        // SAFETY: guaranteed by the caller.
+        || unsafe { super::ext4_user::is_mapped_unrecorded(row) }
 }
 
 /// Whether a row belongs to a deleted file that nobody can reach any more.
@@ -792,14 +824,12 @@ pub unsafe extern "sysv64" fn ext4_snapshot_reusable_row() -> u64 {
 /// # Safety
 /// The row is one of the first `count` in the live table at `nodes`, and the
 /// system call owns the namespace, descriptors and working directories.
-unsafe fn is_unused(nodes: u64, count: u32, row: u64) -> bool {
+pub(super) unsafe fn is_unused(nodes: u64, count: u32, row: u64, used: &FileSet) -> bool {
     // SAFETY: the rows are live. Pointers read from descriptors and parents
     // are compared for equality only.
     unsafe {
         if r32(row + node::INODE) < 11 || r32(row + node::NLINK) != 0
-            || held_directories().any(|held| held == row)
-            || open_ext4_rows().any(|held| held == row)
-            || super::ext4_user::is_mapped(row)
+            || is_held(nodes, row, used)
         {
             return false;
         }
@@ -812,24 +842,11 @@ unsafe fn is_unused(nodes: u64, count: u32, row: u64) -> bool {
     }
 }
 
-/// Whether nobody can reach the deleted file of this row any more.
-///
-/// # Safety
-/// The row is published. The caller serializes the namespace, the descriptors
-/// and the processes, on a process's page tables.
-pub(super) unsafe fn is_forgotten(row: u64) -> bool {
-    let namespace = address!(ext4_namespace, *const u8) as u64;
-    // SAFETY: resident words, and the caller's contract.
-    unsafe {
-        let count = r32(namespace + NAMESPACE_COUNT).min(MAX_NODES);
-        is_unused(namespace + NAMESPACE_NODES, count, row)
-    }
-}
-
 /// Release the contents of a row, which the caller does not need any more.
 ///
 /// # Safety
-/// As for `is_forgotten`. Nothing points into the contents.
+/// The row is published. The caller serializes the namespace, the descriptors
+/// and the processes, on a process's page tables. Nothing points into the contents.
 unsafe fn release_contents(namespace: u64, index: usize) {
     let row = namespace + NAMESPACE_NODES + index as u64 * NODE_SIZE;
     // SAFETY: the caller bounds the index of both tables.
@@ -853,7 +870,7 @@ unsafe fn release_contents(namespace: u64, index: usize) {
 /// files become free.
 ///
 /// # Safety
-/// As for `is_forgotten`. The caller does not use the contents of a file, and
+/// As for `release_contents`. The caller does not use the contents of a file, and
 /// with `everything` no row at all, except for the row `kept`.
 pub(super) unsafe fn release_saved(kept: u64, everything: bool) {
     const SOCKET: u8 = 6;
@@ -863,8 +880,10 @@ pub(super) unsafe fn release_saved(kept: u64, everything: bool) {
     let namespace = address!(ext4_namespace, *const u8) as u64;
     // SAFETY: as above; count bounds the tables of rows.
     unsafe {
-        let count = r32(namespace + NAMESPACE_COUNT).min(MAX_NODES) as usize;
-        for index in 0..count {
+        let count = r32(namespace + NAMESPACE_COUNT).min(MAX_NODES);
+        let nodes = namespace + NAMESPACE_NODES;
+        let used = files_in_use(nodes);
+        for index in 0..count as usize {
             let row = namespace + NAMESPACE_NODES + index as u64 * NODE_SIZE;
             let pins = address!(EXT4_SHARED_MAPPING_PINS, *mut u8).add(index);
             let (inode, kind) = (r32(row + node::INODE), r32(row + node::KIND));
@@ -877,15 +896,13 @@ pub(super) unsafe fn release_saved(kept: u64, everything: bool) {
                 continue;
             }
             if r32(row + node::NLINK) == 0 {
-                if everything && is_forgotten(row) {
+                if everything && is_unused(nodes, count, row, &used) {
                     release_contents(namespace, index);
                     clear_reclaim_slot(namespace, row, index as u64);
                 }
                 continue;
             }
-            if r64(row + node::DATA) == 0 || held_directories().any(|held| held == row)
-                || in_use(row)
-            {
+            if r64(row + node::DATA) == 0 || is_held(nodes, row, &used) {
                 continue;
             }
             if kind == KIND_DIRECTORY {
@@ -918,9 +935,11 @@ pub(super) unsafe fn release_unused_files() {
         if count > MAX_NODES {
             return;
         }
+        let nodes = namespace + NAMESPACE_NODES;
+        let used = files_in_use(nodes);
         for index in 0..count as usize {
-            let row = namespace + NAMESPACE_NODES + index as u64 * NODE_SIZE;
-            if r32(row + node::KIND) != 1 || !is_forgotten(row) {
+            let row = nodes + index as u64 * NODE_SIZE;
+            if r32(row + node::KIND) != 1 || !is_unused(nodes, count, row, &used) {
                 continue;
             }
             release_contents(namespace, index);
@@ -982,7 +1001,7 @@ static mut EXT4_RECLAIM_PAUSE: u32 = 0;
 /// how many are free now.
 ///
 /// # Safety
-/// As for `is_forgotten`, with no save in progress.
+/// As for `release_contents`, with no save in progress.
 unsafe fn reclaim_unprotected_rows(namespace: u64) -> u32 {
     let nodes = namespace + NAMESPACE_NODES;
     let protected = address!(ext4_reclaim_protected, *mut u8);

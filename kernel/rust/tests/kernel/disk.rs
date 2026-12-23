@@ -261,7 +261,7 @@ impl Disk {
             capacity: 0,
             used: 0,
             block_size: size as u32,
-            inode_count: 2000,
+            inode_count: 4000,
             has_filetype: 1,
             ro_compat: 0,
             read_inode: read_inode as *const () as u64,

@@ -12,7 +12,7 @@ use crate::net::{kernel as network, packet::End};
 #[cfg(target_os = "none")]
 use crate::net::stack::Arrival;
 
-const SOCKETS: usize = 256;
+const SOCKETS: usize = 1024;
 const BATCHES: usize = 32;
 /// The most files that one message may carry.
 const BATCH: usize = 28;
@@ -312,7 +312,7 @@ struct Sockets {
     batches: [Batch; BATCHES],
 }
 
-const _: () = assert!(SOCKETS <= 256);
+const _: () = assert!(SOCKETS <= 1 << 16);
 
 impl Sockets {
     const NEW: Self = Self { list: [Socket::FREE; SOCKETS], batches: [Batch::FREE; BATCHES] };

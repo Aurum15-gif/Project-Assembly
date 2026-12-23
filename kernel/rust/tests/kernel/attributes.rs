@@ -2,7 +2,7 @@
 
 use project_rust_kernel::host as kernel;
 
-use crate::disk::{Row, DIRECTORY, FILE, LINK, ROOT};
+use crate::disk::{Row, DIRECTORY, FILE, LINK, ROOT, ROWS};
 use crate::machine::*;
 use crate::mount::{refused, Mount, CHILD, DATA, EPOCH, METADATA, UNTOUCHED};
 use kernel::fd_table::{FD_CONSOLE, FD_EVENTFD, FD_PIPE_READ, FD_PIPE_WRITE};
@@ -287,7 +287,7 @@ fn odd_file() -> (Mount, u64, Told) {
         };
     });
     let times = [(-5, 901), (202, 87), (303, 65)];
-    let table = mount.address(crate::disk::ROWS) as *mut [(i64, u64); 3];
+    let table = mount.address(ROWS) as *mut [(i64, u64); 3];
     // SAFETY: the times of all rows are behind the rows.
     unsafe { table.add(mount.index(CHILD)).write(times) };
     let told = Told { device: (0, 0), inode: CHILD.into(), links: 2, row: mount.file(CHILD), block: 1024, times };
@@ -402,7 +402,7 @@ fn each_call_for_times_has_its_own_unit() {
     assert_eq!(times(&mount)[..2], [(123, 0), (456, 0)]);
     calls!(mount; 0 => UTIMES(path, mount.words(&[789, 123_456, 987, 654_321])););
     assert_eq!(times(&mount)[..2], [(789, 123_456_000), (987, 654_321_000)]);
-    set! { kernel_user_snapshot_dirty = 0; ext4_snapshot_dirty_rows = [0; 512]; }
+    set! { kernel_user_snapshot_dirty = 0; ext4_snapshot_dirty_rows = [0; ROWS]; }
     calls!(mount; 0 => UTIMENSAT(HERE, path, mount.words(&[0, UTIME_OMIT, 345, 678]), 0););
     assert_eq!(times(&mount)[..2], [(789, 123_456_000), (345, 678)]);
     assert_eq!((mount.changed(CHILD), seen!(kernel_user_snapshot_dirty)), (METADATA, 2));
