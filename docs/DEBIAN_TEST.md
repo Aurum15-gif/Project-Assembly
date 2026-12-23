@@ -14,15 +14,16 @@ The fixture is cached at `.debian-fixture/nvme-ext4-debian.img` outside
 build outputs, not this fixture; remove the cache separately when desired.
 If an image was generated before M474, move it out of build before rebuilding.
 
-The 1 GiB ext4 fixture uses Debian bookworm amd64 minbase at archive snapshot
-20250115T000000Z, with stock sysvinit, getty, login, shell, udev and weston binaries. Only
+The 2 GiB ext4 fixture uses Debian bookworm amd64 minbase at archive snapshot
+20250115T000000Z, with stock sysvinit, getty, login, shell, udev, weston and Firefox ESR binaries. Only
 the fixture configuration is changed: /init points to /sbin/init, inittab
 runs `/etc/device-news` and starts a serial getty, and a disposable non-root
 account is provisioned. `device-news` lets `udevadm monitor` listen for news about
 the screen while `udevadm trigger` announces all devices. Then it starts
 Debian's udev service and lets it look at the screen, the keyboard and the mouse. `/etc/window` starts
 the Wayland compositor weston as root, with software drawing, and a program that
-draws in a window all the time.
+draws in a window all the time. When the test names a page in `/tmp/page`, Firefox
+takes that program's place.
 `/etc/resolv.conf` leads to `/proc/net/pnp`, where the kernel names the name servers.
 The image pins the package source and filesystem geometry/IDs, but password
 salt and host-tool-generated metadata are not byte-reproducible. Do not
@@ -47,7 +48,12 @@ NOT_PULLED_OUT. Last, `/etc/resolv.conf` must name QEMU's name server, and a pro
 sends a UDP datagram to the harness and prints the answer; if that fails, the test
 ends with NO_NETWORK. Then `curl` gets the certificate of a server in the harness,
 downloads 8 MB from it with HTTPS and sends them back; both sides compare the
-contents, and a difference ends the test with NO_DOWNLOAD. Finally `curl` tries
+contents, and a difference ends the test with NO_DOWNLOAD. Then Firefox opens a page
+of the harness. The page's script asks the harness for a color, a new one in each
+test, and the middle of the screen must take exactly this color within five
+minutes (`--page-timeout`); if not, the test ends with NO_PAGE. By then some minutes have passed, and the
+guest's clock must still be right to about a second; if not, the test ends with
+WRONG_CLOCK. Finally `curl` tries
 `https://example.com`. The harness prints whether that worked, and if not what `curl` said, but the result of
 the test does not depend on it, because the internet can fail.
 Kernel READY alone, a timeout, a failed login, or a missing fixture fails.

@@ -735,6 +735,73 @@ fn check_handles() -> ! {
     exit(0)
 }
 
+/// Two processes agree on who may use a file, and on parts of it.
+fn check_locks() -> ! {
+    const FLOCK: u64 = 73;
+    const O_RDWR: u64 = 2;
+    const ALONE: u64 = 2;
+    const AT_ONCE: u64 = 4;
+    const LOOK: u64 = 5;
+    const SET: u64 = 6;
+    const SET_AND_WAIT: u64 = 7;
+    const SET_FOR_FILE: u64 = 37;
+    const FOR_WRITING: u64 = 1;
+    const FREE: u64 = 2;
+    let path = c"/hello.txt".as_ptr() as u64;
+    let open = || {
+        let file = call(OPEN, [path, O_RDWR, 0, 0, 0, 0]);
+        require(file > 2, 210);
+        file as u64
+    };
+    let ask = |file: u64, command: u64, kind: u64, start: u64, length: u64| {
+        let mut record = [kind, start, length, 0];
+        let result = call(FCNTL, [file, command, record.as_mut_ptr() as u64, 0, 0, 0]);
+        core::hint::black_box(&mut record);
+        (result, record)
+    };
+    let lock = |file, command, kind, start, length| ask(file, command, kind, start, length).0;
+    let whole = |file: u64, operation: u64| call(FLOCK, [file, operation, 0, 0, 0, 0]);
+    let mut pipe = [0u32; 2];
+    require(call(PIPE, [pipe.as_mut_ptr() as u64, 0, 0, 0, 0, 0]) == 0, 211);
+    let [end, start] = pipe.map(u64::from);
+    let (file, other) = (open(), open());
+    require(lock(file, SET, FOR_WRITING, 0, 10) == 0, 212);
+    require(lock(file, SET_FOR_FILE, FOR_WRITING, 20, 10) == 0, 213);
+    require(lock(other, SET_FOR_FILE, FOR_WRITING, 25, 1) == EAGAIN, 214);
+    require(whole(file, ALONE) == 0 && whole(other, ALONE | AT_ONCE) == EAGAIN, 215);
+    let own = number(GETPID);
+    let child = call(FORK, [0; 6]);
+    require(child >= 0, 216);
+    if child == 0 {
+        // The child has the same open files, but none of the process's locks.
+        require(whole(file, ALONE | AT_ONCE) == 0, 217);
+        require(lock(file, SET, FOR_WRITING, 9, 1) == EAGAIN, 218);
+        let (result, record) = ask(file, LOOK, FOR_WRITING, 5, 0);
+        require(result == 0 && record == [1, 0, 10, own], 219);
+        require(ask(file, LOOK, FOR_WRITING, 10, 5).1[0] & 0xffff == FREE, 220);
+        require(call(WRITE, [start, path, 1, 0, 0, 0]) == 1, 221);
+        // The parent frees the bytes while this waits.
+        require(lock(file, SET_AND_WAIT, FOR_WRITING, 0, 10) == 0, 222);
+        exit(0);
+    }
+    let mut byte = 0u8;
+    require(call(READ, [end, &raw mut byte as u64, 1, 0, 0, 0]) == 1, 223);
+    // Closing any descriptor of the file ends the process's locks.
+    let third = open();
+    require(call(CLOSE, [third, 0, 0, 0, 0, 0]) == 0, 224);
+    let mut status = 0u32;
+    require(call(WAIT4, [child as u64, &raw mut status as u64, 0, 0, 0, 0]) == child, 225);
+    core::hint::black_box(&mut status);
+    if status != 0 {
+        exit(u64::from(status >> 8));
+    }
+    require(lock(file, SET, FOR_WRITING, 0, 10) == 0, 226);
+    require(call(CLOSE, [file, 0, 0, 0, 0, 0]) == 0, 227);
+    require(whole(other, ALONE | AT_ONCE) == 0, 228);
+    require(lock(other, SET_FOR_FILE, FOR_WRITING, 25, 1) == 0, 229);
+    exit(0)
+}
+
 /// A timer and a signal wake a program that waits for both.
 fn check_event_files() -> ! {
     const IN: u32 = 1;
@@ -1020,6 +1087,7 @@ extern "sysv64" fn run(stack: *const u64) -> ! {
         b'h' => check_handles(),
         b'o' => open_many_files(),
         b'c' => check_alarm(),
+        b'k' => check_locks(),
         b'g' => share_deleted_file(),
         b'd' => draw(),
         b'f' => loop {

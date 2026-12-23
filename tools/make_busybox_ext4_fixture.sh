@@ -93,6 +93,9 @@ test $code -eq 0 || { echo "epoll check $code failed"; exit 63; }
 /tests/thread notices
 code=$?
 test $code -eq 0 || { echo "timer and signal check $code failed"; exit 64; }
+/tests/thread keep-locks
+code=$?
+test $code -eq 0 || { echo "file lock check $code failed"; exit 108; }
 /tests/thread sockets
 code=$?
 test $code -eq 0 || { echo "socket check $code failed"; exit 65; }

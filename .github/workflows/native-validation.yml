@@ -189,7 +189,7 @@ jobs:
         id: debian-test
         if: ${{ !cancelled() && steps.qemu-boot.outcome == 'success' }}
         continue-on-error: true
-        timeout-minutes: 15
+        timeout-minutes: 25
         env:
           PA_DEBIAN_IMAGE: ${{ vars.PA_DEBIAN_IMAGE }}
         run: |

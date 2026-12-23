@@ -273,9 +273,10 @@ Rust dispatches `reboot`, reading the effective capability snapshot and
 updating the shared Ctrl-Alt-Del policy byte; hardware restart and shutdown
 remain unsupported.
 
-Rust dispatches flock to the descriptor validation and shared/exclusive/unlock
-operation handler, including nonblocking variants; the one-task model grants
-supported locks immediately.
+Programs can lock files against each other (`kernel/rust/src/syscall/locks.rs`):
+whole files with `flock`, and ranges of bytes with `fcntl`, for a process or for
+an open file. 512 locks can exist at once. A wait in a circle is not found: the
+programs then wait until one of them is ended.
 
 `mmap`, `munmap`, `mprotect`, `mremap` and `MADV_DONTNEED` change the
 running process's mappings. Mappings can be anonymous or hold a regular file,
@@ -437,7 +438,7 @@ milliseconds is over; the local APIC timer interrupts programs that make no
 system calls. `wait4` and `waitid`
 collect ended children, children of an ended process go to the first one, and
 blocking reads and writes of pipes and eventfds wait for the other side. Up to
-32 pipes and 64 eventfds can exist at once in the whole system. `epoll`
+256 pipes and 256 eventfds can exist at once in the whole system. `epoll`
 (`kernel/rust/src/syscall/epoll.rs`) watches them, the terminal and other
 `epoll` instances, with level, edge and one-shot reports, and also `timerfd`
 and `signalfd` (`kernel/rust/src/syscall/event_files.rs`, 32 in all). Unix
@@ -590,10 +591,10 @@ them, so each is built with the first item that does:
   devices; changing the working directory to `/proc` or `/sys`, and paths that go on
   behind links such as `/proc/self/cwd`; `mount` for all three; opening files with `O_PATH`
   that are not directories, except in `/sys` and `/proc`.
-- **Files:** extended attributes (no file has any), and locks on parts of files
-  (`fcntl`), which databases such as SQLite use.
+- **Files:** extended attributes (no file has any).
 - **Threads and futex:** `clone3`, futexes with priority inheritance, wake-ups
-  for `futex_waitv` and `futex_requeue`, user and group ids of a single thread.
+  for `futex_waitv` and `futex_requeue`, `sched_getattr`,
+  user and group ids and the priority of a single thread.
 - **ext4 writes that change size:** create, extend and truncate files on disk
   (only in-place overwrite exists).
 
@@ -644,11 +645,14 @@ it has not been tried.
 
 ### 4. Firefox
 
-Without a window and without its sandbox, Firefox 136 draws a page into a picture
-file; no automatic test covers this yet. Missing: a window in weston, a page from the
-network, the sandbox (`seccomp`, user namespaces), and the locks on files from item 1.
+Firefox shows a page from the network in a weston window and runs its script. It
+runs as root and without its sandbox, because the kernel has no `seccomp` and no user
+namespaces: it is not safe for browsing yet. Its settings and history last only until
+the computer is turned off, and `fsync` fails for them, because new files are not
+written to the disk. Without hardware virtualization it takes more than a minute to start.
 
 **Test:** Firefox loads a page in QEMU (virtio-gpu, software rendering).
+`make debian-test` does this.
 
 ### 5. Audio
 

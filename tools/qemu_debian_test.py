@@ -26,7 +26,7 @@ from qemu_boot_test import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
-IMAGE_SIZE = 1024 * 1024 * 1024
+IMAGE_SIZE = 2 * 1024 * 1024 * 1024
 LOGIN = re.compile(rb"(?:^|\n)(?:[^\r\n]* )?login: *$", re.M)
 PASSWORD = re.compile(rb"(?:^|\n)Password: *$", re.M)
 SHELL = re.compile(rb"(?:^|\n)[^\r\n]*\$ *$", re.M)
@@ -117,6 +117,23 @@ INTERNET = (
     b" printf 'PA_DEBIAN_%s\\n' INTERNET\n"
 )
 
+# {now} is the time in milliseconds shortly before the program looks. QEMU's clock
+# chip, which the kernel reads once at the start, can itself be a second behind.
+CLOCK = (
+    "ahead=$(($(date +%s%N) / 1000000 - {now})); echo \"the clock is $ahead ms ahead\";"
+    " test $ahead -gt -1200 && test $ahead -lt 10000 && printf 'PA_DEBIAN_%s\\n' CLOCK\n"
+)
+
+BROWSE = (
+    "echo http://10.0.2.2:{port}/ > /tmp/address && mv /tmp/address /tmp/page && printf 'PA_DEBIAN_%s\\n' BROWSE\n"
+)
+PAGE = b"""<!DOCTYPE html><title>Test page</title><body style="background: red">
+<h1>This page takes its color from the server</h1>
+<script>
+fetch("/color").then(answer => answer.text()).then(color => document.body.style.background = color)
+</script>
+"""
+
 FILE = b"".join(hashlib.sha256(str(number).encode()).digest() for number in range(250_000))
 
 
@@ -141,6 +158,20 @@ class FileServer(http.server.BaseHTTPRequestHandler):
 
     def log_message(self, *_: object) -> None:
         pass
+
+
+class PageServer(FileServer):
+    """Gives out a page, whose script asks for its color."""
+
+    color = b"#000000"
+
+    def do_GET(self) -> None:
+        self.send_response(200)
+        body, kind = (PAGE, "text/html") if self.path == "/" else (self.color, "text/plain")
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
 
 def start_file_servers(directory: Path) -> list[http.server.ThreadingHTTPServer]:
@@ -172,26 +203,41 @@ def answer_datagrams(server: socket.socket) -> None:
         server.sendto(data[::-1], sender)
 
 
+def middle_of(picture: bytes) -> list[bytes] | str:
+    """The 100 by 100 pixels in the middle of a picture (PPM), or what is wrong with it."""
+    fields = picture.split(maxsplit=4)[:4]
+    if len(fields) < 4 or fields[0] != b"P6" or fields[3] != b"255":
+        return "there is no picture"
+    width, height = int(fields[1]), int(fields[2])
+    pixels = picture[-width * height * 3:]
+    if width < 100 or height < 100 or len(pixels) != width * height * 3:
+        return "the picture is not complete"
+    return [
+        pixels[(line * width + column) * 3:(line * width + column + 1) * 3]
+        for line in range(height // 2 - 50, height // 2 + 50)
+        for column in range(width // 2 - 50, width // 2 + 50)
+    ]
+
+
 def window_fault(first: bytes, second: bytes) -> str | None:
-    """Why two pictures (PPM) of the screen do not show the window, which changes all the time."""
-    middles = []
-    for picture in (first, second):
-        fields = picture.split(maxsplit=4)[:4]
-        if len(fields) < 4 or fields[0] != b"P6" or fields[3] != b"255":
-            return "there is no picture"
-        width, height = int(fields[1]), int(fields[2])
-        pixels = picture[-width * height * 3:]
-        if width < 100 or height < 100 or len(pixels) != width * height * 3:
-            return "the picture is not complete"
-        middle = b""
-        for line in range(height // 2 - 50, height // 2 + 50):
-            start = (line * width + width // 2 - 50) * 3
-            middle += pixels[start:start + 300]
-        middles.append(middle)
-    colors = {middles[0][at:at + 3] for at in range(0, len(middles[0]), 3)}
-    if len(colors) < 50:
-        return f"the middle of the screen has only {len(colors)} colors"
+    """Why two pictures of the screen do not show the window, which changes all the time."""
+    middles = [middle_of(first), middle_of(second)]
+    for middle in middles:
+        if isinstance(middle, str):
+            return middle
+    colors = len(set(middles[0]))
+    if colors < 50:
+        return f"the middle of the screen has only {colors} colors"
     return "the window does not change" if middles[0] == middles[1] else None
+
+
+def page_fault(picture: bytes, color: bytes) -> str | None:
+    """Why a picture of the screen does not show the page, whose script took this color."""
+    middle = middle_of(picture)
+    if isinstance(middle, str):
+        return middle
+    colors = {b"#" + pixel.hex().encode() for pixel in middle}
+    return None if colors == {color} else f"the middle has {len(colors)} colors, such as {min(colors).decode()}"
 
 
 def tell_qemu(monitor: Path, order: str) -> None:
@@ -286,6 +332,8 @@ def run(args: argparse.Namespace) -> str:
         monitor = directory / "monitor"
         command[command.index("-monitor") + 1] = f"unix:{monitor},server=on,wait=off"
         session = LoginSession()
+        # A certificate made later would not be valid yet if the guest's clock is a little behind.
+        servers = start_file_servers(directory)
         with args.serial_log.open("wb") as serial, args.stderr_log.open("wb") as stderr:
             process = subprocess.Popen(
                 command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr,
@@ -370,20 +418,33 @@ def run(args: argparse.Namespace) -> str:
                         request = NETWORK.replace("{port}", str(server.getsockname()[1])).encode()
                         if not answers(request, [b"PA_DEBIAN_NETWORK"], 60):
                             return "NO_NETWORK"
-                    servers = start_file_servers(directory)
-                    try:
-                        plain, secret = (str(server.server_address[1]) for server in servers)
-                        request = DOWNLOAD.replace("{plain}", plain).replace("{secret}", secret).encode()
-                        digest = hashlib.sha256(FILE).hexdigest().encode() + b"  -"
-                        wanted = [digest, b"the same file came back", b"PA_DEBIAN_DOWNLOAD"]
+                    plain, secret = (str(server.server_address[1]) for server in servers)
+                    request = DOWNLOAD.replace("{plain}", plain).replace("{secret}", secret).encode()
+                    digest = hashlib.sha256(FILE).hexdigest().encode() + b"  -"
+                    wanted = [digest, b"the same file came back", b"PA_DEBIAN_DOWNLOAD"]
+                    start = time.monotonic()
+                    if not answers(request, wanted, 240):
+                        return "NO_DOWNLOAD"
+                    print(f"8 MB there and back through TLS: {time.monotonic() - start:.1f} s")
+                    PageServer.color = b"#" + os.urandom(3).hex().encode()
+                    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), PageServer) as server:
+                        threading.Thread(target=server.serve_forever, daemon=True).start()
+                        request = BROWSE.replace("{port}", str(server.server_address[1])).encode()
                         start = time.monotonic()
-                        if not answers(request, wanted, 240):
-                            return "NO_DOWNLOAD"
-                        print(f"8 MB there and back through TLS: {time.monotonic() - start:.1f} s")
-                    finally:
-                        for server in servers:
-                            server.shutdown()
-                            server.server_close()
+                        fault = "the shell did not answer"
+                        if answers(request, [b"PA_DEBIAN_BROWSE"], 20):
+                            while fault is not None and time.monotonic() < start + args.page_timeout:
+                                time.sleep(2)
+                                fault = page_fault(take_picture(monitor, directory / "screen.ppm"), PageServer.color)
+                        server.shutdown()
+                    if fault is not None:
+                        print(f"Firefox does not show the page: {fault}")
+                        show_window_log()
+                        return "NO_PAGE"
+                    # By now a clock with a wrong speed is wrong, too.
+                    if not answers(CLOCK.replace("{now}", str(int(time.time() * 1000))).encode(), [b"PA_DEBIAN_CLOCK"], 20):
+                        return "WRONG_CLOCK"
+                    print(f"Firefox started and showed the page after {time.monotonic() - start:.1f} s")
                     title = b"<title>Example Domain</title>"
                     reached = answers(INTERNET, [title, b"PA_DEBIAN_INTERNET"], 40)
                     print(f"https://example.com: {'reached' if reached else 'not reached'}")
@@ -392,6 +453,9 @@ def run(args: argparse.Namespace) -> str:
                 return "READY"
             finally:
                 _stop_process(process)
+                for server in servers:
+                    server.shutdown()
+                    server.server_close()
 
 
 def main() -> int:
@@ -404,6 +468,7 @@ def main() -> int:
     parser.add_argument("--serial-log", type=Path, default=ROOT / "build/debian-test.serial.log")
     parser.add_argument("--stderr-log", type=Path, default=ROOT / "build/debian-test.qemu.stderr.log")
     parser.add_argument("--timeout", type=float, default=180)
+    parser.add_argument("--page-timeout", type=float, default=300, help="how long Firefox may take")
     args = parser.parse_args()
     try:
         status = run(args)

@@ -25,7 +25,7 @@ trap 'rm -rf "$WORK"' EXIT
 CONTENT="$WORK/root"
 export SOURCE_DATE_EPOCH=1736899200
 mmdebstrap --mode=root --architectures=amd64 --variant=minbase \
-    --include=sysvinit-core,login,passwd,util-linux,libpam-modules,udev,weston,curl,ca-certificates,openssl \
+    --include=sysvinit-core,login,passwd,util-linux,libpam-modules,udev,weston,firefox-esr,curl,ca-certificates,openssl \
     --aptopt='Acquire::Check-Valid-Until "false"' \
     bookworm "$CONTENT" "deb [check-valid-until=no signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] $SNAPSHOT bookworm main"
 # Record the actual ELF contract before packing the unmodified Debian init and linker.
@@ -128,8 +128,12 @@ for second in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
     test -S $XDG_RUNTIME_DIR/$WAYLAND_DISPLAY && break
     sleep 1
 done
-weston-simple-shm
-echo "the program ended with $?"
+weston-simple-shm &
+# Later the login test names a page here, for a browser.
+until test -s /tmp/page; do sleep 1; done
+kill $!
+MOZ_ENABLE_WAYLAND=1 firefox-esr "$(cat /tmp/page)"
+echo "the browser ended with $?"
 WINDOW
 chroot "$CONTENT" /usr/sbin/useradd -m -s /bin/sh stage7
 # Disposable local QEMU-only account; no network or host credentials.
@@ -138,7 +142,7 @@ ln -s sbin/init "$CONTENT/init"
 printf 'Hello from the Project Assembly ext4 test image.\n' > "$CONTENT/hello.txt"
 chmod 0644 "$CONTENT/hello.txt"
 # Fixed package archive, geometry, UUID and hash seed; not a byte-identical image.
-truncate -s 1G "$WORK/debian.img"
+truncate -s 2G "$WORK/debian.img"
 E2FSPROGS_FAKE_TIME="$SOURCE_DATE_EPOCH" mkfs.ext4 -q -F -b 4096 \
     -L PA-STAGE7 -U 5041534d-0000-4000-8000-000000000007 \
     -E hash_seed=5041534d-0000-4000-8000-000000000008,root_owner=0:0 \

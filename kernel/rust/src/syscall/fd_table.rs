@@ -93,14 +93,14 @@ pub const EXT4_FD_SIZE: usize = 32;
 pub const EXT4_FD_REFS_OFFSET: usize = 8;
 pub const EXT4_FD_IN_USE_OFFSET: usize = 12;
 
-pub const PIPE_COUNT: usize = 32;
+pub const PIPE_COUNT: usize = 256;
 pub const PIPE_SIZE: usize = 4112;
 pub const PIPE_COUNT_OFFSET: usize = 4100;
 pub const PIPE_READERS_OFFSET: usize = 4104;
 pub const PIPE_WRITERS_OFFSET: usize = 4105;
 pub const PIPE_IN_USE_OFFSET: usize = 4107;
 
-pub const EVENTFD_COUNT: usize = 64;
+pub const EVENTFD_COUNT: usize = 256;
 pub const EVENTFD_SIZE: usize = 16;
 pub const EVENTFD_REFS_OFFSET: usize = 8;
 pub const EVENTFD_FLAGS_OFFSET: usize = 12;
@@ -508,6 +508,8 @@ pub extern "sysv64" fn kernel_user_fd_release_impl(fd: u64) {
 
 /// Drop one reference on the resource described by a descriptor state.
 pub(super) fn release_state(state: u32) {
+    #[cfg(target_os = "none")]
+    super::locks::closed(state);
     if device_index(state).is_some() || is_terminal(state) {
         return;
     }
