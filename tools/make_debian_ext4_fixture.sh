@@ -25,7 +25,7 @@ trap 'rm -rf "$WORK"' EXIT
 CONTENT="$WORK/root"
 export SOURCE_DATE_EPOCH=1736899200
 mmdebstrap --mode=root --architectures=amd64 --variant=minbase \
-    --include=sysvinit-core,login,passwd,util-linux,libpam-modules,udev,weston,firefox-esr,alsa-utils,curl,ca-certificates,openssl \
+    --include=sysvinit-core,login,passwd,util-linux,libpam-modules,udev,weston,firefox-esr,alsa-utils,dbus-daemon,pipewire,pipewire-pulse,wireplumber,libpulse0,curl,ca-certificates,openssl \
     --aptopt='Acquire::Check-Valid-Until "false"' \
     bookworm "$CONTENT" "deb [check-valid-until=no signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] $SNAPSHOT bookworm main"
 # Configure stock init/getty/login; do not replace or patch Debian executables.
@@ -158,8 +158,31 @@ SANDBOX
 # itself. Debian's service for devices lets these two groups use them.
 cat > "$CONTENT/etc/window" <<'WINDOW'
 install -d -m 700 -o stage7 -g stage7 /run/window
+# WirePlumber asks systemd's library for the sessions, which looks for these.
+mkdir -p /run/systemd/seats /run/systemd/sessions /run/systemd/users /run/systemd/machines
 exec runuser -u stage7 -- /bin/sh /etc/window-user > /run/window-log 2>&1
 WINDOW
+# PipeWire takes the sound card and mixes what programs play. WirePlumber finds the
+# card for it, and pipewire-pulse listens where Firefox looks for a sound server.
+cat > "$CONTENT/etc/sound-service" <<'SERVICE'
+until_there() {
+    for second in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+        "$@" && return
+        sleep 1
+    done
+    echo "gave up: $*"
+}
+export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
+dbus-daemon --session --address=$DBUS_SESSION_BUS_ADDRESS --fork --nopidfile
+pipewire &
+until_there test -S $XDG_RUNTIME_DIR/pipewire-0
+wireplumber &
+pipewire-pulse &
+until_there test -S $XDG_RUNTIME_DIR/pulse/native
+# The test compares the frames, so they have to stay as loud as they are.
+until_there wpctl set-volume @DEFAULT_AUDIO_SINK@ 1.0
+wpctl status
+SERVICE
 cat > "$CONTENT/etc/window-user" <<'WINDOW'
 id
 ls -l /dev/dri /dev/input
@@ -180,6 +203,7 @@ weston-simple-shm &
 # Later the login test names a page here, for a browser.
 until test -s /tmp/page; do sleep 1; done
 kill $!
+sh /etc/sound-service > $XDG_RUNTIME_DIR/sound-log 2>&1
 MOZ_ENABLE_WAYLAND=1 firefox-esr "$(cat /tmp/page)"
 echo "the browser ended with $?"
 WINDOW

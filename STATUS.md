@@ -450,9 +450,11 @@ Programs can play sound on a USB sound card and record its microphone through `/
 ALSA ([docs/SOUND.md](docs/SOUND.md)). `make busybox-test` compares every frame with
 the recording of QEMU's USB sound card, and `make debian-test` does so for Debian's `aplay`.
 Both tests also record a USB microphone that they provide themselves, the second one with `arecord`.
+A page in Firefox plays its sound through PipeWire.
 The udev service knows the sound card. It has not been tried with the ROG Pelta.
 
-Missing: PipeWire in Debian with sound from Firefox, the volume of the device, and
+Missing: a real-time priority for PipeWire, which can be too late on a busy computer; names
+that one thread gives another (`/proc/self/task/*/comm`); the volume of the device; and
 microphones that do not offer 48000 frames a second with 16 bits. There is no driver for
 QEMU's virtio-sound, because its USB sound card tests the driver that the target PC needs.
 

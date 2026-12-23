@@ -54,3 +54,9 @@ that records them checks that only whole packets are lost, which happens when th
 computer is busy. `make debian-test` does the same with Debian's
 `aplay` and `arecord`, directly on `hw:0,0`. The usual device of alsa-lib, `default`, mixes the
 sound of several programs in shared memory (System V), which the kernel does not have.
+
+Programs that play at the same time need PipeWire, which takes the sound card and mixes
+them. It runs unchanged, with WirePlumber, which finds the card through the udev service, and
+pipewire-pulse, which offers the interface of PulseAudio that Firefox uses. `make
+debian-test` lets a page in Firefox play the pattern this way. PipeWire has no real-time
+priority, which the kernel does not give to programs yet, so on a busy computer it can be too late.

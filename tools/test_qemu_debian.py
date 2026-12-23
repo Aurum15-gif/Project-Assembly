@@ -5,7 +5,7 @@ import unittest
 from qemu_debian_test import (
     Profile,
     COMMAND, INIT_FAILED_MARKER,
-    LoginSession, MARKER, classify_debian_output, page_fault, window_fault,
+    LoginSession, MARKER, classify_debian_output, page_fault, page_sound_fault, window_fault,
 )
 
 
@@ -108,6 +108,18 @@ class WindowPictureTest(unittest.TestCase):
         self.assertIn("colors", window_fault(plain, moving))
         self.assertIn("no picture", window_fault(b"", moving))
         self.assertIn("complete", window_fault(moving[:200], moving))
+
+    def test_the_sound_of_a_page_is_in_order_and_little_is_lost(self):
+        def play(numbers):
+            samples = ((number * 25717 + 0x8000) % 0x10000 - 0x8000 for number in numbers)
+            return [(round(sample * 240 / 255), round((-1 - sample) * 240 / 255)) for sample in samples]
+
+        self.assertEqual(page_sound_fault(play(range(9000)), 9000), (None, 0))
+        gap = [*range(2000), *range(2512, 8900)]
+        self.assertEqual(page_sound_fault(play(gap), 9000), (None, 612))
+        for wrong in ([*range(100), *range(50, 9000)], [*range(100), 7, *range(101, 9000)], range(9001),
+                      range(4000), [*range(10), *range(6000, 9000)], []):
+            self.assertIsNotNone(page_sound_fault(play(wrong), 9000)[0])
 
 
 if __name__ == "__main__":
