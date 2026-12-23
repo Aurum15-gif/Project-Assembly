@@ -50,16 +50,18 @@ everything in `/sys` and `/proc`; they give no right to read.
 ## Programs and the computer in `/proc`
 
 `kernel/rust/src/syscall/proc_files.rs` makes up `/proc` in the format of Linux. It
-is always there, and nothing in it can be changed.
+is always there. Only the maps of a namespace of users can be written.
 
 - `/proc/PID` and `/proc/PID/task/TID` have `cmdline`, `comm`, `cwd`, `environ`,
-  `exe`, `fd`, `fdinfo`, `maps`, `mountinfo`, `mounts`, `root`, `stat`, `statm` and `status`.
+  `exe`, `fd`, `fdinfo`, `maps`, `mountinfo`, `mounts`, `ns`, `root`, `stat`, `statm` and `status`,
+  and `uid_map`, `gid_map` and `setgroups` ([PROGRAMS.md](PROGRAMS.md)).
   `self` and `thread-self` lead to those of the caller.
 - `cpuinfo`, `filesystems`, `meminfo`, `mounts`, `stat` and `uptime` are about the
   whole computer. `cpuinfo` shows one processor, because programs run on one.
 - `net` has the name servers ([NETWORK.md](NETWORK.md)).
 
-Only the same user and root can see the memory, environment, open files and
+Only the same user, without fewer rights and in the same namespace, and programs with
+`CAP_SYS_PTRACE` can see the memory, environment, open files, namespaces and
 directories of a program. Processor time is not counted, so it is always zero.
 `maps` can also show ranges without any rights that the program did not ask for.
 `fdinfo` has only `pos` and `flags`. The links `exe`, `cwd`, `root` and those in `fd` lead to the open file itself, even

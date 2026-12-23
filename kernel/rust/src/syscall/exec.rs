@@ -124,7 +124,8 @@ mod kernel {
     use crate::elf64::reserves::append_process_reserves;
     use crate::elf64::script::parse_bytes;
     use crate::mm::user_memory::{kernel as memory, Access, Error};
-    use super::super::getrandom::kernel_word;
+    use super::super::{credentials, getrandom::kernel_word};
+    use crate::namespaces;
     use crate::process::kernel as process;
     use super::super::mapping::Records;
 
@@ -156,8 +157,7 @@ mod kernel {
     static mut NEW_STRINGS: Strings = Strings::EMPTY;
 
     use crate::storage::{
-        cpu_info_record, kernel_user_heap_base, kernel_user_heap_limit, kernel_user_ids,
-        kernel_user_stack_bytes,
+        cpu_info_record, kernel_user_heap_base, kernel_user_heap_limit, kernel_user_stack_bytes,
     };
     use crate::syscall::mapping::{kernel_user_mmap_base, kernel_user_mmap_limit};
 
@@ -450,12 +450,11 @@ mod kernel {
             map(space.0, library_plan, library)?;
         }
 
-        // SAFETY: resident records; only system calls change the ids.
-        let (ids, hwcap) = unsafe {
-            ((address!(kernel_user_ids) as *const [u32; 6]).read_volatile(),
-                core::ptr::addr_of!((*(address!(cpu_info_record, *const CpuInfo))).leaf1_edx)
-                    .read_volatile())
+        // SAFETY: a resident record that does not change any more.
+        let hwcap = unsafe {
+            core::ptr::addr_of!((*(address!(cpu_info_record, *const CpuInfo))).leaf1_edx).read_volatile()
         };
+        let [user, effective_user, _, group, effective_group, _] = namespaces::shown_ids(credentials::ids());
         let pointers = strings.pointers.as_ptr() as u64;
         let args = ExecArgs {
             stack_segment_index: 0, argc, envc, reserved: 0,
@@ -463,7 +462,7 @@ mod kernel {
             entry: plan.entry_point, phdr, phnum: u64::from(headers),
             interp_base: library_plan.load_bias,
             hwcap: u64::from(hwcap),
-            uid: ids[0], euid: ids[1], gid: ids[3], egid: ids[4], random: random(),
+            uid: user, euid: effective_user, gid: group, egid: effective_group, random: random(),
         };
         // SAFETY: every pointer leads to a string in kernel memory.
         let stack = unsafe { plan_stack(&args, layout.stack_base, layout.stack_top) }
@@ -520,6 +519,7 @@ mod kernel {
         set_tid_address::replace(0);
         arch_prctl::current_arch_prctl(arch_prctl::ARCH_SET_FS, 0);
         prctl::start_program(name);
+        credentials::start_program(process::has_no_new_privs());
         brk::start_program(layout.heap_base);
         for (word, value) in [
             (address!(kernel_user_heap_base), layout.heap_base),

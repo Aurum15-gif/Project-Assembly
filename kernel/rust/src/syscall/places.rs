@@ -210,7 +210,7 @@ pub fn fchdir(fd: u64) -> i64 {
 pub fn chroot(path: u64) -> i64 {
     result(find(path).and_then(|place| {
         place.may_enter()?;
-        if super::credentials::current_effective_capabilities() & 1 << CAP_SYS_CHROOT == 0 {
+        if super::credentials::own_effective_capabilities() & 1 << CAP_SYS_CHROOT == 0 {
             return Err(EPERM);
         }
         change(address!(kernel_user_root_node, *mut u64), place.plain());

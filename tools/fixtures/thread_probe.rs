@@ -27,9 +27,18 @@ const ACCESS: u64 = 21;
 const GETCWD: u64 = 79;
 const CHDIR: u64 = 80;
 const CHROOT: u64 = 161;
+const READLINK: u64 = 89;
+const GETUID: u64 = 102;
+const GETGID: u64 = 104;
+const SETGID: u64 = 106;
+const SETGROUPS: u64 = 116;
 const UNSHARE: u64 = 272;
 /// Processes with the same working directory, root and mask for new files.
 const CLONE_FS: u64 = 0x200;
+const NEW_IPC: u64 = 0x0800_0000;
+const NEW_USERS: u64 = 0x1000_0000;
+const NEW_PROCESSES: u64 = 0x2000_0000;
+const NEW_NETWORK: u64 = 0x4000_0000;
 const ARCH_PRCTL: u64 = 158;
 const GETTID: u64 = 186;
 const FUTEX: u64 = 202;
@@ -1293,6 +1302,85 @@ fn check_directories() -> ! {
     exit(0)
 }
 
+/// Do something in a new process with these flags of `clone`, and wait for it.
+fn with_process(flags: u64, act: &dyn Fn()) {
+    let child = call(CLONE, [flags | 17, 0, 0, 0, 0, 0]);
+    if child == 0 {
+        act();
+        exit(0);
+    }
+    require(child > 0, 240);
+    let mut status = 1u32;
+    require(call(WAIT4, [child as u64, &raw mut status as u64, 0, 0, 0, 0]) == child && status & 0x7f == 0, 241);
+    require(status == 0, status as u64 >> 8);
+}
+
+fn start_again(kind: &core::ffi::CStr) -> ! {
+    let path = c"/tests/thread".as_ptr();
+    let arguments = [path, kind.as_ptr(), core::ptr::null()];
+    call(EXECVE, [path as u64, arguments.as_ptr() as u64, 0, 0, 0, 0]);
+    exit(242)
+}
+
+fn write_file(path: &core::ffi::CStr, text: &[u8]) -> bool {
+    let file = call(OPEN, [path.as_ptr() as u64, 1, 0, 0, 0, 0]);
+    let written = file >= 0 && call(WRITE, [file as u64, text.as_ptr() as u64, text.len() as u64, 0, 0, 0]) == text.len() as i64;
+    call(CLOSE, [file as u64, 0, 0, 0, 0, 0]);
+    written
+}
+
+/// The text of a link, which has a number for each namespace.
+fn read_link(path: &core::ffi::CStr) -> Option<[u8; 32]> {
+    let mut text = [0; 32];
+    (call(READLINK, [path.as_ptr() as u64, text.as_mut_ptr() as u64, 32, 0, 0, 0]) > 0).then_some(text)
+}
+
+fn keep_numbers() {
+    require(number(GETUID) == 65534 && number(GETGID) == 65534, 243);
+    require(!write_file(c"/proc/self/uid_map", b"1000 0 1") && write_file(c"/proc/self/uid_map", b"1000 1000 1"), 244);
+    require(!write_file(c"/proc/self/gid_map", b"1000 1000 1") && write_file(c"/proc/self/setgroups", b"deny"), 245);
+    require(write_file(c"/proc/self/gid_map", b"1000 1000 1"), 246);
+    require(number(GETUID) == 1000 && number(GETGID) == 1000, 247);
+}
+
+/// An ordinary user hides the users, the network and the files of the computer
+/// from a program, in the same steps as Firefox.
+fn check_namespaces() -> ! {
+    let change = |number, path: &core::ffi::CStr| call(number, [path.as_ptr() as u64, 0, 0, 0, 0, 0]);
+    require(number(GETUID) == 1000 && change(CHROOT, c"/") == -1, 248);
+    require(call(CLONE, [NEW_USERS | CLONE_FS | 17, 0, 0, 0, 0, 0]) == -22, 236);
+    // This is how Firefox finds out that it may.
+    with_process(NEW_USERS, &|| require(call(UNSHARE, [NEW_PROCESSES, 0, 0, 0, 0, 0]) == 0, 249));
+
+    let name = *b"\x01\0\0probe";
+    let server = call(SOCKET, [1, 1, 0, 0, 0, 0]) as u64;
+    require(call(BIND, [server, name.as_ptr() as u64, 8, 0, 0, 0]) == 0 && call(LISTEN, [server, 4, 0, 0, 0, 0]) == 0, 250);
+    let connect = |family: u64, address: &[u8]| {
+        let socket = call(SOCKET, [family, 1, 0, 0, 0, 0]) as u64;
+        call(CONNECT, [socket, address.as_ptr() as u64, address.len() as u64, 0, 0, 0])
+    };
+    let web = [2u8, 0, 0, 80, 127, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0];
+    require(connect(1, &name) == 0 && connect(2, &web) == -111, 251);
+    let before = [c"/proc/self/ns/user", c"/proc/self/ns/net", c"/proc/self/ns/ipc"].map(read_link);
+    with_process(NEW_USERS | NEW_NETWORK | NEW_IPC, &|| {
+        let after = [c"/proc/self/ns/user", c"/proc/self/ns/net", c"/proc/self/ns/ipc"].map(read_link);
+        require(before.iter().zip(&after).all(|(before, after)| after.is_some() && before != after), 252);
+        keep_numbers();
+        require(connect(1, &name) == -111 && connect(2, &web) == -101, 253);
+        with_process(CLONE_FS, &|| {
+            require(change(CHROOT, c"/proc/self/fdinfo") == 0 && change(CHDIR, c"/") == 0, 254);
+        });
+        require(change(ACCESS, c"/tests") < 0 && change(ACCESS, c"/proc") < 0, 255);
+    });
+    // The rights in a namespace end with the program that made it.
+    with_process(NEW_USERS, &|| {
+        keep_numbers();
+        require(change(CHROOT, c"/") == 0, 239);
+        start_again(c"y");
+    });
+    exit(0)
+}
+
 extern "sysv64" fn run(stack: *const u64) -> ! {
     // SAFETY: the kernel puts the argument count and pointers here.
     let kind = unsafe {
@@ -1314,6 +1402,17 @@ extern "sysv64" fn run(stack: *const u64) -> ! {
         b'g' => share_deleted_file(),
         b'r' => check_restrictions(),
         b'v' => check_directories(),
+        b'u' => {
+            require(call(SETGROUPS, [0; 6]) == 0 && call(SETGID, [1000, 0, 0, 0, 0, 0]) == 0, 238);
+            require(call(SETUID, [1000, 0, 0, 0, 0, 0]) == 0, 238);
+            start_again(c"z")
+        }
+        b'z' => check_namespaces(),
+        b'y' => {
+            require(call(CHROOT, [c"/".as_ptr() as u64, 0, 0, 0, 0, 0]) == -1, 237);
+            require(call(UNSHARE, [NEW_NETWORK, 0, 0, 0, 0, 0]) == -1, 237);
+            exit(0)
+        }
         b'x' => {
             require(call(GETPPID, [0; 6]) == -7, 224);
             number(SCHED_YIELD);

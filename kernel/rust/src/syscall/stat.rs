@@ -6,6 +6,7 @@ use super::{
     plan_query::{kernel_user_range_readable, kernel_user_range_writable},
     IrqFrame,
 };
+use crate::namespaces::{shown, Kind};
 use core::mem::{offset_of, size_of};
 
 const ENOENT: i64 = -2;
@@ -135,6 +136,11 @@ impl Stat {
             (0o010600, 0, 4096)
         };
         Self { mode, rdev, block_size, nlink: 1, ..Self::default() }
+    }
+
+    /// With the numbers that the program has for the user and group.
+    fn shown(self) -> Self {
+        Self { uid: shown(Kind::User, self.uid), gid: shown(Kind::Group, self.gid), ..self }
     }
 
     fn extended(self) -> Statx {
@@ -270,7 +276,7 @@ fn query(frame: &IrqFrame) -> Result<(), i64> {
             }
         }
         Target::Cwd => of_target(super::places::current().target()?)?,
-    };
+    }.shown();
     // SAFETY: each branch validated this exact layout on the process root.
     // The entire record is initialized and user alignment is unrestricted.
     unsafe {

@@ -7,6 +7,7 @@
 //! Other address families do not exist yet.
 
 use super::{fd_table, packet_filter::{self, Step}};
+use crate::namespaces::Network;
 use crate::net::{kernel as network, packet::End};
 #[cfg(target_os = "none")]
 use crate::net::stack::Arrival;
@@ -250,6 +251,8 @@ struct Socket {
     peer: usize,
     owner: Sender,
     peer_owner: Sender,
+    /// Sockets in other networks cannot reach it, except through a file.
+    network: Network,
     name: Name,
     /// The inode of its file, or zero if the name is abstract.
     file: u32,
@@ -271,7 +274,7 @@ impl Socket {
     const FREE: Self = Self {
         used: false, users: 0, kind: 0, nonblocking: false, listening: false, bound: false,
         wants_senders: false, ended_in: false, ended_out: false, connected: false, peer: 0,
-        owner: [0; 3], peer_owner: [0; 3], name: Name::NONE, file: 0, queue: Queue::EMPTY,
+        owner: [0; 3], peer_owner: [0; 3], network: Network::FIRST, name: Name::NONE, file: 0, queue: Queue::EMPTY,
         waiting: [0; WAITING], waiting_count: 0, backlog: 0,
         netlink: None, internet: None, tcp: None, ends_at_once: false, changes: 0,
     };
@@ -346,11 +349,11 @@ impl Sockets {
         Ok(())
     }
 
-    /// Find a server by its file, or by its name if `file` is zero.
-    fn find(&self, name: &[u8], file: u32) -> Option<usize> {
+    /// Find a server by its file, or by its name in a network if `file` is zero.
+    fn find(&self, network: Network, name: &[u8], file: u32) -> Option<usize> {
         self.list.iter().position(|socket| {
             socket.used && socket.bound && socket.file == file
-                && (file != 0 || socket.name.bytes() == name)
+                && (file != 0 || socket.network == network && socket.name.bytes() == name)
         })
     }
 
@@ -358,7 +361,8 @@ impl Sockets {
         if self.at(index).name.length != 0 {
             return Err(EINVAL);
         }
-        match self.find(name.bytes(), file) {
+        let network = self.at(index).network;
+        match self.find(network, name.bytes(), file) {
             Some(_) if file == 0 => return Err(EADDRINUSE),
             // The file is new, so the other's file is gone.
             Some(other) => self.at(other).bound = false,
@@ -384,8 +388,8 @@ impl Sockets {
 
     fn connect(&mut self, index: usize, name: &[u8], file: u32, owner: Sender) -> Result<(), i64> {
         const EPROTOTYPE: i64 = -91;
-        let target = self.find(name, file).ok_or(ECONNREFUSED)?;
-        let kind = self.at(index).kind;
+        let Socket { kind, network, .. } = *self.at(index);
+        let target = self.find(network, name, file).ok_or(ECONNREFUSED)?;
         if self.at(target).kind != kind {
             return Err(EPROTOTYPE);
         }
@@ -407,7 +411,8 @@ impl Sockets {
             return Err(EAGAIN);
         }
         let other = self.create(kind, server)?;
-        (self.at(other).users, self.at(other).name) = (0, name);
+        let new = self.at(other);
+        (new.users, new.name, new.network) = (0, name, network);
         self.at(index).owner = owner;
         if let Err(error) = self.join(index, other) {
             self.end(other);
@@ -628,29 +633,29 @@ impl Sockets {
     /// Give a netlink socket its number and groups. Number zero lets the kernel
     /// choose, preferably that of the process.
     fn bind_netlink(&mut self, index: usize, wanted: Address, process: u32) -> Result<(), i64> {
-        let Some(mut netlink) = self.at(index).netlink else { return Err(EINVAL) };
+        let Socket { netlink: Some(mut netlink), network, .. } = *self.at(index) else { return Err(EINVAL) };
         if netlink.own.port != 0 {
             if wanted.port != 0 && wanted.port != netlink.own.port {
                 return Err(EINVAL);
             }
         } else if wanted.port != 0 {
-            if self.find_netlink(wanted.port).is_some() {
+            if self.find_netlink(network, wanted.port).is_some() {
                 return Err(EADDRINUSE);
             }
             netlink.own.port = wanted.port;
         } else {
             const LAST: u32 = -4097i32 as u32;
             netlink.own.port = core::iter::once(process).chain((0..=LAST).rev())
-                .find(|&port| self.find_netlink(port).is_none()).ok_or(EADDRINUSE)?;
+                .find(|&port| self.find_netlink(network, port).is_none()).ok_or(EADDRINUSE)?;
         }
         netlink.own.groups = wanted.groups;
         self.at(index).netlink = Some(netlink);
         Ok(())
     }
 
-    fn find_netlink(&self, port: u32) -> Option<usize> {
+    fn find_netlink(&self, network: Network, port: u32) -> Option<usize> {
         self.list.iter().position(|socket| {
-            socket.used && socket.netlink.is_some_and(|netlink| netlink.own.port == port)
+            socket.used && socket.network == network && socket.netlink.is_some_and(|netlink| netlink.own.port == port)
         })
     }
 
@@ -712,13 +717,16 @@ impl Sockets {
         true
     }
 
-    /// Give a message to everyone who listens to a group. Who has no room is
-    /// told that something is missing.
+    /// Give a message to everyone in these networks who listens to a group. Who
+    /// has no room is told that something is missing.
     fn tell_group(
-        &mut self, except: Option<usize>, length: u32, sender: Sender, from: Address,
+        &mut self, except: Option<usize>, reaches: impl Fn(Network) -> bool, length: u32, sender: Sender, from: Address,
         fill: &impl Fn(&mut Queue, u32),
     ) {
         for index in (0..SOCKETS).filter(|&index| Some(index) != except) {
+            if !reaches(self.at(index).network) {
+                continue;
+            }
             let listens = |netlink: Netlink| netlink.own.groups & from.groups != 0;
             if !self.at(index).netlink.is_some_and(listens) || self.deliver(index, length, sender, from, fill) {
                 continue;
@@ -747,12 +755,13 @@ impl Sockets {
         }
         // Like Linux, use only the first of the groups.
         let from = Address { port: own(self).port, groups: to.groups & to.groups.wrapping_neg() };
+        let network = self.at(index).network;
         if from.groups != 0 {
-            self.tell_group(Some(index), length, sender, from, fill);
+            self.tell_group(Some(index), |other| other == network, length, sender, from, fill);
         }
         // The kernel takes messages too, but none that it knows.
         if to.port != 0 {
-            let target = self.find_netlink(to.port).ok_or(ECONNREFUSED)?;
+            let target = self.find_netlink(network, to.port).ok_or(ECONNREFUSED)?;
             if !self.deliver(target, length, sender, from, fill) {
                 return Err(EAGAIN);
             }
@@ -778,9 +787,10 @@ impl Sockets {
     fn bind_internet(&mut self, index: usize, wanted: Address, random: u32) -> Result<(), i64> {
         const FIRST: u32 = 32768;
         const COUNT: u32 = 28232;
+        let network = self.at(index).network;
         let is_free = |port: u32| {
             !self.list.iter().any(|socket| {
-                socket.used && socket.internet.is_some_and(|Internet { own, .. }| {
+                socket.used && socket.network == network && socket.internet.is_some_and(|Internet { own, .. }| {
                     own.port == port && (own.groups == 0 || wanted.groups == 0 || own.groups == wanted.groups)
                 })
             })
@@ -799,9 +809,12 @@ impl Sockets {
         Ok(())
     }
 
-    /// Whether a UDP socket talks to one end, from another.
+    /// Whether a UDP socket talks to one end, from another. Only the first
+    /// network has anyone to talk to.
     fn talks(&self, index: usize, from: Address, to: Address, everyone: bool) -> bool {
-        let Some(Socket { used: true, internet: Some(internet), .. }) = self.list.get(index) else { return false };
+        let Some(Socket { used: true, internet: Some(internet), network: Network::FIRST, .. }) = self.list.get(index) else {
+            return false;
+        };
         let is_for_it = internet.own.port == to.port
             && (internet.own.groups == 0 || everyone || internet.own.groups == to.groups);
         is_for_it && (internet.to == Address::NONE || internet.to == from)
@@ -911,7 +924,8 @@ fn sockets() -> &'static mut Sockets {
 /// Send a message of the kernel about a device to everyone who listens.
 pub(super) fn announce(message: &[u8]) {
     const KERNEL: Address = Address { port: 0, groups: 1 };
-    sockets().tell_group(None, message.len() as u32, [0; 3], KERNEL, &|queue, length| {
+    // Those of an ordinary user hear nothing about devices.
+    sockets().tell_group(None, |network| network.users == 0, message.len() as u32, [0; 3], KERNEL, &|queue, length| {
         queue.put(message.as_ptr(), length);
     });
 }
@@ -1012,7 +1026,8 @@ fn close_lost_files() {
 /// The system calls.
 mod calls {
     use super::*;
-    use super::super::{nr, plan_query::{kernel_user_range_readable, kernel_user_range_writable}, pipe_io, writev, IrqFrame};
+    use super::super::{credentials, nr, plan_query::{kernel_user_range_readable, kernel_user_range_writable}, pipe_io, writev, IrqFrame};
+    use crate::namespaces::{self, Kind};
     use fd_table::{FD_EVENTFD, FD_SOCKET, FD_TYPE_MASK};
 
     const EPERM: i64 = -1;
@@ -1047,6 +1062,7 @@ mod calls {
     const PROTOCOL_UDP: u32 = 17;
     const ENETUNREACH: i64 = -101;
     const LOOPBACK: u32 = 0x7F00_0001;
+    const CAP_NET_ADMIN: u32 = 12;
 
     fn readable(address: u64, length: u64) -> Result<(), i64> {
         if kernel_user_range_readable(address, length) != 0 { Ok(()) } else { Err(EFAULT) }
@@ -1072,13 +1088,34 @@ mod calls {
     }
 
     fn caller() -> Sender {
+        let [user, group] = credentials::effective();
         #[cfg(target_os = "none")]
-        {
-            let [user, group] = super::super::credentials::effective();
-            [crate::process::kernel::current_pid(), user, group]
-        }
+        let process = crate::process::kernel::current_pid();
         #[cfg(not(target_os = "none"))]
-        [1, 0, 0]
+        let process = 1;
+        [process, user, group]
+    }
+
+    /// The same with the numbers that the program has for them.
+    fn shown([process, user, group]: Sender) -> Sender {
+        [process, namespaces::shown(Kind::User, user), namespaces::shown(Kind::Group, group)]
+    }
+
+    /// A new socket of the program.
+    fn new_socket(kind: u8) -> Result<usize, i64> {
+        let index = sockets().create(kind, caller())?;
+        sockets().at(index).network = namespaces::own().network;
+        Ok(index)
+    }
+
+    /// Whether the program has a right over the network of a socket.
+    fn rules(index: usize, capability: u32) -> bool {
+        namespaces::has(&credentials::caller(), sockets().at(index).network.users, capability)
+    }
+
+    /// Whether the socket is in a network that leads nowhere.
+    fn is_alone(index: usize) -> bool {
+        sockets().at(index).network != Network::FIRST
     }
 
     /// The number of the socket behind a descriptor.
@@ -1126,7 +1163,7 @@ mod calls {
     pub(crate) fn create(flags: u32, protocol: u32) -> Result<i64, i64> {
         let kind = kind(flags, protocol)?;
         let fd = free_descriptor(0)?;
-        let index = sockets().create(kind, caller())?;
+        let index = new_socket(kind)?;
         Ok(open(fd, index, flags))
     }
 
@@ -1142,7 +1179,7 @@ mod calls {
             return Err(EPROTONOSUPPORT);
         }
         let fd = free_descriptor(0)?;
-        let index = sockets().create(DATAGRAM, caller())?;
+        let index = new_socket(DATAGRAM)?;
         sockets().at(index).netlink = Some(Netlink {
             own: Address::NONE, to: Address::NONE, raw, overrun: false, filter: 0, steps: 0,
         });
@@ -1161,11 +1198,12 @@ mod calls {
             return Err(EPROTONOSUPPORT);
         }
         let fd = free_descriptor(0)?;
-        let index = sockets().create(kind, caller())?;
+        let index = new_socket(kind)?;
         if kind == DATAGRAM {
             sockets().at(index).internet = Some(Internet::NEW);
         } else {
-            match network::tcp(|table, _, _| table.create()) {
+            let number = sockets().at(index).network.number;
+            match network::tcp(|table, _, _| table.create(number)) {
                 Ok(connection) => sockets().at(index).tcp = Some(connection),
                 Err(error) => {
                     sockets().end(index);
@@ -1185,14 +1223,14 @@ mod calls {
     }
 
     /// Whether this computer has the address and the program may use the port.
-    fn check_own(own: Address) -> Result<(), i64> {
+    fn check_own(index: usize, own: Address) -> Result<(), i64> {
         const EACCES: i64 = -13;
         const EADDRNOTAVAIL: i64 = -99;
-        if own.groups != 0 && !is_local(own.groups) {
+        const CAP_NET_BIND_SERVICE: u32 = 10;
+        if own.groups != 0 && (!is_local(own.groups) || is_alone(index) && own.groups >> 24 != 127) {
             return Err(EADDRNOTAVAIL);
         }
-        let [_, user, _] = caller();
-        if (1..1024).contains(&own.port) && user != 0 { Err(EACCES) } else { Ok(()) }
+        if (1..1024).contains(&own.port) && !rules(index, CAP_NET_BIND_SERVICE) { Err(EACCES) } else { Ok(()) }
     }
 
     /// The calls about a TCP socket.
@@ -1201,7 +1239,7 @@ mod calls {
         match frame.rax {
             nr::BIND => {
                 let own = read_internet(address, length)?;
-                check_own(own)?;
+                check_own(index, own)?;
                 let random = random();
                 network::tcp(|table, _, _| table.bind(connection, end_of(own), random))?;
             }
@@ -1214,13 +1252,19 @@ mod calls {
                 if to.groups == 0 {
                     to.groups = LOOPBACK;
                 }
-                if is_for_everyone(to.groups) || !is_local(to.groups) && own_address() == 0 {
+                if is_alone(index) || is_for_everyone(to.groups) || !is_local(to.groups) && own_address() == 0 {
                     return Err(ENETUNREACH);
                 }
                 let own = address_towards(Address::NONE, to).groups;
                 let random = u64::from(random()) << 32 | u64::from(random());
                 let nonblocking = sockets().at(index).nonblocking;
-                let result = network::tcp(|table, _, _| table.connect(connection, own, end_of(to), random, nonblocking));
+                let connect = || network::tcp(|table, _, _| table.connect(connection, own, end_of(to), random, nonblocking));
+                let mut result = connect();
+                // This computer has answered itself already, and nothing would wake
+                // the program for that.
+                if result == Err(EAGAIN) && is_local(to.groups) {
+                    result = connect();
+                }
                 if let Err(error) = result {
                     return Err(finish(frame.rdi, 0, error));
                 }
@@ -1241,7 +1285,7 @@ mod calls {
         Ok(0)
     }
 
-    fn accept_tcp(connection: usize, frame: &IrqFrame, flags: u32) -> Result<i64, i64> {
+    fn accept_tcp(listener: usize, connection: usize, frame: &IrqFrame, flags: u32) -> Result<i64, i64> {
         let fd = free_descriptor(0)?;
         let index = sockets().create(STREAM, caller())?;
         let new = match network::tcp(|table, _, _| table.accept(connection)) {
@@ -1252,6 +1296,7 @@ mod calls {
             }
         };
         sockets().at(index).tcp = Some(new);
+        sockets().at(index).network = sockets().at(listener).network;
         open(fd, index, flags);
         let other = network::tcp(|table, _, _| table.other(new)).map_or(Address::NONE, address_of);
         if let Err(error) = write_internet(other, frame.rsi, frame.rdx) {
@@ -1339,6 +1384,9 @@ mod calls {
         if sockets().at(index).ended_out {
             return Err(EPIPE);
         }
+        if is_alone(index) {
+            return Err(ENETUNREACH);
+        }
         let everyone = is_for_everyone(to.groups);
         if everyone && !internet.broadcast {
             const EACCES: i64 = -13;
@@ -1388,7 +1436,7 @@ mod calls {
         match frame.rax {
             nr::BIND => {
                 let own = read_internet(address, length)?;
-                check_own(if is_for_everyone(own.groups) { Address { groups: 0, ..own } } else { own })?;
+                check_own(index, if is_for_everyone(own.groups) { Address { groups: 0, ..own } } else { own })?;
                 sockets().bind_internet(index, own, random())?;
             }
             nr::CONNECT => {
@@ -1399,6 +1447,9 @@ mod calls {
                     let to = read_internet(address, length)?;
                     if to.groups == 0 { Address { groups: LOOPBACK, ..to } } else { to }
                 };
+                if to != Address::NONE && is_alone(index) {
+                    return Err(ENETUNREACH);
+                }
                 if is_for_everyone(to.groups) && !internet.broadcast {
                     return Err(EACCES);
                 }
@@ -1624,6 +1675,25 @@ mod calls {
         sender: Sender,
     }
 
+    /// Who a program says it is. Only some rights allow to name others.
+    fn named_sender([process, ..]: Sender, [named, user, group]: Sender) -> Result<Sender, i64> {
+        const CAP_SETGID: u32 = 6;
+        const CAP_SETUID: u32 = 7;
+        let user = namespaces::outside(Kind::User, user).ok_or(EINVAL)?;
+        let group = namespaces::outside(Kind::Group, group).ok_or(EINVAL)?;
+        let may = |capability: u32| credentials::own_effective_capabilities() & 1 << capability != 0;
+        let is_whole = credentials::current_effective_capabilities() & 1 << namespaces::CAP_SYS_ADMIN != 0;
+        let [users @ .., _, _, _] = credentials::ids();
+        let [_, _, _, groups @ ..] = credentials::ids();
+        if (named == process || is_whole) && (users.contains(&user) || may(CAP_SETUID))
+            && (groups.contains(&group) || may(CAP_SETGID))
+        {
+            Ok([named, user, group])
+        } else {
+            Err(EPERM)
+        }
+    }
+
     fn read_control(address: u64, length: u64) -> Result<Extra, i64> {
         let own = caller();
         let mut extra = Extra { files: [0; BATCH], count: 0, sender: own };
@@ -1649,11 +1719,7 @@ mod calls {
                     }
                 }
                 (SOL_SOCKET, SCM_CREDENTIALS) if size == 28 => {
-                    extra.sender = load(data)?;
-                    let [_, user, _] = own;
-                    if extra.sender != own && user != 0 {
-                        return Err(EPERM);
-                    }
+                    extra.sender = named_sender(own, load(data)?)?;
                 }
                 (SOL_SOCKET, _) => return Err(EINVAL),
                 _ => {}
@@ -1708,8 +1774,8 @@ mod calls {
             } else {
                 read_address(address, address_length)?
             };
-            let [process, user, _] = caller();
-            if to != Address::NONE && user != 0 {
+            let [process, ..] = caller();
+            if to != Address::NONE && !rules(index, CAP_NET_ADMIN) {
                 return Err(EPERM);
             }
             return sockets().send_netlink(index, to, buffers.total, extra.sender, process, &|queue, length| {
@@ -1744,7 +1810,8 @@ mod calls {
                 return Err(if connected { EISCONN } else { EOPNOTSUPP });
             }
             let file = file_of(&name)?;
-            target = Some(sockets().find(name.bytes(), file).ok_or(ECONNREFUSED)?);
+            let network = sockets().at(index).network;
+            target = Some(sockets().find(network, name.bytes(), file).ok_or(ECONNREFUSED)?);
         }
         let files = extra.files.get(..extra.count).unwrap_or(&[]);
         let mut batch = 0;
@@ -1924,7 +1991,7 @@ mod calls {
             if room >= 28 {
                 store(control, 28u64)?;
                 store(control + 8, [SOL_SOCKET, SCM_CREDENTIALS])?;
-                store(control + 16, received.sender)?;
+                store(control + 16, shown(received.sender))?;
                 used = room.min(32);
             } else {
                 told |= MSG_CTRUNC;
@@ -1958,7 +2025,7 @@ mod calls {
         }
         let index = socket_of(frame.rdi)?;
         if let Some(connection) = sockets().at(index).tcp {
-            return accept_tcp(connection, frame, flags);
+            return accept_tcp(index, connection, frame, flags);
         }
         if sockets().at(index).netlink.is_some() || sockets().at(index).internet.is_some() {
             return Err(EOPNOTSUPP);
@@ -1989,7 +2056,7 @@ mod calls {
             return Err(ENOPROTOOPT);
         }
         let length = u32::try_from(load::<i32>(length_address)?).map_err(|_| EINVAL)?;
-        let [process, user, group] = socket.peer_owner;
+        let [process, user, group] = shown(socket.peer_owner);
         let (words, size) = match option {
             // Data is never held back to send more at once.
             _ if level == PROTOCOL_TCP => ([1, 0, 0], 4),
@@ -2155,7 +2222,7 @@ mod calls {
     /// The calls about the address of a netlink socket.
     fn netlink_call(index: usize, netlink: Netlink, frame: &IrqFrame) -> Result<i64, i64> {
         let (address, length) = (frame.rsi, frame.rdx);
-        let [process, user, _] = caller();
+        let [process, ..] = caller();
         match frame.rax {
             nr::BIND => sockets().bind_netlink(index, read_address(address, length)?, process)?,
             nr::CONNECT => {
@@ -2165,7 +2232,7 @@ mod calls {
                 } else {
                     read_address(address, length)?
                 };
-                if to != Address::NONE && user != 0 {
+                if to != Address::NONE && !rules(index, CAP_NET_ADMIN) {
                     return Err(EPERM);
                 }
                 if netlink.own.port == 0 {
@@ -2391,11 +2458,11 @@ mod tests {
         let old = sockets.create(DATAGRAM, ME).unwrap();
         let new = sockets.create(DATAGRAM, ME).unwrap();
         sockets.bind(old, name, 20).unwrap();
-        assert_eq!(sockets.find(b"other name", 20), Some(old));
-        assert_eq!((sockets.find(b"x", 0), sockets.find(b"x", 21)), (None, None));
+        assert_eq!(sockets.find(Network::FIRST, b"other name", 20), Some(old));
+        assert_eq!((sockets.find(Network::FIRST, b"x", 0), sockets.find(Network::FIRST, b"x", 21)), (None, None));
         // The first file was removed, and its inode was used again.
         sockets.bind(new, name, 20).unwrap();
-        assert_eq!(sockets.find(b"x", 20), Some(new));
+        assert_eq!(sockets.find(Network::FIRST, b"x", 20), Some(new));
     }
 
     #[test]

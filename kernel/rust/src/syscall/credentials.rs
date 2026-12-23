@@ -56,6 +56,8 @@ struct CredentialState {
     effective_capabilities: u64,
     permitted_capabilities: u64,
     keep_capabilities: bool,
+    /// Who has every right in the process's namespace, if anyone.
+    root: u32,
 }
 
 impl CredentialState {
@@ -111,16 +113,17 @@ fn finish_id_update(
         return;
     }
 
-    let old_had_root_id = old_ids.contains(&0);
-    let new_has_root_id = new_ids.contains(&0);
+    let root = state.root;
+    let old_had_root_id = old_ids.contains(&root);
+    let new_has_root_id = new_ids.contains(&root);
     if old_had_root_id && !new_has_root_id {
         state.effective_capabilities = 0;
         if !state.keep_capabilities {
             state.permitted_capabilities = 0;
         }
-    } else if old_ids[1] == 0 && new_ids[1] != 0 {
+    } else if old_ids[1] == root && new_ids[1] != root {
         state.effective_capabilities = 0;
-    } else if old_ids[1] != 0 && new_ids[1] == 0 {
+    } else if old_ids[1] != root && new_ids[1] == root {
         state.effective_capabilities = state.permitted_capabilities;
     }
 }
@@ -212,25 +215,58 @@ fn setid_state(state: &mut CredentialState, is_gid: bool, id: u32) -> i64 {
     0
 }
 
+use crate::namespaces::{self, Caller, Kind};
 use crate::storage::{kernel_user_fsids, kernel_user_ids};
+use crate::user_capabilities::{CapabilitySets, ALL_CAPABILITIES};
 
+/// The rights over the whole computer. A process in its own namespace of users
+/// has none.
 pub fn current_effective_capabilities() -> u64 {
+    if namespaces::own().users == 0 { own_effective_capabilities() } else { 0 }
+}
+
+/// The rights over the process itself and its own namespace.
+pub fn own_effective_capabilities() -> u64 {
     crate::user_capabilities::current_sets().effective
 }
 
-/// Whether the process may use files as their owner could.
-pub fn overrides_file_permissions() -> bool {
-    const CAP_DAC_OVERRIDE: u32 = 1;
-    current_effective_capabilities() & (1 << CAP_DAC_OVERRIDE) != 0
+/// The running process, for questions about namespaces.
+pub fn caller() -> Caller {
+    let [user, group] = effective();
+    Caller { users: namespaces::own().users, user, group, capabilities: own_effective_capabilities() }
+}
+
+/// The user who has every right in the process's namespace, if anyone.
+pub(crate) fn root_user() -> u32 {
+    namespaces::outside(Kind::User, 0).unwrap_or(INVALID_ID)
+}
+
+/// Rights at the start of a program: all for root, and none for others.
+pub(crate) fn start_program(no_new_privs: bool) {
+    let old = crate::user_capabilities::current_sets();
+    // SAFETY: as for the other calls.
+    let state = unsafe { load_current_state() };
+    let [real, effective, _] = state.triplet(false);
+    let mut permitted = if [real, effective].contains(&state.root) { ALL_CAPABILITIES } else { 0 };
+    if no_new_privs {
+        permitted &= old.permitted;
+    }
+    let effective = if effective == state.root { permitted } else { 0 };
+    crate::user_capabilities::publish_sets(CapabilitySets { effective, permitted, ..old });
 }
 
 /// The effective user and group of the running process.
-#[cfg(target_os = "none")]
-pub(super) fn effective() -> [u32; 2] {
+pub(crate) fn effective() -> [u32; 2] {
+    let [_, user, _, _, group, _] = ids();
+    [user, group]
+}
+
+/// The real, effective and saved user of the running process, and then the
+/// same groups.
+pub(crate) fn ids() -> [u32; 6] {
     let ids = address!(kernel_user_ids, *const [u32; 6]);
     // SAFETY: six words that belong to the running process.
-    let [_, user, _, _, group, _] = unsafe { ids.read() };
-    [user, group]
+    unsafe { ids.read_volatile() }
 }
 
 /// Where the kernel has the real, effective and saved user of the running
@@ -243,9 +279,7 @@ pub(super) fn ids_address() -> u64 {
 /// The real, effective and saved user of the running process.
 #[cfg(target_os = "none")]
 pub(crate) fn users() -> [u32; 3] {
-    let ids = address!(kernel_user_ids, *const [u32; 6]);
-    // SAFETY: six words that belong to the running process.
-    let [real, effective, saved, ..] = unsafe { ids.read() };
+    let [real, effective, saved, ..] = ids();
     [real, effective, saved]
 }
 
@@ -279,6 +313,7 @@ unsafe fn load_current_state() -> CredentialState {
         effective_capabilities: capabilities.effective,
         permitted_capabilities: capabilities.permitted,
         keep_capabilities,
+        root: root_user(),
     }
 }
 
@@ -300,6 +335,16 @@ unsafe fn store_current_state(state: &CredentialState) {
     }
 }
 
+/// What the computer calls a user or group that a program names. No number at
+/// all stays that.
+fn named(is_gid: bool, id: u64) -> Result<u32, i64> {
+    let kind = if is_gid { Kind::Group } else { Kind::User };
+    match id as u32 {
+        INVALID_ID => Ok(INVALID_ID),
+        id => namespaces::outside(kind, id).ok_or(ERRNO_EINVAL),
+    }
+}
+
 pub extern "sysv64" fn kernel_user_setfsid(operation: u64, id: u64) -> i64 {
     let Some(is_gid) = operation_kind(operation, SYS_SETFSUID, SYS_SETFSGID) else {
         return ERRNO_EINVAL;
@@ -307,9 +352,9 @@ pub extern "sysv64" fn kernel_user_setfsid(operation: u64, id: u64) -> i64 {
     // SAFETY: current task credential state is serialized by syscall entry.
     unsafe {
         let mut state = load_current_state();
-        let result = setfsid_state(&mut state, is_gid, id as u32);
+        let old = setfsid_state(&mut state, is_gid, named(is_gid, id).unwrap_or(INVALID_ID));
         store_current_state(&state);
-        result
+        i64::from(namespaces::shown(if is_gid { Kind::Group } else { Kind::User }, old as u32))
     }
 }
 
@@ -321,10 +366,11 @@ pub extern "sysv64" fn kernel_user_setreid(
     let Some(is_gid) = operation_kind(operation, SYS_SETREUID, SYS_SETREGID) else {
         return ERRNO_EINVAL;
     };
+    let (Ok(real), Ok(effective)) = (named(is_gid, real), named(is_gid, effective)) else { return ERRNO_EINVAL };
     // SAFETY: current task credential state is serialized by syscall entry.
     unsafe {
         let mut state = load_current_state();
-        let result = setreid_state(&mut state, is_gid, real as u32, effective as u32);
+        let result = setreid_state(&mut state, is_gid, real, effective);
         if result == 0 {
             store_current_state(&state);
         }
@@ -341,16 +387,13 @@ pub extern "sysv64" fn kernel_user_setresid(
     let Some(is_gid) = operation_kind(operation, SYS_SETRESUID, SYS_SETRESGID) else {
         return ERRNO_EINVAL;
     };
+    let [Ok(real), Ok(effective), Ok(saved)] = [real, effective, saved].map(|id| named(is_gid, id)) else {
+        return ERRNO_EINVAL;
+    };
     // SAFETY: current task credential state is serialized by syscall entry.
     unsafe {
         let mut state = load_current_state();
-        let result = setresid_state(
-            &mut state,
-            is_gid,
-            real as u32,
-            effective as u32,
-            saved as u32,
-        );
+        let result = setresid_state(&mut state, is_gid, real, effective, saved);
         if result == 0 {
             store_current_state(&state);
         }
@@ -362,10 +405,14 @@ pub extern "sysv64" fn kernel_user_setid(operation: u64, id: u64) -> i64 {
     let Some(is_gid) = operation_kind(operation, SYS_SETUID, SYS_SETGID) else {
         return ERRNO_EINVAL;
     };
+    let id = match named(is_gid, id) {
+        Ok(id) => id,
+        Err(error) => return error,
+    };
     // SAFETY: current task credential state is serialized by syscall entry.
     unsafe {
         let mut state = load_current_state();
-        let result = setid_state(&mut state, is_gid, id as u32);
+        let result = setid_state(&mut state, is_gid, id);
         if result == 0 {
             store_current_state(&state);
         }
@@ -402,6 +449,7 @@ mod tests {
             effective_capabilities: ALL_CAPABILITIES,
             permitted_capabilities: ALL_CAPABILITIES,
             keep_capabilities: false,
+            root: 0,
         }
     }
 
@@ -413,6 +461,17 @@ mod tests {
         assert_eq!(state.fsids[0], 1000);
         assert_eq!((state.effective_capabilities, state.permitted_capabilities), (0, 0));
         assert_eq!(setid_state(&mut state, false, 0), ERRNO_EPERM);
+    }
+
+    #[test]
+    fn rights_go_with_the_root_user_of_the_namespace() {
+        let mut state = CredentialState { ids: [1000; 6], fsids: [1000; 2], root: 1000, ..root_state() };
+        assert_eq!(setid_state(&mut state, false, 1001), 0);
+        assert_eq!((state.effective_capabilities, state.permitted_capabilities), (0, 0));
+        // Without a map nobody is root there, and changes take no rights away.
+        let mut state = CredentialState { root: INVALID_ID, ..root_state() };
+        assert_eq!(setid_state(&mut state, false, 1000), 0);
+        assert_eq!(state.effective_capabilities, ALL_CAPABILITIES);
     }
 
     #[test]

@@ -78,6 +78,31 @@ one calls `unshare`. A process that shares them is told in the system call that 
 them, so paths cost nothing more. The number of an ended process is not given to a new
 one as long as its directory in `/proc` is somebody's working directory or root.
 
+## Private users and networks
+
+With `clone` or `unshare`, a process can leave the users, the network and the System V
+memory of the computer for its own, which Linux calls namespaces
+(`kernel/rust/src/namespaces.rs`). An ordinary user may do this. A browser hides the
+computer this way from the programs that show pages.
+
+- `CLONE_NEWUSER` gives the process every right, but only over its own namespace. It can
+  then use `chroot`, but not open the files of others, set the clock or signal other
+  users. Its users and groups get their numbers from `/proc/PID/uid_map` and `gid_map`,
+  each written once; an ordinary user can only map itself, and first has to write `deny`
+  to `setgroups`. Everyone without a number is shown as 65534. The kernel itself always
+  stores the numbers of the whole computer.
+- `CLONE_NEWNET` gives an empty network: connecting and sending fail with `ENETUNREACH`,
+  and ports and abstract socket names are its own. Sockets that were open before, or
+  that another program hands over, still belong to their first network.
+- `CLONE_NEWIPC` changes nothing but the number, because there are no System V objects.
+- `CLONE_NEWPID` works only with `unshare`, and the process can then start no others
+  (`ENOMEM`). Namespaces of processes do not exist yet.
+
+`/proc/PID/ns` shows which processes share a namespace. Not supported: joining one with
+`setns`, private mounts, host names, clocks and control groups (`EINVAL`), and `unshare`
+of a namespace by a process with several threads. There can be 128 namespaces of users,
+and a map has at most 5 lines.
+
 ## Where things are
 
 | Range | Use |

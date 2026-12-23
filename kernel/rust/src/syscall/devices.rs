@@ -184,7 +184,9 @@ impl Node {
     pub(crate) fn change(&self, change: ext4_permissions::AttributeChange) -> Result<(), i64> {
         use ext4_permissions::AttributeChange::{Mode, Owner};
         const EPERM: i64 = -1;
-        let mut new = self.attributes();
+        const CAP_CHOWN: u64 = 1;
+        let old = self.attributes();
+        let mut new = old;
         let allowed = match change {
             Mode(mode) => {
                 new.permissions = mode & 0o7777;
@@ -197,7 +199,7 @@ impl Node {
                 if gid != u32::MAX {
                     new.gid = gid;
                 }
-                new == self.attributes() || ext4_permissions::effective_capability(0)
+                new == old || ext4_permissions::capabilities_over(old.uid, old.gid) & CAP_CHOWN != 0
             }
         };
         if !allowed {
@@ -214,7 +216,7 @@ impl Node {
     pub fn permission(&self, requested: u32) -> i64 {
         let Attributes { uid, gid, .. } = self.attributes();
         let member = ext4_permissions::in_group(gid).unwrap_or(false);
-        let privileged = super::credentials::overrides_file_permissions();
+        let privileged = ext4_permissions::capabilities_over(uid, gid) & 1 << ext4_permissions::LINUX_CAP_DAC_OVERRIDE != 0;
         self.check(requested, ext4_permissions::filesystem_ids().0 == uid, member, privileged)
     }
 

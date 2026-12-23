@@ -10,6 +10,7 @@
 //! process has ended and was collected.
 
 use crate::mm::user_memory::Word;
+use crate::namespaces::{self, Kind, Namespaces};
 use crate::syscall::places::Place;
 
 pub const PROCESSES: usize = 1024;
@@ -91,6 +92,7 @@ pub struct Process {
     pub real_user: u32,
     pub saved_user: u32,
     pub forgets_children: bool,
+    pub namespaces: Namespaces,
     /// The same for all threads of the process, and for no other process.
     pub serial: u32,
     /// The number of the filter for its system calls, and whether programs that
@@ -119,6 +121,11 @@ impl Sender {
         let signal = status & 0x7f;
         let (code, status) = if signal == 0 { (1, status >> 8) } else { (2, signal) };
         Self { code, pid: process.pid, uid: process.real_user, status }
+    }
+
+    /// The same with the number of the user that the receiver knows.
+    fn shown_to(self, receiver: &Process) -> Self {
+        Self { uid: namespaces::shown_to(receiver.namespaces.users, Kind::User, self.uid), ..self }
     }
 }
 
@@ -164,6 +171,7 @@ impl Process {
         state: State::Free, pid: 0, thread: 0, leader: 0, parent: 0, group: 0, session: 0, root: 0, registers: 0,
         variables: 0, descriptors: 0, records: 0, started: 0, directory: 0, top: 0, view: 0, own: Signals::NONE, shared: Signals::NONE,
         exit_signal: 0, blocked: 0, real_user: 0, saved_user: 0, forgets_children: false,
+        namespaces: Namespaces::FIRST,
         serial: 0, filter: 0, no_new_privs: false,
     };
     const FIRST: Self = Self {
@@ -376,6 +384,11 @@ impl Table {
         }
     }
 
+    /// Whether a process is in this namespace of users.
+    pub fn uses_namespace(&self, users: u32) -> bool {
+        self.used().iter().any(|process| process.exists() && process.namespaces.users == users)
+    }
+
     /// Whether another process still uses this memory.
     pub fn memory_in_use(&self, root: u64) -> bool {
         let own = self.current().pid;
@@ -510,6 +523,7 @@ impl Table {
                 process.real_user = own.real_user;
                 process.saved_user = own.saved_user;
                 process.forgets_children = own.forgets_children;
+                process.namespaces = own.namespaces;
             }
         }
     }
@@ -558,7 +572,7 @@ impl Table {
         for parent in self.used_mut().iter_mut().filter(|process| process.leads_living()) {
             if parent.pid == child.parent {
                 forget = parent.forgets_children && child.exit_signal == SIGCHLD;
-                parent.shared.post(child.exit_signal, Sender::child(&child, status));
+                parent.shared.post(child.exit_signal, Sender::child(&child, status).shown_to(parent));
             }
         }
         if let (true, Some(process)) = (forget, self.processes.get_mut(index)) {
@@ -591,6 +605,8 @@ impl Table {
                 continue;
             }
             result = 0;
+            // Zero and less come from a program.
+            let sender = if sender.code <= 0 { sender.shown_to(process) } else { sender };
             if one_thread {
                 process.own.post(signal, sender);
             } else if process.leads_living() {

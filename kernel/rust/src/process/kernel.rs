@@ -9,7 +9,8 @@ use crate::syscall::seccomp::{self, Verdict};
 use crate::fs::ext4_user::save_in_background;
 use crate::irq_frame::IrqFrame;
 use crate::mm::user_memory::{kernel as memory, Outcome, PAGE};
-use crate::syscall::{credentials, event_files, fd_table, itimer, nr, robust_list, rseq, sigaltstack, signal_state, terminal, umask, plan_query::{kernel_user_range_readable, kernel_user_range_writable}, set_tid_address};
+use crate::namespaces::{NEW_IPC, NEW_NETWORK, NEW_PROCESSES, NEW_USERS};
+use crate::syscall::{credentials, event_files, fd_table, itimer, namespace, nr, robust_list, rseq, sigaltstack, signal_state, terminal, umask, plan_query::{kernel_user_range_readable, kernel_user_range_writable}, set_tid_address};
 use core::arch::asm;
 use core::mem::size_of;
 
@@ -387,6 +388,16 @@ pub fn entry(place: usize) -> Option<Process> {
     table().entry(place)
 }
 
+/// See `Table::uses_namespace`.
+pub fn uses_namespace(users: u32) -> bool {
+    table().uses_namespace(users)
+}
+
+/// See `Table::has_other_threads`.
+pub fn has_other_threads() -> bool {
+    table().has_other_threads()
+}
+
 /// See `Table::find_listed`.
 pub fn listed(thread: u32) -> Option<Process> {
     table().find_listed(thread)
@@ -541,13 +552,12 @@ pub fn pause() -> i64 {
 pub fn send_signal(receivers: Selection, signal: u32, code: i32) -> i64 {
     const CAP_KILL: u32 = 5;
     let [real, effective, _] = credentials::users();
-    let administrator = credentials::current_effective_capabilities() & (1 << CAP_KILL) != 0;
+    let caller = credentials::caller();
     let table = table();
     let sender = Sender { code, pid: table.current().pid, uid: real, status: 0 };
     table.send(receivers, signal, sender, |process| {
-        administrator || [real, effective].iter().any(|user| {
-            *user == process.real_user || *user == process.saved_user
-        })
+        [real, effective].iter().any(|user| *user == process.real_user || *user == process.saved_user)
+            || namespaces::has(&caller, process.namespaces.users, CAP_KILL)
     })
 }
 
@@ -916,6 +926,7 @@ fn publish(process: &mut Process) {
     [process.real_user, _, process.saved_user] = credentials::users();
     process.blocked = signal_state::blocked();
     process.forgets_children = signal_state::forgets_children();
+    process.namespaces = namespaces::own();
 }
 
 /// Characters like Ctrl-C signal the foreground group.
@@ -1210,7 +1221,7 @@ const CLONE_CHILD_SETTID: u64 = 0x100_0000;
 /// The low byte is the signal for the parent; the others change nothing for
 /// a new process or are hints.
 const CLONE_ACCEPTED: u64 = CLONE_SIGNAL | CLONE_VM | CLONE_FS | CLONE_VFORK | CLONE_SETTLS | CLONE_PARENT_SETTID
-    | CLONE_CHILD_CLEARTID | CLONE_CHILD_SETTID;
+    | CLONE_CHILD_CLEARTID | CLONE_CHILD_SETTID | NEW_USERS | NEW_NETWORK | NEW_IPC;
 
 /// `fork`, `vfork` and `clone`.
 pub fn create(frame: &IrqFrame) -> i64 {
@@ -1222,10 +1233,14 @@ pub fn create(frame: &IrqFrame) -> i64 {
     let thread = flags & CLONE_THREAD != 0;
     // Processes can share memory only while the parent waits for the child.
     let possible = if thread {
-        flags & !(CLONE_ACCEPTED | CLONE_THREAD_ACCEPTED) == 0
+        flags & !(CLONE_ACCEPTED | CLONE_THREAD_ACCEPTED) == 0 && flags & (NEW_USERS | NEW_NETWORK | NEW_IPC) == 0
             && flags & (CLONE_THREAD_SHARES | CLONE_VFORK) == CLONE_THREAD_SHARES
+    } else if flags & NEW_PROCESSES != 0 {
+        return EINVAL;
     } else {
         flags & !CLONE_ACCEPTED == 0 && flags & (CLONE_VM | CLONE_VFORK) != CLONE_VM
+            // With its new rights the child could change the root of its parent.
+            && flags & (NEW_USERS | CLONE_FS) != NEW_USERS | CLONE_FS
     };
     if !possible {
         return EAGAIN;
@@ -1236,6 +1251,14 @@ pub fn create(frame: &IrqFrame) -> i64 {
     if flags & CLONE_PARENT_SETTID != 0 && kernel_user_range_writable(parent_tid, 4) == 0 {
         return EFAULT;
     }
+    let own_namespaces = namespaces::own();
+    if !thread && own_namespaces.ends_processes {
+        return ENOMEM;
+    }
+    let child_namespaces = match namespace::new_namespaces(flags) {
+        Ok(new) => new,
+        Err(error) => return error,
+    };
     let table = table();
     if !table.has_room() {
         return EAGAIN;
@@ -1267,6 +1290,7 @@ pub fn create(frame: &IrqFrame) -> i64 {
             child.root = root;
             child.exit_signal = if !thread && flags & CLONE_SIGNAL <= 64 { (flags & CLONE_SIGNAL) as u32 } else { 0 };
             publish(&mut child);
+            child.namespaces = child_namespaces;
             table.add_child(child)
         }
         _ => None,
@@ -1297,6 +1321,8 @@ pub fn create(frame: &IrqFrame) -> i64 {
     let clear_tid = if flags & CLONE_CHILD_CLEARTID != 0 { child_tid } else { 0 };
     let (variables, length) = thread_variables();
     let mut kept = [0u8; THREAD_VARIABLES];
+    let capabilities = crate::user_capabilities::current_sets();
+    namespace::enter(child_namespaces);
     // SAFETY: the running thread's own variables, which fit. They are changed
     // to what the child starts with and then restored.
     unsafe {
@@ -1310,6 +1336,8 @@ pub fn create(frame: &IrqFrame) -> i64 {
         save(&child, &start, fs_base);
         core::ptr::copy_nonoverlapping(kept.as_ptr(), variables, length);
     }
+    namespaces::set_own(own_namespaces);
+    crate::user_capabilities::publish_sets(capabilities);
     for fd in 0..fd_table::NOFILE_LIMIT as u64 {
         let state = fd_table::kernel_user_fd_state_impl(fd);
         if state != 0 && !thread {
