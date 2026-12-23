@@ -1666,17 +1666,35 @@ mod calls {
         Ok(extra)
     }
 
-    /// Send, wait for room if the socket and `flags` allow it, and tell the
-    /// program when nobody can receive.
-    fn finish_send(frame: &mut IrqFrame, flags: u32, result: Result<u32, i64>) -> u32 {
-        let result = result.map_or_else(|error| error, i64::from);
-        if result == EPIPE && flags & MSG_NOSIGNAL == 0 {
+    /// Send what the call has not sent before. Returns how much of how much was
+    /// sent now.
+    fn send_rest(
+        index: usize, address: u64, address_length: u64, mut buffers: Buffers, extra: &mut Extra,
+    ) -> Result<(u32, u64), i64> {
+        let before = fd_table::written_before().min(buffers.total);
+        if before != 0 {
+            buffers.advance(before as u32, |_, _| {});
+            buffers.total -= before;
+            // These went with the first bytes.
+            extra.count = 0;
+        }
+        let wanted = buffers.total;
+        Ok((send(index, address, address_length, buffers, extra)?, wanted))
+    }
+
+    /// Finish a call after `send_rest`: wait for room if the socket and `flags`
+    /// allow it, and tell the program when nobody can receive.
+    fn finish_send(frame: &mut IrqFrame, flags: u32, result: Result<(u32, u64), i64>) -> u32 {
+        let before = fd_table::written_before();
+        let (result, wanted) = result.map_or_else(|error| (error, 0), |(sent, wanted)| (i64::from(sent), wanted));
+        if result == EPIPE && before == 0 && flags & MSG_NOSIGNAL == 0 {
             if let pipe_io::PipeDisposition::Exit(status) = pipe_io::broken_pipe() {
                 frame.rdi = status;
                 return super::super::dispatch::EXIT;
             }
         }
-        frame.rax = finish(frame.rdi, flags, result) as u64;
+        let may_wait = flags & MSG_DONTWAIT == 0;
+        frame.rax = fd_table::finish_write(frame.rdi, before, wanted, result, may_wait) as u64;
         COMPLETED
     }
 
@@ -1782,8 +1800,8 @@ mod calls {
         let parts = socket_of(frame.rdi).and_then(|index| Ok((index, buffers?)));
         match parts {
             Ok((index, buffers)) if write => {
-                let extra = Extra { files: [0; BATCH], count: 0, sender: caller() };
-                finish_send(frame, 0, send(index, 0, 0, buffers, &extra))
+                let mut extra = Extra { files: [0; BATCH], count: 0, sender: caller() };
+                finish_send(frame, 0, send_rest(index, 0, 0, buffers, &mut extra))
             }
             Ok((index, buffers)) => {
                 if buffers.total == 0 {
@@ -1814,17 +1832,17 @@ mod calls {
             if !to {
                 return send_message(index, frame.rsi);
             }
-            let extra = Extra { files: [0; BATCH], count: 0, sender: caller() };
-            send(index, frame.r8, frame.r9, Buffers::one(&one, false)?, &extra)
+            let mut extra = Extra { files: [0; BATCH], count: 0, sender: caller() };
+            send_rest(index, frame.r8, frame.r9, Buffers::one(&one, false)?, &mut extra)
         });
         finish_send(frame, flags, result)
     }
 
     /// Send what a `msghdr` describes.
-    fn send_message(index: usize, message: u64) -> Result<u32, i64> {
+    fn send_message(index: usize, message: u64) -> Result<(u32, u64), i64> {
         let [name, name_length, list, count, control, control_length, _] = load::<[u64; 7]>(message)?;
-        let extra = read_control(control, control_length)?;
-        send(index, name, u64::from(name_length as u32), Buffers::new(list, count, false)?, &extra)
+        let mut extra = read_control(control, control_length)?;
+        send_rest(index, name, u64::from(name_length as u32), Buffers::new(list, count, false)?, &mut extra)
     }
 
     /// `sendmmsg`: several messages, until one fails.
@@ -1834,18 +1852,18 @@ mod calls {
         const SENT: u64 = 56;
         let mut count = 0;
         let socket = socket_of(frame.rdi);
-        let mut result = socket.map(|_| 0);
+        let mut result = socket.map(|_| (0, 0));
         while result.is_ok() && count < u64::from(frame.rdx as u32).min(MOST) {
             result = socket.and_then(|index| {
                 let message = frame.rsi.checked_add(count * MESSAGE).ok_or(EFAULT)?;
                 writable(message, MESSAGE)?;
                 let sent = send_message(index, message)?;
-                store(message + SENT, sent)?;
+                store(message + SENT, sent.0)?;
                 count += 1;
                 Ok(sent)
             });
         }
-        let result = if count != 0 { Ok(count as u32) } else { result };
+        let result = if count != 0 { Ok((count as u32, count)) } else { result };
         finish_send(frame, frame.r10 as u32, result)
     }
 

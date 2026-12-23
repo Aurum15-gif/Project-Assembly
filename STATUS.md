@@ -46,7 +46,7 @@ Each area lists what works today and the test that shows it.
 The kernel performs pipe and pipe2 creation plus reads and writes. Each
 pipe holds 64 KiB, as on Linux. Creation preserves lowest-free descriptor selection, resource
 slot allocation, close-on-exec and nonblocking flags. I/O includes EOF/EAGAIN,
-wrapped copies, PIPE_BUF atomicity, large-write short results, SIGPIPE process
+wrapped copies, PIPE_BUF atomicity, SIGPIPE process
 exit, and EPIPE when the signal is handled or ignored; a handler runs.
 
 The kernel handles utime, utimes, futimesat and utimensat. It validates both
@@ -246,7 +246,9 @@ boot processor whenever a system call waits or yields, or a turn of about ten
 milliseconds is over; the local APIC timer interrupts programs that make no
 system calls. `wait4` and `waitid`
 collect ended children, children of an ended process go to the first one, and
-blocking reads and writes of pipes and eventfds wait for the other side. Up to
+blocking reads and writes of pipes and eventfds wait for the other side. A blocking
+write to a pipe or stream socket ends only when everything is written, or when a
+signal or error stops it; it then returns how much was written. Up to
 256 pipes and 256 eventfds can exist at once in the whole system. `epoll`
 (`kernel/rust/src/syscall/epoll.rs`) watches them, the terminal and other
 `epoll` instances, with level, edge and one-shot reports, and also `timerfd`
@@ -315,7 +317,7 @@ Files can be opened for appending (`O_APPEND`): each write goes to the end.
 `writev(2)` works for console, pipe and regular-file descriptors. It validates
 the complete iovec array and every non-empty source span before any output,
 writes console vectors in order, and gathers pipe vectors while preserving
-PIPE_BUF atomicity, short writes and SIGPIPE behavior. Eventfd
+PIPE_BUF atomicity and SIGPIPE behavior. Eventfd
 writev remains unsupported. preadv, pwritev, preadv2 and pwritev2 exist too. The v2 position=-1 forms reuse readv and writev; other positional-vector requests preserve signed-offset and descriptor error ordering, returning EOPNOTSUPP for regular-file descriptors and ESPIPE for other open descriptor kinds.
 
 `getrandom` handles the Linux flags, zero counts and partial reads.

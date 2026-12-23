@@ -701,6 +701,37 @@ pub(crate) fn wait_if_blocking(fd: u64, result: i64) -> i64 {
     result
 }
 
+/// How much the running call has written before it was made again.
+#[cfg(not(test))]
+pub(crate) fn written_before() -> u64 {
+    #[cfg(target_os = "none")]
+    return *crate::process::kernel::wait_word();
+    #[cfg(not(target_os = "none"))]
+    0
+}
+
+/// Finish a call that had `before` bytes behind it, tried to write `wanted`
+/// more and got this result. Like on Linux, it ends only when all are written,
+/// unless the open file is non-blocking or something goes wrong. It is then
+/// made again when another process has done something.
+#[cfg(not(test))]
+pub(crate) fn finish_write(fd: u64, before: u64, wanted: u64, result: i64, may_wait: bool) -> i64 {
+    let written = before + result.max(0) as u64;
+    #[cfg(target_os = "none")]
+    if may_wait && (result == -11 || result > 0 && (result as u64) < wanted)
+        && get_status_flags(fd) & i64::from(O_NONBLOCK) == 0
+    {
+        *crate::process::kernel::wait_word() = written;
+        if result > 0 {
+            // Someone may wait for these bytes.
+            crate::process::kernel::note_change();
+        }
+        crate::process::kernel::wait_for_others();
+    }
+    let _ = (fd, wanted, may_wait);
+    if written != 0 { written as i64 } else { result }
+}
+
 /// Linux fcntl(F_SETFL): update only the mutable O_NONBLOCK status bit, and
 /// O_APPEND of regular files.
 pub fn set_status_flags(fd: u64, flags: u64) -> i64 {

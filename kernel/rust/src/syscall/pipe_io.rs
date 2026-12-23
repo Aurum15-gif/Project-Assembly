@@ -511,12 +511,15 @@ fn sigpipe_disposition(handler: u64) -> PipeDisposition {
 /// The complete iovec array and every non-empty source span must have been
 /// validated by the caller. The current syscall keeps the user address space
 /// stable until this synchronous copy completes.
+///
+/// `before` of the `total` bytes were written earlier.
 #[cfg(not(test))]
 pub(super) unsafe fn write_pipe_vectored(
     fd: u64,
     iovecs_address: u64,
     iovecs_count: u64,
     total: u64,
+    before: u64,
 ) -> PipeDisposition {
     let state = fd_table::kernel_user_fd_state_impl(u64::from(fd as u32));
     let index = match pipe_index(state, fd_table::FD_PIPE_WRITE) {
@@ -531,7 +534,7 @@ pub(super) unsafe fn write_pipe_vectored(
     if unsafe { read_u8(row, PIPE_READERS_OFFSET) } == 0 {
         return broken_pipe();
     }
-    let length = match pipe_write_length(queued, total) {
+    let length = match pipe_write_length(queued, total.saturating_sub(before)) {
         Ok(value) => value,
         Err(error) => return PipeDisposition::Return(error),
     };
@@ -540,6 +543,7 @@ pub(super) unsafe fn write_pipe_vectored(
     }
 
     let mut remaining = length;
+    let mut skipped = before;
     let mut index = 0u64;
     let mut tail = (head + queued) & (PIPE_CAPACITY - 1);
     while index < iovecs_count && remaining != 0 {
@@ -549,11 +553,13 @@ pub(super) unsafe fn write_pipe_vectored(
         }) else {
             return PipeDisposition::Return(ERRNO_EIO);
         };
-        let transfer = core::cmp::min(iovec.len, u64::from(remaining)) as u32;
+        let start = skipped.min(iovec.len);
+        skipped -= start;
+        let transfer = core::cmp::min(iovec.len - start, u64::from(remaining)) as u32;
         if transfer != 0 {
             // SAFETY: the caller validated each non-empty source span and the
             // pipe copy helper confines both ring destinations to PIPE_CAPACITY.
-            let Some(next_tail) = (unsafe { copy_to_ring(ring, tail, iovec.base, transfer) }) else {
+            let Some(next_tail) = (unsafe { copy_to_ring(ring, tail, iovec.base + start, transfer) }) else {
                 return PipeDisposition::Return(ERRNO_EIO);
             };
             tail = next_tail;
@@ -641,9 +647,20 @@ pub unsafe extern "sysv64" fn kernel_user_pipe_write_compat(frame: *mut IrqFrame
     }
     // SAFETY: the caller passes the current writable IRQ frame.
     let frame = unsafe { &mut *frame };
-    match write_pipe(frame.rdi, frame.rsi, frame.rdx) {
+    // The most that Linux writes at once.
+    let count = frame.rdx.min(0x7fff_f000);
+    let before = fd_table::written_before().min(count);
+    let outcome = write_pipe(frame.rdi, frame.rsi.wrapping_add(before), count - before);
+    finish_pipe_write(frame, before, count, outcome)
+}
+
+/// Put the result of a write into the frame, or wait until the rest fits.
+/// Returns 1 if the program ends.
+#[cfg(not(test))]
+pub(super) fn finish_pipe_write(frame: &mut IrqFrame, before: u64, total: u64, outcome: PipeDisposition) -> u32 {
+    match outcome {
         PipeDisposition::Return(value) => {
-            frame.rax = fd_table::wait_if_blocking(frame.rdi, value) as u64;
+            frame.rax = fd_table::finish_write(frame.rdi, before, total - before, value, true) as u64;
             0
         }
         PipeDisposition::Exit(status) => {
