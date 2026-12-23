@@ -466,9 +466,6 @@ target PC needs.
 Its sandbox needs namespaces of users, processes and the network, which work
 ([docs/PROGRAMS.md](docs/PROGRAMS.md)). No program made with Electron has been tried.
 
-Missing: a parent-death signal and a subreaper (`prctl`) are remembered but do nothing
-yet.
-
 **Test:** Discord (Electron) reaches its login screen.
 
 ### 7. GPU acceleration

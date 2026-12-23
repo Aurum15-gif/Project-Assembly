@@ -52,6 +52,12 @@ fn settings_that_are_written_to_memory() {
     assert_eq!(bytes, *b"abcdef");
     calls! { machine; 0 => PRCTL(2, address); }
     assert_eq!(bytes, *b"a\x40\0\0\0f");
+    // Only who becomes another user loses it.
+    calls! { machine; 0 => SETUID(0); 0 => PRCTL(2, address); }
+    assert_eq!(bytes, *b"a\x40\0\0\0f");
+    machine.allow(&[7]);
+    calls! { machine; 0 => SETUID(1000); 0 => PRCTL(2, address); }
+    assert_eq!(bytes, *b"a\0\0\0\0f");
     // Taking over orphans: any value but zero means yes.
     calls! { machine; 0 => PRCTL(36, 1u64 << 40); EFAULT => PRCTL(37, 0); 0 => PRCTL(37, address); }
     assert_eq!(bytes, *b"a\x01\0\0\0f");
