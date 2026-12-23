@@ -1,7 +1,7 @@
-# Host-side shared library built from selected kernel modules so the Python
-# tests (tools/rust_harness.py) can call the code that
-# the kernel links. Only self-contained modules (no `crate::` paths) belong
-# here.
+# Selected kernel modules as a normal library, so that tests can call the code
+# that the kernel links: the ones in `tests/`, and as a shared library the ones
+# in Python (tools/rust_harness.py). Only self-contained modules (no `crate::`
+# paths) belong here.
 [package]
 name = "project-rust-host-harness"
 version = "0.1.0"
@@ -11,7 +11,7 @@ publish = false
 [lib]
 name = "project_rust_host_harness"
 path = "src/lib.rs"
-crate-type = ["cdylib"]
+crate-type = ["cdylib", "rlib"]
 doctest = false
 test = false
 
@@ -19,8 +19,7 @@ test = false
 
 [profile.release]
 panic = "abort"
-# Match the kernel release build. Whole-program optimization removes unused
-# host core unwind paths before the no_std cdylib is loaded through ctypes.
+# Match the kernel release build.
 lto = true
 codegen-units = 1
 

@@ -116,24 +116,6 @@ pub fn kernel_user_read(frame: &mut IrqFrame) -> i64 {
     }
 }
 
-/// Exercise the real syscall dispatcher and read implementation from the
-/// native host harness. The kernel entry path calls the same dispatcher.
-#[cfg(all(not(test), not(target_os = "none")))]
-#[no_mangle]
-pub extern "sysv64" fn kernel_user_read_host(fd: u64, buffer: u64, count: u64) -> i64 {
-    let mut frame = IrqFrame {
-        rax: super::nr::READ,
-        rdi: fd,
-        rsi: buffer,
-        rdx: count,
-        ..IrqFrame::default()
-    };
-    if super::dispatch::kernel_user_dispatch(&mut frame) != 1 {
-        return -38;
-    }
-    frame.rax as i64
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

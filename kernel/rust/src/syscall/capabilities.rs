@@ -12,8 +12,6 @@ const CAP_SETPCAP: u64 = 1 << 8;
 const CAPABILITY_HEADER_SIZE: u64 = 8;
 const CAPABILITY_DATA_SIZE: u64 = 24;
 
-const COMPLETED: u32 = 1;
-const EXIT: u32 = 2;
 
 use crate::user_capabilities::{CapabilitySets, ALL_CAPABILITIES};
 
@@ -186,27 +184,6 @@ pub fn read_from_frame(frame: &IrqFrame) -> i64 {
         super::nr::CAPGET => capget(frame),
         super::nr::CAPSET => capset(frame),
         _ => ERRNO_EINVAL,
-    }
-}
-
-/// Native adapter that exercises the production syscall dispatcher.
-#[cfg(all(not(test), not(target_os = "none")))]
-#[no_mangle]
-pub extern "sysv64" fn kernel_user_capability_host(
-    syscall: u64,
-    header: u64,
-    data: u64,
-) -> i64 {
-    let mut frame = IrqFrame {
-        rax: syscall,
-        rdi: header,
-        rsi: data,
-        ..IrqFrame::default()
-    };
-    match super::dispatch::kernel_user_dispatch(&mut frame) {
-        COMPLETED => frame.rax as i64,
-        EXIT => frame.rdi as i64,
-        _ => -38,
     }
 }
 

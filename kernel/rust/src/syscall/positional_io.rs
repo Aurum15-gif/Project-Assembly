@@ -10,7 +10,6 @@ const ERRNO_ESPIPE: i64 = -29;
 const FD_TYPE_MASK: u32 = super::fd_table::FD_TYPE_MASK;
 const RWF_SUPPORTED_MASK: u64 = 0x7f;
 const COMPLETED: u32 = 1;
-const EXIT: u32 = 2;
 
 /// Match the existing positional-vector fallback's offset and descriptor order.
 fn positional_vector_result(state: u32, offset: u64) -> i64 {
@@ -64,35 +63,6 @@ pub fn kernel_user_positional_vector(frame: &mut super::IrqFrame) -> u32 {
     let state = fd_table::kernel_user_fd_state_impl(descriptor);
     frame.rax = positional_vector_result(state, frame.r10) as u64;
     COMPLETED
-}
-
-/// Native adapter for exercising the real positional-vector syscall dispatcher.
-#[cfg(all(not(test), not(target_os = "none")))]
-#[no_mangle]
-pub extern "sysv64" fn kernel_user_positional_vector_host(
-    syscall: u64,
-    fd: u64,
-    iovecs: u64,
-    count: u64,
-    offset_low: u64,
-    offset_high: u64,
-    flags: u64,
-) -> i64 {
-    let mut frame = super::IrqFrame {
-        rax: syscall,
-        rdi: fd,
-        rsi: iovecs,
-        rdx: count,
-        r8: offset_high,
-        r9: flags,
-        r10: offset_low,
-        ..super::IrqFrame::default()
-    };
-    match super::dispatch::kernel_user_dispatch(&mut frame) {
-        COMPLETED => frame.rax as i64,
-        EXIT => frame.rdi as i64,
-        _ => -38,
-    }
 }
 
 #[cfg(test)]

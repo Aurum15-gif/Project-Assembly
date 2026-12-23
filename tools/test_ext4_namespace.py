@@ -3032,15 +3032,11 @@ class SnapshotCwdSyscallTests(SnapshotPathFixture):
 
 
 class SnapshotGetdents64SyscallTests(SnapshotPathFixture):
-    @classmethod
-    def setUpClass(cls):
-        super().setUpClass()
-        cls.getdents = cls.lib.kernel_user_getdents64_host
-        cls.getdents.argtypes = [c.c_uint64, c.c_uint64, c.c_uint64]
-        cls.getdents.restype = c.c_int64
-        cls.seek = cls.lib.kernel_user_lseek_host
-        cls.seek.argtypes = [c.c_uint64, c.c_uint64, c.c_uint64]
-        cls.seek.restype = c.c_int64
+    def getdents(self, *arguments):
+        return self.syscall(217, *arguments)
+
+    def seek(self, *arguments):
+        return self.syscall(8, *arguments)
 
     def setUp(self):
         super().setUp()

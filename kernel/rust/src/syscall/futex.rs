@@ -447,24 +447,6 @@ pub extern "sysv64" fn kernel_user_futex2_wait_compat(
     }
 }
 
-#[cfg(not(target_os="none"))]
-#[no_mangle]
-pub extern "sysv64" fn kernel_user_futex_waitv_host(
-    waiters:u64,nr:u64,flags:u64,timeout:u64,clockid:u64
-)->i64 {
-    // SAFETY: host tests pass live waiter arrays and futex words.
-    unsafe { waitv_with_validator(waiters,nr,flags,timeout,clockid,|_,_|true) }
-}
-
-#[cfg(not(target_os="none"))]
-#[no_mangle]
-pub extern "sysv64" fn kernel_user_futex2_wait_host(
-    address:u64,expected:u64,mask:u64,flags:u64,timeout:u64,clockid:u64
-)->i64 {
-    // SAFETY: host tests pass a live aligned futex word.
-    unsafe { futex2_wait_with_validator(address,expected,mask,flags,timeout,clockid,|_,_|true) }
-}
-
 #[cfg(test)]
 mod extended_tests {
     use super::*;
@@ -508,6 +490,11 @@ mod extended_tests {
         assert_eq!(unsafe{waitv_with_validator(0,1,0,1,2,mk_validator())},ERRNO_EINVAL);
         assert_eq!(calls.get(),0);
         assert_eq!(run_waitv(&entries,(1u64<<32),0,u64::MAX,|_,_|true),ERRNO_ETIMEDOUT);
+        // Only the low halves of the count, the flags and the clock count.
+        assert_eq!(
+            unsafe{waitv_with_validator(entries.as_ptr() as u64,1u64<<32|1,1u64<<32,0,1u64<<32|99,|_,_|true)},
+            ERRNO_ETIMEDOUT
+        );
         assert_eq!(
             unsafe{waitv_with_validator(u64::MAX-8,1,0,0,0,|_,_|true)},
             ERRNO_EFAULT
@@ -547,6 +534,10 @@ mod extended_tests {
         let address=&mut word as *mut u32 as u64;
         assert_eq!(
             unsafe{futex2_wait_with_validator(address,0xFFFF_1234_5678,u64::MAX,FUTEX_32,100,1,|_,_|true)},
+            ERRNO_ETIMEDOUT
+        );
+        assert_eq!(
+            unsafe{futex2_wait_with_validator(address,0x1234_5678,1,FUTEX_32|u64::from(WAITV_PRIVATE),u64::MAX,0,|_,_|true)},
             ERRNO_ETIMEDOUT
         );
         assert_eq!(
