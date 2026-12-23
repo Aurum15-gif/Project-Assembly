@@ -140,9 +140,14 @@ pub(super) fn file_readiness(state: u32, events: u16) -> u16 {
     if state & fd_table::FD_SOCKET != 0 {
         return super::sockets::ready(state, events);
     }
-    if let Some([has_room, is_wrong]) = super::event_files::speaker_readiness(state) {
+    if let Some((way, [is_ready, is_wrong])) = super::event_files::sound_readiness(state) {
+        const POLLRDNORM: u16 = 0x40;
         const POLLWRNORM: u16 = 0x100;
-        let ready = if has_room { events & (POLLOUT | POLLWRNORM) } else { 0 };
+        let wanted = match way {
+            super::sound::Way::Play => POLLOUT | POLLWRNORM,
+            super::sound::Way::Record => POLLIN | POLLRDNORM,
+        };
+        let ready = if is_ready { events & wanted } else { 0 };
         return ready | if is_wrong { POLLERR } else { 0 };
     }
     if state & fd_table::FD_EVENT_FILE != 0 {

@@ -44,9 +44,10 @@ const INPUT: u32 = fd_table::FD_EVENT_FILE;
 const DIRECTORY: u32 = screen::NODE + 1;
 const DIRECTORIES: u32 = 4;
 
-/// The sound card, and its sound.
+/// The sound card, and the two ways of its sound.
 pub const SOUND_CARD: u32 = DIRECTORY + DIRECTORIES;
 pub const SPEAKER: u32 = SOUND_CARD + 1;
+pub const MICROPHONE: u32 = SOUND_CARD + 2;
 
 const fn directory(short: &[u8], number: u32) -> Node {
     Node { name: name(short), state: DIRECTORY + number, major: 0, minor: 0, permissions: 0o755 }
@@ -70,7 +71,7 @@ const fn input(number: u32) -> Node {
 }
 
 /// The first `FD_DEVICE` rows are in the order of their descriptor index.
-static NODES: [Node; 15 + DEVICES] = [
+static NODES: [Node; 16 + DEVICES] = [
     Node { name: name(b"null"), state: FD_DEVICE | NULL, major: 1, minor: 3, permissions: 0o666 },
     Node { name: name(b"zero"), state: FD_DEVICE | ZERO, major: 1, minor: 5, permissions: 0o666 },
     Node { name: name(b"full"), state: FD_DEVICE | FULL, major: 1, minor: 7, permissions: 0o666 },
@@ -85,6 +86,7 @@ static NODES: [Node; 15 + DEVICES] = [
     directory(b"", 0), directory(b"input", 1), directory(b"dri", 2), directory(b"snd", 3),
     Node { name: name(b"snd/controlC0"), state: SOUND_CARD, major: 116, minor: 0, permissions: 0o660 },
     Node { name: name(b"snd/pcmC0D0p"), state: SPEAKER, major: 116, minor: 16, permissions: 0o660 },
+    Node { name: name(b"snd/pcmC0D0c"), state: MICROPHONE, major: 116, minor: 24, permissions: 0o660 },
 ];
 
 /// Who owns a device file, and its permission bits.
@@ -133,7 +135,7 @@ impl Node {
 
     /// Whether it belongs to the sound card.
     pub const fn is_sound(&self) -> bool {
-        matches!(self.state, SOUND_CARD | SPEAKER)
+        matches!(self.state, SOUND_CARD | SPEAKER | MICROPHONE)
     }
 
     pub const fn is_directory(&self) -> bool {
@@ -163,7 +165,7 @@ impl Node {
     fn is_there(&self) -> bool {
         self.input().is_none_or(|device| event_files::is_keyboard(device).is_some())
             && (!self.is_screen() || event_files::has_screen())
-            && (!self.is_sound() || event_files::has_sound())
+            && (!self.is_sound() || event_files::has_sound(event_files::way(self.state)))
     }
 
     /// The entry of a directory at this position, with its name.
@@ -541,7 +543,7 @@ mod tests {
         };
         assert_eq!(names(b"/dev/dri"), [b"card0"]);
         assert_eq!(names(b"/dev/input").len(), DEVICES);
-        assert_eq!(names(b"/dev/snd"), [&b"controlC0"[..], b"pcmC0D0p"]);
+        assert_eq!(names(b"/dev/snd"), [&b"controlC0"[..], b"pcmC0D0p", b"pcmC0D0c"]);
         assert_eq!(find(b"/dev/snd/pcmC0D0p", None).map(Node::number), Some(0x7410));
         let all = names(b"/dev");
         assert!(all.contains(&&b"input"[..]) && all.contains(&&b"null"[..]));

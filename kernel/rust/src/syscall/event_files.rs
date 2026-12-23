@@ -6,6 +6,7 @@ use super::fd_table::{self, FD_EVENTFD, FD_EVENT_FILE};
 use super::plan_query::{kernel_user_range_readable, kernel_user_range_writable};
 
 use super::input::{self, Device, Queue};
+use super::sound::Way;
 
 const FILES: usize = 64;
 const SECOND: u64 = 1_000_000_000;
@@ -130,7 +131,7 @@ enum Kind {
     Input(usize),
     /// The screen, which reports finished page flips.
     Screen,
-    /// The sound card or its speaker, by its state among the devices.
+    /// The sound card, its speaker or its microphone, by its state among the devices.
     Sound(u32),
     /// The buffer for a picture with this number.
     Buffer(usize),
@@ -344,7 +345,7 @@ pub(super) fn is_screen(state: u32) -> bool {
         && file(state).is_some_and(|file| matches!(file.kind, Kind::Screen))
 }
 
-/// The sound card or its speaker, if a descriptor stands for one.
+/// The sound card, its speaker or its microphone, if a descriptor stands for one.
 pub(super) fn sound(state: u32) -> Option<u32> {
     if state & super::fd_table::FD_EVENT_FILE == 0 {
         return None;
@@ -355,20 +356,35 @@ pub(super) fn sound(state: u32) -> Option<u32> {
     }
 }
 
-/// Whether the computer can play sound.
-pub(super) fn has_sound() -> bool {
-    #[cfg(target_os = "none")]
-    return crate::bus::xhci::kernel::has_speaker();
-    #[cfg(not(target_os = "none"))]
-    false
+/// The way of sound of the speaker or the microphone.
+pub(super) fn way(node: u32) -> Option<Way> {
+    match node {
+        super::devices::SPEAKER => Some(Way::Play),
+        super::devices::MICROPHONE => Some(Way::Record),
+        _ => None,
+    }
 }
 
-/// Open the sound card or its speaker, which only one file can have.
+/// Whether the computer can do this with sound, or anything at all.
+pub(super) fn has_sound(way: Option<Way>) -> bool {
+    #[cfg(target_os = "none")]
+    return match way {
+        Some(way) => super::sound::kernel::has(way),
+        None => has_sound(Some(Way::Play)) || has_sound(Some(Way::Record)),
+    };
+    #[cfg(not(target_os = "none"))]
+    {
+        let _ = way;
+        false
+    }
+}
+
+/// Open the sound card, or its speaker or microphone, which only one file can have.
 pub(super) fn open_sound(node: u32, flags: u32) -> i64 {
     #[cfg(target_os = "none")]
-    if node == super::devices::SPEAKER {
+    if let Some(way) = way(node) {
         const EBUSY: i64 = -16;
-        let stream = super::sound::kernel::stream();
+        let stream = super::sound::kernel::stream(way);
         if stream.owner.is_some() {
             return EBUSY;
         }
@@ -381,19 +397,22 @@ pub(super) fn open_sound(node: u32, flags: u32) -> i64 {
     create(Kind::Sound(node), flags)
 }
 
-/// An ioctl on the sound card or its speaker.
+/// An ioctl on the sound card, its speaker or its microphone.
 pub(super) fn control_sound(fd: u64, node: u32, request: u32, argument: u64) -> i64 {
     #[cfg(target_os = "none")]
     {
         use super::sound::{control_card, kernel::{stream, Hardware}, Machine, WAITING};
         /// `struct snd_xferi`: the result, the sound and its length.
         const WRITE: u32 = 0x4018_4150;
+        const READ: u32 = 0x8018_4151;
         const DRAIN: u32 = 0x4144;
-        if node != super::devices::SPEAKER {
-            return control_card(request, argument, &mut Hardware).err().unwrap_or(0);
-        }
-        if request != WRITE {
-            let result = stream().control(request, argument, &mut Hardware).err().unwrap_or(0);
+        let Some(way) = way(node) else {
+            let has = [Way::Play, Way::Record].map(|way| has_sound(Some(way)));
+            return control_card(request, argument, &mut Hardware(Way::Play), has).err().unwrap_or(0);
+        };
+        let mut hardware = Hardware(way);
+        if request != (if way == Way::Play { WRITE } else { READ }) {
+            let result = stream(way).control(request, argument, &mut hardware).err().unwrap_or(0);
             if result == EAGAIN && WAITING.contains(&request) {
                 // The device stops soon, also for who does not want to wait for sound.
                 crate::process::kernel::call_again();
@@ -402,7 +421,7 @@ pub(super) fn control_sound(fd: u64, node: u32, request: u32, argument: u64) -> 
         }
         let mut words = [[0; 8]; 3];
         for (index, word) in words.iter_mut().enumerate() {
-            if Hardware.load(argument.wrapping_add(index as u64 * 8), word).is_none() {
+            if hardware.load(argument.wrapping_add(index as u64 * 8), word).is_none() {
                 return EFAULT;
             }
         }
@@ -410,12 +429,12 @@ pub(super) fn control_sound(fd: u64, node: u32, request: u32, argument: u64) -> 
         let before = fd_table::written_before();
         let left = frames.saturating_sub(before);
         let from = from.wrapping_add(before.wrapping_mul(crate::bus::xhci::audio::FRAME_BYTES));
-        let result = match stream().write(from, left, &mut Hardware) {
+        let result = match stream(way).transfer(from, left, &mut hardware) {
             Ok(written) => written as i64,
             Err(error) => error,
         };
         let done = fd_table::finish_write(fd, before, left, result, true);
-        if Hardware.store(argument, &done.to_le_bytes()).is_none() {
+        if hardware.store(argument, &done.to_le_bytes()).is_none() {
             return EFAULT;
         }
         return done.min(0);
@@ -427,16 +446,14 @@ pub(super) fn control_sound(fd: u64, node: u32, request: u32, argument: u64) -> 
     }
 }
 
-/// Whether the speaker has room for more sound, and whether something is wrong
-/// with it.
-pub(super) fn speaker_readiness(state: u32) -> Option<[bool; 2]> {
-    if sound(state)? != super::devices::SPEAKER {
-        return None;
-    }
+/// Whether the speaker has room for more sound or the microphone has recorded some,
+/// and whether something is wrong with it.
+pub(super) fn sound_readiness(state: u32) -> Option<(Way, [bool; 2])> {
+    let way = way(sound(state)?)?;
     #[cfg(target_os = "none")]
-    return Some(super::sound::kernel::stream().readiness());
+    return Some((way, super::sound::kernel::stream(way).readiness()));
     #[cfg(not(target_os = "none"))]
-    None
+    Some((way, [false; 2]))
 }
 
 /// The buffer for a picture that a descriptor stands for.
@@ -777,7 +794,9 @@ pub(super) fn activity(state: u32) -> u32 {
     match file.kind {
         Kind::Timer(timer, _) => file.changes.wrapping_add(timer.expiries(now()) as u32),
         #[cfg(target_os = "none")]
-        Kind::Sound(super::devices::SPEAKER) => super::sound::kernel::stream().activity(),
+        Kind::Sound(node) if way(node).is_some() => {
+            way(node).map_or(0, |way| super::sound::kernel::stream(way).activity())
+        }
         Kind::Input(_) | Kind::Screen | Kind::Sound(_) | Kind::Buffer(_) | Kind::Directory(..) | Kind::System(_) => {
             file.changes
         }
@@ -794,16 +813,18 @@ pub(crate) fn poll() -> bool {
     let now = now();
     let mut any = poll_input(now);
     any |= crate::net::kernel::poll(now.elapsed, super::sockets::arrive);
-    // Whether programs were told that the sound card is there.
-    static mut HAD_SOUND: bool = false;
+    // Whether programs were told that the speaker and the microphone are there.
+    static mut HAD_SOUND: [bool; 2] = [false; 2];
     // SAFETY: only this function uses it, and it does not run twice at once.
-    let had_sound = unsafe { &mut *address!(HAD_SOUND, *mut bool) };
-    if *had_sound != has_sound() {
-        *had_sound = !*had_sound;
-        super::system_files::tell_about_sound(*had_sound);
+    let had_sound = unsafe { &mut *address!(HAD_SOUND, *mut [bool; 2]) };
+    let has = [Way::Play, Way::Record].map(|way| has_sound(Some(way)));
+    if *had_sound != has {
+        super::system_files::tell_about_sound(core::mem::replace(had_sound, has), has);
         any = true;
     }
-    any |= super::sound::kernel::stream().advance(&mut super::sound::kernel::Hardware);
+    for way in [Way::Play, Way::Record] {
+        any |= super::sound::kernel::stream(way).advance(&mut super::sound::kernel::Hardware(way));
+    }
     for file in table() {
         if let Kind::Timer(timer, _) = &mut file.kind {
             let count = timer.expiries(now);
@@ -839,9 +860,11 @@ pub(super) fn release(state: u32) {
             card().close(super::fd_table::object_index(state), &mut Hardware);
         }
         #[cfg(target_os = "none")]
-        if matches!(file.kind, Kind::Sound(super::devices::SPEAKER)) {
+        if let Kind::Sound(node) = file.kind {
             use super::sound::kernel::{stream, Hardware};
-            stream().close(super::fd_table::object_index(state), &mut Hardware);
+            if let Some(way) = way(node) {
+                stream(way).close(super::fd_table::object_index(state), &mut Hardware(way));
+            }
         }
         #[cfg(target_os = "none")]
         if let Kind::Buffer(index) = file.kind {

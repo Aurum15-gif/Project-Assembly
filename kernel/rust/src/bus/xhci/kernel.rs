@@ -1,6 +1,6 @@
 //! The controller's memory and registers, and its start during boot.
 
-use super::audio::{self, Player};
+use super::audio::{self, Player, Recorder, FRAME_BYTES, PACKETS, PACKET_ROOM};
 use super::device::{self, Kind, MAX_INPUTS};
 use super::reports::{Event, Keyboard, Mouse};
 use super::setup::{Action, Contexts, Outcome, Rings, Setup};
@@ -45,7 +45,7 @@ struct DevicePages {
     contexts: [u8; PAGE],
     control: [Trb; RING_ENTRIES],
     reports: [[Trb; RING_ENTRIES]; MAX_INPUTS],
-    sound: [Trb; RING_ENTRIES],
+    sound: [[Trb; RING_ENTRIES]; 2],
     buffer: [u8; PAGE],
 }
 
@@ -54,7 +54,7 @@ impl DevicePages {
         contexts: [0; PAGE],
         control: [[0; 4]; RING_ENTRIES],
         reports: [[[0; 4]; RING_ENTRIES]; MAX_INPUTS],
-        sound: [[0; 4]; RING_ENTRIES],
+        sound: [[[0; 4]; RING_ENTRIES]; 2],
         buffer: [0; PAGE],
     };
 }
@@ -68,6 +68,12 @@ static mut DMA: Dma = Dma {
     input: [0; PAGE / 4],
     devices: [DevicePages::ZERO; MAX_DEVICES],
 };
+
+/// What the microphone has just sent. No packet crosses a multiple of 64 KiB.
+#[repr(C, align(65536))]
+struct Recorded([[u8; PACKET_ROOM]; PACKETS]);
+
+static mut RECORDED: Recorded = Recorded([[0; PACKET_ROOM]; PACKETS]);
 
 fn print(text: &CStr) {
     // SAFETY: startup has initialized the port.
@@ -132,6 +138,7 @@ struct Controller {
     events: Consumer,
     sources: [Option<Source>; MAX_SOURCES],
     speaker: Option<Speaker>,
+    microphone: Option<Microphone>,
     /// Since when a device waits in each port to get ready, or zero.
     plugged: [u64; PORTS_AND_ZERO],
     /// The port of the device in each slot, or zero. The first slot is 1.
@@ -205,6 +212,42 @@ struct Speaker {
     player: Player,
     /// The sound has to stop, or is about to. Nothing new is played until then.
     stops: bool,
+}
+
+/// The device that records sound. Only the first one is used.
+struct Microphone {
+    slot: u8,
+    endpoint: u8,
+    ring: u64,
+    recorder: Recorder,
+    /// The buffer where the recording goes, and its size in frames.
+    buffer: u64,
+    size: u64,
+}
+
+impl Microphone {
+    /// Record, and offer the places for packets that are free.
+    fn go_on(&mut self) -> bool {
+        self.recorder.go_on(&mut Entries(self.ring as *mut Trb), self.ring, address!(RECORDED))
+    }
+
+    /// Put a packet that has ended into the buffer. True if there are places to offer.
+    fn receive(&mut self, end: &device::Transfer) -> bool {
+        if let Some((place, length)) = self.recorder.end(self.ring, end.entry, end.result.ok()) {
+            // SAFETY: the controller is done with this place, and gets it again only
+            // after this.
+            let packets = unsafe { &*address!(RECORDED, *const Recorded) };
+            let packet = packets.0.get(place).and_then(|packet| packet.get(..length)).unwrap_or(&[]);
+            let (buffer, size) = (self.buffer, self.size);
+            self.recorder.take(packet, |position, frame| {
+                let Some(place) = position.checked_rem(size) else { return };
+                // SAFETY: the buffer has this many frames and belongs to the kernel. A
+                // program that has mapped it may read at the same time.
+                unsafe { ((buffer + place * FRAME_BYTES) as *mut [u8; FRAME_BYTES as usize]).write_volatile(frame) };
+            });
+        }
+        self.recorder.is_wanted() && self.go_on()
+    }
 }
 
 /// A keyboard or mouse that sends reports.
@@ -305,6 +348,14 @@ impl Controller {
                 return;
             }
         }
+        if let Some(microphone) = &mut self.microphone {
+            if (microphone.slot, microphone.endpoint) == (end.slot, end.endpoint) {
+                if microphone.receive(&end) {
+                    self.ring_doorbell(end.slot, end.endpoint);
+                }
+                return;
+            }
+        }
         let found = self.sources.iter_mut().enumerate().find(|(_, source)| {
             source.as_ref().is_some_and(|source| (source.slot, source.endpoint) == (end.slot, end.endpoint))
         });
@@ -322,6 +373,7 @@ impl Controller {
     /// Forget the keyboards, mice and sound of a device.
     fn remove_sources(&mut self, slot: u8, news: &mut impl FnMut(News)) {
         self.speaker.take_if(|speaker| speaker.slot == slot);
+        self.microphone.take_if(|microphone| microphone.slot == slot);
         for (place, source) in self.sources.iter_mut().enumerate() {
             if let Some(Source { held, .. }) = source.take_if(|source| source.slot == slot) {
                 news(News::Removed(place, matches!(held, Held::Keyboard(_))));
@@ -510,9 +562,19 @@ impl Controller {
             }
             Action::Listen => {
                 let inputs = setup.inputs;
-                if let (Some(output), None) = (setup.output, &self.speaker) {
+                let ([output, input], [ring, recording]) = (setup.lines, setup.rings.sound);
+                if let (Some(line), None) = (input, &self.microphone) {
+                    self.microphone = Some(Microphone {
+                        slot, endpoint: line.context_index(), ring: recording, recorder: Recorder::new(&line), buffer: 0,
+                        size: 0,
+                    });
+                    if self.speaks {
+                        print(c"Project Rust: USB microphone is set up\r\n");
+                    }
+                }
+                if let (Some(output), None) = (output, &self.speaker) {
                     self.speaker = Some(Speaker {
-                        slot, endpoint: output.context_index(), ring: setup.rings.sound,
+                        slot, endpoint: output.context_index(), ring,
                         player: Player::new(output.packet_frames(setup.speed)), stops: false,
                     });
                     if self.speaks {
@@ -659,7 +721,7 @@ unsafe fn prepare_pages(slot: u8) -> Rings {
     for (place, ring) in reports.iter_mut().enumerate() {
         *ring += (place * PAGE) as u64;
     }
-    Rings { control: start + CONTROL as u64, reports, sound: start + SOUND as u64 }
+    Rings { control: start + CONTROL as u64, reports, sound: [start + SOUND as u64, start + (SOUND + PAGE) as u64] }
 }
 
 fn now() -> u64 {
@@ -718,7 +780,7 @@ fn start_controller(info: &PciXhciInfo) -> Option<Controller> {
     }
     let mut controller = Controller {
         io, layout, memory, commands: Producer::NEW, events: Consumer::NEW,
-        sources: [const { None }; MAX_SOURCES], speaker: None, plugged: [0; PORTS_AND_ZERO], ports: [0; MAX_DEVICES],
+        sources: [const { None }; MAX_SOURCES], speaker: None, microphone: None, plugged: [0; PORTS_AND_ZERO], ports: [0; MAX_DEVICES],
         leaving: [false; MAX_DEVICES], has_work: false, job: None, speaks: true, root: current_root(),
     };
     // Both rings work if the controller answers.
@@ -829,6 +891,39 @@ fn controller() -> Option<&'static mut Controller> {
 /// Whether a device plays sound.
 pub fn has_speaker() -> bool {
     controller().is_some_and(|controller| controller.speaker.is_some())
+}
+
+/// Whether a device records sound.
+pub fn has_microphone() -> bool {
+    controller().is_some_and(|controller| controller.microphone.is_some())
+}
+
+/// The frames that were recorded since the start.
+pub fn recorded() -> u64 {
+    controller().and_then(|controller| controller.microphone.as_ref()).map_or(0, |microphone| microphone.recorder.recorded)
+}
+
+/// Record into the buffer with `size` frames at this address, from now on.
+pub fn record(buffer: u64, size: u64) {
+    let Some(controller) = controller() else { return };
+    let Some(microphone) = &mut controller.microphone else { return };
+    (microphone.buffer, microphone.size) = (buffer, size);
+    if microphone.go_on() {
+        let (slot, endpoint, own) = (microphone.slot, microphone.endpoint, current_root());
+        // SAFETY: as in `poll`.
+        unsafe {
+            set_root(controller.root);
+            controller.ring_doorbell(slot, endpoint);
+            set_root(own);
+        }
+    }
+}
+
+/// Stop to record.
+pub fn stop_recording() {
+    if let Some(microphone) = controller().and_then(|controller| controller.microphone.as_mut()) {
+        microphone.recorder.stop();
+    }
 }
 
 /// The frames that were played since the last stop.

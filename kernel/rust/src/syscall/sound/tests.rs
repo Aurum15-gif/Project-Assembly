@@ -12,6 +12,8 @@ struct Desk {
     now: u64,
     there: bool,
     stopping: bool,
+    /// Whether it records. Then every sample is the number of its frame.
+    records: bool,
 }
 
 const MEMORY: u64 = 0x1000;
@@ -20,7 +22,7 @@ impl Desk {
     fn new() -> Self {
         Self {
             memory: vec![0; 0x2_0000], buffer: vec![0; BUFFER_BYTES], heard: vec![], size: 1, until: 0, played: 0,
-            now: 5, there: true, stopping: false,
+            now: 5, there: true, stopping: false, records: false,
         }
     }
 
@@ -33,6 +35,9 @@ impl Desk {
         self.now += frames * SECOND / 48_000;
         for _ in 0..frames.min(self.until - self.played) {
             let place = (self.played % self.size * 4) as usize;
+            if self.records {
+                self.buffer[place..place + 4].copy_from_slice(&(self.played as u32).to_le_bytes());
+            }
             self.heard.extend_from_slice(&self.buffer[place..place + 4]);
             self.played += 1;
         }
@@ -61,9 +66,13 @@ impl Machine for Desk {
         self.memory[range].copy_from_slice(bytes);
         Some(())
     }
-    fn fill(&mut self, place: u64, address: u64, bytes: u64) -> Option<()> {
+    fn copy(&mut self, way: Way, place: u64, address: u64, bytes: u64) -> Option<()> {
         let range = self.range(address, bytes as usize)?;
-        self.buffer[place as usize..][..bytes as usize].copy_from_slice(&self.memory[range]);
+        let (own, program) = (&mut self.buffer[place as usize..][..bytes as usize], &mut self.memory[range]);
+        match way {
+            Way::Play => own.copy_from_slice(program),
+            Way::Record => program.copy_from_slice(own),
+        }
         Some(())
     }
     fn clear(&mut self, place: u64, bytes: u64) {
@@ -76,7 +85,7 @@ impl Machine for Desk {
         self.played
     }
     fn play(&mut self, size: u64, until: u64, _is_last: bool) {
-        (self.size, self.until) = (size, self.until.max(until));
+        (self.size, self.until) = (size, if self.records { u64::MAX } else { self.until.max(until) });
     }
     fn silence(&mut self) {
         (self.until, self.played) = (0, 0);
@@ -119,7 +128,7 @@ fn range(parameters: &Parameters, place: usize) -> (u32, u32) {
 
 /// A stream with a buffer of 960 frames in periods of 240, ready to play.
 fn ready(desk: &mut Desk) -> Stream {
-    let mut stream = Stream::FREE;
+    let mut stream = Stream::new(if desk.records { Way::Record } else { Way::Play });
     stream.open(3);
     let mut parameters = any();
     set(&mut parameters, PERIOD_SIZE, 240, 240);
@@ -208,11 +217,11 @@ fn what_is_written_is_heard_in_order() {
     assert_eq!(desk.long(64), 960 << 53);
     let mut all = sound(&mut desk, 960, 1);
     // It starts when the buffer is full.
-    assert_eq!(stream.write(SOUND, 500, &mut desk), Ok(500));
+    assert_eq!(stream.transfer(SOUND, 500, &mut desk), Ok(500));
     assert_eq!((stream.state, stream.readiness()), (State::Prepared, [true, false]));
-    assert_eq!(stream.write(SOUND + 2000, 700, &mut desk), Ok(460));
+    assert_eq!(stream.transfer(SOUND + 2000, 700, &mut desk), Ok(460));
     assert_eq!((stream.state, stream.readiness()), (State::Running, [false, false]));
-    assert_eq!(stream.write(SOUND, 1, &mut desk), Err(EAGAIN));
+    assert_eq!(stream.transfer(SOUND, 1, &mut desk), Err(EAGAIN));
     // Nobody is woken before there is room for a period.
     desk.pass(239);
     assert!(!stream.advance(&mut desk));
@@ -221,11 +230,11 @@ fn what_is_written_is_heard_in_order() {
     assert!(!stream.advance(&mut desk));
     assert_eq!(stream.readiness(), [true, false]);
     let more = sound(&mut desk, 240, 99);
-    assert_eq!(stream.write(SOUND, 240, &mut desk), Ok(240));
+    assert_eq!(stream.transfer(SOUND, 240, &mut desk), Ok(240));
     all.extend(more);
     // The rest is played before the end.
     assert_eq!(stream.control(DRAIN, 0, &mut desk), Err(EAGAIN));
-    assert_eq!(stream.write(SOUND, 1, &mut desk), Err(EBADFD));
+    assert_eq!(stream.transfer(SOUND, 1, &mut desk), Err(EBADFD));
     desk.pass(959);
     assert_eq!(stream.control(DRAIN, 0, &mut desk), Err(EAGAIN));
     desk.pass(1);
@@ -238,7 +247,7 @@ fn what_is_written_is_heard_in_order() {
 fn a_lost_last_packet_does_not_keep_the_program() {
     let mut desk = Desk::new();
     let mut stream = ready(&mut desk);
-    assert_eq!(stream.write(SOUND, 10, &mut desk), Ok(10));
+    assert_eq!(stream.transfer(SOUND, 10, &mut desk), Ok(10));
     assert_eq!(stream.control(DRAIN, 0, &mut desk), Err(EAGAIN));
     desk.now += SECOND + 1;
     assert!(stream.advance(&mut desk));
@@ -265,15 +274,15 @@ fn a_program_that_is_too_slow_learns_it() {
     let mut desk = Desk::new();
     let mut stream = ready(&mut desk);
     assert_eq!(stream.control(START, 0, &mut desk), Err(EPIPE));
-    assert_eq!(stream.write(SOUND, 100, &mut desk), Ok(100));
+    assert_eq!(stream.transfer(SOUND, 100, &mut desk), Ok(100));
     desk.pass(100);
     assert!(stream.advance(&mut desk));
     assert_eq!((stream.state, stream.readiness()), (State::Late, [true, true]));
-    assert_eq!(stream.write(SOUND, 100, &mut desk), Err(EPIPE));
+    assert_eq!(stream.transfer(SOUND, 100, &mut desk), Err(EPIPE));
     stream.control(PREPARE, 0, &mut desk).unwrap();
-    assert_eq!(stream.write(SOUND, 100, &mut desk), Ok(100));
+    assert_eq!(stream.transfer(SOUND, 100, &mut desk), Ok(100));
     stream.control(DROP, 0, &mut desk).unwrap();
-    assert_eq!(stream.write(SOUND, 100, &mut desk), Err(EBADFD));
+    assert_eq!(stream.transfer(SOUND, 100, &mut desk), Err(EBADFD));
 }
 
 #[test]
@@ -283,7 +292,7 @@ fn the_buffer_repeats_for_who_never_wants_to_stop() {
     let boundary = stream.boundary();
     wish(&mut stream, &mut desk, boundary, boundary, 240, boundary);
     sound(&mut desk, 960, 3);
-    assert_eq!(stream.write(SOUND, 240, &mut desk), Ok(240));
+    assert_eq!(stream.transfer(SOUND, 240, &mut desk), Ok(240));
     stream.control(START, 0, &mut desk).unwrap();
     for _ in 0..10 {
         desk.pass(200);
@@ -300,7 +309,7 @@ fn the_buffer_repeats_for_who_never_wants_to_stop() {
 fn positions_are_exchanged_for_a_mapped_buffer() {
     let mut desk = Desk::new();
     // alsa-lib asks as soon as it has opened the speaker.
-    let mut early = Stream::FREE;
+    let mut early = Stream::new(Way::Play);
     early.open(3);
     assert_eq!(early.control(SYNC_PTR, MEMORY, &mut desk), Ok(()));
     assert_eq!((desk.words(3)[2], desk.long(72)), (0, 0));
@@ -334,7 +343,7 @@ fn the_state_is_told_until_the_device_is_gone() {
     let mut desk = Desk::new();
     let mut stream = ready(&mut desk);
     stream.close(4, &mut desk);
-    stream.write(SOUND, 300, &mut desk).unwrap();
+    stream.transfer(SOUND, 300, &mut desk).unwrap();
     desk.pass(48);
     stream.control(0x8098_4120, MEMORY, &mut desk).unwrap();
     assert_eq!(desk.words(1), [3]);
@@ -352,28 +361,87 @@ fn the_state_is_told_until_the_device_is_gone() {
     desk.there = false;
     assert!(stream.advance(&mut desk));
     assert!(!stream.advance(&mut desk));
-    assert_eq!(stream.write(SOUND, 1, &mut desk), Err(ENODEV));
+    assert_eq!(stream.transfer(SOUND, 1, &mut desk), Err(ENODEV));
     assert_eq!((stream.control(DROP, 0, &mut desk), stream.readiness()), (Err(ENODEV), [true, true]));
     stream.close(3, &mut desk);
     assert_eq!((stream.owner, stream.state), (None, State::Open));
 }
 
 #[test]
-fn the_card_has_one_stream() {
+fn the_card_has_a_stream_for_each_way() {
     let mut desk = Desk::new();
     let next = |desk: &mut Desk, request, value: i32| {
         desk.put(0, value as u32 as u64, 4);
-        control_card(request, MEMORY, desk).unwrap();
+        control_card(request, MEMORY, desk, [true, false]).unwrap();
         desk.words(1)[0] as i32
     };
     assert_eq!([-1, 0].map(|device| next(&mut desk, 0x8004_5530, device)), [0, -1]);
     assert_eq!(next(&mut desk, 0xC004_5520, -1), -1);
-    control_card(0x8178_5501, MEMORY, &mut desk).unwrap();
+    control_card(0x8178_5501, MEMORY, &mut desk, [true, false]).unwrap();
     assert_eq!(&desk.memory[40..50], b"USB sound\0");
     for (words, result) in [([0, 0, 0], Ok(())), ([0, 0, 1], Err(ENOENT)), ([1, 0, 0], Err(ENXIO))] {
         write_words(&mut desk, MEMORY, &words).unwrap();
-        assert_eq!(control_card(0xC120_5531, MEMORY, &mut desk), result);
+        assert_eq!(control_card(0xC120_5531, MEMORY, &mut desk, [true, false]), result);
     }
-    assert_eq!(control_card(0x8178_5501, 0, &mut desk), Err(EFAULT));
-    assert_eq!(control_card(1, 0, &mut desk), Err(ENOTTY));
+    write_words(&mut desk, MEMORY, &[0, 0, 1]).unwrap();
+    control_card(0xC120_5531, MEMORY, &mut desk, [false, true]).unwrap();
+    assert_eq!(desk.words(3), [0, 0, 1]);
+    assert_eq!(control_card(0x8178_5501, 0, &mut desk, [true, false]), Err(EFAULT));
+    assert_eq!(control_card(1, 0, &mut desk, [true, false]), Err(ENOTTY));
+}
+
+#[test]
+fn a_recording_is_read_in_its_order() {
+    let mut desk = Desk { records: true, ..Desk::new() };
+    let mut stream = ready(&mut desk);
+    assert_eq!(stream.readiness(), [false, false]);
+    // Reading starts it.
+    assert_eq!(stream.transfer(MEMORY, 100, &mut desk), Err(EAGAIN));
+    assert_eq!(stream.state, State::Running);
+    desk.pass(100);
+    // A program is woken when there is as much as it asked for.
+    assert!(!stream.advance(&mut desk));
+    assert_eq!(stream.readiness(), [false, false]);
+    desk.pass(140);
+    assert!(stream.advance(&mut desk));
+    assert_eq!(stream.readiness(), [true, false]);
+    let mut next = 0;
+    for _ in 0..10 {
+        while let Ok(frames) = stream.transfer(MEMORY, 100, &mut desk) {
+            assert!(desk.words(frames as usize).into_iter().eq(next..next + frames as u32));
+            next += frames as u32;
+        }
+        desk.pass(700);
+    }
+    assert_eq!(next, 240 + 9 * 700);
+    stream.control(0x8008_4121, MEMORY, &mut desk).unwrap();
+    assert_eq!(desk.long(0), 700);
+    // Some of it once more, as far as it is still in the buffer.
+    desk.put(0, 200, 8);
+    stream.control(0x4008_4146, MEMORY, &mut desk).unwrap();
+    assert_eq!((desk.long(0), stream.room()), (200, 900));
+    // The program can say itself how far it has read, but not more than there is.
+    desk.put(0, 1, 4);
+    desk.put(72, stream.played - 5, 8);
+    stream.control(SYNC_PTR, MEMORY, &mut desk).unwrap();
+    desk.put(72, stream.played + 1, 8);
+    assert_eq!(stream.control(SYNC_PTR, MEMORY, &mut desk), Err(EINVAL));
+    // After the end, the rest can be read.
+    assert_eq!(stream.control(DRAIN, 0, &mut desk), Ok(()));
+    assert_eq!((stream.readiness(), stream.transfer(MEMORY, 100, &mut desk)), ([true, false], Ok(5)));
+    assert_eq!(stream.transfer(MEMORY, 100, &mut desk), Err(EBADFD));
+}
+
+#[test]
+fn who_does_not_read_the_recording_in_time_learns_it() {
+    let mut desk = Desk { records: true, ..Desk::new() };
+    let mut stream = ready(&mut desk);
+    stream.control(START, 0, &mut desk).unwrap();
+    desk.pass(960);
+    assert!(stream.advance(&mut desk));
+    assert_eq!((stream.state, stream.transfer(MEMORY, 100, &mut desk)), (State::Late, Err(EPIPE)));
+    stream.control(PREPARE, 0, &mut desk).unwrap();
+    stream.control(START, 0, &mut desk).unwrap();
+    desk.pass(240);
+    assert_eq!((stream.transfer(MEMORY, 240, &mut desk), desk.words(2)), (Ok(240), vec![0, 1]));
 }

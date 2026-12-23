@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import math
 import os
 import re
@@ -17,6 +18,7 @@ from pathlib import Path
 from typing import Mapping
 
 from ovmf_firmware import are_distinct_files, resolve_ovmf_pair
+from usb_microphone import Microphone
 
 ROOT = Path(__file__).resolve().parents[1]
 QEMU_VCPU_COUNT = 4
@@ -844,12 +846,14 @@ def run_boot_test(
     key_press: tuple[str, str] | None = None,
     screenshot: Path | None = None,
     recording: Path | None = None,
+    microphone: bool = False,
 ) -> BootTestResult:
     """Run QEMU until kernel READY and any requested post-READY output appears.
 
     `key_press` names a line of output and the key to press once when it
     appears. The picture on the screen goes to `screenshot` just before that. With
-    `recording`, what the guest plays goes there.
+    `recording`, what the guest plays goes there. With `microphone`, it also has the USB
+    microphone of `usb_microphone`.
     """
     serial_log = serial_log.resolve()
     stderr_log = stderr_log.resolve()
@@ -901,9 +905,14 @@ def run_boot_test(
             if recording is not None:
                 place = command.index("-audiodev") + 1
                 command[place] = command[place].replace("none", f"wav,path={recording.resolve()}", 1)
+            speaker = contextlib.nullcontext()
+            if microphone:
+                place = Path(temporary_directory) / "microphone"
+                command += Microphone.arguments(place)
+                speaker = Microphone(place)
             if key_press is not None:
                 command[command.index("-monitor") + 1] = "stdio"
-            with stderr_log.open("wb") as stderr_stream:
+            with stderr_log.open("wb") as stderr_stream, speaker:
                 process = subprocess.Popen(
                     command,
                     stdin=subprocess.DEVNULL if key_press is None else subprocess.PIPE,

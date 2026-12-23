@@ -196,7 +196,7 @@ mod setups {
     use super::super::Speed;
     use super::device_records::CONFIGURATION;
 
-    const RINGS: Rings = Rings { control: 0x1000, reports: [0x2000, 0x3000], sound: 0x4000 };
+    const RINGS: Rings = Rings { control: 0x1000, reports: [0x2000, 0x3000], sound: [0x4000, 0x5000] };
     const FIRST_BYTES: [u8; 8] = [18, 1, 0, 2, 0, 0, 0, 8];
 
     /// Go through the first steps, up to the request for the first bytes.
@@ -209,7 +209,7 @@ mod setups {
         assert_eq!(setup.next(Outcome::Slot(RINGS)), Some(Action::Configure(TYPE_ADDRESS_DEVICE, [
             Some((0, slot_context(speed, 3, 1))),
             Some((1, control_context(speed.first_packet(), 0x1000))),
-            None, None,
+            None, None, None,
         ])));
         assert!(matches!(setup.next(Outcome::Done), Some(Action::Wait(_))));
         let request = Request::descriptor(Request::DEVICE, 8);
@@ -231,7 +231,7 @@ mod setups {
             Some((endpoint.context_index(), interrupt_context(Speed::Full, endpoint, RINGS.reports[place])))
         };
         assert_eq!(ask(Outcome::Answer(CONFIGURATION)), Some(Action::Configure(TYPE_CONFIGURE_ENDPOINT, [
-            Some((0, slot_context(Speed::Full, 3, 5))), context(0), context(1), None,
+            Some((0, slot_context(Speed::Full, 3, 5))), context(0), context(1), None, None,
         ])));
         assert_eq!(ask(Outcome::Done), Some(Action::Request(Request::set_configuration(1))));
         assert_eq!(ask(Outcome::Answer(&[])), Some(Action::Request(Request::set_boot_protocol(0))));
@@ -241,22 +241,25 @@ mod setups {
     }
 
     #[test]
-    fn a_device_that_plays_sound_gets_ready() {
+    fn a_headset_gets_ready() {
         use super::super::audio;
         let mut setup = addressed(Speed::Full);
-        let bytes = audio::tests::configuration();
-        let output = audio::output(&bytes, Speed::Full).unwrap();
+        let bytes = audio::tests::headset();
+        let [output, input] = [false, true].map(|records| audio::line(&bytes, Speed::Full, records).unwrap());
         let mut ask = |outcome| setup.next(outcome);
         ask(Outcome::Answer(&FIRST_BYTES)).unwrap();
         ask(Outcome::Answer(&bytes[..9])).unwrap();
         assert_eq!(ask(Outcome::Answer(&bytes)), Some(Action::Configure(TYPE_CONFIGURE_ENDPOINT, [
-            Some((0, slot_context(Speed::Full, 3, 2))), None, None, Some((2, output.context(Speed::Full, 0x4000))),
+            Some((0, slot_context(Speed::Full, 3, 5))), None, None, Some((2, output.context(Speed::Full, 0x4000))),
+            Some((5, input.context(Speed::Full, 0x5000))),
         ])));
         assert_eq!(ask(Outcome::Done), Some(Action::Request(Request::set_configuration(1))));
         assert_eq!(ask(Outcome::Answer(&[])), Some(Action::Request(output.select())));
         assert_eq!(ask(Outcome::Answer(&[])), output.set_rate().map(Action::Request));
+        assert_eq!(ask(Outcome::Answer(&[])), Some(Action::Request(input.select())));
+        assert_eq!(ask(Outcome::Answer(&[])), input.set_rate().map(Action::Request));
         assert_eq!(ask(Outcome::Answer(&[])), Some(Action::Listen));
-        assert_eq!(setup.output, Some(output));
+        assert_eq!(setup.lines, [Some(output), Some(input)]);
     }
 
     #[test]
@@ -264,7 +267,7 @@ mod setups {
         let mut setup = addressed(Speed::Full);
         let bytes = [18, 1, 0, 2, 0, 0, 0, 64];
         assert_eq!(setup.next(Outcome::Answer(&bytes)), Some(Action::Configure(TYPE_EVALUATE_CONTEXT, [
-            Some((1, control_context(64, 0x1000))), None, None, None,
+            Some((1, control_context(64, 0x1000))), None, None, None, None,
         ])));
         assert!(matches!(setup.next(Outcome::Done), Some(Action::Request(_))));
     }

@@ -8,7 +8,7 @@ on the disk. Nothing in it can be changed; root can write to the `uevent` files.
   a frame buffer of the firmware. It is there when `/dev/dri/card0` is.
 - `devices/virtual/input/input0/event0` is the first keyboard or mouse, and so on.
   The place in the USB tree is not shown.
-- `devices/virtual/sound/card0` is the sound card with `controlC0` and `pcmC0D0p`, as
+- `devices/virtual/sound/card0` is the sound card with `controlC0`, `pcmC0D0p` and `pcmC0D0c`, as
   long as `/dev/snd` has them.
 - `class/drm`, `class/input`, `class/sound`, `bus/platform/devices` and `dev/char` have links to
   these. Every device has a `uevent` file and a link `subsystem`; `device` leads

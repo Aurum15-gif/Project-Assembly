@@ -745,7 +745,7 @@ mod kernel {
     #[derive(Clone, Copy)]
     enum Device {
         Pictures(crate::syscall::screen::Source),
-        Sound,
+        Sound(crate::syscall::sound::Way),
     }
 
     impl Device {
@@ -753,7 +753,7 @@ mod kernel {
             use crate::syscall::{screen, sound};
             match self {
                 Self::Pictures(source) => screen::kernel::mapping(source, offset, length),
-                Self::Sound => sound::mapping(sound::kernel::buffer(), offset, length),
+                Self::Sound(way) => sound::mapping(sound::kernel::buffer(way), offset, length),
             }
         }
     }
@@ -761,11 +761,11 @@ mod kernel {
     /// If the descriptor of an `mmap` stands for a device with memory, that
     /// and what can be mapped of it: only shared, and the backing decides where.
     fn device_file(frame: &IrqFrame) -> Option<(Device, Result<File, i64>)> {
-        use crate::syscall::{devices, event_files, fd_table};
+        use crate::syscall::{event_files, fd_table};
         let state = fd_table::kernel_user_fd_state_impl(u64::from(frame.r8 as u32));
-        let source = match event_files::sound(state) {
-            Some(devices::SPEAKER) => Device::Sound,
-            _ => Device::Pictures(event_files::pictures(state)?),
+        let source = match event_files::sound(state).and_then(event_files::way) {
+            Some(way) => Device::Sound(way),
+            None => Device::Pictures(event_files::pictures(state)?),
         };
         let file = File { node: 0, node_index: 0, size: u64::MAX & !PAGE_MASK, readable: true, writable: true };
         let shared = frame.r10 & MAP_TYPE == MAP_SHARED;

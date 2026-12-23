@@ -1,6 +1,5 @@
 //! `/sys`: what programs can learn about the screen, the sound card, keyboards and
-//! mice. And
-//! `/proc/net`, which tells what the network lets this computer use.
+//! mice. And `/proc/net`, which tells what the network lets this computer use.
 //!
 //! Every directory, file and link is a row of one table. A link holds the row
 //! that it leads to, and its text is made from that, so the two always agree.
@@ -11,6 +10,7 @@
 use super::input::{self, DEVICES};
 use super::proc_files;
 use super::places::{self, Place};
+use super::sound::Way;
 use super::{event_files, plan_query};
 use crate::namespaces::{self, Network};
 
@@ -141,10 +141,11 @@ const VIRTUAL_SOUND: usize = CLASS_SOUND + 1;
 const SOUND_CARD: usize = CLASS_SOUND + 2;
 const SOUND_CONTROL: usize = SOUND_CARD + 1;
 const SPEAKER: usize = SOUND_CARD + 2;
-/// The minor numbers of the last two.
 const CONTROL_MINOR: u8 = 0;
 const SPEAKER_MINOR: u8 = 16;
-const ITEMS: usize = SOUND_CARD + 21;
+const MICROPHONE: usize = SPEAKER + 19;
+const MICROPHONE_MINOR: u8 = 24;
+const ITEMS: usize = MICROPHONE + 8;
 const _: () = assert!(ITEMS <= u8::MAX as usize);
 
 const fn table() -> [Item; ITEMS] {
@@ -233,6 +234,14 @@ const fn table() -> [Item; ITEMS] {
     items[next + 15] = item(CLASS_SOUND, b"pcmC0D0p", link(SPEAKER));
     items[next + 16] = item(DEV_CHAR, b"116:0", link(SOUND_CONTROL));
     items[next + 17] = item(DEV_CHAR, b"116:16", link(SPEAKER));
+    items[MICROPHONE] = item(SOUND_CARD, b"pcmC0D0c", Directory);
+    items[MICROPHONE + 1] = item(MICROPHONE, b"uevent", File(Text::SoundDevice(MICROPHONE_MINOR)));
+    items[MICROPHONE + 2] = item(MICROPHONE, b"dev", File(Text::SoundNumber(MICROPHONE_MINOR)));
+    items[MICROPHONE + 3] = item(MICROPHONE, b"subsystem", link(CLASS_SOUND));
+    items[MICROPHONE + 4] = item(MICROPHONE, b"device", link(SOUND_CARD));
+    items[MICROPHONE + 5] = item(MICROPHONE, b"pcm_class", File(Text::SoundKind));
+    items[MICROPHONE + 6] = item(CLASS_SOUND, b"pcmC0D0c", link(MICROPHONE));
+    items[MICROPHONE + 7] = item(DEV_CHAR, b"116:24", link(MICROPHONE));
     items
 }
 
@@ -454,7 +463,11 @@ fn file_text(text: Text, keyboard: bool) -> Line {
         Text::SoundDevice(minor) => {
             line.push(b"MAJOR=116\nMINOR=");
             line.push_number(minor.into(), 10);
-            line.push(if minor == CONTROL_MINOR { b"\nDEVNAME=snd/controlC0\n" } else { b"\nDEVNAME=snd/pcmC0D0p\n" });
+            line.push(match minor {
+                CONTROL_MINOR => b"\nDEVNAME=snd/controlC0\n",
+                SPEAKER_MINOR => b"\nDEVNAME=snd/pcmC0D0p\n",
+                _ => b"\nDEVNAME=snd/pcmC0D0c\n",
+            });
         }
         Text::SoundNumber(minor) => {
             line.push(b"116:");
@@ -716,6 +729,13 @@ fn may_lead_here(absolute: bool, offset: usize, byte: u8) -> bool {
     }
 }
 
+/// The way of sound that a row of the sound card is about, if it is one of them.
+fn way(row: usize) -> Option<Way> {
+    // Its directory, what is in there, and the links to it.
+    let is_of = |device| row == device || parent(row) == device || body(row) == Some(Body::Link(device));
+    if is_of(SPEAKER) { Some(Way::Play) } else { is_of(MICROPHONE).then_some(Way::Record) }
+}
+
 /// Whether the computer has what this row is about.
 fn is_there(row: usize) -> bool {
     if proc_files::owns(row) {
@@ -725,7 +745,7 @@ fn is_there(row: usize) -> bool {
         // Another network has nothing to tell.
         None if row == NETWORK => namespaces::own().network == Network::FIRST,
         Some(place) if row < CLASS_SOUND => event_files::is_keyboard(place / PER_INPUT).is_some(),
-        Some(_) => row < SOUND_CARD || event_files::has_sound(),
+        Some(_) => row < SOUND_CARD || event_files::has_sound(way(row)),
         None => row < FRAME_BUFFER || row >= PROC_NET || event_files::has_screen(),
     }
 }
@@ -923,19 +943,34 @@ pub fn tell_about_input(number: usize, is_new: bool, keyboard: bool) {
     }
 }
 
-/// The same for the sound card. The file that controls it comes last, which
-/// says that the others are there.
+/// The same for the sound card, whose speaker and microphone were or were not there,
+/// and are or are not now.
 #[cfg(target_os = "none")]
-pub fn tell_about_sound(is_new: bool) {
-    const FILES: [usize; 3] = [SPEAKER + 1, SPEAKER + 3, SPEAKER + 2];
-    for index in 0..FILES.len() {
-        let place = if is_new { index } else { FILES.len() - 1 - index };
-        let Some(&row) = FILES.get(place) else { return };
+pub fn tell_about_sound(before: [bool; 2], now: [bool; 2]) {
+    for (row, is_new) in sound_news(before, now).into_iter().flatten() {
         if let Some(Body::File(text)) = body(row) {
             let action = if is_new { &b"add"[..] } else { b"remove" };
             let _ = tell(row, action, false, file_text(text, false).text());
         }
     }
+}
+
+/// The descriptions of what has come (true) or gone, in their order. The file that
+/// controls the card comes last, which says that the others are there.
+#[cfg(any(test, target_os = "none"))]
+fn sound_news(before: [bool; 2], now: [bool; 2]) -> [Option<(usize, bool)>; 8] {
+    const CARD_FILE: usize = SPEAKER + 1;
+    const CONTROL_FILE: usize = SPEAKER + 2;
+    let ([played, recorded], [plays, records]) = (before, now);
+    let (was_there, is_there) = (played || recorded, plays || records);
+    let gone = |was: bool, is: bool, row: usize| (was && !is).then_some((row, false));
+    let new = |was: bool, is: bool, row: usize| (is && !was).then_some((row, true));
+    [
+        gone(was_there, is_there, CONTROL_FILE), gone(recorded, records, MICROPHONE + 1),
+        gone(played, plays, SPEAKER + 3), gone(was_there, is_there, CARD_FILE),
+        new(was_there, is_there, CARD_FILE), new(played, plays, SPEAKER + 3),
+        new(recorded, records, MICROPHONE + 1), new(was_there, is_there, CONTROL_FILE),
+    ]
 }
 
 fn tell(row: usize, asked: &[u8], by_program: bool, description: &[u8]) -> Result<(), i64> {
@@ -1083,6 +1118,19 @@ mod tests {
         };
         assert_eq!(text(b"/class/sound/pcmC0D0p/uevent"), b"MAJOR=116\nMINOR=16\nDEVNAME=snd/pcmC0D0p\n");
         assert_eq!(text(b"/class/sound/controlC0/dev"), b"116:0\n");
+        assert_eq!(text(b"/dev/char/116:24/uevent"), b"MAJOR=116\nMINOR=24\nDEVNAME=snd/pcmC0D0c\n");
+        for (path, expected) in [
+            (&b"/class/sound/pcmC0D0p"[..], Some(Way::Play)), (b"/class/sound/pcmC0D0p/dev", Some(Way::Play)),
+            (b"/dev/char/116:24", Some(Way::Record)), (b"/class/sound/pcmC0D0c/device", Some(Way::Record)),
+            (b"/class/sound/controlC0/dev", None), (b"/class/sound/controlC0", None),
+        ] {
+            assert_eq!(way(all(path, false).unwrap().unwrap()), expected);
+        }
+        let told = |before, now| sound_news(before, now).into_iter().flatten().collect::<Vec<_>>();
+        let (card, control, speaker, microphone) = (SPEAKER + 1, SPEAKER + 2, SPEAKER + 3, MICROPHONE + 1);
+        assert_eq!(told([false; 2], [true; 2]), [(card, true), (speaker, true), (microphone, true), (control, true)]);
+        assert_eq!(told([true, false], [true; 2]), [(microphone, true)]);
+        assert_eq!(told([false, true], [false; 2]), [(control, false), (microphone, false), (card, false)]);
         assert_eq!(text(b"/class/sound/card0/id"), b"Headset\n");
         let row = all(b"/class/sound/card0/uevent", true).unwrap().unwrap();
         assert_eq!(row, SPEAKER + 1);
