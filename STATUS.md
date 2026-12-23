@@ -33,6 +33,7 @@ Each area lists what works today and the test that shows it.
 | User mode | Ring 3 entry, `syscall`/`sysret`, static ELF loading | `make qemu-user-write-return-test`, `make qemu-user-exit-status-test` |
 | Storage | NVMe and PCI discovery; ext4 reading on demand; everything that programs change in files and directories is saved through the filesystem's journal, so that a power cut leaves the state before or after a save | `make qemu-ext4-test` starts again from the disk it wrote; `tools/test_ext4_writeback.py` compares random changes and power cuts with `e2fsck` and `debugfs` |
 | Linux syscalls | Files, directories, paths, symlinks, `stat` family, memory mapping with `mremap` and `MADV_DONTNEED`, process identity, enough to run a BusyBox shell script | `make busybox-test` |
+| Sound | A program plays sound on a USB sound card through ALSA's interface; the card reads the program's buffer directly | `make busybox-test` compares QEMU's recording |
 | Terminal | Serial input and output with line editing, echo, termios settings, a controlled session, and waiting `read`, `poll` and `select` | Rust `cargo test`, boot test (`/init` probe) |
 | Signals | Sending, handlers, masks, interrupted waits, `SIGCHLD` and terminal signals; page faults and other processor exceptions of a program run its handler or end it, not the kernel | Rust `cargo test`, `make busybox-test` (`trap`, `kill`, `wait` and a program that faults) |
 | Debian | An unmodified Debian starts its own `init`, asks for name and password on the serial console and runs commands in the login shell | `make debian-test` |
@@ -444,8 +445,16 @@ quarter of a minute on a real processor in GitHub Actions, and after minutes on 
 
 ### 5. Audio
 
-USB Audio Class for the ROG Pelta dongle, PipeWire-compatible. **Test:** a
-test tone plays through virtio-sound, then on the Pelta.
+Programs can play sound on a USB sound card through `/dev/snd`, in the format of
+ALSA ([docs/SOUND.md](docs/SOUND.md)). `make busybox-test` compares every frame with
+the recording of QEMU's USB sound card. It has not been tried with the ROG Pelta.
+
+Missing: alsa-lib and PipeWire in Debian with sound from Firefox, the entries in
+`/sys` and the news about sound cards that they need, the microphone, and the volume of the
+device. There is no driver for QEMU's virtio-sound, because its USB sound card tests the
+driver that the target PC needs.
+
+**Test:** Firefox plays a test tone on QEMU's USB sound card, then on the Pelta.
 
 ### 6. Discord
 

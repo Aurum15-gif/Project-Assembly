@@ -196,7 +196,7 @@ mod setups {
     use super::super::Speed;
     use super::device_records::CONFIGURATION;
 
-    const RINGS: Rings = Rings { control: 0x1000, reports: [0x2000, 0x3000] };
+    const RINGS: Rings = Rings { control: 0x1000, reports: [0x2000, 0x3000], sound: 0x4000 };
     const FIRST_BYTES: [u8; 8] = [18, 1, 0, 2, 0, 0, 0, 8];
 
     /// Go through the first steps, up to the request for the first bytes.
@@ -209,7 +209,7 @@ mod setups {
         assert_eq!(setup.next(Outcome::Slot(RINGS)), Some(Action::Configure(TYPE_ADDRESS_DEVICE, [
             Some((0, slot_context(speed, 3, 1))),
             Some((1, control_context(speed.first_packet(), 0x1000))),
-            None,
+            None, None,
         ])));
         assert!(matches!(setup.next(Outcome::Done), Some(Action::Wait(_))));
         let request = Request::descriptor(Request::DEVICE, 8);
@@ -231,7 +231,7 @@ mod setups {
             Some((endpoint.context_index(), interrupt_context(Speed::Full, endpoint, RINGS.reports[place])))
         };
         assert_eq!(ask(Outcome::Answer(CONFIGURATION)), Some(Action::Configure(TYPE_CONFIGURE_ENDPOINT, [
-            Some((0, slot_context(Speed::Full, 3, 5))), context(0), context(1),
+            Some((0, slot_context(Speed::Full, 3, 5))), context(0), context(1), None,
         ])));
         assert_eq!(ask(Outcome::Done), Some(Action::Request(Request::set_configuration(1))));
         assert_eq!(ask(Outcome::Answer(&[])), Some(Action::Request(Request::set_boot_protocol(0))));
@@ -241,11 +241,30 @@ mod setups {
     }
 
     #[test]
+    fn a_device_that_plays_sound_gets_ready() {
+        use super::super::audio;
+        let mut setup = addressed(Speed::Full);
+        let bytes = audio::tests::configuration();
+        let output = audio::output(&bytes, Speed::Full).unwrap();
+        let mut ask = |outcome| setup.next(outcome);
+        ask(Outcome::Answer(&FIRST_BYTES)).unwrap();
+        ask(Outcome::Answer(&bytes[..9])).unwrap();
+        assert_eq!(ask(Outcome::Answer(&bytes)), Some(Action::Configure(TYPE_CONFIGURE_ENDPOINT, [
+            Some((0, slot_context(Speed::Full, 3, 2))), None, None, Some((2, output.context(Speed::Full, 0x4000))),
+        ])));
+        assert_eq!(ask(Outcome::Done), Some(Action::Request(Request::set_configuration(1))));
+        assert_eq!(ask(Outcome::Answer(&[])), Some(Action::Request(output.select())));
+        assert_eq!(ask(Outcome::Answer(&[])), output.set_rate().map(Action::Request));
+        assert_eq!(ask(Outcome::Answer(&[])), Some(Action::Listen));
+        assert_eq!(setup.output, Some(output));
+    }
+
+    #[test]
     fn another_packet_size_is_told_to_the_controller() {
         let mut setup = addressed(Speed::Full);
         let bytes = [18, 1, 0, 2, 0, 0, 0, 64];
         assert_eq!(setup.next(Outcome::Answer(&bytes)), Some(Action::Configure(TYPE_EVALUATE_CONTEXT, [
-            Some((1, control_context(64, 0x1000))), None, None,
+            Some((1, control_context(64, 0x1000))), None, None, None,
         ])));
         assert!(matches!(setup.next(Outcome::Done), Some(Action::Request(_))));
     }
@@ -324,7 +343,7 @@ mod device_records {
     #[test]
     fn a_transfer_event_names_its_device_and_missing_bytes() {
         let event = |code: u32| [0, 0, code << 24 | 5, 2 << 24 | 3 << 16 | 32 << 10 | 1];
-        assert_eq!(transfer_result(event(13)), Some(Transfer { slot: 2, endpoint: 3, result: Ok(5) }));
+        assert_eq!(transfer_result(event(13)), Some(Transfer { entry: 0, slot: 2, endpoint: 3, result: Ok(5) }));
         assert_eq!(transfer_result(event(6)).unwrap().result, Err(6));
         assert_eq!(transfer_result([0, 0, 1 << 24, 33 << 10]), None);
     }

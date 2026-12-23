@@ -78,6 +78,7 @@ pub(crate) mod event_files;
 pub mod eventfd;
 pub mod input;
 pub mod screen;
+pub mod sound;
 mod packet_filter;
 pub mod seccomp;
 #[cfg(target_os = "none")]

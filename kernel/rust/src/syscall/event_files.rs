@@ -1,6 +1,6 @@
-//! Linux `timerfd`, `signalfd`, input devices and the screen: timers, waiting
-//! signals, key presses and finished page flips that a program reads from a descriptor and can wait for together
-//! with other descriptors.
+//! Linux `timerfd`, `signalfd`, input devices, the screen and sound: timers, waiting
+//! signals, key presses, finished page flips and room for more sound, for which a
+//! program can wait together with other descriptors.
 
 use super::fd_table::{self, FD_EVENTFD, FD_EVENT_FILE};
 use super::plan_query::{kernel_user_range_readable, kernel_user_range_writable};
@@ -130,6 +130,8 @@ enum Kind {
     Input(usize),
     /// The screen, which reports finished page flips.
     Screen,
+    /// The sound card or its speaker, by its state among the devices.
+    Sound(u32),
     /// The buffer for a picture with this number.
     Buffer(usize),
     /// A directory of device files, by its state there, and the position in it.
@@ -340,6 +342,97 @@ pub(super) fn open_directory(node: u32, flags: u32) -> i64 {
 pub(super) fn is_screen(state: u32) -> bool {
     state & super::fd_table::FD_EVENT_FILE != 0
         && file(state).is_some_and(|file| matches!(file.kind, Kind::Screen))
+}
+
+/// The sound card or its speaker, if a descriptor stands for one.
+pub(super) fn sound(state: u32) -> Option<u32> {
+    if state & super::fd_table::FD_EVENT_FILE == 0 {
+        return None;
+    }
+    match file(state)?.kind {
+        Kind::Sound(node) => Some(node),
+        _ => None,
+    }
+}
+
+/// Whether the computer can play sound.
+pub(super) fn has_sound() -> bool {
+    #[cfg(target_os = "none")]
+    return crate::bus::xhci::kernel::has_speaker();
+    #[cfg(not(target_os = "none"))]
+    false
+}
+
+/// Open the sound card or its speaker, which only one file can have.
+pub(super) fn open_sound(node: u32, flags: u32) -> i64 {
+    #[cfg(target_os = "none")]
+    if node == super::devices::SPEAKER {
+        const EBUSY: i64 = -16;
+        let stream = super::sound::kernel::stream();
+        if stream.owner.is_some() {
+            return EBUSY;
+        }
+        let fd = create(Kind::Sound(node), flags);
+        if fd >= 0 {
+            stream.open(fd_table::object_index(fd_table::kernel_user_fd_state_impl(fd as u64)));
+        }
+        return fd;
+    }
+    create(Kind::Sound(node), flags)
+}
+
+/// An ioctl on the sound card or its speaker.
+pub(super) fn control_sound(fd: u64, node: u32, request: u32, argument: u64) -> i64 {
+    #[cfg(target_os = "none")]
+    {
+        use super::sound::{control_card, kernel::{stream, Hardware}, Machine};
+        /// `struct snd_xferi`: the result, the sound and its length.
+        const WRITE: u32 = 0x4018_4150;
+        const DRAIN: u32 = 0x4144;
+        if node != super::devices::SPEAKER {
+            return control_card(request, argument, &mut Hardware).err().unwrap_or(0);
+        }
+        if request != WRITE {
+            let result = stream().control(request, argument, &mut Hardware).err().unwrap_or(0);
+            return if request == DRAIN { fd_table::wait_if_blocking(fd, result) } else { result };
+        }
+        let mut words = [[0; 8]; 3];
+        for (index, word) in words.iter_mut().enumerate() {
+            if Hardware.load(argument.wrapping_add(index as u64 * 8), word).is_none() {
+                return EFAULT;
+            }
+        }
+        let [_, from, frames] = words.map(u64::from_le_bytes);
+        let before = fd_table::written_before();
+        let left = frames.saturating_sub(before);
+        let from = from.wrapping_add(before.wrapping_mul(crate::bus::xhci::audio::FRAME_BYTES));
+        let result = match stream().write(from, left, &mut Hardware) {
+            Ok(written) => written as i64,
+            Err(error) => error,
+        };
+        let done = fd_table::finish_write(fd, before, left, result, true);
+        if Hardware.store(argument, &done.to_le_bytes()).is_none() {
+            return EFAULT;
+        }
+        return done.min(0);
+    }
+    #[cfg(not(target_os = "none"))]
+    {
+        let _ = (fd, node, request, argument);
+        ENODEV
+    }
+}
+
+/// Whether the speaker has room for more sound, and whether something is wrong
+/// with it.
+pub(super) fn speaker_readiness(state: u32) -> Option<[bool; 2]> {
+    if sound(state)? != super::devices::SPEAKER {
+        return None;
+    }
+    #[cfg(target_os = "none")]
+    return Some(super::sound::kernel::stream().readiness());
+    #[cfg(not(target_os = "none"))]
+    None
 }
 
 /// The buffer for a picture that a descriptor stands for.
@@ -679,7 +772,9 @@ pub(super) fn activity(state: u32) -> u32 {
     let Some(file) = file(state) else { return 0 };
     match file.kind {
         Kind::Timer(timer, _) => file.changes.wrapping_add(timer.expiries(now()) as u32),
-        Kind::Input(_) | Kind::Screen | Kind::Buffer(_) | Kind::Directory(..) | Kind::System(_) => {
+        #[cfg(target_os = "none")]
+        Kind::Sound(super::devices::SPEAKER) => super::sound::kernel::stream().activity(),
+        Kind::Input(_) | Kind::Screen | Kind::Sound(_) | Kind::Buffer(_) | Kind::Directory(..) | Kind::System(_) => {
             file.changes
         }
         Kind::Watcher(index) => super::inotify::changes(index),
@@ -695,6 +790,7 @@ pub(crate) fn poll() -> bool {
     let now = now();
     let mut any = poll_input(now);
     any |= crate::net::kernel::poll(now.elapsed, super::sockets::arrive);
+    any |= super::sound::kernel::stream().advance(&mut super::sound::kernel::Hardware);
     for file in table() {
         if let Kind::Timer(timer, _) = &mut file.kind {
             let count = timer.expiries(now);
@@ -728,6 +824,11 @@ pub(super) fn release(state: u32) {
         if matches!(file.kind, Kind::Screen) {
             use super::screen::kernel::{card, Hardware};
             card().close(super::fd_table::object_index(state), &mut Hardware);
+        }
+        #[cfg(target_os = "none")]
+        if matches!(file.kind, Kind::Sound(super::devices::SPEAKER)) {
+            use super::sound::kernel::{stream, Hardware};
+            stream().close(super::fd_table::object_index(state), &mut Hardware);
         }
         #[cfg(target_os = "none")]
         if let Kind::Buffer(index) = file.kind {
@@ -942,6 +1043,9 @@ pub(super) fn read(fd: u64, buffer: u64, length: u64) -> i64 {
             read_screen(row, buffer, length)
         }
         Kind::Directory(..) => EISDIR,
+        // News about the card. There are none.
+        Kind::Sound(super::devices::SOUND_CARD) => EAGAIN,
+        Kind::Sound(_) => EINVAL,
         Kind::Buffer(_) | Kind::Process(_) => return EINVAL,
         Kind::System(file) if file.only_path || file.access == 1 => EBADF,
         Kind::System(file) => super::system_files::read(file.row, &mut file.position, buffer, length),

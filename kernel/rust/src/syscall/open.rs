@@ -519,6 +519,9 @@ fn open_device(node: &super::devices::Node, flags: u32) -> i64 {
     if node.is_screen() {
         return super::event_files::open_screen(flags & (fd_table::O_NONBLOCK | O_CLOEXEC));
     }
+    if node.is_sound() {
+        return super::event_files::open_sound(node.state, flags & (fd_table::O_NONBLOCK | O_CLOEXEC));
+    }
     let terminal = fd_table::is_terminal(node.state);
     if terminal {
         const ENXIO: i64 = -6;

@@ -19,7 +19,7 @@ cp "$BUSYBOX" "$CONTENT/bin/busybox"
 # Compile from kernel/rust, where rust-toolchain.toml pins the compiler.
 (
     cd "$ROOT/kernel/rust"
-    for probe in fault thread; do
+    for probe in fault sound thread; do
         rustc --edition=2021 --crate-type=bin --target=x86_64-unknown-none \
             -Cpanic=abort -Copt-level=s -Ccodegen-units=1 -Cstrip=symbols \
             -Crelocation-model=static -Clinker=ld.lld -Clink-arg=--image-base=0x400000 \
@@ -27,7 +27,7 @@ cp "$BUSYBOX" "$CONTENT/bin/busybox"
     done
 )
 chmod 0755 "$CONTENT/bin" "$CONTENT/tests" "$CONTENT/bin/busybox" \
-    "$CONTENT/tests/fault" "$CONTENT/tests/thread"
+    "$CONTENT/tests/fault" "$CONTENT/tests/sound" "$CONTENT/tests/thread"
 ln -s busybox "$CONTENT/bin/sh"
 printf 'Hello from the Project Rust ext4 test image.\n' > "$CONTENT/hello.txt"
 chmod 0644 "$CONTENT/hello.txt"
@@ -123,6 +123,10 @@ test $code -eq 0 || { echo "directory check $code failed"; exit 110; }
 test "$(cd /proc/self/task && cd ../../../dev/input && pwd -P && /bin/busybox ls)" = '/dev/input
 event0
 event1' || exit 114
+# Sound, which QEMU records.
+/tests/sound
+code=$?
+test $code -eq 0 || { echo "sound check $code failed"; exit 116; }
 # The screen: the test looks at the picture before it presses the key.
 /tests/thread draw
 code=$?

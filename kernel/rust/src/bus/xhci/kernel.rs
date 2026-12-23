@@ -1,5 +1,6 @@
 //! The controller's memory and registers, and its start during boot.
 
+use super::audio::{self, Player};
 use super::device::{self, Kind, MAX_INPUTS};
 use super::reports::{Event, Keyboard, Mouse};
 use super::setup::{Action, Contexts, Outcome, Rings, Setup};
@@ -44,6 +45,7 @@ struct DevicePages {
     contexts: [u8; PAGE],
     control: [Trb; RING_ENTRIES],
     reports: [[Trb; RING_ENTRIES]; MAX_INPUTS],
+    sound: [Trb; RING_ENTRIES],
     buffer: [u8; PAGE],
 }
 
@@ -52,6 +54,7 @@ impl DevicePages {
         contexts: [0; PAGE],
         control: [[0; 4]; RING_ENTRIES],
         reports: [[[0; 4]; RING_ENTRIES]; MAX_INPUTS],
+        sound: [[0; 4]; RING_ENTRIES],
         buffer: [0; PAGE],
     };
 }
@@ -128,6 +131,7 @@ struct Controller {
     commands: Producer,
     events: Consumer,
     sources: [Option<Source>; MAX_SOURCES],
+    speaker: Option<Speaker>,
     /// Since when a device waits in each port to get ready, or zero.
     plugged: [u64; PORTS_AND_ZERO],
     /// The port of the device in each slot, or zero. The first slot is 1.
@@ -159,6 +163,8 @@ enum Task {
     SetUp { setup: Setup, slot: u8, control: Producer, gone: bool },
     /// Free the slot of a device.
     Leave(u8),
+    /// Stop the sound, and then, if true, forget what was not played.
+    Silence(bool),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -189,6 +195,16 @@ const REPORT_BYTES: usize = 64;
 enum Held {
     Keyboard(Keyboard),
     Mouse(Mouse),
+}
+
+/// The device that plays sound. Only the first one is used.
+struct Speaker {
+    slot: u8,
+    endpoint: u8,
+    ring: u64,
+    player: Player,
+    /// The sound has to stop, or is about to. Nothing new is played until then.
+    stops: bool,
 }
 
 /// A keyboard or mouse that sends reports.
@@ -280,6 +296,15 @@ impl Controller {
                 return self.go_on(answer, now, news);
             }
         }
+        if let Some(speaker) = &mut self.speaker {
+            if (speaker.slot, speaker.endpoint) == (end.slot, end.endpoint) {
+                // A packet that was lost is over too.
+                if !speaker.stops {
+                    speaker.player.end(speaker.ring, end.entry);
+                }
+                return;
+            }
+        }
         let found = self.sources.iter_mut().enumerate().find(|(_, source)| {
             source.as_ref().is_some_and(|source| (source.slot, source.endpoint) == (end.slot, end.endpoint))
         });
@@ -294,8 +319,9 @@ impl Controller {
         }
     }
 
-    /// Forget the keyboards and mice of a device.
+    /// Forget the keyboards, mice and sound of a device.
     fn remove_sources(&mut self, slot: u8, news: &mut impl FnMut(News)) {
+        self.speaker.take_if(|speaker| speaker.slot == slot);
         for (place, source) in self.sources.iter_mut().enumerate() {
             if let Some(Source { held, .. }) = source.take_if(|source| source.slot == slot) {
                 news(News::Removed(place, matches!(held, Held::Keyboard(_))));
@@ -350,6 +376,19 @@ impl Controller {
                 self.job = None;
                 self.has_work = true;
             }
+            Task::Silence(is_stopped) => {
+                let is_stopped = *is_stopped;
+                self.job = None;
+                self.has_work = true;
+                let Some(speaker) = self.speaker.as_mut().filter(|speaker| speaker.stops) else { return };
+                if is_stopped {
+                    speaker.stops = false;
+                    return;
+                }
+                let next = speaker.player.stopped(speaker.ring);
+                let command = audio::go_on_command(speaker.slot, speaker.endpoint, next);
+                self.silence(command, true, now);
+            }
             Task::SetUp { setup, slot, .. } if *slot == 0 => {
                 let rings = result.ok().and_then(|new| {
                     *slot = new;
@@ -365,8 +404,18 @@ impl Controller {
         }
     }
 
-    /// Start to free a slot, or else to set up a device.
+    fn silence(&mut self, trb: Trb, is_stopped: bool, now: u64) {
+        let address = self.command(trb);
+        self.job = Some(Job {
+            task: Task::Silence(is_stopped), waits_for: Awaited::Command(address), until: now + PATIENCE,
+        });
+    }
+
+    /// Start to stop the sound, to free a slot, or else to set up a device.
     fn start_job(&mut self, now: u64) {
+        if let Some(speaker) = self.speaker.as_ref().filter(|speaker| speaker.stops) {
+            return self.silence(audio::stop_command(speaker.slot, speaker.endpoint), false, now);
+        }
         if let Some(index) = self.leaving.iter().position(|&leaving| leaving) {
             if let Some(leaving) = self.leaving.get_mut(index) {
                 *leaving = false;
@@ -398,7 +447,11 @@ impl Controller {
     fn go_on(&mut self, outcome: Option<Outcome<'_>>, now: u64, news: &mut impl FnMut(News)) {
         let Some(job) = &mut self.job else { return };
         let Task::SetUp { setup, slot, gone, .. } = &mut job.task else {
-            // The controller does not free the slot, so it stays unused.
+            // The controller does not free the slot, so it stays unused. Or it
+            // does not stop the sound.
+            if matches!(job.task, Task::Silence(_)) {
+                self.speaker = None;
+            }
             self.job = None;
             self.has_work = true;
             return;
@@ -444,6 +497,11 @@ impl Controller {
             Action::Request(request) => {
                 let pages = pages_of(slot) as u64;
                 let ring = pages + CONTROL as u64;
+                if request.kind & 0x80 == 0 {
+                    // SAFETY: the page belongs to the device, whose last
+                    // transfer has ended.
+                    unsafe { ((pages + BUFFER as u64) as *mut [u8; 3]).write_volatile(request.sends) };
+                }
                 for trb in request.stages(pages + BUFFER as u64).into_iter().flatten() {
                     control.push(&mut Entries(ring as *mut Trb), ring, trb);
                 }
@@ -452,6 +510,15 @@ impl Controller {
             }
             Action::Listen => {
                 let inputs = setup.inputs;
+                if let (Some(output), None) = (setup.output, &self.speaker) {
+                    self.speaker = Some(Speaker {
+                        slot, endpoint: output.context_index(), ring: setup.rings.sound,
+                        player: Player::new(output.packet_frames(setup.speed)), stops: false,
+                    });
+                    if self.speaks {
+                        print(c"Project Rust: USB sound is set up\r\n");
+                    }
+                }
                 self.job = None;
                 self.has_work = true;
                 return self.listen(slot, inputs, news);
@@ -563,6 +630,7 @@ impl Controller {
 /// Where the parts of a device's pages start.
 const CONTROL: usize = core::mem::offset_of!(DevicePages, control);
 const REPORT_RINGS: usize = core::mem::offset_of!(DevicePages, reports);
+const SOUND: usize = core::mem::offset_of!(DevicePages, sound);
 const BUFFER: usize = core::mem::offset_of!(DevicePages, buffer);
 
 /// The pages of the device in a slot. Slots without pages are never set up.
@@ -591,7 +659,7 @@ unsafe fn prepare_pages(slot: u8) -> Rings {
     for (place, ring) in reports.iter_mut().enumerate() {
         *ring += (place * PAGE) as u64;
     }
-    Rings { control: start + CONTROL as u64, reports }
+    Rings { control: start + CONTROL as u64, reports, sound: start + SOUND as u64 }
 }
 
 fn now() -> u64 {
@@ -650,7 +718,7 @@ fn start_controller(info: &PciXhciInfo) -> Option<Controller> {
     }
     let mut controller = Controller {
         io, layout, memory, commands: Producer::NEW, events: Consumer::NEW,
-        sources: [const { None }; MAX_SOURCES], plugged: [0; PORTS_AND_ZERO], ports: [0; MAX_DEVICES],
+        sources: [const { None }; MAX_SOURCES], speaker: None, plugged: [0; PORTS_AND_ZERO], ports: [0; MAX_DEVICES],
         leaving: [false; MAX_DEVICES], has_work: false, job: None, speaks: true, root: current_root(),
     };
     // Both rings work if the controller answers.
@@ -750,4 +818,49 @@ pub fn is_keyboard(place: usize) -> Option<bool> {
     let running = unsafe { &*(address!(RUNNING) as *const Option<Controller>) };
     let source = running.as_ref()?.sources.get(place)?.as_ref()?;
     Some(matches!(source.held, Held::Keyboard(_)))
+}
+
+fn controller() -> Option<&'static mut Controller> {
+    // SAFETY: only the boot processor uses this, in system calls and between
+    // them, and no caller keeps the reference while it takes another one.
+    unsafe { (*(address!(RUNNING) as *mut Option<Controller>)).as_mut() }
+}
+
+/// Whether a device plays sound.
+pub fn has_speaker() -> bool {
+    controller().is_some_and(|controller| controller.speaker.is_some())
+}
+
+/// The frames that were played since the last stop.
+pub fn played() -> u64 {
+    controller().and_then(|controller| controller.speaker.as_ref())
+        .filter(|speaker| !speaker.stops).map_or(0, |speaker| speaker.player.played)
+}
+
+/// Play the buffer at this physical address, as `Player::send` does.
+pub fn play(buffer: u64, size: u64, until: u64, is_last: bool) {
+    let Some(controller) = controller() else { return };
+    let Some(speaker) = controller.speaker.as_mut().filter(|speaker| !speaker.stops) else { return };
+    let ring = speaker.ring;
+    if speaker.player.send(&mut Entries(ring as *mut Trb), ring, buffer, size, until, is_last) {
+        let (slot, endpoint, own) = (speaker.slot, speaker.endpoint, current_root());
+        // SAFETY: as in `poll`.
+        unsafe {
+            set_root(controller.root);
+            controller.ring_doorbell(slot, endpoint);
+            set_root(own);
+        }
+    }
+}
+
+/// Stop at once and forget what was not played.
+pub fn silence() {
+    let Some(controller) = controller() else { return };
+    let Some(speaker) = &mut controller.speaker else { return };
+    if speaker.player.is_busy() {
+        speaker.stops = true;
+        controller.has_work = true;
+    } else if !speaker.stops {
+        speaker.player.rewind();
+    }
 }

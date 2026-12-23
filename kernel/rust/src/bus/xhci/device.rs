@@ -85,6 +85,8 @@ pub struct Request {
     pub value: u16,
     pub index: u16,
     pub length: u16,
+    /// What goes to the device, if anything does.
+    pub sends: [u8; 3],
 }
 
 impl Request {
@@ -92,16 +94,16 @@ impl Request {
     pub const CONFIGURATION: u8 = 2;
 
     pub fn descriptor(kind: u8, length: u16) -> Self {
-        Self { kind: 0x80, request: 6, value: u16::from(kind) << 8, index: 0, length }
+        Self { kind: 0x80, request: 6, value: u16::from(kind) << 8, index: 0, length, sends: [0; 3] }
     }
 
     pub fn set_configuration(value: u8) -> Self {
-        Self { kind: 0, request: 9, value: value.into(), index: 0, length: 0 }
+        Self { kind: 0, request: 9, value: value.into(), index: 0, length: 0, sends: [0; 3] }
     }
 
     /// Ask a keyboard or mouse for the simple reports that every one has.
     pub fn set_boot_protocol(interface: u8) -> Self {
-        Self { kind: 0x21, request: 11, value: 0, index: interface.into(), length: 0 }
+        Self { kind: 0x21, request: 11, value: 0, index: interface.into(), length: 0, sends: [0; 3] }
     }
 
     /// The entries of the transfer. `buffer` receives the data, if any.
@@ -137,6 +139,8 @@ pub fn report_transfer(buffer: u64, length: u16) -> Trb {
 /// The end of a transfer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Transfer {
+    /// The address of its entry, or zero.
+    pub entry: u64,
     pub slot: u8,
     pub endpoint: u8,
     /// Bytes that did not arrive, or the controller's error code.
@@ -144,12 +148,13 @@ pub struct Transfer {
 }
 
 pub fn transfer_result(event: Trb) -> Option<Transfer> {
-    let [_, _, status, last] = event;
+    let [low, high, status, last] = event;
     if last >> 10 & 0x3F != TYPE_TRANSFER_EVENT {
         return None;
     }
     let code = status >> 24;
     Some(Transfer {
+        entry: u64::from(high) << 32 | u64::from(low),
         slot: (last >> 24) as u8,
         endpoint: (last >> 16 & 31) as u8,
         result: if code == SUCCESS || code == SHORT_PACKET {
