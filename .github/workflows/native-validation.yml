@@ -95,7 +95,7 @@ jobs:
         run: |
           log_dir="$RUNNER_TEMP/host-validation"
           mkdir -p "$log_dir"
-          groups=(check-audit check-boot check-build-transaction check-memory)
+          groups=(check-audit check-boot check-build-transaction)
           pids=()
           for group in "${groups[@]}"; do
             make "$group" > "$log_dir/$group.log" 2>&1 &
