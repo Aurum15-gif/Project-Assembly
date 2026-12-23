@@ -151,6 +151,8 @@ for status in $(grep -ls '^Seccomp:.2$' /proc/[0-9]*/status); do
     echo "$(cat $process/comm): root $root, not its own:${missing:- nothing}"
     test -n "$missing" || hidden=0
 done
+# The browser in Discord also hides the other processes.
+test "$(unshare --user --pid --fork sh -c 'echo $$ $PPID')" = '1 0' || { echo "processes are not hidden"; hidden=1; }
 exit $hidden
 SANDBOX
 # A Wayland compositor shows the window of a program that keeps drawing. There

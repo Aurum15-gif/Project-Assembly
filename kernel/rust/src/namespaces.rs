@@ -48,13 +48,13 @@ pub struct Namespaces {
     pub network: Network,
     /// Nothing is in it, because there are no System V objects.
     pub ipc: u32,
-    /// New processes would belong to a namespace of processes, which does not
-    /// exist yet. So there can be none.
-    pub ends_processes: bool,
+    /// Where new processes go. The process itself stays in its own; see
+    /// `process::spaces`.
+    pub processes: u32,
 }
 
 impl Namespaces {
-    pub const FIRST: Self = Self { users: FIRST, network: Network::FIRST, ipc: FIRST, ends_processes: false };
+    pub const FIRST: Self = Self { users: FIRST, network: Network::FIRST, ipc: FIRST, processes: FIRST };
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -365,7 +365,9 @@ pub fn fresh(flags: u64, caller: &Caller, is_used: impl Fn(u32) -> bool) -> Resu
     if flags & NEW_IPC != 0 {
         new.ipc = table.new_number();
     }
-    new.ends_processes |= flags & NEW_PROCESSES != 0;
+    if flags & NEW_PROCESSES != 0 {
+        new.processes = table.new_number();
+    }
     Ok(new)
 }
 

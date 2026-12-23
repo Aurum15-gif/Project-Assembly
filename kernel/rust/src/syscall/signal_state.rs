@@ -267,6 +267,9 @@ pub(super) fn send(frame: &IrqFrame) -> Delivery {
         match kernel_user_signal_handler(signal) {
             SIG_IGN => return Delivery::Return(0),
             0 if ignored_by_default(signal) => return Delivery::Return(0),
+            // The first process of a namespace cannot end itself this way.
+            #[cfg(target_os = "none")]
+            0 if crate::process::kernel::leads_space() => return Delivery::Return(0),
             0 if !blocked => return Delivery::Terminate(128 + signal),
             _ => {}
         }

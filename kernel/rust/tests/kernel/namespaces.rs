@@ -209,8 +209,9 @@ fn who_sent_something_is_told_in_the_numbers_of_the_receiver() {
 }
 
 #[test]
-fn after_a_new_namespace_of_processes_there_can_be_none() {
+fn only_new_processes_go_into_a_new_namespace_of_processes() {
     let mount = mount();
     calls!(mount; 0 => UNSHARE(NEW_USERS); 0 => UNSHARE(NEW_PROCESSES););
-    assert!(namespaces::own().ends_processes);
+    assert_ne!(namespaces::own().processes, 0);
+    calls!(mount; EINVAL => UNSHARE(NEW_PROCESSES););
 }

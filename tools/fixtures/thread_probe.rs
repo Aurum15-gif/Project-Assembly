@@ -19,6 +19,7 @@ const SCHED_YIELD: u64 = 24;
 const GETPID: u64 = 39;
 const CLONE: u64 = 56;
 const FORK: u64 = 57;
+const KILL: u64 = 62;
 const WAIT4: u64 = 61;
 const EXECVE: u64 = 59;
 const EXIT: u64 = 60;
@@ -1380,6 +1381,59 @@ fn keep_numbers() {
     require(number(GETUID) == 1000 && number(GETGID) == 1000, 247);
 }
 
+/// A program that sees only the processes that it starts, as the browser in Discord
+/// does it for its pages.
+fn check_processes() {
+    const CHILD_SETTID: u64 = 0x100_0000;
+    const PARENT_SETTID: u64 = 0x10_0000;
+    let hides = NEW_USERS | NEW_PROCESSES;
+    let kill = |process: u64, signal: u64| call(KILL, [process, signal, 0, 0, 0, 0]);
+    let wait = || {
+        loop {
+            call(PAUSE, [0; 6]);
+        }
+    };
+    let mut ends = [0u32; 2];
+    require(call(PIPE2, [ends.as_mut_ptr() as u64, NONBLOCK, 0, 0, 0, 0]) == 0, 230);
+    let [read, write] = ends.map(u64::from);
+    let outside = number(GETPID);
+    let (parent_word, child_word) = (AtomicU32::new(0), AtomicU32::new(0));
+    let first = call(CLONE, [
+        hides | PARENT_SETTID | CHILD_SETTID | 17, 0, parent_word.as_ptr() as u64, child_word.as_ptr() as u64, 0, 0,
+    ]);
+    if first == 0 {
+        require([GETPID, GETTID, GETPPID].map(number) == [1, 1, 0] && child_word.load(SeqCst) == 1, 231);
+        require(kill(outside, 0) == -3 || outside < 9, 232);
+        // It cannot be ended from inside, unless it ends itself.
+        require(kill(1, 9) == 0 && kill(1, 15) == 0, 233);
+        with_process(0, &|| {
+            require(number(GETPID) > 1 && number(GETPPID) == 1 && kill(1, 9) == 0, 234);
+        });
+        // This one still runs when its parent ends.
+        let last = call(FORK, [0; 6]);
+        if last == 0 {
+            wait();
+        }
+        require(last > 1 && kill(last as u64, 0) == 0, 235);
+        exit(0);
+    }
+    call(CLOSE, [write, 0, 0, 0, 0, 0]);
+    require(first > 1 && parent_word.load(SeqCst) == first as u32, 236);
+    let mut status = 1u32;
+    let mut collect = |process: i64| call(WAIT4, [process as u64, &raw mut status as u64, 0, 0, 0, 0]) == process;
+    require(collect(first), 237);
+    // Then all others in there have ended too, and nobody can write into the pipe.
+    let mut byte = 0u8;
+    require(call(READ, [read, &raw mut byte as u64, 1, 0, 0, 0]) == 0, 238);
+    call(CLOSE, [read, 0, 0, 0, 0, 0]);
+    let first = call(CLONE, [hides | 17, 0, 0, 0, 0, 0]);
+    if first == 0 {
+        wait();
+    }
+    require(kill(first as u64, 15) == 0 && kill(first as u64, 9) == 0 && collect(first), 239);
+    require(status == 9, 240);
+}
+
 /// An ordinary user hides the users, the network and the files of the computer
 /// from a program, in the same steps as Firefox.
 fn check_namespaces() -> ! {
@@ -1387,7 +1441,14 @@ fn check_namespaces() -> ! {
     require(number(GETUID) == 1000 && change(CHROOT, c"/") == -1, 248);
     require(call(CLONE, [NEW_USERS | CLONE_FS | 17, 0, 0, 0, 0, 0]) == -22, 236);
     // This is how Firefox finds out that it may.
-    with_process(NEW_USERS, &|| require(call(UNSHARE, [NEW_PROCESSES, 0, 0, 0, 0, 0]) == 0, 249));
+    with_process(NEW_USERS, &|| {
+        let own = number(GETPID);
+        require(call(UNSHARE, [NEW_PROCESSES, 0, 0, 0, 0, 0]) == 0 && number(GETPID) == own, 249);
+        with_process(0, &|| require(number(GETPID) == 1 && number(GETPPID) == 0, 238));
+        // Nobody can follow the first one, which has ended.
+        require(call(FORK, [0; 6]) == -12, 237);
+    });
+    check_processes();
 
     let name = *b"\x01\0\0probe";
     let server = call(SOCKET, [1, 1, 0, 0, 0, 0]) as u64;

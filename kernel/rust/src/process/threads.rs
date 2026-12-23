@@ -90,7 +90,7 @@ pub(super) fn end_others(table: &mut Table) {
 
 /// End the running thread, while others of its process go on.
 pub(super) fn end_one(table: &mut Table, running: &Process, status: u32) {
-    give_up_locks(table, running.thread);
+    give_up_locks(table, running);
     let address = set_tid_address::replace(0);
     if let (Ok((name, _)), true) = (futex(address), kernel_user_range_writable(address, 4) != 0) {
         // SAFETY: an aligned word that the process may write.
@@ -103,11 +103,13 @@ pub(super) fn end_one(table: &mut Table, running: &Process, status: u32) {
 
 /// Mark the robust futexes that the ending thread holds, and wake a waiter of
 /// each. The thread keeps them in a list in its own memory.
-pub(super) fn give_up_locks(table: &mut Table, thread: u32) {
+pub(super) fn give_up_locks(table: &mut Table, running: &Process) {
     /// As on Linux, a longer list is not followed to its end.
     const LIMIT: usize = 2048;
     /// The lowest bit of a link says that its lock has priority inheritance.
     const LINK: u64 = !1;
+    // Programs know themselves by this number.
+    let thread = table.shown(running.thread);
     let head = robust_list::take_head();
     if head == 0 || kernel_user_range_readable(head, robust_list::ROBUST_LIST_HEAD_SIZE) == 0 {
         return;

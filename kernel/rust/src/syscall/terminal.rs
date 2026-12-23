@@ -558,17 +558,18 @@ impl Terminal {
                     self.release();
                 }
             }
-            TIOCGPGRP => user.put(argument, self.group)?,
-            TIOCGSID => user.put(argument, self.session)?,
+            TIOCGPGRP => user.put(argument, task_identity::shown(self.group))?,
+            TIOCGSID => user.put(argument, task_identity::shown(self.session))?,
             TIOCSPGRP => {
                 let group = user.get::<i32>(argument)?;
                 if group < 0 {
                     return Err(ERRNO_EINVAL);
                 }
-                match session_of(group as u32) {
+                let group = task_identity::known(group as u32);
+                match session_of(group) {
                     None => return Err(ERRNO_ESRCH),
                     Some(session) if session != caller.session => return Err(ERRNO_EPERM),
-                    Some(_) => self.group = group as u32,
+                    Some(_) => self.group = group,
                 }
             }
             _ => return Err(ERRNO_ENOTTY),
