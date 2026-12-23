@@ -76,7 +76,7 @@ def _elf_fixture(
     symtab_local_boundary = 2 if header_entry_as_section_symbol else 1
 
     payloads = {
-        ".kernel_header": struct.pack("<QIIQQ", 0x314E52454B534150, 1, 32, entry_address, memory_size),
+        ".kernel_header": struct.pack("<QIIQQ", 0x314E52454B535250, 1, 32, entry_address, memory_size),
         ".text": b"\x48\x8d\x05\x00\x00\x00\x00\xc3" + b"\x90" * (text_size - 8),
         ".rodata": struct.pack("<Q", 7) + b"\0" * (rodata_size - 8),
         ".data": b"\0" * data_size,

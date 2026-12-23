@@ -287,7 +287,7 @@ class SaveFixture(unittest.TestCase):
         self.work = Path(work.name)
         self.shadow = self.work / "shadow"
         self.shadow.mkdir()
-        (self.shadow / "hello.txt").write_bytes(b"Hello from the Project Assembly ext4 test image.\n")
+        (self.shadow / "hello.txt").write_bytes(b"Hello from the Project Rust ext4 test image.\n")
         os.chmod(self.shadow / "hello.txt", 0o644)
         self.host = Host(str(self.shadow))
 

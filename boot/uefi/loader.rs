@@ -418,7 +418,7 @@ pub unsafe fn load(image: Handle, system: *const SystemTable) -> Result<Handoff,
     // SAFETY: the firmware's records stay valid until it stops, and each
     // interface comes from the firmware itself.
     unsafe {
-        print(system, "Project Assembly\r\nLoading kernel...\r\n");
+        print(system, "Project Rust\r\nLoading kernel...\r\n");
         let system = &*system;
         let services = &*system.services;
 

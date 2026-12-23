@@ -89,7 +89,7 @@ class DeliveryChecks:
 
     def test_identity_plan_unavailable_cannot_claim_ready_without_sealed_inactive_root(self) -> None:
         markers = list(ready_markers())
-        markers[7] = "Project Assembly: boot-continuity identity-map plan unavailable"
+        markers[7] = "Project Rust: boot-continuity identity-map plan unavailable"
         output = "\n".join((*markers, READY_MARKER, self.fault.marker, FATAL_MARKERS[0]))
         passed, detail = validate_delivery(self.fault, output)
         self.assertFalse(passed)
@@ -123,7 +123,7 @@ class DeliveryChecks:
             Path(f"{self.fault.name}.serial.log"),
             Path(f"/tmp/pa-{self.fault.name}-monitor.sock"),
         )
-        self.assertIn(f"project-assembly-{self.fault.name}-delivery-test", command)
+        self.assertIn(f"project-rust-{self.fault.name}-delivery-test", command)
         monitor = command.index("-monitor")
         self.assertEqual(command[monitor + 1], f"unix:/tmp/pa-{self.fault.name}-monitor.sock,server=on,wait=off")
         self.assertNotEqual(command[monitor + 1], "none")

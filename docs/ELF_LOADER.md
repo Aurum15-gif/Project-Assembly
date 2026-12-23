@@ -258,10 +258,10 @@ with `ext4_namespace_lookup`, following symbolic links and checking search
 permission on every directory. The final inode must be a regular file that
 root may execute (`ext4_node_permission` with the execute bit). An empty
 snapshot or a missing `/init` prints
-`Project Assembly: init: no /init in the ext4 snapshot; skipped` and boot
+`Project Rust: init: no /init in the ext4 snapshot; skipped` and boot
 continues as before. After the task exits, the kernel prints its status with
-`Project Assembly: init: /init exited with status (hex): `. Any failure
-prints `Project Assembly: init: /init could not be started; status (hex): `
+`Project Rust: init: /init exited with status (hex): `. Any failure
+prints `Project Rust: init: /init could not be started; status (hex): `
 followed by the loader stage and errno, which the QEMU boot test treats as
 fatal.
 

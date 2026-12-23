@@ -14,7 +14,7 @@ struct Gop {
 }
 
 const _: () = assert!(core::mem::size_of::<Gop>() == 32);
-const TITLE: &[u8] = b"PROJECT ASSEMBLY";
+const TITLE: &[u8] = b"PROJECT RUST";
 const STATUS: &[u8] = b"KERNEL ONLINE";
 const LAYOUT_WIDTH: u32 = 704;
 const LAYOUT_HEIGHT: u32 = 147;

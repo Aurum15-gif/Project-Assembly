@@ -34,9 +34,9 @@ DEFAULT_BUILD_DIR = ROOT / "build"
 # The negative boot changes only the comparison immediate to 6.
 WRITE_RETURN_COMPARATOR = bytes.fromhex("83 f8 07 74 02 0f 0b")
 BAD_WRITE_RETURN_COMPARATOR = bytes.fromhex("83 f8 06 74 02 0f 0b")
-EXCEPTION_VECTOR_MARKER = "Project Assembly: exception vector (hex): "
-EXCEPTION_RIP_MARKER = "Project Assembly: exception RIP (hex): "
-EXCEPTION_CS_MARKER = "Project Assembly: exception CS (hex): "
+EXCEPTION_VECTOR_MARKER = "Project Rust: exception vector (hex): "
+EXCEPTION_RIP_MARKER = "Project Rust: exception RIP (hex): "
+EXCEPTION_CS_MARKER = "Project Rust: exception CS (hex): "
 EXPECTED_USER_UD_VECTOR = 6
 EXPECTED_USER_UD_RIP = 0x40001B
 EXPECTED_USER_CS_SELECTOR = 0x23
@@ -218,7 +218,7 @@ def build_user_write_return_qemu_command(
 ) -> list[str]:
     return build_user_fixture_negative_qemu_command(
         qemu, esp, ovmf_code, ovmf_vars_copy, serial_log,
-        vm_name="project-assembly-user-write-return-negative-test",
+        vm_name="project-rust-user-write-return-negative-test",
     )
 
 
@@ -384,8 +384,8 @@ def run_user_write_return_failure_test(
         timeout_seconds=timeout_seconds,
         patch_fixture=patch_user_write_return_comparator,
         validate_output=validate_user_write_return_failure_output,
-        vm_name="project-assembly-user-write-return-negative-test",
-        temp_prefix="project-assembly-user-write-return-",
+        vm_name="project-rust-user-write-return-negative-test",
+        temp_prefix="project-rust-user-write-return-",
         patch_description="write-return comparator",
     )
 

@@ -26,7 +26,7 @@ from qemu_boot_test import (
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_BUILD_DIR = ROOT / "build"
-DOUBLE_FAULT_DELIVERY_MARKER = "Project Assembly: double-fault vector 8 dispatched"
+DOUBLE_FAULT_DELIVERY_MARKER = "Project Rust: double-fault vector 8 dispatched"
 # x86-64 QEMU GDB register numbering: RSP=7, RIP=16.
 GDB_REG_RSP = 7
 GDB_REG_RIP = 16
@@ -272,7 +272,7 @@ def build_double_fault_qemu_command(
 ) -> list[str]:
     """Reuse the standard OVMF boot with private QMP and GDB Unix sockets."""
     command = build_qemu_command(qemu, esp, ovmf_code, ovmf_vars_copy, serial_log)
-    command[command.index("-name") + 1] = "project-assembly-double-fault-delivery-test"
+    command[command.index("-name") + 1] = "project-rust-double-fault-delivery-test"
     command[command.index("-smp") + 1] = "1"  # QMP inject-nmi is broadcast to all x86 vCPUs
     command.extend([
         "-qmp", f"unix:{qmp_socket},server=on,wait=off",
@@ -399,7 +399,7 @@ def run_double_fault_delivery_test(
     qmp_connection: socket.socket | None = None
     stage = "preparing isolated QEMU run"
     try:
-        with tempfile.TemporaryDirectory(prefix="project-assembly-double-fault-") as temporary:
+        with tempfile.TemporaryDirectory(prefix="project-rust-double-fault-") as temporary:
             temp = Path(temporary)
             variables_copy = temp / "OVMF_VARS.fd"
             shutil.copyfile(variables, variables_copy)

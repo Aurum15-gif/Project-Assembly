@@ -113,11 +113,11 @@ pub(crate) unsafe fn check_reservation(allocator_works: bool, address_bits: u32)
         STATUS_SKIPPED
     };
     if status == 0 {
-        print(c"Project Assembly: AP stack/CPU-local physical resource reservation runtime smoke passed\r\n");
-        print(c"Project Assembly: AP resource zeroing rejected without a verified writable-WB access alias\r\n");
+        print(c"Project Rust: AP stack/CPU-local physical resource reservation runtime smoke passed\r\n");
+        print(c"Project Rust: AP resource zeroing rejected without a verified writable-WB access alias\r\n");
     } else {
         print_value(
-            c"Project Assembly: AP physical resource reservation runtime smoke failed; stage (hex): ",
+            c"Project Rust: AP physical resource reservation runtime smoke failed; stage (hex): ",
             status.into(),
         );
     }
@@ -133,7 +133,7 @@ pub(crate) unsafe fn reserve(address_bits: u32) {
     // SAFETY: the record is resident and complete.
     let expected = unsafe { addr_of!((*apic).candidates).read() };
     let count = if expected == 0 {
-        print(c"Project Assembly: no enabled AP candidate; AP startup resources skipped\r\n");
+        print(c"Project Rust: no enabled AP candidate; AP startup resources skipped\r\n");
         0
     } else {
         // SAFETY: forwarded caller contract.
@@ -143,8 +143,8 @@ pub(crate) unsafe fn reserve(address_bits: u32) {
         }
     };
     publish!(ap_startup_resource_slot_count, count);
-    print_value(c"Project Assembly: AP startup resource reservations completed for enabled AP count: ", count.into());
-    print(c"Project Assembly: AP startup resource reservation gate complete\r\n");
+    print_value(c"Project Rust: AP startup resource reservations completed for enabled AP count: ", count.into());
+    print(c"Project Rust: AP startup resource reservation gate complete\r\n");
 }
 
 /// # Safety
@@ -253,8 +253,8 @@ unsafe fn reserve_one(id: u32, slot: u32, address_bits: u32) -> Result<(), u32> 
     if !complete {
         return Err(STATUS_INVALID);
     }
-    print_value(c"Project Assembly: AP startup resources reserved for APIC ID: ", id.into());
-    print(c"Project Assembly: AP startup resource pages (stack, CPU-local): \r\n");
+    print_value(c"Project Rust: AP startup resources reserved for APIC ID: ", id.into());
+    print(c"Project Rust: AP startup resource pages (stack, CPU-local): \r\n");
     print_hex(record.stack_page_count);
     print_hex(record.cpu_local_page_count);
     Ok(())
@@ -262,7 +262,7 @@ unsafe fn reserve_one(id: u32, slot: u32, address_bits: u32) -> Result<(), u32> 
 
 /// Report the failed reservation, and halt.
 fn fail(status: u32) -> ! {
-    print_value(c"Project Assembly: AP startup resource reservation failed; stage (hex): ", status.into());
+    print_value(c"Project Rust: AP startup resource reservation failed; stage (hex): ", status.into());
     let record = address!(ap_startup_resource_record) as *const ResourceRecord;
     let allocator = address!(page_allocator_info_record) as *const PageAllocatorInfo;
     // SAFETY: both records are resident.

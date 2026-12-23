@@ -260,7 +260,7 @@ adds no CR/MSR writes, page-table writes, TLB invalidations, or CR3 switch.
 After the normal boot test reaches READY and all ordered startup milestones,
 `tools/qemu_fault_delivery_test.py` opens a private QEMU HMP Unix monitor
 socket and issues the `nmi` command. The dispatcher emits
-`Project Assembly: NMI vector 2 dispatched` only when the saved exception
+`Project Rust: NMI vector 2 dispatched` only when the saved exception
 vector is 2, then emits the common fatal message and remains in its HLT loop.
 The test requires those markers in order and verifies that QEMU remains active
 after the halt marker.
@@ -293,7 +293,7 @@ handling. No CR3 transition occurs.
 ## Double-fault fatal-path diagnostic contract — Milestone 156
 
 M156 adds a vector-8-specific fatal diagnostic. The dispatcher emits
-`Project Assembly: double-fault vector 8 dispatched` only when the saved
+`Project Rust: double-fault vector 8 dispatched` only when the saved
 exception vector is 8, then emits the existing common fatal marker and remains
 in the non-returning HLT loop. The double-fault gate remains assigned to IST1;
 its dedicated stack and all IDT gate/handler mappings remain covered by the

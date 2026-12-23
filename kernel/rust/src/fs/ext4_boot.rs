@@ -17,7 +17,7 @@ const HUGE_FILE: u32 = 0x0004_0000;
 
 const FILE_NAME: &[u8] = b"hello.txt";
 /// The boot check overwrites the file with this text of the same length.
-const NEW_TEXT: &[u8; 49] = b"Overwritten in place by the Project Assembly OS.\n";
+const NEW_TEXT: &[u8; 45] = b"Overwritten in place by the Project Rust OS.\n";
 /// Printed text and its terminating zero.
 const TEXT_BYTES: usize = 64;
 
@@ -425,12 +425,12 @@ mod mount {
         unsafe {
             match result {
                 Ok(count) => {
-                    arch_serial_write(b"Project Assembly: ext4 namespace loaded, unique inodes (hex): \0".as_ptr());
+                    arch_serial_write(b"Project Rust: ext4 namespace loaded, unique inodes (hex): \0".as_ptr());
                     arch_serial_write_hex64(u64::from(count));
-                    arch_serial_write(b"Project Assembly: ext4 original directory backing deferred at mount; symlink backing also deferred\r\n\0".as_ptr());
+                    arch_serial_write(b"Project Rust: ext4 original directory backing deferred at mount; symlink backing also deferred\r\n\0".as_ptr());
                 }
                 Err(status) => {
-                    arch_serial_write(b"Project Assembly: ext4 namespace rejected, status (hex): \0".as_ptr());
+                    arch_serial_write(b"Project Rust: ext4 namespace rejected, status (hex): \0".as_ptr());
                     arch_serial_write_hex64(u64::from(status));
                     kernel_halt();
                 }

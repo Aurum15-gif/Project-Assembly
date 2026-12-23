@@ -382,13 +382,13 @@ fn start_controller(bar: u64) -> Option<u64> {
     if !start::enable(&mut admin, admin_sq, admin_cq, POLL_LIMIT) {
         return None;
     }
-    say!("Project Assembly: NVMe controller enabled with a 16-entry admin queue pair\r\n");
+    say!("Project Rust: NVMe controller enabled with a 16-entry admin queue pair\r\n");
 
     let mut run = |index, command| {
         start::first_pass(&mut admin, ADMIN_SQ, index, command, POLL_LIMIT).then_some(())
     };
     run(0, start::identify_controller(1, identify as u64))?;
-    say!("Project Assembly: NVMe Identify Controller completed; model: ");
+    say!("Project Rust: NVMe Identify Controller completed; model: ");
     // SAFETY: the transfer into this page has completed.
     say_bytes(unsafe { &*identify }.get(24..64)?);
     say!("\r\n");
@@ -397,11 +397,11 @@ fn start_controller(bar: u64) -> Option<u64> {
     let sectors = start::namespace_sectors(unsafe { &*identify })?;
     run(2, start::create_completion_queue(3, io_cq))?;
     run(3, start::create_submission_queue(4, io_sq))?;
-    say!("Project Assembly: NVMe I/O queue pair 1 created\r\n");
+    say!("Project Rust: NVMe I/O queue pair 1 created\r\n");
 
     let read = |lba, nlb| Request { op: Operation::Read, page: data as u64, lba, nlb };
     transfer(bar, 0, 4, read(0, 0))?;
-    say!("Project Assembly: NVMe read LBA 0 of namespace 1: ");
+    say!("Project Rust: NVMe read LBA 0 of namespace 1: ");
     // SAFETY: the transfer into this page has completed.
     say_bytes(unsafe { &*data }.get(..32)?);
     say!("\r\n");
@@ -419,7 +419,7 @@ fn start_controller(bar: u64) -> Option<u64> {
     if unsafe { &*data }.first_chunk() != Some(PATTERN) {
         return None;
     }
-    say!("Project Assembly: NVMe wrote LBA 1 and read it back identical\r\n");
+    say!("Project Rust: NVMe wrote LBA 1 and read it back identical\r\n");
 
     // SAFETY: no transfer uses this page between two commands.
     unsafe { data.write_bytes(0, 1) };
@@ -436,10 +436,10 @@ fn check_filesystem(sectors: u64) {
     let Some((superblock, size)) = superblock.and_then(|bytes| {
         Some((bytes, ext4_superblock::block_size(bytes)?))
     }) else {
-        say!("Project Assembly: NVMe namespace 1 has no valid ext4 superblock\r\n");
+        say!("Project Rust: NVMe namespace 1 has no valid ext4 superblock\r\n");
         return;
     };
-    say!("Project Assembly: ext4 superblock valid on NVMe namespace 1; volume label: ");
+    say!("Project Rust: ext4 superblock valid on NVMe namespace 1; volume label: ");
     say_bytes(ext4_superblock::volume_name(superblock));
     say!("; block size (hex): ");
     say_hex(u64::from(size));
@@ -449,19 +449,19 @@ fn check_filesystem(sectors: u64) {
     // have the required sizes.
     let stage = unsafe { crate::fs::ext4_boot::ext4_boot_read(superblock, sectors, &mut text) };
     if stage != 0 {
-        say!("Project Assembly: ext4 /hello.txt read failed; stage (hex): ");
+        say!("Project Rust: ext4 /hello.txt read failed; stage (hex): ");
         say_hex(u64::from(stage));
         return;
     }
-    say!("Project Assembly: ext4 read /hello.txt: ");
+    say!("Project Rust: ext4 read /hello.txt: ");
     say_bytes(&text);
     say!("\r\n");
     // SAFETY: as above.
     if unsafe { crate::fs::ext4_boot::ext4_boot_rewrite(superblock, sectors, &mut text) } != 0 {
-        say!("Project Assembly: ext4 /hello.txt write/readback failed\r\n");
+        say!("Project Rust: ext4 /hello.txt write/readback failed\r\n");
         return;
     }
-    say!("Project Assembly: ext4 rewrote /hello.txt and read back: ");
+    say!("Project Rust: ext4 rewrote /hello.txt and read back: ");
     say_bytes(&text);
     say!("\r\n");
 }
@@ -482,16 +482,16 @@ pub unsafe extern "sysv64" fn kernel_storage_start() {
     let (capabilities, version) = unsafe {
         ((bar as *const u64).read_volatile(), ((bar + 8) as *const u32).read_volatile())
     };
-    say!("Project Assembly: NVMe CAP (hex): ");
+    say!("Project Rust: NVMe CAP (hex): ");
     say_hex(capabilities);
-    say!("Project Assembly: NVMe VS (hex): ");
+    say!("Project Rust: NVMe VS (hex): ");
     say_hex(u64::from(version));
     if !start::usable(capabilities, version) {
         return;
     }
-    say!("Project Assembly: NVMe controller registers readable; version 1.0 or newer\r\n");
+    say!("Project Rust: NVMe controller registers readable; version 1.0 or newer\r\n");
     match start_controller(bar) {
         Some(sectors) => check_filesystem(sectors),
-        None => say!("Project Assembly: NVMe admin bring-up failed\r\n"),
+        None => say!("Project Rust: NVMe admin bring-up failed\r\n"),
     }
 }

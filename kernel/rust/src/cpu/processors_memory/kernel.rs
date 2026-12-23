@@ -390,11 +390,11 @@ fn report_failure(status: u32) {
     // SAFETY: `work` is this driver's own resident record.
     let transaction = unsafe { addr_of!((*work()).transaction) };
     print_values(
-        c"Project Assembly: AP startup resource mapping or initialization failed; stage (hex): ",
+        c"Project Rust: AP startup resource mapping or initialization failed; stage (hex): ",
         &[status.into()],
     );
     print_values(
-        c"Project Assembly: AP map transaction state/stack/local progress (hex): ",
+        c"Project Rust: AP map transaction state/stack/local progress (hex): ",
         &[
             field!(transaction, state).into(),
             field!(transaction, stack_mapped_count),
@@ -430,11 +430,11 @@ fn report_initialization() {
     let resource: ResourceRecord = load(address!(ap_startup_resource_record));
     let active = field!(space(), active_paging_info) as *const PagingInfo;
     print_values(
-        c"Project Assembly: AP resource initialization stage (hex): ",
+        c"Project Rust: AP resource initialization stage (hex): ",
         &[word!(ap_trampoline_resources_init_debug_stage, u32)],
     );
     print_values(
-        c"Project Assembly: AP init active-info/stack base/top/input base/bytes (hex): ",
+        c"Project Rust: AP init active-info/stack base/top/input base/bytes (hex): ",
         &[
             active as u64,
             address!(kernel_stack_bottom),
@@ -444,7 +444,7 @@ fn report_initialization() {
         ],
     );
     print_values(
-        c"Project Assembly: AP init alias effective-flags/page-size/leaf-entry/active-flags/efer (hex): ",
+        c"Project Rust: AP init alias effective-flags/page-size/leaf-entry/active-flags/efer (hex): ",
         &[
             word!(ap_trampoline_resources_init_debug_effective_flags, u32),
             word!(ap_trampoline_resources_init_debug_page_size, u64),
@@ -454,7 +454,7 @@ fn report_initialization() {
     let access = address!(page_access_info_record) as *const PageAccessInfo;
     let rows = field!(access, mappings_pointer);
     print_values(
-        c"Project Assembly: AP init registry count/capacity/generation/row VA/PA/pages/owner/flags/aliases/physical bases (hex): ",
+        c"Project Rust: AP init registry count/capacity/generation/row VA/PA/pages/owner/flags/aliases/physical bases (hex): ",
         &[
             field!(access, mapping_count).into(),
             field!(access, mapping_capacity).into(),
@@ -472,7 +472,7 @@ fn report_initialization() {
         ],
     );
     print_values(
-        c"Project Assembly: AP access registry last_error (hex): ",
+        c"Project Rust: AP access registry last_error (hex): ",
         &[
             field!(access, last_error).into(),
             word!(ap_trampoline_resources_init_debug_owner_check, u32),
@@ -481,8 +481,8 @@ fn report_initialization() {
             word!(ap_trampoline_resources_init_debug_zero_index, u32),
         ],
     );
-    print_row(c"Project Assembly: AP registry row 1 VA/PA/pages/owner/flags (hex): ", &access_row(rows, 1));
-    print(c"Project Assembly: AP allocator owner rows overlapping CPU-local physical extent (hex): ");
+    print_row(c"Project Rust: AP registry row 1 VA/PA/pages/owner/flags (hex): ", &access_row(rows, 1));
+    print(c"Project Rust: AP allocator owner rows overlapping CPU-local physical extent (hex): ");
     let allocator = resource.allocator_info as *const PageAllocatorInfo;
     let owners = field!(allocator, owners_pointer);
     for index in 0..field!(allocator, owner_count) {
@@ -492,7 +492,7 @@ fn report_initialization() {
         }
     }
     print_values(
-        c"Project Assembly: AP init current row index/VA/PA/pages/owner/flags (hex): ",
+        c"Project Rust: AP init current row index/VA/PA/pages/owner/flags (hex): ",
         &[
             word!(ap_trampoline_resources_init_debug_row_index, u32),
             word!(ap_trampoline_resources_init_debug_row_virtual, u64),
@@ -539,11 +539,11 @@ fn prepare(slot: u32) {
     }
     let resource: ResourceRecord = load(record);
     print_values(
-        c"Project Assembly: AP startup resources mapped and initialized for APIC ID: ",
+        c"Project Rust: AP startup resources mapped and initialized for APIC ID: ",
         &[resource.apic_id.into()],
     );
     print_values(
-        c"Project Assembly: AP startup resource pages (stack, CPU-local): \r\n",
+        c"Project Rust: AP startup resource pages (stack, CPU-local): \r\n",
         &[resource.stack_page_count, resource.cpu_local_page_count],
     );
     // Keep the virtual addresses for the launch.
@@ -559,7 +559,7 @@ fn prepare(slot: u32) {
 /// the new page tables were built and before they are sealed.
 pub unsafe fn kernel_processors_memory_map() {
     if field!(address!(apic_info_record) as *const ApicInfo, candidates) == 0 {
-        print(c"Project Assembly: no enabled AP candidate; AP resource mapping and initialization skipped\r\n");
+        print(c"Project Rust: no enabled AP candidate; AP resource mapping and initialization skipped\r\n");
     } else {
         for slot in 0..load::<u32>(address!(ap_startup_resource_slot_count)) {
             prepare(slot);
@@ -572,7 +572,7 @@ pub unsafe fn kernel_processors_memory_map() {
     set!(edit, target_validator, address!(direct_map_install_target_validate));
     set!(edit, target_cookie, address!(direct_map_info_record));
     set!(edit, target_owner_id, OWNER_RAM);
-    print(c"Project Assembly: AP startup resource mapping and initialization gate complete\r\n");
+    print(c"Project Rust: AP startup resource mapping and initialization gate complete\r\n");
     set!(space(), table_owner_validator, address!(page_allocator_validate_table_owner));
     set!(space(), table_owner_cookie, address!(page_allocator_info_record));
 }

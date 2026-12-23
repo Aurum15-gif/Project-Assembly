@@ -1,4 +1,4 @@
-//! Project Assembly kernel, Rust port.
+//! The Project Rust kernel.
 //!
 //! This crate replaces the NASM kernel modules one at a time. It is linked
 //! as a static library into the same flat kernel image as the remaining

@@ -109,9 +109,9 @@ The Rust implementation is tested by `cargo test` in `make check-boot`,
 and startup behavior by the QEMU boot test (`make boot-test`).
 
 M174 passed GitHub Actions PR run
-[#48921362494](https://github.com/Aurum15-gif/Project-Assembly/actions/runs/48921362494)
+[#48921362494](https://github.com/Aurum15-gif/Project-Rust/actions/runs/48921362494)
 and push run
-[#48921359646](https://github.com/Aurum15-gif/Project-Assembly/actions/runs/48921359646)
+[#48921359646](https://github.com/Aurum15-gif/Project-Rust/actions/runs/48921359646)
 on head `3da839c81ba12787bbabd64421a1c251bbe034c9`. Both runs passed host
 regressions, NASM assembly/link, OVMF/QEMU boot with the installer and
 access-registry marker, NMI, machine-check, double-fault/IST1, and final

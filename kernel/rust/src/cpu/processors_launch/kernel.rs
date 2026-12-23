@@ -293,7 +293,7 @@ fn published(record: *const ApCpuLocal) -> Published {
 }
 
 fn init_failed(stage: u32, transport: u32, target: u32) -> ! {
-    print(c"Project Assembly: BSP AP INIT transport failed\r\n");
+    print(c"Project Rust: BSP AP INIT transport failed\r\n");
     print_hex(stage.into());
     print_hex(transport.into());
     print_value(c"AP INIT target: ", target.into());
@@ -319,7 +319,7 @@ fn send_init(target: u32) {
     if status != 0 {
         init_failed(7, status, target);
     }
-    print_value(c"Project Assembly: BSP INIT delivered to APIC ID: ", target.into());
+    print_value(c"Project Rust: BSP INIT delivered to APIC ID: ", target.into());
 }
 
 /// Fill in the request and the record that its checks use. `None` if the
@@ -397,7 +397,7 @@ struct Prepared {
 
 fn prepare_failed(prepared: &Prepared) -> ! {
     print_value(
-        c"Project Assembly: AP resource binding or trampoline preparation failed; bind/preparation status (hex): ",
+        c"Project Rust: AP resource binding or trampoline preparation failed; bind/preparation status (hex): ",
         prepared.bind.into(),
     );
     print_hex(prepared.status.into());
@@ -426,7 +426,7 @@ fn prepare_failed(prepared: &Prepared) -> ! {
     print_hex(read32(address!(ap_startup_owned_owner)));
     print_hex(read32(address!(ap_startup_owned_owner_status)));
     print_value(
-        c"Project Assembly: AP trampoline mailbox state before/after prepare (hex): ",
+        c"Project Rust: AP trampoline mailbox state before/after prepare (hex): ",
         prepared.mailbox_before.into(),
     );
     print_hex(read32(address!(ap_startup_mailbox_state_first)));
@@ -477,7 +477,7 @@ fn prepare(page: StartPage, target: u32) {
     {
         prepare_failed(&done);
     }
-    print_value(c"Project Assembly: AP trampoline mailbox READY for APIC ID: ", target.into());
+    print_value(c"Project Rust: AP trampoline mailbox READY for APIC ID: ", target.into());
 }
 
 fn read_msr(msr: u32) -> u64 {
@@ -525,7 +525,7 @@ fn share_cache_state() -> bool {
 }
 
 fn send_startup_failed(status: u32) -> ! {
-    print_value(c"Project Assembly: AP SIPI transport failed; status (hex): ", status.into());
+    print_value(c"Project Rust: AP SIPI transport failed; status (hex): ", status.into());
     halt()
 }
 
@@ -534,7 +534,7 @@ fn arrival_failed(stage: u32, page: StartPage, cpu: *const ApCpuLocal) -> ! {
         send_startup_failed(APIC_STATUS_LOCK);
     }
     print_value(
-        c"Project Assembly: AP failed to publish a valid ARRIVED record; stage and state diagnostics (hex): ",
+        c"Project Rust: AP failed to publish a valid ARRIVED record; stage and state diagnostics (hex): ",
         stage.into(),
     );
     // Every arrival failure follows a successful SIPI or comes before it.
@@ -629,9 +629,9 @@ fn start(page: StartPage, cpu: *const ApCpuLocal, launch: &Launch) {
         send_startup_failed(APIC_STATUS_LOCK);
     }
     let id = launch.apic_id.into();
-    print_value(c"Project Assembly: AP passed local cache qualification and published ARRIVED for APIC ID: ", id);
-    print_value(c"Project Assembly: AP-local scheduler context initialized offline for APIC ID: ", id);
-    print_value(c"Project Assembly: AP entered its local idle thread for APIC ID: ", id);
+    print_value(c"Project Rust: AP passed local cache qualification and published ARRIVED for APIC ID: ", id);
+    print_value(c"Project Rust: AP-local scheduler context initialized offline for APIC ID: ", id);
+    print_value(c"Project Rust: AP entered its local idle thread for APIC ID: ", id);
 }
 
 /// Launch the processor in one slot. The working copies of its records stay
@@ -686,11 +686,11 @@ pub unsafe extern "sysv64" fn kernel_processors_launch(boot_info: u64) {
         init_failed(1, 0, 0);
     }
     if field!(apic(), candidates) == 0 {
-        print(c"Project Assembly: no enabled AP candidate; INIT transport skipped\r\n");
-        print(c"Project Assembly: no enabled AP candidate; AP trampoline preparation skipped\r\n");
-        print(c"Project Assembly: no enabled AP candidate; AP entry launch skipped\r\n");
-        print(c"Project Assembly: no enabled AP candidate; AP scheduler initialization skipped\r\n");
-        print(c"Project Assembly: no enabled AP candidate; AP idle thread startup skipped\r\n");
+        print(c"Project Rust: no enabled AP candidate; INIT transport skipped\r\n");
+        print(c"Project Rust: no enabled AP candidate; AP trampoline preparation skipped\r\n");
+        print(c"Project Rust: no enabled AP candidate; AP entry launch skipped\r\n");
+        print(c"Project Rust: no enabled AP candidate; AP scheduler initialization skipped\r\n");
+        print(c"Project Rust: no enabled AP candidate; AP idle thread startup skipped\r\n");
     } else {
         let base = (boot_info as *const u8).wrapping_add(BOOT_TRAMPOLINE_BASE) as *const u64;
         // SAFETY: the caller passes the validated, resident boot record.
@@ -706,5 +706,5 @@ pub unsafe extern "sysv64" fn kernel_processors_launch(boot_info: u64) {
     if online_count() != 1 {
         init_failed(8, 0, 0);
     }
-    print(c"Project Assembly: AP INIT startup gate complete\r\n");
+    print(c"Project Rust: AP INIT startup gate complete\r\n");
 }

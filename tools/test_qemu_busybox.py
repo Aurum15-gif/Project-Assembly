@@ -52,15 +52,15 @@ class BusyBoxQemuTests(unittest.TestCase):
 
     def test_a_failure_shows_what_the_programs_said(self) -> None:
         output = (
-            "Project Assembly: early init\nPA_BUSYBOX_SCRIPT_BEGIN\nA\nB\n"
-            "/init: line 56: rm: not found\nProject Assembly: READY\n"
-            "Project Assembly: init: /init exited with status (hex): 42\nA\n"
-            "Project Assembly: exception RIP (hex): 1234\n"
+            "Project Rust: early init\nPA_BUSYBOX_SCRIPT_BEGIN\nA\nB\n"
+            "/init: line 56: rm: not found\nProject Rust: READY\n"
+            "Project Rust: init: /init exited with status (hex): 42\nA\n"
+            "Project Rust: exception RIP (hex): 1234\n"
         )
         self.assertEqual(program_output(output).splitlines(), [
             "PA_BUSYBOX_SCRIPT_BEGIN", "/init: line 56: rm: not found",
-            "Project Assembly: init: /init exited with status (hex): 42",
-            "Project Assembly: exception RIP (hex): 1234",
+            "Project Rust: init: /init exited with status (hex): 42",
+            "Project Rust: exception RIP (hex): 1234",
         ])
 
     def test_out_of_order_script_output_is_rejected(self) -> None:

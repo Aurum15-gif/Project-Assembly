@@ -116,9 +116,9 @@ fn check_active_tables_are_refused(records: *mut Records) {
         (status, info, addr_of!((*records).mapping.0).read(), paging.root_physical)
     };
     if was_refused(status, &info, &mapping, active_root) {
-        print(c"Project Assembly: inactive address-space initialization rejected the active CR3 root without touching mapping storage\r\n");
+        print(c"Project Rust: inactive address-space initialization rejected the active CR3 root without touching mapping storage\r\n");
     } else {
-        print_value(c"Project Assembly: active-root rejection smoke failed; stage (hex): ", status.into());
+        print_value(c"Project Rust: active-root rejection smoke failed; stage (hex): ", status.into());
     }
 }
 
@@ -148,9 +148,9 @@ fn create_tables() -> bool {
         page_allocator_inactive_root_smoke(record)
     };
     if status == 0 {
-        print(c"Project Assembly: allocator-owned empty inactive root registered with an empty mapping ledger; not activation-ready\r\n");
+        print(c"Project Rust: allocator-owned empty inactive root registered with an empty mapping ledger; not activation-ready\r\n");
     } else {
-        print_value(c"Project Assembly: allocator-owned inactive-root bootstrap failed; stage (hex): ", status.into());
+        print_value(c"Project Rust: allocator-owned inactive-root bootstrap failed; stage (hex): ", status.into());
     }
     status == 0
 }
@@ -171,13 +171,13 @@ fn check_mapping(records: *mut Records) -> bool {
         page_allocator_inactive_mapping_smoke(addr_of!((*records).pages) as u64)
     };
     if status != 0 {
-        print_value(c"Project Assembly: inactive-root user mapping smoke failed; stage (hex): ", status.into());
+        print_value(c"Project Rust: inactive-root user mapping smoke failed; stage (hex): ", status.into());
         return false;
     }
-    print(c"Project Assembly: inactive-root two-range mapping smoke completed with verified allocator ownership; not activation-ready\r\n");
-    print(c"Project Assembly: four allocator-owned pages mapped as two disjoint 2-page inactive-root ledger ranges with a one-page hole; not activation-ready\r\n");
-    print(c"Project Assembly: first disjoint mapping range fully unmapped while second survived; both ranges then removed; shared tables reclaimed; data pages and inactive root retained\r\n");
-    print(c"Project Assembly: private inactive root verified user RX and RW+NX page permissions; root remains inactive\r\n");
+    print(c"Project Rust: inactive-root two-range mapping smoke completed with verified allocator ownership; not activation-ready\r\n");
+    print(c"Project Rust: four allocator-owned pages mapped as two disjoint 2-page inactive-root ledger ranges with a one-page hole; not activation-ready\r\n");
+    print(c"Project Rust: first disjoint mapping range fully unmapped while second survived; both ranges then removed; shared tables reclaimed; data pages and inactive root retained\r\n");
+    print(c"Project Rust: private inactive root verified user RX and RW+NX page permissions; root remains inactive\r\n");
     true
 }
 

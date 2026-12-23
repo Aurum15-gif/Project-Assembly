@@ -145,16 +145,16 @@ unsafe fn start_processor() {
         arch_init_descriptors();
         arch_serial_init();
     }
-    print(c"Project Assembly: kernel entry reached\r\n");
-    print_value(c"Project Assembly: kernel load base (hex): ", address!(__kernel_header_start));
+    print(c"Project Rust: kernel entry reached\r\n");
+    print_value(c"Project Rust: kernel load base (hex): ", address!(__kernel_header_start));
     // SAFETY: the descriptor tables are installed.
     if unsafe { arch_verify_user_descriptors() } != 0 {
         halt();
     }
-    print(c"Project Assembly: ring-3 GDT descriptors, DPL3 exit gate and BSP TSS RSP0 stack verified\r\n");
+    print(c"Project Rust: ring-3 GDT descriptors, DPL3 exit gate and BSP TSS RSP0 stack verified\r\n");
     // SAFETY: the descriptor tables hold the segments this entry uses.
     unsafe { arch_init_syscall() };
-    print(c"Project Assembly: SYSCALL entry enabled (EFER.SCE, STAR, LSTAR, SFMASK)\r\n");
+    print(c"Project Rust: SYSCALL entry enabled (EFER.SCE, STAR, LSTAR, SFMASK)\r\n");
     let cpu = address!(cpu_info_record) as *mut CpuInfo;
     // SAFETY: only this processor runs, so nothing else uses the clock ports
     // or the record.
@@ -166,14 +166,14 @@ unsafe fn start_processor() {
     if detected != 0 {
         halt();
     }
-    print(c"Project Assembly: CPU capability discovery complete\r\n");
+    print(c"Project Rust: CPU capability discovery complete\r\n");
     let paging = address!(paging_info_record) as *mut PagingInfo;
     // SAFETY: both records are resident, and the processor's is complete.
     let captured = unsafe { paging_capture_context(paging, cpu) };
     print(if captured == 0 {
-        c"Project Assembly: active x86-64 paging context captured; walking is resolver-gated\r\n"
+        c"Project Rust: active x86-64 paging context captured; walking is resolver-gated\r\n"
     } else {
-        c"Project Assembly: active paging context could not be validated\r\n"
+        c"Project Rust: active paging context could not be validated\r\n"
     });
 }
 
@@ -210,26 +210,26 @@ unsafe fn check_firmware_tables(boot: *const BootInfo) {
             let flags = addr_of_mut!((*info_record).flags);
             flags.write(flags.read() | PAGING_FLAG_UEFI_IDENTITY_VALIDATED);
         }
-        print(c"Project Assembly: UEFI resolver verified kernel BSS translation\r\n");
+        print(c"Project Rust: UEFI resolver verified kernel BSS translation\r\n");
     }
 }
 
 /// Report which page the resolver refused, and why.
 fn report_refused_page() {
-    print_value(c"Project Assembly: resolver failure stage (hex): ", word!(paging_uefi_resolver_diag_stage, u32).into());
-    print_value(c"Project Assembly: requested page-table PA (hex): ", word!(paging_uefi_resolver_diag_page, u64));
-    print_value(c"Project Assembly: last descriptor type (hex): ", word!(paging_uefi_resolver_diag_descriptor_type, u32).into());
+    print_value(c"Project Rust: resolver failure stage (hex): ", word!(paging_uefi_resolver_diag_stage, u32).into());
+    print_value(c"Project Rust: requested page-table PA (hex): ", word!(paging_uefi_resolver_diag_page, u64));
+    print_value(c"Project Rust: last descriptor type (hex): ", word!(paging_uefi_resolver_diag_descriptor_type, u32).into());
     print_value(
-        c"Project Assembly: last descriptor attributes (hex): ",
+        c"Project Rust: last descriptor attributes (hex): ",
         word!(paging_uefi_resolver_diag_descriptor_attributes, u64),
     );
     print_value(
-        c"Project Assembly: matching page descriptor found (hex): ",
+        c"Project Rust: matching page descriptor found (hex): ",
         word!(paging_uefi_resolver_diag_cover_found, u32).into(),
     );
-    print_value(c"Project Assembly: matching descriptor type (hex): ", word!(paging_uefi_resolver_diag_cover_type, u32).into());
+    print_value(c"Project Rust: matching descriptor type (hex): ", word!(paging_uefi_resolver_diag_cover_type, u32).into());
     print_value(
-        c"Project Assembly: matching descriptor attributes (hex): ",
+        c"Project Rust: matching descriptor attributes (hex): ",
         word!(paging_uefi_resolver_diag_cover_attributes, u64),
     );
 }
@@ -297,7 +297,7 @@ unsafe extern "sysv64" fn kernel_start(boot: *const BootInfo) -> ! {
         kernel_scheduler_init()
     };
     if scheduled != 0 {
-        print(c"Project Assembly: kernel scheduler initialization failed\r\n");
+        print(c"Project Rust: kernel scheduler initialization failed\r\n");
         halt();
     }
     loop {

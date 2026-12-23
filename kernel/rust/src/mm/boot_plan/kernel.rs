@@ -115,9 +115,9 @@ fn list_memory(boot: *const BootInfo) -> bool {
     // SAFETY: as above, and the list is complete.
     let planned = unsafe { memory_map_plan_usable(info, usable, output, MAX_USABLE_RANGES) } != 0;
     print(if planned {
-        c"Project Assembly: physical memory candidate plan complete\r\n"
+        c"Project Rust: physical memory candidate plan complete\r\n"
     } else {
-        c"Project Assembly: physical memory candidate plan unavailable\r\n"
+        c"Project Rust: physical memory candidate plan unavailable\r\n"
     });
     planned
 }
@@ -132,17 +132,17 @@ fn plan_direct_map() -> bool {
     let info = map as *const DirectMapInfo;
     // SAFETY: the record was just completed.
     let count = unsafe { addr_of!((*(usable as *const MemoryUsableInfo)).output_count).read() };
-    print_value(c"Project Assembly: direct-map planning input range count (hex): ", count.into());
+    print_value(c"Project Rust: direct-map planning input range count (hex): ", count.into());
     // SAFETY: the records are resident, and the array has this capacity.
     if unsafe { direct_map_plan_build(paging, usable, map, rows, MAX_USABLE_RANGES) } != 0 {
-        print(c"Project Assembly: allocator-RAM direct-map layout unavailable\r\n");
+        print(c"Project Rust: allocator-RAM direct-map layout unavailable\r\n");
         // SAFETY: the planner always leaves its error in the record.
         unsafe { arch_serial_write_hex64(addr_of!((*info).last_error).read().into()) };
         return false;
     }
-    print(c"Project Assembly: allocator-RAM direct-map layout planned; not installed\r\n");
+    print(c"Project Rust: allocator-RAM direct-map layout planned; not installed\r\n");
 
-    print(c"Project Assembly: direct-map cache-policy verification starting\r\n");
+    print(c"Project Rust: direct-map cache-policy verification starting\r\n");
     let cpu = address!(cpu_info_record);
     let cache = address!(cache_policy_info_record);
     let cache_ranges = address!(cache_mtrr_ranges);
@@ -153,7 +153,7 @@ fn plan_direct_map() -> bool {
         cache_policy_capture(cpu, paging, cache, cache_ranges, MAX_CACHE_RANGES)
     };
     if status != 0 {
-        print_value(c"Project Assembly: PAT/MTRR snapshot capture failed; error code (hex): ", status.into());
+        print_value(c"Project Rust: PAT/MTRR snapshot capture failed; error code (hex): ", status.into());
         return false;
     }
     // SAFETY: both records are resident and complete.
@@ -162,18 +162,18 @@ fn plan_direct_map() -> bool {
         let error = unsafe { addr_of!((*info).last_error).read() };
         let stage = word!(direct_map_cache_failure_stage, u32);
         let inner = word!(direct_map_cache_inner_error, u32);
-        print_value(c"Project Assembly: effective WB range validation failed; error code (hex): ", error.into());
-        print_value(c"Project Assembly: cache validation failure stage (hex): ", stage.into());
-        print_value(c"Project Assembly: nested cache/address validation error (hex): ", inner.into());
+        print_value(c"Project Rust: effective WB range validation failed; error code (hex): ", error.into());
+        print_value(c"Project Rust: cache validation failure stage (hex): ", stage.into());
+        print_value(c"Project Rust: nested cache/address validation error (hex): ", inner.into());
         return false;
     }
-    print(c"Project Assembly: direct-map effective WB policy verified; mapping not installed\r\n");
+    print(c"Project Rust: direct-map effective WB policy verified; mapping not installed\r\n");
     true
 }
 
 /// Find the firmware tables, the processors, and the PCI and NVMe devices.
 fn list_devices(boot: *const BootInfo) {
-    print(c"Project Assembly: ACPI discovery starting\r\n");
+    print(c"Project Rust: ACPI discovery starting\r\n");
     let acpi = address!(acpi_info_record) as *mut AcpiInfo;
     // SAFETY: both records are resident, and every table is checked against
     // the firmware's memory map before it is read.
@@ -182,34 +182,34 @@ fn list_devices(boot: *const BootInfo) {
         (addr_of!((*acpi).flags).read(), addr_of!((*acpi).madt_address).read())
     };
     if flags & ROOT_VALID != 0 {
-        print(c"Project Assembly: ACPI root tables validated\r\n");
+        print(c"Project Rust: ACPI root tables validated\r\n");
     }
     let processors = address!(madt_info_record) as *mut _;
     print(if madt == 0 {
-        c"Project Assembly: MADT not present\r\n"
+        c"Project Rust: MADT not present\r\n"
     // SAFETY: the table's address was checked, and the record is resident.
     } else if unsafe { madt_parse(madt as *const u8, processors) } == 0 {
-        c"Project Assembly: MADT topology parsed\r\n"
+        c"Project Rust: MADT topology parsed\r\n"
     } else {
-        c"Project Assembly: MADT parse failed validation\r\n"
+        c"Project Rust: MADT parse failed validation\r\n"
     });
 
     let pci = address!(pci_info_record) as *mut _;
     // SAFETY: the record is resident, and the scan only reads.
     unsafe { pci_enumerate(pci) };
-    print(c"Project Assembly: PCI configuration scan complete\r\n");
+    print(c"Project Rust: PCI configuration scan complete\r\n");
     let nvme = address!(nvme_info_record) as *mut _;
     // SAFETY: both records are resident.
     if unsafe { pci_find_nvme(pci, nvme) } as u32 != 0 {
-        print(c"Project Assembly: NVMe controller found with a 64-bit memory BAR0\r\n");
+        print(c"Project Rust: NVMe controller found with a 64-bit memory BAR0\r\n");
         let base = word!(nvme_info_record, u64);
-        print_value(c"Project Assembly: NVMe BAR0 physical address (hex): ", base);
+        print_value(c"Project Rust: NVMe BAR0 physical address (hex): ", base);
     } else {
-        print(c"Project Assembly: no NVMe controller with a 64-bit memory BAR0 was found\r\n");
+        print(c"Project Rust: no NVMe controller with a 64-bit memory BAR0 was found\r\n");
     }
     // SAFETY: both records are resident. No driver uses the controller yet.
     if unsafe { pci_find_xhci(pci, address!(xhci_info_record) as *mut _) } {
-        print(c"Project Assembly: USB controller found\r\n");
+        print(c"Project Rust: USB controller found\r\n");
     }
 }
 
@@ -235,29 +235,29 @@ fn plan_boot_map(boot: *const BootInfo) {
         boot_map_plan_build(record)
     };
     if status == 0 {
-        print(c"Project Assembly: kernel/boot/ACPI/framebuffer identity-map plan complete; not installed\r\n");
+        print(c"Project Rust: kernel/boot/ACPI/framebuffer identity-map plan complete; not installed\r\n");
         return;
     }
     let stage = word!(boot_map_plan_failure_stage, u32);
-    print_value(c"Project Assembly: boot-map plan status (hex): ", status.into());
-    print_value(c"Project Assembly: boot-map plan failure stage (hex): ", stage.into());
-    print_value(c"Project Assembly: boot-map helper status (hex): ", word!(boot_map_plan_helper_status, u32).into());
-    print_value(c"Project Assembly: boot-map planned pages (hex): ", word!(boot_map_plan_pages_diag, u64));
-    print_value(c"Project Assembly: boot-map normalized ranges (hex): ", word!(boot_map_plan_ranges_diag, u32).into());
-    print_value(c"Project Assembly: boot-map estimated table pages (hex): ", word!(boot_map_plan_tables_diag, u64));
+    print_value(c"Project Rust: boot-map plan status (hex): ", status.into());
+    print_value(c"Project Rust: boot-map plan failure stage (hex): ", stage.into());
+    print_value(c"Project Rust: boot-map helper status (hex): ", word!(boot_map_plan_helper_status, u32).into());
+    print_value(c"Project Rust: boot-map planned pages (hex): ", word!(boot_map_plan_pages_diag, u64));
+    print_value(c"Project Rust: boot-map normalized ranges (hex): ", word!(boot_map_plan_ranges_diag, u32).into());
+    print_value(c"Project Rust: boot-map estimated table pages (hex): ", word!(boot_map_plan_tables_diag, u64));
     if stage == STAGE_FRAMEBUFFER {
         // SAFETY: the boot record stays resident and unchanged.
         let (base, bytes) = unsafe { ((*boot).framebuffer, (*boot).framebuffer_bytes) };
-        print_value(c"Project Assembly: GOP framebuffer base (hex): ", base);
-        print_value(c"Project Assembly: GOP framebuffer size (hex): ", bytes);
-        print_value(c"Project Assembly: requested descriptor type (hex): ", word!(boot_map_descriptor_diag_requested_type, u32).into());
-        print_value(c"Project Assembly: overlapping descriptor count (hex): ", word!(boot_map_descriptor_diag_overlap_count, u32).into());
-        print_value(c"Project Assembly: overlapping descriptor type (hex): ", word!(boot_map_descriptor_diag_type, u32).into());
-        print_value(c"Project Assembly: overlapping descriptor base (hex): ", word!(boot_map_descriptor_diag_base, u64));
-        print_value(c"Project Assembly: overlapping descriptor length (hex): ", word!(boot_map_descriptor_diag_length, u64));
-        print_value(c"Project Assembly: overlapping descriptor flags (hex): ", word!(boot_map_descriptor_diag_flags, u32).into());
+        print_value(c"Project Rust: GOP framebuffer base (hex): ", base);
+        print_value(c"Project Rust: GOP framebuffer size (hex): ", bytes);
+        print_value(c"Project Rust: requested descriptor type (hex): ", word!(boot_map_descriptor_diag_requested_type, u32).into());
+        print_value(c"Project Rust: overlapping descriptor count (hex): ", word!(boot_map_descriptor_diag_overlap_count, u32).into());
+        print_value(c"Project Rust: overlapping descriptor type (hex): ", word!(boot_map_descriptor_diag_type, u32).into());
+        print_value(c"Project Rust: overlapping descriptor base (hex): ", word!(boot_map_descriptor_diag_base, u64));
+        print_value(c"Project Rust: overlapping descriptor length (hex): ", word!(boot_map_descriptor_diag_length, u64));
+        print_value(c"Project Rust: overlapping descriptor flags (hex): ", word!(boot_map_descriptor_diag_flags, u32).into());
     }
-    print(c"Project Assembly: boot-continuity identity-map plan unavailable\r\n");
+    print(c"Project Rust: boot-continuity identity-map plan unavailable\r\n");
 }
 
 /// List the memory and devices, claim the device registers, and plan the

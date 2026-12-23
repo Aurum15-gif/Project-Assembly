@@ -12,11 +12,11 @@ const PARTIAL: u32 = 1 << 1;
 /// `flags` is `None` if the firmware's memory map is invalid.
 fn memory_list(flags: Option<u32>) -> (&'static CStr, bool) {
     match flags {
-        None => (c"Project Assembly: physical memory inventory unavailable\r\n", false),
+        None => (c"Project Rust: physical memory inventory unavailable\r\n", false),
         Some(flags) if flags & PARTIAL != 0 => {
-            (c"Project Assembly: physical memory inventory partial or truncated\r\n", false)
+            (c"Project Rust: physical memory inventory partial or truncated\r\n", false)
         }
-        Some(_) => (c"Project Assembly: physical memory inventory complete\r\n", true),
+        Some(_) => (c"Project Rust: physical memory inventory complete\r\n", true),
     }
 }
 

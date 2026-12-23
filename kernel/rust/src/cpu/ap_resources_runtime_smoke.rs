@@ -304,7 +304,7 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_runtime_smoke(
     // The helper enforces IF=0 and the shared BSP mutation-lock policy.
     let lock_owned = unsafe { ap_trampoline_resources_runtime_smoke_try_acquire_lock() };
     if lock_owned == 0 { return LOCK_FAILURE; }
-    serial(b"Project Assembly: M166 AP smoke lock acquired\r\n\0");
+    serial(b"Project Rust: M166 AP smoke lock acquired\r\n\0");
 
     // Snapshot allocator counters only after serialization is established.
     let before: AllocatorInfo = unsafe { read(allocator) };
@@ -344,7 +344,7 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_runtime_smoke(
         rec = unsafe { read(record_address) };
         if status == 0 {
             ownership = 7;
-            serial(b"Project Assembly: M166 AP resources allocated\r\n\0");
+            serial(b"Project Rust: M166 AP resources allocated\r\n\0");
         } else {
             if rec.state == RESOURCE_READY { ownership = 7; }
             result = ALLOCATION_FAILED;
@@ -408,7 +408,7 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_runtime_smoke(
             result = ACCESS_INIT_FAILED;
         } else {
             ownership |= 8;
-            serial(b"Project Assembly: M166 empty access registry initialized\r\n\0");
+            serial(b"Project Rust: M166 empty access registry initialized\r\n\0");
             let current: AllocatorInfo = unsafe { read(allocator) };
             if !unsafe { access_matches(access_address, mappings, current.generation) } {
                 result = ACCESS_REGISTRY_INVALID;
@@ -430,7 +430,7 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_runtime_smoke(
             if access.last_error != ACCESS_NOT_MAPPED || access.mapping_count != 0 {
                 result = ZERO_ERROR_INVALID;
             } else {
-                serial(b"Project Assembly: M166 stack zero request rejected as unmapped\r\n\0");
+                serial(b"Project Rust: M166 stack zero request rejected as unmapped\r\n\0");
             }
         }
     }
@@ -450,7 +450,7 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_runtime_smoke(
             if access.last_error != ACCESS_NOT_MAPPED || access.mapping_count != 0 {
                 result = ZERO_ERROR_INVALID;
             } else {
-                serial(b"Project Assembly: M166 CPU-local zero request rejected as unmapped\r\n\0");
+                serial(b"Project Rust: M166 CPU-local zero request rejected as unmapped\r\n\0");
             }
         }
     }

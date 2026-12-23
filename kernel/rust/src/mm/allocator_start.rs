@@ -65,10 +65,10 @@ pub unsafe extern "sysv64" fn kernel_page_allocator_start() -> u32 {
     let owners = address!(page_allocator_owners);
     // SAFETY: the records are resident, and the arrays have these capacities.
     if unsafe { page_allocator_init(usable, allocator, free, MAX_FREE_RANGES, owners, MAX_OWNERS) } == 0 {
-        print(c"Project Assembly: physical page allocator metadata unavailable\r\n");
+        print(c"Project Rust: physical page allocator metadata unavailable\r\n");
         return 0;
     }
-    print(c"Project Assembly: physical page allocator metadata initialized\r\n");
+    print(c"Project Rust: physical page allocator metadata initialized\r\n");
 
     let paging = address!(paging_info_record) as *const PagingInfo;
     // SAFETY: the record is resident and complete.
@@ -76,9 +76,9 @@ pub unsafe extern "sysv64" fn kernel_page_allocator_start() -> u32 {
     // SAFETY: the allocator is ready. The check gives back all that it takes.
     let status = unsafe { page_allocator_runtime_smoke(allocator) };
     if status == 0 {
-        print(c"Project Assembly: physical page allocator allocate/release runtime smoke passed\r\n");
+        print(c"Project Rust: physical page allocator allocate/release runtime smoke passed\r\n");
     } else {
-        print_value(c"Project Assembly: physical page allocator runtime smoke failed; stage (hex): ", status.into());
+        print_value(c"Project Rust: physical page allocator runtime smoke failed; stage (hex): ", status.into());
     }
     // SAFETY: forwarded caller contract. The access registry must start after
     // both, because it records how often the allocator has changed.
@@ -92,9 +92,9 @@ pub unsafe extern "sysv64" fn kernel_page_allocator_start() -> u32 {
     // SAFETY: the records are resident, and the array has this capacity.
     let ready = unsafe { page_access_init(access, ranges, MAX_ACCESSES, allocator, address_bits) } != 0;
     print(if ready {
-        c"Project Assembly: verified page-access registry initialized; no mappings yet\r\n"
+        c"Project Rust: verified page-access registry initialized; no mappings yet\r\n"
     } else {
-        c"Project Assembly: verified page-access registry unavailable\r\n"
+        c"Project Rust: verified page-access registry unavailable\r\n"
     });
     ready.into()
 }

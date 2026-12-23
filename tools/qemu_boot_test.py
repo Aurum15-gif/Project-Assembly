@@ -20,62 +20,62 @@ from ovmf_firmware import are_distinct_files, resolve_ovmf_pair
 
 ROOT = Path(__file__).resolve().parents[1]
 QEMU_VCPU_COUNT = 4
-READY_MARKER = "Project Assembly: kernel reached idle loop"
-APIC_TIMER_MARKER = "Project Assembly: APIC timer ticks counted on serial for 1 s:"
-AP_INIT_MARKER = "Project Assembly: BSP INIT delivered to APIC ID:"
-AP_INIT_SKIPPED_MARKER = "Project Assembly: no enabled AP candidate; INIT transport skipped"
-AP_INIT_COMPLETE_MARKER = "Project Assembly: AP INIT startup gate complete"
-AP_TRAMPOLINE_READY_MARKER = "Project Assembly: AP trampoline mailbox READY for APIC ID:"
-AP_TRAMPOLINE_SKIPPED_MARKER = "Project Assembly: no enabled AP candidate; AP trampoline preparation skipped"
-USER_DESCRIPTORS_READY_MARKER = "Project Assembly: ring-3 GDT descriptors, DPL3 exit gate and BSP TSS RSP0 stack verified"
-AP_TRAMPOLINE_ARRIVED_MARKER = "Project Assembly: AP passed local cache qualification and published ARRIVED for APIC ID:"
-AP_TRAMPOLINE_ARRIVED_SKIPPED_MARKER = "Project Assembly: no enabled AP candidate; AP entry launch skipped"
-AP_SCHEDULER_READY_MARKER = "Project Assembly: AP-local scheduler context initialized offline for APIC ID:"
-AP_SCHEDULER_SKIPPED_MARKER = "Project Assembly: no enabled AP candidate; AP scheduler initialization skipped"
-AP_SCHEDULER_IDLE_MARKER = "Project Assembly: AP entered its local idle thread for APIC ID:"
-AP_SCHEDULER_IDLE_SKIPPED_MARKER = "Project Assembly: no enabled AP candidate; AP idle thread startup skipped"
-AP_ONLINE_MARKER = "Project Assembly: AP admitted online with interrupts enabled for APIC ID:"
-AP_ONLINE_SKIPPED_MARKER = "Project Assembly: no enabled AP candidate; online admission skipped"
-AP_REMOTE_TLB_MARKER = "Project Assembly: remote global TLB invalidation completed and AP acknowledged generation for APIC ID:"
-AP_REMOTE_TLB_SKIPPED_MARKER = "Project Assembly: no enabled AP candidate; remote TLB invalidation skipped"
-AP_LOCAL_TIMER_MARKER = "Project Assembly: AP-local APIC timer ticks observed for APIC ID:"
-AP_LOCAL_TIMER_COUNT_MARKER = "Project Assembly: AP-local APIC timer tick count:"
-AP_LOCAL_TIMER_SKIPPED_MARKER = "Project Assembly: no admitted AP; AP-local timer delivery skipped"
-AP_LOCAL_SCHEDULER_MARKER = "Project Assembly: AP-local scheduler ran both threads for APIC ID:"
-ELF64_PLAN_READY_MARKER = "Project Assembly: ELF64 static executable load-plan validation passed; no user transition yet"
-ELF64_PAGE_PLAN_READY_MARKER = "Project Assembly: ELF64 page-granular mapping plan passed; ELF segment pages not mapped yet"
-ELF64_BACKING_READY_MARKER = "Project Assembly: ELF64 image pages allocated, verified, zeroed and populated; still supervisor-only"
-ELF64_BACKING_FAILED_MARKER = "Project Assembly: ELF64 physical backing population failed; status (hex):"
-ELF64_PROCESS_MAP_READY_MARKER = "Project Assembly: ELF64 process root has verified supervisor direct-map and boot-continuity mappings plus user image and guarded stack; CPL3 smoke follows"
-ELF64_USER_STACK_READY_MARKER = "Project Assembly: ELF64 user stack verified as 16 KiB RW+NX with a non-present lower guard page and 16-byte-aligned top"
+READY_MARKER = "Project Rust: kernel reached idle loop"
+APIC_TIMER_MARKER = "Project Rust: APIC timer ticks counted on serial for 1 s:"
+AP_INIT_MARKER = "Project Rust: BSP INIT delivered to APIC ID:"
+AP_INIT_SKIPPED_MARKER = "Project Rust: no enabled AP candidate; INIT transport skipped"
+AP_INIT_COMPLETE_MARKER = "Project Rust: AP INIT startup gate complete"
+AP_TRAMPOLINE_READY_MARKER = "Project Rust: AP trampoline mailbox READY for APIC ID:"
+AP_TRAMPOLINE_SKIPPED_MARKER = "Project Rust: no enabled AP candidate; AP trampoline preparation skipped"
+USER_DESCRIPTORS_READY_MARKER = "Project Rust: ring-3 GDT descriptors, DPL3 exit gate and BSP TSS RSP0 stack verified"
+AP_TRAMPOLINE_ARRIVED_MARKER = "Project Rust: AP passed local cache qualification and published ARRIVED for APIC ID:"
+AP_TRAMPOLINE_ARRIVED_SKIPPED_MARKER = "Project Rust: no enabled AP candidate; AP entry launch skipped"
+AP_SCHEDULER_READY_MARKER = "Project Rust: AP-local scheduler context initialized offline for APIC ID:"
+AP_SCHEDULER_SKIPPED_MARKER = "Project Rust: no enabled AP candidate; AP scheduler initialization skipped"
+AP_SCHEDULER_IDLE_MARKER = "Project Rust: AP entered its local idle thread for APIC ID:"
+AP_SCHEDULER_IDLE_SKIPPED_MARKER = "Project Rust: no enabled AP candidate; AP idle thread startup skipped"
+AP_ONLINE_MARKER = "Project Rust: AP admitted online with interrupts enabled for APIC ID:"
+AP_ONLINE_SKIPPED_MARKER = "Project Rust: no enabled AP candidate; online admission skipped"
+AP_REMOTE_TLB_MARKER = "Project Rust: remote global TLB invalidation completed and AP acknowledged generation for APIC ID:"
+AP_REMOTE_TLB_SKIPPED_MARKER = "Project Rust: no enabled AP candidate; remote TLB invalidation skipped"
+AP_LOCAL_TIMER_MARKER = "Project Rust: AP-local APIC timer ticks observed for APIC ID:"
+AP_LOCAL_TIMER_COUNT_MARKER = "Project Rust: AP-local APIC timer tick count:"
+AP_LOCAL_TIMER_SKIPPED_MARKER = "Project Rust: no admitted AP; AP-local timer delivery skipped"
+AP_LOCAL_SCHEDULER_MARKER = "Project Rust: AP-local scheduler ran both threads for APIC ID:"
+ELF64_PLAN_READY_MARKER = "Project Rust: ELF64 static executable load-plan validation passed; no user transition yet"
+ELF64_PAGE_PLAN_READY_MARKER = "Project Rust: ELF64 page-granular mapping plan passed; ELF segment pages not mapped yet"
+ELF64_BACKING_READY_MARKER = "Project Rust: ELF64 image pages allocated, verified, zeroed and populated; still supervisor-only"
+ELF64_BACKING_FAILED_MARKER = "Project Rust: ELF64 physical backing population failed; status (hex):"
+ELF64_PROCESS_MAP_READY_MARKER = "Project Rust: ELF64 process root has verified supervisor direct-map and boot-continuity mappings plus user image and guarded stack; CPL3 smoke follows"
+ELF64_USER_STACK_READY_MARKER = "Project Rust: ELF64 user stack verified as 16 KiB RW+NX with a non-present lower guard page and 16-byte-aligned top"
 ELF64_USER_HELLO_OUTPUT = "hello\r\n"
-ELF64_USER_EXT4_READ_MARKER = "Project Assembly: CPL3 ext4 open/read verified /hello.txt\r\n"
-ELF64_CPL3_READY_MARKER = "Project Assembly: ELF64 CPL3 entry and vector-0x80 exit returned to the kernel root; status 42 verified"
-ELF64_USER_HELLO_READY_MARKER = "Project Assembly: ELF64 user fixture wrote hello, read ext4 /hello.txt, and exited with status 42"
+ELF64_USER_EXT4_READ_MARKER = "Project Rust: CPL3 ext4 open/read verified /hello.txt\r\n"
+ELF64_CPL3_READY_MARKER = "Project Rust: ELF64 CPL3 entry and vector-0x80 exit returned to the kernel root; status 42 verified"
+ELF64_USER_HELLO_READY_MARKER = "Project Rust: ELF64 user fixture wrote hello, read ext4 /hello.txt, and exited with status 42"
 # M470: after the smoke, the kernel starts /init from the ext4 snapshot.
-INIT_SKIPPED_MARKER = "Project Assembly: init: no /init in the ext4 snapshot; skipped"
-INIT_EXITED_MARKER = "Project Assembly: init: /init exited with status (hex):"
-INIT_FAILED_MARKER = "Project Assembly: init: /init could not be started; status (hex):"
-ELF64_CPL3_FAILED_MARKER = "Project Assembly: ELF64 CPL3 entry/exit transition failed; status (hex):"
-ELF64_INITIAL_STACK_READY_MARKER = "Project Assembly: ELF64 initial user stack frame verified: argc=1 argv[0]=hello envp=empty auxv=AT_PAGESZ,AT_ENTRY,AT_NULL RSP aligned"
-ELF64_INITIAL_STACK_FAILED_MARKER = "Project Assembly: ELF64 initial user stack frame preparation failed; status (hex): "
-ELF64_PROCESS_MAP_FAILED_MARKER = "Project Assembly: ELF64 private process-root mapping/teardown smoke failed; status (hex):"
-USER_MAPPING_MARKER = "Project Assembly: private inactive root verified user RX and RW+NX page permissions; root remains inactive"
-USER_MAPPING_FAILED_MARKER = "Project Assembly: inactive-root user mapping smoke failed; stage (hex):"
-ELF64_PLAN_FAILED_MARKER = "Project Assembly: ELF64 load-plan validation failed; status (hex):"
-ELF64_PAGE_PLAN_FAILED_MARKER = "Project Assembly: ELF64 page-plan preparation failed; status (hex):"
-AP_LOCAL_SCHEDULER_A_RUNS_MARKER = "Project Assembly: AP-local scheduler thread A run count:"
-AP_LOCAL_SCHEDULER_B_RUNS_MARKER = "Project Assembly: AP-local scheduler thread B run count:"
-AP_LOCAL_SCHEDULER_SWITCHES_MARKER = "Project Assembly: AP-local scheduler switch count:"
-AP_LOCAL_SCHEDULER_SKIPPED_MARKER = "Project Assembly: no admitted AP; AP-local thread dispatch skipped"
-AP_RESOURCE_RESERVED_MARKER = "Project Assembly: AP startup resources reserved for APIC ID:"
-AP_RESOURCE_SKIPPED_MARKER = "Project Assembly: no enabled AP candidate; AP startup resources skipped"
-AP_RESOURCE_BATCH_MARKER = "Project Assembly: AP startup resource reservations completed for enabled AP count:"
-AP_RESOURCE_GATE_MARKER = "Project Assembly: AP startup resource reservation gate complete"
-AP_RESOURCE_MAPPED_MARKER = "Project Assembly: AP startup resources mapped and initialized for APIC ID:"
-AP_RESOURCE_MAP_SKIPPED_MARKER = "Project Assembly: no enabled AP candidate; AP resource mapping and initialization skipped"
-AP_RESOURCE_MAP_GATE_MARKER = "Project Assembly: AP startup resource mapping and initialization gate complete"
-SCHEDULER_MARKER = "Project Assembly: two kernel threads alternated output A-B-A-B"
+INIT_SKIPPED_MARKER = "Project Rust: init: no /init in the ext4 snapshot; skipped"
+INIT_EXITED_MARKER = "Project Rust: init: /init exited with status (hex):"
+INIT_FAILED_MARKER = "Project Rust: init: /init could not be started; status (hex):"
+ELF64_CPL3_FAILED_MARKER = "Project Rust: ELF64 CPL3 entry/exit transition failed; status (hex):"
+ELF64_INITIAL_STACK_READY_MARKER = "Project Rust: ELF64 initial user stack frame verified: argc=1 argv[0]=hello envp=empty auxv=AT_PAGESZ,AT_ENTRY,AT_NULL RSP aligned"
+ELF64_INITIAL_STACK_FAILED_MARKER = "Project Rust: ELF64 initial user stack frame preparation failed; status (hex): "
+ELF64_PROCESS_MAP_FAILED_MARKER = "Project Rust: ELF64 private process-root mapping/teardown smoke failed; status (hex):"
+USER_MAPPING_MARKER = "Project Rust: private inactive root verified user RX and RW+NX page permissions; root remains inactive"
+USER_MAPPING_FAILED_MARKER = "Project Rust: inactive-root user mapping smoke failed; stage (hex):"
+ELF64_PLAN_FAILED_MARKER = "Project Rust: ELF64 load-plan validation failed; status (hex):"
+ELF64_PAGE_PLAN_FAILED_MARKER = "Project Rust: ELF64 page-plan preparation failed; status (hex):"
+AP_LOCAL_SCHEDULER_A_RUNS_MARKER = "Project Rust: AP-local scheduler thread A run count:"
+AP_LOCAL_SCHEDULER_B_RUNS_MARKER = "Project Rust: AP-local scheduler thread B run count:"
+AP_LOCAL_SCHEDULER_SWITCHES_MARKER = "Project Rust: AP-local scheduler switch count:"
+AP_LOCAL_SCHEDULER_SKIPPED_MARKER = "Project Rust: no admitted AP; AP-local thread dispatch skipped"
+AP_RESOURCE_RESERVED_MARKER = "Project Rust: AP startup resources reserved for APIC ID:"
+AP_RESOURCE_SKIPPED_MARKER = "Project Rust: no enabled AP candidate; AP startup resources skipped"
+AP_RESOURCE_BATCH_MARKER = "Project Rust: AP startup resource reservations completed for enabled AP count:"
+AP_RESOURCE_GATE_MARKER = "Project Rust: AP startup resource reservation gate complete"
+AP_RESOURCE_MAPPED_MARKER = "Project Rust: AP startup resources mapped and initialized for APIC ID:"
+AP_RESOURCE_MAP_SKIPPED_MARKER = "Project Rust: no enabled AP candidate; AP resource mapping and initialization skipped"
+AP_RESOURCE_MAP_GATE_MARKER = "Project Rust: AP startup resource mapping and initialization gate complete"
+SCHEDULER_MARKER = "Project Rust: two kernel threads alternated output A-B-A-B"
 SCHEDULER_OUTPUT_SEQUENCE = "A\nB\nA\nB"
 # These ordered milestones define the startup work that must complete before
 # the kernel may claim READY. M176 runs the software activation-readiness
@@ -83,65 +83,65 @@ SCHEDULER_OUTPUT_SEQUENCE = "A\nB\nA\nB"
 # handoff, Stage 1 must also deliver vector-32 APIC timer ticks for a PIT-
 # referenced second and report the nonzero count before READY.
 NVME_IMAGE_SIGNATURE = b"PA-NVME-TEST-LBA0-SIGNATURE-0001"
-NVME_LBA0_PREFIX = "Project Assembly: NVMe read LBA 0 of namespace 1: "
+NVME_LBA0_PREFIX = "Project Rust: NVMe read LBA 0 of namespace 1: "
 NVME_LBA0_MARKER = NVME_LBA0_PREFIX + NVME_IMAGE_SIGNATURE.decode()
-EXT4_SUPERBLOCK_PREFIX = "Project Assembly: ext4 superblock valid on NVMe namespace 1; volume label: "
+EXT4_SUPERBLOCK_PREFIX = "Project Rust: ext4 superblock valid on NVMe namespace 1; volume label: "
 EXT4_SUPERBLOCK_MARKER = EXT4_SUPERBLOCK_PREFIX + "PA-STAGE5; block size (hex): 0000000000001000"
-EXT4_NAMESPACE_PREFIX = "Project Assembly: ext4 namespace loaded, unique inodes (hex): "
-EXT4_NAMESPACE_FAILED = "Project Assembly: ext4 namespace rejected, status (hex): "
-EXT4_DIRECTORIES_DEFERRED_MARKER = "Project Assembly: ext4 original directory backing deferred at mount; symlink backing also deferred"
-EXT4_FILE_PREFIX = "Project Assembly: ext4 read /hello.txt: "
-EXT4_FILE_MARKER = EXT4_FILE_PREFIX + "Hello from the Project Assembly ext4 test image."
-EXT4_WRITE_PREFIX = "Project Assembly: ext4 rewrote /hello.txt and read back: "
-EXT4_WRITE_MARKER = EXT4_WRITE_PREFIX + "Overwritten in place by the Project Assembly OS."
+EXT4_NAMESPACE_PREFIX = "Project Rust: ext4 namespace loaded, unique inodes (hex): "
+EXT4_NAMESPACE_FAILED = "Project Rust: ext4 namespace rejected, status (hex): "
+EXT4_DIRECTORIES_DEFERRED_MARKER = "Project Rust: ext4 original directory backing deferred at mount; symlink backing also deferred"
+EXT4_FILE_PREFIX = "Project Rust: ext4 read /hello.txt: "
+EXT4_FILE_MARKER = EXT4_FILE_PREFIX + "Hello from the Project Rust ext4 test image."
+EXT4_WRITE_PREFIX = "Project Rust: ext4 rewrote /hello.txt and read back: "
+EXT4_WRITE_MARKER = EXT4_WRITE_PREFIX + "Overwritten in place by the Project Rust OS."
 BOOT_PROGRESS_MARKERS = (
     USER_DESCRIPTORS_READY_MARKER,
-    "Project Assembly: SYSCALL entry enabled (EFER.SCE, STAR, LSTAR, SFMASK)",
-    "Project Assembly: CPU capability discovery complete",
-    "Project Assembly: physical memory inventory complete",
-    "Project Assembly: physical memory candidate plan complete",
-    "Project Assembly: direct-map effective WB policy verified; mapping not installed",
-    "Project Assembly: ACPI root tables validated",
-    "Project Assembly: MADT topology parsed",
-    "Project Assembly: PCI configuration scan complete",
-    "Project Assembly: NVMe controller found with a 64-bit memory BAR0",
-    "Project Assembly: complete inherited page-table root inventory sealed",
-    "Project Assembly: NVMe BAR0 register pages claimed as exclusive UC MMIO; not mapped",
-    "Project Assembly: kernel/boot/ACPI/framebuffer identity-map plan complete; not installed",
-    "Project Assembly: physical page allocator metadata initialized",
-    "Project Assembly: physical page allocator allocate/release runtime smoke passed",
-    "Project Assembly: AP stack/CPU-local physical resource reservation runtime smoke passed",
-    "Project Assembly: AP resource zeroing rejected without a verified writable-WB access alias",
+    "Project Rust: SYSCALL entry enabled (EFER.SCE, STAR, LSTAR, SFMASK)",
+    "Project Rust: CPU capability discovery complete",
+    "Project Rust: physical memory inventory complete",
+    "Project Rust: physical memory candidate plan complete",
+    "Project Rust: direct-map effective WB policy verified; mapping not installed",
+    "Project Rust: ACPI root tables validated",
+    "Project Rust: MADT topology parsed",
+    "Project Rust: PCI configuration scan complete",
+    "Project Rust: NVMe controller found with a 64-bit memory BAR0",
+    "Project Rust: complete inherited page-table root inventory sealed",
+    "Project Rust: NVMe BAR0 register pages claimed as exclusive UC MMIO; not mapped",
+    "Project Rust: kernel/boot/ACPI/framebuffer identity-map plan complete; not installed",
+    "Project Rust: physical page allocator metadata initialized",
+    "Project Rust: physical page allocator allocate/release runtime smoke passed",
+    "Project Rust: AP stack/CPU-local physical resource reservation runtime smoke passed",
+    "Project Rust: AP resource zeroing rejected without a verified writable-WB access alias",
     AP_RESOURCE_BATCH_MARKER,
     AP_RESOURCE_GATE_MARKER,
-    "Project Assembly: verified page-access registry initialized; no mappings yet",
-    "Project Assembly: inactive address-space initialization rejected the active CR3 root without touching mapping storage",
-    "Project Assembly: allocator-owned empty inactive root registered with an empty mapping ledger; not activation-ready",
-    "Project Assembly: inactive-root two-range mapping smoke completed with verified allocator ownership; not activation-ready",
-    "Project Assembly: four allocator-owned pages mapped as two disjoint 2-page inactive-root ledger ranges with a one-page hole; not activation-ready",
-    "Project Assembly: first disjoint mapping range fully unmapped while second survived; both ranges then removed; shared tables reclaimed; data pages and inactive root retained",
+    "Project Rust: verified page-access registry initialized; no mappings yet",
+    "Project Rust: inactive address-space initialization rejected the active CR3 root without touching mapping storage",
+    "Project Rust: allocator-owned empty inactive root registered with an empty mapping ledger; not activation-ready",
+    "Project Rust: inactive-root two-range mapping smoke completed with verified allocator ownership; not activation-ready",
+    "Project Rust: four allocator-owned pages mapped as two disjoint 2-page inactive-root ledger ranges with a one-page hole; not activation-ready",
+    "Project Rust: first disjoint mapping range fully unmapped while second survived; both ranges then removed; shared tables reclaimed; data pages and inactive root retained",
     USER_MAPPING_MARKER,
     AP_RESOURCE_MAP_GATE_MARKER,
-    "Project Assembly: allocator-RAM direct map and boot-continuity mappings installed, ledger-registered, and sealed in private inactive root; page-access registry verified; root not activated",
-    "Project Assembly: software activation-readiness preconditions passed; paging-space metadata sealed; PCID 0 flush required; candidate root remains inactive",
-    "Project Assembly: kernel-active root inventory handoff preflight passed; firmware root remains active",
-    "Project Assembly: PCIe ECAM allocation inventory complete; windows not mapped",
-    "Project Assembly: CR3 handed off to sealed kernel root (PCID 0, full TLB flush); firmware root inactive",
-    "Project Assembly: kernel root self-walk via high direct map verified code RX, stack RW+NX, and root-table alias",
-    "Project Assembly: firmware root page and null page are not present in the live kernel root",
-    "Project Assembly: NVMe controller registers readable; version 1.0 or newer",
-    "Project Assembly: NVMe controller enabled with a 16-entry admin queue pair",
-    "Project Assembly: NVMe Identify Controller completed; model: ",
-    "Project Assembly: NVMe I/O queue pair 1 created",
+    "Project Rust: allocator-RAM direct map and boot-continuity mappings installed, ledger-registered, and sealed in private inactive root; page-access registry verified; root not activated",
+    "Project Rust: software activation-readiness preconditions passed; paging-space metadata sealed; PCID 0 flush required; candidate root remains inactive",
+    "Project Rust: kernel-active root inventory handoff preflight passed; firmware root remains active",
+    "Project Rust: PCIe ECAM allocation inventory complete; windows not mapped",
+    "Project Rust: CR3 handed off to sealed kernel root (PCID 0, full TLB flush); firmware root inactive",
+    "Project Rust: kernel root self-walk via high direct map verified code RX, stack RW+NX, and root-table alias",
+    "Project Rust: firmware root page and null page are not present in the live kernel root",
+    "Project Rust: NVMe controller registers readable; version 1.0 or newer",
+    "Project Rust: NVMe controller enabled with a 16-entry admin queue pair",
+    "Project Rust: NVMe Identify Controller completed; model: ",
+    "Project Rust: NVMe I/O queue pair 1 created",
     NVME_LBA0_MARKER,
-    "Project Assembly: NVMe wrote LBA 1 and read it back identical",
+    "Project Rust: NVMe wrote LBA 1 and read it back identical",
     EXT4_SUPERBLOCK_MARKER,
     EXT4_FILE_MARKER,
     EXT4_WRITE_MARKER,
-    "Project Assembly: USB controller started and answered a command",
-    "Project Assembly: USB keyboard is set up",
-    "Project Assembly: USB mouse is set up",
-    "Project Assembly: USB devices found (hex): 0000000000000002",
+    "Project Rust: USB controller started and answered a command",
+    "Project Rust: USB keyboard is set up",
+    "Project Rust: USB mouse is set up",
+    "Project Rust: USB devices found (hex): 0000000000000002",
     ELF64_PLAN_READY_MARKER,
     ELF64_PAGE_PLAN_READY_MARKER,
     EXT4_NAMESPACE_PREFIX,
@@ -155,15 +155,15 @@ BOOT_PROGRESS_MARKERS = (
     ELF64_CPL3_READY_MARKER,
     ELF64_USER_HELLO_READY_MARKER,
     INIT_SKIPPED_MARKER,
-    "Project Assembly: recoverable breakpoint exception preserved all GPRs, RSP, and DF/IF RFLAGS through IRETQ",
-    "Project Assembly: software interrupt vector 32 frame, error-code, IF-clear, dispatch, duplicate-registration, and IRET smoke passed",
-    "Project Assembly: APIC timer ticks counted on serial for 1 s:",
+    "Project Rust: recoverable breakpoint exception preserved all GPRs, RSP, and DF/IF RFLAGS through IRETQ",
+    "Project Rust: software interrupt vector 32 frame, error-code, IF-clear, dispatch, duplicate-registration, and IRET smoke passed",
+    "Project Rust: APIC timer ticks counted on serial for 1 s:",
     AP_TRAMPOLINE_READY_MARKER,
     AP_TRAMPOLINE_ARRIVED_MARKER,
     AP_SCHEDULER_READY_MARKER,
     AP_SCHEDULER_IDLE_MARKER,
     AP_INIT_COMPLETE_MARKER,
-    "Project Assembly: BSP TLB IPI vector delivered, validated, and EOI completed",
+    "Project Rust: BSP TLB IPI vector delivered, validated, and EOI completed",
     AP_ONLINE_MARKER,
     AP_REMOTE_TLB_MARKER,
     AP_LOCAL_TIMER_MARKER,
@@ -171,19 +171,19 @@ BOOT_PROGRESS_MARKERS = (
     SCHEDULER_MARKER,
 )
 FATAL_MARKERS = (
-    "Project Assembly: fatal CPU exception; system halted",
-    "Project Assembly: kernel halted during startup",
-    "Project Assembly: BSP TLB IPI transport or self-delivery failed",
-    "Project Assembly: AP online admission failed; stage (hex):",
-    "Project Assembly: remote TLB shootdown or AP acknowledgement failed",
-    "Project Assembly: remote TLB invalidation failed; status (hex):",
-    "Project Assembly: AP-local APIC timer delivery failed",
-    "Project Assembly: BSP AP INIT transport failed",
-    "Project Assembly: AP resource binding or trampoline preparation failed",
-    "Project Assembly: AP SIPI transport failed",
-    "Project Assembly: AP failed to publish a valid ARRIVED record",
-    "Project Assembly: AP startup resource reservation failed",
-    "Project Assembly: AP startup resource mapping or initialization failed",
+    "Project Rust: fatal CPU exception; system halted",
+    "Project Rust: kernel halted during startup",
+    "Project Rust: BSP TLB IPI transport or self-delivery failed",
+    "Project Rust: AP online admission failed; stage (hex):",
+    "Project Rust: remote TLB shootdown or AP acknowledgement failed",
+    "Project Rust: remote TLB invalidation failed; status (hex):",
+    "Project Rust: AP-local APIC timer delivery failed",
+    "Project Rust: BSP AP INIT transport failed",
+    "Project Rust: AP resource binding or trampoline preparation failed",
+    "Project Rust: AP SIPI transport failed",
+    "Project Rust: AP failed to publish a valid ARRIVED record",
+    "Project Rust: AP startup resource reservation failed",
+    "Project Rust: AP startup resource mapping or initialization failed",
     ELF64_PLAN_FAILED_MARKER,
     ELF64_PAGE_PLAN_FAILED_MARKER,
     EXT4_NAMESPACE_FAILED,
@@ -744,7 +744,7 @@ def build_qemu_command(
     """Build a headless QEMU command using only the generated ESP directory."""
     return [
         qemu,
-        "-name", "project-assembly-boot-test",
+        "-name", "project-rust-boot-test",
         "-machine", "q35,accel=tcg",
         "-cpu", "max",
         "-m", "2048",
@@ -867,7 +867,7 @@ def run_boot_test(
         # private writable copy; never overwrite a fixed path in the log
         # directory or mutate the caller's firmware template.
         with tempfile.TemporaryDirectory(
-            prefix="project-assembly-ovmf-", dir=stderr_log.parent
+            prefix="project-rust-ovmf-", dir=stderr_log.parent
         ) as temporary_directory:
             vars_copy = Path(temporary_directory) / "OVMF_VARS.fd"
             shutil.copyfile(ovmf_vars, vars_copy)

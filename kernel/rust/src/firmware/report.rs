@@ -3,18 +3,18 @@
 
 use core::ffi::CStr;
 
-const PCIE_READY: &CStr = c"Project Assembly: PCIe ECAM allocation inventory complete; windows not mapped\r\n";
+const PCIE_READY: &CStr = c"Project Rust: PCIe ECAM allocation inventory complete; windows not mapped\r\n";
 const PCIE_PARTIAL: &CStr =
-    c"Project Assembly: PCIe ECAM inventory partial; invalid/overlapping or excess windows excluded\r\n";
-const PCIE_EMPTY: &CStr = c"Project Assembly: ACPI MCFG table has no valid ECAM windows\r\n";
-const PCIE_INVALID: &CStr = c"Project Assembly: ACPI MCFG table failed validation\r\n";
-const PCIE_ABSENT: &CStr = c"Project Assembly: ACPI MCFG table not present\r\n";
-const POWER_READY: &CStr = c"Project Assembly: FADT metadata parsed\r\n";
-const POWER_INVALID: &CStr = c"Project Assembly: FADT parse failed validation\r\n";
-const POWER_ABSENT: &CStr = c"Project Assembly: FADT not present\r\n";
-const AML_READY: &CStr = c"Project Assembly: AML namespace inventory complete\r\n";
-const AML_PARTIAL: &CStr = c"Project Assembly: AML namespace inventory partial or limited\r\n";
-const AML_ABSENT: &CStr = c"Project Assembly: no validated AML tables available\r\n";
+    c"Project Rust: PCIe ECAM inventory partial; invalid/overlapping or excess windows excluded\r\n";
+const PCIE_EMPTY: &CStr = c"Project Rust: ACPI MCFG table has no valid ECAM windows\r\n";
+const PCIE_INVALID: &CStr = c"Project Rust: ACPI MCFG table failed validation\r\n";
+const PCIE_ABSENT: &CStr = c"Project Rust: ACPI MCFG table not present\r\n";
+const POWER_READY: &CStr = c"Project Rust: FADT metadata parsed\r\n";
+const POWER_INVALID: &CStr = c"Project Rust: FADT parse failed validation\r\n";
+const POWER_ABSENT: &CStr = c"Project Rust: FADT not present\r\n";
+const AML_READY: &CStr = c"Project Rust: AML namespace inventory complete\r\n";
+const AML_PARTIAL: &CStr = c"Project Rust: AML namespace inventory partial or limited\r\n";
+const AML_ABSENT: &CStr = c"Project Rust: no validated AML tables available\r\n";
 
 /// The PCI Express report. `entries` is `None` if the table is invalid.
 fn pcie(entries: Option<u32>, partial: bool) -> &'static CStr {

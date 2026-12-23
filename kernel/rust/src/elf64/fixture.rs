@@ -102,7 +102,7 @@ mod tests {
         assert_eq!(TEXT.windows(write.len()).filter(|w| *w == write).count(), 1);
         assert_eq!(TEXT.windows(exit.len()).filter(|w| *w == exit).count(), 1);
         assert_eq!(&TEXT[0x800..0x813], b"hello\r\n\0/hello.txt\0");
-        assert_eq!(&TEXT[0x813..0x844], b"Overwritten in place by the Project Assembly OS.\n");
-        assert_eq!(&TEXT[0x844..0x87f], b"Project Assembly: CPL3 ext4 open/read verified /hello.txt\r\n");
+        assert_eq!(&TEXT[0x813..0x840], b"Overwritten in place by the Project Rust OS.\n");
+        assert_eq!(&TEXT[0x840..0x877], b"Project Rust: CPL3 ext4 open/read verified /hello.txt\r\n");
     }
 }

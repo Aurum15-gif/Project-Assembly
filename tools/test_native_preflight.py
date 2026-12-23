@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class NativePreflightTests(unittest.TestCase):
     def test_missing_linker_preserves_existing_build_and_creates_no_staging_state(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="project-assembly-preflight-") as temporary:
+        with tempfile.TemporaryDirectory(prefix="project-rust-preflight-") as temporary:
             workspace = Path(temporary)
             repo = workspace / "repo"
             fake_bin = workspace / "bin"
@@ -76,7 +76,7 @@ class NativePreflightTests(unittest.TestCase):
             self.assertEqual(sorted(path.name for path in repo.iterdir()), before_entries)
 
     def test_preflight_failure_does_not_report_assembly_or_link_success(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="project-assembly-doctor-") as temporary:
+        with tempfile.TemporaryDirectory(prefix="project-rust-doctor-") as temporary:
             fake_bin = Path(temporary)
             for name in ("bash", "dirname", "python3", "lld-link"):
                 target = sys.executable if name == "python3" else shutil.which(name)

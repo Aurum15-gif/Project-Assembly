@@ -170,7 +170,7 @@ class UserWriteReturnQemuCommandTests(unittest.TestCase):
         )
         self.assertEqual(
             command[command.index("-name") + 1],
-            "project-assembly-user-write-return-negative-test",
+            "project-rust-user-write-return-negative-test",
         )
         self.assertIn("q35,accel=tcg", command)
         self.assertIn("-no-reboot", command)

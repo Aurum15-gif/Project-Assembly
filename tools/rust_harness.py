@@ -38,4 +38,4 @@ def build() -> Path:
 
 
 def load() -> ctypes.CDLL:
-    return ctypes.CDLL(str(build() / "libproject_assembly_host_harness.so"))
+    return ctypes.CDLL(str(build() / "libproject_rust_host_harness.so"))

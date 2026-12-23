@@ -146,24 +146,24 @@ fn callback_runs() -> bool {
 #[no_mangle]
 pub unsafe extern "sysv64" fn kernel_interrupts_check(probe: u32) {
     let failed = if !breakpoint_returns() {
-        c"Project Assembly: recoverable breakpoint exception smoke failed\r\n"
+        c"Project Rust: recoverable breakpoint exception smoke failed\r\n"
     } else {
-        print(c"Project Assembly: recoverable breakpoint exception preserved all GPRs, RSP, and DF/IF RFLAGS through IRETQ\r\n");
+        print(c"Project Rust: recoverable breakpoint exception preserved all GPRs, RSP, and DF/IF RFLAGS through IRETQ\r\n");
         if !callback_runs() {
-            c"Project Assembly: software interrupt vector 32 dispatch smoke failed\r\n"
+            c"Project Rust: software interrupt vector 32 dispatch smoke failed\r\n"
         } else {
-            print(c"Project Assembly: software interrupt vector 32 frame, error-code, IF-clear, dispatch, duplicate-registration, and IRET smoke passed\r\n");
+            print(c"Project Rust: software interrupt vector 32 frame, error-code, IF-clear, dispatch, duplicate-registration, and IRET smoke passed\r\n");
             // SAFETY: the callback is registered. The measurement rejects a
             // missing or unmapped APIC and returns with interrupts off.
             let status = unsafe { kernel_measure_bsp_timer(probe) };
             let ticks = count!(kernel_apic_timer_ticks);
             if status == 0 && ticks != 0 {
-                print(c"Project Assembly: APIC timer ticks counted on serial for 1 s: ");
+                print(c"Project Rust: APIC timer ticks counted on serial for 1 s: ");
                 // SAFETY: the serial port is ready.
                 unsafe { arch_serial_write_hex64(ticks) };
                 return;
             }
-            c"Project Assembly: APIC timer failed to deliver ticks during the one-second test\r\n"
+            c"Project Rust: APIC timer failed to deliver ticks during the one-second test\r\n"
         }
     };
     print(failed);

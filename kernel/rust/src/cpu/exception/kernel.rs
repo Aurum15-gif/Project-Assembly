@@ -180,34 +180,34 @@ pub unsafe extern "sysv64" fn kernel_exception_dispatch(frame: u64) {
 
 #[no_mangle]
 #[link_section = ".exception_halt_message"]
-pub static exception_halt_message: [u8; 55] = *b"Project Assembly: fatal CPU exception; system halted\r\n\0";
+pub static exception_halt_message: [u8; 51] = *b"Project Rust: fatal CPU exception; system halted\r\n\0";
 #[link_section = ".exception_labels"]
-static VECTOR: [u8; 43] = *b"Project Assembly: exception vector (hex): \0";
+static VECTOR: [u8; 39] = *b"Project Rust: exception vector (hex): \0";
 #[link_section = ".exception_labels"]
-static ERROR: [u8; 42] = *b"Project Assembly: exception error (hex): \0";
+static ERROR: [u8; 38] = *b"Project Rust: exception error (hex): \0";
 #[link_section = ".exception_labels"]
-static RIP: [u8; 40] = *b"Project Assembly: exception RIP (hex): \0";
+static RIP: [u8; 36] = *b"Project Rust: exception RIP (hex): \0";
 #[no_mangle]
 #[link_section = ".exception_cs_diagnostic"]
-pub static exception_cs_diagnostic: [u8; 39] = *b"Project Assembly: exception CS (hex): \0";
+pub static exception_cs_diagnostic: [u8; 35] = *b"Project Rust: exception CS (hex): \0";
 #[link_section = ".exception_labels"]
-static CR2: [u8; 40] = *b"Project Assembly: exception CR2 (hex): \0";
+static CR2: [u8; 36] = *b"Project Rust: exception CR2 (hex): \0";
 #[link_section = ".exception_labels"]
-static STAGE: [u8; 52] = *b"Project Assembly: address-space build stage (hex): \0";
+static STAGE: [u8; 48] = *b"Project Rust: address-space build stage (hex): \0";
 #[link_section = ".exception_labels"]
-static RBP: [u8; 42] = *b"Project Assembly: fault-frame RBP (hex): \0";
+static RBP: [u8; 38] = *b"Project Rust: fault-frame RBP (hex): \0";
 #[link_section = ".exception_labels"]
-static RSP: [u8; 48] = *b"Project Assembly: fault-frame saved RSP (hex): \0";
+static RSP: [u8; 44] = *b"Project Rust: fault-frame saved RSP (hex): \0";
 #[link_section = ".exception_labels"]
-static RSI: [u8; 42] = *b"Project Assembly: fault-frame RSI (hex): \0";
+static RSI: [u8; 38] = *b"Project Rust: fault-frame RSI (hex): \0";
 #[link_section = ".exception_labels"]
-static RAX: [u8; 42] = *b"Project Assembly: fault-frame RAX (hex): \0";
+static RAX: [u8; 38] = *b"Project Rust: fault-frame RAX (hex): \0";
 #[no_mangle]
 #[link_section = ".nmi_exception_message"]
-pub static nmi_exception_message: [u8; 44] = *b"Project Assembly: NMI vector 2 dispatched\r\n\0";
+pub static nmi_exception_message: [u8; 40] = *b"Project Rust: NMI vector 2 dispatched\r\n\0";
 #[no_mangle]
 #[link_section = ".mce_exception_message"]
-pub static mce_exception_message: [u8; 55] = *b"Project Assembly: machine-check vector 18 dispatched\r\n\0";
+pub static mce_exception_message: [u8; 51] = *b"Project Rust: machine-check vector 18 dispatched\r\n\0";
 #[no_mangle]
 #[link_section = ".double_fault_exception_message"]
-pub static double_fault_exception_message: [u8; 53] = *b"Project Assembly: double-fault vector 8 dispatched\r\n\0";
+pub static double_fault_exception_message: [u8; 49] = *b"Project Rust: double-fault vector 8 dispatched\r\n\0";

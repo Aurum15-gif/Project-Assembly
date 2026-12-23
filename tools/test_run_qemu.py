@@ -17,7 +17,7 @@ SOURCE_ROOT = Path(__file__).resolve().parents[1]
 
 class InteractiveQemuRunnerTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.temporary = tempfile.TemporaryDirectory(prefix="project assembly runner ")
+        self.temporary = tempfile.TemporaryDirectory(prefix="project rust runner ")
         self.root = Path(self.temporary.name) / "project checkout with spaces"
         (self.root / "tools").mkdir(parents=True)
         (self.root / "build" / "esp" / "EFI" / "BOOT").mkdir(parents=True)

@@ -1,4 +1,4 @@
-# Project Assembly Bootstrap Protocol
+# Project Rust Bootstrap Protocol
 
 This document describes the first implementation's handoff. It is intentionally versioned and may be extended only with an explicit version/size policy.
 
@@ -8,7 +8,7 @@ This document describes the first implementation's handoff. It is intentionally 
 
 | Offset | Size | Field | Value / meaning |
 |---:|---:|---|---|
-| 0 | 8 | Magic | `PASKERN1` |
+| 0 | 8 | Magic | `PRSKERN1` |
 | 8 | 4 | Version | `1` |
 | 12 | 4 | Header size | `32` bytes |
 | 16 | 8 | Entry offset | Byte offset from image base |
@@ -28,7 +28,7 @@ The block is little-endian, naturally aligned, and currently 176 bytes. The exac
 
 | Offset | Size | Field |
 |---:|---:|---|
-| 0 | 8 | Magic `PRJ-ASM1` |
+| 0 | 8 | Magic `PRJ-RST1` |
 | 8 | 4 | Version |
 | 12 | 4 | Structure size |
 | 16 | 8 | Flags |

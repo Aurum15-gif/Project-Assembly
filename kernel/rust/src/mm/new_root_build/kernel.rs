@@ -367,7 +367,7 @@ fn report_build_failure(status: u32) {
     } else {
         BootMapRange::default()
     };
-    print(c"Project Assembly: inactive address-space build, ledger, access-registry, or seal failed; build status, build error, boot error, plan stage, plan error, install error, inner paging error, range, failed PA, committed, expected, range base, range length, owner, map flags, context install-info ptr, install-info address, context plan ptr, plan-info address, context ranges ptr, ranges address, plan range count, plan total pages, install flags, install root, build stage, ledger range/error, space error/count, owner validator detail/PA/owner/flags (hex): ");
+    print(c"Project Rust: inactive address-space build, ledger, access-registry, or seal failed; build status, build error, boot error, plan stage, plan error, install error, inner paging error, range, failed PA, committed, expected, range base, range length, owner, map flags, context install-info ptr, install-info address, context plan ptr, plan-info address, context ranges ptr, ranges address, plan range count, plan total pages, install flags, install root, build stage, ledger range/error, space error/count, owner validator detail/PA/owner/flags (hex): ");
     for value in [
         status.into(),
         build.last_error.into(),
@@ -434,13 +434,13 @@ fn check_ready() {
     let space: PagingSpaceInfo = copy(address!(inactive_root_smoke_space_info));
     let allocator: PageAllocatorInfo = copy(address!(page_allocator_info_record));
     if prepared && is_ready(&report, target.root_physical, &space, allocator.generation) {
-        print(c"Project Assembly: software activation-readiness preconditions passed; paging-space metadata sealed; PCID 0 flush required; candidate root remains inactive\r\n");
+        print(c"Project Rust: software activation-readiness preconditions passed; paging-space metadata sealed; PCID 0 flush required; candidate root remains inactive\r\n");
         return;
     }
     if prepared {
         report.last_error = ERROR_ACTIVATION;
     }
-    print(c"Project Assembly: software activation-readiness gate failed; error, report flags, root, space generation, allocator generation, required CR3 flush, PCID, stage (hex): ");
+    print(c"Project Rust: software activation-readiness gate failed; error, report flags, root, space generation, allocator generation, required CR3 flush, PCID, stage (hex): ");
     for value in [
         report.last_error.into(),
         report.flags.into(),
@@ -465,10 +465,10 @@ fn check_root_list() {
     // SAFETY: the list is resident and complete. This check changes nothing.
     let status = unsafe { paging_root_set_prepare_kernel_activation(set, target.root_physical, list.generation) };
     if status == 0 {
-        print(c"Project Assembly: kernel-active root inventory handoff preflight passed; firmware root remains active\r\n");
+        print(c"Project Rust: kernel-active root inventory handoff preflight passed; firmware root remains active\r\n");
         return;
     }
-    print(c"Project Assembly: kernel-active root inventory handoff preflight failed; status and root-set generation (hex): ");
+    print(c"Project Rust: kernel-active root inventory handoff preflight failed; status and root-set generation (hex): ");
     print_hex(status.into());
     print_hex(copy::<PagingRootSetInfo>(set).generation);
     // SAFETY: stops this processor for good.
@@ -492,7 +492,7 @@ pub unsafe extern "sysv64" fn kernel_new_root_build() {
         report_build_failure(status);
         return;
     }
-    print(c"Project Assembly: allocator-RAM direct map and boot-continuity mappings installed, ledger-registered, and sealed in private inactive root; page-access registry verified; root not activated\r\n");
+    print(c"Project Rust: allocator-RAM direct map and boot-continuity mappings installed, ledger-registered, and sealed in private inactive root; page-access registry verified; root not activated\r\n");
     check_ready();
     check_root_list();
 }

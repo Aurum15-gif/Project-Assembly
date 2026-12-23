@@ -18,11 +18,11 @@ class DebianInitTests(unittest.TestCase):
 
 class DebianDiagnosticClassificationTest(unittest.TestCase):
     def test_a_failure_is_reported_once_its_status_is_complete(self):
-        self.assertEqual(classify_debian_output("Project Assembly: kernel READY\n" + INIT_FAILED_MARKER), "INCOMPLETE")
+        self.assertEqual(classify_debian_output("Project Rust: kernel READY\n" + INIT_FAILED_MARKER), "INCOMPLETE")
 
     def test_other_init_failure_remains_a_kernel_fatal_diagnostic(self):
         output = (
-            "Project Assembly: kernel READY\n"
+            "Project Rust: kernel READY\n"
             + INIT_FAILED_MARKER
             + " 000000000000020D\n"
         )
@@ -32,10 +32,10 @@ class DebianDiagnosticClassificationTest(unittest.TestCase):
 class LoginSessionTest(unittest.TestCase):
     def test_fragmented_login_and_command(self):
         session = LoginSession()
-        self.assertIsNone(session.feed(b"kernel READY\r\nassembly log"))
+        self.assertIsNone(session.feed(b"kernel READY\r\nrust log"))
         self.assertEqual(session.feed(b"in: "), b"stage7\n")
         self.assertIsNone(session.feed(b"stage7\r\nPass"))
-        self.assertEqual(session.feed(b"word: "), b"assembly-test\n")
+        self.assertEqual(session.feed(b"word: "), b"rust-test\n")
         self.assertEqual(session.feed(b"\r\nWelcome\r\n$ "), COMMAND)
         self.assertNotIn(MARKER, COMMAND)
         self.assertIsNone(session.feed(COMMAND))
@@ -52,9 +52,9 @@ class LoginSessionTest(unittest.TestCase):
 
     def test_login_failure_does_not_pass(self):
         session = LoginSession()
-        session.feed(b"assembly login: ")
+        session.feed(b"rust login: ")
         session.feed(b"\nPassword: ")
-        session.feed(b"\nLogin incorrect\nassembly login: ")
+        session.feed(b"\nLogin incorrect\nrust login: ")
         self.assertEqual(session.state, "SHELL_NOT_REACHED")
 
     def test_marker_must_be_complete_output_line(self):

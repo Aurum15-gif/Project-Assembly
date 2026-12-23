@@ -267,10 +267,10 @@ class QemuBootHarnessTests(unittest.TestCase):
     def test_serial_log_reader_preserves_crlf_user_output(self):
         with tempfile.TemporaryDirectory() as temporary:
             serial_log = Path(temporary) / "serial.log"
-            serial_log.write_bytes(b"hello\r\nProject Assembly: marker\r\n")
+            serial_log.write_bytes(b"hello\r\nProject Rust: marker\r\n")
             self.assertEqual(
                 _read_log(serial_log),
-                "hello\r\nProject Assembly: marker\r\n",
+                "hello\r\nProject Rust: marker\r\n",
             )
 
     def test_ready_marker_classification_requires_ordered_startup_progress(self):
@@ -521,7 +521,7 @@ class QemuBootHarnessTests(unittest.TestCase):
     def test_fault_delivery_progress_requires_boot_continuity_plan(self):
         output = ready_progress_output().replace(
             BOOT_PROGRESS_MARKERS[7],
-            "Project Assembly: boot-continuity identity-map plan unavailable",
+            "Project Rust: boot-continuity identity-map plan unavailable",
         )
         self.assertEqual(missing_exception_boot_progress(output), (BOOT_PROGRESS_MARKERS[7],))
 
@@ -550,7 +550,7 @@ class QemuBootHarnessTests(unittest.TestCase):
             self.assertEqual(classify_serial_output(READY_MARKER + "\n" + marker), "FATAL")
 
     def test_unknown_output_waits(self):
-        self.assertEqual(classify_serial_output("Project Assembly: kernel entry reached"), "WAIT")
+        self.assertEqual(classify_serial_output("Project Rust: kernel entry reached"), "WAIT")
 
     def test_command_is_headless_and_uses_generated_esp(self):
         command = build_qemu_command("qemu", Path("build/esp"), Path("CODE.fd"), Path("VARS.fd"), Path("serial.log"))
@@ -604,11 +604,11 @@ class QemuBootHarnessTests(unittest.TestCase):
                     sleep 20
                     ;;
                 incomplete)
-                    printf '%s\\n' 'Project Assembly: kernel reached idle loop' > "$SERIAL"
+                    printf '%s\\n' 'Project Rust: kernel reached idle loop' > "$SERIAL"
                     sleep 20
                     ;;
                 fatal)
-                    printf '%s\\n' 'Project Assembly: fatal CPU exception; system halted' > "$SERIAL"
+                    printf '%s\\n' 'Project Rust: fatal CPU exception; system halted' > "$SERIAL"
                     sleep 20
                     ;;
                 timeout) sleep 20 ;;

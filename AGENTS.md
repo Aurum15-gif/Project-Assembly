@@ -73,7 +73,7 @@ Read this file at the start of every task. Follow the owner's decisions in
 
 ## Project decisions and scope
 
-- Project Assembly targets only the exact HP Pavilion Gaming Desktop TG01-2260xt
+- Project Rust targets only the exact HP Pavilion Gaming Desktop TG01-2260xt
   and accessories listed in `docs/VISION.md`. Do not add support for other
   computers or devices.
 - No Bluetooth and no Wi-Fi, ever. Networking uses the target PC's wired

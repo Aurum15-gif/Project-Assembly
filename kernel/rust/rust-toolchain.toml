@@ -1,4 +1,4 @@
-# Pinned toolchain for the Project Assembly kernel crate. CI installs exactly
+# Pinned toolchain for the Project Rust kernel crate. CI installs exactly
 # this channel and these targets with tools/install_rust_toolchain.sh.
 [toolchain]
 channel = "1.97.0"

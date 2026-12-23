@@ -233,7 +233,7 @@ unsafe extern "efiapi" fn locate_protocol(kind: *const Guid, _: *const c_void, o
 
 fn kernel_file(bytes: usize) -> Vec<u8> {
     let mut file: Vec<u8> = (0..bytes).map(|index| (index % 251) as u8).collect();
-    file[..8].copy_from_slice(b"PASKERN1");
+    file[..8].copy_from_slice(b"PRSKERN1");
     file[8..12].copy_from_slice(&1u32.to_le_bytes());
     file[12..16].copy_from_slice(&32u32.to_le_bytes());
     file[16..24].copy_from_slice(&4096u64.to_le_bytes());
@@ -333,7 +333,7 @@ fn describes_the_machine_and_hands_over() {
         assert_eq!(core::slice::from_raw_parts(boot.kernel as *const u8, 10_000), firmware.kernel);
         assert_eq!(core::slice::from_raw_parts(boot.trampoline as *const u8, 4096), firmware.trampoline);
     }
-    assert_eq!(firmware.printed, "Project Assembly\r\nLoading kernel...\r\n");
+    assert_eq!(firmware.printed, "Project Rust\r\nLoading kernel...\r\n");
     // The files are closed and the watchdog is off before the firmware stops.
     let end = ["close volume", "watchdog", "map buffer", "memory map", "exit"];
     assert!(firmware.calls.ends_with(&end), "{:?}", firmware.calls);

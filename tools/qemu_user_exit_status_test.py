@@ -20,8 +20,8 @@ from qemu_user_write_return_test import (
 # M228: exit(status) follows Linux semantics, so any status is legal. The
 # kernel must report the program's exact status and must not publish the
 # fixture's success markers when the status is not the expected 42.
-USER_EXIT_STATUS_MARKER = "Project Assembly: user process exited with status (hex): "
-USER_EXIT_FAILED_MARKER = "Project Assembly: ELF64 CPL3 entry/exit transition failed; status (hex): "
+USER_EXIT_STATUS_MARKER = "Project Rust: user process exited with status (hex): "
+USER_EXIT_FAILED_MARKER = "Project Rust: ELF64 CPL3 entry/exit transition failed; status (hex): "
 PATCHED_EXIT_STATUS = 43
 
 # mov eax,60; mov edi,42; syscall; ud2
@@ -87,9 +87,9 @@ def run_user_exit_status_failure_test(
         timeout_seconds=timeout_seconds,
         patch_fixture=patch_user_exit_status_argument,
         validate_output=validate_user_exit_status_failure_output,
-        vm_name="project-assembly-user-exit-status-negative-test",
+        vm_name="project-rust-user-exit-status-negative-test",
         require_exception_diagnostics=False,
-        temp_prefix="project-assembly-user-exit-status-",
+        temp_prefix="project-rust-user-exit-status-",
         patch_description="user exit-status syscall",
     )
 

@@ -2,7 +2,7 @@
 """Exercise build-directory promotion with deterministic fake native tools.
 
 These tests validate output preservation and rollback behavior only. They do
-not assemble Project Assembly source or validate produced machine code.
+not assemble Project Rust source or validate produced machine code.
 """
 from __future__ import annotations
 
@@ -78,7 +78,7 @@ class TransactionalBuildTests(unittest.TestCase):
             "#!/bin/sh\n"
             "printf 'cargo %s\\n' \"$*\" >> \"$FAKE_TOOL_LOG\"\n"
             "if [ \"${FAKE_CARGO_FAIL:-0}\" = 1 ]; then echo 'simulated cargo failure' >&2; exit 46; fi\n"
-            "archive=\"$CARGO_TARGET_DIR/x86_64-unknown-none/release/libproject_assembly_kernel.a\"\n"
+            "archive=\"$CARGO_TARGET_DIR/x86_64-unknown-none/release/libproject_rust_kernel.a\"\n"
             "mkdir -p \"$(dirname \"$archive\")\"\n"
             "printf 'fake rust archive' > \"$archive\"\n",
         )

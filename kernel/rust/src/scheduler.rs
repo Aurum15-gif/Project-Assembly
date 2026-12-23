@@ -65,9 +65,9 @@ pub const SCHEDULER_STACK_BYTES: u64 = 0x6000;
 /// `kernel_scheduler_ap_init` results.
 /// BSP readiness diagnostics emitted after the A-B-A-B scheduler proof.
 pub const BSP_SCHEDULER_READY_MESSAGE: &[u8] =
-    b"Project Assembly: two kernel threads alternated output A-B-A-B\r\n\0";
+    b"Project Rust: two kernel threads alternated output A-B-A-B\r\n\0";
 pub const BSP_KERNEL_IDLE_MESSAGE: &[u8] =
-    b"Project Assembly: kernel reached idle loop\r\n\0";
+    b"Project Rust: kernel reached idle loop\r\n\0";
 
 pub const AP_OK: u32 = 0;
 pub const AP_INVALID: u32 = 1;
@@ -863,11 +863,11 @@ mod readiness_message_tests {
     fn bsp_readiness_messages_keep_the_serial_protocol() {
         assert_eq!(
             BSP_SCHEDULER_READY_MESSAGE,
-            b"Project Assembly: two kernel threads alternated output A-B-A-B\r\n\0"
+            b"Project Rust: two kernel threads alternated output A-B-A-B\r\n\0"
         );
         assert_eq!(
             BSP_KERNEL_IDLE_MESSAGE,
-            b"Project Assembly: kernel reached idle loop\r\n\0"
+            b"Project Rust: kernel reached idle loop\r\n\0"
         );
     }
 }

@@ -52,7 +52,7 @@ def main() -> int:
     args = parser.parse_args()
 
     rows, build_ready, vm_ready = inspect_environment()
-    print("Project Assembly environment report")
+    print("Project Rust environment report")
     print("------------------------------------")
     for name, ready, detail in rows:
         status = "OK" if ready else "MISSING"

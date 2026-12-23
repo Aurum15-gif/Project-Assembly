@@ -198,7 +198,7 @@ def main() -> int:
         print(f"Init test: MISSING_FIRMWARE — {detail}")
         return 1
     failures = 0
-    with tempfile.TemporaryDirectory(prefix="project-assembly-init-") as work:
+    with tempfile.TemporaryDirectory(prefix="project-rust-init-") as work:
         probe = build_probe(Path(work))
         for case in CASES:
             case_dir = Path(work) / case.name

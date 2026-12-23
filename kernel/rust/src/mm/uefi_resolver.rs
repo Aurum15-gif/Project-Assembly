@@ -16,7 +16,7 @@ use core::ptr;
 
 use super::records::{PagingInfo, PAGING_FLAG_VALID};
 
-const BOOTINFO_MAGIC: u64 = 0x314D_5341_2D4A_5250; // "PRJ-ASM1"
+const BOOTINFO_MAGIC: u64 = 0x3154_5352_2D4A_5250; // "PRJ-RST1"
 const BOOTINFO_VERSION: u32 = 2;
 const BOOTINFO_SIZE: u32 = 176;
 const BI_MAGIC: usize = 0;

@@ -12,11 +12,11 @@ use core::ffi::CStr;
 /// for the kernel only.
 fn mapping_problem(address: u64, found: &PagingResult) -> Option<&'static CStr> {
     if found.physical_address != address {
-        Some(c"Project Assembly: kernel BSS translation is not identity-mapped\r\n")
+        Some(c"Project Rust: kernel BSS translation is not identity-mapped\r\n")
     } else if found.effective_flags & PAGING_RESULT_PRESENT == 0 {
-        Some(c"Project Assembly: kernel BSS translation is not present\r\n")
+        Some(c"Project Rust: kernel BSS translation is not present\r\n")
     } else if found.effective_flags & PAGING_RESULT_USER != 0 {
-        Some(c"Project Assembly: kernel BSS identity mapping is user-accessible\r\n")
+        Some(c"Project Rust: kernel BSS identity mapping is user-accessible\r\n")
     } else {
         None
     }
@@ -44,15 +44,15 @@ const fn padded(text: &str) -> Text {
 /// the table itself: a table of pointers would need addresses fixed at link
 /// time, which the kernel image does not allow.
 static WALK_PROBLEMS: [(u32, Text); 5] = [
-    (ERROR_RESOLVER, padded("Project Assembly: UEFI identity resolver rejected a page-table physical page\r\n")),
-    (ERROR_NOT_PRESENT, padded("Project Assembly: initial page-table walk found a non-present entry\r\n")),
-    (ERROR_RESERVED, padded("Project Assembly: initial page-table walk found reserved address bits\r\n")),
-    (ERROR_ALIGNMENT, padded("Project Assembly: initial page-table walk received an unaligned table alias\r\n")),
-    (ERROR_UNSUPPORTED, padded("Project Assembly: initial page-table walk rejected paging context metadata\r\n")),
+    (ERROR_RESOLVER, padded("Project Rust: UEFI identity resolver rejected a page-table physical page\r\n")),
+    (ERROR_NOT_PRESENT, padded("Project Rust: initial page-table walk found a non-present entry\r\n")),
+    (ERROR_RESERVED, padded("Project Rust: initial page-table walk found reserved address bits\r\n")),
+    (ERROR_ALIGNMENT, padded("Project Rust: initial page-table walk received an unaligned table alias\r\n")),
+    (ERROR_UNSUPPORTED, padded("Project Rust: initial page-table walk rejected paging context metadata\r\n")),
 ];
 
 static OTHER_WALK_PROBLEM: Text =
-    padded("Project Assembly: initial page-table walk failed with another paging error\r\n");
+    padded("Project Rust: initial page-table walk failed with another paging error\r\n");
 
 /// Describe why the firmware's page tables could not be read.
 fn walk_problem(error: u32) -> &'static Text {

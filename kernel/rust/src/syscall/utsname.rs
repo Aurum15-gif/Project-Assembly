@@ -31,9 +31,9 @@ macro_rules! utsname_field {
 
 const UTSNAME_TEMPLATE: [[u8; UTSNAME_FIELD_SIZE]; UTSNAME_FIELD_COUNT] = [
     utsname_field!("Linux"),
-    utsname_field!("project-assembly"),
-    utsname_field!("6.1.0-project-assembly"),
-    utsname_field!("#1 Project Assembly"),
+    utsname_field!("project-rust"),
+    utsname_field!("6.1.0-project-rust"),
+    utsname_field!("#1 Project Rust"),
     utsname_field!("x86_64"),
     utsname_field!("(none)"),
 ];
@@ -176,9 +176,9 @@ mod tests {
     fn template_matches_linux_utsname_defaults_and_padding() {
         let expected: [&[u8]; 6] = [
             b"Linux",
-            b"project-assembly",
-            b"6.1.0-project-assembly",
-            b"#1 Project Assembly",
+            b"project-rust",
+            b"6.1.0-project-rust",
+            b"#1 Project Rust",
             b"x86_64",
             b"(none)",
         ];

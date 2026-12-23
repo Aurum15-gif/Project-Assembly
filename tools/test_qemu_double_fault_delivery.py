@@ -40,8 +40,8 @@ class QemuDoubleFaultDeliveryTests(unittest.TestCase):
     def test_nmi_or_mce_marker_is_not_a_double_fault_pass(self) -> None:
         output = "\n".join((
             self._ready_output(),
-            "Project Assembly: NMI vector 2 dispatched",
-            "Project Assembly: machine-check vector 18 dispatched",
+            "Project Rust: NMI vector 2 dispatched",
+            "Project Rust: machine-check vector 18 dispatched",
             FATAL_MARKERS[0],
         ))
         passed, detail = validate_double_fault_serial_output(output)
@@ -64,7 +64,7 @@ class QemuDoubleFaultDeliveryTests(unittest.TestCase):
 
     def test_identity_plan_unavailable_cannot_claim_ready(self) -> None:
         markers = list(ready_markers())
-        markers[7] = "Project Assembly: boot-continuity identity-map plan unavailable"
+        markers[7] = "Project Rust: boot-continuity identity-map plan unavailable"
         output = "\n".join((*markers, READY_MARKER, DOUBLE_FAULT_DELIVERY_MARKER, FATAL_MARKERS[0]))
         passed, detail = validate_double_fault_serial_output(output)
         self.assertFalse(passed)

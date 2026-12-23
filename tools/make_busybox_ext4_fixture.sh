@@ -29,7 +29,7 @@ cp "$BUSYBOX" "$CONTENT/bin/busybox"
 chmod 0755 "$CONTENT/bin" "$CONTENT/tests" "$CONTENT/bin/busybox" \
     "$CONTENT/tests/fault" "$CONTENT/tests/thread"
 ln -s busybox "$CONTENT/bin/sh"
-printf 'Hello from the Project Assembly ext4 test image.\n' > "$CONTENT/hello.txt"
+printf 'Hello from the Project Rust ext4 test image.\n' > "$CONTENT/hello.txt"
 chmod 0644 "$CONTENT/hello.txt"
 cat > "$CONTENT/tests/busybox.sh" <<'SCRIPT'
 #!/bin/sh
