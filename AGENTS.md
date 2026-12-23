@@ -266,9 +266,12 @@ make busybox-test   # BusyBox shell test
 
 **GitHub Actions is the authoritative validation for this repository.** Every
 workflow runs on a standard GitHub-hosted `ubuntu-24.04` runner.
-Both jobs select affected steps from the full PR diff or
+The kernel is built once; the source checks and the emulator tests
+(`start-up`, `disk`, `desktop`) run side by side in jobs of their own. The last
+job, which `main` requires, fails unless every selected step passed. The jobs
+select affected steps from the full PR diff or
 pre-push tree. Report skipped steps as skipped, even if the enclosing job
-succeeds. When selected, the native job installs missing NASM, Rust, QEMU, OVMF, and
+succeeds. When selected, the jobs install missing NASM, Rust, QEMU, OVMF, and
 filesystem tools with the guarded `tools/bootstrap_toolchain.sh` script. Never
 report the build or QEMU tests as passing unless the exact PR-head checks
 passed. If a hosted job remains queued, inspect its Actions status and
