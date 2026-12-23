@@ -370,7 +370,7 @@ them, so each is built with the first item that does:
   about 500 different ones, because it keeps 512 files' metadata in memory.
 - **Signals and terminals:** stopping and continuing processes (job control),
   the timers of `setitimer` that count processor time, `int3` as `SIGTRAP`.
-- **`/dev`, `/proc`, `/sys`:** `ptmx`, changing the working directory to
+- **`/dev`, `/proc`, `/sys`:** changing the working directory to
   `/dev/input` or `/dev/dri`; in `/proc` ([docs/SYS.md](docs/SYS.md)) used processor
   time, `oom_score_adj`, `cgroup`, `ns` and `sys`; `/sys` beyond the screen and input
   devices; changing the working directory to `/proc` or `/sys`, and paths that go on
@@ -411,8 +411,7 @@ and `/proc/self/fd/N` leads to an open file; `O_PATH` for ordinary files is miss
 
 The Wayland compositor weston runs with software drawing, as root, and shows the
 window of a program that keeps drawing (`make debian-test` looks at the screen).
-A keyboard or mouse can be taken away from a program (`EVIOCREVOKE`). Missing:
-virtual terminals.
+A keyboard or mouse can be taken away from a program (`EVIOCREVOKE`).
 
 **Test:** a Wayland compositor (cage or weston) shows a window. This passes in
 QEMU; on the target PC it has not been tried.
