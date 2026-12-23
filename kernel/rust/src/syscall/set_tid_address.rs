@@ -30,14 +30,6 @@ pub(crate) fn replace(address: u64) -> u64 {
     unsafe { core::ptr::replace(core::ptr::addr_of_mut!(KERNEL_USER_CLEAR_CHILD_TID), address) }
 }
 
-/// Host-harness inspection of the current task's registered clear-child-TID address.
-#[cfg(not(target_os = "none"))]
-#[no_mangle]
-pub extern "sysv64" fn kernel_user_clear_child_tid_value() -> u64 {
-    // SAFETY: the host test reads the current task's kernel-owned registration word.
-    unsafe { core::ptr::read_volatile(core::ptr::addr_of!(KERNEL_USER_CLEAR_CHILD_TID)) }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

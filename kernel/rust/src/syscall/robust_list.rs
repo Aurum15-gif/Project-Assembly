@@ -111,14 +111,6 @@ pub extern "sysv64" fn kernel_user_get_robust_list(
     }
 }
 
-/// Host-harness inspection of the current task's registered robust-list head.
-#[cfg(not(target_os = "none"))]
-#[no_mangle]
-pub extern "sysv64" fn kernel_user_robust_list_head_value() -> u64 {
-    // SAFETY: the host tests read the current task's kernel-owned registration word.
-    unsafe { core::ptr::read_volatile(core::ptr::addr_of!(KERNEL_USER_ROBUST_LIST_HEAD)) }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -168,17 +168,6 @@ pub extern "sysv64" fn kernel_user_sigaltstack(new_stack: u64, old_stack: u64) -
     }
 }
 
-/// Host-only entry point that exercises the same state machine with test buffers.
-#[cfg(not(target_os = "none"))]
-#[no_mangle]
-pub extern "sysv64" fn kernel_user_sigaltstack_host(new_stack: u64, old_stack: u64) -> i64 {
-    // SAFETY: the host harness supplies live buffers and serializes these calls.
-    unsafe {
-        let state = &mut *core::ptr::addr_of_mut!(ALTSTACK_STATE);
-        sigaltstack_with_validator(state, new_stack, old_stack, |_, _, _| true)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

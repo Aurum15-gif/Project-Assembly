@@ -318,32 +318,6 @@ pub extern "sysv64" fn kernel_user_signal_handler(signum: u64) -> u64 {
     }
 }
 
-/// Host-harness adapter for rt_sigaction using live process buffers.
-#[cfg(not(target_os = "none"))]
-#[no_mangle]
-pub extern "sysv64" fn kernel_user_rt_sigaction_host(
-    signum: u64, act: u64, oldact: u64, sigset_size: u64,
-) -> i64 {
-    // SAFETY: host tests pass live buffers; the range validator is injected.
-    unsafe {
-        let actions = &mut *core::ptr::addr_of_mut!(SIGNAL_ACTIONS);
-        rt_sigaction_with_validator(actions, signum, act, oldact, sigset_size, |_, _, _| true)
-    }
-}
-
-/// Host-harness adapter for rt_sigprocmask using live process buffers.
-#[cfg(not(target_os = "none"))]
-#[no_mangle]
-pub extern "sysv64" fn kernel_user_rt_sigprocmask_host(
-    how: u64, set: u64, oldset: u64, sigset_size: u64,
-) -> i64 {
-    // SAFETY: host tests pass live buffers; the range validator is injected.
-    unsafe {
-        let mask = &mut *core::ptr::addr_of_mut!(SIGNAL_MASK);
-        rt_sigprocmask_with_validator(mask, how, set, oldset, sigset_size, |_, _, _| true)
-    }
-}
-
 /// `execve` keeps ignored signals and the mask, and forgets handlers.
 #[cfg(target_os = "none")]
 pub(super) fn forget_handlers() {

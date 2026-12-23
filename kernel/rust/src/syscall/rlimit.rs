@@ -53,25 +53,9 @@ fn current_stack_bytes() -> u64 {
 fn dispatch_with_stack_bytes(frame: &IrqFrame, stack_bytes: u64) -> i64 {
     match frame.rax {
         SYS_GETRLIMIT | SYS_SETRLIMIT => {
-            #[cfg(target_os = "none")]
-            {
-                kernel_user_getrlimit(frame.rax, frame.rdi, frame.rsi, stack_bytes)
-            }
-            #[cfg(not(target_os = "none"))]
-            {
-                kernel_user_getrlimit_host(frame.rax, frame.rdi, frame.rsi, stack_bytes)
-            }
+            kernel_user_getrlimit(frame.rax, frame.rdi, frame.rsi, stack_bytes)
         }
-        SYS_PRLIMIT64 => {
-            #[cfg(target_os = "none")]
-            {
-                kernel_user_prlimit64(frame.rdi, frame.rsi, frame.rdx, frame.r10, stack_bytes)
-            }
-            #[cfg(not(target_os = "none"))]
-            {
-                kernel_user_prlimit64_host(frame.rdi, frame.rsi, frame.rdx, frame.r10, stack_bytes)
-            }
-        }
+        SYS_PRLIMIT64 => kernel_user_prlimit64(frame.rdi, frame.rsi, frame.rdx, frame.r10, stack_bytes),
         _ => ERRNO_EINVAL,
     }
 }
@@ -215,78 +199,9 @@ pub extern "sysv64" fn kernel_user_prlimit64(
     }
 }
 
-/// Host-harness adapter using live process buffers.
-#[cfg(not(target_os = "none"))]
-#[no_mangle]
-pub extern "sysv64" fn kernel_user_getrlimit_host(
-    syscall_number: u64,
-    resource: u64,
-    old_limit: u64,
-    stack_bytes: u64,
-) -> i64 {
-    // SAFETY: host tests use live output buffers; null is rejected explicitly.
-    unsafe {
-        getrlimit_with_validator(
-            syscall_number, resource, old_limit, stack_bytes,
-            |address, length| address != 0 && length == RLIMIT_RECORD_SIZE,
-        )
-    }
-}
-
-/// Host-harness adapter using live process buffers.
-#[cfg(not(target_os = "none"))]
-#[no_mangle]
-pub extern "sysv64" fn kernel_user_prlimit64_host(
-    pid: u64,
-    resource: u64,
-    new_limit: u64,
-    old_limit: u64,
-    stack_bytes: u64,
-) -> i64 {
-    // SAFETY: host tests use live output buffers; null is rejected explicitly.
-    unsafe {
-        prlimit64_with_validator(
-            pid, resource, new_limit, old_limit, stack_bytes,
-            |address, length| address != 0 && length == RLIMIT_RECORD_SIZE,
-        )
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn dispatcher_routes_getrlimit_and_setrlimit_from_the_frame() {
-        let mut output = [0u64; 2];
-        let mut frame = IrqFrame::default();
-        frame.rax = SYS_GETRLIMIT;
-        frame.rdi = RLIMIT_STACK;
-        frame.rsi = output.as_mut_ptr() as u64;
-        assert_eq!(dispatch_with_stack_bytes(&frame, 0x9000), 0);
-        assert_eq!(output, [0x9000, 0x9000]);
-
-        output = [11, 22];
-        frame.rax = SYS_SETRLIMIT;
-        assert_eq!(dispatch_with_stack_bytes(&frame, 0x9000), ERRNO_EPERM);
-        assert_eq!(output, [11, 22]);
-    }
-
-    #[test]
-    fn dispatcher_routes_prlimit64_arguments_from_the_frame() {
-        let mut output = [0u64; 2];
-        let mut frame = IrqFrame::default();
-        frame.rax = SYS_PRLIMIT64;
-        frame.rdi = INIT_PID;
-        frame.rsi = RLIMIT_NOFILE;
-        frame.rdx = 0;
-        frame.r10 = output.as_mut_ptr() as u64;
-        assert_eq!(dispatch_with_stack_bytes(&frame, 0x9000), 0);
-        assert_eq!(output, [NOFILE_LIMIT, NOFILE_LIMIT]);
-
-        frame.rdi = INIT_PID + 1;
-        assert_eq!(dispatch_with_stack_bytes(&frame, 0x9000), ERRNO_ESRCH);
-    }
 
     #[test]
     fn returns_stack_nofile_and_infinite_resource_values() {

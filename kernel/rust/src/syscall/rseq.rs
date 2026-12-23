@@ -123,30 +123,6 @@ pub extern "sysv64" fn kernel_user_rseq(
     }
 }
 
-/// Host harness entry point with an injectable range-check result.
-#[cfg(not(target_os = "none"))]
-#[no_mangle]
-pub extern "sysv64" fn kernel_user_rseq_host(
-    pointer: u64,
-    length: u64,
-    flags: u64,
-    signature: u64,
-    range_writable: u64,
-) -> i64 {
-    // SAFETY: host tests pass live aligned buffers when range_writable is true.
-    unsafe {
-        let state = &mut *core::ptr::addr_of_mut!(RSEQ_STATE);
-        rseq_with_validator(
-            state,
-            pointer,
-            length,
-            flags,
-            signature,
-            |address, bytes| range_writable != 0 && address != 0 && bytes >= u64::from(RSEQ_MIN_SIZE),
-        )
-    }
-}
-
 /// A critical section of the program: version and flags, start, length, and
 /// where to go on when it was interrupted.
 #[cfg(any(test, target_os = "none"))]
