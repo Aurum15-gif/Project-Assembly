@@ -886,12 +886,6 @@ fn init_input_bundle_failure_stage(bundle: &InitInputBundle) -> u32 {
     0
 }
 
-/// Validate the main control bundle and copy its trusted pointer values only
-/// after all fixed extents, alignments, overflow and pairwise ranges pass.
-fn init_input_bundle_is_valid(bundle: &InitInputBundle) -> bool {
-    init_input_bundle_failure_stage(bundle) == 0
-}
-
 /// Validate and snapshot the initializer's four primary control pointers and
 /// eight caller-supplied context fields into the bounded scratch frame.
 ///
@@ -1019,8 +1013,6 @@ const SPACE_MAPPING_CAPACITY: u64 = 28;
 const SPACE_MAPPINGS_POINTER: u64 = 32;
 const SPACE_CONTEXT_TARGET_INFO: u64 = 0;
 const SPACE_CONTEXT_ACTIVE_INFO: u64 = 8;
-const SPACE_CONTEXT_RESOLVER: u64 = 16;
-const SPACE_CONTEXT_COOKIE: u64 = 24;
 const REQUEST_ROOT_PHYSICAL: u64 = 32;
 
 #[derive(Clone, Copy)]
@@ -2706,7 +2698,7 @@ struct RegistryRowSnapshot {
 
 /// Add one existing row to the exact-idempotent stack/local registry summary.
 /// A conflicting virtual or physical overlap rejects the entire scan.
-pub fn accumulate_registry_row_matches(
+fn accumulate_registry_row_matches(
     stack: RegistryCandidate,
     cpu_local: RegistryCandidate,
     row: RegistryRowSnapshot,
@@ -2904,18 +2896,17 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_scan_registry_rows(
         };
 
         #[cfg(not(test))]
-        unsafe {
-            ap_trampoline_resources_init_debug_record_registry_row(
-                index as u32,
-                row_address,
-                row.virtual_base,
-                row.physical_base,
-                row.pages,
-                row.owner,
-                row.flags,
-            );
-            ap_trampoline_resources_init_debug_set_stage(82);
-        }
+        ap_trampoline_resources_init_debug_record_registry_row(
+            index as u32,
+            row_address,
+            row.virtual_base,
+            row.physical_base,
+            row.pages,
+            row.owner,
+            row.flags,
+        );
+        #[cfg(not(test))]
+        ap_trampoline_resources_init_debug_set_stage(82);
 
         let Some(updated) = accumulate_registry_row_matches(
             stack_candidate,
@@ -2928,9 +2919,7 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_scan_registry_rows(
         existing = updated;
 
         #[cfg(not(test))]
-        unsafe {
-            ap_trampoline_resources_init_debug_set_stage(84);
-        }
+        ap_trampoline_resources_init_debug_set_stage(84);
 
         index += 1;
     }
@@ -4656,15 +4645,15 @@ mod tests {
     fn input_bundle_requires_the_complete_initializer_frame_inside_the_caller_stack() {
         let mut below = valid_input_bundle_fixture();
         below.frame_address = below.caller_stack_base + PAGE_SIZE - 16;
-        assert!(!init_input_bundle_is_valid(&below));
+        assert_ne!(init_input_bundle_failure_stage(&below), 0);
 
         let mut above = valid_input_bundle_fixture();
         above.frame_address = above.caller_stack_base + 0x4000 - ALIAS_INIT_FRAME_SIZE - 32;
-        assert!(!init_input_bundle_is_valid(&above));
+        assert_ne!(init_input_bundle_failure_stage(&above), 0);
 
         let mut wrapping = valid_input_bundle_fixture();
         wrapping.frame_address = u64::MAX - 0x100;
-        assert!(!init_input_bundle_is_valid(&wrapping));
+        assert_ne!(init_input_bundle_failure_stage(&wrapping), 0);
     }
 
     #[test]
@@ -4691,50 +4680,50 @@ mod tests {
 
     #[test]
     fn init_input_bundle_accepts_valid_disjoint_control_and_context_records() {
-        assert!(init_input_bundle_is_valid(&valid_input_bundle_fixture()));
+        assert_eq!(init_input_bundle_failure_stage(&valid_input_bundle_fixture()), 0);
     }
 
     #[test]
     fn init_input_bundle_rejects_control_aliases_bad_context_and_pointer_geometry() {
         let mut overlap = valid_input_bundle_fixture();
         overlap.transaction = overlap.request + 64;
-        assert!(!init_input_bundle_is_valid(&overlap));
+        assert_ne!(init_input_bundle_failure_stage(&overlap), 0);
 
         let mut invalid_context = valid_input_bundle_fixture();
         invalid_context.context_flags = 0;
-        assert!(!init_input_bundle_is_valid(&invalid_context));
+        assert_ne!(init_input_bundle_failure_stage(&invalid_context), 0);
 
         let mut misaligned_paging = valid_input_bundle_fixture();
         misaligned_paging.active_info += 1;
-        assert!(!init_input_bundle_is_valid(&misaligned_paging));
+        assert_ne!(init_input_bundle_failure_stage(&misaligned_paging), 0);
 
         let mut missing_cpu = valid_input_bundle_fixture();
         missing_cpu.cpu_info = 0;
-        assert!(!init_input_bundle_is_valid(&missing_cpu));
+        assert_ne!(init_input_bundle_failure_stage(&missing_cpu), 0);
 
         let mut missing_resolver = valid_input_bundle_fixture();
         missing_resolver.resolver = 0;
-        assert!(!init_input_bundle_is_valid(&missing_resolver));
+        assert_ne!(init_input_bundle_failure_stage(&missing_resolver), 0);
 
         let mut unaligned_alias = valid_input_bundle_fixture();
         unaligned_alias.local_alias += 1;
-        assert!(!init_input_bundle_is_valid(&unaligned_alias));
+        assert_ne!(init_input_bundle_failure_stage(&unaligned_alias), 0);
 
         let mut too_small_stack = valid_input_bundle_fixture();
         too_small_stack.caller_stack_bytes = PAGE_SIZE;
-        assert!(!init_input_bundle_is_valid(&too_small_stack));
+        assert_ne!(init_input_bundle_failure_stage(&too_small_stack), 0);
 
         let mut unaligned_stack = valid_input_bundle_fixture();
         unaligned_stack.caller_stack_base += 8;
-        assert!(!init_input_bundle_is_valid(&unaligned_stack));
+        assert_ne!(init_input_bundle_failure_stage(&unaligned_stack), 0);
 
         let mut wrapping_stack = valid_input_bundle_fixture();
         wrapping_stack.caller_stack_base = u64::MAX - 0xFFF;
-        assert!(!init_input_bundle_is_valid(&wrapping_stack));
+        assert_ne!(init_input_bundle_failure_stage(&wrapping_stack), 0);
 
         let mut overlapping_context_stack = valid_input_bundle_fixture();
         overlapping_context_stack.caller_stack_base = overlapping_context_stack.context;
-        assert!(!init_input_bundle_is_valid(&overlapping_context_stack));
+        assert_ne!(init_input_bundle_failure_stage(&overlapping_context_stack), 0);
     }
 
     #[test]
@@ -5038,7 +5027,7 @@ mod tests {
         assert!(ranges_disjoint(free.0, free.1, owners.0, owners.1));
         assert!(ranges_disjoint(free.0, free.1, mappings.0, mappings.1));
         assert!(ranges_disjoint(owners.0, owners.1, mappings.0, mappings.1));
-        assert!(!ranges_disjoint(free.0, free.1, (0x1030), 64));
+        assert!(!ranges_disjoint(free.0, free.1, 0x1030, 64));
         assert!(!ranges_disjoint(owners.0, owners.1, owners.0 + 8, 24));
         assert!(!ranges_disjoint(mappings.0, mappings.1, 0x3000, 0));
         assert!(!ranges_disjoint(u64::MAX - 15, 64, mappings.0, mappings.1));

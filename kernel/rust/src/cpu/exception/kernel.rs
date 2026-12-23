@@ -28,16 +28,6 @@ pub static double_fault_test_armed: AtomicU8 = AtomicU8::new(0);
 #[link_section = ".bss.fault_record"]
 static LAST: [AtomicU64; 10] = [const { AtomicU64::new(0) }; 10];
 
-// No GOT references during a CR3 transition.
-macro_rules! address {
-    ($name:path) => {{
-        let ptr: u64;
-        // SAFETY: LEA computes the address of a permanent kernel symbol.
-        unsafe { asm!("lea {}, [rip + {}]", out(reg) ptr, sym $name, options(nostack, nomem, preserves_flags)) };
-        ptr
-    }};
-}
-
 macro_rules! atomic {
     ($name:path, $ty:ty) => {{
         let ptr = address!($name);
@@ -138,7 +128,7 @@ fn fatal(frame: &IrqFrame) -> ! {
         None => {}
     }
     message!(exception_halt_message);
-    let stage = address!(address_space_build_stage) as *const u32;
+    let stage = address!(address_space_build_stage, *const u32);
     loop {
         // Print this CPU's frame even if another CPU also records a fault.
         detail!(VECTOR, frame.vector);

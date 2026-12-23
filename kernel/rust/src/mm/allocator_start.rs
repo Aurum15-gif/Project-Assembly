@@ -7,7 +7,6 @@ use crate::mm::allocator_init::page_allocator_init;
 use crate::mm::page_access::page_access_init;
 use crate::mm::records::PagingInfo;
 use crate::serial::hardware::{arch_serial_write, arch_serial_write_hex64};
-use core::arch::asm;
 use core::ffi::CStr;
 use core::ptr::addr_of;
 
@@ -24,19 +23,6 @@ extern "sysv64" {
     static page_access_info_record: u8;
     static page_access_ranges: u8;
     static paging_info_record: u8;
-}
-
-/// The address of a kernel symbol, without a load from the GOT.
-macro_rules! address {
-    ($symbol:path) => {{
-        let value: u64;
-        // SAFETY: LEA only computes a resident symbol's address.
-        unsafe {
-            asm!("lea {}, [rip + {}]", out(reg) value, sym $symbol,
-                options(nomem, nostack, preserves_flags));
-        }
-        value
-    }};
 }
 
 fn print(text: &'static CStr) {
@@ -70,7 +56,7 @@ pub unsafe extern "sysv64" fn kernel_page_allocator_start() -> u32 {
     }
     print(c"Project Rust: physical page allocator metadata initialized\r\n");
 
-    let paging = address!(paging_info_record) as *const PagingInfo;
+    let paging = address!(paging_info_record, *const PagingInfo);
     // SAFETY: the record is resident and complete.
     let address_bits = unsafe { addr_of!((*paging).virtual_address_bits).read() };
     // SAFETY: the allocator is ready. The check gives back all that it takes.

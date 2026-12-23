@@ -18,11 +18,11 @@ fn run_on(processor: u32, interrupts: bool) {
 
 fn set(lock: u64, owner: u64) {
     paging_smp_host_mutation_lock.0.store(lock, SeqCst);
-    paging_global_mutation_lock_owner.store(owner, SeqCst);
+    PAGING_LOCK_OWNER.store(owner, SeqCst);
 }
 
 fn state() -> (u64, u64) {
-    (paging_smp_host_mutation_lock.0.load(SeqCst), paging_global_mutation_lock_owner.load(SeqCst))
+    (paging_smp_host_mutation_lock.0.load(SeqCst), PAGING_LOCK_OWNER.load(SeqCst))
 }
 
 #[test]

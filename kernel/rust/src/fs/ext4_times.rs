@@ -42,129 +42,34 @@ static mut kernel_tsc_base: u64 = 0;
 #[allow(non_upper_case_globals)]
 static mut kernel_boot_epoch_seconds: u64 = 0;
 
-#[cfg(target_os = "none")]
-macro_rules! kernel_symbol_pointer {
-    ($symbol:ident, $pointer:ty) => {{
-        let address: u64;
-        // SAFETY: RIP-relative LEA forms a flat-image symbol address without a GOT relocation.
-        unsafe {
-            core::arch::asm!(
-                "lea {}, [rip + {}]",
-                out(reg) address,
-                sym $symbol,
-                options(nomem, nostack, preserves_flags)
-            );
-        }
-        address as $pointer
-    }};
-}
-
-#[cfg(target_os = "none")]
 #[inline]
 fn namespace_pointer() -> *mut u8 {
-    kernel_symbol_pointer!(ext4_namespace, *mut u8)
-}
-#[cfg(all(not(target_os = "none"), not(test)))]
-#[inline]
-fn namespace_pointer() -> *mut u8 {
-    // SAFETY: the host harness exports the matching aligned namespace storage.
-    unsafe { core::ptr::addr_of_mut!(ext4_namespace).cast::<u8>() }
-}
-#[cfg(test)]
-#[inline]
-fn namespace_pointer() -> *mut u8 {
-    // SAFETY: unit tests own the aligned namespace backing object.
-    unsafe { core::ptr::addr_of_mut!(ext4_namespace.0).cast::<u8>() }
+    address!(ext4_namespace, *mut u8)
 }
 
-#[cfg(target_os = "none")]
 #[inline]
 fn dirty_rows_pointer() -> *mut u8 {
-    kernel_symbol_pointer!(ext4_snapshot_dirty_rows, *mut u8)
-}
-#[cfg(all(not(target_os = "none"), not(test)))]
-#[inline]
-fn dirty_rows_pointer() -> *mut u8 {
-    // SAFETY: the host harness exports the matching fixed-size dirty-row table.
-    unsafe { core::ptr::addr_of_mut!(ext4_snapshot_dirty_rows).cast::<u8>() }
-}
-#[cfg(test)]
-#[inline]
-fn dirty_rows_pointer() -> *mut u8 {
-    // SAFETY: unit tests own the dirty-row table.
-    unsafe { core::ptr::addr_of_mut!(ext4_snapshot_dirty_rows).cast::<u8>() }
+    address!(ext4_snapshot_dirty_rows, *mut u8)
 }
 
-#[cfg(target_os = "none")]
 #[inline]
 fn snapshot_dirty_pointer() -> *const u8 {
-    kernel_symbol_pointer!(kernel_user_snapshot_dirty, *const u8)
-}
-#[cfg(all(not(target_os = "none"), not(test)))]
-#[inline]
-fn snapshot_dirty_pointer() -> *const u8 {
-    // SAFETY: the host harness exports the matching snapshot-state byte.
-    unsafe { core::ptr::addr_of!(kernel_user_snapshot_dirty) }
-}
-#[cfg(test)]
-#[inline]
-fn snapshot_dirty_pointer() -> *const u8 {
-    // SAFETY: unit tests own this snapshot-state byte.
-    unsafe { core::ptr::addr_of!(kernel_user_snapshot_dirty) }
+    address!(kernel_user_snapshot_dirty, *const u8)
 }
 
-#[cfg(target_os = "none")]
 #[inline]
 fn tsc_hz_pointer() -> *const u64 {
-    kernel_symbol_pointer!(kernel_tsc_hz, *const u64)
-}
-#[cfg(all(not(target_os = "none"), not(test)))]
-#[inline]
-fn tsc_hz_pointer() -> *const u64 {
-    // SAFETY: the BSP timekeeping module or host harness exports this counter.
-    unsafe { core::ptr::addr_of!(kernel_tsc_hz) }
-}
-#[cfg(test)]
-#[inline]
-fn tsc_hz_pointer() -> *const u64 {
-    // SAFETY: unit tests own this clock setting.
-    unsafe { core::ptr::addr_of!(kernel_tsc_hz) }
+    address!(kernel_tsc_hz, *const u64)
 }
 
-#[cfg(target_os = "none")]
 #[inline]
 fn tsc_base_pointer() -> *const u64 {
-    kernel_symbol_pointer!(kernel_tsc_base, *const u64)
-}
-#[cfg(all(not(target_os = "none"), not(test)))]
-#[inline]
-fn tsc_base_pointer() -> *const u64 {
-    // SAFETY: the BSP timekeeping module or host harness exports this counter.
-    unsafe { core::ptr::addr_of!(kernel_tsc_base) }
-}
-#[cfg(test)]
-#[inline]
-fn tsc_base_pointer() -> *const u64 {
-    // SAFETY: unit tests own this clock setting.
-    unsafe { core::ptr::addr_of!(kernel_tsc_base) }
+    address!(kernel_tsc_base, *const u64)
 }
 
-#[cfg(target_os = "none")]
 #[inline]
 fn boot_epoch_pointer() -> *const u64 {
-    kernel_symbol_pointer!(kernel_boot_epoch_seconds, *const u64)
-}
-#[cfg(all(not(target_os = "none"), not(test)))]
-#[inline]
-fn boot_epoch_pointer() -> *const u64 {
-    // SAFETY: the BSP timekeeping module or host harness exports this counter.
-    unsafe { core::ptr::addr_of!(kernel_boot_epoch_seconds) }
-}
-#[cfg(test)]
-#[inline]
-fn boot_epoch_pointer() -> *const u64 {
-    // SAFETY: unit tests own this clock setting.
-    unsafe { core::ptr::addr_of!(kernel_boot_epoch_seconds) }
+    address!(kernel_boot_epoch_seconds, *const u64)
 }
 
 /// Convert the calibrated counter sample to Unix seconds and nanoseconds.
@@ -208,7 +113,7 @@ fn realtime_now() -> Option<(u64, u64)> {
 #[cfg(target_os = "none")]
 pub(super) fn ticks_per_second() -> u64 {
     // SAFETY: startup has written this resident word.
-    unsafe { kernel_symbol_pointer!(kernel_tsc_hz, *const u64).read() }
+    unsafe { address!(kernel_tsc_hz, *const u64).read() }
 }
 
 /// The seconds since 1970, or zero without a clock.

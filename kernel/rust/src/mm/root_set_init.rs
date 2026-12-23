@@ -258,18 +258,6 @@ mod kernel {
         fn paging_resolve_uefi_identity(page: u64, context: u64) -> u64;
     }
 
-    macro_rules! address_of {
-        ($symbol:ident) => {{
-            let address: u64;
-            // SAFETY: computes a RIP-relative address; no memory access.
-            unsafe {
-                core::arch::asm!("lea {}, [rip + {}]", out(reg) address, sym $symbol,
-                    options(nomem, nostack, preserves_flags));
-            }
-            address
-        }};
-    }
-
     struct Kernel;
 
     impl InitPlatform for Kernel {
@@ -286,17 +274,17 @@ mod kernel {
         }
 
         fn mutation_lock_held(&self) -> bool {
-            let lock = address_of!(paging_global_mutation_lock) as *const u64;
+            let lock = address!(paging_global_mutation_lock, *const u64);
             // SAFETY: the global mutation lock word.
             unsafe { core::ptr::read_volatile(lock) != 0 }
         }
 
         fn uefi_resolver(&self) -> u64 {
-            address_of!(paging_resolve_uefi_identity)
+            address!(paging_resolve_uefi_identity)
         }
 
         fn uefi_owner_validator(&self) -> u64 {
-            address_of!(paging_validate_uefi_table_owner)
+            address!(paging_validate_uefi_table_owner)
         }
     }
 

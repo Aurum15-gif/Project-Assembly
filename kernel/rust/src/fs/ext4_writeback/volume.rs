@@ -2,17 +2,20 @@
 
 use super::{inode::Inode, intact, Refusal, Result};
 use super::super::ext4_checksum;
-use super::super::ext4_extents::{call_read, map_extent_block, read_inode_record, InodeReader, ReadFn, MAP_HOLE};
-use super::super::ext4_rows::kernel_symbol_pointer;
+use super::super::ext4_extents::{call_read, map_extent_block, read_inode_record, InodeReader, MAP_HOLE};
 
 const CHECKSUM_CRC32C: u8 = 1;
 pub(crate) const RO_COMPAT_METADATA_CSUM: u32 = 0x400;
+
+#[cfg(target_os = "none")]
+use crate::bus::nvme::kernel::ext4_cached_read_block;
+#[cfg(not(target_os = "none"))]
+use crate::ext4_cached_read_block;
 
 extern "sysv64" {
     static mut ext4_inode_reader: InodeReader;
     static mut ext4_gdt_block: [u8; 4096];
     static mut ext4_checksum_type: u8;
-    fn ext4_cached_read_block(page: *mut u8, block: u64) -> i32;
     /// The mapped controller registers, or zero without a usable device.
     fn ext4_device_registers() -> u64;
     fn ext4_device_read(page: *mut u8, block: u64, registers: u64) -> u32;
@@ -51,22 +54,6 @@ pub(crate) struct Volume {
     pub(crate) seed: u32,
 }
 
-fn cached_reader() -> ReadFn {
-    #[cfg(target_os = "none")]
-    {
-        let reader: ReadFn;
-        // SAFETY: LEA forms the address of a function with exactly this ABI,
-        // without a load from a GOT the flat image does not have.
-        unsafe {
-            core::arch::asm!("lea {}, [rip + {}]", out(reg) reader, sym ext4_cached_read_block,
-                options(nomem, nostack, preserves_flags));
-        }
-        reader
-    }
-    #[cfg(not(target_os = "none"))]
-    { ext4_cached_read_block }
-}
-
 /// The size of the filesystem and what is left, in blocks and inodes.
 #[cfg(target_os = "none")]
 pub(crate) struct Space {
@@ -88,7 +75,7 @@ impl Space {
     pub(crate) fn now() -> Result<Self> {
         const START: usize = 1024;
         let volume = Volume::open()?;
-        let page = kernel_symbol_pointer!(SUPERBLOCK, *mut Page);
+        let page = address!(SUPERBLOCK, *mut Page);
         // SAFETY: only this function uses the page, and system calls run one at
         // a time.
         let page = unsafe { &mut *page };
@@ -122,7 +109,7 @@ impl Volume {
         // SAFETY: this only reads the published device record.
         let registers = unsafe { ext4_device_registers() };
         intact(registers != 0)?;
-        let reader = kernel_symbol_pointer!(ext4_inode_reader, *const InodeReader);
+        let reader = address!(ext4_inode_reader, *const InodeReader);
         // SAFETY: the mount filled this resident record.
         let reader = unsafe { reader.read() };
         intact(matches!(reader.block_size, 1024 | 2048 | 4096))?;
@@ -140,7 +127,7 @@ impl Volume {
 
     /// Whether metadata has the CRC32C checksums that this writer updates.
     pub(crate) fn checksummed(&self, features: u32) -> bool {
-        let kind = kernel_symbol_pointer!(ext4_checksum_type, *const u8);
+        let kind = address!(ext4_checksum_type, *const u8);
         // SAFETY: a resident byte set by the mount.
         features & RO_COMPAT_METADATA_CSUM != 0 && unsafe { kind.read() } == CHECKSUM_CRC32C
     }
@@ -157,7 +144,7 @@ impl Volume {
         }
         // SAFETY: the page is an exclusive, aligned transfer buffer, and the
         // reader gets the registers that it expects.
-        intact(unsafe { call_read(page.0.as_mut_ptr(), block, cached_reader(), self.registers) } == 0)
+        intact(unsafe { call_read(page.0.as_mut_ptr(), block, ext4_cached_read_block, self.registers) } == 0)
     }
 
     /// Begin to write one page of memory, which need not be a reference: a
@@ -224,7 +211,7 @@ impl Volume {
         // cached reader follows the callback contract with these registers.
         let mapped = unsafe {
             map_extent_block(record, u64::from(logical), self.block_count, self.block_size,
-                             Some(cached_reader()), self.registers)
+                             Some(ext4_cached_read_block), self.registers)
         };
         match mapped {
             MAP_HOLE => Ok(None),
@@ -234,12 +221,12 @@ impl Volume {
 
     /// Read an inode and leave its whole table block in `page`.
     pub(crate) fn load_inode(&self, number: u32, page: &mut Page) -> Result<Inode> {
-        let reader = kernel_symbol_pointer!(ext4_inode_reader, *mut InodeReader);
-        let descriptors = kernel_symbol_pointer!(ext4_gdt_block, *mut u8);
+        let reader = address!(ext4_inode_reader, *mut InodeReader);
+        let descriptors = address!(ext4_gdt_block, *mut u8);
         // SAFETY: the serialized writer owns the reader and its descriptor
         // page. Both transfer pages are aligned and distinct.
         let (offset, block) = unsafe {
-            let offset = read_inode_record(number, &mut *reader, Some(cached_reader()), descriptors,
+            let offset = read_inode_record(number, &mut *reader, Some(ext4_cached_read_block), descriptors,
                                            page.0.as_mut_ptr(), self.registers);
             (offset, (*reader).disk_block)
         };

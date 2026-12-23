@@ -62,16 +62,6 @@ extern "C" {
     static mut kernel_process_address_space_build_info: KernelMapBuildInfo;
 }
 
-// Keep callback and external data addresses PC-relative in the flat image.
-macro_rules! address {
-    ($symbol:path) => {{
-        let ptr: u64;
-        // SAFETY: LEA only computes a resident symbol's address.
-        unsafe { asm!("lea {}, [rip + {}]", out(reg) ptr, sym $symbol, options(nomem, nostack, preserves_flags)) };
-        ptr
-    }};
-}
-
 #[repr(C, align(16))]
 struct Workspace {
     paging: PagingInfo,
@@ -131,7 +121,7 @@ macro_rules! word {
 }
 
 pub(super) fn state_ptr() -> *mut ProcessState {
-    address!(kernel_elf64_process_state) as *mut ProcessState
+    address!(kernel_elf64_process_state, *mut ProcessState)
 }
 
 fn stage(value: u32) {
@@ -836,7 +826,7 @@ pub unsafe extern "sysv64" fn kernel_elf64_build_process_kernel_mappings(
     // Clone and retarget the direct-map installer. The original active-root
     // installer and its lock/resolver state remain untouched.
     let mut direct_edit = unsafe {
-        ptr::read(address!(direct_map_edit_context) as *const PagingEditContext)
+        ptr::read(address!(direct_map_edit_context, *const PagingEditContext))
     };
     direct_edit.target_cookie = resolver.plan_info;
     direct_edit.paging_info = paging;
@@ -845,7 +835,7 @@ pub unsafe extern "sysv64" fn kernel_elf64_build_process_kernel_mappings(
     unsafe { ptr::write(direct_edit_address as *mut PagingEditContext, direct_edit) };
 
     let mut direct_commit = unsafe {
-        ptr::read(address!(direct_map_commit_context) as *const PagingCommitContext)
+        ptr::read(address!(direct_map_commit_context, *const PagingCommitContext))
     };
     direct_commit.edit_context = direct_edit_address;
     direct_commit.active_paging_info = active_address;
@@ -856,7 +846,7 @@ pub unsafe extern "sysv64" fn kernel_elf64_build_process_kernel_mappings(
     unsafe { ptr::write(direct_commit_address as *mut PagingCommitContext, direct_commit) };
 
     let mut direct_install = unsafe {
-        ptr::read(address!(direct_map_install_context) as *const DirectMapInstallContext)
+        ptr::read(address!(direct_map_install_context, *const DirectMapInstallContext))
     };
     direct_install.target_paging_info = paging;
     direct_install.edit_context = direct_edit_address;
@@ -870,7 +860,7 @@ pub unsafe extern "sysv64" fn kernel_elf64_build_process_kernel_mappings(
     // Clone and retarget the boot-continuity installer to the same root and
     // table-allocation journal used by the direct-map transaction.
     let mut boot_edit = unsafe {
-        ptr::read(address!(boot_map_edit_context) as *const PagingEditContext)
+        ptr::read(address!(boot_map_edit_context, *const PagingEditContext))
     };
     boot_edit.paging_info = paging;
     boot_edit.table_resolver = address!(direct_map_resolve_table);
@@ -878,7 +868,7 @@ pub unsafe extern "sysv64" fn kernel_elf64_build_process_kernel_mappings(
     unsafe { ptr::write(boot_edit_address as *mut PagingEditContext, boot_edit) };
 
     let mut boot_commit = unsafe {
-        ptr::read(address!(boot_map_commit_context) as *const PagingCommitContext)
+        ptr::read(address!(boot_map_commit_context, *const PagingCommitContext))
     };
     boot_commit.edit_context = boot_edit_address;
     boot_commit.active_paging_info = active_address;
@@ -889,7 +879,7 @@ pub unsafe extern "sysv64" fn kernel_elf64_build_process_kernel_mappings(
     unsafe { ptr::write(boot_commit_address as *mut PagingCommitContext, boot_commit) };
 
     let mut boot_map = unsafe {
-        ptr::read(address!(boot_map_context_record) as *const ProcessBootMapContext)
+        ptr::read(address!(boot_map_context_record, *const ProcessBootMapContext))
     };
     boot_map.target_paging_info = paging;
     boot_map.direct_map_install_info = direct_info_address;
@@ -901,7 +891,7 @@ pub unsafe extern "sysv64" fn kernel_elf64_build_process_kernel_mappings(
     unsafe { ptr::write(boot_context_address as *mut ProcessBootMapContext, boot_map) };
 
     let mut mapping_owner = unsafe {
-        ptr::read(address!(address_space_mapping_owner_context_record) as *const MappingOwnerContext)
+        ptr::read(address!(address_space_mapping_owner_context_record, *const MappingOwnerContext))
     };
     mapping_owner.boot_map_context = boot_context_address;
     unsafe { ptr::write(owner_address as *mut MappingOwnerContext, mapping_owner) };
@@ -941,11 +931,11 @@ pub unsafe extern "sysv64" fn kernel_elf64_build_process_kernel_mappings(
     };
     unsafe {
         ptr::write(
-            address!(kernel_process_address_space_build_info) as *mut KernelMapBuildInfo,
+            address!(kernel_process_address_space_build_info, *mut KernelMapBuildInfo),
             build_snapshot,
         );
         ptr::write(
-            address!(kernel_process_direct_map_install_info) as *mut DirectMapInstallInfo,
+            address!(kernel_process_direct_map_install_info, *mut DirectMapInstallInfo),
             direct_snapshot,
         );
     }

@@ -100,16 +100,7 @@ impl Node {
 
     fn changed(&self) -> Option<&'static mut Option<Attributes>> {
         let index = self.index()?;
-        #[cfg(target_os = "none")]
-        let table: *mut [Option<Attributes>; NODES.len()];
-        #[cfg(target_os = "none")]
-        // SAFETY: LEA only computes a resident symbol's address.
-        unsafe {
-            core::arch::asm!("lea {}, [rip + {}]", out(reg) table, sym CHANGED,
-                options(nomem, nostack, preserves_flags));
-        }
-        #[cfg(not(target_os = "none"))]
-        let table = core::ptr::addr_of_mut!(CHANGED);
+        let table = address!(CHANGED, *mut [Option<Attributes>; NODES.len()]);
         // SAFETY: system calls run one at a time, and each use of the entry
         // ends before the next one starts.
         unsafe { (*table).get_mut(index) }
@@ -194,7 +185,7 @@ impl Node {
 
     /// `chmod` and `chown`.
     #[cfg(not(test))]
-    pub fn change(&self, change: ext4_permissions::AttributeChange) -> Result<(), i64> {
+    pub(crate) fn change(&self, change: ext4_permissions::AttributeChange) -> Result<(), i64> {
         use ext4_permissions::AttributeChange::{Mode, Owner};
         const EPERM: i64 = -1;
         let mut new = self.attributes();

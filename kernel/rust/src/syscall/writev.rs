@@ -95,27 +95,10 @@ unsafe extern "C" {
 unsafe extern "sysv64" {
 }
 
-#[cfg(all(not(test), target_os = "none"))]
+#[cfg(not(test))]
 #[inline]
 fn write_count_pointer() -> *mut u64 {
-    let address: u64;
-    // SAFETY: RIP-relative LEA forms the fixed flat-image counter address.
-    unsafe {
-        core::arch::asm!(
-            "lea {}, [rip + {}]",
-            out(reg) address,
-            sym kernel_user_write_count,
-            options(nomem, nostack, preserves_flags)
-        );
-    }
-    address as *mut u64
-}
-
-#[cfg(all(not(test), not(target_os = "none")))]
-#[inline]
-fn write_count_pointer() -> *mut u64 {
-    // SAFETY: the native harness exports this writable diagnostic counter.
-    unsafe { ptr::addr_of_mut!(kernel_user_write_count) }
+    address!(kernel_user_write_count, *mut u64)
 }
 
 #[cfg(not(test))]

@@ -34,7 +34,7 @@ pub(crate) use pool::{Memory, MEMORY_BYTES};
 
 use super::ext4_growth::{page_marks, CACHE_BYTES};
 use super::ext4_rows::{
-    dirty, ext4_namespace, ext4_snapshot_dirty_rows, ext4_writeback_failed, kernel_symbol_pointer,
+    dirty, ext4_namespace, ext4_snapshot_dirty_rows, ext4_writeback_failed, 
     kernel_user_snapshot_dirty, node as field, r32, r64, w64, KIND_DIRECTORY, KIND_SYMLINK, MAX_NODES,
     NAMESPACE_COUNT, NAMESPACE_NODES, NAMESPACE_TIMES, NODE_SIZE, NODE_TIMES_BYTES,
 };
@@ -171,8 +171,8 @@ static mut EXT4_LEAST_SIZES: [u32; ROWS] = [u32::MAX; ROWS];
 pub(crate) unsafe fn give_memory(address: u64) {
     // SAFETY: resident records that only system calls use later.
     unsafe {
-        kernel_symbol_pointer!(STATE, *mut State).write(FIRST);
-        kernel_symbol_pointer!(MEMORY, *mut u64).write(address);
+        address!(STATE, *mut State).write(FIRST);
+        address!(MEMORY, *mut u64).write(address);
     }
 }
 
@@ -185,7 +185,7 @@ pub(super) unsafe fn note_size(index: usize, size: u32) {
     if index < ROWS {
         // SAFETY: just checked.
         unsafe {
-            let least = kernel_symbol_pointer!(EXT4_LEAST_SIZES, *mut u32).add(index);
+            let least = address!(EXT4_LEAST_SIZES, *mut u32).add(index);
             least.write(least.read().min(size));
         }
     }
@@ -198,7 +198,7 @@ pub(super) unsafe fn note_size(index: usize, size: u32) {
 pub(super) unsafe fn forget_size(index: usize) {
     if index < ROWS {
         // SAFETY: just checked.
-        unsafe { kernel_symbol_pointer!(EXT4_LEAST_SIZES, *mut u32).add(index).write(u32::MAX) };
+        unsafe { address!(EXT4_LEAST_SIZES, *mut u32).add(index).write(u32::MAX) };
     }
 }
 
@@ -242,7 +242,7 @@ impl Row {
 
     fn marks(&self) -> *mut u8 {
         // SAFETY: the index is below the number of rows.
-        unsafe { kernel_symbol_pointer!(ext4_snapshot_dirty_rows, *mut u8).add(self.index) }
+        unsafe { address!(ext4_snapshot_dirty_rows, *mut u8).add(self.index) }
     }
     fn dirty(&self) -> u8 {
         // SAFETY: see above.
@@ -268,7 +268,7 @@ impl Row {
 
     fn least_size(&self) -> *mut u32 {
         // SAFETY: the index is below the number of rows.
-        unsafe { kernel_symbol_pointer!(EXT4_LEAST_SIZES, *mut u32).add(self.index) }
+        unsafe { address!(EXT4_LEAST_SIZES, *mut u32).add(self.index) }
     }
 
     /// The marks of the row's pages from this block on, if its contents are in
@@ -287,7 +287,7 @@ impl Row {
 }
 
 fn namespace() -> u64 {
-    kernel_symbol_pointer!(ext4_namespace, *const u8) as u64
+    address!(ext4_namespace, *const u8) as u64
 }
 
 fn arena() -> u64 {
@@ -807,27 +807,27 @@ fn remove_sockets(names: &mut [u8; BLOCK]) -> bool {
 fn state() -> &'static mut State {
     // SAFETY: the writer runs in system calls, one step at a time, and no
     // reference outlives its step.
-    unsafe { &mut *kernel_symbol_pointer!(STATE, *mut State) }
+    unsafe { &mut *address!(STATE, *mut State) }
 }
 
 fn snapshot_state() -> u8 {
     // SAFETY: a resident byte.
-    unsafe { kernel_symbol_pointer!(kernel_user_snapshot_dirty, *const u8).read_volatile() }
+    unsafe { address!(kernel_user_snapshot_dirty, *const u8).read_volatile() }
 }
 
 fn set_state(value: u8) {
     // SAFETY: a resident byte.
-    unsafe { kernel_symbol_pointer!(kernel_user_snapshot_dirty, *mut u8).write_volatile(value) }
+    unsafe { address!(kernel_user_snapshot_dirty, *mut u8).write_volatile(value) }
 }
 
 /// The error of every save from now on, if there is one.
 pub(super) fn refusal() -> Option<i64> {
     // SAFETY: a resident byte.
-    if unsafe { kernel_symbol_pointer!(ext4_writeback_failed, *const u8).read_volatile() } != 0 {
+    if unsafe { address!(ext4_writeback_failed, *const u8).read_volatile() } != 0 {
         return Some(EIO);
     }
     // SAFETY: a resident word.
-    let has_memory = unsafe { kernel_symbol_pointer!(MEMORY, *const u64).read() } != 0;
+    let has_memory = unsafe { address!(MEMORY, *const u64).read() } != 0;
     (snapshot_state() == 1 || !has_memory).then_some(EOPNOTSUPP)
 }
 
@@ -920,7 +920,7 @@ pub(super) unsafe fn step(held: &Held, now: u32) {
         state.begin();
     }
     // SAFETY: the owner of the memory gave it to the writer alone.
-    let memory = unsafe { kernel_symbol_pointer!(MEMORY, *const u64).read() } as *mut Memory;
+    let memory = unsafe { address!(MEMORY, *const u64).read() } as *mut Memory;
     // SAFETY: as above, and it is not zero; the rest is the caller's contract.
     let result = unsafe { state.step(&mut *memory, held, now) };
     match result {
@@ -933,7 +933,7 @@ pub(super) unsafe fn step(held: &Held, now: u32) {
         Err(Refusal::Damaged) => {
             state.phase = Phase::Idle;
             // SAFETY: a resident byte.
-            unsafe { kernel_symbol_pointer!(ext4_writeback_failed, *mut u8).write_volatile(1) };
+            unsafe { address!(ext4_writeback_failed, *mut u8).write_volatile(1) };
         }
     }
 }

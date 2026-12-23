@@ -63,35 +63,19 @@ fn read_tsc() -> u64 {
     (u64::from(high) << 32) | u64::from(low)
 }
 
-macro_rules! global_u64_pointer {
-    ($symbol:ident) => {{
-        let address: u64;
-        // SAFETY: RIP-relative LEA forms a flat-image address without a GOT relocation.
-        unsafe {
-            core::arch::asm!(
-                "lea {}, [rip + {}]",
-                out(reg) address,
-                sym $symbol,
-                options(nomem, nostack, preserves_flags)
-            );
-        }
-        address as *mut u64
-    }};
-}
-
 #[inline]
 fn tsc_hz_pointer() -> *mut u64 {
-    global_u64_pointer!(kernel_tsc_hz)
+    address!(kernel_tsc_hz, *mut u64)
 }
 
 #[inline]
 fn tsc_base_pointer() -> *mut u64 {
-    global_u64_pointer!(kernel_tsc_base)
+    address!(kernel_tsc_base, *mut u64)
 }
 
 #[inline]
 fn boot_epoch_pointer() -> *mut u64 {
-    global_u64_pointer!(kernel_boot_epoch_seconds)
+    address!(kernel_boot_epoch_seconds, *mut u64)
 }
 
 /// TSC cycles that one 50 ms interval of the PIT takes at least and at most.

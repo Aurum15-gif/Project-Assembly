@@ -10,18 +10,6 @@ const EOPNOTSUPP: i64 = -95;
 const CAP_SYS_RAWIO: u64 = 1 << 17;
 const IOPORT_LIMIT: u64 = 65_536;
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct CapabilityRegisters {
-    effective: u64,
-    permitted: u64,
-}
-
-#[cfg(not(test))]
-unsafe extern "sysv64" {
-    fn kernel_user_caps_load() -> CapabilityRegisters;
-}
-
 fn port_access_result(load_effective: impl FnOnce() -> u64) -> i64 {
     if load_effective() & CAP_SYS_RAWIO == 0 {
         EPERM
@@ -67,11 +55,7 @@ fn ioperm_result(
 #[cfg(not(test))]
 #[no_mangle]
 pub extern "sysv64" fn kernel_user_iopl_compat(level: u64) -> i64 {
-    iopl_result(level, || {
-        // SAFETY: the syscall runs in the current serialized task context and
-        // kernel_user_caps_load returns the live effective capability mask.
-        unsafe { kernel_user_caps_load().effective }
-    })
+    iopl_result(level, super::credentials::current_effective_capabilities)
 }
 
 /// SysV adapter used by the syscall dispatcher.
@@ -82,11 +66,7 @@ pub extern "sysv64" fn kernel_user_ioperm_compat(
     count: u64,
     turn_on: u64,
 ) -> i64 {
-    ioperm_result(from, count, turn_on, || {
-        // SAFETY: the syscall runs in the current serialized task context and
-        // kernel_user_caps_load returns the live effective capability mask.
-        unsafe { kernel_user_caps_load().effective }
-    })
+    ioperm_result(from, count, turn_on, super::credentials::current_effective_capabilities)
 }
 
 #[cfg(test)]

@@ -142,12 +142,7 @@ pub unsafe extern "sysv64" fn pcie_ecam_authorize_resource(ctx: *const AuthConte
     use super::pcie_ecam_uc::pcie_ecam_validate_uc_aperture;
     use crate::direct_call::direct_call;
 
-    let guard: u64;
-    // SAFETY: obtain the concrete callback address with a PC-relative relocation.
-    unsafe {
-        core::arch::asm!("lea {}, [rip + {}]", out(reg) guard, sym paging_alias_guard_callback,
-                         options(nomem, nostack, preserves_flags));
-    }
+    let guard = address!(paging_alias_guard_callback);
     // SAFETY: the caller guarantees resident records and stable configuration.
     let Some((c, base, len)) = (unsafe { preflight(ctx, guard) }) else { return 1 };
     // SAFETY: preflight bounded the records and selected aperture. The caller

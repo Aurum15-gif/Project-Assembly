@@ -50,18 +50,6 @@ static mut NEEDED_BLOCK: u64 = 0;
 #[link_section = ".bss.thread_state"]
 static mut DISK_ATTEMPTS: u32 = 0;
 
-macro_rules! address {
-    ($symbol:path) => {{
-        let value: u64;
-        // SAFETY: LEA only computes a resident symbol's address.
-        unsafe {
-            asm!("lea {}, [rip + {}]", out(reg) value, sym $symbol,
-                options(nomem, nostack, preserves_flags));
-        }
-        value
-    }};
-}
-
 /// The root the first process was loaded into. The paging code knows only this
 /// one, so it stays until the first process ends.
 fn first_root() -> u64 {
@@ -157,7 +145,7 @@ const _: () = assert!(size_of::<Registers>() <= PAGE as usize);
 pub(super) fn table() -> &'static mut Table {
     // SAFETY: system calls run one at a time with interrupts off. Every
     // caller finishes with this reference before another one is taken.
-    let table = unsafe { &mut *(address!(TABLE) as *mut Table) };
+    let table = unsafe { &mut *(address!(TABLE, *mut Table)) };
     if !table.is_ready() {
         table.reset();
     }
@@ -166,12 +154,12 @@ pub(super) fn table() -> &'static mut Table {
 
 pub(super) fn request(value: Request) {
     // SAFETY: only the system call in progress uses this word.
-    unsafe { (address!(REQUEST) as *mut Request).write(value) }
+    unsafe { (address!(REQUEST, *mut Request)).write(value) }
 }
 
 fn take_request() -> Request {
     // SAFETY: as for `request`.
-    let value = unsafe { (address!(REQUEST) as *const Request).read() };
+    let value = unsafe { (address!(REQUEST, *const Request)).read() };
     request(Request::None);
     value
 }
@@ -343,7 +331,7 @@ pub fn maps_private_file(node_index: u16) -> bool {
 }
 
 /// The records of the running process. `None` if there is no memory for them.
-pub fn records() -> Option<&'static mut Records> {
+pub(crate) fn records() -> Option<&'static mut Records> {
     let process = table().current_mut()?;
     if process.records == 0 {
         process.records = memory::zero_frame();
@@ -357,7 +345,7 @@ pub fn records() -> Option<&'static mut Records> {
 }
 
 /// The records of any living process.
-pub fn records_of(process: &Process) -> Option<&'static Records> {
+pub(crate) fn records_of(process: &Process) -> Option<&'static Records> {
     // SAFETY: as for `records`.
     (process.records != 0).then(|| unsafe { &*(memory::alias(process.records) as *const Records) })
 }
@@ -441,7 +429,7 @@ pub fn note_change() {
 /// begins. It keeps its value while the call is made again.
 pub fn wait_word() -> &'static mut u64 {
     // SAFETY: the running thread's own word, used by one call at a time.
-    unsafe { &mut *(address!(WAIT_END) as *mut u64) }
+    unsafe { &mut *(address!(WAIT_END, *mut u64)) }
 }
 
 /// Make this system call again after others had their turn.
@@ -458,12 +446,12 @@ pub fn wait_for_disk() {
 /// Keep which block the running thread needs before it can go on.
 pub fn need_block(block: u64) {
     // SAFETY: the BSP owns the word.
-    unsafe { (address!(NEEDED_BLOCK) as *mut u64).write(block) };
+    unsafe { (address!(NEEDED_BLOCK, *mut u64)).write(block) };
 }
 
 fn needed_block() -> u64 {
     // SAFETY: as above.
-    unsafe { (address!(NEEDED_BLOCK) as *const u64).read() }
+    unsafe { (address!(NEEDED_BLOCK, *const u64)).read() }
 }
 
 /// See which blocks have arrived. Returns whether a thread waits to use one.
@@ -478,13 +466,13 @@ fn note_arrivals(table: &mut Table) -> bool {
 /// How often the running thread has asked the disk for what it needs now.
 pub fn disk_attempts() -> &'static mut u32 {
     // SAFETY: the running thread's own word, used by one read at a time.
-    unsafe { &mut *(address!(DISK_ATTEMPTS) as *mut u32) }
+    unsafe { &mut *(address!(DISK_ATTEMPTS, *mut u32)) }
 }
 
 /// Make this system call again when something has changed, for at most this
 /// many ticks since it first waited. Returns false once they have passed.
 pub fn wait_for(ticks: Option<u64>) -> bool {
-    let word = address!(WAIT_END) as *mut u64;
+    let word = address!(WAIT_END, *mut u64);
     let now = time();
     // SAFETY: the running process's own word.
     let end = unsafe {
@@ -691,12 +679,12 @@ pub fn finish_call(frame: &mut IrqFrame, number: u64, ended: bool) -> Next {
     };
     if !ended && !matches!(wanted, Request::Again(_) | Request::Disk(_)) {
         // SAFETY: the running process's own word.
-        unsafe { (address!(WAIT_END) as *mut u64).write(0) };
+        unsafe { (address!(WAIT_END, *mut u64)).write(0) };
         signal_state::restore_mask();
         table.changes = table.changes.wrapping_add(1);
     }
     // SAFETY: only this function uses the word.
-    let started = unsafe { (address!(TURN_START) as *const u64).read() };
+    let started = unsafe { (address!(TURN_START, *const u64)).read() };
     let may_go_on = matches!(wanted, Request::None) && time().wrapping_sub(started) < TURN;
     go_on(table, frame, fate, may_go_on)
 }
@@ -707,7 +695,7 @@ pub fn finish_call(frame: &mut IrqFrame, number: u64, ended: bool) -> Next {
 pub fn end_turn(frame: &mut IrqFrame) -> Next {
     rseq::leave_sequence(frame);
     // SAFETY: only `go_on` changes the word.
-    let started = unsafe { (address!(TURN_START) as *const u64).read() };
+    let started = unsafe { (address!(TURN_START, *const u64)).read() };
     let table = table();
     let least = if !table.is_ahead_of_turn() && note_arrivals(table) { TURN / 32 } else { TURN / 2 };
     go_on(table, frame, Ok(State::Ready), time().wrapping_sub(started) < least)
@@ -863,7 +851,7 @@ fn go_on(
             core::hint::spin_loop();
         };
         // SAFETY: as above.
-        unsafe { (address!(TURN_START) as *mut u64).write(time()) };
+        unsafe { (address!(TURN_START, *mut u64)).write(time()) };
         may_go_on = true;
         let next = table.current();
         if next.thread != running.thread || !parked {
@@ -893,7 +881,7 @@ fn go_on(
 /// Copy what others need to know about the running process into the table.
 fn publish(process: &mut Process) {
     // SAFETY: the running process's own word.
-    process.directory = unsafe { (address!(kernel_user_cwd_node) as *const u64).read() };
+    process.directory = unsafe { (address!(kernel_user_cwd_node, *const u64)).read() };
     [process.real_user, _, process.saved_user] = credentials::users();
     process.blocked = signal_state::blocked();
     process.forgets_children = signal_state::forgets_children();

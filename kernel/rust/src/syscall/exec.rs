@@ -124,6 +124,7 @@ mod kernel {
     use crate::elf64::reserves::append_process_reserves;
     use crate::elf64::script::parse_bytes;
     use crate::mm::user_memory::{kernel as memory, Access, Error};
+    use super::super::getrandom::kernel_word;
     use crate::process::kernel as process;
     use super::super::mapping::Records;
 
@@ -162,21 +163,6 @@ mod kernel {
         static mut kernel_user_mmap_base: u64;
         static mut kernel_user_mmap_limit: u64;
         static mut kernel_user_stack_bytes: u64;
-    }
-    extern "sysv64" {
-        fn kernel_random_qword() -> u64;
-    }
-
-    macro_rules! address {
-        ($symbol:path) => {{
-            let value: u64;
-            // SAFETY: LEA only computes a resident symbol's address.
-            unsafe {
-                core::arch::asm!("lea {}, [rip + {}]", out(reg) value, sym $symbol,
-                    options(nomem, nostack, preserves_flags));
-            }
-            value
-        }};
     }
 
     /// A page of kernel memory, freed at the end of its scope.
@@ -376,8 +362,7 @@ mod kernel {
     }
 
     fn random() -> [u8; 16] {
-        // SAFETY: a leaf function without arguments.
-        let (low, high) = unsafe { (kernel_random_qword(), kernel_random_qword()) };
+        let (low, high) = (kernel_word(), kernel_word());
         (u128::from(high) << 64 | u128::from(low)).to_le_bytes()
     }
 
@@ -391,7 +376,7 @@ mod kernel {
             return Err(EINVAL);
         }
         // SAFETY: system calls run one at a time, and none is nested.
-        let strings = unsafe { &mut *(address!(NEW_STRINGS) as *mut Strings) };
+        let strings = unsafe { &mut *(address!(NEW_STRINGS, *mut Strings)) };
         strings.clear();
         let name = user_string(strings, path)?;
         let row = if stored(strings, name)?.is_empty() && flags & AT_EMPTY_PATH != 0 {
@@ -472,7 +457,7 @@ mod kernel {
         // SAFETY: resident records; only system calls change the ids.
         let (ids, hwcap) = unsafe {
             ((address!(kernel_user_ids) as *const [u32; 6]).read_volatile(),
-                core::ptr::addr_of!((*(address!(cpu_info_record) as *const CpuInfo)).leaf1_edx)
+                core::ptr::addr_of!((*(address!(cpu_info_record, *const CpuInfo))).leaf1_edx)
                     .read_volatile())
         };
         let pointers = strings.pointers.as_ptr() as u64;

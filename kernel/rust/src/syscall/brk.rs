@@ -16,63 +16,21 @@ extern "C" {
     static mut kernel_user_heap_limit: u64;
 }
 
-#[cfg(all(not(test), target_os = "none"))]
-macro_rules! kernel_symbol_pointer {
-    ($symbol:ident) => {{
-        let address: u64;
-        // SAFETY: RIP-relative LEA materializes a flat-image symbol without a GOT relocation.
-        unsafe {
-            core::arch::asm!(
-                "lea {}, [rip + {}]",
-                out(reg) address,
-                sym $symbol,
-                options(nomem, nostack, preserves_flags)
-            );
-        }
-        address as *const u64
-    }};
-}
-
-#[cfg(all(not(test), target_os = "none"))]
+#[cfg(not(test))]
 #[inline]
 fn heap_base_pointer() -> *const u64 {
-    kernel_symbol_pointer!(kernel_user_heap_base)
+    address!(kernel_user_heap_base, *const u64)
 }
 
-#[cfg(all(not(test), target_os = "none"))]
+#[cfg(not(test))]
 #[inline]
 fn heap_limit_pointer() -> *const u64 {
-    kernel_symbol_pointer!(kernel_user_heap_limit)
+    address!(kernel_user_heap_limit, *const u64)
 }
 
-#[cfg(all(not(test), not(target_os = "none")))]
-#[inline]
-fn heap_base_pointer() -> *const u64 {
-    ptr::addr_of!(kernel_user_heap_base)
-}
-
-#[cfg(all(not(test), not(target_os = "none")))]
-#[inline]
-fn heap_limit_pointer() -> *const u64 {
-    ptr::addr_of!(kernel_user_heap_limit)
-}
-
-#[cfg(all(not(test), target_os = "none"))]
 #[inline]
 fn current_break_pointer() -> *mut u64 {
-    kernel_symbol_pointer!(kernel_user_current_break) as *mut u64
-}
-
-#[cfg(all(not(test), not(target_os = "none")))]
-#[inline]
-fn current_break_pointer() -> *mut u64 {
-    ptr::addr_of_mut!(kernel_user_current_break)
-}
-
-#[cfg(test)]
-#[inline]
-fn current_break_pointer() -> *mut u64 {
-    ptr::addr_of_mut!(kernel_user_current_break)
+    address!(kernel_user_current_break, *mut u64)
 }
 
 /// Move the break and return the old heap bytes that the caller must clear, or

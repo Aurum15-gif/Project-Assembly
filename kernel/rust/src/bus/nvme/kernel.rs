@@ -35,16 +35,6 @@ extern "sysv64" {
     static nvme_info_record: PciNvmeInfo;
 }
 
-macro_rules! address {
-    ($symbol:path) => {{
-        let ptr: u64;
-        // SAFETY: LEA computes a flat-image symbol address without loading it.
-        unsafe { asm!("lea {}, [rip + {}]", out(reg) ptr, sym $symbol,
-                      options(nomem, nostack, preserves_flags)) };
-        ptr
-    }};
-}
-
 macro_rules! field {
     ($symbol:path, $ty:ty) => {{
         let addr = address!($symbol);
@@ -56,7 +46,7 @@ macro_rules! field {
 /// Forget every cached block. Zero is never the number of a cached block.
 fn forget_blocks() {
     // SAFETY: the serialized BSP reader and writer owns the tags.
-    unsafe { core::ptr::write_bytes(address!(CACHE_TAGS) as *mut u64, 0, CACHE_BLOCKS as usize) };
+    unsafe { core::ptr::write_bytes(address!(CACHE_TAGS, *mut u64), 0, CACHE_BLOCKS as usize) };
 }
 
 /// Where the read cache is and how many blocks it holds.
@@ -146,9 +136,9 @@ impl Transport for Device {
         let (_, count) = cache_memory();
         // SAFETY: the serialized BSP writer owns the tags, and there are at
         // least `count` of them.
-        let tags = unsafe { core::slice::from_raw_parts_mut(address!(CACHE_TAGS) as *mut u64, count as usize) };
+        let tags = unsafe { core::slice::from_raw_parts_mut(address!(CACHE_TAGS, *mut u64), count as usize) };
         super::forget_written(tags, field!(ext4_block_size, u32), lba, nlb);
-        let reader = address!(ext4_inode_reader) as *mut InodeReader;
+        let reader = address!(ext4_inode_reader, *mut InodeReader);
         // SAFETY: the serialized BSP writer owns the reader. Zero also marks
         // its descriptor page as invalid.
         unsafe { core::ptr::addr_of_mut!((*reader).cached_gdt).write(0) };
@@ -182,7 +172,7 @@ impl Transport for Device {
         let (_, count) = cache_memory();
         // SAFETY: the serialized BSP reader owns the tags, and the slot is one of
         // `count`.
-        unsafe { (address!(CACHE_TAGS) as *mut u64).add((block & (count - 1)) as usize).write(block) };
+        unsafe { (address!(CACHE_TAGS, *mut u64)).add((block & (count - 1)) as usize).write(block) };
     }
 
     fn consume(&mut self, head: u32) {
@@ -194,7 +184,7 @@ impl Transport for Device {
 fn queue() -> &'static mut Queue {
     // SAFETY: the BSP owns the queue. Every caller finishes with this reference
     // before another one is taken.
-    unsafe { &mut *(address!(IO) as *mut Queue) }
+    unsafe { &mut *(address!(IO, *mut Queue)) }
 }
 
 fn issue(bar: u64, mut request: Request) -> u32 {
@@ -218,7 +208,6 @@ extern "sysv64" fn write_fua(page: u64, lba: u64, nlb: u32, bar: u64) -> u32 {
 
 /// # Safety
 /// RBX is the mapped BAR and the destination is one writable DMA page.
-#[no_mangle]
 #[unsafe(naked)]
 pub unsafe extern "sysv64" fn ext4_read_block(page: *mut u8, block: u64) -> i32 {
     naked_asm!("mov rdx, rbx", "jmp {body}", body = sym read_block)
@@ -267,7 +256,7 @@ pub unsafe extern "sysv64" fn ext4_device_write_verified(page: *const u8, block:
         return 1;
     }
 
-    let readback = address!(ext4_data_block) as *mut u8;
+    let readback = address!(ext4_data_block, *mut u8);
     // A transfer that moves no data must not leave a matching page behind.
     // SAFETY: the serialized writer owns this whole scratch page.
     unsafe { core::ptr::write_bytes(readback, 0, length) };
@@ -331,7 +320,6 @@ pub extern "sysv64" fn ext4_device_flush_poll(bar: u64) -> u32 {
 
 /// # Safety
 /// As for ext4_read_block. The destination is distinct from the cache.
-#[no_mangle]
 #[unsafe(naked)]
 pub unsafe extern "sysv64" fn ext4_cached_read_block(page: *mut u8, block: u64) -> i32 {
     naked_asm!("mov rdx, rbx", "jmp {body}", body = sym cached)
@@ -341,7 +329,7 @@ unsafe extern "sysv64" fn cached(page: *mut u8, block: u64, bar: u64) -> u32 {
     if block == 0 || block >= field!(ext4_block_count, u64) {
         return 1;
     }
-    let tags = address!(CACHE_TAGS) as *mut u64;
+    let tags = address!(CACHE_TAGS, *mut u64);
     let (slots, count) = cache_memory();
     let size = field!(ext4_block_size, u32);
     let slot = block & (count - 1);
@@ -351,7 +339,7 @@ unsafe extern "sysv64" fn cached(page: *mut u8, block: u64, bar: u64) -> u32 {
         let mut io = Device::io(bar);
         queue().poll(&mut io);
         // SAFETY: the BSP owns these records.
-        let impatient = unsafe { (address!(IMPATIENT) as *const bool).read() };
+        let impatient = unsafe { (address!(IMPATIENT, *const bool)).read() };
         let Some((lba, nlb)) = block_range(block, field!(ext4_block_count, u64), size) else { return 1 };
         // What is being written needs no transfer, and the ordinary way reports
         // errors.
@@ -366,8 +354,8 @@ unsafe extern "sysv64" fn cached(page: *mut u8, block: u64, bar: u64) -> u32 {
             }
             // SAFETY: as above.
             unsafe {
-                (address!(MISSED) as *mut u64).write(block);
-                (address!(BEGAN) as *mut bool).write(began);
+                (address!(MISSED, *mut u64)).write(block);
+                (address!(BEGAN, *mut bool)).write(began);
             }
             return 1;
         }
@@ -386,12 +374,10 @@ unsafe extern "sysv64" fn cached(page: *mut u8, block: u64, bar: u64) -> u32 {
             return read_block(page as u64, block, bar);
         }
     }
-    let raw: ReadFn;
+    let raw: ReadFn = ext4_read_block;
     // SAFETY: the callback has the reader's exact ABI. Its trampoline
     // reinstalls the incoming BAR in RBX only when a cache miss needs I/O.
     unsafe {
-        asm!("lea {}, [rip + {}]", out(reg) raw, sym ext4_read_block,
-            options(nomem, nostack, preserves_flags));
         u32::from(!read_cached_block(page, block, (tags, slots as *mut u8, count), size, Some(raw), bar))
     }
 }
@@ -410,12 +396,12 @@ pub struct Missed {
 pub fn without_waiting<T>(operation: impl FnOnce() -> T) -> (T, Option<Missed>) {
     // SAFETY: the BSP owns these records, and operations do not nest.
     unsafe {
-        (address!(MISSED) as *mut u64).write(0);
-        (address!(IMPATIENT) as *mut bool).write(true);
+        (address!(MISSED, *mut u64)).write(0);
+        (address!(IMPATIENT, *mut bool)).write(true);
         let result = operation();
-        (address!(IMPATIENT) as *mut bool).write(false);
-        let block = (address!(MISSED) as *const u64).read();
-        let began = (address!(BEGAN) as *const bool).read();
+        (address!(IMPATIENT, *mut bool)).write(false);
+        let block = (address!(MISSED, *const u64)).read();
+        let began = (address!(BEGAN, *const bool)).read();
         (result, (block != 0).then_some(Missed { block, began }))
     }
 }
@@ -526,7 +512,7 @@ fn transfer(bar: u64, index: u32, cid: u16, request: Request) -> Option<()> {
 fn start_controller(bar: u64) -> Option<u64> {
     // SAFETY: the published device record names the claimed controller.
     let command = unsafe {
-        crate::bus::pci::pci_nvme_enable_dma(address!(nvme_info_record) as *const PciNvmeInfo)
+        crate::bus::pci::pci_nvme_enable_dma(address!(nvme_info_record, *const PciNvmeInfo))
     };
     if command & 4 == 0 {
         return None; // not a bus master

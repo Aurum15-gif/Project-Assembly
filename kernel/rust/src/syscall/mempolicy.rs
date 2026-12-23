@@ -10,27 +10,9 @@ use super::IrqFrame;
 #[cfg_attr(target_os = "none", link_section = ".bss.process_state")]
 pub static mut kernel_user_mempolicy: u8 = 0;
 
-#[cfg(target_os = "none")]
 #[inline]
 fn current_policy_pointer() -> *mut u8 {
-    let address: u64;
-    // SAFETY: RIP-relative LEA obtains the policy word without
-    // introducing a GOT relocation into the flat kernel image.
-    unsafe {
-        core::arch::asm!(
-            "lea {}, [rip + {}]",
-            out(reg) address,
-            sym kernel_user_mempolicy,
-            options(nomem, nostack, preserves_flags)
-        );
-    }
-    address as *mut u8
-}
-
-#[cfg(not(target_os = "none"))]
-#[inline]
-fn current_policy_pointer() -> *mut u8 {
-    core::ptr::addr_of_mut!(kernel_user_mempolicy)
+    address!(kernel_user_mempolicy, *mut u8)
 }
 
 /// Syscall dispatcher entry for the current task's NUMA policy.

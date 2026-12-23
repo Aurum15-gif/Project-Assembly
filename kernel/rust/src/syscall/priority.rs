@@ -3,8 +3,6 @@
 pub const SYS_GETPRIORITY: u64 = 140;
 pub const SYS_SETPRIORITY: u64 = 141;
 
-const PRIO_PROCESS: u64 = 0;
-const PRIO_PGRP: u64 = 1;
 const PRIO_USER: u64 = 2;
 
 const NICE_MIN: i32 = -20;
@@ -58,6 +56,9 @@ pub extern "sysv64" fn kernel_user_priority_syscall(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const PRIO_PROCESS: u64 = 0;
+    const PRIO_PGRP: u64 = 1;
 
     fn result_code(value: u64) -> i32 {
         value as u32 as i32

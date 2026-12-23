@@ -1,6 +1,6 @@
 //! Getting an address from the network's DHCP server (RFC 2131).
 
-use super::packet::{put, read16, read32, Mac, MOST_DATA};
+use super::packet::{put, read32, Mac, MOST_DATA};
 
 pub const CLIENT_PORT: u16 = 68;
 pub const SERVER_PORT: u16 = 67;

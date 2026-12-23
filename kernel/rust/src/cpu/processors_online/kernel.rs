@@ -46,19 +46,6 @@ extern "sysv64" {
     fn apic_send_fixed_ipi(info: u64, destination: u32, vector: u32) -> u32;
 }
 
-/// The address of a kernel symbol, without a load from the GOT.
-macro_rules! address {
-    ($symbol:path) => {{
-        let value: u64;
-        // SAFETY: LEA only computes a resident symbol's address.
-        unsafe {
-            asm!("lea {}, [rip + {}]", out(reg) value, sym $symbol,
-                options(nomem, nostack, preserves_flags));
-        }
-        value
-    }};
-}
-
 macro_rules! atomic {
     ($symbol:path, $kind:ty) => {{
         let word = address!($symbol) as *const $kind;
@@ -115,11 +102,11 @@ fn unlock() -> bool {
 }
 
 fn apic() -> *const ApicInfo {
-    address!(apic_info_record) as *const ApicInfo
+    address!(apic_info_record, *const ApicInfo)
 }
 
 fn inventory() -> *const Info {
-    address!(paging_smp_info_record) as *const Info
+    address!(paging_smp_info_record, *const Info)
 }
 
 fn online_count() -> u32 {
@@ -128,20 +115,20 @@ fn online_count() -> u32 {
 
 /// How many processors were launched. Start-up fills at most 64 slots.
 fn launched() -> u32 {
-    let count = address!(ap_startup_resource_slot_count) as *const u32;
+    let count = address!(ap_startup_resource_slot_count, *const u32);
     // SAFETY: the symbol names a resident, aligned word.
     unsafe { count.read_volatile() }
 }
 
 /// The APIC ID that start-up reserved for a launched processor.
 fn reserved_id(slot: u32) -> u32 {
-    let records = address!(ap_startup_resource_records) as *const ResourceRecord;
+    let records = address!(ap_startup_resource_records, *const ResourceRecord);
     field!(records.wrapping_add(slot as usize), apic_id)
 }
 
 /// The per-processor record of a launched processor.
 fn local(slot: u32) -> Option<*mut ApCpuLocal> {
-    let requests = address!(ap_startup_resource_requests) as *const Request;
+    let requests = address!(ap_startup_resource_requests, *const Request);
     let record = field!(requests.wrapping_add(slot as usize), cpu_local) as *mut ApCpuLocal;
     (!record.is_null()).then_some(record)
 }
@@ -251,7 +238,7 @@ fn shoot_down_locked() -> Result<(), u32> {
             id.into(),
         );
     }
-    let flags = address!(paging_smp_info_record) as *const AtomicU32;
+    let flags = address!(paging_smp_info_record, *const AtomicU32);
     // SAFETY: the flags are the inventory's first word.
     if unsafe { &*flags }.load(SeqCst) & SHOOTDOWN_PENDING != 0 {
         return Err(STATUS_ACK);
@@ -271,7 +258,7 @@ fn shoot_down() -> Result<(), u32> {
 /// Let one processor switch threads, and wait for its own timer to do so.
 fn dispatches(record: *mut ApCpuLocal) -> bool {
     // A timer tick that lost its record reports to the one named here.
-    let request = address!(ap_startup_resource_request) as *mut Request;
+    let request = address!(ap_startup_resource_request, *mut Request);
     // SAFETY: every processor has started, so only that report reads it.
     unsafe { addr_of_mut!((*request).cpu_local).write_volatile(record as u64) };
     // SAFETY: the resident record's owner polls this word.

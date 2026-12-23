@@ -117,7 +117,7 @@ pub extern "sysv64" fn kernel_user_rseq(
             signature,
             |address, bytes| {
                 // SAFETY: kernel_user_range_writable validates the complete user range.
-                unsafe { kernel_user_range_writable(address, bytes) != 0 }
+                kernel_user_range_writable(address, bytes) != 0
             },
         )
     }

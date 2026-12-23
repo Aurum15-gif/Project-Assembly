@@ -230,13 +230,9 @@ mod kernel {
     // Keep references to the three exported ABI words RIP-relative.
     macro_rules! word {
         ($name:ident, $ty:ty) => {{
-            let ptr: *const $ty;
+            let ptr = address!($name, *const $ty);
             // SAFETY: LEA names a permanent, naturally aligned kernel atomic.
             unsafe {
-                core::arch::asm!(
-                    "lea {}, [rip + {}]", out(reg) ptr, sym $name,
-                    options(nomem, nostack, preserves_flags),
-                );
                 &*ptr
             }
         }};

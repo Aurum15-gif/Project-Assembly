@@ -202,13 +202,7 @@ mod kernel {
 
     impl SpacePlatform for Kernel {
         fn lock_address(&self) -> u64 {
-            let address: u64;
-            // SAFETY: computes a RIP-relative address; no memory access.
-            unsafe {
-                core::arch::asm!("lea {}, [rip + {}]", out(reg) address, sym paging_global_mutation_lock,
-                    options(nomem, nostack, preserves_flags));
-            }
-            address
+            address!(paging_global_mutation_lock)
         }
         fn check_snapshot(&mut self, info: u64) -> u32 {
             // SAFETY: a validated, aligned paging record.

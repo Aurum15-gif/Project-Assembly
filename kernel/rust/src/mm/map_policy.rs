@@ -231,34 +231,16 @@ mod kernel {
     struct Kernel;
 
     fn root_set_address() -> *const PagingRootSetInfo {
-        let address: *const PagingRootSetInfo;
-        // SAFETY: computes a RIP-relative address; no memory access.
-        unsafe {
-            core::arch::asm!("lea {}, [rip + {}]", out(reg) address, sym paging_root_set_info_record,
-                options(nomem, nostack, preserves_flags));
-        }
-        address
+        address!(paging_root_set_info_record, *const PagingRootSetInfo)
     }
 
     impl PolicyPlatform for Kernel {
         fn global_lock_address(&self) -> u64 {
-            let address: u64;
-            // SAFETY: computes a RIP-relative address; no memory access.
-            unsafe {
-                core::arch::asm!("lea {}, [rip + {}]", out(reg) address, sym paging_global_mutation_lock,
-                    options(nomem, nostack, preserves_flags));
-            }
-            address
+            address!(paging_global_mutation_lock)
         }
 
         fn boot_map_validator_address(&self) -> u64 {
-            let address: u64;
-            // SAFETY: computes a RIP-relative address; no memory access.
-            unsafe {
-                core::arch::asm!("lea {}, [rip + {}]", out(reg) address, sym boot_map_target_validate,
-                    options(nomem, nostack, preserves_flags));
-            }
-            address
+            address!(boot_map_target_validate)
         }
 
         fn global_lock_is_owned(&mut self) -> bool {

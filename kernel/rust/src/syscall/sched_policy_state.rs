@@ -10,46 +10,14 @@ pub static mut kernel_user_sched_policy: u8 = 0;
 #[cfg_attr(target_os = "none", link_section = ".bss.thread_state")]
 pub static mut kernel_user_nice: i32 = 0;
 
-#[cfg(target_os = "none")]
-macro_rules! kernel_symbol_pointer {
-    ($symbol:ident) => {{
-        let address: u64;
-        // SAFETY: RIP-relative LEA obtains a flat-image symbol address without
-        // introducing a GOT relocation into kernel text.
-        unsafe {
-            core::arch::asm!(
-                "lea {}, [rip + {}]",
-                out(reg) address,
-                sym $symbol,
-                options(nomem, nostack, preserves_flags)
-            );
-        }
-        address
-    }};
-}
-
-#[cfg(target_os = "none")]
 #[inline]
 fn policy_pointer() -> *mut u8 {
-    kernel_symbol_pointer!(kernel_user_sched_policy) as *mut u8
+    address!(kernel_user_sched_policy, *mut u8)
 }
 
-#[cfg(not(target_os = "none"))]
-#[inline]
-fn policy_pointer() -> *mut u8 {
-    unsafe { core::ptr::addr_of_mut!(kernel_user_sched_policy) }
-}
-
-#[cfg(target_os = "none")]
 #[inline]
 fn nice_pointer() -> *mut i32 {
-    kernel_symbol_pointer!(kernel_user_nice) as *mut i32
-}
-
-#[cfg(not(target_os = "none"))]
-#[inline]
-fn nice_pointer() -> *mut i32 {
-    unsafe { core::ptr::addr_of_mut!(kernel_user_nice) }
+    address!(kernel_user_nice, *mut i32)
 }
 
 #[inline]

@@ -10,7 +10,7 @@ use super::ext4_writeback as writeback;
 pub(crate) use super::patience::Patience;
 use super::ext4_lookup::discover_missing_row;
 use super::ext4_rows::{
-    dirty, ext4_namespace, ext4_read_original_range, kernel_symbol_pointer,
+    dirty, ext4_namespace, ext4_read_original_range, 
     mark_row, namespace_find, node, r32, r64, row_index, MAX_NODES, PRIVATE_MAPPING_PIN, SHARED_MAPPING_PIN, SHARED_MAPPING_WRITABLE,
     NAMESPACE_BLOCK_SIZE, NAMESPACE_COUNT, NAMESPACE_NODES, NODE_SIZE, KIND_DIRECTORY,
 };
@@ -30,7 +30,7 @@ extern "sysv64" {
 /// The BSP owns the live process, with interrupts disabled. The operation can
 /// use only kernel-mapped storage. It must not retain aliases to user data.
 pub(super) unsafe fn with_kernel_root<T>(operation: impl FnOnce() -> T) -> T {
-    let state = kernel_symbol_pointer!(kernel_elf64_process_state, *const ProcessState);
+    let state = address!(kernel_elf64_process_state, *const ProcessState);
     // SAFETY: a program was running, so the loader has filled in the kernel's
     // root. It maps this code, its stack and its data at the same addresses as
     // the program's root, which is put back.
@@ -81,7 +81,7 @@ pub unsafe extern "sysv64" fn ext4_user_shared_mapping(
     if !unsafe { published_row(row) } {
         return 0;
     }
-    let namespace = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64;
+    let namespace = address!(ext4_namespace, *const u8) as u64;
     // SAFETY: the live namespace header and published row are stable for this
     // serialized syscall.
     let (kind, size, data, block_size) = unsafe {
@@ -160,9 +160,9 @@ use crate::process::kernel::maps_file;
 /// The caller serializes the namespace, and the row is one of its table.
 #[cfg(not(test))]
 unsafe fn is_mapped_shared(row: u64) -> bool {
-    let nodes = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64 + NAMESPACE_NODES;
+    let nodes = address!(ext4_namespace, *const u8) as u64 + NAMESPACE_NODES;
     let Some(index) = row_index(nodes, row) else { return false };
-    let pins = kernel_symbol_pointer!(EXT4_SHARED_MAPPING_PINS, *const u8);
+    let pins = address!(EXT4_SHARED_MAPPING_PINS, *const u8);
     // SAFETY: row_index bounds the index of both tables, and a file that is
     // mapped for sharing keeps its size, so the row describes all the memory
     // that was mapped.
@@ -189,12 +189,12 @@ pub(super) unsafe fn is_mapped(row: u64) -> bool {
     }
     #[cfg(target_os = "none")]
     {
-        let nodes = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64 + NAMESPACE_NODES;
+        let nodes = address!(ext4_namespace, *const u8) as u64 + NAMESPACE_NODES;
         let Some(index) = row_index(nodes, row) else { return false };
         if crate::mm::user_memory::kernel::waits_for(index as u16) {
             return true;
         }
-        let pins = kernel_symbol_pointer!(EXT4_SHARED_MAPPING_PINS, *const u8);
+        let pins = address!(EXT4_SHARED_MAPPING_PINS, *const u8);
         // SAFETY: row_index bounds the index of the per-row pin table.
         return unsafe { pins.add(index).read_volatile() } & PRIVATE_MAPPING_PIN != 0
             && crate::process::kernel::maps_private_file(index as u16);
@@ -209,9 +209,9 @@ pub(super) unsafe fn is_mapped(row: u64) -> bool {
 /// As for [`is_mapped`].
 #[cfg(target_os = "none")]
 pub(crate) unsafe fn is_mapped_writable(row: u64) -> bool {
-    let nodes = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64 + NAMESPACE_NODES;
+    let nodes = address!(ext4_namespace, *const u8) as u64 + NAMESPACE_NODES;
     let Some(index) = row_index(nodes, row) else { return false };
-    let pins = kernel_symbol_pointer!(EXT4_SHARED_MAPPING_PINS, *const u8);
+    let pins = address!(EXT4_SHARED_MAPPING_PINS, *const u8);
     // SAFETY: row_index bounds the index; the rest is the caller's contract.
     unsafe {
         pins.add(index).read_volatile() & SHARED_MAPPING_WRITABLE != 0 && is_mapped_shared(row)
@@ -227,10 +227,10 @@ const SEAL_GROW: u8 = 4;
 /// # Safety
 /// The caller serializes the namespace.
 pub(crate) unsafe fn seals(row: u64) -> u8 {
-    let nodes = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64 + NAMESPACE_NODES;
+    let nodes = address!(ext4_namespace, *const u8) as u64 + NAMESPACE_NODES;
     let Some(index) = row_index(nodes, row) else { return 0 };
     // SAFETY: row_index bounds the index.
-    unsafe { kernel_symbol_pointer!(EXT4_SEALS, *const u8).add(index).read_volatile() }
+    unsafe { address!(EXT4_SEALS, *const u8).add(index).read_volatile() }
 }
 
 /// # Safety
@@ -244,10 +244,10 @@ pub unsafe extern "sysv64" fn ext4_user_seals(row: u64) -> u32 {
 /// # Safety
 /// The caller serializes the namespace.
 pub(crate) unsafe fn set_seals(row: u64, seals: u8) {
-    let nodes = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64 + NAMESPACE_NODES;
+    let nodes = address!(ext4_namespace, *const u8) as u64 + NAMESPACE_NODES;
     if let Some(index) = row_index(nodes, row) {
         // SAFETY: row_index bounds the index.
-        unsafe { kernel_symbol_pointer!(EXT4_SEALS, *mut u8).add(index).write_volatile(seals) }
+        unsafe { address!(EXT4_SEALS, *mut u8).add(index).write_volatile(seals) }
     }
 }
 
@@ -261,14 +261,14 @@ pub unsafe extern "sysv64" fn ext4_user_mark_private_mapping(row: u64) -> i64 {
     if !unsafe { published_row(row) } {
         return -5;
     }
-    let namespace = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64;
+    let namespace = address!(ext4_namespace, *const u8) as u64;
     let Some(nodes) = namespace.checked_add(NAMESPACE_NODES) else {
         return -5;
     };
     let Some(index) = row_index(nodes, row) else {
         return -5;
     };
-    let pins = kernel_symbol_pointer!(EXT4_SHARED_MAPPING_PINS, *mut u8);
+    let pins = address!(EXT4_SHARED_MAPPING_PINS, *mut u8);
     // SAFETY: row_index bounds the index to the fixed per-row pin table.
     unsafe {
         let slot = pins.add(index);
@@ -284,7 +284,7 @@ pub(crate) fn mapping_index(row: u64) -> Option<u16> {
     if !unsafe { published_row(row) } {
         return None;
     }
-    let namespace = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64;
+    let namespace = address!(ext4_namespace, *const u8) as u64;
     let nodes = namespace.checked_add(NAMESPACE_NODES)?;
     let index = row_index(nodes, row)?;
     u16::try_from(index).ok()
@@ -296,7 +296,7 @@ pub(crate) fn mapping_row(index: u16) -> Option<u64> {
     if u32::from(index) >= MAX_NODES {
         return None;
     }
-    let namespace = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64;
+    let namespace = address!(ext4_namespace, *const u8) as u64;
     let count = unsafe { r32(namespace + NAMESPACE_COUNT) };
     if u32::from(index) >= count {
         return None;
@@ -318,7 +318,7 @@ pub unsafe extern "sysv64" fn ext4_user_mark_shared_mapping(
     if !unsafe { published_row(row) } {
         return -5;
     }
-    let namespace = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64;
+    let namespace = address!(ext4_namespace, *const u8) as u64;
     let Some(nodes) = namespace.checked_add(NAMESPACE_NODES) else {
         return -5;
     };
@@ -331,7 +331,7 @@ pub unsafe extern "sysv64" fn ext4_user_mark_shared_mapping(
         unsafe { mark_row(row, dirty::DATA | dirty::SHARED_MAPPING) };
     }
 
-    let pins = kernel_symbol_pointer!(EXT4_SHARED_MAPPING_PINS, *mut u8);
+    let pins = address!(EXT4_SHARED_MAPPING_PINS, *mut u8);
     // SAFETY: index is bounded by row_index to the fixed shared-map pin table.
     // A row may have multiple shared mappings; preserve writable status once
     // any descriptor has requested a writable mapping.
@@ -396,8 +396,8 @@ static mut READ_BOUNCE: BouncePage = BouncePage([0; PAGE_BYTES]);
 /// # Safety
 /// The caller serializes the namespace, on a process's page tables.
 unsafe fn mark_mapped_files() {
-    let namespace = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64;
-    let pins = kernel_symbol_pointer!(EXT4_SHARED_MAPPING_PINS, *mut u8);
+    let namespace = address!(ext4_namespace, *const u8) as u64;
+    let pins = address!(EXT4_SHARED_MAPPING_PINS, *mut u8);
     // SAFETY: the index bounds both tables.
     unsafe {
         for index in 0..r32(namespace + NAMESPACE_COUNT).min(MAX_NODES) as usize {
@@ -522,7 +522,7 @@ pub(crate) unsafe fn save_in_background(now: u64, idle: bool) {
     const YOUNG: u64 = 5;
     const OLD: u64 = 30;
     // SAFETY: this function runs one call at a time and alone uses the record.
-    let schedule = unsafe { &mut *kernel_symbol_pointer!(SCHEDULE, *mut Schedule) };
+    let schedule = unsafe { &mut *address!(SCHEDULE, *mut Schedule) };
     let second = super::ext4_times::ticks_per_second();
     if second == 0 || writeback::refusal().is_some() {
         return;
@@ -748,8 +748,8 @@ pub(crate) unsafe fn read_range(
         return Ok(length as i64);
     }
 
-    let ns = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64;
-    let bounce = kernel_symbol_pointer!(READ_BOUNCE, *mut u8);
+    let ns = address!(ext4_namespace, *const u8) as u64;
+    let bounce = address!(READ_BOUNCE, *mut u8);
     // SAFETY: a field of the live namespace.
     #[cfg(target_os = "none")]
     let has_pages = unsafe { r32(ns + NAMESPACE_BLOCK_SIZE) } == PAGE_BYTES as u32;
@@ -807,7 +807,7 @@ pub(crate) unsafe fn read_range(
 /// The BSP holds the containing directory pinned on the process root
 /// and serializes changes to the mounted namespace.
 pub(super) unsafe fn find_row(parent: u64, inode: u32) -> u64 {
-    let ns = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64;
+    let ns = address!(ext4_namespace, *const u8) as u64;
     // SAFETY: namespace_find returns only complete, published rows.
     let row = unsafe { namespace_find(ns, inode) };
     if row != 0 {

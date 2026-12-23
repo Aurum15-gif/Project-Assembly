@@ -78,7 +78,7 @@ pub extern "sysv64" fn kernel_user_futex_syscall(
     unsafe {
         futex_with_validator(address, operation, expected, |user_address, length| {
             // SAFETY: the kernel range checker validates this user address range.
-            unsafe { kernel_user_range_readable(user_address, length) != 0 }
+            kernel_user_range_readable(user_address, length) != 0
         })
     }
 }
@@ -417,7 +417,7 @@ pub extern "sysv64" fn kernel_user_futex_waitv_compat(
     unsafe {
         waitv_with_validator(waiters,nr,flags,timeout,clockid,|address,length| {
             // SAFETY: the kernel range checker validates this user range.
-            unsafe { kernel_user_range_readable(address,length)!=0 }
+            kernel_user_range_readable(address,length)!=0
         })
     }
 }
@@ -430,7 +430,7 @@ pub extern "sysv64" fn kernel_user_futex2_wait_compat(
     unsafe {
         futex2_wait_with_validator(address,expected,mask,flags,timeout,clockid,|at,len| {
             // SAFETY: the kernel range checker validates this user range.
-            unsafe { kernel_user_range_readable(at,len)!=0 }
+            kernel_user_range_readable(at,len)!=0
         })
     }
 }
@@ -477,7 +477,7 @@ mod extended_tests {
         assert_eq!(unsafe{waitv_with_validator(0,129,0,0,0,mk_validator())},ERRNO_EINVAL);
         assert_eq!(unsafe{waitv_with_validator(0,1,0,1,2,mk_validator())},ERRNO_EINVAL);
         assert_eq!(calls.get(),0);
-        assert_eq!(run_waitv(&entries,(1u64<<32),0,u64::MAX,|_,_|true),ERRNO_ETIMEDOUT);
+        assert_eq!(run_waitv(&entries,1u64<<32,0,u64::MAX,|_,_|true),ERRNO_ETIMEDOUT);
         // Only the low halves of the count, the flags and the clock count.
         assert_eq!(
             unsafe{waitv_with_validator(entries.as_ptr() as u64,1u64<<32|1,1u64<<32,0,1u64<<32|99,|_,_|true)},

@@ -7,7 +7,9 @@
 //! Other address families do not exist yet.
 
 use super::{fd_table, packet_filter::{self, Step}};
-use crate::net::{kernel as network, packet::End, stack::Arrival};
+use crate::net::{kernel as network, packet::End};
+#[cfg(target_os = "none")]
+use crate::net::stack::Arrival;
 
 const SOCKETS: usize = 256;
 const BATCHES: usize = 32;
@@ -2040,6 +2042,7 @@ mod calls {
     fn set_option(frame: &IrqFrame) -> Result<i64, i64> {
         const SOL_NETLINK: u32 = 270;
         const SOL_IP: u32 = 0;
+        const SO_LINGER: u32 = 13;
         const IP_TOS: u32 = 1;
         const IP_MTU_DISCOVER: u32 = 10;
         const IP_RECVERR: u32 = 11;
@@ -2049,14 +2052,7 @@ mod calls {
             (SOL_SOCKET, 26) if is_netlink => return attach_filter(index, frame.r10, frame.r8 as u32),
             (SOL_SOCKET, 27) if is_netlink => return detach_filter(index),
             (SOL_NETLINK, option) if is_netlink => return change_group(index, option, frame),
-            (SOL_SOCKET, _) => {}
-            // Datagrams are never split, and a refused one is told as an error
-            // even without asking.
-            (SOL_IP, IP_TOS | IP_MTU_DISCOVER | IP_RECVERR) if sockets().at(index).internet.is_some() => {
-                return if frame.r8 as u32 == 0 { Err(EINVAL) } else { load::<u8>(frame.r10).map(|_| 0) };
-            }
-            (SOL_IP, _) if sockets().at(index).internet.is_some() => return Err(ENOPROTOOPT),
-            (SOL_SOCKET, 13) if sockets().at(index).tcp.is_some() => {
+            (SOL_SOCKET, SO_LINGER) => {
                 if (frame.r8 as u32) < 8 {
                     return Err(EINVAL);
                 }
@@ -2064,6 +2060,13 @@ mod calls {
                 sockets().at(index).ends_at_once = on != 0 && seconds == 0;
                 return Ok(0);
             }
+            (SOL_SOCKET, _) => {}
+            // Datagrams are never split, and a refused one is told as an error
+            // even without asking.
+            (SOL_IP, IP_TOS | IP_MTU_DISCOVER | IP_RECVERR) if sockets().at(index).internet.is_some() => {
+                return if frame.r8 as u32 == 0 { Err(EINVAL) } else { load::<u8>(frame.r10).map(|_| 0) };
+            }
+            (SOL_IP, _) if sockets().at(index).internet.is_some() => return Err(ENOPROTOOPT),
             // Nothing is ever held back, and silent connections are not tested.
             (SOL_IP, IP_TOS) | (PROTOCOL_TCP, 1 | 4 | 5 | 6 | 12) if sockets().at(index).tcp.is_some() => {
                 return if (frame.r8 as u32) < 4 { Err(EINVAL) } else { load::<u32>(frame.r10).map(|_| 0) };

@@ -303,18 +303,6 @@ mod kernel {
         static lapic_mapping_status: u8;
     }
 
-    macro_rules! address_of {
-        ($symbol:path) => {{
-            let address: u64;
-            // SAFETY: computes a RIP-relative address; no memory access.
-            unsafe {
-                core::arch::asm!("lea {}, [rip + {}]", out(reg) address, sym $symbol,
-                    options(nomem, nostack, preserves_flags));
-            }
-            address
-        }};
-    }
-
     struct Kernel;
 
     impl Platform for Kernel {
@@ -336,7 +324,7 @@ mod kernel {
         }
         fn cpuid1(&mut self) -> (u32, u32) {
             // SAFETY: CPUID leaf 1 is always available in long mode.
-            let leaf = unsafe { core::arch::x86_64::__cpuid_count(1, 0) };
+            let leaf = core::arch::x86_64::__cpuid_count(1, 0);
             (leaf.ebx, leaf.ecx)
         }
         fn mmio_read(&mut self, address: u64) -> u32 {
@@ -353,17 +341,17 @@ mod kernel {
     #[no_mangle]
     pub extern "sysv64" fn apic_enable_local() -> u32 {
         // SAFETY: the APIC record is published before any caller runs.
-        unsafe { enable_local(address_of!(apic_info_record), &mut Kernel) }
+        unsafe { enable_local(address!(apic_info_record), &mut Kernel) }
     }
 
     /// `apic_start_local_timer() -> EAX=APIC_STATUS_*`.
     #[no_mangle]
     pub extern "sysv64" fn apic_start_local_timer() -> u32 {
-        let status = address_of!(lapic_mapping_status);
+        let status = address!(lapic_mapping_status);
         // SAFETY: a published 4-byte status word.
         let mapped = unsafe { core::ptr::read_volatile(status as *const u32) } == 1;
         // SAFETY: the APIC record is published before any caller runs.
-        unsafe { start_local_timer(address_of!(apic_info_record), mapped, &mut Kernel) }
+        unsafe { start_local_timer(address!(apic_info_record), mapped, &mut Kernel) }
     }
 
     /// `apic_probe_bsp(RDI=CPU_INFO*, RSI=MADT_INFO*, RDX=APIC_INFO*)`.

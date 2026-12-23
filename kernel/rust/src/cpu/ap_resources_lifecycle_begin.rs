@@ -379,7 +379,6 @@ mod dispatch_root_set {
     pub const COUNT: u64 = 4;
     pub const CAPACITY: u64 = 8;
     pub const RESERVED0: u64 = 12;
-    pub const GENERATION: u64 = 16;
     pub const ROOTS_POINTER: u64 = 24;
     pub const RESERVED1: u64 = 32;
 }
@@ -1821,23 +1820,12 @@ pub unsafe fn verify_map_completion_pages(adapter: u64, lifecycle: u64) -> u32 {
             let Some(physical_address) = stack_physical.checked_add(offset) else {
                 return 0;
             };
-            if unsafe {
-                verify_mapping_ledger_page_from_rows(
-                    space_info,
-                    virtual_address,
-                    physical_address,
-                    DISPATCH_PAGE_OWNER_AP_STACK,
-                )
-            } != 1
-                || unsafe {
-                    invoke_map_verify_page(
-                        adapter,
-                        target,
-                        virtual_address,
-                        physical_address,
-                        DISPATCH_MAP_VERIFY_FLAGS,
-                    )
-                } != 1
+            if verify_mapping_ledger_page_from_rows(
+                space_info, virtual_address, physical_address, DISPATCH_PAGE_OWNER_AP_STACK,
+            ) != 1
+                || invoke_map_verify_page(
+                    adapter, target, virtual_address, physical_address, DISPATCH_MAP_VERIFY_FLAGS,
+                ) != 1
             {
                 return 0;
             }
@@ -1855,23 +1843,12 @@ pub unsafe fn verify_map_completion_pages(adapter: u64, lifecycle: u64) -> u32 {
             let Some(physical_address) = local_physical.checked_add(offset) else {
                 return 0;
             };
-            if unsafe {
-                verify_mapping_ledger_page_from_rows(
-                    space_info,
-                    virtual_address,
-                    physical_address,
-                    DISPATCH_PAGE_OWNER_AP_CPU_LOCAL,
-                )
-            } != 1
-                || unsafe {
-                    invoke_map_verify_page(
-                        adapter,
-                        target,
-                        virtual_address,
-                        physical_address,
-                        DISPATCH_MAP_VERIFY_FLAGS,
-                    )
-                } != 1
+            if verify_mapping_ledger_page_from_rows(
+                space_info, virtual_address, physical_address, DISPATCH_PAGE_OWNER_AP_CPU_LOCAL,
+            ) != 1
+                || invoke_map_verify_page(
+                    adapter, target, virtual_address, physical_address, DISPATCH_MAP_VERIFY_FLAGS,
+                ) != 1
             {
                 return 0;
             }
@@ -3813,7 +3790,7 @@ mod kernel {
         adapter: u64,
     ) -> ApLifecycleDispatchCallbackRegisters {
         let dispatcher_address =
-            ap_trampoline_resources_lifecycle_dispatch as usize as u64;
+            ap_trampoline_resources_lifecycle_dispatch as *const () as u64;
         // SAFETY: this is the dispatcher entry preflight; it validates every
         // control pointer and callback identity before operation dispatch.
         let validation = unsafe {
@@ -4779,11 +4756,6 @@ mod kernel {
         unsafe { verify_mapping_ledger_page(adapter, virtual_address, physical_address, owner) }
     }
 
-    /// Verify that a finalized AP root is absent from the sealed root inventory.
-    ///
-    /// # Safety
-    /// Lifecycle, adapter, root-set and referenced PagingInfo records remain live.
-    #[no_mangle]
     /// Run the complete FINALIZE_ROOT operation and verify terminal state.
     ///
     /// The bounded paging-space teardown executor performs one drain/finalize
@@ -4881,20 +4853,6 @@ mod kernel {
         )
     }
 
-    pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_verify_root_absent_inventory(
-        lifecycle: u64,
-        adapter: u64,
-    ) -> u32 {
-        // SAFETY: helper validates the root set, descriptor array and every PagingInfo.
-        unsafe { verify_root_absent_from_inventory(lifecycle, adapter) }
-    }
-
-    /// Derive the selected AP resource's exact allocator release extent.
-    ///
-    /// # Safety
-    /// The lifecycle, adapter, resource record, allocator header and output slot
-    /// must remain resident and stable throughout this bounded read-only call.
-    #[no_mangle]
     /// Execute one AP physical-extent release under the shared mutation lock.
     ///
     /// RELEASE_STACK first proves the entire CPU-local extent is free, then
@@ -5150,95 +5108,6 @@ mod kernel {
         )
     }
 
-    pub unsafe extern "sysv64" fn ap_trampoline_resources_lifecycle_derive_release_extent(
-        lifecycle: u64,
-        adapter: u64,
-        owner: u32,
-        output: u64,
-    ) -> u32 {
-        let extent_valid = |address: u64, size: u64, alignment: u64| {
-            address != 0
-                && alignment.is_power_of_two()
-                && address & (alignment - 1) == 0
-                && address.checked_add(size).is_some()
-        };
-        let output_bytes = core::mem::size_of::<super::DispatchReleaseExtent>() as u64;
-        if !extent_valid(lifecycle, super::LIFE_SIZE, 16)
-            || !extent_valid(adapter, super::DISPATCH_ADAPTER_SIZE, 16)
-            || !extent_valid(output, output_bytes, 8)
-            || !super::ranges_disjoint(lifecycle, super::LIFE_SIZE, adapter, super::DISPATCH_ADAPTER_SIZE)
-            || !super::ranges_disjoint(lifecycle, super::LIFE_SIZE, output, output_bytes)
-            || !super::ranges_disjoint(adapter, super::DISPATCH_ADAPTER_SIZE, output, output_bytes)
-        {
-            return super::STATUS_INVALID;
-        }
-
-        // SAFETY: lifecycle and adapter have complete validated aligned extents.
-        let (record, operation) = unsafe {
-            (
-                super::r64(adapter + super::dispatch_adapter::RESOURCE_RECORD),
-                super::r32(lifecycle + super::life::STATE),
-            )
-        };
-        if !extent_valid(record, super::RECORD_SIZE, 16)
-            || !super::ranges_disjoint(lifecycle, super::LIFE_SIZE, record, super::RECORD_SIZE)
-            || !super::ranges_disjoint(adapter, super::DISPATCH_ADAPTER_SIZE, record, super::RECORD_SIZE)
-            || !super::ranges_disjoint(output, output_bytes, record, super::RECORD_SIZE)
-        {
-            return super::STATUS_INVALID;
-        }
-
-        let owner_allowed = match operation {
-            super::LIFE_RELEASE_CPU_LOCAL => owner == super::DISPATCH_PAGE_OWNER_AP_CPU_LOCAL,
-            // RELEASE_STACK first derives the CPU-local interval to prove it is
-            // free, then derives the stack interval for the actual release.
-            super::LIFE_RELEASE_STACK => owner == super::DISPATCH_PAGE_OWNER_AP_STACK
-                || owner == super::DISPATCH_PAGE_OWNER_AP_CPU_LOCAL,
-            _ => false,
-        };
-        if !owner_allowed {
-            return super::STATUS_STATE;
-        }
-
-        // SAFETY: selected fields are contained in the validated resource record.
-        let (allocator, base, pages, lifecycle_pages) = unsafe {
-            match owner {
-                super::DISPATCH_PAGE_OWNER_AP_STACK => (
-                    super::r64(record + super::record::ALLOCATOR_INFO),
-                    super::r64(record + super::record::STACK_BASE),
-                    super::r64(record + super::record::STACK_PAGE_COUNT),
-                    super::r64(lifecycle + super::life::STACK_PAGE_COUNT),
-                ),
-                super::DISPATCH_PAGE_OWNER_AP_CPU_LOCAL => (
-                    super::r64(record + super::record::ALLOCATOR_INFO),
-                    super::r64(record + super::record::CPU_LOCAL_BASE),
-                    super::r64(record + super::record::CPU_LOCAL_PAGE_COUNT),
-                    super::r64(lifecycle + super::life::CPU_LOCAL_PAGE_COUNT),
-                ),
-                _ => return super::STATUS_INVALID,
-            }
-        };
-        if pages != lifecycle_pages {
-            return super::STATUS_STATE;
-        }
-        if !extent_valid(allocator, 72, 8)
-            || !super::ranges_disjoint(allocator, 72, lifecycle, super::LIFE_SIZE)
-            || !super::ranges_disjoint(allocator, 72, adapter, super::DISPATCH_ADAPTER_SIZE)
-            || !super::ranges_disjoint(allocator, 72, record, super::RECORD_SIZE)
-            || !super::ranges_disjoint(allocator, 72, output, output_bytes)
-        {
-            return super::STATUS_INVALID;
-        }
-
-        let Some(extent) = super::derive_dispatch_release_extent(allocator, base, pages, owner) else {
-            return super::STATUS_STATE;
-        };
-        // SAFETY: output is a complete aligned 32-byte record, disjoint from all inputs.
-        unsafe {
-            core::ptr::write_volatile(output as *mut super::DispatchReleaseExtent, extent);
-        }
-        super::STATUS_OK
-    }
 
     /// Classify an AP data extent as owned, free, or conflicted in the allocator.
     ///
@@ -5753,8 +5622,6 @@ mod tests {
                 mapping_rows: Box::new(AlignedDispatchBlock([0; 15])),
 
             };
-            let lifecycle = addr(&fixture.lifecycle.0);
-            let context = addr(&fixture.context.0);
             let adapter = addr(&fixture.adapter.0);
             let record = addr(&fixture.record.0);
             let request = addr(&fixture.request.0);
@@ -5811,7 +5678,7 @@ mod tests {
             set32(&mut fixture.root_set.0, dispatch_root_set::FLAGS, DISPATCH_ROOT_SET_FLAGS_REQUIRED);
             set32(&mut fixture.root_set.0, dispatch_root_set::COUNT, 1);
             set32(&mut fixture.root_set.0, dispatch_root_set::CAPACITY, 1);
-            set64(&mut fixture.root_set.0, dispatch_root_set::GENERATION, 1);
+            set64(&mut fixture.root_set.0, 16, 1);
             set64(&mut fixture.root_set.0, dispatch_root_set::ROOTS_POINTER, root_descriptors);
             set64(&mut fixture.root_descriptors.0, dispatch_root_descriptor::PAGING_INFO, paging_info);
             set32(&mut fixture.root_descriptors.0, dispatch_root_descriptor::FLAGS, DISPATCH_ROOT_FLAGS_RETIRING);
@@ -5854,7 +5721,6 @@ mod tests {
             let lifecycle = addr(&self.lifecycle.0);
             let record = addr(&self.record.0);
             let request = addr(&self.request.0);
-            let transaction = addr(&self.transaction.0);
             let space = addr(&self.space.0);
             let space_context = addr(&self.space_context.0);
             let mapping_rows = addr(&self.mapping_rows.0);
@@ -5906,7 +5772,7 @@ mod tests {
             }
 
             set64(&mut self.map_adapter.0, dispatch_map_adapter::VERIFY_PAGE,
-                map_verify_callback_ap_pages as usize as u64);
+                map_verify_callback_ap_pages as *const () as u64);
             set64(&mut self.map_adapter.0, dispatch_map_adapter::COOKIE, 0xCAFE_BABE);
             let _ = (lifecycle, request);
         }
@@ -6356,7 +6222,7 @@ mod tests {
         set64(
             &mut fixture.map_adapter.0,
             dispatch_map_adapter::VERIFY_PAGE,
-            map_verify_callback_conflict as usize as u64,
+            map_verify_callback_conflict as *const () as u64,
         );
         assert_eq!(unsafe { verify_map_completion_pages(adapter, lifecycle) }, 0);
     }
@@ -6391,7 +6257,7 @@ mod tests {
         set64(&mut fixture.space_context.0, dispatch_space_context::TARGET_PAGING_INFO, target);
         set64(&mut fixture.map_adapter.0,
             dispatch_map_adapter::VERIFY_PAGE,
-            map_verify_callback_receives_expected as usize as u64);
+            map_verify_callback_receives_expected as *const () as u64);
         assert_eq!(
             unsafe {
                 invoke_map_verify_page(adapter, target, 0xFFFF_C000_0000_1000, 0xA000, 5)
@@ -6400,7 +6266,7 @@ mod tests {
         );
         set64(&mut fixture.map_adapter.0,
             dispatch_map_adapter::VERIFY_PAGE,
-            map_verify_callback_conflict as usize as u64);
+            map_verify_callback_conflict as *const () as u64);
         assert_eq!(
             unsafe {
                 invoke_map_verify_page(adapter, target, 0xFFFF_C000_0000_1000, 0xA000, 5)
@@ -6417,7 +6283,7 @@ mod tests {
         assert_eq!(unsafe { invoke_map_verify_page(adapter, 0x9000, 0x4000, 0xA000, 5) }, 2);
         set64(&mut fixture.map_adapter.0,
             dispatch_map_adapter::VERIFY_PAGE,
-            map_verify_callback_receives_expected as usize as u64);
+            map_verify_callback_receives_expected as *const () as u64);
         set64(&mut fixture.map_adapter.0, dispatch_map_adapter::COOKIE, 0);
         assert_eq!(unsafe { invoke_map_verify_page(adapter, 0x9000, 0x4000, 0xA000, 5) }, 2);
         set64(&mut fixture.map_adapter.0, dispatch_map_adapter::COOKIE, 0xCAFE_BABE);
@@ -6433,7 +6299,7 @@ mod tests {
         set64(
             &mut fixture.adapter.0,
             dispatch_adapter::LAUNCH_STATE_VALIDATE,
-            launch_proof_accept_expected as usize as u64,
+            launch_proof_accept_expected as *const () as u64,
         );
         set64(
             &mut fixture.adapter.0,
@@ -6445,7 +6311,7 @@ mod tests {
         set64(
             &mut fixture.adapter.0,
             dispatch_adapter::LAUNCH_STATE_VALIDATE,
-            launch_proof_reject as usize as u64,
+            launch_proof_reject as *const () as u64,
         );
         assert_eq!(unsafe { invoke_launch_state_proof(lifecycle, adapter) }, 0);
     }
@@ -6458,7 +6324,7 @@ mod tests {
         set64(
             &mut fixture.adapter.0,
             dispatch_adapter::LAUNCH_STATE_VALIDATE,
-            launch_proof_accept_expected as usize as u64,
+            launch_proof_accept_expected as *const () as u64,
         );
         set64(&mut fixture.adapter.0, dispatch_adapter::LAUNCH_COOKIE, 0);
         assert_eq!(unsafe { invoke_launch_state_proof(lifecycle, adapter) }, 0);
@@ -6468,7 +6334,7 @@ mod tests {
         set64(
             &mut fixture.adapter.0,
             dispatch_adapter::LAUNCH_STATE_VALIDATE,
-            launch_proof_accept_expected as usize as u64,
+            launch_proof_accept_expected as *const () as u64,
         );
         assert_eq!(unsafe { invoke_launch_state_proof(17, adapter) }, 0);
     }
@@ -7675,7 +7541,7 @@ mod tests {
 
     #[test]
     fn callback_result_policy_preserves_success_retry_uncertain_and_fatal_states() {
-        let mut success = World::new();
+        let success = World::new();
         assert_eq!(success.begin(), STATUS_OK);
         let lifecycle = addr(&success.lifecycle);
         assert_eq!(unsafe { apply_callback_result(lifecycle, CALLBACK_DONE, 0) }, STATUS_OK);
@@ -7683,7 +7549,7 @@ mod tests {
         assert_eq!(get32(&success.lifecycle, life::STATE), LIFE_ALLOCATE);
         assert_eq!(get64(&success.lifecycle, life::GENERATION), 1);
 
-        let mut retry = World::new();
+        let retry = World::new();
         assert_eq!(retry.begin(), STATUS_OK);
         assert_eq!(
             unsafe { apply_callback_result(addr(&retry.lifecycle), CALLBACK_RETRY, 19) },
@@ -7694,7 +7560,7 @@ mod tests {
         assert_eq!(get32(&retry.lifecycle, life::LAST_ERROR), 19);
         assert_eq!(get64(&retry.lifecycle, life::GENERATION), 1);
 
-        let mut uncertain = World::new();
+        let uncertain = World::new();
         assert_eq!(uncertain.begin(), STATUS_OK);
         assert_eq!(
             unsafe { apply_callback_result(addr(&uncertain.lifecycle), CALLBACK_UNCERTAIN, 23) },
@@ -7704,7 +7570,7 @@ mod tests {
         assert_eq!(get32(&uncertain.lifecycle, life::LAST_STATUS), CALLBACK_UNCERTAIN);
         assert_eq!(get32(&uncertain.lifecycle, life::LAST_ERROR), 23);
 
-        let mut fatal = World::new();
+        let fatal = World::new();
         assert_eq!(fatal.begin(), STATUS_OK);
         assert_eq!(
             unsafe { apply_callback_result(addr(&fatal.lifecycle), CALLBACK_FATAL, 31) },
@@ -7714,7 +7580,7 @@ mod tests {
         assert_eq!(get32(&fatal.lifecycle, life::LAST_STATUS), CALLBACK_FATAL);
         assert_eq!(get32(&fatal.lifecycle, life::LAST_ERROR), 31);
 
-        let mut malformed = World::new();
+        let malformed = World::new();
         assert_eq!(malformed.begin(), STATUS_OK);
         assert_eq!(
             unsafe { apply_callback_result(addr(&malformed.lifecycle), u32::MAX, 37) },
@@ -7726,7 +7592,7 @@ mod tests {
 
     #[test]
     fn callback_success_with_error_is_fatal_and_bad_record_is_rejected() {
-        let mut world = World::new();
+        let world = World::new();
         assert_eq!(world.begin(), STATUS_OK);
         assert_eq!(
             unsafe { apply_callback_result(addr(&world.lifecycle), CALLBACK_DONE, 5) },
@@ -7896,7 +7762,7 @@ mod tests {
         set64(&mut world.txn, txn::STACK_LEDGERED, 2);
         set64(&mut world.txn, txn::CPU_LOCAL_MAPPED, 2);
         set64(&mut world.txn, txn::CPU_LOCAL_LEDGERED, 2);
-        set64(&mut world.txn, (txn::ERRORS + 4), 0);
+        set64(&mut world.txn, txn::ERRORS + 4, 0);
         assert_eq!(
             unsafe { validate_step_map_transaction(life, rec, req, txn_address, space, LIFE_MAP) },
             STATUS_OK
@@ -7949,7 +7815,7 @@ mod tests {
         set64(&mut world.txn, txn::CPU_LOCAL_PAGE_COUNT, 2);
         set64(&mut world.txn, txn::STACK_MAPPED, 1);
         set64(&mut world.txn, txn::STACK_LEDGERED, 0);
-        set64(&mut world.txn, (txn::ERRORS + 4), 1);
+        set64(&mut world.txn, txn::ERRORS + 4, 1);
         assert_eq!(
             unsafe { validate_step_map_transaction(life, rec, req, txn_address, space, LIFE_MAP) },
             STATUS_STATE
@@ -8034,7 +7900,7 @@ mod tests {
         set64(
             &mut world.context,
             CONTEXT_STEP_CALLBACK,
-            step_retry_callback as usize as u64,
+            step_retry_callback as *const () as u64,
         );
         let lifecycle = addr(&world.lifecycle);
         let context = addr(&world.context);
@@ -8053,7 +7919,7 @@ mod tests {
         set64(
             &mut world.context,
             CONTEXT_STEP_CALLBACK,
-            step_allocate_callback as usize as u64,
+            step_allocate_callback as *const () as u64,
         );
         let lifecycle = addr(&world.lifecycle);
         let context = addr(&world.context);
@@ -8075,7 +7941,7 @@ mod tests {
         set64(
             &mut world.context,
             CONTEXT_STEP_CALLBACK,
-            step_fatal_callback as usize as u64,
+            step_fatal_callback as *const () as u64,
         );
         assert_eq!(
             unsafe { lifecycle_step(addr(&world.lifecycle), addr(&world.context)) },

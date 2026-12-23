@@ -19,7 +19,7 @@ use super::ext4_permissions::{
     LINUX_CAP_DAC_READ_SEARCH,
 };
 use super::ext4_rows::{
-    dirty, ext4_namespace, ext4_snapshot_capacities, ext4_snapshot_reusable_row, kernel_symbol_pointer,
+    dirty, ext4_namespace, ext4_snapshot_capacities, ext4_snapshot_reusable_row, 
     mark_new_row, mark_row, namespace_find, node, published_index, r32, r64, w32, w64, KIND_DIRECTORY, KIND_SYMLINK,
     MAX_NODES, NAMESPACE_BLOCK_SIZE, NAMESPACE_COUNT, NAMESPACE_HAS_FILETYPE,
     NAMESPACE_NODES, NAMESPACE_RO_COMPAT, NAMESPACE_TIMES, NODE_SIZE, NODE_TIMES_BYTES,
@@ -89,7 +89,7 @@ unsafe fn add32(address: u64, change: i32) {
 }
 
 fn namespace() -> u64 {
-    kernel_symbol_pointer!(ext4_namespace, *mut u8) as u64
+    address!(ext4_namespace, *mut u8) as u64
 }
 
 fn check(status: i64) -> Result<(), i64> {
@@ -216,7 +216,7 @@ unsafe fn write_record(parent: u64, offset: usize, inode: u32, kind: u32, name: 
 /// The preceding path lookup set the private trailing-slash flag.
 unsafe fn trailing_slash() -> bool {
     // SAFETY: this one-byte flag belongs to the serialized path lookup.
-    unsafe { kernel_symbol_pointer!(ext4_create_trailing, *const u8).read() != 0 }
+    unsafe { address!(ext4_create_trailing, *const u8).read() != 0 }
 }
 
 /// The inode number that was given out last. A search goes on from there.
@@ -231,7 +231,7 @@ unsafe fn free_inode(parent: u32) -> Result<u32, i64> {
     let ns = namespace();
     // SAFETY: the header is live, and system calls own the last number.
     unsafe {
-        let last = kernel_symbol_pointer!(EXT4_LAST_INODE, *mut u32);
+        let last = address!(EXT4_LAST_INODE, *mut u32);
         // Files that are not on the disk yet have a row.
         let taken = |inode| namespace_find(ns, inode) != 0;
         let inode = with_kernel_root(|| find_free_inode(parent, last.read(), taken)).ok_or(ENOSPC)?;
@@ -247,7 +247,7 @@ unsafe fn free_inode(parent: u32) -> Result<u32, i64> {
 /// the mounted snapshot. The symlink target is outside the snapshot arena.
 unsafe fn create(parent: u64, mode: u32, kind: u32, target: &[u8]) -> Result<u64, i64> {
     let ns = namespace();
-    let capacities = kernel_symbol_pointer!(ext4_snapshot_capacities, *mut u32);
+    let capacities = address!(ext4_snapshot_capacities, *mut u32);
     // SAFETY: each row is checked before use. No directory borrow survives
     // an allocation. Nothing visible changes before the last failure point.
     unsafe {
@@ -412,7 +412,7 @@ unsafe fn keep(data: u64, reserved: usize, most: usize) -> usize {
 /// The serialized syscall owns the mounted snapshot.
 pub(crate) unsafe fn create_unnamed(seals: u8, executable: bool) -> Result<u64, i64> {
     let ns = namespace();
-    let capacities = kernel_symbol_pointer!(ext4_snapshot_capacities, *mut u32);
+    let capacities = address!(ext4_snapshot_capacities, *mut u32);
     // SAFETY: the row is a free one of the fixed table, and nothing visible
     // changes before the last failure point. A reused row keeps its data
     // reservation, which has to be recorded because its size changes.
@@ -531,7 +531,7 @@ pub(crate) unsafe fn mkdir(path: u64, dirfd: i32, mode: u32) -> Result<(), i64> 
 /// # Safety
 /// See the contract above.
 pub(crate) unsafe fn symlink(target: u64, path: u64, dirfd: i32) -> Result<(), i64> {
-    let buffer = kernel_symbol_pointer!(SYMLINK_TARGET, *mut [u8; PATH_MAX]);
+    let buffer = address!(SYMLINK_TARGET, *mut [u8; PATH_MAX]);
     // SAFETY: only this serialized call uses the target buffer.
     unsafe {
         let length = copy_user_path(target, &mut *buffer)?;

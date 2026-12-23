@@ -65,7 +65,7 @@ const fn rdrand_supported(leaf1_ecx: u32) -> bool {
 
 fn rdrand_available() -> bool {
     // SAFETY: CPUID leaf 1 is available on x86-64 processors.
-    let features = unsafe { core::arch::x86_64::__cpuid(1) };
+    let features = core::arch::x86_64::__cpuid(1);
     rdrand_supported(features.ecx)
 }
 

@@ -488,18 +488,6 @@ mod kernel {
 
     type TargetValidator = unsafe extern "sysv64" fn(u64, u32, u32, u64) -> u32;
 
-    macro_rules! address_of {
-        ($symbol:ident) => {{
-            let address: u64;
-            // SAFETY: computes a RIP-relative address; no memory access.
-            unsafe {
-                core::arch::asm!("lea {}, [rip + {}]", out(reg) address, sym $symbol,
-                    options(nomem, nostack, preserves_flags));
-            }
-            address
-        }};
-    }
-
     struct Kernel;
 
     impl OpsPlatform for Kernel {
@@ -553,16 +541,16 @@ mod kernel {
         fn record_target_call(&mut self, call: TargetCall, result: u32) {
             // SAFETY: BSP-only diagnostic words read by the startup failure path.
             unsafe {
-                core::ptr::write_volatile(address_of!(address_space_ledger_validator_seen) as *mut u64, call.validator);
-                core::ptr::write_volatile(address_of!(address_space_ledger_pa_seen) as *mut u64, call.physical);
-                core::ptr::write_volatile(address_of!(address_space_ledger_owner_seen) as *mut u32, call.owner);
-                core::ptr::write_volatile(address_of!(address_space_ledger_flags_seen) as *mut u32, call.map_flags);
-                core::ptr::write_volatile(address_of!(address_space_ledger_cookie_seen) as *mut u64, call.cookie);
-                core::ptr::write_volatile(address_of!(address_space_ledger_return_seen) as *mut u32, result);
+                core::ptr::write_volatile(address!(address_space_ledger_validator_seen, *mut u64), call.validator);
+                core::ptr::write_volatile(address!(address_space_ledger_pa_seen, *mut u64), call.physical);
+                core::ptr::write_volatile(address!(address_space_ledger_owner_seen, *mut u32), call.owner);
+                core::ptr::write_volatile(address!(address_space_ledger_flags_seen, *mut u32), call.map_flags);
+                core::ptr::write_volatile(address!(address_space_ledger_cookie_seen, *mut u64), call.cookie);
+                core::ptr::write_volatile(address!(address_space_ledger_return_seen, *mut u32), result);
             }
         }
         fn walk(&mut self, info: u64, va: u64, context: u64, out: &mut PagingResult) -> u32 {
-            let resolver = address_of!(paging_space_checked_table_resolver);
+            let resolver = address!(paging_space_checked_table_resolver);
             // SAFETY: the validated target record and checked resolver.
             unsafe { paging_walk_virtual(info, va, resolver, context, out) }
         }

@@ -93,17 +93,7 @@ impl Timers {
 static mut TIMERS_IN_USE: Timers = Timers::NONE;
 
 fn timers() -> &'static mut Timers {
-    #[cfg(not(target_os = "none"))]
-    let address = core::ptr::addr_of_mut!(TIMERS_IN_USE);
-    #[cfg(target_os = "none")]
-    let address: *mut Timers;
-    // SAFETY: LEA only computes the table's address, without a load from the
-    // GOT, which the flat kernel image does not have.
-    #[cfg(target_os = "none")]
-    unsafe {
-        core::arch::asm!("lea {}, [rip + {}]", out(reg) address, sym TIMERS_IN_USE,
-            options(nomem, nostack, preserves_flags));
-    }
+    let address = address!(TIMERS_IN_USE, *mut Timers);
     // SAFETY: system calls run one at a time, and no caller keeps this
     // reference while it calls something that takes another one.
     unsafe { &mut *address }

@@ -17,30 +17,12 @@ const DIRECTORY_VALID: u32 = 0;
 const DIRECTORY_BLOCK_VALID: u32 = 0;
 
 #[repr(align(4096))]
-struct ReferenceScratch([u8; 4096]);
+struct ReferenceScratch(#[allow(dead_code)] [u8; 4096]);
 
 static mut REFERENCE_SCRATCH: ReferenceScratch = ReferenceScratch([0; 4096]);
 
 fn reference_scratch_address() -> u64 {
-    #[cfg(target_os = "none")]
-    {
-        let address: u64;
-        // SAFETY: LEA only computes the address of the module-owned BSS symbol.
-        unsafe {
-            core::arch::asm!(
-                "lea {}, [rip + {scratch}]",
-                out(reg) address,
-                scratch = sym REFERENCE_SCRATCH,
-                options(nomem, nostack, preserves_flags)
-            );
-        }
-        address
-    }
-    #[cfg(not(target_os = "none"))]
-    {
-        // SAFETY: the host harness serializes ext4 read callbacks just like the BSP.
-        unsafe { core::ptr::addr_of_mut!(REFERENCE_SCRATCH.0) as *mut u8 as u64 }
-    }
+    address!(REFERENCE_SCRATCH)
 }
 
 unsafe fn read_u32(address: u64) -> u32 {

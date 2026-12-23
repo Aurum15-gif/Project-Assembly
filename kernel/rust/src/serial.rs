@@ -79,11 +79,9 @@ pub(crate) mod hardware {
     // the verified exception-path ranges in the flat kernel image.
     #[inline(always)]
     fn ready_flag() -> &'static AtomicU8 {
-        let ptr: *const AtomicU8;
+        let ptr = address!(serial_ready, *const AtomicU8);
         // SAFETY: RIP-relative address of our permanent aligned static.
         unsafe {
-            core::arch::asm!("lea {}, [rip + {}]", out(reg) ptr, sym serial_ready,
-                             options(nomem, nostack, preserves_flags));
             &*ptr
         }
     }

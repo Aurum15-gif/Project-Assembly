@@ -105,12 +105,10 @@ mod kernel {
                 return frame;
             }
         }
-        let slot: *mut u64;
-        // SAFETY: the BSP exclusively owns this RIP-relative switch slot.
+        let slot = address!(kernel_scheduler_switch_frame, *mut u64);
+        // SAFETY: the BSP exclusively owns this switch slot.
         unsafe {
             kernel_timer_irq_dispatch(frame);
-            core::arch::asm!("lea {}, [rip + {}]", out(reg) slot, sym kernel_scheduler_switch_frame,
-                options(nomem, nostack, preserves_flags));
             resume_frame(frame, slot)
         }
     }

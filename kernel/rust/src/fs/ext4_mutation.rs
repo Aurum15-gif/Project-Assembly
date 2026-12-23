@@ -6,7 +6,7 @@ use super::ext4_directory::{ext4_validate_fd_directory, records};
 use super::ext4_growth::{has_backing, published_row};
 use super::ext4_permissions::ext4_mutation_permission;
 use super::ext4_rows::{
-    dirty, ext4_namespace, kernel_symbol_pointer, mark_row, node, r32, r64, w32, w64, KIND_DIRECTORY,
+    dirty, ext4_namespace, mark_row, node, r32, r64, w32, w64, KIND_DIRECTORY,
 };
 use super::ext4_times::{ext4_snapshot_touch_ctime, ext4_snapshot_touch_data_times};
 use super::ext4_user::{ext4_user_materialize_row, with_kernel_root};
@@ -42,8 +42,8 @@ pub static mut ext4_create_trailing: u8 = 0;
 /// # Safety
 /// No other path resolution may overwrite the private basename while used.
 pub(super) unsafe fn basename<'a>() -> Result<&'a [u8], i64> {
-    let ptr = kernel_symbol_pointer!(ext4_create_name, *const u8);
-    let len = kernel_symbol_pointer!(ext4_create_name_length, *const u32);
+    let ptr = address!(ext4_create_name, *const u8);
+    let len = address!(ext4_create_name_length, *const u32);
     // SAFETY: length and all 256 bytes belong to the private name buffer.
     let length = unsafe { len.read() } as usize;
     if !(1..=255).contains(&length) {
@@ -100,9 +100,9 @@ pub(super) unsafe fn directory<'a>(row: u64) -> Result<&'a [u8], i64> {
 /// The name is the private NUL-terminated buffer and parent is a pinned
 /// directory. The caller owns the two path-expansion scratch halves.
 pub(super) unsafe fn lookup(parent: u64) -> Result<u64, i64> {
-    let ns = kernel_symbol_pointer!(ext4_namespace, *mut u8) as u64;
-    let scratch = kernel_symbol_pointer!(ext4_path_scratch, *mut u8) as u64;
-    let name = kernel_symbol_pointer!(ext4_create_name, *const u8) as u64;
+    let ns = address!(ext4_namespace, *mut u8) as u64;
+    let scratch = address!(ext4_path_scratch, *mut u8) as u64;
+    let name = address!(ext4_create_name, *const u8) as u64;
     let mut target = 0u64;
     // SAFETY: all pointers refer to distinct kernel storage on both roots.
     // Nobody asks for permission, so there is no callback.

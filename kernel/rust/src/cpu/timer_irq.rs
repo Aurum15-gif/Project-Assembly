@@ -51,11 +51,9 @@ mod kernel {
     }
 
     fn slot() -> &'static AtomicU64 {
-        let address: *const AtomicU64;
+        let address = address!(SLOT, *const AtomicU64);
         // SAFETY: LEA keeps the slot address PC-relative for the flat image.
         unsafe {
-            core::arch::asm!("lea {}, [rip + {}]", out(reg) address, sym SLOT,
-                options(nomem, nostack, preserves_flags));
             &*address
         }
     }

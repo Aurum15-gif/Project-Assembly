@@ -18,50 +18,20 @@ extern "C" {
 }
 
 #[cfg(test)]
+#[allow(non_upper_case_globals)]
 static mut kernel_user_groups: [u32; GROUPS_CAPACITY as usize] = [0; GROUPS_CAPACITY as usize];
 #[cfg(test)]
+#[allow(non_upper_case_globals)]
 static mut kernel_user_group_count: u32 = 0;
 
-#[cfg(target_os = "none")]
-macro_rules! group_global_pointer {
-    ($symbol:ident) => {{
-        let address: u64;
-        // SAFETY: RIP-relative LEA obtains the group storage address
-        // without introducing a GOT relocation into the flat kernel image.
-        unsafe {
-            core::arch::asm!(
-                "lea {}, [rip + {}]",
-                out(reg) address,
-                sym $symbol,
-                options(nomem, nostack, preserves_flags)
-            );
-        }
-        address
-    }};
-}
-
-#[cfg(target_os = "none")]
 #[inline]
 fn group_array_pointer() -> *const u32 {
-    group_global_pointer!(kernel_user_groups) as *const u32
+    address!(kernel_user_groups, *const u32)
 }
 
-#[cfg(not(target_os = "none"))]
-#[inline]
-fn group_array_pointer() -> *const u32 {
-    unsafe { core::ptr::addr_of!(kernel_user_groups).cast::<u32>() }
-}
-
-#[cfg(target_os = "none")]
 #[inline]
 fn group_count_pointer() -> *const u32 {
-    group_global_pointer!(kernel_user_group_count) as *const u32
-}
-
-#[cfg(not(target_os = "none"))]
-#[inline]
-fn group_count_pointer() -> *const u32 {
-    unsafe { core::ptr::addr_of!(kernel_user_group_count) }
+    address!(kernel_user_group_count, *const u32)
 }
 
 /// Route getgroups through the reader using the current task's list.
@@ -77,41 +47,14 @@ pub fn read_from_frame(frame: &IrqFrame) -> i64 {
     }
 }
 
-#[cfg(target_os = "none")]
 #[inline]
 fn group_array_mut_pointer() -> *mut u32 {
-    group_global_pointer!(kernel_user_groups) as *mut u32
+    address!(kernel_user_groups, *mut u32)
 }
 
-#[cfg(not(target_os = "none"))]
-#[inline]
-fn group_array_mut_pointer() -> *mut u32 {
-    core::ptr::addr_of_mut!(kernel_user_groups).cast::<u32>()
-}
-
-#[cfg(target_os = "none")]
 #[inline]
 fn group_count_mut_pointer() -> *mut u32 {
-    group_global_pointer!(kernel_user_group_count) as *mut u32
-}
-
-#[cfg(not(target_os = "none"))]
-#[inline]
-fn group_count_mut_pointer() -> *mut u32 {
-    core::ptr::addr_of_mut!(kernel_user_group_count)
-}
-
-#[cfg(not(test))]
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct CapabilityRegisters {
-    effective: u64,
-    permitted: u64,
-}
-
-#[cfg(not(test))]
-extern "sysv64" {
-    fn kernel_user_caps_load() -> CapabilityRegisters;
+    address!(kernel_user_group_count, *mut u32)
 }
 
 /// Exercise the real setgroups validation transaction with an explicit
@@ -131,8 +74,7 @@ fn setgroups_with_state(
 /// effective capability set.
 #[cfg(not(test))]
 pub fn set_from_frame(frame: &IrqFrame) -> i64 {
-    // SAFETY: kernel_user_caps_load reads only the current capability snapshot.
-    let capabilities = unsafe { kernel_user_caps_load() };
+    let effective = super::credentials::current_effective_capabilities();
     // SAFETY: the pointers refer to the complete, disjoint kernel-owned
     // supplementary-group array and count word.
     unsafe {
@@ -140,7 +82,7 @@ pub fn set_from_frame(frame: &IrqFrame) -> i64 {
             frame,
             &mut *group_array_mut_pointer().cast::<[u32; GROUPS_CAPACITY as usize]>(),
             &mut *group_count_mut_pointer(),
-            capabilities.effective,
+            effective,
         )
     }
 }

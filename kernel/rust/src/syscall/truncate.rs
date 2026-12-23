@@ -79,28 +79,9 @@ fn writable_descriptor_result(
     Ok(node)
 }
 
-#[cfg(target_os = "none")]
 #[inline]
 fn ext4_files_pointer() -> *const u8 {
-    let address: u64;
-    // SAFETY: RIP-relative LEA forms the fixed descriptor-table address
-    // without introducing a GOT relocation into the flat kernel image.
-    unsafe {
-        core::arch::asm!(
-            "lea {}, [rip + {}]",
-            out(reg) address,
-            sym kernel_user_ext4_files,
-            options(nomem, nostack, preserves_flags)
-        );
-    }
-    address as *const u8
-}
-
-#[cfg(not(target_os = "none"))]
-#[inline]
-fn ext4_files_pointer() -> *const u8 {
-    // SAFETY: the host harness exports the matching fixed 8-by-32-byte table.
-    core::ptr::addr_of!(kernel_user_ext4_files).cast::<u8>()
+    address!(kernel_user_ext4_files, *const u8)
 }
 
 #[inline]

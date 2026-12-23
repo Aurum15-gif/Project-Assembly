@@ -10,11 +10,6 @@
 //! `BSP_TRANSITION_CAPTURE_ERROR_INPUT` (1) for a null, misaligned or
 //! wrapping record. A naked function keeps the exact call-boundary values.
 
-/// `BSP_TRANSITION_STATE` size and field offsets.
-pub const STATE_BYTES: u64 = 144;
-pub const FLAG_VALID: u32 = 1;
-pub const ERROR_INPUT: u32 = 1;
-
 /// See the module documentation.
 #[cfg(target_os = "none")]
 #[no_mangle]

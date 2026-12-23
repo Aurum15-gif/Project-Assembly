@@ -117,20 +117,6 @@ mod kernel {
         fn isr_tlb_ipi();
     }
 
-    /// A symbol's PC-relative address; the flat image allows no absolute
-    /// relocations.
-    macro_rules! address {
-        ($symbol:path) => {{
-            let address: u64;
-            // SAFETY: LEA only computes the address.
-            unsafe {
-                core::arch::asm!("lea {}, [rip + {}]", out(reg) address, sym $symbol,
-                    options(nomem, nostack, preserves_flags));
-            }
-            address
-        }};
-    }
-
     fn stubs() -> Stubs {
         Stubs {
             exceptions: [

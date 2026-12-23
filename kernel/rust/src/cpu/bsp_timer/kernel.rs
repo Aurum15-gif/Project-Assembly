@@ -20,16 +20,6 @@ pub static kernel_irq_smoke_frame_error: AtomicU64 = AtomicU64::new(0);
 #[no_mangle]
 pub static kernel_apic_timer_ticks: AtomicU64 = AtomicU64::new(0);
 
-macro_rules! address {
-    ($symbol:path) => {{
-        let ptr: u64;
-        // SAFETY: compute a permanent kernel address without a GOT.
-        unsafe { asm!("lea {}, [rip + {}]", out(reg) ptr, sym $symbol,
-                      options(nomem, nostack, preserves_flags)) };
-        ptr
-    }};
-}
-
 macro_rules! counter {
     ($name:path) => {{
         let ptr = address!($name);
@@ -98,7 +88,7 @@ fn probe_status() -> u32 {
         static apic_probe_status: u32;
     }
     // SAFETY: a resident word, set before any program runs.
-    unsafe { (address!(apic_probe_status) as *const u32).read_volatile() }
+    unsafe { (address!(apic_probe_status, *const u32)).read_volatile() }
 }
 
 /// Let the timer end the turns of user programs. Returns false without one.
@@ -128,7 +118,7 @@ pub(in crate::cpu) unsafe fn acknowledge_user_tick() {
         static kernel_elf64_process_state: ProcessState;
     }
     let record = Kernel.record_address();
-    let state = address!(kernel_elf64_process_state) as *const ProcessState;
+    let state = address!(kernel_elf64_process_state, *const ProcessState);
     // SAFETY: a program was running, so the loader has filled in the kernel's
     // root, which maps this code, its stack and its data at the same
     // addresses. The program's root is put back unchanged.

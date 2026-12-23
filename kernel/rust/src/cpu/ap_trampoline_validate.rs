@@ -672,18 +672,6 @@ mod kernel {
         static mut ap_startup_kernel_reservation_match_count: u32;
     }
 
-    macro_rules! address_of {
-        ($symbol:path) => {{
-            let address: u64;
-            // SAFETY: computes a RIP-relative address; no memory access.
-            unsafe {
-                core::arch::asm!("lea {}, [rip + {}]", out(reg) address, sym $symbol,
-                    options(nomem, nostack, preserves_flags));
-            }
-            address
-        }};
-    }
-
     fn put32(address: u64, value: u32) {
         // SAFETY: a 4-byte diagnostic global exported by the startup code.
         unsafe { core::ptr::write_volatile(address as *mut u32, value) }
@@ -726,30 +714,30 @@ mod kernel {
         }
         fn note(&mut self, note: Note) {
             match note {
-                Note::RootStage(v) => put32(address_of!(ap_startup_root_validate_stage), v),
-                Note::PageStage(v) => put32(address_of!(ap_startup_page_validate_stage), v),
-                Note::CodeRangeStage(v) => put32(address_of!(ap_startup_code_range_stage), v),
-                Note::DescriptorIndex(v) => put32(address_of!(ap_startup_page_descriptor_index), v),
-                Note::DescriptorFlags(v) => put32(address_of!(ap_startup_page_descriptor_flags), v),
-                Note::DescriptorType(v) => put32(address_of!(ap_startup_page_descriptor_type), v),
-                Note::DescriptorBase(v) => put64(address_of!(ap_startup_page_descriptor_base), v),
-                Note::DescriptorLength(v) => put64(address_of!(ap_startup_page_descriptor_length), v),
-                Note::DescriptorAttributes(v) => put64(address_of!(ap_startup_page_descriptor_attributes), v),
-                Note::PageWalkStatus(v) => put32(address_of!(ap_startup_page_walk_status), v),
-                Note::PageWalkPhysical(v) => put64(address_of!(ap_startup_page_walk_physical), v),
-                Note::PageWalkSize(v) => put64(address_of!(ap_startup_page_walk_size), v),
-                Note::PageWalkFlags(v) => put64(address_of!(ap_startup_page_walk_flags), v),
-                Note::OwnedActualPhysical(v) => put64(address_of!(ap_startup_owned_actual_physical), v),
-                Note::OwnedVirtualPage(v) => put64(address_of!(ap_startup_owned_virtual_page), v),
-                Note::OwnedOwner(v) => put32(address_of!(ap_startup_owned_owner), v),
-                Note::OwnedExpectedPhysical(v) => put64(address_of!(ap_startup_owned_expected_physical), v),
-                Note::OwnedOwnerStatus(v) => put32(address_of!(ap_startup_owned_owner_status), v),
-                Note::CodePhysical(v) => put64(address_of!(ap_startup_code_physical), v),
-                Note::KernelReservationCount(v) => put32(address_of!(ap_startup_kernel_reservation_count), v),
-                Note::KernelReservationBase(v) => put64(address_of!(ap_startup_kernel_reservation_base), v),
-                Note::KernelReservationLength(v) => put64(address_of!(ap_startup_kernel_reservation_length), v),
+                Note::RootStage(v) => put32(address!(ap_startup_root_validate_stage), v),
+                Note::PageStage(v) => put32(address!(ap_startup_page_validate_stage), v),
+                Note::CodeRangeStage(v) => put32(address!(ap_startup_code_range_stage), v),
+                Note::DescriptorIndex(v) => put32(address!(ap_startup_page_descriptor_index), v),
+                Note::DescriptorFlags(v) => put32(address!(ap_startup_page_descriptor_flags), v),
+                Note::DescriptorType(v) => put32(address!(ap_startup_page_descriptor_type), v),
+                Note::DescriptorBase(v) => put64(address!(ap_startup_page_descriptor_base), v),
+                Note::DescriptorLength(v) => put64(address!(ap_startup_page_descriptor_length), v),
+                Note::DescriptorAttributes(v) => put64(address!(ap_startup_page_descriptor_attributes), v),
+                Note::PageWalkStatus(v) => put32(address!(ap_startup_page_walk_status), v),
+                Note::PageWalkPhysical(v) => put64(address!(ap_startup_page_walk_physical), v),
+                Note::PageWalkSize(v) => put64(address!(ap_startup_page_walk_size), v),
+                Note::PageWalkFlags(v) => put64(address!(ap_startup_page_walk_flags), v),
+                Note::OwnedActualPhysical(v) => put64(address!(ap_startup_owned_actual_physical), v),
+                Note::OwnedVirtualPage(v) => put64(address!(ap_startup_owned_virtual_page), v),
+                Note::OwnedOwner(v) => put32(address!(ap_startup_owned_owner), v),
+                Note::OwnedExpectedPhysical(v) => put64(address!(ap_startup_owned_expected_physical), v),
+                Note::OwnedOwnerStatus(v) => put32(address!(ap_startup_owned_owner_status), v),
+                Note::CodePhysical(v) => put64(address!(ap_startup_code_physical), v),
+                Note::KernelReservationCount(v) => put32(address!(ap_startup_kernel_reservation_count), v),
+                Note::KernelReservationBase(v) => put64(address!(ap_startup_kernel_reservation_base), v),
+                Note::KernelReservationLength(v) => put64(address!(ap_startup_kernel_reservation_length), v),
                 Note::KernelReservationMatchCount(v) => {
-                    put32(address_of!(ap_startup_kernel_reservation_match_count), v)
+                    put32(address!(ap_startup_kernel_reservation_match_count), v)
                 }
             }
         }

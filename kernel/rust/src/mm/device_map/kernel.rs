@@ -96,19 +96,6 @@ extern "sysv64" {
     fn paging_space_register_verified(info: u64, context: u64, request: u64) -> u32;
 }
 
-/// The address of a kernel symbol, without a load from the GOT.
-macro_rules! address {
-    ($symbol:path) => {{
-        let value: u64;
-        // SAFETY: LEA only computes a resident symbol's address.
-        unsafe {
-            asm!("lea {}, [rip + {}]", out(reg) value, sym $symbol,
-                options(nomem, nostack, preserves_flags));
-        }
-        value
-    }};
-}
-
 /// Read one field of a kernel record.
 macro_rules! field {
     ($symbol:path, $record:ty, $field:ident) => {{
@@ -289,7 +276,7 @@ fn map(page: &mut Page) -> bool {
 /// the new page tables were built with status `build`.
 pub unsafe fn kernel_device_registers_map(build: u32) -> u32 {
     let mut refreshed = false;
-    let records = address!(RECORDS) as *mut Records;
+    let records = address!(RECORDS, *mut Records);
     // SAFETY: this once-only function is the record's only user.
     let records = unsafe { &mut *records };
     if build == 0
@@ -334,7 +321,7 @@ pub unsafe fn kernel_device_registers_map(build: u32) -> u32 {
 
     if build == 0 && word!(xhci_claim_status, u32) == 1 {
         // SAFETY: the record is resident and complete.
-        let info = unsafe { (address!(xhci_info_record) as *const PciXhciInfo).read() };
+        let info = unsafe { (address!(xhci_info_record, *const PciXhciInfo)).read() };
         let mapped = (0..info.bytes / PAGE).all(|index| {
             map(&mut Page {
                 address: info.base.wrapping_add(index * PAGE),

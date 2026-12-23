@@ -94,7 +94,6 @@ class System:
         "ext4_host_disk_logged": c.c_uint64,
         "kernel_elf64_test_plan": c.c_ubyte * 848, "kernel_user_cwd_node": c.c_uint64,
         "kernel_user_ids": c.c_uint32 * 6, "kernel_user_fsids": c.c_uint32 * 2,
-        "kernel_user_test_effective_caps": c.c_uint64, "kernel_user_test_permitted_caps": c.c_uint64,
         "kernel_user_group_count": c.c_uint32, "kernel_user_fd_xor": c.c_ubyte * 1024,
         "kernel_user_ext4_files": c.c_ubyte * (8 * 32), "kernel_elf64_process_state": c.c_uint64 * 13,
         "ext4_host_switch_count": c.c_uint32,
@@ -124,7 +123,6 @@ class System:
         process[1], process[11] = 0x3000, 0x1000
         self.set("kernel_tsc_hz", 1 << 32)
         self.set("kernel_boot_epoch_seconds", 1_700_000_000)
-        self.set("kernel_user_test_effective_caps", (1 << 40) - 1)
         self.set("ext4_host_disk", c.addressof(c.c_ubyte.from_buffer(disk)))
         self.set("ext4_host_disk_blocks", len(disk) // BLOCK)
         self.set("ext4_host_disk_budget", 1 << 40)

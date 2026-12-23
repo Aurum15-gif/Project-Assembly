@@ -84,19 +84,6 @@ global_asm!(
     rsp_before = const offset_of!(Returned, rsp_before),
 );
 
-/// The address of a kernel symbol, without a load from the GOT.
-macro_rules! address {
-    ($symbol:path) => {{
-        let value: u64;
-        // SAFETY: LEA only computes a resident symbol's address.
-        unsafe {
-            asm!("lea {}, [rip + {}]", out(reg) value, sym $symbol,
-                options(nomem, nostack, preserves_flags));
-        }
-        value
-    }};
-}
-
 macro_rules! count {
     ($symbol:path) => {{
         let counter = address!($symbol) as *const AtomicU64;
@@ -111,7 +98,7 @@ fn print(text: &'static core::ffi::CStr) {
 }
 
 fn breakpoint_returns() -> bool {
-    let record = address!(RETURNED) as *const Returned;
+    let record = address!(RETURNED, *const Returned);
     // SAFETY: the interrupt table is loaded, and only this processor runs.
     let returned = unsafe {
         interrupt_check_breakpoint();

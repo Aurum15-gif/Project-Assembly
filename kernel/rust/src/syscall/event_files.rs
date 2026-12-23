@@ -173,16 +173,7 @@ static mut INPUTS: Inputs =
     Inputs { queues: [Queue::EMPTY; FILES], devices: [Device::IDLE; input::DEVICES] };
 
 fn inputs() -> &'static mut Inputs {
-    #[cfg(target_os = "none")]
-    let address: *mut Inputs;
-    #[cfg(target_os = "none")]
-    // SAFETY: LEA only computes a resident symbol's address.
-    unsafe {
-        core::arch::asm!("lea {}, [rip + {}]", out(reg) address, sym INPUTS,
-            options(nomem, nostack, preserves_flags));
-    }
-    #[cfg(not(target_os = "none"))]
-    let address = core::ptr::addr_of_mut!(INPUTS);
+    let address = address!(INPUTS, *mut Inputs);
     // SAFETY: as for `table`.
     unsafe { &mut *address }
 }

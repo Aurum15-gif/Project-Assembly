@@ -34,18 +34,6 @@ fn end_of(command: u32) -> Option<End> {
 
 use super::IrqFrame;
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct CapabilityRegisters {
-    effective: u64,
-    permitted: u64,
-}
-
-#[cfg(not(test))]
-extern "sysv64" {
-    fn kernel_user_caps_load() -> CapabilityRegisters;
-}
-
 #[cfg(target_os = "none")]
 extern "C" {
     static mut kernel_user_cad_enabled: u8;
@@ -58,18 +46,7 @@ extern "sysv64" {
 
 #[cfg(target_os = "none")]
 fn cad_state_pointer() -> *mut u8 {
-    let address: u64;
-    // SAFETY: RIP-relative LEA obtains the exported policy byte address
-    // without introducing a GOT relocation into the flat kernel image.
-    unsafe {
-        core::arch::asm!(
-            "lea {}, [rip + {}]",
-            out(reg) address,
-            sym kernel_user_cad_enabled,
-            options(nomem, nostack, preserves_flags)
-        );
-    }
-    address as *mut u8
+    address!(kernel_user_cad_enabled, *mut u8)
 }
 
 #[cfg(not(target_os = "none"))]
@@ -83,9 +60,7 @@ fn cad_state_pointer() -> *mut u8 {
 /// Execute reboot(2) using the effective capability snapshot and shared CAD policy.
 #[cfg(not(test))]
 pub fn read_from_frame(frame: &IrqFrame) -> i64 {
-    // SAFETY: the capability helper reads the current process's kernel-owned
-    // capability snapshot; it does not consume syscall-controlled pointers.
-    let effective = unsafe { kernel_user_caps_load() }.effective;
+    let effective = super::credentials::current_effective_capabilities();
     // SAFETY: this points to the single kernel-owned Ctrl-Alt-Del policy byte.
     let result = unsafe {
         kernel_user_reboot(

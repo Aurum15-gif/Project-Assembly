@@ -1,5 +1,8 @@
 //! ext4 inode permission checks shared by path lookup and mutations.
 
+#[cfg(not(test))]
+use crate::user_capabilities::current_sets;
+
 pub const GROUPS_CAPACITY: usize = 32;
 pub const LINUX_EACCES: i64 = 13;
 pub const LINUX_EIO: i64 = 5;
@@ -7,14 +10,6 @@ pub const LINUX_EPERM: i64 = 1;
 pub const LINUX_CAP_DAC_OVERRIDE: u32 = 1;
 pub const LINUX_CAP_DAC_READ_SEARCH: u32 = 2;
 pub const LINUX_CAP_FOWNER: u32 = 3;
-
-/// The two integer return registers produced by kernel_user_caps_load.
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct CapabilityRegisters {
-    pub effective: u64,
-    pub permitted: u64,
-}
 
 /// Evaluate the inode mode and Linux DAC capability rules.
 ///
@@ -90,36 +85,10 @@ fn sticky_mutation_result(
 
 #[cfg(not(test))]
 extern "sysv64" {
-    fn kernel_user_caps_load() -> CapabilityRegisters;
     static mut kernel_user_ids: [u32; 6];
     static mut kernel_user_group_count: u32;
     static mut kernel_user_groups: [u32; GROUPS_CAPACITY];
     static mut kernel_user_fsids: [u32; 2];
-}
-
-#[cfg(target_os = "none")]
-macro_rules! kernel_symbol_pointer {
-    ($symbol:ident, $pointer:ty) => {{
-        let address: u64;
-        // SAFETY: RIP-relative LEA forms a flat-image symbol address without a GOT relocation.
-        unsafe {
-            core::arch::asm!(
-                "lea {}, [rip + {}]",
-                out(reg) address,
-                sym $symbol,
-                options(nomem, nostack, preserves_flags)
-            );
-        }
-        address as $pointer
-    }};
-}
-
-#[cfg(all(not(target_os = "none"), not(test)))]
-macro_rules! kernel_symbol_pointer {
-    ($symbol:ident, $pointer:ty) => {{
-        // SAFETY: the host harness defines the matching record for this symbol.
-        unsafe { core::ptr::addr_of!($symbol) as $pointer }
-    }};
 }
 
 /// Read one 32-bit field from an already-validated ext4 namespace row.
@@ -151,11 +120,10 @@ pub unsafe extern "sysv64" fn ext4_node_permission(
         return 0;
     }
 
-    // SAFETY: this existing kernel entry returns effective/permitted masks in RAX/RDX.
-    let capability_registers = unsafe { kernel_user_caps_load() };
+    let capability_registers = current_sets();
     let (current_uid, current_gid, capabilities) = if real_ids != 0 {
         // SAFETY: the exported identity record is a six-word kernel BSS array.
-        let ids = kernel_symbol_pointer!(kernel_user_ids, *const u32);
+        let ids = address!(kernel_user_ids, *const u32);
         // SAFETY: indices 0 and 3 are the real UID and real GID in that array.
         let uid = unsafe { ids.read_volatile() };
         // SAFETY: the six-word identity array contains the real GID at index 3.
@@ -168,7 +136,7 @@ pub unsafe extern "sysv64" fn ext4_node_permission(
         (uid, gid, caps)
     } else {
         // SAFETY: the exported filesystem-identity record contains UID and GID.
-        let ids = kernel_symbol_pointer!(kernel_user_fsids, *const u32);
+        let ids = address!(kernel_user_fsids, *const u32);
         // SAFETY: both words belong to the two-word filesystem-identity record.
         let uid = unsafe { ids.read_volatile() };
         // SAFETY: the second word is the filesystem GID.
@@ -176,12 +144,12 @@ pub unsafe extern "sysv64" fn ext4_node_permission(
         (uid, gid, capability_registers.effective)
     };
 
-    let count = kernel_symbol_pointer!(kernel_user_group_count, *const u32);
+    let count = address!(kernel_user_group_count, *const u32);
     // SAFETY: the current process owns the aligned count and fixed group
     // table throughout this serialized syscall. Borrow it only for the
     // lookup, so an owner or primary-group match never copies the list.
     let group_count = unsafe { count.read_volatile() };
-    let groups = kernel_symbol_pointer!(kernel_user_groups, *const [u32; GROUPS_CAPACITY]);
+    let groups = address!(kernel_user_groups, *const [u32; GROUPS_CAPACITY]);
 
     // SAFETY: callers pass rows returned by the validated ext4 namespace.
     let node_mode = unsafe { read_node_word(node, 4) };
@@ -238,16 +206,14 @@ pub unsafe fn ext4_mutation_permission(
     let victim_uid = unsafe { read_node_word(victim, 8) };
 
     // SAFETY: the exported filesystem identity record contains the fsuid at word 0.
-    let filesystem_ids = kernel_symbol_pointer!(kernel_user_fsids, *const u32);
+    let filesystem_ids = address!(kernel_user_fsids, *const u32);
     // SAFETY: the first word is the filesystem UID.
     let filesystem_uid = unsafe { filesystem_ids.read_volatile() };
     if filesystem_uid == parent_uid || filesystem_uid == victim_uid {
         return 0;
     }
 
-    // SAFETY: the established kernel capability loader returns effective and
-    // permitted capability masks in the two integer return registers.
-    let capabilities = unsafe { kernel_user_caps_load() }.effective;
+    let capabilities = current_sets().effective;
     sticky_mutation_result(
         parent_mode,
         parent_uid,
@@ -260,27 +226,25 @@ pub unsafe fn ext4_mutation_permission(
 /// The filesystem UID and GID given to a new inode.
 #[cfg(not(test))]
 pub(crate) fn filesystem_ids() -> (u32, u32) {
-    let ids = kernel_symbol_pointer!(kernel_user_fsids, *const u32);
+    let ids = address!(kernel_user_fsids, *const u32);
     // SAFETY: the process record holds both words, stable during a syscall.
     unsafe { (ids.read_volatile(), ids.add(1).read_volatile()) }
 }
 
 #[cfg(not(test))]
 pub(crate) fn effective_capability(bit: u32) -> bool {
-    // SAFETY: the capability loader only reads the current process record.
-    let effective = unsafe { kernel_user_caps_load() }.effective;
-    effective & (1 << bit) != 0
+    current_sets().effective & (1 << bit) != 0
 }
 
 /// Caller owns the inode or holds CAP_FOWNER for the current operation.
 #[cfg(not(test))]
 pub(crate) fn owner_or_fowner(uid: u32) -> bool {
-    let fsids = kernel_symbol_pointer!(kernel_user_fsids, *const u32);
+    let fsids = address!(kernel_user_fsids, *const u32);
     // SAFETY: the serialized syscall keeps the current filesystem IDs and
     // effective capability set stable until the operation completes.
     unsafe {
         fsids.read_volatile() == uid
-            || kernel_user_caps_load().effective & (1 << LINUX_CAP_FOWNER) != 0
+            || current_sets().effective & (1 << LINUX_CAP_FOWNER) != 0
     }
 }
 
@@ -293,13 +257,13 @@ pub(crate) enum AttributeChange {
 
 #[cfg(not(test))]
 pub(crate) fn in_group(gid: u32) -> Result<bool, i64> {
-    let ids = kernel_symbol_pointer!(kernel_user_fsids, *const u32);
+    let ids = address!(kernel_user_fsids, *const u32);
     // SAFETY: the process has two filesystem IDs, stable during this syscall.
     if unsafe { ids.add(1).read_volatile() } == gid {
         return Ok(true);
     }
-    let count = kernel_symbol_pointer!(kernel_user_group_count, *const u32);
-    let groups = kernel_symbol_pointer!(kernel_user_groups, *const [u32; GROUPS_CAPACITY]);
+    let count = address!(kernel_user_group_count, *const u32);
+    let groups = address!(kernel_user_groups, *const [u32; GROUPS_CAPACITY]);
     // SAFETY: the BSP owns the fixed group table. Only a bounded prefix is searched.
     let (groups, count) = unsafe { (&*groups, count.read_volatile() as usize) };
     Ok(groups.get(..count).ok_or(-LINUX_EIO)?.contains(&gid))
@@ -320,7 +284,7 @@ pub(crate) unsafe fn change_attributes(row: u64, change: AttributeChange) -> Res
     const SEAL_EXEC: u8 = 0x20;
     const OMIT: u32 = u32::MAX;
 
-    let ns = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64;
+    let ns = address!(ext4_namespace, *const u8) as u64;
     // SAFETY: only the fixed header is read until the candidate is validated.
     unsafe { published_index(ns, row) }.ok_or(-LINUX_EIO)?;
     if change == AttributeChange::Owner(OMIT, OMIT) {
@@ -331,9 +295,9 @@ pub(crate) unsafe fn change_attributes(row: u64, change: AttributeChange) -> Res
         (r32(row + node::KIND), r32(row + node::MODE),
          r32(row + node::UID), r32(row + node::GID))
     };
-    let ids = kernel_symbol_pointer!(kernel_user_fsids, *const u32);
+    let ids = address!(kernel_user_fsids, *const u32);
     // SAFETY: filesystem IDs and capability registers belong to this caller.
-    let (fsuid, caps) = unsafe { (ids.read_volatile(), kernel_user_caps_load().effective) };
+    let (fsuid, caps) = unsafe { (ids.read_volatile(), current_sets().effective) };
     let (new_mode, new_uid, new_gid) = match change {
         AttributeChange::Mode(bits) => {
             if kind == KIND_SYMLINK {

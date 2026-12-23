@@ -125,15 +125,6 @@ pub mod kernel {
         static kernel_tsc_hz: u64;
     }
 
-    macro_rules! address {
-        ($symbol:path) => {{
-            let value: u64;
-            // SAFETY: LEA only computes a resident symbol's address.
-            unsafe { asm!("lea {}, [rip + {}]", out(reg) value, sym $symbol, options(nomem, nostack, preserves_flags)) };
-            value
-        }};
-    }
-
     fn print(text: &'static CStr) {
         // SAFETY: the serial port is ready, and the text ends in a zero.
         unsafe { arch_serial_write(text.as_ptr().cast()) };
@@ -160,7 +151,7 @@ pub mod kernel {
             found.off = more.copied().find_map(|address| code(address, b"SSDT"));
         }
         // SAFETY: nothing else runs, and nobody borrows the record.
-        unsafe { (address!(PORTS) as *mut Ports).write(found) };
+        unsafe { (address!(PORTS, *mut Ports)).write(found) };
     }
 
     fn write8(port: u16, value: u8) {
@@ -183,7 +174,7 @@ pub mod kernel {
     /// Wait until `done`, or for this time. Says whether it was done.
     pub fn wait(milliseconds: u64, mut done: impl FnMut() -> bool) -> bool {
         // SAFETY: start-up has written this resident word.
-        let second = unsafe { (address!(kernel_tsc_hz) as *const u64).read() };
+        let second = unsafe { (address!(kernel_tsc_hz, *const u64)).read() };
         let end = time() + second / 1000 * milliseconds;
         loop {
             if done() {
@@ -212,7 +203,7 @@ pub mod kernel {
     pub unsafe fn turn_off() -> ! {
         print(c"Project Rust: turning the computer off\r\n");
         // SAFETY: the record was written at start-up and never changes.
-        let ports = unsafe { (address!(PORTS) as *const Ports).read() };
+        let ports = unsafe { (address!(PORTS, *const Ports)).read() };
         let [first, second] = ports.control;
         if let (Some([off, other_off]), true) = (ports.off, first != 0) {
             // SAFETY: no interrupt handler may get in between.
@@ -250,7 +241,7 @@ pub mod kernel {
         // SAFETY: as in `turn_off`.
         let ports = unsafe {
             asm!("cli", options(nomem, nostack));
-            (address!(PORTS) as *const Ports).read()
+            (address!(PORTS, *const Ports)).read()
         };
         if ports.reset != 0 {
             write8(ports.reset, ports.reset_value);

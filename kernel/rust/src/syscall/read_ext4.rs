@@ -110,28 +110,10 @@ unsafe extern "sysv64" {
     fn ext4_snapshot_touch_data_times(row: *mut u8);
 }
 
-#[cfg(target_os = "none")]
+#[cfg(not(test))]
 #[inline]
 fn ext4_files_pointer() -> *mut u8 {
-    let address: u64;
-    // SAFETY: RIP-relative LEA forms the fixed kernel descriptor-table
-    // address without introducing a GOT relocation into the flat image.
-    unsafe {
-        core::arch::asm!(
-            "lea {}, [rip + {}]",
-            out(reg) address,
-            sym kernel_user_ext4_files,
-            options(nomem, nostack, preserves_flags)
-        );
-    }
-    address as *mut u8
-}
-
-#[cfg(all(not(target_os = "none"), not(test)))]
-#[inline]
-fn ext4_files_pointer() -> *mut u8 {
-    // SAFETY: the native harness exports the same fixed descriptor table.
-    unsafe { core::ptr::addr_of_mut!(kernel_user_ext4_files) }
+    address!(kernel_user_ext4_files, *mut u8)
 }
 
 #[cfg(not(test))]

@@ -24,23 +24,6 @@ extern "C" {
     static mut ap_startup_local_cache_context: u8;
 }
 
-macro_rules! address_of {
-    ($symbol:path) => {{
-        let value: u64;
-        // SAFETY: RIP-relative LEA materializes a linked kernel data symbol
-        // without a GOT reference or memory access.
-        unsafe {
-            core::arch::asm!(
-                "lea {}, [rip + {}]",
-                out(reg) value,
-                sym $symbol,
-                options(nomem, nostack, preserves_flags)
-            );
-        }
-        value
-    }};
-}
-
 #[cold]
 fn halt_ap() -> ! {
     // SAFETY: this is the fail-closed AP stop path; it disables interrupts
@@ -105,14 +88,14 @@ pub unsafe extern "sysv64" fn kernel_ap_entry_rust(
         ptr::write_volatile(ptr::addr_of_mut!((*record).cache_state),AP_TRAMPOLINE_CPU_LOCAL_CACHE_STATE_BUSY);
     }
 
-    let context = address_of!(ap_startup_local_cache_context);
+    let context = address!(ap_startup_local_cache_context);
     // SAFETY: the exported context is a BSP-published, immutable cache-check
     // record whose full mapping is retained until all APs finish qualification.
     if unsafe { ap_trampoline_validate_local_cache(context) } == 0 {
         // SAFETY: the cache stage is a linked, aligned u32 diagnostic updated
         // by the validator before it returns failure.
         let stage = unsafe {
-            ptr::read_volatile(address_of!(ap_startup_local_cache_stage) as *const u32)
+            ptr::read_volatile(address!(ap_startup_local_cache_stage, *const u32))
         };
 
         // SAFETY: the AP owns this mapped CPU-local record and publishes the

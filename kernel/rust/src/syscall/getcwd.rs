@@ -181,26 +181,8 @@ pub(super) fn inode_of(row: u64) -> u32 {
     kernel_row_info(row).map_or(0, |info| info.inode)
 }
 
-#[cfg(target_os = "none")]
 fn cwd_pointer() -> *const u64 {
-    let address: u64;
-    // SAFETY: RIP-relative LEA forms the BSS symbol address without a GOT
-    // relocation in the kernel image.
-    unsafe {
-        core::arch::asm!(
-            "lea {}, [rip + {}]",
-            out(reg) address,
-            sym kernel_user_cwd_node,
-            options(nomem, nostack, preserves_flags)
-        );
-    }
-    address as *const u64
-}
-
-#[cfg(not(target_os = "none"))]
-fn cwd_pointer() -> *const u64 {
-    // SAFETY: the host harness supplies the matching kernel-state fixture.
-    unsafe { core::ptr::addr_of_mut!(kernel_user_cwd_node) as *const u64 }
+    address!(kernel_user_cwd_node, *const u64)
 }
 
 /// Linux getcwd(2), returning the path length including its terminating NUL.

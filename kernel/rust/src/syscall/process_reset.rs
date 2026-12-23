@@ -3,6 +3,7 @@
 use super::fd_table::NOFILE_LIMIT;
 use super::IrqFrame;
 
+#[cfg(not(target_os = "none"))]
 pub const HOST_PROCESS_STATE_BYTES: usize = 512;
 
 #[cfg(not(test))]
@@ -41,6 +42,7 @@ static mut kernel_user_exit_count: u64 = 0;
 #[allow(non_upper_case_globals)]
 static mut kernel_user_write_count: u64 = 0;
 #[cfg(test)]
+#[allow(non_upper_case_globals)]
 static mut kernel_user_process_state_host: [u8; HOST_PROCESS_STATE_BYTES] =
     [0; HOST_PROCESS_STATE_BYTES];
 
@@ -56,100 +58,38 @@ extern "C" {
 }
 
 #[cfg(target_os = "none")]
-macro_rules! kernel_symbol_pointer {
-    ($symbol:ident) => {{
-        let address: u64;
-        // SAFETY: RIP-relative LEA materializes a flat-image address without a GOT relocation.
-        unsafe {
-            core::arch::asm!(
-                "lea {}, [rip + {}]",
-                out(reg) address,
-                sym $symbol,
-                options(nomem, nostack, preserves_flags)
-            );
-        }
-        address as usize
-    }};
-}
-
-#[cfg(target_os = "none")]
 fn process_state_range() -> Option<(*mut u8, usize)> {
-    let start = kernel_symbol_pointer!(kernel_user_process_state_start);
-    let end = kernel_symbol_pointer!(kernel_user_process_state_end);
+    let start = address!(kernel_user_process_state_start, usize);
+    let end = address!(kernel_user_process_state_end, usize);
     let length = end.checked_sub(start)?;
     Some((start as *mut u8, length))
 }
 
 #[cfg(all(not(target_os = "none"), not(test)))]
 fn process_state_range() -> Option<(*mut u8, usize)> {
-    // SAFETY: the host harness exports a fixed-size backing block for this ABI.
-    let start = unsafe {
-        core::ptr::addr_of_mut!(kernel_user_process_state_host).cast::<u8>()
-    };
+    let start = core::ptr::addr_of_mut!(kernel_user_process_state_host).cast::<u8>();
     Some((start, HOST_PROCESS_STATE_BYTES))
 }
 
 #[cfg(test)]
 fn process_state_range() -> Option<(*mut u8, usize)> {
-    // SAFETY: unit tests own this isolated fixed-size state block.
-    let start = unsafe {
-        core::ptr::addr_of_mut!(kernel_user_process_state_host).cast::<u8>()
-    };
+    let start = core::ptr::addr_of_mut!(kernel_user_process_state_host).cast::<u8>();
     Some((start, HOST_PROCESS_STATE_BYTES))
 }
 
-#[cfg(target_os = "none")]
 #[inline]
 fn exit_status_pointer() -> *mut u64 {
-    kernel_symbol_pointer!(kernel_user_exit_status) as *mut u64
-}
-#[cfg(all(not(target_os = "none"), not(test)))]
-#[inline]
-fn exit_status_pointer() -> *mut u64 {
-    // SAFETY: the host harness exports the matching u64 counter.
-    unsafe { core::ptr::addr_of_mut!(kernel_user_exit_status) }
-}
-#[cfg(test)]
-#[inline]
-fn exit_status_pointer() -> *mut u64 {
-    // SAFETY: unit tests own this counter.
-    unsafe { core::ptr::addr_of_mut!(kernel_user_exit_status) }
+    address!(kernel_user_exit_status, usize) as *mut u64
 }
 
-#[cfg(target_os = "none")]
 #[inline]
 pub(crate) fn exit_count_pointer() -> *mut u64 {
-    kernel_symbol_pointer!(kernel_user_exit_count) as *mut u64
-}
-#[cfg(all(not(target_os = "none"), not(test)))]
-#[inline]
-fn exit_count_pointer() -> *mut u64 {
-    // SAFETY: the host harness exports the matching u64 counter.
-    unsafe { core::ptr::addr_of_mut!(kernel_user_exit_count) }
-}
-#[cfg(test)]
-#[inline]
-fn exit_count_pointer() -> *mut u64 {
-    // SAFETY: unit tests own this counter.
-    unsafe { core::ptr::addr_of_mut!(kernel_user_exit_count) }
+    address!(kernel_user_exit_count, usize) as *mut u64
 }
 
-#[cfg(target_os = "none")]
 #[inline]
 fn write_count_pointer() -> *mut u64 {
-    kernel_symbol_pointer!(kernel_user_write_count) as *mut u64
-}
-#[cfg(all(not(target_os = "none"), not(test)))]
-#[inline]
-fn write_count_pointer() -> *mut u64 {
-    // SAFETY: the host harness exports the matching u64 counter.
-    unsafe { core::ptr::addr_of_mut!(kernel_user_write_count) }
-}
-#[cfg(test)]
-#[inline]
-fn write_count_pointer() -> *mut u64 {
-    // SAFETY: unit tests own this counter.
-    unsafe { core::ptr::addr_of_mut!(kernel_user_write_count) }
+    address!(kernel_user_write_count, usize) as *mut u64
 }
 
 #[cfg(test)]
@@ -241,9 +181,9 @@ pub extern "sysv64" fn kernel_user_process_reset() {
             unsafe { clear_bytes(table as *mut u8, core::mem::size_of::<T>()) };
         }
         use super::fd_table::*;
-        clear::<[u8; PIPE_COUNT * PIPE_SIZE]>(kernel_symbol_pointer!(kernel_user_pipes));
-        clear::<[u8; EVENTFD_COUNT * EVENTFD_SIZE]>(kernel_symbol_pointer!(kernel_user_eventfds));
-        clear::<[u8; EXT4_FD_COUNT * EXT4_FD_SIZE]>(kernel_symbol_pointer!(kernel_user_ext4_files));
+        clear::<[u8; PIPE_COUNT * PIPE_SIZE]>(address!(kernel_user_pipes, usize));
+        clear::<[u8; EVENTFD_COUNT * EVENTFD_SIZE]>(address!(kernel_user_eventfds, usize));
+        clear::<[u8; EXT4_FD_COUNT * EXT4_FD_SIZE]>(address!(kernel_user_ext4_files, usize));
         crate::process::kernel::reset();
     }
 
@@ -335,8 +275,8 @@ pub unsafe extern "sysv64" fn kernel_user_process_exit_prepare(
     }
     #[cfg(target_os = "none")]
     let (base, fs_saved_ptr) = (
-        kernel_symbol_pointer!(kernel_user_saved_fs_base) as *const u64,
-        kernel_symbol_pointer!(kernel_user_fs_saved) as *mut u8,
+        address!(kernel_user_saved_fs_base, usize) as *const u64,
+        address!(kernel_user_fs_saved, usize) as *mut u8,
     );
     // The host harness keeps both at the start of its state block.
     #[cfg(not(target_os = "none"))]

@@ -12,7 +12,7 @@ pub const NOFILE_LIMIT: usize = 1024;
 pub const FD_CONSOLE: u8 = 1;
 
 /// Byte storage with an alignment suitable for descriptor resource u32 fields.
-#[repr(align(16))]
+#[repr(C, align(16))]
 pub struct AlignedBytes<const N: usize>(pub [u8; N]);
 pub const FD_EXT4_READ: u32 = 0x08;
 pub const FD_EXT4_DIR: u32 = 0x04;
@@ -142,21 +142,6 @@ pub const fn encode_state(fd: u64, state: u32) -> u8 {
     (state as u8) ^ initial_state(fd)
 }
 
-/// Return the lowest free descriptor at or above `first`, or `u64::MAX`.
-pub fn lowest_free(first: u64, table: &[u8; NOFILE_LIMIT]) -> u64 {
-    let mut fd = first;
-    while fd < NOFILE_LIMIT as u64 {
-        let Some(stored) = table.get(fd as usize).copied() else {
-            return u64::MAX;
-        };
-        if decode_state(fd, stored) == 0 {
-            return fd;
-        }
-        fd += 1;
-    }
-    u64::MAX
-}
-
 #[cfg(not(test))]
 extern "C" {
     static mut kernel_user_fd_xor: AlignedBytes<NOFILE_LIMIT>;
@@ -185,83 +170,30 @@ static mut kernel_user_eventfds: AlignedBytes<{ EVENTFD_COUNT * EVENTFD_SIZE }> 
 static mut kernel_user_ext4_files: AlignedBytes<{ EXT4_FD_COUNT * EXT4_FD_SIZE }> =
     AlignedBytes([0; EXT4_FD_COUNT * EXT4_FD_SIZE]);
 
-#[cfg(target_os = "none")]
-macro_rules! kernel_symbol_pointer {
-    ($symbol:ident) => {{
-        let address: u64;
-        // SAFETY: RIP-relative LEA obtains a flat-image symbol address without
-        // introducing a GOT relocation into the kernel text section.
-        unsafe {
-            core::arch::asm!(
-                "lea {}, [rip + {}]",
-                out(reg) address,
-                sym $symbol,
-                options(nomem, nostack, preserves_flags)
-            );
-        }
-        address as *mut u8
-    }};
-}
-
-#[cfg(target_os = "none")]
 #[inline]
 fn fd_table_pointer() -> *mut u8 {
-    kernel_symbol_pointer!(kernel_user_fd_xor)
-}
-#[cfg(not(target_os = "none"))]
-#[inline]
-fn fd_table_pointer() -> *mut u8 {
-    // SAFETY: the host harness exports this fixed, 16-byte-aligned backing table.
-    unsafe { core::ptr::addr_of_mut!(kernel_user_fd_xor.0).cast::<u8>() }
+    address!(kernel_user_fd_xor, *mut u8)
 }
 
 /// The second byte of every descriptor state, for each process its own.
-#[cfg(target_os = "none")]
 #[inline]
 pub(crate) fn high_table_pointer() -> *mut u8 {
-    kernel_symbol_pointer!(kernel_user_fd_high)
-}
-#[cfg(not(target_os = "none"))]
-#[inline]
-fn high_table_pointer() -> *mut u8 {
-    // SAFETY: the host harness exports this fixed backing table.
-    unsafe { core::ptr::addr_of_mut!(kernel_user_fd_high.0).cast::<u8>() }
+    address!(kernel_user_fd_high, *mut u8)
 }
 
-#[cfg(target_os = "none")]
 #[inline]
 fn pipes_pointer() -> *mut u8 {
-    kernel_symbol_pointer!(kernel_user_pipes)
-}
-#[cfg(not(target_os = "none"))]
-#[inline]
-fn pipes_pointer() -> *mut u8 {
-    // SAFETY: the host harness exports this fixed, 16-byte-aligned backing table.
-    unsafe { core::ptr::addr_of_mut!(kernel_user_pipes.0).cast::<u8>() }
+    address!(kernel_user_pipes, *mut u8)
 }
 
-#[cfg(target_os = "none")]
 #[inline]
 pub(crate) fn eventfds_pointer() -> *mut u8 {
-    kernel_symbol_pointer!(kernel_user_eventfds)
-}
-#[cfg(not(target_os = "none"))]
-#[inline]
-pub(crate) fn eventfds_pointer() -> *mut u8 {
-    // SAFETY: the host harness exports this fixed, 16-byte-aligned backing table.
-    unsafe { core::ptr::addr_of_mut!(kernel_user_eventfds.0).cast::<u8>() }
+    address!(kernel_user_eventfds, *mut u8)
 }
 
-#[cfg(target_os = "none")]
 #[inline]
 fn ext4_files_pointer() -> *mut u8 {
-    kernel_symbol_pointer!(kernel_user_ext4_files)
-}
-#[cfg(not(target_os = "none"))]
-#[inline]
-fn ext4_files_pointer() -> *mut u8 {
-    // SAFETY: the host harness exports this fixed, 16-byte-aligned backing table.
-    unsafe { core::ptr::addr_of_mut!(kernel_user_ext4_files.0).cast::<u8>() }
+    address!(kernel_user_ext4_files, *mut u8)
 }
 
 /// Return a bounded row in the shared file and directory description table.
@@ -984,7 +916,6 @@ mod tests {
         assert_eq!(decode_state(1, table[1]), FD_CONSOLE);
         assert_eq!(decode_state(2, table[2]), FD_CONSOLE);
         assert_eq!(decode_state(3, table[3]), 0);
-        assert_eq!(lowest_free(0, &table), 3);
     }
 
     #[test]
@@ -1020,18 +951,6 @@ mod tests {
             assert!(!core::mem::replace(&mut taken[row], true));
         }
         assert_eq!(directory_row(FD_EXT4_DIR | 3), 3);
-    }
-
-    #[test]
-    fn lowest_free_honors_start_and_exhaustion() {
-        let mut table = [0u8; NOFILE_LIMIT];
-        for (fd, value) in table.iter_mut().enumerate() {
-            *value = encode_state(fd as u64, 1);
-        }
-        assert_eq!(lowest_free(0, &table), u64::MAX);
-        table[1021] = encode_state(1021, 0);
-        assert_eq!(lowest_free(1000, &table), 1021);
-        assert_eq!(lowest_free(1024, &table), u64::MAX);
     }
 
     #[test]

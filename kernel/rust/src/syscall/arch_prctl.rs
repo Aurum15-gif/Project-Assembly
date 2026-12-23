@@ -123,15 +123,15 @@ pub unsafe extern "sysv64" fn kernel_user_arch_prctl(
             &mut *saved_fs_base,
             |address, length| {
                 // SAFETY: kernel_user_range_writable checks the complete user range.
-                unsafe { kernel_user_range_writable(address, length) != 0 }
+                kernel_user_range_writable(address, length) != 0
             },
             || {
                 // SAFETY: this function is reached from ring-0 syscall entry.
-                unsafe { read_fs_base() }
+                read_fs_base()
             },
             |value| {
                 // SAFETY: this function is reached from ring-0 syscall entry.
-                unsafe { write_fs_base(value) }
+                write_fs_base(value)
             },
         )
     }
@@ -144,20 +144,8 @@ pub(super) fn current_arch_prctl(operation: u64, argument: u64) -> i64 {
         static mut kernel_user_fs_saved: u8;
         static mut kernel_user_saved_fs_base: u64;
     }
-    let fs_saved: *mut u8;
-    let saved_fs_base: *mut u64;
-    // SAFETY: RIP-relative LEA forms the addresses without GOT relocations.
-    unsafe {
-        core::arch::asm!(
-            "lea {}, [rip + {}]",
-            "lea {}, [rip + {}]",
-            out(reg) fs_saved,
-            sym kernel_user_fs_saved,
-            out(reg) saved_fs_base,
-            sym kernel_user_saved_fs_base,
-            options(nomem, nostack, preserves_flags)
-        );
-    }
+    let fs_saved = address!(kernel_user_fs_saved, *mut u8);
+    let saved_fs_base = address!(kernel_user_saved_fs_base, *mut u64);
     // SAFETY: both words are live BSS state owned by the serialized syscall.
     unsafe { kernel_user_arch_prctl(operation, argument, fs_saved, saved_fs_base) }
 }

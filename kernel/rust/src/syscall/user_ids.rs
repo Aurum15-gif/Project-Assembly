@@ -20,27 +20,9 @@ extern "C" {
     static mut kernel_user_ids: [u32; 6];
 }
 
-#[cfg(target_os = "none")]
 #[inline]
 fn kernel_ids_pointer() -> *const u32 {
-    let address: u64;
-    // SAFETY: RIP-relative LEA obtains the identity table address
-    // without adding an unsupported GOT relocation to the flat kernel image.
-    unsafe {
-        core::arch::asm!(
-            "lea {}, [rip + {}]",
-            out(reg) address,
-            sym kernel_user_ids,
-            options(nomem, nostack, preserves_flags)
-        );
-    }
-    address as *const u32
-}
-
-#[cfg(not(target_os = "none"))]
-#[inline]
-fn kernel_ids_pointer() -> *const u32 {
-    core::ptr::addr_of!(kernel_user_ids).cast::<u32>()
+    address!(kernel_user_ids, *const u32)
 }
 
 /// Route a normalized syscall frame to the existing UID/GID reader.

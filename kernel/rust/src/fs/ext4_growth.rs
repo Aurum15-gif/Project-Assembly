@@ -136,7 +136,7 @@ pub(crate) use abi::published_row;
 mod abi {
     use super::{Arena, FreeMap, CACHE_BYTES, PAGE};
     use super::super::ext4_rows::{
-        dirty, ext4_materialize_snapshot_row, ext4_namespace, ext4_snapshot_capacities, kernel_symbol_pointer,
+        dirty, ext4_materialize_snapshot_row, ext4_namespace, ext4_snapshot_capacities, 
         mark_row, node, r32, r64, published_index as published, release_saved, release_unused_files, w32, w64,
         NAMESPACE_BLOCK_SIZE,
     };
@@ -156,7 +156,7 @@ mod abi {
     static mut EXT4_CHANGED_PAGES: [u8; CACHE_BYTES / PAGE] = [0; CACHE_BYTES / PAGE];
 
     pub(crate) fn page_marks() -> *mut u8 {
-        kernel_symbol_pointer!(EXT4_CHANGED_PAGES, *mut u8)
+        address!(EXT4_CHANGED_PAGES, *mut u8)
     }
 
     /// Note that these bytes of a file's contents have changed.
@@ -209,15 +209,15 @@ mod abi {
     }
 
     fn namespace() -> u64 {
-        kernel_symbol_pointer!(ext4_namespace, *mut u8) as u64
+        address!(ext4_namespace, *mut u8) as u64
     }
 
     fn free_map() -> *mut FreeMap {
-        kernel_symbol_pointer!(ext4_snapshot_free_blocks, *mut FreeMap)
+        address!(ext4_snapshot_free_blocks, *mut FreeMap)
     }
 
     fn capacities() -> *mut u32 {
-        kernel_symbol_pointer!(ext4_snapshot_capacities, *mut u32)
+        address!(ext4_snapshot_capacities, *mut u32)
     }
 
     // SAFETY contract for the ABI helpers below: the BSP serializes the

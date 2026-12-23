@@ -15,7 +15,6 @@ use super::pool::{Memory, Pool};
 use super::volume::{Page, Volume};
 use super::{intact, supported, Refusal, Result};
 use super::super::ext4_checksum::crc32c;
-use super::super::ext4_rows::kernel_symbol_pointer;
 
 const BLOCK: usize = 4096;
 const MAGIC: u32 = 0xC03B_3998;
@@ -259,7 +258,7 @@ pub(crate) unsafe fn replay(volume: &Volume) -> Result<u32> {
         return Ok(0);
     }
     // SAFETY: only this function uses the pages.
-    let work = unsafe { &mut *kernel_symbol_pointer!(REPLAY, *mut Replay) };
+    let work = unsafe { &mut *address!(REPLAY, *mut Replay) };
     volume.read(0, &mut work.superblock)?;
     if get32(&work.superblock.0, superblock::INCOMPAT) & superblock::RECOVER == 0 {
         return Ok(0);

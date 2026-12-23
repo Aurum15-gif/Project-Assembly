@@ -400,18 +400,6 @@ mod kernel {
     #[no_mangle]
     static mut kernel_scheduler_enabled: u8 = 0;
 
-    macro_rules! address_of {
-        ($symbol:path) => {{
-            let address: u64;
-            // SAFETY: computes a RIP-relative address; no memory access.
-            unsafe {
-                core::arch::asm!("lea {}, [rip + {}]", out(reg) address, sym $symbol,
-                    options(nomem, nostack, preserves_flags));
-            }
-            address
-        }};
-    }
-
     const STACK_BYTES: usize = 16384;
 
     #[repr(C, align(4096))]
@@ -440,7 +428,7 @@ mod kernel {
     }
 
     fn publish_switch(frame: u64) {
-        let slot = address_of!(kernel_scheduler_switch_frame) as *mut u64;
+        let slot = address!(kernel_scheduler_switch_frame, *mut u64);
         // SAFETY: BSP-only word read by the vector-32 return path.
         unsafe { core::ptr::write_volatile(slot, frame) };
     }
@@ -455,8 +443,8 @@ mod kernel {
     unsafe extern "sysv64" fn init_body() -> u32 {
         let frame_a = stack_top(&THREAD_A_STACK) - core::mem::size_of::<IrqFrame>() as u64;
         let frame_b = stack_top(&THREAD_B_STACK) - core::mem::size_of::<IrqFrame>() as u64;
-        let (entry_a, entry_b) = (address_of!(kernel_scheduler_thread_a), address_of!(kernel_scheduler_thread_b));
-        let enabled = address_of!(kernel_scheduler_enabled) as *mut u8;
+        let (entry_a, entry_b) = (address!(kernel_scheduler_thread_a), address!(kernel_scheduler_thread_b));
+        let enabled = address!(kernel_scheduler_enabled, *mut u8);
         publish_switch(0);
         // SAFETY: BSP init with the scheduler disabled; the frames sit at the
         // top of the two private thread stacks. IRETQ restores RSP and SS, and
@@ -517,7 +505,7 @@ mod kernel {
             cr3
         }
         fn cpu_online(&mut self, apic_id: u32, root: u64, generation: u64) -> u32 {
-            let info = address_of!(paging_smp_info_record);
+            let info = address!(paging_smp_info_record);
             // SAFETY: the resident SMP inventory; IF clear.
             unsafe { paging_smp_cpu_online(info, apic_id, root, generation) }
         }
@@ -536,9 +524,9 @@ mod kernel {
 
     unsafe extern "sysv64" fn ap_init_body(record: u64) -> u32 {
         let entries = ApEntries {
-            idle: address_of!(kernel_scheduler_ap_idle),
-            thread_a: address_of!(kernel_scheduler_ap_thread_a),
-            thread_b: address_of!(kernel_scheduler_ap_thread_b),
+            idle: address!(kernel_scheduler_ap_idle),
+            thread_a: address!(kernel_scheduler_ap_thread_a),
+            thread_b: address!(kernel_scheduler_ap_thread_b),
         };
         // SAFETY: forwarded caller contract.
         unsafe { super::ap_init(record, interrupts_enabled(), entries) }
@@ -547,13 +535,13 @@ mod kernel {
     unsafe extern "sysv64" fn ap_timer_body(frame: u64) {
         // SAFETY: the normalized interrupt frame of this vector-33 tick.
         let interrupted_r12 = unsafe { core::ptr::read_volatile(frame as *const IrqFrame) }.r12;
-        let request = address_of!(ap_startup_resource_request);
+        let request = address!(ap_startup_resource_request);
         // SAFETY: AP_TRAMPOLINE_REQUEST.cpu_local is at byte offset 56.
         let fallback = unsafe { core::ptr::read_volatile((request + 56) as *const u64) };
         // SAFETY: CPUID-based APIC ID query.
         let apic_id = unsafe { paging_smp_current_apic_id() };
         ap_tick(frame, interrupted_r12, apic_id, fallback);
-        let apic = address_of!(apic_info_record);
+        let apic = address!(apic_info_record);
         // SAFETY: completes this AP's local timer interrupt.
         let _ = unsafe { direct_call!(apic_tlb_ipi_eoi, apic) };
     }

@@ -8,7 +8,6 @@ use super::runs::Runs;
 use super::volume::{Page, Volume, RO_COMPAT_METADATA_CSUM};
 use super::{intact, supported, Refusal, Result};
 use super::super::ext4_checksum::crc32c;
-use super::super::ext4_rows::kernel_symbol_pointer;
 
 const BLOCK: usize = 4096;
 /// Bits in the bitmap of one group.
@@ -579,7 +578,7 @@ pub(crate) unsafe fn find_free_inode(
 ) -> Option<u32> {
     let volume = Volume::open().ok()?;
     // SAFETY: only this function uses the pages, one call at a time.
-    let search = unsafe { &mut *kernel_symbol_pointer!(SEARCH, *mut Search) };
+    let search = unsafe { &mut *address!(SEARCH, *mut Search) };
     let groups = Groups {
         blocks: volume.block_count,
         inodes_per_group: volume.inodes_per_group,

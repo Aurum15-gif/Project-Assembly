@@ -51,12 +51,7 @@ mod kernel {
     /// See the module documentation.
     #[no_mangle]
     pub extern "sysv64" fn arch_init_syscall() -> u32 {
-        let entry: u64;
-        // SAFETY: LEA computes the PC-relative address of the entry stub.
-        unsafe {
-            core::arch::asm!("lea {}, [rip + {}]", out(reg) entry, sym isr_syscall_entry,
-                options(nomem, nostack, preserves_flags));
-        }
+        let entry = address!(isr_syscall_entry);
         // SAFETY: ring 0 boot path on the BSP; architectural MSRs.
         unsafe {
             write_msr(MSR_EFER, read_msr(MSR_EFER) | EFER_SCE);

@@ -3,9 +3,6 @@
 pub const SYS_SCHED_GETPARAM: u64 = 143;
 pub const SYS_SCHED_GETSCHEDULER: u64 = 145;
 
-const SCHED_OTHER: u64 = 0;
-const SCHED_BATCH: u64 = 3;
-const SCHED_IDLE: u64 = 5;
 const INIT_PID: u64 = 1;
 
 const ERRNO_EINVAL: i64 = -22;
@@ -83,7 +80,7 @@ pub unsafe extern "sysv64" fn kernel_user_sched_policy_query(
                 // SAFETY: the kernel range checker validates user virtual ranges.
                 {
                     // SAFETY: kernel_user_range_writable validates user virtual ranges.
-                    let writable = unsafe { kernel_user_range_writable(address, length) };
+                    let writable = kernel_user_range_writable(address, length);
                     writable != 0
                 }
             },
@@ -94,6 +91,10 @@ pub unsafe extern "sysv64" fn kernel_user_sched_policy_query(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const SCHED_OTHER: u64 = 0;
+    const SCHED_BATCH: u64 = 3;
+    const SCHED_IDLE: u64 = 5;
 
     #[test]
     fn getscheduler_accepts_only_current_task_pid_and_returns_policy() {

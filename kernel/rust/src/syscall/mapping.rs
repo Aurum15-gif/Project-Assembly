@@ -737,12 +737,7 @@ mod kernel {
 
     macro_rules! word {
         ($symbol:ident) => {{
-            let address: u64;
-            // SAFETY: LEA only computes a resident symbol's address.
-            unsafe {
-                core::arch::asm!("lea {}, [rip + {}]", out(reg) address, sym $symbol,
-                    options(nomem, nostack, preserves_flags));
-            }
+            let address = address!($symbol);
             // SAFETY: the loader set this word before the process started.
             unsafe { (address as *const u64).read_volatile() }
         }};

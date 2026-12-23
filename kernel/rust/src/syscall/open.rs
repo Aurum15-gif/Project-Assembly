@@ -9,7 +9,6 @@ const OPEN_HOW_SIZE_VER0: u64 = 24;
 const OPEN_HOW_SIZE_MAX: u64 = 4096;
 
 const ERRNO_EIO: i64 = -5;
-const ERRNO_EBADF: i64 = -9;
 const ERRNO_EMFILE: i64 = -24;
 const ERRNO_ENOENT: i64 = -2;
 const ERRNO_EEXIST: i64 = -17;
@@ -249,42 +248,16 @@ unsafe extern "sysv64" {
     fn ext4_user_resize_file(row: u64, size: usize) -> i64;
 }
 
-#[cfg(target_os = "none")]
-macro_rules! kernel_symbol_pointer {
-    ($symbol:ident, $pointer:ty) => {{
-        let address: u64;
-        // SAFETY: RIP-relative LEA obtains a flat-image kernel symbol address
-        // without introducing a GOT relocation into kernel text.
-        unsafe {
-            core::arch::asm!(
-                "lea {}, [rip + {}]",
-                out(reg) address,
-                sym $symbol,
-                options(nomem, nostack, preserves_flags)
-            );
-        }
-        address as $pointer
-    }};
-}
-
-#[cfg(all(not(target_os = "none"), not(test)))]
-macro_rules! kernel_symbol_pointer {
-    ($symbol:ident, $pointer:ty) => {{
-        // SAFETY: the native harness exports matching fixed kernel records.
-        unsafe { core::ptr::addr_of_mut!($symbol) as $pointer }
-    }};
-}
-
 #[cfg(not(test))]
 #[inline]
 fn ext4_files_pointer() -> *mut u8 {
-    kernel_symbol_pointer!(kernel_user_ext4_files, *mut u8)
+    address!(kernel_user_ext4_files, *mut u8)
 }
 
 #[cfg(not(test))]
 #[inline]
 fn root_mode_pointer() -> *const u32 {
-    kernel_symbol_pointer!(ext4_root_mode, *const u32)
+    address!(ext4_root_mode, *const u32)
 }
 
 #[cfg(not(test))]

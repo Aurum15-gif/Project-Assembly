@@ -383,13 +383,7 @@ mod kernel {
         }
         #[cfg(target_os = "none")]
         fn scratch(&mut self) -> u64 {
-            let address: u64;
-            // SAFETY: computes the address of the aligned BSS page; no memory access.
-            unsafe {
-                core::arch::asm!("lea {}, [rip + {}]", out(reg) address, sym KERNEL_SCRATCH,
-                    options(nomem, nostack, preserves_flags));
-            }
-            address
+            address!(KERNEL_SCRATCH)
         }
         #[cfg(not(target_os = "none"))]
         fn scratch(&mut self) -> u64 {

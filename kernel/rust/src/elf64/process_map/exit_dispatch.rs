@@ -144,17 +144,7 @@ pub unsafe extern "sysv64" fn kernel_user_exit_handler(frame: *mut IrqFrame) -> 
         next = process::finish_call(registers, number, ended);
     }
 
-    let trampoline: u64;
-    // SAFETY: LEA computes a permanent kernel text address without a GOT
-    // relocation in the flat image.
-    unsafe {
-        core::arch::asm!(
-            "lea {}, [rip + {}]",
-            out(reg) trampoline,
-            sym kernel_user_exit_return,
-            options(nomem, nostack, preserves_flags)
-        );
-    }
+    let trampoline = address!(kernel_user_exit_return);
     // SAFETY: the frame is still live and writable, and the trampoline is
     // the linked continuation for this exact frame layout.
     let status = unsafe {

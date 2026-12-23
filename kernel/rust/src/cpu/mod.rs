@@ -11,6 +11,8 @@ pub(crate) mod ap_records;
 pub mod ap_resources_map;
 mod ap_startup_pages;
 pub mod ap_resources_runtime_smoke;
+// The code of the other processors and the boot loader use the rest of it.
+#[allow(dead_code)]
 pub mod ap_trampoline_page;
 pub mod ap_trampoline_prepare;
 pub mod ap_trampoline_validate;
@@ -20,7 +22,6 @@ pub mod apic_local;
 pub mod bsp_descriptors;
 pub(crate) mod bsp_timer;
 pub mod cpuid;
-pub mod random;
 #[cfg(any(target_os = "none", test))]
 mod descriptor_storage;
 pub mod exception;

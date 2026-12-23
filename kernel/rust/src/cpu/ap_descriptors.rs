@@ -32,7 +32,6 @@ pub mod local {
     pub const TSS: u64 = 96;
     pub const GDTR: u64 = 200;
     pub const IDTR: u64 = 210;
-    pub const SIZE: u64 = 336;
 }
 
 const GDT_USER_DATA: u64 = 24;
@@ -222,11 +221,7 @@ mod kernel {
         if !unsafe { register_is(gdtr, GDT_BYTES - 1, cpu + local::GDT) } {
             return 1;
         }
-        let idt: u64;
-        // SAFETY: LEA computes the shared IDT's PC-relative address.
-        unsafe {
-            core::arch::asm!("lea {}, [rip + {}]", out(reg) idt, sym idt_table, options(nomem, nostack, preserves_flags));
-        }
+        let idt = address!(idt_table);
         let idtr = cpu + local::IDTR;
         // SAFETY: loads the shared, immutable IDT and reads it back.
         unsafe {
@@ -245,10 +240,10 @@ mod tests {
     use super::*;
 
     #[repr(C, align(16))]
-    struct Record([u8; local::SIZE as usize]);
+    struct Record([u8; 336]);
 
     fn record(top: u64) -> Box<Record> {
-        let mut record = Box::new(Record([0xAA; local::SIZE as usize]));
+        let mut record = Box::new(Record([0xAA; 336]));
         record.0[24..32].copy_from_slice(&top.to_le_bytes());
         record
     }

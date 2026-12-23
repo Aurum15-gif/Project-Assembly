@@ -13,22 +13,9 @@ use super::virtio::{self, ENTRIES, QUEUE_BYTES};
 use crate::pci_info::{NetworkCard, PciInfo};
 use crate::serial::hardware::arch_serial_write;
 use crate::syscall::{adjtimex, clock_entry, getrandom};
-use core::arch::asm;
 
 extern "C" {
     static pci_info_record: u8;
-}
-
-macro_rules! address {
-    ($symbol:path) => {{
-        let value: u64;
-        // SAFETY: LEA only computes a resident symbol's address.
-        unsafe {
-            asm!("lea {}, [rip + {}]", out(reg) value, sym $symbol,
-                options(nomem, nostack, preserves_flags));
-        }
-        value
-    }};
 }
 
 const SEND_BUFFERS: usize = 64;
@@ -165,7 +152,7 @@ pub(super) fn now() -> u64 {
 /// Called once by the boot processor, after the devices were listed.
 pub unsafe fn kernel_network_start() {
     // SAFETY: startup has filled in this resident record.
-    let info = unsafe { &*(address!(pci_info_record) as *const PciInfo) };
+    let info = unsafe { &*(address!(pci_info_record, *const PciInfo)) };
     // SAFETY: no driver uses the card yet.
     let Some((kind, ports)) = (unsafe { crate::bus::pci::pci_start_network(info) }) else { return };
     let queues = [0, QUEUE_BYTES as u64].map(|place| address!(MEMORY) + place);
@@ -213,7 +200,7 @@ impl Wire for Wires {
             return stack.send_segment(card, self.now, from, to, segment, bytes, offset, length);
         }
         // SAFETY: as for `network`; `deliver_own` holds only the first segment.
-        let own = unsafe { &mut *(address!(OWN) as *mut OwnSegments) };
+        let own = unsafe { &mut *(address!(OWN, *mut OwnSegments)) };
         if own.count == OWN_SEGMENTS {
             return false;
         }
@@ -229,7 +216,7 @@ impl Wire for Wires {
 
 /// Read the oldest segment of this computer to itself. False if there is none.
 fn deliver_own(table: &mut Table, wires: &mut Wires, any: &mut bool) -> bool {
-    let own = address!(OWN) as *mut OwnSegments;
+    let own = address!(OWN, *mut OwnSegments);
     // SAFETY: as for `network`. The segment is copied, so that answers can be
     // stored while it is read.
     let segment = unsafe {
@@ -264,7 +251,7 @@ fn settle(table: &mut Table, wires: &mut Wires) -> bool {
 /// Do something with the TCP connections, and send what results from it.
 pub fn tcp<R>(work: impl FnOnce(&mut Table, u64, &mut Wires) -> R) -> R {
     // SAFETY: as for `network`.
-    let table = unsafe { &mut *(address!(CONNECTIONS) as *mut Table) };
+    let table = unsafe { &mut *(address!(CONNECTIONS, *mut Table)) };
     let mut wires = Wires { now: now() };
     let result = work(table, wires.now, &mut wires);
     settle(table, &mut wires);
@@ -275,7 +262,7 @@ pub fn tcp<R>(work: impl FnOnce(&mut Table, u64, &mut Wires) -> R) -> R {
 /// programs, and may not use the network. True if anything reached a program.
 pub fn poll(now: u64, deliver: impl FnMut(End, End, Arrival<'_>) -> bool) -> bool {
     // SAFETY: as for `network`.
-    let table = unsafe { &mut *(address!(CONNECTIONS) as *mut Table) };
+    let table = unsafe { &mut *(address!(CONNECTIONS, *mut Table)) };
     let mut wires = Wires { now };
     let any = receive(now, table, &mut wires, deliver);
     any | settle(table, &mut wires)

@@ -843,10 +843,8 @@ fn rollback(t: u64, info: u64, adapter: u64, status: u32, platform: &mut impl Pl
         let unmap_context = r64(adapter + adapter::UNMAP_CONTEXT);
         let fail = |rollback_error: u32| {
             // SAFETY: validated transaction.
-            unsafe {
-                w32(t + txn::ROLLBACK_ERROR, rollback_error);
-                w32(t + txn::STATE, TXN_ROLLBACK_REQUIRED);
-            }
+            w32(t + txn::ROLLBACK_ERROR, rollback_error);
+            w32(t + txn::STATE, TXN_ROLLBACK_REQUIRED);
             STATUS_ROLLBACK
         };
         let extents = [

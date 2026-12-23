@@ -12,7 +12,7 @@
 
 use super::plan::{
     LoadPlan, LoadSegment, EHDR_PHNUM, EHDR_PHOFF, ET_DYN, MAX_LOAD_SEGMENTS,
-    PAGE_MASK, PF_R, PF_W, PHDR_SIZE,
+    PAGE_MASK, PHDR_SIZE,
     PLAN_FLAG_VALID, PROCESS_RESERVE_COUNT, STATUS_BOUNDS, STATUS_CAPACITY, STATUS_INVALID, STATUS_OK,
     STATUS_UNSUPPORTED,
 };
@@ -124,50 +124,14 @@ extern "C" {
     static kernel_user_image_segments: u32;
 }
 
-#[cfg(target_os = "none")]
 #[inline]
 fn shared_plan_pointer() -> *const LoadPlan {
-    let address: u64;
-    // SAFETY: LEA materializes the flat kernel image address without a GOT
-    // reference, preserving the kernel's relocation model.
-    unsafe {
-        core::arch::asm!(
-            "lea {}, [rip + {}]",
-            out(reg) address,
-            sym kernel_elf64_test_plan,
-            options(nomem, nostack, preserves_flags)
-        );
-    }
-    address as *const LoadPlan
+    address!(kernel_elf64_test_plan, *const LoadPlan)
 }
 
-#[cfg(target_os = "none")]
 #[inline]
 fn image_segment_count_pointer() -> *const u32 {
-    let address: u64;
-    // SAFETY: LEA materializes the flat kernel image address without a GOT
-    // reference, preserving the kernel's relocation model.
-    unsafe {
-        core::arch::asm!(
-            "lea {}, [rip + {}]",
-            out(reg) address,
-            sym kernel_user_image_segments,
-            options(nomem, nostack, preserves_flags)
-        );
-    }
-    address as *const u32
-}
-
-#[cfg(not(target_os = "none"))]
-#[inline]
-fn shared_plan_pointer() -> *const LoadPlan {
-    core::ptr::addr_of!(kernel_elf64_test_plan)
-}
-
-#[cfg(not(target_os = "none"))]
-#[inline]
-fn image_segment_count_pointer() -> *const u32 {
-    core::ptr::addr_of!(kernel_user_image_segments)
+    address!(kernel_user_image_segments, *const u32)
 }
 
 #[cfg(test)]
@@ -225,6 +189,7 @@ mod ranges {
 #[cfg(not(target_os = "none"))]
 mod ranges {
     use super::*;
+    use super::super::plan::{PF_R, PF_W};
 
     /// Check that one user range is wholly contained in a single PT_LOAD
     /// carrying the requested ELF permission bits.
@@ -345,6 +310,7 @@ pub unsafe extern "sysv64" fn kernel_elf64_phdr_address(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::plan::{PF_R, PF_W};
 
     fn segment(file_offset: u64, file_size: u64, virtual_address: u64) -> LoadSegment {
         LoadSegment { file_offset, file_size, virtual_address, ..LoadSegment::default() }

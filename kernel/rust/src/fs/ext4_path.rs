@@ -10,7 +10,7 @@ use super::ext4_mutation::{
 };
 use super::ext4_permissions::ext4_node_permission;
 use super::ext4_rows::{
-    ext4_namespace, kernel_symbol_pointer, kernel_user_cwd_node, kernel_user_ext4_files,
+    ext4_namespace, kernel_user_cwd_node, kernel_user_ext4_files,
     r32, r64, NAMESPACE_COUNT, NAMESPACE_NODES,
 };
 use super::ext4_user::with_kernel_root;
@@ -74,7 +74,7 @@ unsafe fn start_directory(root: u64, absolute: bool, dirfd: i32) -> Result<u64, 
         return Ok(root);
     }
     if dirfd == AT_FDCWD {
-        let slot = kernel_symbol_pointer!(kernel_user_cwd_node, *const u64);
+        let slot = address!(kernel_user_cwd_node, *const u64);
         // SAFETY: cwd is a pinned row pointer or zero for the mount root.
         let cwd = unsafe { slot.read_volatile() };
         return Ok(if cwd == 0 { root } else { cwd });
@@ -107,7 +107,7 @@ pub(crate) unsafe fn change_directory(target: DirectoryTarget) -> Result<(), i64
         DirectoryTarget::Path(path) => unsafe { resolve(path, AT_FDCWD, FLAG_FOLLOW_FINAL) }?,
         DirectoryTarget::Descriptor(fd) => directory_node(fd)?,
     };
-    let cwd = kernel_symbol_pointer!(kernel_user_cwd_node, *mut u64);
+    let cwd = address!(kernel_user_cwd_node, *mut u64);
     // SAFETY: check_directory verifies membership and type before we read
     // permissions. The pinned row outlives the descriptor used to select it.
     unsafe {
@@ -124,7 +124,7 @@ pub(crate) unsafe fn change_directory(target: DirectoryTarget) -> Result<(), i64
 /// # Safety
 /// The BSP exclusively owns the private basename, length and trailing flag.
 unsafe fn split_parent(path: &mut [u8; PATH_MAX], len: usize, trim: bool) -> Result<(), i64> {
-    let trailing = kernel_symbol_pointer!(ext4_create_trailing, *mut u8);
+    let trailing = address!(ext4_create_trailing, *mut u8);
     let full = path.get(..len).ok_or(ENAMETOOLONG)?;
     let end = if trim {
         full.iter().rposition(|&b| b != b'/').map_or(0, |i| i + 1)
@@ -145,8 +145,8 @@ unsafe fn split_parent(path: &mut [u8; PATH_MAX], len: usize, trim: bool) -> Res
     if name.len() > NAME_MAX {
         return Err(ENAMETOOLONG);
     }
-    let dest = kernel_symbol_pointer!(ext4_create_name, *mut u8);
-    let length = kernel_symbol_pointer!(ext4_create_name_length, *mut u32);
+    let dest = address!(ext4_create_name, *mut u8);
+    let length = address!(ext4_create_name_length, *mut u32);
     // SAFETY: name has at most 255 bytes and the separate destination
     // holds 256. Publish the terminator before storing the length.
     unsafe {
@@ -228,10 +228,10 @@ pub(crate) unsafe fn executable_size(row: u64) -> Result<u64, i64> {
 unsafe fn resolve_with(
     dirfd: i32, flags: u32, copy: impl FnOnce(&mut [u8; PATH_MAX]) -> Result<usize, i64>,
 ) -> Result<u64, i64> {
-    let ns = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64;
-    let mode = kernel_symbol_pointer!(ext4_root_mode, *const u32);
-    let buffer = kernel_symbol_pointer!(ext4_path_buffer, *mut [u8; PATH_MAX]);
-    let scratch = kernel_symbol_pointer!(ext4_path_scratch, *mut u8) as u64;
+    let ns = address!(ext4_namespace, *const u8) as u64;
+    let mode = address!(ext4_root_mode, *const u32);
+    let buffer = address!(ext4_path_buffer, *mut [u8; PATH_MAX]);
+    let scratch = address!(ext4_path_scratch, *mut u8) as u64;
     let parent = flags & PARENT != 0;
     let mut walk = flags & (FLAG_FOLLOW_FINAL | FLAG_REAL_IDS) | FLAG_SEARCH_PERMISSION;
 
@@ -252,7 +252,7 @@ unsafe fn resolve_with(
     };
 
     #[cfg(target_os = "none")]
-    let callback = kernel_symbol_pointer!(search_permission, u64);
+    let callback = address!(search_permission, u64);
     #[cfg(not(target_os = "none"))]
     let callback = search_permission as *const () as u64;
     let mut row = 0u64;
@@ -295,7 +295,7 @@ pub unsafe fn metadata_target(
         return unsafe { resolve(path, dirfd, flags) }.map(Some);
     }
     if empty && dirfd == AT_FDCWD {
-        let ns = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64;
+        let ns = address!(ext4_namespace, *const u8) as u64;
         // SAFETY: the namespace header and pinned cwd are stable on this BSP.
         unsafe {
             if r32(ns + NAMESPACE_COUNT) == 0 {
@@ -309,7 +309,7 @@ pub unsafe fn metadata_target(
         return Err(EBADF);
     }
     if state & fd_table::FD_EXT4_READ != 0 {
-        let files = kernel_symbol_pointer!(kernel_user_ext4_files, *const u8) as u64;
+        let files = address!(kernel_user_ext4_files, *const u8) as u64;
         let index = fd_table::object_index(state);
         let description = files + (index * fd_table::EXT4_FD_SIZE) as u64;
         // SAFETY: the number of an open file selects one of the 32-byte records.

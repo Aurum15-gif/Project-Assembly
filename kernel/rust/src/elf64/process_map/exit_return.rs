@@ -71,11 +71,11 @@ extern "sysv64" {
 }
 
 
-/// Enter the retained user root from the single BSP.
-///
-/// The SysV prologue is intentionally explicit: `kernel_user_exit_return`
-/// restores this exact saved frame after the user process returns through the
-/// vector-0x80 gate. The root switch and CR3 identity check are fail-closed.
+// Enter the retained user root from the single BSP.
+//
+// The SysV prologue is intentionally explicit: `kernel_user_exit_return`
+// restores this exact saved frame after the user process returns through the
+// vector-0x80 gate. The root switch and CR3 identity check are fail-closed.
 core::arch::global_asm!(
     ".global kernel_enter_user_smoke",
     "kernel_enter_user_smoke:",

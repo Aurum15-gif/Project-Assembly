@@ -19,7 +19,6 @@ use crate::mm::direct_map_estimate::OWNER_RAM;
 use crate::mm::direct_map_install::{InstallContext, PageAllocatorInfo, TableAllocContext};
 use crate::mm::records::{PagingCommitContext, PagingEditContext, PagingInfo, PagingRootSetInfo};
 use crate::serial::hardware::{arch_serial_write, arch_serial_write_hex64, kernel_halt};
-use core::arch::asm;
 use core::ffi::CStr;
 use core::ptr::{addr_of, addr_of_mut};
 
@@ -104,19 +103,6 @@ extern "sysv64" {
     fn page_allocator_mapping_table_allocate();
     fn page_allocator_mapping_table_release(page: u64, owner: u32, cookie: u64) -> u32;
     fn paging_root_set_prepare_kernel_activation(set: u64, root: u64, generation: u64) -> u32;
-}
-
-/// The address of a kernel symbol, without a load from the GOT.
-macro_rules! address {
-    ($symbol:path) => {{
-        let value: u64;
-        // SAFETY: LEA only computes a resident symbol's address.
-        unsafe {
-            asm!("lea {}, [rip + {}]", out(reg) value, sym $symbol,
-                options(nomem, nostack, preserves_flags));
-        }
-        value
-    }};
 }
 
 macro_rules! word {
@@ -266,11 +252,11 @@ fn prepare_boot_map() {
 
 /// Prepare the records for the whole build, including who may own a mapping.
 fn prepare_build() {
-    let apic = address!(apic_info_record) as *const ApicInfo;
+    let apic = address!(apic_info_record, *const ApicInfo);
     let claimed = word!(nvme_claim_status, u32) == 1;
     let xhci = if word!(xhci_claim_status, u32) == 1 {
         // SAFETY: the record is resident and complete.
-        unsafe { (address!(xhci_info_record) as *const PciXhciInfo).read() }
+        unsafe { (address!(xhci_info_record, *const PciXhciInfo)).read() }
     } else {
         PciXhciInfo::default()
     };
@@ -302,7 +288,7 @@ fn prepare_build() {
 
 /// Record a failed build: `error`, if given, and the flag.
 fn mark_failed(error: Option<u32>) {
-    let info = address!(address_space_build_info_record) as *mut AddressSpaceBuildInfo;
+    let info = address!(address_space_build_info_record, *mut AddressSpaceBuildInfo);
     // SAFETY: the record is resident, and nothing borrows it.
     unsafe {
         if let Some(error) = error {
@@ -329,7 +315,7 @@ unsafe fn build() -> Result<(), u32> {
         1 => return Err(status),
         _ => {
             // A partly updated registry must not be used.
-            let access = address!(page_access_info_record) as *mut PageAccessInfo;
+            let access = address!(page_access_info_record, *mut PageAccessInfo);
             // SAFETY: the record is resident, and nothing borrows it.
             unsafe {
                 addr_of_mut!((*access).flags).write(0);

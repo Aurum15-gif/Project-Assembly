@@ -3,7 +3,6 @@
 
 use super::ext4_directory::{stream_lookup, DirectoryStream, LOOKUP_MAPPING, LOOKUP_TRANSFER};
 use super::ext4_extents::InodeReader;
-use super::ext4_rows::kernel_symbol_pointer;
 use super::ext4_superblock::{Geometry, BYTES as SUPERBLOCK_BYTES, RO_HUGE_FILE};
 use super::ext4_writeback::inode::Inode;
 use super::ext4_writeback::volume::{Page, Volume};
@@ -73,20 +72,20 @@ fn publish(geometry: &Geometry) {
     let reader = geometry.reader;
     // SAFETY: resident, aligned records that only the boot processor uses.
     unsafe {
-        kernel_symbol_pointer!(ext4_block_count, *mut u64).write(reader.block_count);
-        kernel_symbol_pointer!(ext4_block_size, *mut u32).write(reader.block_size);
-        kernel_symbol_pointer!(ext4_inode_count, *mut u32).write(reader.inode_count);
-        kernel_symbol_pointer!(ext4_dirent_has_filetype, *mut u32)
+        address!(ext4_block_count, *mut u64).write(reader.block_count);
+        address!(ext4_block_size, *mut u32).write(reader.block_size);
+        address!(ext4_inode_count, *mut u32).write(reader.inode_count);
+        address!(ext4_dirent_has_filetype, *mut u32)
             .write(u32::from(geometry.has_filetype));
-        kernel_symbol_pointer!(ext4_checksum_type, *mut u8).write(geometry.checksum_type);
-        kernel_symbol_pointer!(ext4_inode_reader, *mut InodeReader).write(reader);
+        address!(ext4_checksum_type, *mut u8).write(geometry.checksum_type);
+        address!(ext4_inode_reader, *mut InodeReader).write(reader);
     }
     super::ext4_checksum::set_filesystem_seed(geometry.checksum_seed);
 }
 
 fn set_root_mode(mode: u16) {
     // SAFETY: a resident, aligned word that only the boot processor uses.
-    unsafe { kernel_symbol_pointer!(ext4_root_mode, *mut u32).write(u32::from(mode)) }
+    unsafe { address!(ext4_root_mode, *mut u32).write(u32::from(mode)) }
 }
 
 /// Directory callback: 0 read, 1 for a hole or a bad mapping, -1 for I/O.
@@ -123,9 +122,9 @@ fn find(superblock: &[u8; SUPERBLOCK_BYTES], sectors: u64, work: &mut Work)
 
     let table = geometry.reader.gdt_start;
     // SAFETY: the descriptor page is aligned and has no other user now.
-    volume.read(table, unsafe { &mut *kernel_symbol_pointer!(ext4_gdt_block, *mut Page) })
+    volume.read(table, unsafe { &mut *address!(ext4_gdt_block, *mut Page) })
         .map_err(|_| Stage::Descriptors)?;
-    let reader = kernel_symbol_pointer!(ext4_inode_reader, *mut InodeReader);
+    let reader = address!(ext4_inode_reader, *mut InodeReader);
     // SAFETY: the page above now holds this descriptor block.
     unsafe { addr_of_mut!((*reader).cached_gdt).write(table) };
 
@@ -293,7 +292,7 @@ mod mount {
 
     /// Return the arena to the allocator. The paging lock is held.
     fn release(physical: u64, pages: u64) -> bool {
-        let allocator = kernel_symbol_pointer!(page_allocator_info_record, *mut u8) as u64;
+        let allocator = address!(page_allocator_info_record, *mut u8) as u64;
         // SAFETY: the claim below made this extent ours; nothing uses it now.
         unsafe { page_allocator_release(allocator, physical, pages, OWNER_DRIVER) != 0 }
     }
@@ -304,8 +303,8 @@ mod mount {
     /// Claim an arena, halved until the machine has a free range that large.
     /// The paging lock covers only this; the device is not used meanwhile.
     fn claim() -> Result<Claim, u32> {
-        let allocator = kernel_symbol_pointer!(page_allocator_info_record, *mut u8) as u64;
-        let context = kernel_symbol_pointer!(kernel_elf64_direct_alias_context, *const u8) as u64;
+        let allocator = address!(page_allocator_info_record, *mut u8) as u64;
+        let context = address!(kernel_elf64_direct_alias_context, *const u8) as u64;
         let mut physical = 0u64;
         // SAFETY: startup initialized both records, and the lock is held.
         unsafe {
@@ -347,8 +346,8 @@ mod mount {
                 inode_count: reader.inode_count,
                 has_filetype: u32::from(found.geometry.has_filetype),
                 ro_compat: found.geometry.ro_compat,
-                read_inode: kernel_symbol_pointer!(ext4_namespace_read_inode, *const u8) as u64,
-                copy_block: kernel_symbol_pointer!(ext4_namespace_copy_block, *const u8) as u64,
+                read_inode: address!(ext4_namespace_read_inode, *const u8) as u64,
+                copy_block: address!(ext4_namespace_copy_block, *const u8) as u64,
                 count: 0,
                 inode_size: reader.inode_size,
             });
@@ -359,7 +358,7 @@ mod mount {
 
             let root = namespace + NAMESPACE_NODES;
             // Nothing in the arena has been abandoned yet.
-            kernel_symbol_pointer!(ext4_snapshot_free_blocks, *mut u8)
+            address!(ext4_snapshot_free_blocks, *mut u8)
                 .write_bytes(0, CACHE_BYTES / 1024);
 
             let row = ext4_discover_regular_row(namespace, root, found.inode);
@@ -377,7 +376,7 @@ mod mount {
     fn mount() -> Result<u32, u32> {
         // SAFETY: only the boot processor uses this record.
         let found = unsafe { addr_of_mut!(FOUND).read() }.ok_or(NO_ARENA)?;
-        let namespace = kernel_symbol_pointer!(ext4_namespace, *mut u8) as u64;
+        let namespace = address!(ext4_namespace, *mut u8) as u64;
         let (physical, arena, pages) = locked(claim).ok_or(NO_ARENA)??;
         let result = build(namespace, arena, pages, &found);
         // SAFETY: these fields lie in the header written by `build`.

@@ -2,6 +2,7 @@
 
 use crate::machine::*;
 use project_rust_host_harness as kernel;
+use kernel::user_capabilities::CapabilitySets;
 
 const VERSION_3: u32 = 0x2008_0522;
 const ALL: u64 = (1 << 41) - 1;
@@ -10,24 +11,13 @@ const SETPCAP: u64 = 1 << 8;
 /// The effective, permitted and inheritable set.
 type Sets = [u64; 3];
 
-fn set(sets: Sets) {
-    // SAFETY: every caller holds the machine.
-    unsafe {
-        kernel::kernel_user_test_effective_caps = sets[0];
-        kernel::kernel_user_test_permitted_caps = sets[1];
-        kernel::user_capabilities::kernel_user_cap_inheritable = sets[2];
-    }
+fn set([effective, permitted, inheritable]: Sets) {
+    kernel::user_capabilities::publish_sets(CapabilitySets { effective, permitted, inheritable });
 }
 
 fn current() -> Sets {
-    // SAFETY: as for `set`.
-    unsafe {
-        [
-            kernel::kernel_user_test_effective_caps,
-            kernel::kernel_user_test_permitted_caps,
-            kernel::user_capabilities::kernel_user_cap_inheritable,
-        ]
-    }
+    let sets = kernel::user_capabilities::current_sets();
+    [sets.effective, sets.permitted, sets.inheritable]
 }
 
 /// The program's form: the low halves of the three sets, then the high ones.

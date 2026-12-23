@@ -128,52 +128,16 @@ unsafe extern "sysv64" {
     fn ext4_snapshot_touch_data_times(row: *mut u8);
 }
 
-#[cfg(all(not(test), target_os = "none"))]
+#[cfg(not(test))]
 #[inline]
 fn ext4_files_pointer() -> *mut u8 {
-    let address: u64;
-    // SAFETY: RIP-relative LEA obtains the kernel-owned descriptor table
-    // without introducing a GOT relocation into the flat kernel image.
-    unsafe {
-        core::arch::asm!(
-            "lea {}, [rip + {}]",
-            out(reg) address,
-            sym kernel_user_ext4_files,
-            options(nomem, nostack, preserves_flags)
-        );
-    }
-    address as *mut u8
+    address!(kernel_user_ext4_files, *mut u8)
 }
 
-#[cfg(all(not(test), not(target_os = "none")))]
-#[inline]
-fn ext4_files_pointer() -> *mut u8 {
-    // SAFETY: the native harness exports the same fixed descriptor array.
-    unsafe { core::ptr::addr_of_mut!(kernel_user_ext4_files) }
-}
-
-#[cfg(all(not(test), target_os = "none"))]
+#[cfg(not(test))]
 #[inline]
 fn write_count_pointer() -> *mut u64 {
-    let address: u64;
-    // SAFETY: RIP-relative LEA materializes the counter address without a GOT
-    // relocation in the flat kernel image.
-    unsafe {
-        core::arch::asm!(
-            "lea {}, [rip + {}]",
-            out(reg) address,
-            sym kernel_user_write_count,
-            options(nomem, nostack, preserves_flags)
-        );
-    }
-    address as *mut u64
-}
-
-#[cfg(all(not(test), not(target_os = "none")))]
-#[inline]
-fn write_count_pointer() -> *mut u64 {
-    // SAFETY: the native harness exports this writable diagnostic counter.
-    unsafe { core::ptr::addr_of_mut!(kernel_user_write_count) }
+    address!(kernel_user_write_count, *mut u64)
 }
 
 #[cfg(not(test))]

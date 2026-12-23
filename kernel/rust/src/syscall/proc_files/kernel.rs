@@ -330,12 +330,9 @@ struct Reached {
 static mut REACHED: Reached = Reached { row: 0, position: 0, from: 0 };
 
 fn reached() -> &'static mut Reached {
-    let address: u64;
-    // SAFETY: LEA only computes a resident symbol's address, and only one system
-    // call at a time uses it.
+    let address = address!(REACHED);
+    // SAFETY: only one system call at a time uses it.
     unsafe {
-        core::arch::asm!("lea {}, [rip + {}]", out(reg) address, sym REACHED,
-            options(nomem, nostack, preserves_flags));
         &mut *(address as *mut Reached)
     }
 }
@@ -528,7 +525,7 @@ fn push_processor(output: &mut Output) {
     let leaf = |number, part| {
         // SAFETY: every x86-64 processor has this instruction, and the highest
         // numbers are asked for first.
-        unsafe { __cpuid_count(number, part) }
+        __cpuid_count(number, part)
     };
     let most = leaf(0, 0);
     let most_extended = leaf(0x8000_0000, 0).eax;

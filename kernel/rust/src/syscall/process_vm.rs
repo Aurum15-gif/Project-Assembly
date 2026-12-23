@@ -7,7 +7,6 @@
 use super::{nr, IrqFrame};
 use core::sync::atomic::{AtomicBool, Ordering};
 
-const INIT_PID: u32 = 1;
 const MAX_IOV: usize = 1024;
 const IOVEC_SIZE: u64 = 16;
 const MAX_RW_COUNT: u64 = 0x7fff_f000;
@@ -314,7 +313,7 @@ mod tests {
         // the explicitly listed test-owned memory regions.
         unsafe {
             transfer(
-                f, INIT_PID, scratch,
+                f, 1, scratch,
                 |a, n| contains(readable, a, n),
                 |a, n| contains(writable, a, n),
             )
