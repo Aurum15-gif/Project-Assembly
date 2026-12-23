@@ -140,7 +140,7 @@ fn record_page_tables() -> bool {
         flags: CONTEXT_VALID,
         reserved: 0,
     };
-    print(c"Project Assembly: initial page-table root inventory initialization starting\r\n");
+    print(c"Project Rust: initial page-table root inventory initialization starting\r\n");
     // SAFETY: the context is complete, and its records are resident.
     if unsafe { paging_root_set_init_active(addr_of!(context) as u64) } != 0 {
         return false;
@@ -155,7 +155,7 @@ fn record_page_tables() -> bool {
     let record = address!(paging_alias_guard_context_record) as *mut GuardContext;
     // SAFETY: the record is resident, and nothing borrows it.
     unsafe { record.write_volatile(guard_context) };
-    print(c"Project Assembly: validating inherited page-table root inventory\r\n");
+    print(c"Project Rust: validating inherited page-table root inventory\r\n");
     // An empty range claims nothing, but every table is still checked.
     guard(GUARD_CHECK_ALL, 0, 0) == 1
 }
@@ -174,9 +174,9 @@ fn record_processors() -> bool {
     // SAFETY: the context is complete, and its records are resident.
     let status = unsafe { paging_smp_init(addr_of!(context) as u64) };
     if status != 0 {
-        print_value(c"Project Assembly: paging_smp_init status (hex): ", status.into());
+        print_value(c"Project Rust: paging_smp_init status (hex): ", status.into());
         let stage = word!(paging_smp_init_failure_stage, u32);
-        print_value(c"Project Assembly: paging_smp_init failure stage (hex): ", stage.into());
+        print_value(c"Project Rust: paging_smp_init failure stage (hex): ", stage.into());
     }
     status == 0
 }
@@ -191,17 +191,17 @@ fn check_interrupt_controller() -> bool {
     let status = unsafe { apic_probe_bsp(cpu, madt, apic) };
     publish!(apic_probe_status, status);
     if status != 0 {
-        print(c"Project Assembly: BSP APIC preflight unavailable; all application processors remain offline\r\n");
+        print(c"Project Rust: BSP APIC preflight unavailable; all application processors remain offline\r\n");
         return false;
     }
-    print(c"Project Assembly: BSP Local APIC mode and MADT identity verified; AP startup remains offline\r\n");
+    print(c"Project Rust: BSP Local APIC mode and MADT identity verified; AP startup remains offline\r\n");
     let map = address!(memory_map_info_record);
     // SAFETY: both records are resident and complete.
     let owned = unsafe { lapic_validate_resource_ownership(madt, map) } as u32 != 0;
     print(if owned {
-        c"Project Assembly: BSP Local APIC MMIO ownership preflight passed; page is not claimed or mapped\r\n"
+        c"Project Rust: BSP Local APIC MMIO ownership preflight passed; page is not claimed or mapped\r\n"
     } else {
-        c"Project Assembly: BSP Local APIC MMIO ownership preflight unavailable; LAPIC access remains disabled\r\n"
+        c"Project Rust: BSP Local APIC MMIO ownership preflight unavailable; LAPIC access remains disabled\r\n"
     });
     owned
 }
@@ -258,7 +258,7 @@ fn claim_or_halt(registers: &mut Registers) -> Option<bool> {
         Claim::Claimed { mappable } => Some(mappable),
         Claim::Unavailable => None,
         Claim::Fatal => {
-            print(c"Project Assembly: fatal BSP Local APIC alias-guard END failure; halting with mutation lock retained\r\n");
+            print(c"Project Rust: fatal BSP Local APIC alias-guard END failure; halting with mutation lock retained\r\n");
             loop {
                 // SAFETY: stops this processor for good.
                 unsafe { asm!("cli", "hlt") };
@@ -273,7 +273,7 @@ fn claim_interrupt_controller() {
     let (mode, base) = unsafe { (addr_of!((*apic).mode).read(), addr_of!((*apic).base).read()) };
     if mode != XAPIC {
         // The newer mode has no register page.
-        print(c"Project Assembly: x2APIC mode selected; legacy Local APIC MMIO page is not claimed or mapped\r\n");
+        print(c"Project Rust: x2APIC mode selected; legacy Local APIC MMIO page is not claimed or mapped\r\n");
         return;
     }
     let mut registers = Registers {
@@ -286,23 +286,23 @@ fn claim_interrupt_controller() {
         claim_status: 0,
     };
     let Some(mappable) = claim_or_halt(&mut registers) else {
-        print(c"Project Assembly: BSP Local APIC MMIO claim unavailable; register mapping and access remain disabled\r\n");
+        print(c"Project Rust: BSP Local APIC MMIO claim unavailable; register mapping and access remain disabled\r\n");
         return;
     };
     publish!(lapic_claim_status, 1);
     publish!(lapic_mapping_policy_status, mappable.into());
-    print(c"Project Assembly: BSP Local APIC MMIO page exclusively claimed under the global alias guard; mapping remains disabled\r\n");
+    print(c"Project Rust: BSP Local APIC MMIO page exclusively claimed under the global alias guard; mapping remains disabled\r\n");
     print(if mappable {
-        c"Project Assembly: BSP Local APIC future RW/NX UC mapping policy authorized; no page-table entry installed\r\n"
+        c"Project Rust: BSP Local APIC future RW/NX UC mapping policy authorized; no page-table entry installed\r\n"
     } else {
-        c"Project Assembly: BSP Local APIC mapping policy proof unavailable; page remains claimed but unmapped\r\n"
+        c"Project Rust: BSP Local APIC mapping policy proof unavailable; page remains claimed but unmapped\r\n"
     });
 }
 
 fn claim_nvme() {
     let base = word!(nvme_info_record, u64);
     if word!(mmio_registry_info_record, u32) & REGISTRY_READY == 0 || base == 0 {
-        print(c"Project Assembly: NVMe BAR0 claim skipped (no controller or no MMIO registry)\r\n");
+        print(c"Project Rust: NVMe BAR0 claim skipped (no controller or no MMIO registry)\r\n");
         return;
     }
     let mut registers = Registers {
@@ -316,10 +316,10 @@ fn claim_nvme() {
     };
     if base % PAGE == 0 && claim_or_halt(&mut registers) == Some(true) {
         publish!(nvme_claim_status, 1);
-        print(c"Project Assembly: NVMe BAR0 register pages claimed as exclusive UC MMIO; not mapped\r\n");
+        print(c"Project Rust: NVMe BAR0 register pages claimed as exclusive UC MMIO; not mapped\r\n");
     } else {
         let statuses = u64::from(registers.claim_status) << 32 | u64::from(registers.guard_status);
-        print_value(c"Project Assembly: NVMe BAR0 claim unavailable; registry/guard status (hex): ", statuses);
+        print_value(c"Project Rust: NVMe BAR0 claim unavailable; registry/guard status (hex): ", statuses);
     }
 }
 
@@ -342,7 +342,7 @@ fn claim_xhci() {
         publish!(xhci_claim_status, 1);
     } else {
         let statuses = u64::from(registers.claim_status) << 32 | u64::from(registers.guard_status);
-        print_value(c"Project Assembly: USB controller claim unavailable; registry/guard status (hex): ", statuses);
+        print_value(c"Project Rust: USB controller claim unavailable; registry/guard status (hex): ", statuses);
     }
 }
 
@@ -350,11 +350,11 @@ fn claim_xhci() {
 /// controller's registers.
 fn prepare() {
     if !record_page_tables() {
-        print(c"Project Assembly: page-table root inventory unavailable; MMIO stays disabled\r\n");
+        print(c"Project Rust: page-table root inventory unavailable; MMIO stays disabled\r\n");
         return;
     }
     if !record_processors() {
-        print(c"Project Assembly: SMP paging coordinator unavailable; allocator mutations and MMIO mappings remain disabled\r\n");
+        print(c"Project Rust: SMP paging coordinator unavailable; allocator mutations and MMIO mappings remain disabled\r\n");
         return;
     }
     let owned = check_interrupt_controller();
@@ -362,15 +362,15 @@ fn prepare() {
     let entries = address!(mmio_registry_entries);
     // SAFETY: the registry and its entries are resident and unused so far.
     if unsafe { mmio_registry_init(registry, entries, REGISTRY_ENTRIES) } != 0 {
-        print(c"Project Assembly: MMIO ownership registry initialization failed\r\n");
+        print(c"Project Rust: MMIO ownership registry initialization failed\r\n");
         return;
     }
-    print(c"Project Assembly: complete inherited page-table root inventory sealed\r\n");
-    print(c"Project Assembly: empty MMIO ownership registry initialized\r\n");
+    print(c"Project Rust: complete inherited page-table root inventory sealed\r\n");
+    print(c"Project Rust: empty MMIO ownership registry initialized\r\n");
     if owned {
         claim_interrupt_controller();
     } else {
-        print(c"Project Assembly: BSP Local APIC MMIO claim skipped because ownership preflight did not pass\r\n");
+        print(c"Project Rust: BSP Local APIC MMIO claim skipped because ownership preflight did not pass\r\n");
     }
 }
 

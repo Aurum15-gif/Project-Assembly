@@ -98,7 +98,7 @@ Each OUT2 poll has the finite retry budget described above. Startup
 then executes CLI, requires a nonzero tick count, and prints the count on
 serial. The periodic timer remains enabled as the Stage 2 scheduler clock.
 After the IPI callback is installed, startup briefly re-enables interrupts to
-receive the BSP self-IPI. The QEMU boot gate requires the serial marker `Project Assembly: APIC timer ticks counted on serial for
+receive the BSP self-IPI. The QEMU boot gate requires the serial marker `Project Rust: APIC timer ticks counted on serial for
 1 s:` followed by a nonzero 16-digit hexadecimal count before READY. The host
 standard and exception-delivery boot gates parse that count rather than accepting the marker alone.
 

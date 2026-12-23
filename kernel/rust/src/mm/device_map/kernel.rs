@@ -272,7 +272,7 @@ fn map(page: &mut Page) -> bool {
         Outcome::Mapped => true,
         Outcome::Unavailable => false,
         Outcome::Fatal => {
-            print(c"Project Assembly: fatal BSP xAPIC mapping/manifest/guard failure; halting with mutation lock retained\r\n");
+            print(c"Project Rust: fatal BSP xAPIC mapping/manifest/guard failure; halting with mutation lock retained\r\n");
             loop {
                 // SAFETY: stops this processor for good.
                 unsafe { asm!("cli", "hlt") };
@@ -307,9 +307,9 @@ pub unsafe fn kernel_device_registers_map(build: u32) -> u32 {
         });
         publish(address!(lapic_mapping_status), mapped);
         print(if mapped {
-            c"Project Assembly: BSP xAPIC page mapped RW/NX/UC in inactive kernel root, manifest refreshed, lifecycle ledger registered\r\n"
+            c"Project Rust: BSP xAPIC page mapped RW/NX/UC in inactive kernel root, manifest refreshed, lifecycle ledger registered\r\n"
         } else {
-            c"Project Assembly: BSP xAPIC mapping unavailable; startup continues without LAPIC register access or timer delivery\r\n"
+            c"Project Rust: BSP xAPIC mapping unavailable; startup continues without LAPIC register access or timer delivery\r\n"
         });
     }
     if build == 0 && word!(nvme_claim_status, u32) == 1 {
@@ -326,9 +326,9 @@ pub unsafe fn kernel_device_registers_map(build: u32) -> u32 {
         });
         publish(address!(nvme_mapping_status), mapped);
         print(if mapped {
-            c"Project Assembly: NVMe BAR0 register and doorbell pages mapped UC in the private kernel root\r\n"
+            c"Project Rust: NVMe BAR0 register and doorbell pages mapped UC in the private kernel root\r\n"
         } else {
-            c"Project Assembly: NVMe BAR0 register page mapping unavailable\r\n"
+            c"Project Rust: NVMe BAR0 register page mapping unavailable\r\n"
         });
     }
 
@@ -347,7 +347,7 @@ pub unsafe fn kernel_device_registers_map(build: u32) -> u32 {
         });
         publish(address!(xhci_mapping_status), mapped);
         if !mapped {
-            print(c"Project Assembly: USB controller register mapping unavailable\r\n");
+            print(c"Project Rust: USB controller register mapping unavailable\r\n");
         }
     }
 

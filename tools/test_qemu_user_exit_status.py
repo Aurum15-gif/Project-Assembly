@@ -143,11 +143,11 @@ class UserExitStatusQemuCommandTests(unittest.TestCase):
             Path("CODE.fd"),
             Path("VARS-copy.fd"),
             Path("negative.serial.log"),
-            vm_name="project-assembly-user-exit-status-negative-test",
+            vm_name="project-rust-user-exit-status-negative-test",
         )
         self.assertEqual(
             command[command.index("-name") + 1],
-            "project-assembly-user-exit-status-negative-test",
+            "project-rust-user-exit-status-negative-test",
         )
         self.assertIn("q35,accel=tcg", command)
         self.assertIn("-no-reboot", command)

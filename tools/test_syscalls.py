@@ -1948,7 +1948,7 @@ class RustUtsnameSyscallTests(unittest.TestCase):
         cls.set_utsname.restype = ctypes.c_int64
 
     def setUp(self):
-        for field, value in ((1, b"project-assembly"), (5, b"(none)")):
+        for field, value in ((1, b"project-rust"), (5, b"(none)")):
             source = ctypes.create_string_buffer(value)
             self.assertEqual(
                 self.set_utsname(field, ctypes.cast(source, ctypes.c_void_p), len(value)),
@@ -1968,7 +1968,7 @@ class RustUtsnameSyscallTests(unittest.TestCase):
         self.assertEqual(bytes(storage), b"\xa5" * 392)
         plan.segments[0].memory_size = 390
         self.assertEqual(self.uname(address), 0)
-        self.assertEqual(bytes(storage)[66:131], b"project-assembly" + bytes(49))
+        self.assertEqual(bytes(storage)[66:131], b"project-rust" + bytes(53))
         self.assertEqual((storage[0], storage[391]), (b"\xa5", b"\xa5"))
 
     def test_syscalls_copy_exactly_64_bytes_and_clear_empty_domain(self):
@@ -1992,9 +1992,9 @@ class RustUtsnameSyscallTests(unittest.TestCase):
         self.assertEqual(self.write_utsname(output), 0)
         fields = [
             b"Linux",
-            b"project-assembly",
-            b"6.1.0-project-assembly",
-            b"#1 Project Assembly",
+            b"project-rust",
+            b"6.1.0-project-rust",
+            b"#1 Project Rust",
             b"x86_64",
             b"(none)",
         ]
@@ -2017,7 +2017,7 @@ class RustUtsnameSyscallTests(unittest.TestCase):
         self.assertEqual(record[65:130], b"node" + bytes(61))
         self.assertEqual(record[325:390], bytes(65))
         self.assertEqual(record[:65], b"Linux" + bytes(60))
-        version = b"6.1.0-project-assembly"
+        version = b"6.1.0-project-rust"
         self.assertEqual(record[130:195], version + bytes(65 - len(version)))
 
     def test_rejects_unknown_fields_oversized_names_and_bad_pointers(self):

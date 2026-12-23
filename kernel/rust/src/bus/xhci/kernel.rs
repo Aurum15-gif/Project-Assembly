@@ -420,7 +420,7 @@ impl Controller {
             return;
         };
         if let (Some(Outcome::Enabled(_)), true) = (outcome, self.speaks) {
-            print_value(c"Project Assembly: USB device on port (hex): ", setup.port.into());
+            print_value(c"Project Rust: USB device on port (hex): ", setup.port.into());
         }
         let action = outcome.filter(|_| !*gone).and_then(|outcome| setup.next(outcome));
         let slot = *slot;
@@ -428,7 +428,7 @@ impl Controller {
             Some(action) => self.act(action, now, news),
             None => {
                 if self.speaks {
-                    print(c"Project Assembly: this USB device is not used\r\n");
+                    print(c"Project Rust: this USB device is not used\r\n");
                 }
                 self.job = None;
                 if let Some(leaving) = self.leaving.get_mut(usize::from(slot).wrapping_sub(1)) {
@@ -506,8 +506,8 @@ impl Controller {
             self.ring_doorbell(slot, endpoint);
             if self.speaks {
                 print(match input.kind {
-                    Kind::Keyboard => c"Project Assembly: USB keyboard is set up\r\n",
-                    Kind::Mouse => c"Project Assembly: USB mouse is set up\r\n",
+                    Kind::Keyboard => c"Project Rust: USB keyboard is set up\r\n",
+                    Kind::Mouse => c"Project Rust: USB mouse is set up\r\n",
                 });
             }
             news(News::Added(number));
@@ -655,7 +655,7 @@ fn start_controller(info: &PciXhciInfo) -> Option<Controller> {
     let length = info.bytes as u32;
     let layout = Layout::read(&mut io, length)?;
     if !take_from_firmware(&mut io, &layout, length, BUDGET) {
-        print(c"Project Assembly: the firmware did not release the USB controller; taking it anyway\r\n");
+        print(c"Project Rust: the firmware did not release the USB controller; taking it anyway\r\n");
     }
     if !reset(&mut io, &layout, BUDGET) {
         return None;
@@ -725,12 +725,12 @@ pub unsafe fn kernel_usb_start() {
         return;
     }
     let Some(mut controller) = start_controller(info) else {
-        print(c"Project Assembly: USB controller start failed\r\n");
+        print(c"Project Rust: USB controller start failed\r\n");
         return;
     };
-    print(c"Project Assembly: USB controller started and answered a command\r\n");
+    print(c"Project Rust: USB controller started and answered a command\r\n");
     let devices = set_up_devices(&mut controller);
-    print_value(c"Project Assembly: USB devices found (hex): ", devices.into());
+    print_value(c"Project Rust: USB devices found (hex): ", devices.into());
     controller.speaks = false;
     // SAFETY: the boot processor runs this once, before anything polls.
     unsafe { (address!(RUNNING) as *mut Option<Controller>).write(Some(controller)) };

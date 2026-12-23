@@ -34,9 +34,9 @@ class Fault:
     command: str
 
 
-NMI = Fault("nmi", 2, "Project Assembly: NMI vector 2 dispatched", "nmi")
+NMI = Fault("nmi", 2, "Project Rust: NMI vector 2 dispatched", "nmi")
 # CPU 0, bank 0, VAL|UC status, MCIP|RIPV MCG status, no address/misc.
-MCE = Fault("mce", 18, "Project Assembly: machine-check vector 18 dispatched",
+MCE = Fault("mce", 18, "Project Rust: machine-check vector 18 dispatched",
             "mce 0 0 0xa000000000000000 0x5 0 0")
 
 
@@ -53,7 +53,7 @@ def build_delivery_command(
     command = build_qemu_command(qemu, esp, ovmf_code, ovmf_vars_copy, serial_log)
     monitor_index = command.index("-monitor")
     command[monitor_index + 1] = f"unix:{monitor_socket},server=on,wait=off"
-    command[command.index("-name") + 1] = f"project-assembly-{fault.name}-delivery-test"
+    command[command.index("-name") + 1] = f"project-rust-{fault.name}-delivery-test"
     return command
 
 
@@ -153,7 +153,7 @@ def run_delivery_test(
     process: subprocess.Popen[bytes] | None = None
     monitor: socket.socket | None = None
     try:
-        with tempfile.TemporaryDirectory(prefix=f"project-assembly-{fault.name}-") as temporary:
+        with tempfile.TemporaryDirectory(prefix=f"project-rust-{fault.name}-") as temporary:
             temp = Path(temporary)
             variables_copy = temp / "OVMF_VARS.fd"
             shutil.copyfile(variables, variables_copy)

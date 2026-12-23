@@ -76,7 +76,7 @@ def program_output(output: str, lines: int = 20) -> str:
     kept = [
         line for line in (begin + rest).splitlines()
         if line.strip() not in ("", "A", "B")
-        and (not line.startswith("Project Assembly:") or any(
+        and (not line.startswith("Project Rust:") or any(
             word in line for word in (": init:", "fatal", "exception", "fault-frame")
         ))
     ]

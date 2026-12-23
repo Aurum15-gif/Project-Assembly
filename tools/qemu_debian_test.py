@@ -270,7 +270,7 @@ class LoginSession:
         if self.state == "LOGIN_NOT_REACHED":
             pattern, next_state, reply = LOGIN, "PASSWORD_NOT_REACHED", b"stage7\n"
         elif self.state == "PASSWORD_NOT_REACHED":
-            pattern, next_state, reply = PASSWORD, "SHELL_NOT_REACHED", b"assembly-test\n"
+            pattern, next_state, reply = PASSWORD, "SHELL_NOT_REACHED", b"rust-test\n"
         elif self.state == "SHELL_NOT_REACHED":
             pattern, next_state, reply = SHELL, "COMMAND_NOT_CONFIRMED", COMMAND
         elif self.state == "COMMAND_NOT_CONFIRMED":

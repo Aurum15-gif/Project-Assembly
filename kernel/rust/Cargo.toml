@@ -1,12 +1,12 @@
 [package]
-name = "project-assembly-kernel"
+name = "project-rust-kernel"
 version = "0.1.0"
 edition = "2021"
 publish = false
-description = "Project Assembly kernel (Rust port of the NASM kernel modules)"
+description = "Project Rust kernel (Rust port of the NASM kernel modules)"
 
 [lib]
-name = "project_assembly_kernel"
+name = "project_rust_kernel"
 path = "src/lib.rs"
 # staticlib is linked into the flat kernel image by build.sh; rlib lets the
 # host unit tests (cargo test) link against the same code.

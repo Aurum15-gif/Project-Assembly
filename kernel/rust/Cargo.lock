@@ -3,5 +3,5 @@
 version = 4
 
 [[package]]
-name = "project-assembly-kernel"
+name = "project-rust-kernel"
 version = "0.1.0"

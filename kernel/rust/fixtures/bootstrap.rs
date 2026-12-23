@@ -35,12 +35,12 @@ global_asm!(
 
 #[used]
 #[link_section = ".messages"]
-static MESSAGES: [u8; 127] = *b"hello\r\n\0/hello.txt\0Overwritten in place by the Project Assembly OS.\nProject Assembly: CPL3 ext4 open/read verified /hello.txt\r\n";
+static MESSAGES: [u8; 119] = *b"hello\r\n\0/hello.txt\0Overwritten in place by the Project Rust OS.\nProject Rust: CPL3 ext4 open/read verified /hello.txt\r\n";
 
 const HELLO: usize = 0x400800;
 const PATH: usize = HELLO + 8;
 const FILE: usize = PATH + 11;
-const FILE_LEN: usize = 49;
+const FILE_LEN: usize = 45;
 const MARKER: usize = FILE + FILE_LEN;
 
 const O_RDWR: i64 = 2;
@@ -408,7 +408,7 @@ fn regular_file(b: &mut Buffer) {
             unsafe { check(b.ptr().add(i).read() == ((FILE + i) as *const u8).read()) };
         }
     }
-    check(sys!(WRITE, 1, MARKER, 59) == 59);
+    check(sys!(WRITE, 1, MARKER, 55) == 55);
     close(4);
 }
 

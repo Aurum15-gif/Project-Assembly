@@ -13,8 +13,8 @@ import unittest
 from test_ext4_writeback import BLOCK, SUPER, Image, crc32c
 import rust_harness
 
-OLD = b"Hello from the Project Assembly ext4 test image."
-NEW = b"Overwritten in place by the Project Assembly OS."
+OLD = b"Hello from the Project Rust ext4 test image."
+NEW = b"Overwritten in place by the Project Rust OS."
 RECORDS = {
     "ext4_block_size": c.c_uint32, "ext4_block_count": c.c_uint64,
     "ext4_inode_count": c.c_uint32, "ext4_dirent_has_filetype": c.c_uint32,

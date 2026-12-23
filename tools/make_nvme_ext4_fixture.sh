@@ -7,7 +7,7 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/content"
-printf 'Hello from the Project Assembly ext4 test image.\n' > "$work/content/hello.txt"
+printf 'Hello from the Project Rust ext4 test image.\n' > "$work/content/hello.txt"
 touch -d @1700000000 "$work/content/hello.txt" "$work/content"
 truncate -s 16M "$work/nvme-ext4.img"
 export E2FSPROGS_FAKE_TIME=1700000000 SOURCE_DATE_EPOCH=1700000000

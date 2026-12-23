@@ -31,7 +31,7 @@ if [[ "${BOOTSTRAP_IGNORE_INSTALLED:-0}" != 1 ]] \
     && command -v e2fsck >/dev/null 2>&1 \
     && { [[ "$INCLUDE_DEBIAN_FIXTURE" != 1 ]] || { command -v mmdebstrap >/dev/null 2>&1 && [[ -r /usr/share/keyrings/debian-archive-keyring.gpg ]]; }; } \
     && PYTHONDONTWRITEBYTECODE=1 python3 "$ROOT/tools/check_environment.py" --require-build --require-vm >/dev/null 2>&1; then
-    printf 'Project Assembly toolchain is already installed; no changes made.\n'
+    printf 'Project Rust toolchain is already installed; no changes made.\n'
     exit 0
 fi
 
@@ -48,7 +48,7 @@ if ! command -v lld-link >/dev/null 2>&1 || ! command -v ld.lld >/dev/null 2>&1;
     PACKAGES+=(lld)
 fi
 
-printf 'Project Assembly toolchain packages: %s\n' "${PACKAGES[*]}"
+printf 'Project Rust toolchain packages: %s\n' "${PACKAGES[*]}"
 if (( APPLY == 0 )); then
     printf '\nNo changes made. To install after guarded package preflight, run:\n'
     printf '  sudo tools/bootstrap_toolchain.sh --apply\n'

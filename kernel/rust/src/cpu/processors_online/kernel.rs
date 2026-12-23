@@ -203,7 +203,7 @@ fn admit(slot: u32) -> bool {
                     return false;
                 }
                 print_value(
-                    c"Project Assembly: AP admitted online with interrupts enabled for APIC ID: ",
+                    c"Project Rust: AP admitted online with interrupts enabled for APIC ID: ",
                     id.into(),
                 );
                 return true;
@@ -247,7 +247,7 @@ fn shoot_down_locked() -> Result<(), u32> {
             return Err(STATUS_ACK);
         }
         print_value(
-            c"Project Assembly: remote global TLB invalidation completed and AP acknowledged generation for APIC ID: ",
+            c"Project Rust: remote global TLB invalidation completed and AP acknowledged generation for APIC ID: ",
             id.into(),
         );
     }
@@ -293,12 +293,12 @@ fn dispatches(record: *mut ApCpuLocal) -> bool {
             }
             Progress::Done => {
                 let id = field!(record, apic_id).into();
-                print_value(c"Project Assembly: AP-local APIC timer ticks observed for APIC ID: ", id);
-                print_value(c"Project Assembly: AP-local APIC timer tick count: ", seen.ticks);
-                print_value(c"Project Assembly: AP-local scheduler ran both threads for APIC ID: ", id);
-                print_value(c"Project Assembly: AP-local scheduler thread A run count: ", seen.a_runs);
-                print_value(c"Project Assembly: AP-local scheduler thread B run count: ", seen.b_runs);
-                print_value(c"Project Assembly: AP-local scheduler switch count: ", seen.switches);
+                print_value(c"Project Rust: AP-local APIC timer ticks observed for APIC ID: ", id);
+                print_value(c"Project Rust: AP-local APIC timer tick count: ", seen.ticks);
+                print_value(c"Project Rust: AP-local scheduler ran both threads for APIC ID: ", id);
+                print_value(c"Project Rust: AP-local scheduler thread A run count: ", seen.a_runs);
+                print_value(c"Project Rust: AP-local scheduler thread B run count: ", seen.b_runs);
+                print_value(c"Project Rust: AP-local scheduler switch count: ", seen.switches);
                 return true;
             }
         }
@@ -307,7 +307,7 @@ fn dispatches(record: *mut ApCpuLocal) -> bool {
 }
 
 fn timer_failed(record: Option<*mut ApCpuLocal>) -> ! {
-    print(c"Project Assembly: AP-local APIC timer delivery failed\r\n");
+    print(c"Project Rust: AP-local APIC timer delivery failed\r\n");
     if let Some(record) = record {
         print_value(c"AP-local timer scheduler error: ", field!(record, scheduler_error).into());
         print_value(c"AP-local timer ticks: ", field!(record, scheduler_tick_count));
@@ -325,22 +325,22 @@ fn timer_failed(record: Option<*mut ApCpuLocal>) -> ! {
 #[no_mangle]
 pub unsafe extern "sysv64" fn kernel_processors_online() {
     if !self_interrupt_works() {
-        print(c"Project Assembly: BSP TLB IPI transport or self-delivery failed\r\n");
+        print(c"Project Rust: BSP TLB IPI transport or self-delivery failed\r\n");
         halt();
     }
-    print(c"Project Assembly: BSP TLB IPI vector delivered, validated, and EOI completed\r\n");
+    print(c"Project Rust: BSP TLB IPI vector delivered, validated, and EOI completed\r\n");
 
     let none = field!(apic(), candidates) == 0;
     let admitted = if none { online_count() == 1 } else { (0..launched()).all(admit) };
     if !admitted {
-        print_value(c"Project Assembly: AP online admission failed; stage (hex): ", ADMISSION_STAGE);
+        print_value(c"Project Rust: AP online admission failed; stage (hex): ", ADMISSION_STAGE);
         halt();
     }
     if none {
-        print(c"Project Assembly: no enabled AP candidate; online admission skipped\r\n");
-        print(c"Project Assembly: no enabled AP candidate; remote TLB invalidation skipped\r\n");
+        print(c"Project Rust: no enabled AP candidate; online admission skipped\r\n");
+        print(c"Project Rust: no enabled AP candidate; remote TLB invalidation skipped\r\n");
     } else if let Err(status) = shoot_down() {
-        print_value(c"Project Assembly: remote TLB invalidation failed; status (hex): ", status.into());
+        print_value(c"Project Rust: remote TLB invalidation failed; status (hex): ", status.into());
         halt();
     }
 
@@ -349,8 +349,8 @@ pub unsafe extern "sysv64" fn kernel_processors_online() {
         timer_failed(count.checked_sub(1).and_then(local));
     }
     if count == 0 {
-        print(c"Project Assembly: no admitted AP; AP-local timer delivery skipped\r\n");
-        print(c"Project Assembly: no admitted AP; AP-local thread dispatch skipped\r\n");
+        print(c"Project Rust: no admitted AP; AP-local timer delivery skipped\r\n");
+        print(c"Project Rust: no admitted AP; AP-local thread dispatch skipped\r\n");
     }
     for slot in 0..count {
         let record = local(slot);

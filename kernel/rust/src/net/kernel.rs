@@ -192,9 +192,9 @@ fn report(started: Option<(Card, Mac)>) {
         Some((card, mac)) => {
             // SAFETY: nothing uses the network yet.
             unsafe { (address!(RUNNING) as *mut Option<Network>).write(Some(Network { card, stack: Stack::new(mac) })) };
-            c"Project Assembly: network card started\r\n"
+            c"Project Rust: network card started\r\n"
         }
-        None => c"Project Assembly: network card start failed\r\n",
+        None => c"Project Rust: network card start failed\r\n",
     };
     // SAFETY: startup has initialized the port.
     unsafe { arch_serial_write(text.as_ptr().cast()) }

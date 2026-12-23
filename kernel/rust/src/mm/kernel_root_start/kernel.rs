@@ -69,13 +69,13 @@ fn halt() -> ! {
 }
 
 fn activation_failed(status: u32) -> ! {
-    print(c"Project Assembly: kernel-root CR3 activation failed; status (hex): ");
+    print(c"Project Rust: kernel-root CR3 activation failed; status (hex): ");
     print_hex(status.into());
     halt()
 }
 
 fn check_failed(stage: u64, address: u64, flags: u64) -> ! {
-    print(c"Project Assembly: kernel root self-walk failed; stage, VA, flags (hex): ");
+    print(c"Project Rust: kernel root self-walk failed; stage, VA, flags (hex): ");
     print_hex(stage);
     print_hex(address);
     print_hex(flags);
@@ -151,8 +151,8 @@ fn check(stage: u64, address: u64, expected: Expected) {
 pub unsafe extern "sysv64" fn kernel_root_start() {
     let root = field!(inactive_root_smoke_target_info, PagingInfo, root_physical);
     activate(root);
-    print(c"Project Assembly: CR3 handed off to sealed kernel root (PCID 0, full TLB flush); firmware root inactive\r\n");
-    print(c"Project Assembly: live CR3 (hex): ");
+    print(c"Project Rust: CR3 handed off to sealed kernel root (PCID 0, full TLB flush); firmware root inactive\r\n");
+    print(c"Project Rust: live CR3 (hex): ");
     let live: u64;
     // SAFETY: the kernel may always read CR3.
     unsafe { asm!("mov {}, cr3", out(reg) live, options(nomem, nostack, preserves_flags)) };
@@ -179,7 +179,7 @@ pub unsafe extern "sysv64" fn kernel_root_start() {
         check_failed(3, stack, 0);
     }
     check(4, alias, Expected::Data(root));
-    print(c"Project Assembly: kernel root self-walk via high direct map verified code RX, stack RW+NX, and root-table alias\r\n");
+    print(c"Project Rust: kernel root self-walk via high direct map verified code RX, stack RW+NX, and root-table alias\r\n");
 
     let firmware_root = field!(paging_info_record, PagingInfo, root_physical);
     if firmware_root == 0 || firmware_root == root {
@@ -187,5 +187,5 @@ pub unsafe extern "sysv64" fn kernel_root_start() {
     }
     check(5, firmware_root, Expected::Absent);
     check(6, 0, Expected::Absent);
-    print(c"Project Assembly: firmware root page and null page are not present in the live kernel root\r\n");
+    print(c"Project Rust: firmware root page and null page are not present in the live kernel root\r\n");
 }

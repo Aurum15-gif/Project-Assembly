@@ -112,7 +112,7 @@ printf '[3/5] Building the Rust kernel crate...\n'
     CARGO_TARGET_DIR="$BUILD/rust-target" cargo build --release --locked \
         --target x86_64-unknown-none
 )
-cp "$BUILD/rust-target/x86_64-unknown-none/release/libproject_assembly_kernel.a" \
+cp "$BUILD/rust-target/x86_64-unknown-none/release/libproject_rust_kernel.a" \
     "$BUILD/obj/kernel-rust.a"
 
 printf '[4/5] Linking flat kernel image...\n'

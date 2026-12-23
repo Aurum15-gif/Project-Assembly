@@ -1,11 +1,11 @@
-# Project Assembly vision and owner decisions
+# Project Rust vision and owner decisions
 
 These are the owner's decisions. They are fixed rules for every contributor and
 AI agent. Do not change them without the owner's explicit instruction.
 
 ## Target machine — the only supported computer
 
-Project Assembly runs on exactly one PC. Support nothing else.
+Project Rust runs on exactly one PC. Support nothing else.
 
 | Part | Exact hardware |
 |---|---|
@@ -83,7 +83,7 @@ Discord, Steam, and Aim Lab work. See [STATUS.md](../STATUS.md).
 The GTX 1660 SUPER is a Turing GPU, which NVIDIA's open-source kernel modules
 (`open-gpu-kernel-modules`) support. Their core is OS-independent behind a
 small OS-interface layer (FreeBSD uses NVIDIA's driver the same way), so the
-plan is to port that interface layer to Project Assembly and run NVIDIA's
+plan is to port that interface layer to Project Rust and run NVIDIA's
 Linux user-space driver through the Linux ABI. Until then the UEFI GOP
 framebuffer provides the display.
 
@@ -109,7 +109,7 @@ kernel code, and the QEMU tests.
 
 ## Installation
 
-**No dual boot.** Project Assembly replaces the existing operating system and
+**No dual boot.** Project Rust replaces the existing operating system and
 uses the whole 256 GB SSD.
 
 ## Applications
@@ -119,7 +119,7 @@ support work for other applications unless the owner asks.
 
 ## Desktop design
 
-Project Assembly has **its own visual identity**, not a copy of Windows or
+Project Rust has **its own visual identity**, not a copy of Windows or
 macOS, but with a layout a Windows user understands immediately. Rules:
 
 - Layout: one bottom taskbar with a launcher button, pinned apps, open windows,

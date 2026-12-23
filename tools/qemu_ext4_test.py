@@ -70,7 +70,7 @@ def multiblock_root(image: Path) -> int:
     return first + BLOCK_SIZE - 12
 
 
-HELLO = b"Hello from the Project Assembly ext4 test image.\n"
+HELLO = b"Hello from the Project Rust ext4 test image.\n"
 PAYLOAD = "/lost+found/nested/payload"
 
 

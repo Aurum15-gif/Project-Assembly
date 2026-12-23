@@ -3,13 +3,13 @@
 # the kernel links. Only self-contained modules (no `crate::` paths) belong
 # here.
 [package]
-name = "project-assembly-host-harness"
+name = "project-rust-host-harness"
 version = "0.1.0"
 edition = "2021"
 publish = false
 
 [lib]
-name = "project_assembly_host_harness"
+name = "project_rust_host_harness"
 path = "src/lib.rs"
 crate-type = ["cdylib", "staticlib"]
 doctest = false

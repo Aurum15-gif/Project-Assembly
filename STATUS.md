@@ -6,7 +6,7 @@ slot allocation, close-on-exec and nonblocking flags. I/O includes EOF/EAGAIN,
 wrapped copies, PIPE_BUF atomicity, large-write short results, SIGPIPE process
 exit, and EPIPE when the signal is handled or ignored; a handler runs.
 
-This file is the single list of what exists in Project Assembly, what is
+This file is the single list of what exists in Project Rust, what is
 being built now, and what still has to be made. Work items have names, not
 numbers. When something is added, finished or found missing, update this file
 in the same pull request. Git history and pull requests record when and how
@@ -669,7 +669,7 @@ virtio-gpu Venus in QEMU, then NVIDIA's open kernel modules ported for the GTX
 
 ### 9. Target PC and installer
 
-**Test:** Project Assembly installs from USB and boots to the desktop on the
+**Test:** Project Rust installs from USB and boots to the desktop on the
 HP Pavilion TG01-2260xt.
 
 ### 10. 1.0

@@ -2,8 +2,8 @@
 //! and the block that the loader fills in and passes to the kernel. Both
 //! programs compile this file.
 
-/// "PASKERN1".
-pub const IMAGE_MAGIC: u64 = 0x314E_5245_4B53_4150;
+/// "PRSKERN1".
+pub const IMAGE_MAGIC: u64 = 0x314E_5245_4B53_5250;
 pub const IMAGE_VERSION: u32 = 1;
 pub const IMAGE_HEADER_BYTES: u32 = 32;
 /// The most memory that the kernel image may use, cleared memory included.
@@ -22,8 +22,8 @@ pub struct ImageHeader {
     pub memory_bytes: u64,
 }
 
-/// "PRJ-ASM1".
-pub const BOOT_MAGIC: u64 = 0x314D_5341_2D4A_5250;
+/// "PRJ-RST1".
+pub const BOOT_MAGIC: u64 = 0x3154_5352_2D4A_5250;
 pub const BOOT_VERSION: u32 = 2;
 pub const BOOT_FLAG_FRAMEBUFFER: u64 = 1 << 0;
 pub const BOOT_FLAG_ACPI: u64 = 1 << 1;
@@ -106,7 +106,7 @@ mod tests {
 
     fn boot_info() -> BootInfo {
         BootInfo {
-            magic: u64::from_le_bytes(*b"PRJ-ASM1"),
+            magic: u64::from_le_bytes(*b"PRJ-RST1"),
             version: 2,
             size: 176,
             flags: 4,

@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_BUILD_DIR = ROOT / "build"
 MAX_KERNEL_BYTES = 8 * 1024 * 1024
 PAGE_SIZE = 4096
-KERNEL_MAGIC = 0x314E52454B534150
+KERNEL_MAGIC = 0x314E52454B535250
 
 
 def fail(message: str) -> None:

@@ -270,17 +270,17 @@ mod kernel {
 
     fn emit(event: Trace) {
         let (text, index): (&[u8], Option<u64>) = match event {
-            Trace::Entered => (b"Project Assembly: direct-map builder entered\r\n\0", None),
-            Trace::InputsValidated => (b"Project Assembly: direct-map fixed inputs validated\r\n\0", None),
-            Trace::OutputInitialized => (b"Project Assembly: direct-map output record initialized\r\n\0", None),
-            Trace::PagingModeValid => (b"Project Assembly: direct-map paging mode validated\r\n\0", None),
-            Trace::ValidatingRange(i) => (b"Project Assembly: direct-map validating range index (hex): \0", Some(i)),
-            Trace::RangeValidated(i) => (b"Project Assembly: direct-map validated range index (hex): \0", Some(i)),
-            Trace::AllRangesValidated => (b"Project Assembly: all direct-map input ranges validated\r\n\0", None),
-            Trace::CopyStarting => (b"Project Assembly: direct-map output ledger copy starting\r\n\0", None),
-            Trace::CopyingRange(i) => (b"Project Assembly: direct-map copying range index (hex): \0", Some(i)),
-            Trace::RangeCopied(i) => (b"Project Assembly: direct-map copied range index (hex): \0", Some(i)),
-            Trace::Success => (b"Project Assembly: direct-map builder completed successfully\r\n\0", None),
+            Trace::Entered => (b"Project Rust: direct-map builder entered\r\n\0", None),
+            Trace::InputsValidated => (b"Project Rust: direct-map fixed inputs validated\r\n\0", None),
+            Trace::OutputInitialized => (b"Project Rust: direct-map output record initialized\r\n\0", None),
+            Trace::PagingModeValid => (b"Project Rust: direct-map paging mode validated\r\n\0", None),
+            Trace::ValidatingRange(i) => (b"Project Rust: direct-map validating range index (hex): \0", Some(i)),
+            Trace::RangeValidated(i) => (b"Project Rust: direct-map validated range index (hex): \0", Some(i)),
+            Trace::AllRangesValidated => (b"Project Rust: all direct-map input ranges validated\r\n\0", None),
+            Trace::CopyStarting => (b"Project Rust: direct-map output ledger copy starting\r\n\0", None),
+            Trace::CopyingRange(i) => (b"Project Rust: direct-map copying range index (hex): \0", Some(i)),
+            Trace::RangeCopied(i) => (b"Project Rust: direct-map copied range index (hex): \0", Some(i)),
+            Trace::Success => (b"Project Rust: direct-map builder completed successfully\r\n\0", None),
         };
         // SAFETY: NUL-terminated static text; boot-time console output.
         unsafe { arch_serial_write(text.as_ptr()) };

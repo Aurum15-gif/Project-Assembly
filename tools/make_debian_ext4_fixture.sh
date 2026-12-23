@@ -29,7 +29,7 @@ mmdebstrap --mode=root --architectures=amd64 --variant=minbase \
     --aptopt='Acquire::Check-Valid-Until "false"' \
     bookworm "$CONTENT" "deb [check-valid-until=no signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] $SNAPSHOT bookworm main"
 # Configure stock init/getty/login; do not replace or patch Debian executables.
-printf 'assembly\n' > "$CONTENT/etc/hostname"
+printf 'rust\n' > "$CONTENT/etc/hostname"
 # The kernel tells the name servers there.
 ln -sf /proc/net/pnp "$CONTENT/etc/resolv.conf"
 cat > "$CONTENT/etc/inittab" <<'INITTAB'
@@ -135,9 +135,9 @@ echo "the browser ended with $?"
 WINDOW
 chroot "$CONTENT" /usr/sbin/useradd -m -s /bin/sh stage7
 # Disposable local QEMU-only account; no network or host credentials.
-printf 'stage7:assembly-test\n' | chroot "$CONTENT" /usr/sbin/chpasswd
+printf 'stage7:rust-test\n' | chroot "$CONTENT" /usr/sbin/chpasswd
 ln -s sbin/init "$CONTENT/init"
-printf 'Hello from the Project Assembly ext4 test image.\n' > "$CONTENT/hello.txt"
+printf 'Hello from the Project Rust ext4 test image.\n' > "$CONTENT/hello.txt"
 chmod 0644 "$CONTENT/hello.txt"
 # Fixed package archive, geometry, UUID and hash seed; not a byte-identical image.
 truncate -s 2G "$WORK/debian.img"

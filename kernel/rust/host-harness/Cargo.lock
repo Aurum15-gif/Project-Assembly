@@ -3,5 +3,5 @@
 version = 4
 
 [[package]]
-name = "project-assembly-host-harness"
+name = "project-rust-host-harness"
 version = "0.1.0"

@@ -139,9 +139,9 @@ Source/ABI regression checks cover the 144-byte transition-state ABI,
 activation-call ordering, stack-frame alignment, fail-closed error propagation,
 and the absence of CR3/TLB/descriptor mutations. M175 branch head
 `ef8588c4b39fb5bf349741074125947d6edabec9` passed PR run
-[#48930577909](https://github.com/Aurum15-gif/Project-Assembly/actions/runs/48930577909)
+[#48930577909](https://github.com/Aurum15-gif/Project-Rust/actions/runs/48930577909)
 and push run
-[#48930394877](https://github.com/Aurum15-gif/Project-Assembly/actions/runs/48930394877),
+[#48930394877](https://github.com/Aurum15-gif/Project-Rust/actions/runs/48930394877),
 including native assembly/link, QEMU/OVMF build and seal, and NMI/MCE/double
 fault delivery. M175 was merged to `main` at
 `c53b4a5bf49bb0b4bef2d50f31b8769cd385866b`. The separate

@@ -304,9 +304,9 @@ direct-map leaf extents, and startup does not call
 No CR3 switch, TLB invalidation, AP startup, or hardware activation occurs.
 
 M175 passed PR run
-[#48930577909](https://github.com/Aurum15-gif/Project-Assembly/actions/runs/48930577909)
+[#48930577909](https://github.com/Aurum15-gif/Project-Rust/actions/runs/48930577909)
 and push run
-[#48930394877](https://github.com/Aurum15-gif/Project-Assembly/actions/runs/48930394877)
+[#48930394877](https://github.com/Aurum15-gif/Project-Rust/actions/runs/48930394877)
 on head `ef8588c4b39fb5bf349741074125947d6edabec9`; both passed all 17
 native-validation gates, including NASM/link, QEMU/OVMF boot with the
 build/seal marker, NMI, machine-check, and double-fault/IST1. M175 was merged

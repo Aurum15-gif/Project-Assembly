@@ -94,7 +94,7 @@ macro_rules! read {
 macro_rules! print {
     ($text:literal) => {
         // SAFETY: the serial port is ready, and the text ends in a zero.
-        unsafe { arch_serial_write(concat!("Project Assembly: ", $text, "\0").as_ptr()) }
+        unsafe { arch_serial_write(concat!("Project Rust: ", $text, "\0").as_ptr()) }
     };
     ($text:literal, $value:expr) => {{
         let value: u64 = $value;
