@@ -21,11 +21,11 @@ IOV_MAX = 1024
 
 LOAD_PLAN_BYTES = 848
 PIPE_COUNT = 8
-PIPE_SIZE = 4112
-PIPE_HEAD_OFFSET = 4096
-PIPE_COUNT_OFFSET = 4100
-PIPE_READERS_OFFSET = 4104
-PIPE_IN_USE_OFFSET = 4107
+PIPE_SIZE = 16
+PIPE_HEAD_OFFSET = 0
+PIPE_COUNT_OFFSET = 4
+PIPE_READERS_OFFSET = 8
+PIPE_IN_USE_OFFSET = 11
 SERIAL_CAPTURE_BYTES = 8192
 
 
@@ -59,6 +59,7 @@ class WritevSyscallTests(unittest.TestCase):
     def setUp(self) -> None:
         self.fd_table = self.record(c.c_uint8 * 1024, "kernel_user_fd_xor")
         self.pipes = self.record(c.c_uint8 * (PIPE_COUNT * PIPE_SIZE), "kernel_user_pipes")
+        self.rings = self.record(c.c_uint8 * (PIPE_COUNT * 65536), "kernel_user_pipe_rings")
         self.eventfds = self.record(c.c_uint8 * (8 * 16), "kernel_user_eventfds")
         self.write_count = self.record(c.c_uint64, "kernel_user_write_count")
         self.plan = self.record(c.c_uint8 * LOAD_PLAN_BYTES, "kernel_elf64_test_plan")
@@ -158,27 +159,27 @@ class WritevSyscallTests(unittest.TestCase):
         self.assertEqual(len(buffers), 2)
 
     def test_pipe_vectored_write_wraps_the_ring_and_preserves_vector_order(self) -> None:
-        row = self.set_pipe(head=4094)
+        row, ring = self.set_pipe(head=65534), 2 * 65536
         vectors, _buffers = self.make_iovecs([b"abc", None, b"de"])
         self.assertEqual(self.writev(30, c.addressof(vectors), 3), 5)
-        self.assertEqual(bytes(self.pipes[row + 4094:row + 4096]), b"ab")
-        self.assertEqual(bytes(self.pipes[row:row + 3]), b"cde")
+        self.assertEqual(bytes(self.rings[ring + 65534:ring + 65536]), b"ab")
+        self.assertEqual(bytes(self.rings[ring:ring + 3]), b"cde")
         self.assertEqual(c.c_uint32.from_buffer(self.pipes, row + PIPE_COUNT_OFFSET).value, 5)
         self.assertEqual(self.write_count.value, 0)
 
     def test_pipe_buf_sized_vector_write_is_atomic_when_space_is_insufficient(self) -> None:
-        row = self.set_pipe(queued=4090)
+        row, ring = self.set_pipe(queued=65530), 2 * 65536
         vectors, _buffers = self.make_iovecs([b"123456", b"7890"])
         self.assertEqual(self.writev(30, c.addressof(vectors), 2), EAGAIN)
-        self.assertEqual(c.c_uint32.from_buffer(self.pipes, row + PIPE_COUNT_OFFSET).value, 4090)
-        self.assertTrue(all(value == 0 for value in self.pipes[row:row + 4096]))
+        self.assertEqual(c.c_uint32.from_buffer(self.pipes, row + PIPE_COUNT_OFFSET).value, 65530)
+        self.assertTrue(all(value == 0 for value in self.rings[ring:ring + 65536]))
 
     def test_large_pipe_vector_write_can_finish_short_across_vectors(self) -> None:
-        row = self.set_pipe(queued=4090)
+        row, ring = self.set_pipe(queued=65530), 2 * 65536
         vectors, _buffers = self.make_iovecs([b"abc", b"def" + b"x" * 4095])
         self.assertEqual(self.writev(30, c.addressof(vectors), 2), 6)
-        self.assertEqual(bytes(self.pipes[row + 4090:row + 4096]), b"abcdef")
-        self.assertEqual(c.c_uint32.from_buffer(self.pipes, row + PIPE_COUNT_OFFSET).value, 4096)
+        self.assertEqual(bytes(self.rings[ring + 65530:ring + 65536]), b"abcdef")
+        self.assertEqual(c.c_uint32.from_buffer(self.pipes, row + PIPE_COUNT_OFFSET).value, 65536)
 
     def test_pipe_sigpipe_termination_occurs_after_iovec_preflight(self) -> None:
         row = self.set_pipe(readers=0)

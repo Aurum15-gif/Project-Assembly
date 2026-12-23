@@ -10,7 +10,7 @@ const POLLNVAL: u16 = 0x020;
 
 const POLLFD_SIZE: usize = 8;
 const MAX_POLL_FDS: u64 = 1024;
-const PIPE_BUFFERED_COUNT_OFFSET: usize = 4100;
+const PIPE_BUFFERED_COUNT_OFFSET: usize = fd_table::PIPE_COUNT_OFFSET;
 const EVENTFD_COUNTER_OFFSET: usize = 0;
 
 const ERRNO_EFAULT: i64 = -14;
@@ -170,7 +170,7 @@ fn compute_revents(
         }
 
         let mut ready = events & POLLOUT;
-        if pipe_count >= 4096 {
+        if pipe_count > fd_table::PIPE_CAPACITY - fd_table::PIPE_BUF {
             ready = 0;
         }
         if pipe_readers == 0 {
@@ -458,11 +458,11 @@ mod tests {
 
         let write_end = fd_table::FD_PIPE_WRITE | 5;
         assert_eq!(
-            compute_revents(write_end, POLLIN | POLLOUT, 4095, 0, 1, 0),
+            compute_revents(write_end, POLLIN | POLLOUT, 61440, 0, 1, 0),
             POLLOUT | POLLERR,
         );
         assert_eq!(
-            compute_revents(write_end, POLLOUT, 4096, 1, 1, 0),
+            compute_revents(write_end, POLLOUT, 61441, 1, 1, 0),
             0,
         );
         assert_eq!(

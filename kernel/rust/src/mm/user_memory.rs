@@ -1351,6 +1351,27 @@ pub mod kernel {
         }
     }
 
+    /// Take the memory for what is in pipes. With less of it, fewer can exist.
+    ///
+    /// # Safety
+    /// As for `prepare`.
+    unsafe fn prepare_pipes(allocator: u64, alias_context: u64) {
+        use crate::syscall::{fd_table::PIPE_CAPACITY, pipe_io::{give_memory, RINGS_BYTES}};
+        let mut frames = RINGS_BYTES as u64 / PAGE;
+        while frames >= u64::from(PIPE_CAPACITY) / PAGE {
+            if let Some(base) = reserve(allocator, frames) {
+                // SAFETY: checks the new range against the caller's records.
+                let alias = unsafe { page_allocator_mapping_resolve_direct_alias(base, frames, alias_context) };
+                if alias != 0 {
+                    // SAFETY: every root has the direct map, and the range is new.
+                    unsafe { give_memory(alias, frames * PAGE) };
+                }
+                return;
+            }
+            frames /= 2;
+        }
+    }
+
     fn reserve(allocator: u64, frames: u64) -> Option<u64> {
         let mut base = 0u64;
         let flags: u64;
@@ -1399,6 +1420,7 @@ pub mod kernel {
                     prepare_screen(allocator, alias_context);
                     prepare_disk_cache(allocator, alias_context);
                     prepare_disk_writer(allocator, alias_context);
+                    prepare_pipes(allocator, alias_context);
                 }
                 return true;
             }

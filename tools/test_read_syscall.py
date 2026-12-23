@@ -31,13 +31,13 @@ NODE_DATA_OFFSET = 32
 NODE_KIND_OFFSET = 56
 REGULAR_ROW_INDEX = 4
 PIPE_COUNT = 8
-PIPE_SIZE = 4112
-PIPE_CAPACITY = 4096
-PIPE_HEAD_OFFSET = 4096
-PIPE_COUNT_OFFSET = 4100
-PIPE_READERS_OFFSET = 4104
-PIPE_WRITERS_OFFSET = 4105
-PIPE_IN_USE_OFFSET = 4107
+PIPE_SIZE = 16
+PIPE_CAPACITY = 65536
+PIPE_HEAD_OFFSET = 0
+PIPE_COUNT_OFFSET = 4
+PIPE_READERS_OFFSET = 8
+PIPE_WRITERS_OFFSET = 9
+PIPE_IN_USE_OFFSET = 11
 EVENTFD_COUNT = 8
 EVENTFD_SIZE = 16
 EVENTFD_FLAGS_OFFSET = 12
@@ -71,6 +71,7 @@ class ReadSyscallTests(unittest.TestCase):
     def setUp(self) -> None:
         self.fd_table = self.record(c.c_uint8 * 1024, "kernel_user_fd_xor")
         self.pipes = self.record(c.c_uint8 * (PIPE_COUNT * PIPE_SIZE), "kernel_user_pipes")
+        self.rings = self.record(c.c_uint8 * (PIPE_COUNT * 65536), "kernel_user_pipe_rings")
         self.eventfds = self.record(
             c.c_uint8 * (EVENTFD_COUNT * EVENTFD_SIZE), "kernel_user_eventfds"
         )
@@ -159,7 +160,7 @@ class ReadSyscallTests(unittest.TestCase):
         c.c_uint32.from_buffer(self.pipes, row + PIPE_HEAD_OFFSET).value = head
         c.c_uint32.from_buffer(self.pipes, row + PIPE_COUNT_OFFSET).value = 4
         for index, byte in enumerate(b"data"):
-            self.pipes[row + ((head + index) & (PIPE_CAPACITY - 1))] = byte
+            self.rings[slot * PIPE_CAPACITY + ((head + index) & (PIPE_CAPACITY - 1))] = byte
 
         output = (c.c_uint8 * 8)()
         self.set_writable_plan(c.addressof(output), c.sizeof(output))

@@ -94,11 +94,16 @@ pub const EXT4_FD_REFS_OFFSET: usize = 8;
 pub const EXT4_FD_IN_USE_OFFSET: usize = 12;
 
 pub const PIPE_COUNT: usize = 256;
-pub const PIPE_SIZE: usize = 4112;
-pub const PIPE_COUNT_OFFSET: usize = 4100;
-pub const PIPE_READERS_OFFSET: usize = 4104;
-pub const PIPE_WRITERS_OFFSET: usize = 4105;
-pub const PIPE_IN_USE_OFFSET: usize = 4107;
+/// What a pipe holds is in `pipe_io::ring_pointer`.
+pub const PIPE_SIZE: usize = 16;
+/// How many bytes fit in a pipe, as on Linux.
+pub const PIPE_CAPACITY: u32 = 65536;
+/// As many bytes are written to a pipe all at once or not at all.
+pub const PIPE_BUF: u32 = 4096;
+pub const PIPE_COUNT_OFFSET: usize = 4;
+pub const PIPE_READERS_OFFSET: usize = 8;
+pub const PIPE_WRITERS_OFFSET: usize = 9;
+pub const PIPE_IN_USE_OFFSET: usize = 11;
 
 pub const EVENTFD_COUNT: usize = 256;
 pub const EVENTFD_SIZE: usize = 16;
@@ -109,7 +114,7 @@ pub const EVENTFD_SEMAPHORE_FLAG: u8 = 1;
 pub const EVENTFD_NONBLOCK_FLAG: u8 = 2;
 
 pub const EXT4_FD_FLAGS_OFFSET: usize = 16;
-pub const PIPE_FLAGS_OFFSET: usize = 4106;
+pub const PIPE_FLAGS_OFFSET: usize = 10;
 pub const PIPE_NONBLOCK_READ: u8 = 1;
 pub const PIPE_NONBLOCK_WRITE: u8 = 2;
 

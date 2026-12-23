@@ -306,6 +306,10 @@ pub static mut kernel_user_pipes: fd_table::AlignedBytes<{ fd_table::PIPE_COUNT 
     fd_table::AlignedBytes([0; fd_table::PIPE_COUNT * fd_table::PIPE_SIZE]);
 #[allow(non_upper_case_globals)]
 #[no_mangle]
+pub static mut kernel_user_pipe_rings: fd_table::AlignedBytes<{ pipe_io::RINGS_BYTES }> =
+    fd_table::AlignedBytes([0; pipe_io::RINGS_BYTES]);
+#[allow(non_upper_case_globals)]
+#[no_mangle]
 pub static mut kernel_user_eventfds: fd_table::AlignedBytes<{ fd_table::EVENTFD_COUNT * fd_table::EVENTFD_SIZE }> =
     fd_table::AlignedBytes([0; fd_table::EVENTFD_COUNT * fd_table::EVENTFD_SIZE]);
 #[allow(non_upper_case_globals)]

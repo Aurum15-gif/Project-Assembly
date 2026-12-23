@@ -21,10 +21,10 @@ ESPIPE = -29
 
 LOAD_PLAN_BYTES = 848
 PIPE_COUNT = 8
-PIPE_SIZE = 4112
-PIPE_COUNT_OFFSET = 4100
-PIPE_READERS_OFFSET = 4104
-PIPE_IN_USE_OFFSET = 4107
+PIPE_SIZE = 16
+PIPE_COUNT_OFFSET = 4
+PIPE_READERS_OFFSET = 8
+PIPE_IN_USE_OFFSET = 11
 EVENTFD_COUNT = 8
 EVENTFD_SIZE = 16
 EVENTFD_IN_USE_OFFSET = 13
@@ -66,6 +66,7 @@ class WriteSyscallTests(unittest.TestCase):
     def setUp(self) -> None:
         self.fd_table = self.record(c.c_uint8 * 1024, "kernel_user_fd_xor")
         self.pipes = self.record(c.c_uint8 * (PIPE_COUNT * PIPE_SIZE), "kernel_user_pipes")
+        self.rings = self.record(c.c_uint8 * (PIPE_COUNT * 65536), "kernel_user_pipe_rings")
         self.eventfds = self.record(c.c_uint8 * (EVENTFD_COUNT * EVENTFD_SIZE), "kernel_user_eventfds")
         self.ext4_files = self.record(c.c_uint8 * (EXT4_FD_COUNT * EXT4_FD_SIZE), "kernel_user_ext4_files")
         self.namespace = self.record(c.c_uint8 * EXT4_NAMESPACE_BYTES, "ext4_namespace")
@@ -117,7 +118,7 @@ class WriteSyscallTests(unittest.TestCase):
         payload = c.create_string_buffer(b"pipe")
         self.set_readable_plan(c.addressof(payload), 4)
         self.assertEqual(self.write(fd, c.addressof(payload), 4), 4)
-        self.assertEqual(bytes(self.pipes[row : row + 4]), b"pipe")
+        self.assertEqual(bytes(self.rings[slot * 65536 : slot * 65536 + 4]), b"pipe")
         self.assertEqual(c.c_uint32.from_buffer(self.pipes, row + PIPE_COUNT_OFFSET).value, 4)
 
     def test_eventfd_write_adds_the_user_counter_value(self) -> None:

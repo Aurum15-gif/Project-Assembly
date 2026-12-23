@@ -11,6 +11,8 @@ const WRITE: u64 = 1;
 const MMAP: u64 = 9;
 const MUNMAP: u64 = 11;
 const PIPE: u64 = 22;
+const PIPE2: u64 = 293;
+const NONBLOCK: u64 = 0x800;
 const RT_SIGACTION: u64 = 13;
 const RT_SIGRETURN: u64 = 15;
 const SCHED_YIELD: u64 = 24;
@@ -313,8 +315,33 @@ extern "sysv64" fn answer() -> ! {
     end_thread()
 }
 
+static BLOCK: [AtomicU64; 9000] = [const { AtomicU64::new(0) }; 9000];
+
+/// A pipe holds 64 KiB, and small writes are not torn when it is full.
+fn fill_pipe() {
+    const SIZE: u64 = 65536;
+    let mut pipe = [0u32; 2];
+    require(call(PIPE2, [pipe.as_mut_ptr() as u64, NONBLOCK, 0, 0, 0, 0]) == 0, 240);
+    let [reader, writer] = pipe.map(u64::from);
+    let write = |bytes: u64| call(WRITE, [writer, BLOCK.as_ptr() as u64, bytes, 0, 0, 0]);
+    let read = |bytes: u64| call(READ, [reader, BLOCK.as_ptr() as u64, bytes, 0, 0, 0]);
+    require(write(8) == 8 && read(8) == 8, 241); // The contents now wrap.
+    for (index, word) in BLOCK.iter().enumerate() {
+        word.store(index as u64 * 0x9e37_79b9, SeqCst);
+    }
+    require(write(SIZE + 8) == SIZE as i64 && write(1) == EAGAIN, 242);
+    BLOCK.iter().for_each(|word| word.store(0, SeqCst));
+    require(read(SIZE - 8) == SIZE as i64 - 8, 243);
+    for (index, word) in BLOCK.iter().take(SIZE as usize / 8 - 1).enumerate() {
+        require(word.load(SeqCst) == index as u64 * 0x9e37_79b9, 244);
+    }
+    require(write(SIZE - 16) == SIZE as i64 - 16 && write(16) == EAGAIN && write(8) == 8, 245);
+    require(call(CLOSE, [reader, 0, 0, 0, 0, 0]) == 0 && call(CLOSE, [writer, 0, 0, 0, 0, 0]) == 0, 246);
+}
+
 /// A child finds in each of many pipes what its parent wrote there.
 fn use_many_pipes() -> ! {
+    fill_pipe();
     let mut pipes = [[0u32; 2]; 20];
     for (index, pipe) in pipes.iter_mut().enumerate() {
         require(call(PIPE, [pipe.as_mut_ptr() as u64, 0, 0, 0, 0, 0]) == 0, 91);

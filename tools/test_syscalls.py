@@ -239,7 +239,7 @@ class RustUserFdTableTests(unittest.TestCase):
         cls.release = cls.library.kernel_user_fd_release
         cls.release.argtypes = [ctypes.c_uint64]
         cls.release.restype = None
-        cls.pipes = (ctypes.c_uint8 * (8 * 4112)).in_dll(
+        cls.pipes = (ctypes.c_uint8 * (8 * 16)).in_dll(
             cls.library, "kernel_user_pipes"
         )
         cls.eventfds = (ctypes.c_uint8 * (8 * 16)).in_dll(
@@ -331,27 +331,27 @@ class RustUserFdTableTests(unittest.TestCase):
         self.assertEqual(self.eventfds[event_offset + 13], 0)
 
         pipe_read_fd, pipe_write_fd = 24, 25
-        pipe_offset = 6 * 4112
+        pipe_offset = 6 * 16
         pipe_state_read, pipe_state_write = 0x10 | 6, 0x20 | 6
-        self.pipes[pipe_offset + 4107] = 1
+        self.pipes[pipe_offset + 11] = 1
         self.store(pipe_read_fd, pipe_state_read)
         self.store(pipe_write_fd, pipe_state_write)
         self.acquire(pipe_read_fd, pipe_state_read)
         self.acquire(pipe_write_fd, pipe_state_write)
         self.assertEqual(
-            (self.pipes[pipe_offset + 4104], self.pipes[pipe_offset + 4105]),
+            (self.pipes[pipe_offset + 8], self.pipes[pipe_offset + 9]),
             (1, 1),
         )
         self.release(pipe_read_fd)
         self.assertEqual(
-            (self.pipes[pipe_offset + 4104], self.pipes[pipe_offset + 4105],
-             self.pipes[pipe_offset + 4107]),
+            (self.pipes[pipe_offset + 8], self.pipes[pipe_offset + 9],
+             self.pipes[pipe_offset + 11]),
             (0, 1, 1),
         )
         self.release(pipe_write_fd)
         self.assertEqual(
-            (self.pipes[pipe_offset + 4104], self.pipes[pipe_offset + 4105],
-             self.pipes[pipe_offset + 4107]),
+            (self.pipes[pipe_offset + 8], self.pipes[pipe_offset + 9],
+             self.pipes[pipe_offset + 11]),
             (0, 0, 0),
         )
 
@@ -426,7 +426,7 @@ class RustUserProcessResetTests(unittest.TestCase):
         cls.fd_table = (ctypes.c_uint8 * 1024).in_dll(
             cls.library, "kernel_user_fd_xor"
         )
-        cls.pipes = (ctypes.c_uint8 * (8 * 4112)).in_dll(
+        cls.pipes = (ctypes.c_uint8 * (8 * 16)).in_dll(
             cls.library, "kernel_user_pipes"
         )
         cls.eventfds = (ctypes.c_uint8 * (8 * 16)).in_dll(

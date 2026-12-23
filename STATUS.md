@@ -43,8 +43,8 @@ Each area lists what works today and the test that shows it.
 
 ## Behavior in detail
 
-The kernel performs pipe and pipe2 creation plus reads and writes against the fixed
-ring buffers. Creation preserves lowest-free descriptor selection, resource
+The kernel performs pipe and pipe2 creation plus reads and writes. Each
+pipe holds 64 KiB, as on Linux. Creation preserves lowest-free descriptor selection, resource
 slot allocation, close-on-exec and nonblocking flags. I/O includes EOF/EAGAIN,
 wrapped copies, PIPE_BUF atomicity, large-write short results, SIGPIPE process
 exit, and EPIPE when the signal is handled or ignored; a handler runs.
@@ -459,8 +459,6 @@ HP Pavilion TG01-2260xt.
 
 - A file that grows cannot get longer than the largest free range of the 256 MiB
   that all files in memory share. Larger downloads fail.
-- Pipes are slow: in QEMU 8 MB/s, because they hold only 4 KiB and the kernel
-  changes between the programs each time.
 - ext4 metadata reservation does not account for path depth. Syscall-entry
   reclamation keeps only a small fixed reserve, so a deep path or a
   multi-path operation can fill the 128-row table before the next clean
