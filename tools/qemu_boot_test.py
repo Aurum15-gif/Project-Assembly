@@ -764,7 +764,8 @@ def build_qemu_command(
         # An ext4 image (prepared by the runner) with an LBA 0 signature.
         "-drive", f"if=none,id=pa-nvme0,format=raw,file={nvme_image_path(serial_log.parent)}",
         "-device", "nvme,serial=PA000001,drive=pa-nvme0",
-        "-device", "qemu-xhci,id=usb",
+        # QEMU puts a hub into the last free socket, so there are more than needed.
+        "-device", "qemu-xhci,id=usb,p2=8,p3=8",
         "-device", "usb-kbd,bus=usb.0",
         "-device", "usb-mouse,bus=usb.0",
         "-audiodev", "none,id=sound,out.frequency=48000",
