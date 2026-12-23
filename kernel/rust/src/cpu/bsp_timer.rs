@@ -63,7 +63,7 @@ trait TurnTimer: Timer {
     fn count_after_millisecond(&mut self, mode: u32, base: u64) -> u32;
 }
 
-/// Interrupt user programs about every ten milliseconds. The old interrupt
+/// Interrupt user programs about every millisecond. The old interrupt
 /// controllers are masked in any case, because programs run with interrupts
 /// on. Returns false if there is no timer.
 fn start_turns(
@@ -81,7 +81,7 @@ fn start_turns(
     if passed == 0 {
         return false;
     }
-    program(timer, mode, base, &[(0x380, passed.saturating_mul(10)), (0x320, 0x20020)]);
+    program(timer, mode, base, &[(0x380, passed), (0x320, 0x20020)]);
     true
 }
 

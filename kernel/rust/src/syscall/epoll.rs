@@ -310,9 +310,37 @@ impl Files for Open {
     }
 }
 
+/// The files as the kernel sees them when it looks at a waiting thread. Which signals
+/// a `signalfd` would tell is known only while the thread runs. So this only says
+/// whether there are any, and the thread looks itself.
+struct FromOutside(bool);
+
+impl Files for FromOutside {
+    fn ready(&self, file: u32, events: u16) -> u16 {
+        if super::event_files::is_about_signals(file) {
+            if self.0 { events } else { 0 }
+        } else {
+            Open.ready(file, events)
+        }
+    }
+
+    fn activity(&self, file: u32) -> u32 {
+        Open.activity(file)
+    }
+}
+
+/// The instances for which `epoll_wait` may return something, one bit for each.
+pub(super) fn ready_instances(has_signals: bool) -> u32 {
+    epolls().ready(&FromOutside(has_signals))
+}
+
+pub(super) fn is_among(state: u32, instances: u32) -> bool {
+    instances & bit(fd_table::object_index(state)) != 0
+}
+
 /// Whether `epoll_wait` would return something.
 pub(super) fn is_ready(state: u32) -> bool {
-    epolls().ready(&Open) & bit(fd_table::object_index(state)) != 0
+    is_among(state, epolls().ready(&Open))
 }
 
 pub(super) fn acquire(state: u32) {
@@ -442,6 +470,7 @@ pub(super) fn wait(frame: &super::IrqFrame) -> i64 {
     match epolls().collect(instance, count, &Open, store) {
         Err(0) => EFAULT,
         Ok(0) => {
+            poll::await_file(frame.rdi, POLLIN);
             poll::wait(limit);
             0
         }

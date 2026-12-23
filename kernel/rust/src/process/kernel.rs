@@ -4,6 +4,7 @@ use super::fault::{self, Fault, SIGSEGV};
 use super::signal_frame::{information, places, SignalFrame, FRAME_SIZE};
 use super::*;
 use crate::syscall::mapping::Records;
+use crate::syscall::poll::Look;
 use crate::syscall::crash_report;
 use crate::syscall::seccomp::{self, Verdict};
 use crate::fs::ext4_user::save_in_background;
@@ -41,6 +42,8 @@ pub(super) enum Request {
 
 static mut TABLE: Table = Table::EMPTY;
 static mut REQUEST: Request = Request::None;
+/// What the call in progress waits for, if it is made again.
+static mut AWAITED: Awaited = Awaited::Anything;
 static mut TURN_START: u64 = 0;
 /// When the wait of the call in progress ends; zero if it has not waited.
 #[link_section = ".bss.thread_state"]
@@ -465,6 +468,33 @@ pub fn note_change() {
     table.changes = table.changes.wrapping_add(1);
 }
 
+/// The call in progress waits only for this.
+pub fn wait_only_for(awaited: Awaited) {
+    // SAFETY: only the system call in progress uses this word.
+    unsafe { (address!(AWAITED, *mut Awaited)).write(awaited) }
+}
+
+/// See what has happened, and which waiting calls can go on because of it.
+fn look_around() {
+    if terminal::poll() | event_files::poll() {
+        note_change();
+    }
+    note_arrivals(table());
+    let mut look = Look::new();
+    let now = time();
+    for place in 0..table().places() {
+        let Some((awaited, has_signals)) = table().awaited(place, now) else { continue };
+        let is_due = match awaited {
+            Awaited::Anything => true,
+            Awaited::Files(files) => look.is_due(&files, has_signals),
+            Awaited::Child => table().has_news_of_children(place),
+        };
+        if !is_due {
+            table().keep_waiting(place);
+        }
+    }
+}
+
 /// A word that belongs to the running thread and is zero when a system call
 /// begins. It keeps its value while the call is made again.
 pub fn wait_word() -> &'static mut u64 {
@@ -680,6 +710,9 @@ pub fn begin_call(frame: &mut IrqFrame) -> Next {
 pub fn finish_call(frame: &mut IrqFrame, number: u64, ended: bool) -> Next {
     let wanted = take_request();
     let table = table();
+    // SAFETY: only the system call in progress uses this word.
+    let awaited = unsafe { (address!(AWAITED, *const Awaited)).read() };
+    wait_only_for(Awaited::Anything);
     // How the process goes on, or the status it ends with.
     let fate = if ended {
         // An exit call gives a code. Anything else was a fatal signal, which
@@ -696,6 +729,9 @@ pub fn finish_call(frame: &mut IrqFrame, number: u64, ended: bool) -> Next {
         Ok(match wanted {
             Request::Again(until) => {
                 frame.rax = number;
+                if let Some(process) = table.current_mut() {
+                    process.awaited = awaited;
+                }
                 State::Retry(table.changes, until)
             }
             Request::Disk(block) => {
@@ -713,7 +749,11 @@ pub fn finish_call(frame: &mut IrqFrame, number: u64, ended: bool) -> Next {
                 State::Futex(futex, bits, until)
             }
             Request::Lend(child) => State::Lent(child),
-            Request::None | Request::Yield => State::Ready,
+            Request::Yield => {
+                table.give_way(time());
+                State::Ready
+            }
+            Request::None => State::Ready,
         })
     };
     if !ended && !matches!(wanted, Request::Again(_) | Request::Disk(_)) {
@@ -728,16 +768,17 @@ pub fn finish_call(frame: &mut IrqFrame, number: u64, ended: bool) -> Next {
     go_on(table, frame, fate, may_go_on)
 }
 
-/// The timer interrupted the running thread between two instructions. Unless
-/// its turn has just begun, let others run and act on signals. If the disk has
-/// answered another one, a short turn is enough.
+/// The timer interrupted the running thread between two instructions, as it does
+/// every millisecond. Let others run if this one had its turn, or if one that has
+/// waited can go on.
 pub fn end_turn(frame: &mut IrqFrame) -> Next {
     rseq::leave_sequence(frame);
     // SAFETY: only `go_on` changes the word.
     let started = unsafe { (address!(TURN_START, *const u64)).read() };
-    let table = table();
-    let least = if !table.is_ahead_of_turn() && note_arrivals(table) { TURN / 32 } else { TURN / 2 };
-    go_on(table, frame, Ok(State::Ready), time().wrapping_sub(started) < least)
+    look_around();
+    let now = time();
+    let may_go_on = now.wrapping_sub(started) < TURN && !table().has_one_before(now);
+    go_on(table(), frame, Ok(State::Ready), may_go_on)
 }
 
 /// The running thread needs a page that is on its way from the disk. Let others
@@ -869,6 +910,8 @@ fn go_on(
                     process.state = state;
                     publish(process);
                 }
+                // SAFETY: only this function changes the word.
+                table.charge(time().wrapping_sub(unsafe { (address!(TURN_START, *const u64)).read() }));
                 table.publish();
             }
         }
@@ -876,11 +919,8 @@ fn go_on(
         // SAFETY: as below.
         unsafe { save_in_background(time(), false) };
         let before = loop {
-            if terminal::poll() | event_files::poll() {
-                table.changes = table.changes.wrapping_add(1);
-            }
+            look_around();
             send_kernel_signals(table);
-            note_arrivals(table);
             if let Some(before) = table.switch(time()) {
                 break before;
             }
@@ -1403,6 +1443,7 @@ pub fn wait4(pid: i32, status: u64, options: u32, usage: u64) -> i64 {
         Ok(Some(found)) => found,
         Ok(None) if options & WNOHANG != 0 => return 0,
         Ok(None) => {
+            wait_only_for(Awaited::Child);
             wait_for_others();
             return EINTR;
         }
@@ -1441,6 +1482,7 @@ pub fn waitid(kind: u32, id: u32, info: u64, options: u32, usage: u64) -> i64 {
         Err(error) => return error,
     };
     if found.is_none() && options & WNOHANG == 0 {
+        wait_only_for(Awaited::Child);
         wait_for_others();
         return EINTR;
     }

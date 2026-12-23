@@ -621,6 +621,12 @@ pub(crate) fn wait_if_blocking(fd: u64, result: i64) -> i64 {
     result
 }
 
+/// The same for a call that can go on once `poll` says that the file can be read.
+pub(crate) fn wait_to_read(fd: u64, result: i64) -> i64 {
+    super::poll::await_file(fd, super::poll::POLLIN);
+    wait_if_blocking(fd, result)
+}
+
 /// How much the running call has written before it was made again.
 pub(crate) fn written_before() -> u64 {
     #[cfg(target_os = "none")]

@@ -586,7 +586,7 @@ pub unsafe extern "sysv64" fn kernel_user_pipe_read_compat(frame: *mut IrqFrame)
     // SAFETY: the caller passes the current writable IRQ frame.
     let frame = unsafe { &mut *frame };
     let result = read_pipe(frame.rdi, frame.rsi, frame.rdx);
-    frame.rax = fd_table::wait_if_blocking(frame.rdi, result) as u64;
+    frame.rax = fd_table::wait_to_read(frame.rdi, result) as u64;
     0
 }
 

@@ -256,10 +256,9 @@ private-expedited registration flag for each process.
 `fork`, `vfork` and the process forms of `clone` create processes
 (`kernel/rust/src/process.rs`, [docs/PROGRAMS.md](docs/PROGRAMS.md)). A
 child gets its parent's memory, of which a page is copied when one of them writes to it, or borrows it until it ends
-after `vfork`, and shares the open files. Up to 1024 threads take turns on the
-boot processor whenever a system call waits or yields, or a turn of about ten
-milliseconds is over; the local APIC timer interrupts programs that make no
-system calls. `wait4` and `waitid`
+after `vfork`, and shares the open files. Up to 1024 threads share the boot
+processor: who has used the least time runs next, so threads that mostly wait go
+before those that compute ([docs/PROCESSORS.md](docs/PROCESSORS.md)). `wait4` and `waitid`
 collect ended children, children of an ended process go to the first one, and
 blocking reads and writes of pipes and eventfds wait for the other side. A blocking
 write to a pipe or stream socket ends only when everything is written, or when a
@@ -368,7 +367,9 @@ them, so each is built with the first item that does:
   the others, and `MADV_DONTNEED` keeps their contents.
 - **Processes:** `execve` of non-PIE dynamic programs and of set-user-ID
   files with their owner's rights;
-  user processes on the other processors. The whole system can
+  user processes on the other processors; `setpriority` is stored, but does not
+  change who runs next, and any user may raise a priority; the real-time policies are refused;
+  `clock_gettime` is a system call, because there is no vDSO. The whole system can
   have 252 regular files and 64 directories open at once, but no more than
   about 500 different ones, because it keeps 512 files' metadata in memory.
 - **Signals and terminals:** stopping and continuing processes (job control),

@@ -16,6 +16,9 @@ use crate::syscall::places::Place;
 pub const PROCESSES: usize = 1024;
 pub const INIT: u32 = 1;
 const LAST_PID: u32 = 32767;
+/// A thread that has waited goes before the others, but it is never further ahead
+/// of them than this processor time, which is about five milliseconds.
+const HEAD_START: u64 = 1 << 24;
 
 const EPERM: i64 = -1;
 const ESRCH: i64 = -3;
@@ -49,9 +52,37 @@ pub enum State {
     Zombie(u32),
 }
 
+/// What a waiting call is about. The kernel looks at it itself, so that the thread
+/// runs only when it can go on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Awaited {
+    /// The thread has to look again after every change.
+    Anything,
+    /// Some files, and the events of `poll` for each.
+    Files([(u32, u16); 8]),
+    /// The end of a child.
+    Child,
+}
+
+impl Awaited {
+    pub const NO_FILES: Self = Self::Files([(0, 0); 8]);
+
+    pub fn add(&mut self, file: u32, events: u16) {
+        let Self::Files(files) = self else { return };
+        match files.iter_mut().find(|place| place.0 == 0) {
+            Some(place) => *place = (file, events),
+            None => *self = Self::Anything,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Process {
     pub state: State,
+    /// What a call in `State::Retry` waits for.
+    pub awaited: Awaited,
+    /// The processor time that the thread has used. Who has the least runs next.
+    time: u64,
     /// The number of the process, which all its threads share.
     pub pid: u32,
     pub thread: u32,
@@ -168,7 +199,7 @@ impl Signals {
 
 impl Process {
     const NONE: Self = Self {
-        state: State::Free, pid: 0, thread: 0, leader: 0, parent: 0, group: 0, session: 0, root: 0, registers: 0,
+        state: State::Free, awaited: Awaited::Anything, time: 0, pid: 0, thread: 0, leader: 0, parent: 0, group: 0, session: 0, root: 0, registers: 0,
         variables: 0, descriptors: 0, records: 0, started: 0, directory: 0, top: 0, view: 0, own: Signals::NONE, shared: Signals::NONE,
         exit_signal: 0, blocked: 0, real_user: 0, saved_user: 0, forgets_children: false,
         namespaces: Namespaces::FIRST,
@@ -233,10 +264,9 @@ pub struct Table {
     /// The entries from this one on have not been needed yet.
     used: usize,
     current: usize,
-    /// The last one that ran because it was its turn.
-    turn: usize,
-    /// The running one goes before the others because its block has arrived.
-    is_ahead: bool,
+    /// The most time that one had when it was chosen. A thread that waited gets no
+    /// more than `HEAD_START` for the time it did not use.
+    level: u64,
     last_pid: u32,
     /// Counts completed system calls. Nothing else can end a wait.
     pub changes: u64,
@@ -249,14 +279,14 @@ pub struct Table {
 impl Table {
     /// Unused until `reset`; all zero, so that it takes no room in the image.
     pub const EMPTY: Self =
-        Self { processes: [Process::NONE; PROCESSES], used: 0, current: 0, turn: 0, is_ahead: false, last_pid: 0, changes: 0, sent: 0, created: 0 };
+        Self { processes: [Process::NONE; PROCESSES], used: 0, current: 0, level: 0, last_pid: 0, changes: 0, sent: 0, created: 0 };
 
     /// Only the first process exists, and it is running.
     pub fn reset(&mut self) {
         // In place, as the table is too large for the stack.
         self.processes.iter_mut().for_each(|process| *process = Process::NONE);
         (self.used, self.current, self.changes, self.sent, self.created) = (1, 0, 0, 0, 0);
-        (self.turn, self.is_ahead) = (0, false);
+        self.level = 0;
         self.last_pid = INIT;
         if let Some(first) = self.processes.first_mut() {
             *first = Process::FIRST;
@@ -357,7 +387,7 @@ impl Table {
         let place = self.used().iter().position(|process| !process.exists()).unwrap_or(self.used);
         let slot = self.processes.get_mut(place)?;
         *slot = Process {
-            state: State::Ready, thread: pid, leader: if is_thread { leader } else { place }, group: parent.group, session: parent.session, serial,
+            state: State::Ready, time: parent.time, thread: pid, leader: if is_thread { leader } else { place }, group: parent.group, session: parent.session, serial,
             filter: parent.filter, no_new_privs: parent.no_new_privs, view: if is_thread { parent.view } else { serial },
             ..if is_thread {
                 Process { parent: parent.parent, ..child }
@@ -691,48 +721,102 @@ impl Table {
         self.processes.iter().take(self.used).any(|process| matches!(process.state, State::Disk(..) | State::Arrived(_)))
     }
 
-    /// Whether the running thread was put before those whose turn it was.
-    pub fn is_ahead_of_turn(&self) -> bool {
-        self.is_ahead
+    /// What the call of the thread at this place waits for, if it has to be looked at:
+    /// something has changed, and no signal and no time ends the wait anyway. Also
+    /// whether a blocked signal is there, which a `signalfd` would tell.
+    pub fn awaited(&self, place: usize, now: u64) -> Option<(Awaited, bool)> {
+        let thread = self.used().get(place)?;
+        let State::Retry(seen, until) = thread.state else { return None };
+        let signals = self.signals_for(thread);
+        (seen != self.changes && now < until && thread.awaited != Awaited::Anything
+            && signals & !thread.blocked == 0).then_some((thread.awaited, signals != 0))
     }
 
-    /// Choose the next process, in turn, and make it the running one. One whose
-    /// block has arrived goes first, but not after another such one, so that the
-    /// others have their turns.
+    /// Whether `wait4` in the thread at this place has something to tell, or no child
+    /// to wait for.
+    pub fn has_news_of_children(&self, place: usize) -> bool {
+        let pid = self.used().get(place).map_or(0, |thread| thread.pid);
+        let mut children = self.used().iter().filter(|child| child.leads() && child.parent == pid).peekable();
+        children.peek().is_none() || children.any(|child| !child.leads_living())
+    }
+
+    /// Nothing that the thread at this place waits for has happened so far.
+    pub fn keep_waiting(&mut self, place: usize) {
+        let changes = self.changes;
+        if let Some(State::Retry(seen, _)) = self.used_mut().get_mut(place).map(|thread| &mut thread.state) {
+            *seen = changes;
+        }
+    }
+
+    pub fn places(&self) -> usize {
+        self.used
+    }
+
+    /// The state in which this thread would go on now, or `None` if it waits.
+    fn next_state(&self, thread: &Process, now: u64) -> Option<State> {
+        match thread.state {
+            State::Ready | State::Woken | State::Arrived(_) => Some(thread.state),
+            State::Retry(seen, until) if seen != self.changes || now >= until => Some(thread.state),
+            State::Sleeping(until, _) if now >= until => Some(State::Ready),
+            State::Futex(_, _, until) if now >= until => Some(thread.state),
+            State::Sleeping(..) | State::Futex(..) if self.signals_for(thread) & !thread.blocked != 0 => Some(thread.state),
+            _ => None,
+        }
+    }
+
+    /// The thread that should run next, the state it goes on in and the time it has
+    /// used. The running one comes last among equals.
+    fn next(&self, now: u64, others_only: bool) -> Option<(usize, State, u64)> {
+        let mut best: Option<(usize, State, u64)> = None;
+        for step in 1..=self.used - usize::from(others_only) {
+            let Some(index) = (self.current + step).checked_rem(self.used) else { break };
+            let Some(thread) = self.processes.get(index) else { continue };
+            let time = thread.time.max(self.level.saturating_sub(HEAD_START));
+            if best.is_some_and(|(_, _, least)| time >= least) {
+                continue;
+            }
+            if let Some(state) = self.next_state(thread, now) {
+                best = Some((index, state, time));
+            }
+        }
+        best
+    }
+
+    /// The running thread has used this much processor time since it was chosen.
+    pub fn charge(&mut self, ticks: u64) {
+        if let Some(thread) = self.current_mut() {
+            thread.time = thread.time.wrapping_add(ticks);
+        }
+    }
+
+    /// Whether another thread, which can go on, had used less time than the running
+    /// one when that was chosen. So it has waited since then.
+    pub fn has_one_before(&self, now: u64) -> bool {
+        self.next(now, true).is_some_and(|(_, _, time)| time < self.current().time)
+    }
+
+    /// Put the running thread behind another one that can go on (`sched_yield`).
+    pub fn give_way(&mut self, now: u64) {
+        let least = self.next(now, true).map_or(0, |(_, _, time)| time);
+        if let Some(thread) = self.current_mut() {
+            thread.time = thread.time.max(least);
+        }
+    }
+
+    /// Choose the next thread and make it the running one: of those that can go on,
+    /// the one that has used the least time. So one that mostly waits runs soon after
+    /// what it waited for, and those that compute share the rest.
     /// Returns the state it was in, or `None` while nobody can run. After
     /// `Retry` it has to make its system call again, and after `Sleeping` it
     /// may have to go on sleeping. After `Futex` nobody has woken it: its time
     /// is over or a signal has come.
     pub fn switch(&mut self, now: u64) -> Option<State> {
-        if !self.is_ahead {
-            for step in 1..=self.used {
-                let Some(index) = (self.turn + step).checked_rem(self.used) else { break };
-                let Some(process) = self.processes.get_mut(index) else { continue };
-                if let State::Arrived(_) = process.state {
-                    (self.current, self.is_ahead) = (index, true);
-                    return Some(core::mem::replace(&mut process.state, State::Ready));
-                }
-            }
-        }
-        for step in 1..=self.used {
-            let Some(index) = (self.turn + step).checked_rem(self.used) else { break };
-            let Some(&thread) = self.processes.get(index) else { continue };
-            let signalled = matches!(thread.state, State::Sleeping(..) | State::Futex(..))
-                && self.signals_for(&thread) & !thread.blocked != 0;
-            let Some(process) = self.processes.get_mut(index) else { continue };
-            let before = match process.state {
-                State::Ready | State::Woken | State::Arrived(_) => process.state,
-                State::Retry(seen, until) if seen != self.changes || now >= until => process.state,
-                State::Sleeping(until, _) if now >= until => State::Ready,
-                State::Futex(_, _, until) if now >= until => process.state,
-                State::Sleeping(..) | State::Futex(..) if signalled => process.state,
-                _ => continue,
-            };
-            process.state = State::Ready;
-            (self.current, self.turn, self.is_ahead) = (index, index, false);
-            return Some(before);
-        }
-        None
+        let (index, state, time) = self.next(now, false)?;
+        let thread = self.processes.get_mut(index)?;
+        (thread.state, thread.time) = (State::Ready, time);
+        self.current = index;
+        self.level = self.level.max(time);
+        Some(state)
     }
 
     /// Find an ended child: its pid and status, or `None` if there are only
@@ -749,11 +833,22 @@ impl Table {
                 let pid = process.pid;
                 if collect {
                     *process = Process::NONE;
+                    self.let_parent_look(parent);
                 }
                 return Ok(Some((pid, status)));
             }
         }
         if any { Ok(None) } else { Err(ECHILD) }
+    }
+
+    /// A child of this process has gone or belongs to another group now, so perhaps
+    /// another thread waits for one that it no longer has.
+    fn let_parent_look(&mut self, parent: u32) {
+        for thread in self.used_mut().iter_mut().filter(|thread| thread.pid == parent) {
+            if thread.awaited == Awaited::Child {
+                thread.awaited = Awaited::Anything;
+            }
+        }
     }
 
     /// `setpgid` for the caller or one of its children.
@@ -779,6 +874,7 @@ impl Table {
                 process.group = group;
             }
         }
+        self.let_parent_look(target.parent);
         0
     }
 
@@ -884,38 +980,128 @@ mod tests {
         assert_eq!(table.current().pid, 1);
     }
 
+    /// Let the threads run for so long until they wait or their turn ends, and
+    /// return the order in which they ran.
+    fn order(table: &mut Table, turns: usize, mut run: impl FnMut(&mut Table, u32) -> u64) -> Vec<u32> {
+        (0..turns).map(|_| {
+            assert!(table.switch(0).is_some());
+            let thread = table.current().thread;
+            let ticks = run(table, thread);
+            table.charge(ticks);
+            thread
+        }).collect()
+    }
+
     #[test]
-    fn who_waited_for_the_disk_goes_first_but_not_twice() {
+    fn who_waited_for_the_disk_goes_first_until_it_had_as_much_time() {
         let mut table = table();
         for pid in 2..=4 {
             assert_eq!(table.add_child(Process::NONE), Some(pid));
         }
-        run(&mut table, 3);
-        table.current_mut().unwrap().state = State::Disk(70, true);
+        const TURN: u64 = HEAD_START * 2;
+        assert_eq!(order(&mut table, 8, |_, _| TURN), [2, 3, 4, 1, 2, 3, 4, 1]);
+        table.used_mut()[2].state = State::Disk(70, true);
+        assert!(table.waits_for_disk());
         assert_eq!(table.note_arrivals(|block| block == 70), Some(false));
-        let mut order = Vec::new();
-        for _ in 0..3 {
-            assert_eq!(table.switch(0), Some(State::Ready));
-            order.push(table.current().pid);
-        }
-        assert_eq!(order, [4, 1, 2]);
-        // Its data keeps arriving at once. The others run in between, and it has
-        // a turn of its own.
-        order.clear();
-        table.used_mut()[2].state = State::Disk(71, false);
-        for _ in 0..8 {
-            table.note_arrivals(|_| false);
-            let before = table.switch(0).unwrap();
-            order.push(table.current().pid);
-            if table.current().pid == 3 {
-                assert_eq!(before, State::Arrived(false));
-                table.current_mut().unwrap().state = State::Disk(72, false);
+        assert_eq!(order(&mut table, 3, |_, _| TURN), [2, 4, 1]);
+        // Its data keeps arriving at once, and it computes for half a turn each time.
+        assert_eq!(table.note_arrivals(|_| false), Some(true));
+        assert!(table.has_one_before(0));
+        let order = order(&mut table, 8, |table, thread| {
+            if thread != 3 {
+                return TURN;
             }
-        }
-        assert_eq!(order, [3, 3, 3, 4, 3, 1, 3, 2]);
+            table.current_mut().unwrap().state = State::Disk(71, false);
+            assert_eq!(table.note_arrivals(|_| false), Some(true));
+            TURN / 2
+        });
+        // Two halves in each round are as much as the others get.
+        assert_eq!(order, [3, 3, 4, 1, 2, 3, 3, 4]);
         table.used_mut()[2].state = State::Ready;
         assert!(!table.waits_for_disk());
         assert_eq!(table.note_arrivals(|_| true), None);
+    }
+
+    #[test]
+    fn who_mostly_waits_runs_as_soon_as_it_can() {
+        let mut table = table();
+        for pid in 2..=3 {
+            assert_eq!(table.add_child(Process::NONE), Some(pid));
+        }
+        // The third one sleeps while the others compute for a long time.
+        table.used_mut()[2].state = State::Sleeping(10, 0);
+        order(&mut table, 100, |_, _| HEAD_START);
+        assert!(!table.has_one_before(9));
+        assert!(table.has_one_before(10));
+        // It gets a head start, but not all the time that it did not use.
+        assert_eq!(table.switch(10), Some(State::Ready));
+        assert_eq!(table.current().pid, 3);
+        table.charge(1);
+        let order = order(&mut table, 9, |_, _| HEAD_START);
+        assert_eq!(order.iter().filter(|&&pid| pid == 3).count(), 4, "{order:?}");
+        // Who gives way lets another one run, even if it used less.
+        table.current_mut().unwrap().time = 0;
+        let before = table.current().pid;
+        table.give_way(10);
+        table.switch(10);
+        assert_ne!(table.current().pid, before);
+    }
+
+    #[test]
+    fn a_waiting_call_is_repeated_only_when_its_files_are_ready() {
+        let mut table = table();
+        table.add_child(Process::NONE);
+        let mut awaited = Awaited::NO_FILES;
+        awaited.add(7, 1);
+        let seen = table.changes;
+        let waiter = &mut table.used_mut()[1];
+        (waiter.state, waiter.awaited) = (State::Retry(seen, 100), awaited);
+        assert_eq!(table.awaited(1, 0), None);
+        table.changes += 1;
+        assert_eq!(table.awaited(1, 0), Some((awaited, false)));
+        assert!(matches!(awaited, Awaited::Files([(7, 1), (0, 0), ..])));
+        table.keep_waiting(1);
+        assert_eq!(table.awaited(1, 0), None);
+        assert!(!table.has_one_before(0) && table.next(0, true).is_none());
+        // Its time ends the wait, and so does a signal.
+        assert!(table.next(100, true).is_some());
+        assert_eq!(table.send(Selection::Pid(2), 10, Sender::KERNEL, |_| true), 0);
+        assert_eq!(table.awaited(1, 0), None);
+        assert!(table.next(0, true).is_some());
+        // With too many files it has to look itself.
+        (0..8).for_each(|file| awaited.add(8 + file, 1));
+        table.used_mut()[1].blocked = !0;
+        table.used_mut()[1].awaited = awaited;
+        table.changes += 1;
+        assert_eq!(awaited, Awaited::Anything);
+        assert_eq!(table.awaited(1, 0), None);
+        // A blocked signal only matters to who reads about signals.
+        table.used_mut()[1].awaited = Awaited::Child;
+        assert_eq!(table.awaited(1, 0), Some((Awaited::Child, true)));
+    }
+
+    #[test]
+    fn a_parent_waits_until_a_child_ends_or_none_is_left() {
+        let mut table = table();
+        assert!(table.has_news_of_children(0));
+        table.add_child(Process::NONE);
+        table.add_child(Process { pid: 1, ..Process::NONE });
+        assert!(!table.has_news_of_children(0));
+        run(&mut table, 2);
+        assert!(table.has_news_of_children(1));
+        table.end_current(7);
+        assert!(table.has_news_of_children(0));
+        // Another thread waits for the same child, which this one collects.
+        table.add_child(Process::NONE);
+        run(&mut table, 1);
+        let seen = table.changes;
+        let waiter = &mut table.used_mut()[2];
+        (waiter.state, waiter.awaited) = (State::Retry(seen, u64::MAX), Awaited::Child);
+        table.changes += 1;
+        assert_eq!(table.awaited(2, 0), Some((Awaited::Child, false)));
+        assert_eq!(table.wait(Selection::Pid(2), true), Ok(Some((2, 7))));
+        assert_eq!(table.awaited(2, 0), None);
+        assert!(table.next_state(&table.used()[2], 0).is_some());
     }
 
     #[test]

@@ -69,8 +69,24 @@ answer in time, the kernel says so and halts.
 
 ## Turns
 
-While `/init` and its programs run, the first processor's timer ends a program's turn
-about every 10 ms (`process.rs`). Afterwards `scheduler.rs` runs two small kernel
+All programs run on the first processor. The thread that has used the least processor
+time runs next (`Table::next` in `process.rs`), so one that mostly waits, for input or
+for sound, goes before those that compute. After a long wait it is at most about 5 ms of
+processor time ahead of the others.
+
+The timer interrupts the running thread every millisecond, and the kernel then looks at
+the devices. The thread gives way if another one can go on that had used less time when
+its turn began, and otherwise after about 10 ms. So a thread that mostly waits runs no more than
+about 1 ms after what it waited for, even if programs compute all the time. This costs
+1000 short interrupts a second while a program runs.
+
+A thread that waits in `poll`, `select`, `epoll_wait`, `wait4` or a read says what it
+waits for (`Awaited`), and the kernel looks at that itself after every change
+(`look_around` in `process/kernel.rs`). Only when there is something does it switch to
+the thread, which then makes its call again. Other waiting calls, such as writes and those with
+more than eight files, are made again after every change.
+
+After the programs have ended, `scheduler.rs` runs two small kernel
 threads on each processor, which proves that each timer and each switch works. They are
 a test and not the scheduler for programs.
 
