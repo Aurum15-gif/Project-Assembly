@@ -10,6 +10,9 @@
 //! 3. These blocks go to the journal, and then to their places. A power cut
 //!    thus leaves either all of the changes or none of them.
 //!
+//! No step waits for the disk: it begins some transfers, and a later one finds
+//! that they have ended.
+//!
 //! Files can change during a save. A change to a file that the save has
 //! already passed marks it again for the next one.
 //!
@@ -91,6 +94,8 @@ enum Phase {
     /// Write page `0` to its place.
     Place(usize),
     PlaceFlush,
+    /// The journal is being emptied.
+    Close,
 }
 
 /// The file whose contents are being written.
@@ -347,13 +352,16 @@ impl State {
         self.phase = Phase::Contents;
     }
 
-    /// Do a few disk transfers. `held` tells which deleted files are in use.
+    /// Begin a few disk transfers once the last ones have ended. `held` tells which deleted files are in use.
     ///
     /// # Safety
     /// The caller serializes the namespace and the device, on the kernel root,
     /// and holds no reference into either.
     unsafe fn step(&mut self, memory: &mut Memory, held: &Held, now: u32) -> Result<()> {
         let volume = &Volume::open()?;
+        if !volume.written()? {
+            return Ok(());
+        }
         // SAFETY for the calls below: forwarded caller contract.
         unsafe {
             match self.phase {
@@ -367,6 +375,11 @@ impl State {
                         self.phase = Phase::Copy(0);
                     }
                 }
+                Phase::Copy(at) if at == self.copies.unwrap_or(0) => {
+                    // This covers the contents of files as well.
+                    volume.start_flush()?;
+                    self.phase = Phase::CopyFlush;
+                }
                 Phase::Copy(at) => {
                     let end = self.copies.unwrap_or(0);
                     let next = end.min(at + STEP as usize);
@@ -374,17 +387,16 @@ impl State {
                         self.journal.copy(memory, &self.pool, volume, position, self.pages)?;
                     }
                     self.phase = Phase::Copy(next);
-                    if next == end {
-                        // This covers the contents of files as well.
-                        volume.start_flush()?;
-                        self.phase = Phase::CopyFlush;
-                    }
                 }
                 Phase::CopyFlush => if volume.flushed()? {
                     if let (Some(copies), true) = (self.copies, self.pages != 0) {
                         self.journal.commit(memory, volume, copies, now)?;
                     }
                     self.phase = Phase::Place(0);
+                }
+                Phase::Place(at) if at == self.pages => {
+                    volume.start_flush()?;
+                    self.phase = Phase::PlaceFlush;
                 }
                 Phase::Place(at) => {
                     let next = self.pages.min(at + STEP as usize);
@@ -393,17 +405,14 @@ impl State {
                         volume.put(block, self.pool.page(memory, index)?.0.as_ptr(), false)?;
                     }
                     self.phase = Phase::Place(next);
-                    if next == self.pages {
-                        volume.start_flush()?;
-                        self.phase = Phase::PlaceFlush;
-                    }
                 }
                 Phase::PlaceFlush => if volume.flushed()? {
                     if self.copies.is_some() && self.pages != 0 {
                         self.journal.close(memory, volume)?;
                     }
-                    self.finish();
+                    self.phase = Phase::Close;
                 }
+                Phase::Close => self.finish(),
             }
         }
         Ok(())
@@ -894,7 +903,7 @@ pub(super) unsafe fn held() -> Held {
     held
 }
 
-/// Do a few disk transfers for the save in progress, or begin one.
+/// Begin a few disk transfers for the save in progress, or begin a save.
 ///
 /// # Safety
 /// The caller serializes the namespace and the device, on the kernel root.

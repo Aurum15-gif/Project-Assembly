@@ -157,8 +157,10 @@ checks, user-range validation and zero-padding of updated fields.
 
 Random numbers come from RDRAND, or from a bounded mix of TSC values without it.
 
-The NVMe driver uses one I/O queue, waits for each command for a limited time,
-and writes with Force Unit Access where the journal needs it.
+The NVMe driver uses one I/O queue and writes with Force Unit Access where the
+journal needs it. Up to 8 writes and a flush go on while programs run
+(`make qemu-save-test` measures that on a slow disk). It waits for each read for
+a limited time, and nothing else runs meanwhile.
 
 A new descriptor gets the lowest free number. Pipes, eventfds and open files are
 counted by reference. Eventfds support semaphore reads and report counter overflow.
@@ -363,6 +365,8 @@ them, so each is built with the first item that does:
 - **Threads and futex:** `clone3`, futexes with priority inheritance, wake-ups
   for `futex_waitv` and `futex_requeue`, `sched_getattr`,
   user and group ids and the priority of a single thread.
+- **Reading files:** when a page or directory has to come from the disk, all
+  programs wait for it, not only the one that needs it.
 - **Saving files** ([docs/EXT4.md](docs/EXT4.md)): a full disk is reported only by
   `fsync` and its relatives, not by `write`; `fsync` saves all files, not only one;
   `/tmp` and `/run` keep their files after a restart, but not their sockets.

@@ -806,6 +806,17 @@ def _read_log(path: Path) -> str:
         return ""
 
 
+def _await_fatal_line(serial_log: Path, seconds: float = 1.0) -> None:
+    """Let the kernel finish the line of its fatal marker, which can end in a number."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        output = _read_log(serial_log)
+        ends = [output.find(marker) + len(marker) for marker in FATAL_MARKERS if marker in output]
+        if ends and "\n" in output[min(ends):]:
+            return
+        time.sleep(0.01)
+
+
 def run_boot_test(
     *,
     qemu: str,
@@ -898,6 +909,7 @@ def run_boot_test(
                             key_press = None
                         classification = classify_serial_output(output)
                         if classification == "FATAL":
+                            _await_fatal_line(serial_log)
                             _stop_process(process)
                             return BootTestResult(False, "FATAL", "kernel emitted a fatal/halt marker", serial_log, stderr_log)
                         if classification == "INCOMPLETE":

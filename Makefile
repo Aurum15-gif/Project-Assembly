@@ -1,4 +1,4 @@
-.PHONY: check check-audit check-boot check-build-transaction check-memory doctor preflight bootstrap-toolchain build native-build test boot-test qemu-user-write-return-test qemu-user-exit-status-test qemu-init-test qemu-power-test qemu-ext4-test busybox-fixture busybox-test debian-fixture debian-test clean
+.PHONY: check check-audit check-boot check-build-transaction check-memory doctor preflight bootstrap-toolchain build native-build test boot-test qemu-user-write-return-test qemu-user-exit-status-test qemu-init-test qemu-power-test qemu-save-test qemu-ext4-test busybox-fixture busybox-test debian-fixture debian-test clean
 
 # Keep the complete host-side gate, but expose bounded groups so failures can
 # be reproduced without rerunning every source/reference suite.
@@ -30,6 +30,7 @@ check-boot:
 	python3 tools/test_qemu_user_exit_status.py
 	python3 tools/test_qemu_init.py
 	python3 tools/test_qemu_power.py
+	python3 tools/test_qemu_save.py
 	python3 tools/test_run_qemu.py
 	python3 tools/test_syscalls.py
 	python3 tools/test_ext4_extents.py
@@ -85,6 +86,10 @@ qemu-init-test: native-build
 # Restart and turn off the computer from a program. Requires rustc and e2fsprogs.
 qemu-power-test: native-build
 	python3 tools/qemu_power_test.py
+
+# Save a file to a slow disk while another program runs. Requires rustc and e2fsprogs.
+qemu-save-test: native-build
+	python3 tools/qemu_save_test.py
 
 # Exercise on-disk extent trees in temporary images. Requires e2fsprogs.
 qemu-ext4-test: native-build

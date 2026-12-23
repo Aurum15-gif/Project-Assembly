@@ -1,5 +1,5 @@
 //! DMA pages, MMIO transport, startup, and block callbacks. The BSP serializes
-//! all accesses with the ext4 reader and synchronous writeback.
+//! all accesses with the ext4 reader and writeback.
 
 use super::*;
 use crate::fs::ext4_extents::{read_cached_block, InodeReader, ReadFn};
@@ -97,6 +97,16 @@ static mut DMA: Dma = Dma {
     identify: [0; 4096], data: [0; 4096],
 };
 
+/// What the writes in flight put on the disk. Nothing else changes a page until
+/// its write has ended.
+#[repr(C, align(4096))]
+struct WritePages([[u8; 4096]; WRITES]);
+static mut WRITE_PAGES: WritePages = WritePages([[0; 4096]; WRITES]);
+
+fn write_page(place: usize) -> u64 {
+    address!(WRITE_PAGES) + place as u64 * 4096
+}
+
 /// One queue pair of the controller at `bar`.
 struct Device {
     bar: u64,
@@ -167,14 +177,24 @@ impl Transport for Device {
     }
 }
 
+fn queue() -> &'static mut Queue {
+    // SAFETY: the BSP owns the queue. Every caller finishes with this reference
+    // before another one is taken.
+    unsafe { &mut *(address!(IO) as *mut Queue) }
+}
+
 fn issue(bar: u64, mut request: Request) -> u32 {
+    if let (Operation::Read, Some(place)) = (request.op, queue().write_of(request.lba, request.nlb)) {
+        // All transfers are of the same whole blocks.
+        let length = (request.nlb as usize + 1) * 512;
+        // SAFETY: both are separate pages, and the caller owns the target.
+        unsafe { core::ptr::copy_nonoverlapping(write_page(place) as *const u8, request.page as *mut u8, length) };
+        return 0;
+    }
     // Memory from the page allocator is used through the direct map. The kernel
     // itself is where its addresses say.
     request.page = crate::mm::user_memory::kernel::physical(request.page).unwrap_or(request.page);
-    let cursor = address!(IO) as *mut Queue;
-    let mut io = Device::io(bar);
-    // SAFETY: the BSP owns the queue throughout this non-reentrant call.
-    unsafe { (&mut *cursor).transfer(&mut io, request, POLL_LIMIT) }
+    queue().transfer(&mut Device::io(bar), request, POLL_LIMIT)
 }
 
 /// Force Unit Access is required for writeback.
@@ -229,7 +249,7 @@ pub unsafe extern "sysv64" fn ext4_device_write_verified(page: *const u8, block:
     let Some((lba, nlb)) = block_range(
         block, field!(ext4_block_count, u64), field!(ext4_block_size, u32),
     ) else { return 1 };
-    if write_fua(page, lba, nlb, bar) != 0 {
+    if ext4_device_finish_writes(bar) != 0 || write_fua(page, lba, nlb, bar) != 0 {
         return 1;
     }
 
@@ -249,33 +269,50 @@ pub unsafe extern "sysv64" fn ext4_device_write_verified(page: *const u8, block:
     u32::from(!super::metadata_page_matches(expected, actual))
 }
 
-/// Write one filesystem block. It is only sure to survive a power cut if it is
-/// `durable`, or after the next flush.
+/// Begin to write one filesystem block, of which this makes a copy. After its
+/// end it is only sure to survive a power cut if it is `durable`, or after the
+/// next flush. A durable write begins after the end of all earlier ones. This
+/// waits only for that, for a write of the same block, or if there are too many.
 ///
 /// # Safety
-/// The BSP serializes the queue and supplies a live, aligned DMA page.
+/// The BSP serializes the queue and supplies a mapped page.
 #[no_mangle]
 pub unsafe extern "sysv64" fn ext4_device_write(page: *const u8, block: u64, bar: u64, durable: u32) -> u32 {
     let Some((lba, nlb)) = block_range(
         block, field!(ext4_block_count, u64), field!(ext4_block_size, u32),
     ) else { return 1 };
     let op = if durable != 0 { Operation::WriteFua } else { Operation::Write };
-    issue(bar, Request { op, page: page as u64, lba, nlb })
+    let mut io = Device::io(bar);
+    let Some(place) = queue().place(&mut io, lba, nlb, durable != 0, POLL_LIMIT) else { return 1 };
+    let copy = write_page(place);
+    // SAFETY: no write uses this page of the driver, and the caller's holds a
+    // block. A program may change it meanwhile, which marks it again.
+    unsafe { core::ptr::copy_nonoverlapping(page, copy as *mut u8, (nlb as usize + 1) * 512) };
+    queue().start_write(&mut io, place, Request { op, page: copy, lba, nlb })
+}
+
+/// 0 when all writes have ended, 1 when one has failed, 2 while some go on.
+#[no_mangle]
+pub extern "sysv64" fn ext4_device_written(bar: u64) -> u32 {
+    queue().written(&mut Device::io(bar)).map_or(2, |status| u32::from(status != 0))
+}
+
+/// Wait for the end of all writes. Returns zero if they have succeeded.
+#[no_mangle]
+pub extern "sysv64" fn ext4_device_finish_writes(bar: u64) -> u32 {
+    queue().finish_writes(&mut Device::io(bar), POLL_LIMIT)
 }
 
 /// Make the device store all blocks that it was given, without waiting.
 #[no_mangle]
 pub extern "sysv64" fn ext4_device_flush_start(bar: u64) -> u32 {
-    // SAFETY: the BSP owns the queue throughout this non-reentrant call.
-    unsafe { (&mut *(address!(IO) as *mut Queue)).start_flush(&mut Device::io(bar)) }
+    queue().start_flush(&mut Device::io(bar))
 }
 
 /// 0 when the last flush has ended, 1 when it failed, 2 while it goes on.
 #[no_mangle]
 pub extern "sysv64" fn ext4_device_flush_poll(bar: u64) -> u32 {
-    // SAFETY: as above.
-    let status = unsafe { (&mut *(address!(IO) as *mut Queue)).flushed(&mut Device::io(bar)) };
-    status.map_or(2, |status| u32::from(status != 0))
+    queue().flushed(&mut Device::io(bar)).map_or(2, |status| u32::from(status != 0))
 }
 
 /// # Safety
@@ -332,6 +369,8 @@ pub unsafe fn shut_down() {
     if bar == 0 {
         return;
     }
+    // A save that failed can have left some.
+    ext4_device_finish_writes(bar);
     let mut device = Device::admin(bar);
     start::shut_down(&mut device);
     // The device must answer within seconds, and slow ones do.

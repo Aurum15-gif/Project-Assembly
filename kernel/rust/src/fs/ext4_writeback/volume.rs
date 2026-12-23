@@ -18,10 +18,15 @@ extern "sysv64" {
     fn ext4_device_read(page: *mut u8, block: u64, registers: u64) -> u32;
     /// Write one block durably and compare it with a fresh read.
     fn ext4_device_write_verified(page: *const u8, block: u64, registers: u64) -> u32;
-    /// Write one block. Only a durable write is safe from a power cut before
-    /// the next flush ends.
+    /// Begin to write a copy of one block. After its end, only a durable write
+    /// is safe from a power cut before the next flush ends.
     fn ext4_device_write(page: *const u8, block: u64, registers: u64, durable: u32) -> u32;
+    /// 0 when all writes have ended, 1 when one failed, 2 while some go on.
+    fn ext4_device_written(registers: u64) -> u32;
+    /// Wait for the end of all writes.
+    fn ext4_device_finish_writes(registers: u64) -> u32;
     /// Make the device store every block it has taken so far, without waiting.
+    /// No write may go on.
     fn ext4_device_flush_start(registers: u64) -> u32;
     /// 0 when the flush has ended, 1 when it failed, 2 while it goes on.
     fn ext4_device_flush_poll(registers: u64) -> u32;
@@ -155,8 +160,9 @@ impl Volume {
         intact(unsafe { call_read(page.0.as_mut_ptr(), block, cached_reader(), self.registers) } == 0)
     }
 
-    /// Write one page of memory, which need not be a reference: a program can
-    /// change a shared page meanwhile.
+    /// Begin to write one page of memory, which need not be a reference: a
+    /// program can change a shared page meanwhile. `written` tells the outcome.
+    /// A durable write begins after the end of all earlier ones.
     ///
     /// # Safety
     /// The page is mapped, aligned and readable during the call.
@@ -164,6 +170,22 @@ impl Volume {
         intact(self.allocatable(block) || block < 2)?;
         // SAFETY: the caller's contract.
         intact(unsafe { ext4_device_write(page, block, self.registers, u32::from(durable)) } == 0)
+    }
+
+    /// Whether all writes have ended.
+    pub(super) fn written(&self) -> Result<bool> {
+        // SAFETY: the serialized writer owns the device.
+        match unsafe { ext4_device_written(self.registers) } {
+            0 => Ok(true),
+            2 => Ok(false),
+            _ => Err(Refusal::Damaged),
+        }
+    }
+
+    /// Wait for the end of all writes. Only the start of the system may.
+    pub(super) fn finish_writes(&self) -> Result<()> {
+        // SAFETY: as above.
+        intact(unsafe { ext4_device_finish_writes(self.registers) } == 0)
     }
 
     pub(super) fn start_flush(&self) -> Result<()> {

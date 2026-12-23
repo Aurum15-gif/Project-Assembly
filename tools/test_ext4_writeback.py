@@ -567,11 +567,13 @@ class PowerCutTests(SaveFixture):
         return found, {numbers[name]: value[3] for name, value in found.items() if value[3]}, numbers
 
     def cut(self, base, log, end, choice):
-        """The disk if the power goes off before this entry of the log."""
+        """The disk if the power goes off before this entry of the log. A durable
+        write counts once it has ended, any other once a flush has."""
         disk = bytearray(base)
-        flushed = max((at for at in range(end) if log[at][1] == 2), default=0)
+        flushed, ended = (max((at for at in range(end) if log[at][1] in kinds), default=0)
+                          for kinds in ((2,), (2, 3)))
         for at, (block, kind, data) in enumerate(log[:end]):
-            if kind != 2 and (at < flushed or kind == 1 or choice.random() < 0.5):
+            if kind < 2 and (at < (ended if kind else flushed) or choice.random() < 0.5):
                 disk[block * BLOCK:(block + 1) * BLOCK] = data
         return disk
 

@@ -53,24 +53,24 @@ fn formats_whole_submission_and_invalidates_before_either_kind_of_write() {
             Submit(0x1008, 5), Poll(4), Consume(5),
         ]);
         assert_eq!(device.events, expected);
-        assert_eq!(queue, Queue { tail: 5, head: 5, phase: 1, next_cid: 9, flush: Flush::Ended(0) });
+        assert_eq!(queue, Queue { tail: 5, head: 5, next_cid: 9, ..Queue::after_superblock() });
     }
 }
 
 #[test]
 fn wraps_indices_and_identifier_while_ignoring_old_phase() {
-    let mut queue = Queue { tail: 15, head: 15, phase: 1, next_cid: u32::MAX, flush: Flush::Ended(0) };
+    let mut queue = Queue { tail: 15, head: 15, phase: 1, next_cid: u32::MAX, ..Queue::after_superblock() };
     let mut device = Device::default();
     device.replies.extend([
         completion(0xffff, 0, 0x7777), completion(0xffff, 1, 0),
         completion(0, 1, 0), completion(0, 0, 0x4567),
     ]);
     assert_eq!(queue.transfer(&mut device, request(Operation::Read), 2), 0);
-    assert_eq!(queue, Queue { tail: 0, head: 0, phase: 0, next_cid: 0, flush: Flush::Ended(0) });
+    assert_eq!(queue, Queue { tail: 0, head: 0, phase: 0, next_cid: 0, ..Queue::after_superblock() });
     assert_eq!(device.events[1..], [Submit(0x1008, 0), Poll(15), Pause, Poll(15), Consume(0)]);
     device.events.clear();
     assert_eq!(queue.transfer(&mut device, request(Operation::Write), 2), 0x4567);
-    assert_eq!(queue, Queue { tail: 1, head: 1, phase: 0, next_cid: 1, flush: Flush::Ended(0) });
+    assert_eq!(queue, Queue { tail: 1, head: 1, phase: 0, next_cid: 1, ..Queue::after_superblock() });
     assert_eq!(device.events[2..], [Submit(0x1008, 1), Poll(0), Pause, Poll(0), Consume(1)]);
 }
 
@@ -82,7 +82,7 @@ fn write_timeout_keeps_cq_and_invalidates_even_with_no_confirmation() {
     assert_eq!(queue.transfer(&mut device, request(Operation::WriteFua), 3), 1);
     assert_eq!(device.events.first(), Some(&Invalidate(0xabcd_ef01_2345_6780, 7)));
     assert_eq!(device.events[3..], [Poll(4), Pause, Poll(4), Pause, Poll(4), Pause]);
-    assert_eq!(queue, Queue { tail: 5, head: 4, phase: 1, next_cid: 9, flush: Flush::Ended(0) });
+    assert_eq!(queue, Queue { tail: 5, head: 4, phase: 1, next_cid: 9, ..Queue::after_superblock() });
 }
 
 #[test]
@@ -134,6 +134,44 @@ fn a_flush_ends_on_its_own_or_during_a_transfer() {
     assert_eq!(queue.transfer(&mut device, request(Operation::Write), 2), 0);
     assert_eq!(queue.flushed(&mut device), Some(0));
     assert_eq!((queue.tail, queue.head), (8, 8));
+    assert!(device.replies.is_empty());
+}
+
+#[test]
+fn writes_go_on_together_and_end_in_any_order() {
+    let mut queue = Queue::after_superblock();
+    let mut device = Device::default();
+    assert_eq!(queue.written(&mut device), Some(0));
+    let block = |number: u64| Request { op: Operation::Write, page: 0x1000, lba: number * 8, nlb: 7 };
+    for number in 0..WRITES as u64 {
+        // The device is asked whether earlier ones have ended.
+        device.replies.extend((number != 0).then_some(0));
+        let place = queue.place(&mut device, number * 8, 7, false, 1).expect("a free place");
+        assert_eq!(queue.start_write(&mut device, place, block(number)), 0);
+        assert_eq!(queue.start_write(&mut device, place, block(number)), 1);
+        assert_eq!(queue.write_of(number * 8, 7), Some(place));
+    }
+    assert_eq!(queue.write_of(WRITES as u64 * 8, 7), None);
+    assert_eq!(queue.start_flush(&mut device), 1);
+    // There is no room for another one until one ends.
+    device.replies.extend([0, 0]);
+    assert_eq!(queue.place(&mut device, 800, 7, false, 2), None);
+    // A read passes them, and meanwhile the last one ends.
+    device.replies.extend([completion(15, 1, 0), completion(16, 1, 0)]);
+    assert_eq!(queue.transfer(&mut device, request(Operation::Read), 2), 0);
+    assert_eq!(queue.write_of(7 * 8, 7), None);
+    // Block 0 has to wait for its earlier write.
+    device.replies.extend([completion(9, 1, 0), 0, completion(8, 1, 0), 0]);
+    assert_eq!(queue.place(&mut device, 0, 7, false, 1), None);
+    assert!(queue.place(&mut device, 0, 7, false, 1).is_some());
+    // An ordered one waits for all. One of them fails, which stays known.
+    device.replies.extend([completion(10, 1, 0), completion(11, 1, 5), 0]);
+    assert_eq!(queue.place(&mut device, 800, 7, true, 1), None);
+    device.replies.extend([completion(12, 1, 0), completion(13, 1, 0), 0]);
+    assert_eq!(queue.written(&mut device), None);
+    device.replies.extend([0, completion(14, 1, 0)]);
+    assert_eq!(queue.finish_writes(&mut device, 2), 5);
+    assert_eq!(queue.written(&mut device), Some(5));
     assert!(device.replies.is_empty());
 }
 
