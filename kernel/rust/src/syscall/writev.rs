@@ -263,19 +263,15 @@ pub fn kernel_user_writev(frame: &mut IrqFrame) -> u32 {
             COMPLETED
         }
         WritevKind::Pipe => {
+            let before = fd_table::written_before().min(total);
             // SAFETY: validate_iovecs checked the whole vector array and every
             // non-empty source span before pipe state or ring-buffer mutation.
-            match unsafe {
-                super::pipe_io::write_pipe_vectored(frame.rdi, frame.rsi, count, total)
-            } {
-                super::pipe_io::PipeDisposition::Return(value) => {
-                    frame.rax = super::fd_table::wait_if_blocking(frame.rdi, value) as u64;
-                    COMPLETED
-                }
-                super::pipe_io::PipeDisposition::Exit(status) => {
-                    frame.rdi = status;
-                    EXIT
-                }
+            let outcome = unsafe {
+                super::pipe_io::write_pipe_vectored(frame.rdi, frame.rsi, count, total, before)
+            };
+            match super::pipe_io::finish_pipe_write(frame, before, total, outcome) {
+                0 => COMPLETED,
+                _ => EXIT,
             }
         }
     }

@@ -428,6 +428,13 @@ pub fn wait_for_others() {
     }
 }
 
+/// Those who wait for a change look again, although the call in progress goes
+/// on waiting.
+pub fn note_change() {
+    let table = table();
+    table.changes = table.changes.wrapping_add(1);
+}
+
 /// A word that belongs to the running thread and is zero when a system call
 /// begins. It keeps its value while the call is made again.
 pub fn wait_word() -> &'static mut u64 {
@@ -870,8 +877,11 @@ fn act_on_signals(table: &mut Table, frame: &mut IrqFrame, state: &mut State) ->
 fn interrupt(frame: &mut IrqFrame, state: State, restart: bool) {
     match state {
         State::Retry(..) => {
-            // SAFETY: the running process's own word.
-            unsafe { (address!(WAIT_END) as *mut u64).write(0) };
+            let written = core::mem::take(wait_word());
+            if written != 0 && matches!(frame.rax, nr::WRITE | nr::WRITEV | nr::SENDTO | nr::SENDMSG) {
+                frame.rax = written;
+                return;
+            }
             let restartable = matches!(
                 frame.rax,
                 nr::READ | nr::WRITE | nr::READV | nr::WRITEV | nr::WAIT4 | nr::WAITID | nr::OPEN

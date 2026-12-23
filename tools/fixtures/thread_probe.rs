@@ -339,9 +339,45 @@ fn fill_pipe() {
     require(call(CLOSE, [reader, 0, 0, 0, 0, 0]) == 0 && call(CLOSE, [writer, 0, 0, 0, 0, 0]) == 0, 246);
 }
 
+/// A write that does not fit waits until someone has read enough. The second
+/// time it has two parts.
+fn write_more_than_fits(reader: u64, writer: u64) {
+    const HALF: u64 = 72000; // All of `BLOCK`.
+    for (index, word) in BLOCK.iter().enumerate() {
+        word.store(index as u64 * 0x9e37_79b9, SeqCst);
+    }
+    let block = BLOCK.as_ptr() as u64;
+    let child = call(FORK, [0; 6]);
+    if child == 0 {
+        require(call(WRITE, [writer, block, HALF, 0, 0, 0]) == HALF as i64, 250);
+        let parts = [block, HALF, block, HALF];
+        require(call(WRITEV, [writer, parts.as_ptr() as u64, 2, 0, 0, 0]) == 2 * HALF as i64, 251);
+        exit(0);
+    }
+    let mut place = 0;
+    while place < 3 * HALF {
+        // Odd sizes, so that the writer goes on in the middle of a word.
+        let mut part = [0u8; 1001];
+        let length = call(READ, [reader, part.as_mut_ptr() as u64, part.len() as u64, 0, 0, 0]);
+        require(length > 0, 252);
+        for byte in part.iter().take(length as usize) {
+            let word = place % HALF / 8 * 0x9e37_79b9;
+            require(*byte == word.to_le_bytes()[place as usize % 8], 253);
+            place += 1;
+        }
+    }
+    let mut status = 1u32;
+    require(call(WAIT4, [child as u64, &raw mut status as u64, 0, 0, 0, 0]) == child && status == 0, 254);
+}
+
 /// A child finds in each of many pipes what its parent wrote there.
 fn use_many_pipes() -> ! {
     fill_pipe();
+    let mut ends = [0u32; 2];
+    require(call(PIPE, [ends.as_mut_ptr() as u64, 0, 0, 0, 0, 0]) == 0, 247);
+    write_more_than_fits(ends[0].into(), ends[1].into());
+    require(call(SOCKETPAIR, [1, 1, 0, ends.as_mut_ptr() as u64, 0, 0]) == 0, 248);
+    write_more_than_fits(ends[0].into(), ends[1].into());
     let mut pipes = [[0u32; 2]; 20];
     for (index, pipe) in pipes.iter_mut().enumerate() {
         require(call(PIPE, [pipe.as_mut_ptr() as u64, 0, 0, 0, 0, 0]) == 0, 91);
@@ -489,6 +525,10 @@ fn check_alarm() -> ! {
     while ALARMS.load(SeqCst) < 4 {
         core::hint::spin_loop();
     }
+    // A write that has to wait tells how far it got.
+    let mut pipe = [0u32; 2];
+    require(call(PIPE, [pipe.as_mut_ptr() as u64, 0, 0, 0, 0, 0]) == 0, 189);
+    require(call(WRITE, [pipe[1].into(), BLOCK.as_ptr() as u64, 72000, 0, 0, 0]) == 65536, 190);
     require(call(ALARM, [0; 6]) == 1, 188);
     exit(0)
 }
