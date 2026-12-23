@@ -9,7 +9,8 @@ use super::ext4_rows::{
     dirty, ext4_namespace, kernel_symbol_pointer, mark_row, node, r32, r64, w32, w64, KIND_DIRECTORY,
 };
 use super::ext4_times::{ext4_snapshot_touch_ctime, ext4_snapshot_touch_data_times};
-use super::ext4_user::{ext4_user_materialize_row, ext4_user_private_lookup};
+use super::ext4_user::{ext4_user_materialize_row, with_kernel_root};
+use super::ext4_lookup::ext4_namespace_lookup;
 
 #[cfg(target_os = "none")]
 use crate::syscall::inotify;
@@ -93,6 +94,8 @@ pub(super) unsafe fn directory<'a>(row: u64) -> Result<&'a [u8], i64> {
     }
 }
 
+/// Find the private name in a directory, without following a link.
+///
 /// # Safety
 /// The name is the private NUL-terminated buffer and parent is a pinned
 /// directory. The caller owns the two path-expansion scratch halves.
@@ -102,9 +105,11 @@ pub(super) unsafe fn lookup(parent: u64) -> Result<u64, i64> {
     let name = kernel_symbol_pointer!(ext4_create_name, *const u8) as u64;
     let mut target = 0u64;
     // SAFETY: all pointers refer to distinct kernel storage on both roots.
+    // Nobody asks for permission, so there is no callback.
     let status = unsafe {
-        ext4_user_private_lookup(ns, parent, name, 0, scratch,
-                                 core::ptr::addr_of_mut!(target) as u64)
+        with_kernel_root(|| ext4_namespace_lookup(
+            ns, parent, name, 0, scratch, core::ptr::addr_of_mut!(target) as u64, 0,
+        ))
     };
     if status == 0 { Ok(target) } else { Err(-i64::from(status)) }
 }
@@ -125,23 +130,6 @@ pub(super) unsafe fn find_record(parent: u64) -> Result<Option<usize>, i64> {
         let name = basename()?;
         let mut entries = records(directory(parent)?);
         Ok(entries.find(|r| r.inode != 0 && r.name == name).map(|r| r.offset))
-    }
-}
-
-/// Host-test entry: the record's address, zero on a miss, or an errno.
-///
-/// # Safety
-/// Same requirements as find_record.
-#[cfg(not(target_os = "none"))]
-#[no_mangle]
-pub unsafe extern "sysv64" fn ext4_snapshot_rename_find(parent: u64) -> i64 {
-    // SAFETY: a hit proves that the parent is a complete published row.
-    unsafe {
-        match find_record(parent) {
-            Ok(Some(offset)) => (r64(parent + node::DATA) + offset as u64) as i64,
-            Ok(None) => 0,
-            Err(error) => error,
-        }
     }
 }
 

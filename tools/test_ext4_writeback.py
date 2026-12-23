@@ -19,7 +19,6 @@ import tempfile
 import unittest
 
 import rust_harness
-from test_ext4_namespace import CONTEXT_SIZE, HEADER, NODES
 
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "nvme-ext4.img.gz"
 BLOCK = 4096
@@ -30,6 +29,11 @@ CALLS = {"read": 0, "write": 1, "open": 2, "close": 3, "pread": 17, "pwrite": 18
          "link": 86, "unlink": 87, "symlink": 88, "chmod": 90, "lchown": 94, "sync": 162,
          "utimensat": 280, "fallocate": 285}
 ENOSPC, EIO, EOPNOTSUPP = 28, 5, 95
+# What describes the disk to the kernel, before the files whose metadata is in
+# memory at once: 64 bytes for each one, and 48 for its times.
+HEADER = struct.Struct("<QIIIIIIQQII")
+NODES = 512
+CONTEXT_SIZE = HEADER.size + NODES * (64 + 48)
 
 CRC_TABLE = []
 for _value in range(256):
@@ -79,7 +83,7 @@ class System:
         "EXT4_CHANGED_PAGES": c.c_ubyte * (1 << 16), "EXT4_SHARED_MAPPING_PINS": c.c_ubyte * NODES,
         "ext4_snapshot_capacities": c.c_uint32 * NODES, "ext4_snapshot_dirty_rows": c.c_ubyte * NODES,
         "kernel_user_snapshot_dirty": c.c_ubyte, "ext4_writeback_failed": c.c_ubyte,
-        "ext4_namespace_sparse": c.c_ubyte, "EXT4_FREE_ROWS": c.c_uint32, "EXT4_RECLAIM_PAUSE": c.c_uint32,
+        "EXT4_FREE_ROWS": c.c_uint32, "EXT4_RECLAIM_PAUSE": c.c_uint32,
         "EXT4_LAST_INODE": c.c_uint32, "kernel_tsc_hz": c.c_uint64, "kernel_boot_epoch_seconds": c.c_uint64,
         "kernel_tsc_base": c.c_uint64, "ext4_block_size": c.c_uint32, "ext4_block_count": c.c_uint64,
         "ext4_inode_count": c.c_uint32, "ext4_dirent_has_filetype": c.c_uint32,
@@ -144,7 +148,6 @@ class System:
                          struct.unpack_from("<I", superblock, 0x64)[0], callback("ext4_host_read_inode"),
                          callback("ext4_host_copy_block"), 0, INODE_BYTES)
         assert self.lib.ext4_namespace_build(namespace) == 0
-        self.set("ext4_namespace_sparse", 1)
 
     def call(self, name, *arguments):
         """Make a system call. Strings and bytes go to the process's memory."""

@@ -22,14 +22,13 @@ use super::ext4_rows::{
     dirty, ext4_namespace, ext4_snapshot_capacities, ext4_snapshot_reusable_row, kernel_symbol_pointer,
     mark_new_row, mark_row, namespace_find, node, published_index, r32, r64, w32, w64, KIND_DIRECTORY, KIND_SYMLINK,
     MAX_NODES, NAMESPACE_BLOCK_SIZE, NAMESPACE_COUNT, NAMESPACE_HAS_FILETYPE,
-    NAMESPACE_INODE_COUNT, NAMESPACE_NODES, NAMESPACE_RO_COMPAT, NAMESPACE_TIMES, NODE_SIZE, NODE_TIMES_BYTES,
+    NAMESPACE_NODES, NAMESPACE_RO_COMPAT, NAMESPACE_TIMES, NODE_SIZE, NODE_TIMES_BYTES,
 };
 use super::ext4_times::{
     ext4_snapshot_touch_ctime, ext4_snapshot_touch_data_times, ext4_snapshot_touch_new_times,
 };
-use super::ext4_reference::FIRST_INODE;
 use super::ext4_writeback::{find_free_inode, names_are_checked};
-use super::ext4_user::{ext4_user_find_row, set_seals, sparse_mount, with_kernel_root};
+use super::ext4_user::{find_row, set_seals, with_kernel_root};
 #[cfg(target_os = "none")]
 use crate::{elf64::plan_query::user_readable_span, syscall::umask::current_umask};
 #[cfg(not(target_os = "none"))]
@@ -232,10 +231,6 @@ unsafe fn free_inode(parent: u32) -> Result<u32, i64> {
     let ns = namespace();
     // SAFETY: the header is live, and system calls own the last number.
     unsafe {
-        if !sparse_mount() {
-            let count = r32(ns + NAMESPACE_INODE_COUNT);
-            return (FIRST_INODE..=count).find(|&inode| namespace_find(ns, inode) == 0).ok_or(ENOSPC);
-        }
         let last = kernel_symbol_pointer!(EXT4_LAST_INODE, *mut u32);
         // Files that are not on the disk yet have a row.
         let taken = |inode| namespace_find(ns, inode) != 0;
@@ -673,7 +668,7 @@ unsafe fn rename_parent(path: u64, dirfd: i32) -> Result<u64, i64> {
 /// The offset came from a search of this still unchanged directory.
 unsafe fn record_row(parent: u64, offset: usize) -> Result<u64, i64> {
     // SAFETY: the validated record holds a complete inode field.
-    match unsafe { ext4_user_find_row(parent, r32(r64(parent + node::DATA) + offset as u64)) } {
+    match unsafe { find_row(parent, r32(r64(parent + node::DATA) + offset as u64)) } {
         0 => Err(EIO),
         row => Ok(row),
     }

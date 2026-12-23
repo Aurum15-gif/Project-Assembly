@@ -2,8 +2,7 @@
 //! the process root before any I/O. Only private storage crosses roots.
 
 use super::ext4_lookup::{
-    ext4_namespace_lookup, FLAG_DISK_IO, FLAG_FOLLOW_FINAL,
-    FLAG_REAL_IDS, FLAG_SEARCH_PERMISSION, NAME_MAX, PATH_MAX, PRIVATE_DEMAND_FLAGS,
+    ext4_namespace_lookup, FLAG_FOLLOW_FINAL, FLAG_REAL_IDS, FLAG_SEARCH_PERMISSION, NAME_MAX, PATH_MAX,
 };
 use super::ext4_mutation::{
     check_directory, ext4_create_name, ext4_create_name_length, ext4_create_trailing,
@@ -14,7 +13,7 @@ use super::ext4_rows::{
     ext4_namespace, kernel_symbol_pointer, kernel_user_cwd_node, kernel_user_ext4_files,
     r32, r64, NAMESPACE_COUNT, NAMESPACE_NODES,
 };
-use super::ext4_user::{sparse_mount, with_kernel_root};
+use super::ext4_user::with_kernel_root;
 #[cfg(target_os = "none")]
 use crate::{elf64::plan_query::user_readable_span, syscall::fd_table};
 #[cfg(not(target_os = "none"))]
@@ -252,8 +251,6 @@ unsafe fn resolve_with(
         start
     };
 
-    // SAFETY: the BSP owns the mounted namespace.
-    walk |= if unsafe { sparse_mount() } { PRIVATE_DEMAND_FLAGS } else { FLAG_DISK_IO };
     #[cfg(target_os = "none")]
     let callback = kernel_symbol_pointer!(search_permission, u64);
     #[cfg(not(target_os = "none"))]

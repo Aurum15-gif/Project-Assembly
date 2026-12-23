@@ -132,12 +132,14 @@ unsafe fn read_node_word(node: *const u8, offset: usize) -> u32 {
     unsafe { node.wrapping_add(offset).cast::<u32>().read_unaligned() }
 }
 
-/// Preserve the legacy `ext4_node_permission(RDI, ESI, EDX)` System V ABI.
+/// Whether the process may use a file: zero, or the error. `requested` has the
+/// bits of a mode, and `real_ids` asks for the user who started the program.
 ///
-/// RDI is a validated 64-byte EXT4_NODE pointer; ESI is the requested
-/// read/write/execute mask; nonzero EDX selects real rather than filesystem IDs.
+/// # Safety
+/// A non-null node must point to a live EXT4_NODE for the duration of the call.
 #[cfg(not(test))]
-unsafe extern "sysv64" fn ext4_node_permission_impl(
+#[no_mangle]
+pub unsafe extern "sysv64" fn ext4_node_permission(
     node: *const u8,
     requested: u32,
     real_ids: u32,
@@ -205,18 +207,19 @@ unsafe extern "sysv64" fn ext4_node_permission_impl(
     )
 }
 
-/// Preserve the legacy sticky-directory authorization ABI.
+/// Whether the process may change the names in `parent`, and take the name of
+/// `victim` away if there is one.
 ///
-/// RDI is the parent directory row; RSI is the victim row or null. The parent
-/// must first grant write and search permission under filesystem credentials.
+/// # Safety
+/// Parent and victim must each be null or a live EXT4_NODE. The calling
+/// process must have exclusive access to its credential records.
 #[cfg(not(test))]
-unsafe extern "sysv64" fn ext4_mutation_permission_impl(
+pub unsafe fn ext4_mutation_permission(
     parent: *const u8,
     victim: *const u8,
 ) -> i64 {
-    // SAFETY: the callers pass live namespace rows and the inode checker
-    // performs the same parent write/search check as the original wrapper.
-    let parent_permission = unsafe { ext4_node_permission_impl(parent, 3, 0) };
+    // SAFETY: the callers pass live namespace rows.
+    let parent_permission = unsafe { ext4_node_permission(parent, 3, 0) };
     if parent_permission != 0 {
         return parent_permission;
     }
@@ -381,41 +384,6 @@ pub(crate) unsafe fn change_attributes(row: u64, change: AttributeChange) -> Res
     }
     super::ext4_times::ext4_snapshot_touch_ctime(row as *mut u8);
     Ok(())
-}
-
-// Some callers keep the row pointers in RDI and RSI across these calls.
-// Three pushes preserve both registers and align RSP for the Rust body.
-/// # Safety
-/// A non-null node must point to a live EXT4_NODE for the duration of the call.
-#[cfg(not(test))]
-#[no_mangle]
-#[unsafe(naked)]
-pub unsafe extern "sysv64" fn ext4_node_permission(
-    node: *const u8, requested: u32, real_ids: u32,
-) -> i64 {
-    core::arch::naked_asm!(
-        "push rdi", "push rsi", "push rax",
-        "call {body}",
-        "add rsp, 8", "pop rsi", "pop rdi", "ret",
-        body = sym ext4_node_permission_impl,
-    )
-}
-
-/// # Safety
-/// Parent and victim must each be null or a live EXT4_NODE. The calling
-/// process must have exclusive access to its credential records.
-#[cfg(not(test))]
-#[no_mangle]
-#[unsafe(naked)]
-pub unsafe extern "sysv64" fn ext4_mutation_permission(
-    parent: *const u8, victim: *const u8,
-) -> i64 {
-    core::arch::naked_asm!(
-        "push rdi", "push rsi", "push rax",
-        "call {body}",
-        "add rsp, 8", "pop rsi", "pop rdi", "ret",
-        body = sym ext4_mutation_permission_impl,
-    )
 }
 
 #[cfg(test)]

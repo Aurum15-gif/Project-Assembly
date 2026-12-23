@@ -626,7 +626,6 @@ const RECLAIM_FD_NODE: u64 = 24;
 #[cfg(not(test))]
 extern "C" {
     pub(super) static mut ext4_namespace: [u8; NAMESPACE_BYTES as usize];
-    pub(super) static mut ext4_namespace_sparse: u8;
     pub(super) static mut ext4_writeback_failed: u8;
     pub(super) static mut ext4_snapshot_capacities: [u32; MAX_NODES as usize];
     static mut ext4_reclaim_protected: [u8; MAX_NODES as usize];
@@ -983,9 +982,8 @@ pub unsafe extern "sysv64" fn ext4_reclaim_at_syscall_boundary() {
     let free = kernel_symbol_pointer!(EXT4_FREE_ROWS, *mut u32);
     // SAFETY: fixed, kernel-owned records, and system calls run one at a time.
     unsafe {
-        let sparse = kernel_symbol_pointer!(ext4_namespace_sparse, *const u8).read_volatile();
         let failed = kernel_symbol_pointer!(ext4_writeback_failed, *const u8).read_volatile();
-        if sparse != 1 || failed != 0 || r32(namespace + NAMESPACE_COUNT) <= MAX_NODES - ROWS_PER_CALL
+        if failed != 0 || r32(namespace + NAMESPACE_COUNT) <= MAX_NODES - ROWS_PER_CALL
             || free.read() >= ROWS_PER_CALL
         {
             return;
