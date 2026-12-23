@@ -79,6 +79,7 @@ pub static mut kernel_user_heap_base: u64 = 0;
 #[link_section = ".bss.process_state"]
 pub static mut kernel_user_heap_limit: u64 = 0;
 #[no_mangle]
+#[link_section = ".bss.process_state"]
 pub static mut kernel_user_stack_bytes: u64 = 0;
 #[no_mangle]
 pub static mut kernel_user_image_segments: u32 = 0;

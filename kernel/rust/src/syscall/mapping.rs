@@ -58,7 +58,8 @@ pub(super) struct File {
     pub writable: bool,
 }
 
-const FILE_MAPPING_LIMIT: usize = 41;
+/// As many as fit into the page with a process's `Records`.
+const FILE_MAPPING_LIMIT: usize = 288;
 const FILE_MAPPING_ADDRESS_BYTES: usize = 5;
 const FILE_MAPPING_META_OFFSET: usize = 2 * FILE_MAPPING_ADDRESS_BYTES;
 const FILE_MAPPING_META_BYTES: usize = 4;
@@ -192,40 +193,50 @@ const _: [(); FILE_MAPPING_RECORD_BYTES] = [(); core::mem::size_of::<FileMapping
 /// Which file each private file mapping came from. The table is best effort: a
 /// mapping that finds no room works, but it cannot grow, and `MADV_DONTNEED`
 /// keeps its contents.
+#[repr(C)]
 #[derive(Clone, Copy)]
 pub(crate) struct FileMappings {
     entries: [FileMapping; FILE_MAPPING_LIMIT],
+    /// Only the entries before this one were ever used.
+    used: u16,
 }
 
 impl FileMappings {
-    const EMPTY: Self = Self { entries: [FileMapping::EMPTY; FILE_MAPPING_LIMIT] };
+    const EMPTY: Self = Self { entries: [FileMapping::EMPTY; FILE_MAPPING_LIMIT], used: 0 };
 
-    fn push(entries: &mut [FileMapping; FILE_MAPPING_LIMIT], mapping: FileMapping) {
-        if let Some(slot) = entries.iter_mut().find(|slot| slot.end() == 0) {
-            *slot = mapping;
+    fn used(&self) -> &[FileMapping] {
+        self.entries.get(..usize::from(self.used)).unwrap_or(&self.entries)
+    }
+
+    fn push(&mut self, mapping: FileMapping) {
+        for (index, slot) in self.entries.iter_mut().enumerate() {
+            if slot.end() == 0 {
+                *slot = mapping;
+                self.used = self.used.max(index as u16 + 1);
+                return;
+            }
         }
     }
 
     /// Forget the origin of the pages in a range.
     fn remove_range(&mut self, start: u64, end: u64) {
-        if start >= end || !self.entries.iter().any(|old| old.start() < end && start < old.end()) {
+        if start >= end {
             return;
         }
-        let mut next = [FileMapping::EMPTY; FILE_MAPPING_LIMIT];
-        for mapping in self.entries.into_iter().filter(|mapping| mapping.end() != 0) {
+        let mut index = 0;
+        while index < usize::from(self.used) {
+            let Some(slot) = self.entries.get_mut(index) else { return };
+            index += 1;
+            let mapping = *slot;
             let (from, to) = (mapping.start(), mapping.end());
             if to <= start || end <= from {
-                Self::push(&mut next, mapping);
                 continue;
             }
-            if let Some(left) = mapping.with_range(from, start) {
-                Self::push(&mut next, left);
-            }
+            *slot = mapping.with_range(from, start).unwrap_or(FileMapping::EMPTY);
             if let Some(right) = (to > end).then(|| mapping.shifted(end, to, end - from)).flatten() {
-                Self::push(&mut next, right);
+                self.push(right);
             }
         }
-        self.entries = next;
     }
 
     /// Note that a range now holds `mapping`, or nothing from a private file.
@@ -239,7 +250,7 @@ impl FileMappings {
     fn insert(&mut self, mut mapping: FileMapping) {
         loop {
             let mut merged = false;
-            for slot in &mut self.entries {
+            for slot in self.entries.iter_mut().take(self.used.into()) {
                 let existing = *slot;
                 if existing.end() == 0 {
                     continue;
@@ -261,7 +272,7 @@ impl FileMappings {
                 break;
             }
         }
-        Self::push(&mut self.entries, mapping);
+        self.push(mapping);
     }
 
     #[cfg(test)]
@@ -272,7 +283,7 @@ impl FileMappings {
 
     /// The origin of a range that lies in one mapping.
     fn covering(&self, start: u64, end: u64) -> Option<FileMapping> {
-        self.entries.iter()
+        self.used().iter()
             .find(|mapping| mapping.start() <= start && end <= mapping.end())
             .and_then(|mapping| mapping.shifted(start, end, start - mapping.start()))
     }
@@ -284,72 +295,69 @@ impl FileMappings {
     }
 
     fn has_node(&self, node_index: u16) -> bool {
-        self.entries.iter().any(|mapping| {
+        self.used().iter().any(|mapping| {
             mapping.end() != 0 && mapping.node_index() == node_index
         })
     }
 }
 
-const _: [(); FILE_MAPPING_LIMIT * FILE_MAPPING_RECORD_BYTES] =
-    [(); core::mem::size_of::<FileMappings>()];
-const _: () = assert!(core::mem::size_of::<FileMappings>() <= 576);
-
-#[allow(non_upper_case_globals)]
-#[no_mangle]
-#[cfg_attr(target_os = "none", link_section = ".bss.process_state")]
-pub(crate) static mut kernel_user_file_mappings: FileMappings = FileMappings::EMPTY;
-
-/// Resolve the process-state table without introducing a GOT relocation.
-#[inline(always)]
-fn active_private_mappings_ptr() -> *mut FileMappings {
-    let address: u64;
-    // SAFETY: the table is a fixed kernel image symbol in the process-state section.
-    unsafe {
-        core::arch::asm!(
-            "lea {}, [rip + {}]",
-            out(reg) address,
-            sym kernel_user_file_mappings,
-            options(nomem, nostack, preserves_flags)
-        );
-    }
-    address as *mut FileMappings
+/// What the kernel notes about the memory of a process, in a page of its own.
+/// Zeros are valid and stand for a program that nothing is known about.
+#[repr(C)]
+pub(crate) struct Records {
+    files: FileMappings,
+    /// One more than the index of the row of the program's file.
+    program: u16,
+    /// Where the arguments and the environment were on the stack at the start.
+    pub arguments: (u64, u64),
+    pub environment: (u64, u64),
 }
 
-/// Clear the active process's private VMA table when exec replaces its mm.
-pub(crate) fn reset_private_mappings() {
-    // SAFETY: exec runs as the sole owner of this process's syscall state.
-    unsafe { active_private_mappings_ptr().write(FileMappings::EMPTY) };
-}
+const _: () = assert!(core::mem::size_of::<Records>() <= PAGE as usize);
 
-#[cfg(target_os = "none")]
-pub(crate) fn private_mappings_offset() -> u64 {
-    extern "C" {
-        static mut kernel_user_thread_state_end: u8;
+impl Records {
+    /// The index of the row of the program's file.
+    #[cfg(target_os = "none")]
+    pub fn program(&self) -> Option<u16> {
+        self.program.checked_sub(1)
     }
-    let (base, mappings): (u64, u64);
-    // SAFETY: LEA computes fixed image-symbol addresses without a GOT load.
-    unsafe {
-        core::arch::asm!("lea {}, [rip + {}]", out(reg) base, sym kernel_user_thread_state_end,
-            options(nomem, nostack, preserves_flags));
-        core::arch::asm!("lea {}, [rip + {}]", out(reg) mappings,
-            sym kernel_user_file_mappings, options(nomem, nostack, preserves_flags));
-    }
-    mappings.saturating_sub(base)
-}
 
-#[cfg(target_os = "none")]
-pub(crate) fn has_private_file_mapping_at(node_index: u16, state: u64) -> bool {
-    if state == 0 {
-        return false;
+    /// Start over for the program in the file with this row.
+    #[cfg(target_os = "none")]
+    pub fn start_program(&mut self, file: u16) {
+        *self = Self {
+            files: FileMappings::EMPTY, program: file + 1, arguments: (0, 0), environment: (0, 0),
+        };
     }
-    // SAFETY: state points into the aligned process-state copy of a live process.
-    unsafe { (*(state as *const FileMappings)).has_node(node_index) }
-}
 
-#[cfg(target_os = "none")]
-pub(crate) fn has_private_file_mapping(node_index: u16) -> bool {
-    // SAFETY: the BSP serializes syscalls and owns the current process state.
-    unsafe { (&*active_private_mappings_ptr()).has_node(node_index) }
+    /// The program or its interpreter has this part of its file here.
+    #[cfg(target_os = "none")]
+    pub fn add(&mut self, start: u64, end: u64, file: u16, offset: u64) {
+        self.files.replace(start, end, FileMapping::new(start, end, file, offset));
+    }
+
+    /// Whether the process needs the file with this row.
+    #[cfg(target_os = "none")]
+    pub fn use_file(&self, file: u16) -> bool {
+        self.program() == Some(file) || self.files.has_node(file)
+    }
+
+    /// The part from this page on, up to `end` at most, that comes from one file
+    /// or from none. With its end, and with the file and the place in it.
+    #[cfg(target_os = "none")]
+    pub fn part(&self, page: u64, end: u64) -> (u64, Option<(u16, u64)>) {
+        let mut end = end;
+        for mapping in self.files.used() {
+            if mapping.start() <= page && page < mapping.end() {
+                let place = if mapping.beyond_eof() { 0 } else { mapping.offset() + (page - mapping.start()) };
+                return (end.min(mapping.end()), Some((mapping.node_index(), place)));
+            }
+            if page < mapping.start() {
+                end = end.min(mapping.start());
+            }
+        }
+        (end, None)
+    }
 }
 
 const fn access(protection: u64) -> Access {
@@ -700,7 +708,7 @@ fn discard_tracked<M: Memory, const WORDS: usize>(
     let (start, stop) = (address.min(USER_END), end.min(USER_END));
     // As on Linux, the mapped pages are discarded even if there are holes.
     let complete = space.discard(start, stop);
-    for mapping in &mappings.entries {
+    for mapping in mappings.used() {
         let (from, to) = (start.max(mapping.start()), stop.min(mapping.end()));
         let mut page = from;
         while page < to {
@@ -754,10 +762,9 @@ mod kernel {
     /// Handle `mmap`, `munmap`, `mprotect`, `pkey_mprotect`, `mremap` and the
     /// discarding `madvise`.
     pub fn mapping_dispatch(frame: &IrqFrame) -> i64 {
+        let Some(records) = crate::process::kernel::records() else { return ENOMEM };
+        let mappings = &mut records.files;
         with_current(|space| {
-            // SAFETY: syscalls are serialized on the BSP. This table is part
-            // of the current process's saved state and is copied by fork.
-            let mappings = unsafe { &mut *active_private_mappings_ptr() };
             match frame.rax {
                 nr::MMAP => {
                     let screen = (frame.r10 & MAP_ANONYMOUS == 0).then(|| screen_file(frame)).flatten();
@@ -1003,8 +1010,6 @@ mod tests {
     #[test]
     fn private_vma_record_packs_row_index_and_offset() {
         assert_eq!(core::mem::size_of::<FileMapping>(), 14);
-        assert_eq!(core::mem::size_of::<FileMappings>(), 14 * FILE_MAPPING_LIMIT);
-        assert_eq!(FILE_MAPPING_LIMIT, 41);
         let at = 0x2000_0000;
         let backed = FileMapping::new(at, at + 2 * PAGE, 2047, PAGE).unwrap();
         assert_eq!(backed.node_index(), 2047);

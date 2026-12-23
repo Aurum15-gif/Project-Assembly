@@ -139,6 +139,13 @@ pub(super) fn keep_caps() -> bool {
     KEEP_CAPS.load(Ordering::Relaxed) != 0
 }
 
+/// Where the kernel has the running thread's name.
+#[cfg(target_os = "none")]
+pub(super) fn name_address() -> u64 {
+    // SAFETY: only the address of a field is computed.
+    unsafe { core::ptr::addr_of!(CONTROLS.name) as u64 }
+}
+
 pub(super) fn reset() {
     // SAFETY: process setup has exclusive access before the new task is entered.
     unsafe { core::ptr::write(core::ptr::addr_of_mut!(CONTROLS), Controls::INITIAL) };
@@ -147,7 +154,7 @@ pub(super) fn reset() {
 
 /// Take the name of a new program and drop what does not survive `execve`.
 #[cfg(target_os = "none")]
-pub(super) fn start_program(name: &[u8]) {
+pub(crate) fn start_program(name: &[u8]) {
     // SAFETY: as for `prctl`.
     let controls = unsafe { &mut *core::ptr::addr_of_mut!(CONTROLS) };
     controls.name = [0; TASK_COMM_LEN];

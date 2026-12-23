@@ -229,7 +229,22 @@ fn write_exec_args(argv_count:u32,stack_index:u32,main_entry:u64,phdr:u64,phnum:
         ptr::write(address!(kernel_init_exec_args) as *mut ExecArgs,args);
     }
 }
+/// Tell the running process's records about the program, before it starts.
+fn note(program:u64,interpreter:Option<u64>,layout:&ProcessLayout){
+    // SAFETY: the loader has finished with these records of its own, and the
+    // rows are those of the files that it loaded.
+    unsafe{
+        let plan=&*(address!(kernel_elf64_test_plan) as *const LoadPlan);
+        let library=&*(address!(kernel_elf64_interpreter_plan) as *const LoadPlan);
+        let args=ptr::read(address!(kernel_init_exec_args) as *const ExecArgs);
+        crate::syscall::exec::note_program(
+            (program,plan.segments.get(..layout.image_segment_count as usize).unwrap_or(&[])),
+            interpreter.map(|row|(row,library.segments.get(..library.segment_count as usize).unwrap_or(&[]))),
+            &args,layout.stack_top);
+    }
+}
 fn prepare_and_enter(
+    rows:(u64,Option<u64>),
     argc:u32,pages:u64,backing:u64,layout:&ProcessLayout,main_entry:u64,process_entry:u64,
     phdr:u64,phnum:u64,interp_base:u64,require_phdr:bool,
     stack_stage:u32,map_stage:u32,seal_stage:u32,
@@ -261,6 +276,8 @@ fn prepare_and_enter(
     }
     if let Err(rc)=seal_root(){return packed_result(failure_status(seal_stage,rc),0);}
     set_process_globals(layout);
+    crate::syscall::prctl::start_program(b"init");
+    note(rows.0,rows.1,layout);
     // SAFETY: enters the verified inactive root and returns after task exit.
     let exit_status=unsafe{kernel_enter_user_smoke()};
     packed_result(0,exit_status)
@@ -276,7 +293,7 @@ pub extern "sysv64" fn kernel_elf64_run_init_packed()->u64{
     unsafe{kernel_user_process_reset();}
     crate::syscall::terminal::reset();
 
-    let (main_row,argc)=match lookup_main(){
+    let (mut main_row,argc)=match lookup_main(){
         Ok(v)=>v,Err(ENOENT)=>return packed_result(1,0),
         Err(rc)=>return packed_result(failure_status(0x100,rc),0),
     };
@@ -318,6 +335,7 @@ pub extern "sysv64" fn kernel_elf64_run_init_packed()->u64{
         // A script executes its interpreter as the ELF image; keep argv's
         // script path and optional shebang argument in the original order.
         main_node=interpreter;
+        main_row=script_interpreter;
         let argument=unsafe{ptr::read_volatile(address!(kernel_init_interp_arg) as *const u64)};
         argc=reset_argv(interpreter_name,argument);
     }
@@ -405,6 +423,7 @@ pub extern "sysv64" fn kernel_elf64_run_init_packed()->u64{
             return packed_result(failure_status(0x486,STATUS_INVALID),0);
         }
         return prepare_and_enter(
+            (main_row,Some(interpreter_row)),
             argc,address!(kernel_elf64_combined_page_plan),address!(kernel_elf64_combined_backing_plan),
             &layout,main_plan.entry_point,interp_pages.entry_point,phdr,phnum,interp_plan.load_bias,
             true,0x486,0x487,0x488);
@@ -426,6 +445,7 @@ pub extern "sysv64" fn kernel_elf64_run_init_packed()->u64{
         address!(kernel_elf64_backing_context),0)};
     if rc!=0{return packed_result(failure_status(0x700,rc),0);}
     prepare_and_enter(
+        (main_row,None),
         argc,address!(kernel_elf64_test_page_plan),address!(kernel_elf64_test_backing_plan),
         &layout,main_plan.entry_point,main_plan.entry_point,phdr,phnum,0,false,
         0x800,0x900,0xa00)

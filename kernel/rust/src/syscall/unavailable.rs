@@ -255,6 +255,16 @@ fn fd_xattr(fd: u64, list: bool) -> Result<i64, i64> {
     if list { Ok(0) } else { Err(EOPNOTSUPP) }
 }
 
+/// The same for a file with a name. The disk has none either.
+fn path_xattr(path: u64, dirfd: i32, follow: bool, list: bool) -> Result<i64, i64> {
+    const AT_SYMLINK_NOFOLLOW: u32 = 0x100;
+    match super::access::access_common(path, dirfd, 0, if follow { 0 } else { AT_SYMLINK_NOFOLLOW }) {
+        0 if list => Ok(0),
+        0 => Err(EOPNOTSUPP),
+        error => Err(error),
+    }
+}
+
 fn xattrat(frame: &IrqFrame) -> Result<i64, i64> {
     const AT_EMPTY_PATH: u32 = 0x1000;
     const AT_SYMLINK_NOFOLLOW: u32 = 0x100;
@@ -267,7 +277,7 @@ fn xattrat(frame: &IrqFrame) -> Result<i64, i64> {
             return fd_xattr(frame.rdi, frame.rax == nr::LISTXATTRAT);
         }
     }
-    Err(scan_user_path(path))
+    path_xattr(path, frame.rdi as i32, flags & AT_SYMLINK_NOFOLLOW == 0, frame.rax == nr::LISTXATTRAT)
 }
 
 /// Return the call's result, or `None` when this module does not own it.
@@ -397,7 +407,11 @@ fn answer(frame: &IrqFrame) -> Option<Result<i64, i64>> {
 
         nr::SETXATTRAT | nr::GETXATTRAT | nr::LISTXATTRAT | nr::REMOVEXATTRAT => xattrat(frame),
         nr::SETXATTR | nr::LSETXATTR | nr::GETXATTR | nr::LGETXATTR | nr::LISTXATTR
-        | nr::LLISTXATTR | nr::REMOVEXATTR | nr::LREMOVEXATTR => Err(scan_user_path(a)),
+        | nr::LLISTXATTR | nr::REMOVEXATTR | nr::LREMOVEXATTR => {
+            const AT_FDCWD: i32 = -100;
+            let follow = !matches!(frame.rax, nr::LSETXATTR | nr::LGETXATTR | nr::LLISTXATTR | nr::LREMOVEXATTR);
+            path_xattr(a, AT_FDCWD, follow, matches!(frame.rax, nr::LISTXATTR | nr::LLISTXATTR))
+        }
         nr::FSETXATTR | nr::FGETXATTR | nr::FLISTXATTR | nr::FREMOVEXATTR => {
             fd_xattr(a, frame.rax == nr::FLISTXATTR)
         }

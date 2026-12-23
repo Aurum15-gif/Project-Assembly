@@ -176,7 +176,11 @@ fn fd_row_layout(state: u32) -> Result<(usize, u64), i64> {
 }
 
 pub(super) fn row_from_fd(fd: u32) -> Result<u64, i64> {
-    let state = fd_table::kernel_user_fd_state_impl(u64::from(fd));
+    row_from_state(fd_table::kernel_user_fd_state_impl(u64::from(fd)))
+}
+
+/// The row of a file or directory of the disk that is open in any process.
+pub(super) fn row_from_state(state: u32) -> Result<u64, i64> {
     let (index, node_offset) = fd_row_layout(state)?;
     if index >= fd_table::EXT4_FD_COUNT {
         return Err(ERRNO_EBADF);
@@ -253,7 +257,7 @@ fn check_node(row: u64, mode: u32, real_ids: u32) -> i64 {
     unsafe { ext4_node_permission(row as *const u8, mode, real_ids) }
 }
 
-fn access_common(path: u64, dirfd: i32, mode: u32, flags: u32) -> i64 {
+pub(super) fn access_common(path: u64, dirfd: i32, mode: u32, flags: u32) -> i64 {
     let real_ids = permission_uses_real_ids(flags);
     if flags & AT_EMPTY_PATH != 0 {
         if kernel_user_range_readable(path, 1) == 0 {
@@ -285,7 +289,7 @@ fn access_common(path: u64, dirfd: i32, mode: u32, flags: u32) -> i64 {
         }
     };
     #[cfg(not(test))]
-    if let Some(found) = super::own_files::lookup(path).filter(|_| flags & AT_SYMLINK_NOFOLLOW == 0) {
+    if let Some(found) = super::own_files::lookup(dirfd, path).filter(|_| flags & AT_SYMLINK_NOFOLLOW == 0) {
         return of_target(found);
     }
     #[cfg(not(test))]

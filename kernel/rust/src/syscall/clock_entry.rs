@@ -16,6 +16,9 @@ const CLOCK_ADJTIME: u64 = 305;
 const REALTIME: u64 = 0;
 const MONOTONIC: u64 = 1;
 const MONOTONIC_RAW: u64 = 4;
+/// These may be behind the others, but here they are not.
+const REALTIME_COARSE: u64 = 5;
+const MONOTONIC_COARSE: u64 = 6;
 const BOOTTIME: u64 = 7;
 const CAP_SYS_TIME: u64 = 1 << 25;
 const EPERM: i64 = -1;
@@ -221,8 +224,8 @@ pub extern "sysv64" fn kernel_user_clock_syscall(
     match frame.rax {
         CLOCK_GETTIME | CLOCK_GETRES => {
             let offset = match first {
-                REALTIME => *epoch,
-                MONOTONIC | MONOTONIC_RAW | BOOTTIME => 0,
+                REALTIME | REALTIME_COARSE => *epoch,
+                MONOTONIC | MONOTONIC_RAW | MONOTONIC_COARSE | BOOTTIME => 0,
                 _ => return EINVAL,
             };
             if frame.rax == CLOCK_GETRES {
@@ -232,7 +235,7 @@ pub extern "sysv64" fn kernel_user_clock_syscall(
                 // SAFETY: the optional output fits a complete timespec.
                 return unsafe { clock::kernel_user_clock_getres(second as *mut u8) };
             }
-            if hz == 0 || (first == REALTIME && offset == 0) {
+            if hz == 0 || (matches!(first, REALTIME | REALTIME_COARSE) && offset == 0) {
                 return EINVAL;
             }
             if kernel_user_range_writable(second, 16) == 0 {

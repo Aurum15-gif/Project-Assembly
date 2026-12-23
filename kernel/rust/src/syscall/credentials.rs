@@ -277,6 +277,13 @@ pub(super) fn effective() -> [u32; 2] {
     [user, group]
 }
 
+/// Where the kernel has the real, effective and saved user of the running
+/// process, and then the same groups.
+#[cfg(target_os = "none")]
+pub(super) fn ids_address() -> u64 {
+    kernel_symbol_pointer!(kernel_user_ids, u64)
+}
+
 /// The real, effective and saved user of the running process.
 #[cfg(target_os = "none")]
 pub(crate) fn users() -> [u32; 3] {

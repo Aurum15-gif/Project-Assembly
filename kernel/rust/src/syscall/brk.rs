@@ -182,6 +182,12 @@ pub extern "sysv64" fn kernel_user_brk_syscall(requested: u64) -> i64 {
     result as i64
 }
 
+/// Where the kernel has the start of the running process's heap.
+#[cfg(target_os = "none")]
+pub(super) fn heap_base_address() -> u64 {
+    heap_base_pointer() as u64
+}
+
 /// Start a new program's empty heap.
 #[cfg(target_os = "none")]
 pub(super) fn start_program(base: u64) {

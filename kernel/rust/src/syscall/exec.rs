@@ -103,6 +103,8 @@ fn string_at(buffer: &[u8], start: usize) -> Result<&[u8], i64> {
 
 #[cfg(target_os = "none")]
 pub(super) use kernel::{execute, Outcome};
+#[cfg(target_os = "none")]
+pub(crate) use kernel::note_program;
 
 #[cfg(target_os = "none")]
 mod kernel {
@@ -113,16 +115,21 @@ mod kernel {
     };
     use crate::cpu_info::CpuInfo;
     use crate::elf64::interpreter::{placement_delta, rebase};
-    use crate::elf64::linux_stack::{plan_stack, write_stack, ExecArgs};
+    use crate::elf64::linux_stack::{plan_stack, texts, write_stack, ExecArgs};
     use crate::elf64::parse::build_plan_from_head;
     use crate::elf64::plan::{
-        LoadPlan, ProcessLayout, EHDR_PHNUM, EHDR_PHOFF, PF_R, PF_W, PF_X, STATUS_OK,
+        page_round_up, LoadPlan, ProcessLayout, EHDR_PHNUM, EHDR_PHOFF, PF_R, PF_W, PF_X, STATUS_OK,
     };
     use crate::elf64::plan_query::{interpreter_plan_is_acceptable, phdr_address};
     use crate::elf64::reserves::append_process_reserves;
     use crate::elf64::script::parse_bytes;
     use crate::mm::user_memory::{kernel as memory, Access, Error};
     use crate::process::kernel as process;
+    use super::super::mapping::Records;
+
+    /// A program's stack, which gets memory only where it is used. Linux has
+    /// the same limit.
+    const STACK_BYTES: u64 = 8 << 20;
 
     const ENOEXEC: i64 = -8;
     const ENOMEM: i64 = -12;
@@ -154,6 +161,7 @@ mod kernel {
         static mut kernel_user_heap_limit: u64;
         static mut kernel_user_mmap_base: u64;
         static mut kernel_user_mmap_limit: u64;
+        static mut kernel_user_stack_bytes: u64;
     }
     extern "sysv64" {
         fn kernel_random_qword() -> u64;
@@ -307,14 +315,18 @@ mod kernel {
                 let offset = space.memory.alias(0);
                 for page in (start..end).step_by(PAGE_SIZE as usize) {
                     let next = page + PAGE_SIZE;
-                    match file_part(segment, page) {
-                        None => space.map_zero(page, next, access),
-                        Some((from, PAGE_SIZE, 0)) if from % PAGE_SIZE == 0 => {
+                    let Some(part) = file_part(segment, page) else {
+                        // Nor does a later page of the segment come from the file.
+                        space.map_zero(page, end, access).map_err(|_| ENOMEM)?;
+                        break;
+                    };
+                    match part {
+                        (from, PAGE_SIZE, 0) if from % PAGE_SIZE == 0 => {
                             space.map_later(page, next, access, Some((index, from / PAGE_SIZE)))
                         }
                         // SAFETY: the row is pinned, and the frame is a new one,
                         // seen through the direct map.
-                        Some((from, count, at)) => space.map(page, next, access, false, |_, frame| unsafe {
+                        (from, count, at) => space.map(page, next, access, false, |_, frame| unsafe {
                             read_ext4::read_exact(file.row, from, count, (frame + at).wrapping_add(offset))
                         }),
                     }.map_err(|error| match error {
@@ -326,6 +338,41 @@ mod kernel {
             })?;
         }
         Ok(())
+    }
+
+    /// Note where the parts of the program's file, or of its interpreter's, are.
+    fn note(records: &mut Records, row: u64, segments: &[LoadSegment]) {
+        let Some(file) = super::super::ext4_user::mapping_index(row) else { return };
+        for segment in segments.iter().filter(|segment| segment.file_size != 0) {
+            let start = segment.virtual_address & !(PAGE_SIZE - 1);
+            let end = page_round_up(segment.virtual_address.saturating_add(segment.file_size));
+            let before = segment.virtual_address - start;
+            if let (Some(end), Some(offset)) = (end, segment.file_offset.checked_sub(before)) {
+                records.add(start, end, file, offset);
+            }
+        }
+    }
+
+    /// Note what the running process runs now: the file, the interpreter's, and
+    /// their segments, which have their final addresses.
+    ///
+    /// # Safety
+    /// The strings of `args` are readable kernel strings, and the rows are
+    /// those of complete files.
+    pub(crate) unsafe fn note_program(
+        program: (u64, &[LoadSegment]), interpreter: Option<(u64, &[LoadSegment])>,
+        args: &ExecArgs, stack_top: u64,
+    ) {
+        let Some(records) = process::records() else { return };
+        let Some(file) = super::super::ext4_user::mapping_index(program.0) else { return };
+        records.start_program(file);
+        // SAFETY: guaranteed by the caller.
+        [records.arguments, records.environment] = unsafe { texts(args, stack_top) };
+        for (row, segments) in core::iter::once(program).chain(interpreter) {
+            // The rows must not be used for other files while the process runs.
+            read_ext4::mark_private_mapping(row);
+            note(records, row, segments);
+        }
     }
 
     fn random() -> [u8; 16] {
@@ -411,6 +458,10 @@ mod kernel {
         if append_process_reserves(plan, &mut layout) != STATUS_OK {
             return Err(ENOEXEC);
         }
+        if let Some(stack) = plan.segments.get_mut(layout.stack_segment_index as usize) {
+            layout.stack_base = layout.stack_top - STACK_BYTES;
+            (stack.virtual_address, stack.memory_size) = (layout.stack_base, STACK_BYTES);
+        }
 
         let mut space = Space(memory::with_current(|space| space.without_user_pages()).map_err(|_| ENOMEM)?);
         map(space.0, plan, &file)?;
@@ -437,6 +488,7 @@ mod kernel {
         let stack = unsafe { plan_stack(&args, layout.stack_base, layout.stack_top) }
             .map_err(|_| E2BIG)?;
         let area = Page::new()?;
+        process::records().ok_or(ENOMEM)?;
 
         // From here on the old program is gone.
         let root = core::mem::take(&mut space.0);
@@ -445,8 +497,16 @@ mod kernel {
         unsafe { process::replace_memory(root) };
         let path = stored(strings, name).unwrap_or(&[]);
         start_state(path.rsplit(|&byte| byte == b'/').next().unwrap_or(path), &layout);
-        // SAFETY: a zeroed page of this function's own.
-        unsafe { process::reset_floating_point(area.address()) };
+        let image = plan.segments.get(..layout.image_segment_count as usize).unwrap_or(&[]);
+        let library = interpreter.as_ref().map(|library| {
+            (library.row, library_plan.segments.get(..library_plan.segment_count as usize).unwrap_or(&[]))
+        });
+        // SAFETY: the strings are still there, and this call found the rows. The
+        // other page is a zeroed one of this function's own.
+        unsafe {
+            note_program((file.row, image), library, &args, layout.stack_top);
+            process::reset_floating_point(area.address());
+        }
         read_ext4::accessed(file.row);
         let start_of_stack = stack.start();
         let is_ready = memory::accessible(start_of_stack, layout.stack_top - start_of_stack, true);
@@ -485,6 +545,7 @@ mod kernel {
             (address!(kernel_user_heap_limit), layout.heap_limit),
             (address!(kernel_user_mmap_base), layout.mmap_base),
             (address!(kernel_user_mmap_limit), layout.mmap_limit),
+            (address!(kernel_user_stack_bytes), layout.stack_top - layout.stack_base),
         ] {
             // SAFETY: the running process's own words.
             unsafe { (word as *mut u64).write_volatile(value) };

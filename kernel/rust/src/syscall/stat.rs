@@ -112,9 +112,10 @@ impl Stat {
     }
 
     fn system_file(row: usize) -> Self {
+        let (uid, gid) = system_files::owner(row);
         Self {
             // Programs see by the other device number that something is mounted.
-            dev: 1, inode: u64::from(system_files::inode(row)), mode: system_files::mode(row),
+            dev: system_files::file_system(row), uid, gid, inode: u64::from(system_files::inode(row)), mode: system_files::mode(row),
             size: system_files::size(row), block_size: 4096, nlink: 1, ..Self::default()
         }
     }
@@ -234,7 +235,7 @@ fn query(frame: &IrqFrame) -> Result<(), i64> {
                     own_files::Target::Disk(row) => Stat::from_inode(row)?,
                 })
             };
-            if let Some(found) = own_files::lookup(path).filter(|_| follow) {
+            if let Some(found) = own_files::lookup(dirfd, path).filter(|_| follow) {
                 of_target(found?)?
             } else if let Some(node) = devices::lookup(dirfd, path) {
                 check_output(output, extended)?;

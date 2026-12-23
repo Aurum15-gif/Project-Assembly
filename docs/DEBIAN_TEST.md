@@ -35,7 +35,8 @@ prompts, and waits for a shell prompt. There `udevadm` has to find the screen
 through `/sys`, with the same library that window programs use. The news from
 the start must be about the screen and not about input devices. Debian's udev
 service must have marked the keyboard and the mouse as such; if not, the end of
-its log is shown. A program must have lost the keyboard after `EVIOCREVOKE`. Then follows a printf command whose literal
+its log is shown. A program must have lost the keyboard after `EVIOCREVOKE`. `/etc/process-check`
+compares what `/proc` says about running programs with the truth. Then follows a printf command whose literal
 text does not contain the expected output marker. Only a complete
 PA_DEBIAN_LOGIN_OK output line following those transitions passes. After that the
 harness looks at QEMU's screen twice: the middle must have many colors and must

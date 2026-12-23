@@ -143,7 +143,7 @@ impl Node {
     }
 
     /// The name beneath `/dev`, which is empty for `/dev` itself.
-    fn path(&self) -> &[u8] {
+    pub(super) fn path(&self) -> &[u8] {
         self.name.split(|&byte| byte == 0).next().unwrap_or(&[])
     }
 

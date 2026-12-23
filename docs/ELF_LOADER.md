@@ -367,6 +367,8 @@ bootstrap reserves. `ELF64_PROCESS_MAP_CONTEXT.stack_segment_index` names the
 stack segment for the mapper, which requires it to be a nonempty user RW+NX
 extent with a non-present guard page and a 16-byte-aligned top inside user
 space, and publishes the stack base and top from it.
+A program that `execve` starts has 8 MiB for its stack, as on Linux, of which only
+the used pages take up memory.
 
 ### Process memory
 
@@ -396,7 +398,7 @@ The price is one page fault for each page or group on its first use. A program
 that must not wait then can call `mlock`, which loads the range at once.
 
 A table per process keeps the file and offset of its private file mappings, up
-to 41 after joining neighbours. `fork` copies it and `exec` clears it, and it
+to 288 after joining neighbours. `fork` copies it and `exec` clears it, and it
 keeps the file's row while any process has the file mapped, even without a name
 or descriptor. With it `mremap` grows such a mapping with the file's next
 bytes, and after `MADV_DONTNEED` the pages come from the file again. When the table

@@ -88,6 +88,17 @@ fn allocator_info_pointer() -> *const u8 {
     core::ptr::addr_of!(HOST_PAGE_ALLOCATOR_INFO).cast::<u8>()
 }
 
+/// All pages of memory, and those that nothing uses.
+pub(super) fn pages() -> (u64, u64) {
+    let info = allocator_info_pointer();
+    // SAFETY: the allocator's record has both numbers at these places, and
+    // system calls run one at a time.
+    unsafe {
+        (info.add(TOTAL_PAGES_OFFSET).cast::<u64>().read_unaligned(),
+            info.add(FREE_PAGES_OFFSET).cast::<u64>().read_unaligned())
+    }
+}
+
 /// Keep the writable-range check ahead of all kernel state reads, matching
 /// the syscall entry's prior validation/error ordering.
 fn sysinfo_with_hooks<V, S>(
@@ -130,13 +141,7 @@ pub fn read_from_frame(frame: &IrqFrame) -> i64 {
             unsafe {
                 let tsc_base = core::ptr::read_volatile(tsc_base_pointer());
                 let tsc_hz = core::ptr::read_volatile(tsc_hz_pointer());
-                let info = allocator_info_pointer();
-                let total_pages = core::ptr::read_unaligned(
-                    info.add(TOTAL_PAGES_OFFSET).cast::<u64>(),
-                );
-                let free_pages = core::ptr::read_unaligned(
-                    info.add(FREE_PAGES_OFFSET).cast::<u64>(),
-                );
+                let (total_pages, free_pages) = pages();
                 (tsc_base, tsc_hz, total_pages, free_pages)
             }
         },

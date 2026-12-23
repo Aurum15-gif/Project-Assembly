@@ -79,6 +79,18 @@ impl Access {
     }
 }
 
+/// Neighbouring pages with the same rights.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Region {
+    pub start: u64,
+    pub end: u64,
+    /// How many of the pages have a frame.
+    pub present: u64,
+    pub access: Access,
+    /// Whether others see what is written here.
+    pub shared: bool,
+}
+
 /// How the use of a page ended for which the processor found no entry with the
 /// rights.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -663,6 +675,37 @@ impl<M: Memory, const WORDS: usize> AddressSpace<'_, M, WORDS> {
             .all(|page| matches!(self.slot(page), Slot::Page(_, entry) if entry != 0))
     }
 
+    /// The first range of mapped pages at or after this one that have the same
+    /// rights.
+    pub fn region(&self, from: u64) -> Option<Region> {
+        let mut page = from;
+        let mut found: Option<Region> = None;
+        while page < USER_END {
+            let entry = match self.slot(page) {
+                // The kernel has pages of its own here as well.
+                Slot::Page(_, entry) => if is_user(entry, 1) { entry } else { 0 },
+                Slot::Hole(size) | Slot::Large(size) if found.is_none() => {
+                    page = (page & !(size - 1)) + size;
+                    continue;
+                }
+                _ => 0,
+            };
+            let (access, shared) = (rights(entry), marks(entry) & BORROWED != 0);
+            match &mut found {
+                None if entry == 0 => {}
+                None => found = Some(Region { start: page, end: page, present: 0, access, shared }),
+                Some(region) if entry == 0 || region.access != access || region.shared != shared => break,
+                Some(_) => {}
+            }
+            page += PAGE;
+            if let Some(region) = &mut found {
+                region.end = page;
+                region.present += u64::from(frame_of(entry) != 0);
+            }
+        }
+        found
+    }
+
     fn is_present(&self, page: u64) -> bool {
         matches!(self.slot(page), Slot::Page(_, entry) if entry != 0 && frame_of(entry) != 0)
     }
@@ -1073,6 +1116,39 @@ pub mod kernel {
     /// A zeroed frame of the pool, or zero when it is empty.
     pub fn zero_frame() -> u64 {
         with_current(|space| space.new_frame()).unwrap_or(0)
+    }
+
+    /// Copy one frame that the kernel owns to another.
+    pub fn copy_frame(from: u64, to: u64) {
+        with_current(|space| space.memory.copy_frame(from, to));
+    }
+
+    /// Copy a part of the memory of the process with this root, as far as the
+    /// process could read it. Returns the number of bytes.
+    pub fn read(root: u64, address: u64, output: &mut [u8]) -> usize {
+        with_current(|space| {
+            space.root = root;
+            let mut done = 0;
+            while let Some(rest) = output.get_mut(done..).filter(|rest| !rest.is_empty()) {
+                let from = address.saturating_add(done as u64);
+                if from >= USER_END || !space.accessible(from, 1, false) {
+                    break;
+                }
+                let Slot::Page(_, entry) = space.slot(from) else { break };
+                let at = from % PAGE;
+                let count = rest.len().min((PAGE - at) as usize);
+                let source = space.memory.alias(entry & FRAME) + at;
+                // SAFETY: the frame of a present page, seen through the direct
+                // map, and no more than the rest of it.
+                unsafe { core::ptr::copy_nonoverlapping(source as *const u8, rest.as_mut_ptr(), count) };
+                done += count;
+            }
+            done
+        })
+    }
+
+    pub fn free_pages() -> u64 {
+        with_current(|space| space.pool.free_count())
     }
 
     pub fn free_frame(frame: u64) {

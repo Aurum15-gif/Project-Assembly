@@ -419,6 +419,12 @@ pub(crate) fn enter_handler(signal: u32, action: SignalAction) -> u64 {
     }
 }
 
+/// Where the kernel has the blocked signals of the running thread.
+#[cfg(target_os = "none")]
+pub(super) fn mask_address() -> u64 {
+    core::ptr::addr_of!(SIGNAL_MASK) as u64
+}
+
 #[cfg(target_os = "none")]
 pub(crate) fn blocked() -> u64 {
     // SAFETY: the running process's own word.

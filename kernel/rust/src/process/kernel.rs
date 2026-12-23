@@ -3,6 +3,7 @@
 use super::fault::{self, Fault, SIGSEGV};
 use super::signal_frame::{information, places, SignalFrame, FRAME_SIZE};
 use super::*;
+use crate::syscall::mapping::Records;
 use crate::irq_frame::IrqFrame;
 use crate::mm::user_memory::{kernel as memory, Outcome, PAGE};
 use crate::syscall::{credentials, event_files, fd_table, itimer, nr, robust_list, rseq, sigaltstack, signal_state, terminal, plan_query::{kernel_user_range_readable, kernel_user_range_writable}, set_tid_address};
@@ -84,7 +85,6 @@ pub unsafe fn replace_memory(root: u64) {
         process.exit_signal = SIGCHLD;
     }
     table.return_memory();
-    crate::syscall::mapping::reset_private_mappings();
     // SAFETY: guaranteed by the caller.
     unsafe { memory::set_root(root) };
     if !table.memory_in_use(old) {
@@ -166,7 +166,7 @@ fn take_request() -> Request {
     value
 }
 
-fn time() -> u64 {
+pub fn time() -> u64 {
     // SAFETY: RDTSC only reads the processor's counter.
     unsafe { core::arch::x86_64::_rdtsc() }
 }
@@ -290,7 +290,11 @@ fn load(process: &Process, frame: &mut IrqFrame) {
 
 /// Forget all processes but the first, before a new program starts.
 pub fn reset() {
-    table().reset();
+    let table = table();
+    table.reset();
+    if let Some(first) = table.current_mut() {
+        first.started = time();
+    }
     itimer::reset();
     request(Request::None);
 }
@@ -321,20 +325,76 @@ pub fn maps_file(start: u64, end: u64) -> bool {
         || table().parked().any(|process| maps(if process.root == 0 { first_root() } else { process.root }))
 }
 
-/// Whether any living process retains a private VMA for this ext4 row.
-/// The current process keeps its table in kernel BSS; parked processes keep
-/// the same table at the saved per-process-state offset in their variables frame.
+/// Whether any living process runs the program in this file or has private
+/// mappings of it.
 pub fn maps_private_file(node_index: u16) -> bool {
-    if crate::syscall::mapping::has_private_file_mapping(node_index) {
-        return true;
-    }
-    let offset = crate::syscall::mapping::private_mappings_offset();
-    table().parked().any(|process| {
-        process.variables != 0 && {
-            let state = memory::alias(process.variables).wrapping_add(offset);
-            crate::syscall::mapping::has_private_file_mapping_at(node_index, state)
-        }
+    (0..PROCESSES).filter_map(|place| table().entry(place)).any(|process| {
+        process.alive() && records_of(&process).is_some_and(|records| records.use_file(node_index))
     })
+}
+
+/// The records of the running process. `None` if there is no memory for them.
+pub fn records() -> Option<&'static mut Records> {
+    let process = table().current_mut()?;
+    if process.records == 0 {
+        process.records = memory::zero_frame();
+    }
+    if process.records == 0 {
+        return None;
+    }
+    // SAFETY: the frame belongs to this process alone, zeros are valid records,
+    // and system calls run one at a time.
+    Some(unsafe { &mut *(memory::alias(process.records) as *mut Records) })
+}
+
+/// The records of any living process.
+pub fn records_of(process: &Process) -> Option<&'static Records> {
+    // SAFETY: as for `records`.
+    (process.records != 0).then(|| unsafe { &*(memory::alias(process.records) as *const Records) })
+}
+
+/// Copy what a living process has in one of the kernel's variables for each
+/// process or thread. `address` is that of the running one's.
+///
+/// # Safety
+/// The variable is plain data of this type.
+pub unsafe fn variable<T: Copy>(process: &Process, address: u64) -> Option<T> {
+    let of_thread = address!(kernel_user_process_state_start);
+    let of_process = address!(kernel_user_thread_state_end);
+    let end = address!(kernel_user_process_state_end);
+    if address < of_thread || address.checked_add(size_of::<T>() as u64)? > end {
+        return None;
+    }
+    let own = table().current();
+    let place = if address < of_process {
+        if process.thread == own.thread {
+            address
+        } else {
+            let registers = memory::alias(Some(process.registers).filter(|&frame| frame != 0)?);
+            registers + core::mem::offset_of!(Registers, variables) as u64 + (address - of_thread)
+        }
+    } else if process.pid == own.pid {
+        address
+    } else {
+        memory::alias(Some(process.variables).filter(|&frame| frame != 0)?) + (address - of_process)
+    };
+    // SAFETY: the variable lies in this copy, and its type is the caller's
+    // promise.
+    Some(unsafe { (place as *const T).read_unaligned() })
+}
+
+pub fn running() -> Process {
+    table().current()
+}
+
+/// The entry at a place in the table; see `Table::entry`.
+pub fn entry(place: usize) -> Option<Process> {
+    table().entry(place)
+}
+
+/// See `Table::find_listed`.
+pub fn listed(thread: u32) -> Option<Process> {
+    table().find_listed(thread)
 }
 
 /// The working directories of the processes that are not running.
@@ -914,6 +974,7 @@ fn end_all(table: &mut Table) {
         if !process_goes_on {
             memory::free_frame(thread.variables);
             memory::free_frame(thread.descriptors);
+            memory::free_frame(thread.records);
         }
         memory::free_frame(thread.registers);
     }
@@ -941,6 +1002,7 @@ fn end(table: &mut Table, running: &Process, status: u32) {
     memory::free_frame(running.registers);
     memory::free_frame(running.variables);
     memory::free_frame(running.descriptors);
+    memory::free_frame(running.records);
     if let Some(group) = terminal::leader_ended(running.pid) {
         const SIGHUP: u32 = 1;
         const SIGCONT: u32 = 18;
@@ -1007,14 +1069,18 @@ pub fn create(frame: &IrqFrame) -> i64 {
     let own = table.current();
     let mut child = Process { pid: if thread { own.pid } else { 0 }, ..Process::NONE };
     child.registers = memory::zero_frame();
-    (child.variables, child.descriptors) = if thread {
-        (own.variables, own.descriptors)
+    child.started = time();
+    [child.variables, child.descriptors, child.records] = if thread {
+        [own.variables, own.descriptors, own.records]
     } else {
-        (memory::zero_frame(), memory::zero_frame())
+        [memory::zero_frame(), memory::zero_frame(), memory::zero_frame()]
     };
     let root = if borrowed { Some(own.root) } else { memory::copy_space() };
     let pid = match root {
-        Some(root) if child.registers != 0 && child.variables != 0 && child.descriptors != 0 => {
+        Some(root) if child.registers != 0 && child.variables != 0 && child.descriptors != 0 && child.records != 0 => {
+            if !thread {
+                memory::copy_frame(own.records, child.records);
+            }
             child.root = root;
             child.exit_signal = if !thread && flags & CLONE_SIGNAL <= 64 { (flags & CLONE_SIGNAL) as u32 } else { 0 };
             publish(&mut child);
@@ -1030,6 +1096,7 @@ pub fn create(frame: &IrqFrame) -> i64 {
         if !thread {
             memory::free_frame(child.variables);
             memory::free_frame(child.descriptors);
+            memory::free_frame(child.records);
         }
         return ENOMEM;
     };
@@ -1096,7 +1163,10 @@ fn prepare_to_switch(table: &mut Table) -> bool {
     if process.descriptors == 0 {
         process.descriptors = memory::zero_frame();
     }
-    process.registers != 0 && process.variables != 0 && process.descriptors != 0
+    if process.records == 0 {
+        process.records = memory::zero_frame();
+    }
+    process.registers != 0 && process.variables != 0 && process.descriptors != 0 && process.records != 0
 }
 
 const WNOHANG: u32 = 1;

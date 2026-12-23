@@ -1,4 +1,4 @@
-# Device lookup in `/sys`
+# Device lookup in `/sys`, and `/proc`
 
 `kernel/rust/src/syscall/system_files.rs` shows the devices the way Linux does,
 so that libudev and libdrm find them. It always comes before a directory `/sys`
@@ -33,23 +33,43 @@ does. Each socket holds 16 KiB; when a message does not fit, the listener gets
 `packet_filter.rs`) can drop or shorten messages; it cannot ask for facts outside
 the message.
 
-`statfs` and `fstatfs` tell `/sys`, `/dev` and the disk apart, which libudev
+`statfs` and `fstatfs` tell `/sys`, `/proc`, `/dev` and the disk apart, which libudev
 checks. For the disk they read the free space from its superblock.
 
 A path like `sys/class` works from the root directory and from descriptors of it.
-A link on the disk may lead to a file or directory in `/sys`, `/dev`, `/proc/net`
-or `/proc/self/fd`, if it is the last part of the path and holds an absolute path.
+A link on the disk may lead to a file or directory in `/sys`, `/dev` or `/proc`,
+if it is the last part of the path and holds an absolute path.
 This is looked up only after the disk did not find a path, so only paths that do
 not exist take longer: the disk is asked a second time.
 
 Descriptors opened with `O_PATH` exist for directories of the disk and for
-everything in `/sys`; they give no right to read.
+everything in `/sys` and `/proc`; they give no right to read.
+
+## Programs and the computer in `/proc`
+
+`kernel/rust/src/syscall/proc_files.rs` makes up `/proc` in the format of Linux. It
+is always there, and nothing in it can be changed.
+
+- `/proc/PID` and `/proc/PID/task/TID` have `cmdline`, `comm`, `cwd`, `environ`,
+  `exe`, `fd`, `maps`, `mountinfo`, `mounts`, `root`, `stat`, `statm` and `status`.
+  `self` and `thread-self` lead to those of the caller.
+- `cpuinfo`, `filesystems`, `meminfo`, `mounts`, `stat` and `uptime` are about the
+  whole computer. `cpuinfo` shows one processor, because programs run on one.
+- `net` has the name servers ([NETWORK.md](NETWORK.md)).
+
+Only the same user and root can see the memory, environment, open files and
+directories of a program. Processor time is not counted, so it is always zero.
+`maps` can also show ranges without any rights that the program did not ask for.
+The links `exe`, `cwd`, `root` and those in `fd` lead to the open file itself, even
+when its name is gone; a path cannot go on behind them, as in
+`/proc/self/cwd/file`.
 
 ## Latency
 
 Programs look devices up when they start, not while they draw or read input. Any
 other absolute path is recognized by its second letter, or its third or fourth,
 so a system call with a path takes a few nanoseconds longer by estimate; this has
-not been measured. `/sys` keeps no thread, timer or interrupt. News are copied to
+not been measured. `/proc` keeps no copies: each read makes the text again. To read
+`maps` in parts, the kernel remembers where the last read ended. `/sys` and `/proc` keep no thread, timer or interrupt. News are copied to
 their listeners in the system call that sends them, so nothing waits in between;
 they do not carry input.

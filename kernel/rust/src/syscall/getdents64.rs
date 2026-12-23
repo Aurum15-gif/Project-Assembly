@@ -203,15 +203,15 @@ fn list_system_files(directory: usize, position: u64, output: u64, room: u64) ->
 /// Store the entries from a position. `entry` tells the inode, type and name of
 /// the one at a position, or that nothing is shown there, or that it is the end.
 #[cfg(not(test))]
-fn list(
+fn list<Name: AsRef<[u8]>>(
     mut position: u64, output: u64, room: u64,
-    entry: impl Fn(u64) -> Option<Option<(u32, u8, &'static [u8])>>,
+    entry: impl Fn(u64) -> Option<Option<(u32, u8, Name)>>,
 ) -> (u64, Result<u64, i64>) {
     let mut written = 0;
     while let Some(shown) = entry(position) {
         if let Some((inode, kind, name)) = shown {
             let address = output.wrapping_add(written);
-            match store_entry(address, room - written, inode, position + 1, kind, name) {
+            match store_entry(address, room - written, inode, position + 1, kind, name.as_ref()) {
                 Ok(bytes) => written += bytes,
                 Err(error) => return (position, if written == 0 { Err(error) } else { Ok(written) }),
             }

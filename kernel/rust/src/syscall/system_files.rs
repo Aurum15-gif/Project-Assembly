@@ -4,8 +4,11 @@
 //! Every directory, file and link is a row of one table. A link holds the row
 //! that it leads to, and its text is made from that, so the two always agree.
 //! All links lead to directories that are not links themselves.
+//!
+//! The rest of `/proc` has rows as well, which `proc_files` makes up.
 
 use super::input::{self, DEVICES};
+use super::proc_files;
 #[cfg(not(test))]
 use super::{access, devices, event_files, fd_table, plan_query};
 
@@ -18,7 +21,7 @@ const EACCES: i64 = -13;
 #[cfg(not(test))]
 const EISDIR: i64 = -21;
 
-const NAME_BYTES: usize = 20;
+pub(super) const NAME_BYTES: usize = 20;
 /// The longest path that is recognized, with its NUL.
 #[cfg(not(test))]
 const LONGEST: usize = 256;
@@ -37,7 +40,7 @@ const FILE_BYTES: u64 = 4096;
 
 /// What a file tells. The number is that of a keyboard or mouse.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Text {
+pub(super) enum Text {
     /// The settings from the network, as Linux writes them.
     Network,
     FrameBuffer,
@@ -51,13 +54,17 @@ enum Text {
     Ability(u8, u8),
     /// Special abilities, such as being a touchpad.
     Properties(u8),
+    /// A file of `proc_files`.
+    Process,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Body {
+pub(super) enum Body {
     Directory,
     /// Leads to this row.
-    Link(u8),
+    Link(usize),
+    /// A link of `/proc` that leads to a file which is open.
+    Opened,
     File(Text),
 }
 
@@ -93,7 +100,7 @@ const fn numbered(parent: usize, short: &[u8], number: usize, body: Body) -> Ite
 }
 
 const fn link(row: usize) -> Body {
-    Body::Link(row as u8)
+    Body::Link(row)
 }
 
 // The rows that other rows name.
@@ -194,10 +201,19 @@ const fn table() -> [Item; ITEMS] {
 static TABLE: [Item; ITEMS] = table();
 
 fn body(row: usize) -> Option<Body> {
+    if proc_files::owns(row) {
+        return Some(proc_files::body(row));
+    }
     TABLE.get(row).map(|item| item.body)
 }
 
 fn parent(row: usize) -> usize {
+    if proc_files::owns(row) {
+        return proc_files::parent(row);
+    }
+    if row == PROC_NET {
+        return proc_files::TOP;
+    }
     TABLE.get(row).map_or(ROOT, |item| usize::from(item.parent))
 }
 
@@ -205,20 +221,104 @@ fn name(row: usize) -> &'static [u8] {
     TABLE.get(row).and_then(|item| item.name.split(|&byte| byte == 0).next()).unwrap_or(&[])
 }
 
+/// The name of an entry in a directory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Name {
+    bytes: [u8; NAME_BYTES],
+    length: usize,
+}
+
+impl Name {
+    /// Names are not longer than this has room for.
+    pub(super) fn new(text: &[u8]) -> Self {
+        let mut bytes = [0; NAME_BYTES];
+        for (slot, byte) in bytes.iter_mut().zip(text) {
+            *slot = *byte;
+        }
+        Self { bytes, length: text.len().min(NAME_BYTES) }
+    }
+
+    pub(super) fn number(number: u32) -> Self {
+        let mut line = Line::<NAME_BYTES>::EMPTY;
+        line.push_number(number.into(), 10);
+        Self::new(line.text())
+    }
+}
+
+impl AsRef<[u8]> for Name {
+    fn as_ref(&self) -> &[u8] {
+        self.bytes.get(..self.length).unwrap_or(&[])
+    }
+}
+
+/// Takes a text from its start, and gives a program the part that it reads.
+#[cfg(not(test))]
+pub(super) struct Output {
+    position: u64,
+    /// The length of what was pushed so far.
+    told: u64,
+    buffer: u64,
+    room: u64,
+    given: u64,
+    failed: bool,
+}
+
+#[cfg(not(test))]
+impl Output {
+    pub fn new(position: u64, buffer: u64, room: u64) -> Self {
+        Self { position, told: 0, buffer, room, given: 0, failed: false }
+    }
+
+    pub fn position(&self) -> u64 {
+        self.position
+    }
+
+    pub fn told(&self) -> u64 {
+        self.told
+    }
+
+    /// Whether nothing more is needed.
+    pub fn is_full(&self) -> bool {
+        self.failed || self.given == self.room
+    }
+
+    /// Leave out up to this many bytes, as far as the program does not read
+    /// them. Returns their number.
+    pub fn pass(&mut self, bytes: u64) -> u64 {
+        let passed = self.position.saturating_sub(self.told).min(bytes);
+        self.told += passed;
+        passed
+    }
+
+    pub fn push(&mut self, text: &[u8]) {
+        let passed = self.pass(text.len() as u64) as usize;
+        let text = text.get(passed..).unwrap_or(&[]);
+        self.told += text.len() as u64;
+        match give(text, self.buffer.wrapping_add(self.given), self.room - self.given) {
+            count @ 0.. => self.given += count as u64,
+            _ => self.failed = true,
+        }
+    }
+
+    pub fn finish(&self) -> Result<u64, i64> {
+        if self.failed && self.given == 0 { Err(EFAULT) } else { Ok(self.given) }
+    }
+}
+
 /// The text of a file or link.
-struct Line<const MOST: usize = LINE_BYTES> {
+pub(super) struct Line<const MOST: usize = LINE_BYTES> {
     bytes: [u8; MOST],
     length: usize,
 }
 
 impl<const MOST: usize> Line<MOST> {
-    const EMPTY: Self = Self { bytes: [0; MOST], length: 0 };
+    pub const EMPTY: Self = Self { bytes: [0; MOST], length: 0 };
 
-    fn text(&self) -> &[u8] {
+    pub fn text(&self) -> &[u8] {
         self.bytes.get(..self.length).unwrap_or(&[])
     }
 
-    fn push(&mut self, text: &[u8]) {
+    pub fn push(&mut self, text: &[u8]) {
         for &byte in text {
             if let Some(slot) = self.bytes.get_mut(self.length) {
                 *slot = byte;
@@ -227,13 +327,23 @@ impl<const MOST: usize> Line<MOST> {
         }
     }
 
-    fn push_number(&mut self, number: u64, base: u64) {
+    pub fn push_number(&mut self, number: u64, base: u64) {
         const DIGITS: &[u8; 16] = b"0123456789abcdef";
         if number >= base {
             self.push_number(number / base, base);
         }
         if let Some(&digit) = DIGITS.get((number % base) as usize) {
             self.push(&[digit]);
+        }
+    }
+
+    /// Add a number with zeros in front to at least this many digits.
+    pub fn push_padded(&mut self, number: u64, base: u64, digits: u32) {
+        if digits > 1 && number < base.saturating_pow(digits - 1) {
+            self.push(b"0");
+            self.push_padded(number, base, digits - 1);
+        } else {
+            self.push_number(number, base);
         }
     }
 
@@ -261,6 +371,7 @@ fn file_text(text: Text, keyboard: bool) -> Line {
     let name = name.strip_suffix(b"\0").unwrap_or(name);
     match text {
         Text::Network => push_network(&mut line),
+        Text::Process => {}
         Text::FrameBuffer => {
             line.push(b"DRIVER=simple-framebuffer\nMODALIAS=platform:simple-framebuffer\n");
         }
@@ -393,7 +504,7 @@ fn news(row: usize, asked: &[u8], by_program: bool, number: u64, description: &[
     let device = parent(row);
     let subsystem = (0..ITEMS).find_map(|row| match body(row) {
         Some(Body::Link(target)) if parent(row) == device && name(row) == b"subsystem" => {
-            Some(usize::from(target))
+            Some(target)
         }
         _ => None,
     });
@@ -447,7 +558,25 @@ fn news(row: usize, asked: &[u8], by_program: bool, number: u64, description: &[
     if line.length == NEWS_BYTES { Err(ENOMEM) } else { Ok(line) }
 }
 
-/// Follow a path from a row. `None` if it leads out of `/sys`.
+/// Add the absolute path of a row.
+#[cfg(target_os = "none")]
+pub(super) fn push_path(line: &mut Line, row: usize) {
+    if proc_files::owns(row) {
+        return proc_files::push_way(line, row);
+    }
+    let mut above = row;
+    while above != ROOT && above != PROC_NET {
+        above = parent(above);
+    }
+    line.push(if above == ROOT { b"/sys" } else { b"/proc/net" });
+    if row != above {
+        line.push(b"/");
+        push_way(line, row);
+    }
+}
+
+/// Follow a path from a row. `None` if it leads out of `/sys` and `/proc`.
+/// Nothing is found behind the links to open files.
 fn walk(
     start: usize, path: &[u8], follow: bool, there: impl Fn(usize) -> bool,
 ) -> Option<Result<usize, i64>> {
@@ -462,7 +591,7 @@ fn walk(
             return Some(Err(ENOTDIR));
         }
         if part == b".." {
-            if row == ROOT || row == PROC_NET {
+            if row == ROOT || row == proc_files::TOP {
                 return None;
             }
             row = parent(row);
@@ -471,9 +600,17 @@ fn walk(
         let is_child = |&child: &usize| {
             child != ROOT && child != PROC_NET && parent(child) == row && name(child) == part && there(child)
         };
-        let Some(child) = (0..ITEMS).find(is_child) else { return Some(Err(ENOENT)) };
+        let child = if !proc_files::owns(row) {
+            (0..ITEMS).find(is_child)
+        } else if row == proc_files::TOP && part == b"net" {
+            Some(PROC_NET)
+        } else {
+            proc_files::child(row, part)
+        };
+        let Some(child) = child else { return Some(Err(ENOENT)) };
         row = match body(child) {
-            Some(Body::Link(target)) if follow || slash || next.is_some() => usize::from(target),
+            Some(Body::Link(target)) if follow || slash || next.is_some() => target,
+            Some(Body::Opened) if slash || next.is_some() => return Some(Err(ENOENT)),
             _ => child,
         };
     }
@@ -483,10 +620,9 @@ fn walk(
     Some(Ok(row))
 }
 
-/// The row where a path starts that begins with `sys` or `proc/net`, and the
-/// rest of the path.
+/// The row where a path starts that begins with `sys` or `proc`, and the rest of
+/// the path.
 fn start(mut path: &[u8]) -> Option<(usize, &[u8])> {
-    let mut in_proc = false;
     loop {
         while let [b'/', rest @ ..] = path {
             path = rest;
@@ -495,9 +631,8 @@ fn start(mut path: &[u8]) -> Option<(usize, &[u8])> {
         let rest = path.get(end..)?;
         match path.get(..end)? {
             b"." => path = rest,
-            b"sys" if !in_proc => return Some((ROOT, rest)),
-            b"net" if in_proc => return Some((PROC_NET, rest)),
-            b"proc" if !in_proc => (path, in_proc) = (rest, true),
+            b"sys" => return Some((ROOT, rest)),
+            b"proc" => return Some((proc_files::TOP, rest)),
             _ => return None,
         }
     }
@@ -513,7 +648,7 @@ fn may_lead_here(absolute: bool, offset: usize, byte: u8) -> bool {
         (false, 0) => matches!(byte, b's' | b'p'),
         (false, 1) => matches!(byte, b'y' | b'r'),
         (false, 2) => matches!(byte, b's' | b'o'),
-        (false, 3) => matches!(byte, b'/' | b'c'),
+        (false, 3) => matches!(byte, b'/' | b'c' | 0),
         _ => true,
     }
 }
@@ -521,6 +656,9 @@ fn may_lead_here(absolute: bool, offset: usize, byte: u8) -> bool {
 /// Whether the computer has what this row is about.
 #[cfg(not(test))]
 fn is_there(row: usize) -> bool {
+    if proc_files::owns(row) {
+        return true;
+    }
     match row.checked_sub(INPUTS) {
         Some(place) => event_files::is_keyboard(place / PER_INPUT).is_some(),
         None => row < FRAME_BUFFER || row >= PROC_NET || event_files::has_screen(),
@@ -547,7 +685,7 @@ pub fn named(path: &[u8]) -> Option<Result<usize, i64>> {
 }
 
 /// The row that a path of the caller names. `None` if the path does not lead to
-/// `/sys` or `/proc/net`, so that the disk has to look for it.
+/// `/sys` or `/proc`, so that the disk has to look for it.
 #[cfg(not(test))]
 pub fn lookup(dirfd: i32, path: u64, follow: bool) -> Option<Result<usize, i64>> {
     let mut bytes = [0u8; LONGEST];
@@ -604,9 +742,15 @@ pub fn open(row: usize, flags: u32) -> i64 {
         Some(Body::Directory) if !only_path && flags & (O_ACCMODE | O_TRUNC) != 0 => return EISDIR,
         Some(Body::Directory) => {}
         _ if flags & O_DIRECTORY != 0 => return ENOTDIR,
-        Some(Body::Link(_)) if !only_path => return ELOOP,
+        Some(Body::Link(_) | Body::Opened) if !only_path => return ELOOP,
         Some(Body::File(_)) if !only_path && changes => return EACCES,
         _ => {}
+    }
+    if proc_files::owns(row) && !only_path {
+        let denied = proc_files::permission(row);
+        if denied != 0 {
+            return denied;
+        }
     }
     let kept = if only_path { O_CLOEXEC } else { O_CLOEXEC | O_NONBLOCK };
     event_files::open_system_file(row, only_path, flags & O_ACCMODE, flags & kept)
@@ -646,6 +790,7 @@ fn give(text: &[u8], buffer: u64, room: u64) -> i64 {
 pub fn read(row: usize, position: &mut u64, buffer: u64, room: u64) -> i64 {
     const EBADF: i64 = -9;
     let text = match body(row) {
+        Some(Body::File(Text::Process)) => return proc_files::read(row, position, buffer, room),
         Some(Body::File(text)) => text,
         Some(Body::Directory) => return EISDIR,
         _ => return EBADF,
@@ -719,8 +864,16 @@ fn tell(row: usize, asked: &[u8], by_program: bool, description: &[u8]) -> Resul
 pub fn read_link(row: usize, buffer: u64, room: u64) -> i64 {
     const EINVAL: i64 = -22;
     match body(row) {
-        Some(Body::Link(target)) => {
-            give(link_text(parent(row), usize::from(target)).text(), buffer, room)
+        Some(Body::Link(_)) if proc_files::owns(row) => {
+            let mut line = Line::EMPTY;
+            proc_files::push_link(row, &mut line);
+            give(line.text(), buffer, room)
+        }
+        Some(Body::Link(target)) => give(link_text(parent(row), target).text(), buffer, room),
+        Some(Body::Opened) => {
+            let mut output = Output::new(0, buffer, room);
+            let result = proc_files::push_opened(row, &mut output);
+            result.and(output.finish()).map_or_else(|error| error, |length| length as i64)
         }
         _ => EINVAL,
     }
@@ -730,12 +883,24 @@ pub fn read_link(row: usize, buffer: u64, room: u64) -> i64 {
 /// else can be written.
 #[cfg(not(test))]
 pub fn permission(row: usize, requested: u32) -> i64 {
+    if proc_files::owns(row) {
+        let denied = proc_files::permission(row);
+        if denied != 0 {
+            return denied;
+        }
+        // The owner can use what only the owner can.
+        let allowed = mode(row) >> 6 & 7;
+        return if requested & !allowed != 0 { EACCES } else { 0 };
+    }
     let allowed = mode(row) & 7 | if is_description(row) && is_root() { 2 } else { 0 };
     if requested & !allowed != 0 { EACCES } else { 0 }
 }
 
 #[cfg(not(test))]
 pub fn mode(row: usize) -> u32 {
+    if proc_files::owns(row) {
+        return proc_files::mode(row);
+    }
     match body(row) {
         Some(Body::Link(_)) => 0o120777,
         Some(Body::File(_)) if is_description(row) => 0o100644,
@@ -746,25 +911,55 @@ pub fn mode(row: usize) -> u32 {
 
 #[cfg(not(test))]
 pub fn size(row: usize) -> u64 {
-    if matches!(body(row), Some(Body::File(_))) { FILE_BYTES } else { 0 }
+    if !proc_files::owns(row) && matches!(body(row), Some(Body::File(_))) { FILE_BYTES } else { 0 }
+}
+
+/// The user and the group.
+#[cfg(not(test))]
+pub fn owner(row: usize) -> (u32, u32) {
+    if proc_files::owns(row) { proc_files::owner(row) } else { (0, 0) }
+}
+
+/// The number of the file system.
+#[cfg(not(test))]
+pub fn file_system(row: usize) -> u64 {
+    if proc_files::owns(row) || row == PROC_NET || parent(row) == PROC_NET { 2 } else { 1 }
+}
+
+/// Whether the row is a link that leads to an open file.
+#[cfg(not(test))]
+pub fn is_opened(row: usize) -> bool {
+    matches!(body(row), Some(Body::Opened))
 }
 
 #[cfg(not(test))]
 pub fn inode(row: usize) -> u32 {
-    FIRST_INODE + row as u32
+    if proc_files::owns(row) { row as u32 } else { FIRST_INODE + row as u32 }
 }
 
 /// The entry of a directory at this position: its row and name, or nothing that
 /// the directory shows. `None` after the last one.
 #[cfg(not(test))]
-pub fn entry(directory: usize, position: u64) -> Option<Option<(usize, &'static [u8])>> {
+pub fn entry(directory: usize, position: u64) -> Option<Option<(usize, Name)>> {
+    if directory == proc_files::TOP {
+        // `net` comes after the others.
+        const LAST: u64 = 1 << 20;
+        return match proc_files::entry(directory, position) {
+            None if position < LAST => Some(None),
+            None if position == LAST => Some(Some((PROC_NET, Name::new(b"net")))),
+            entry => entry,
+        };
+    }
+    if proc_files::owns(directory) {
+        return proc_files::entry(directory, position);
+    }
     match position {
-        0 => Some(Some((directory, &b"."[..]))),
-        1 => Some(Some((parent(directory), &b".."[..]))),
+        0 => Some(Some((directory, Name::new(b".")))),
+        1 => Some(Some((parent(directory), Name::new(b"..")))),
         _ => {
             let row = usize::try_from(position - 2).ok().filter(|&row| row < ITEMS)?;
             let shown = row != ROOT && row != PROC_NET && parent(row) == directory && is_there(row);
-            Some(shown.then(|| (row, name(row))))
+            Some(shown.then(|| (row, Name::new(name(row)))))
         }
     }
 }
@@ -800,18 +995,47 @@ mod tests {
             let row = walk(top, rest, true, |_| true).unwrap().unwrap();
             assert_eq!(body(row), Some(Body::File(Text::Network)));
         }
-        for path in [&b"/proc"[..], b"/proc/self/fd", b"/net/pnp", b"/proc/sys", b"/proc/proc/net"] {
+        for path in [&b"/net/pnp"[..], b"/procs", b"/", b"/process/net"] {
             assert_eq!(start(path), None);
         }
+        assert_eq!(all(b"/proc", true), Some(Err(ENOENT)));
         assert_eq!(start(b"/sys/class"), Some((ROOT, &b"/class"[..])));
         assert_eq!(all(b"/net", true), Some(Err(ENOENT)));
         assert_eq!(file_text(Text::Network, false).text(), b"#PROTO: DHCP\nnameserver 10.0.2.3\n");
     }
 
     #[test]
+    fn processes_are_reached_through_proc() {
+        let find = |path: &[u8], follow| {
+            let (top, rest) = start(path).unwrap();
+            walk(top, rest, follow, |_| true)
+        };
+        let own = find(b"/proc/1", true);
+        assert_eq!(find(b"/proc/self", true), own);
+        assert_eq!(find(b"/proc/self/", false), own);
+        assert_ne!(find(b"/proc/self", false), own);
+        assert_eq!(find(b"/proc/net/../self/task/../maps", true), find(b"/proc/1/maps", true));
+        assert_eq!(find(b"/proc/thread-self/fd/3/", true), Some(Err(ENOENT)));
+        assert_eq!(find(b"/proc/self/comm/", true), Some(Err(ENOTDIR)));
+        assert_eq!(find(b"/proc/../sys", true), None);
+        assert_eq!(body(find(b"/proc/self/exe", true).unwrap().unwrap()), Some(Body::Opened));
+    }
+
+    #[test]
+    fn numbers_get_zeros_in_front() {
+        let mut line = Line::<20>::EMPTY;
+        for (number, digits) in [(0, 3), (0x7f, 2), (0x123, 2), (5, 1)] {
+            line.push_padded(number, 16, digits);
+            line.push(b" ");
+        }
+        assert_eq!(line.text(), b"000 7f 123 5 ");
+        assert_eq!(Name::number(1023).as_ref(), b"1023");
+    }
+
+    #[test]
     fn the_last_link_is_only_followed_when_asked() {
         let link = all(b"/class/drm/card0", false).unwrap().unwrap();
-        assert_eq!(body(link), Some(Body::Link(CARD as u8)));
+        assert_eq!(body(link), Some(Body::Link(CARD)));
         assert_eq!(all(b"/class/drm/card0/", false), Some(Ok(CARD)));
     }
 
@@ -828,7 +1052,6 @@ mod tests {
     fn the_text_of_every_link_leads_to_its_target() {
         for row in 0..ITEMS {
             if let Some(Body::Link(target)) = body(row) {
-                let target = usize::from(target);
                 assert_eq!(body(target), Some(Body::Directory));
                 let line = link_text(parent(row), target);
                 assert_eq!(walk(parent(row), line.text(), false, |_| true), Some(Ok(target)));

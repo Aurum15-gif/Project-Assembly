@@ -431,7 +431,7 @@ are Rust; the scheduler quantum remains zero in the current task model.
 `fork`, `vfork` and the process forms of `clone` create processes
 (`kernel/rust/src/process.rs`, [docs/ELF_LOADER.md](docs/ELF_LOADER.md)). A
 child gets its parent's memory, of which a page is copied when one of them writes to it, or borrows it until it ends
-after `vfork`, and shares the open files. Up to 64 processes take turns on the
+after `vfork`, and shares the open files. Up to 1024 threads take turns on the
 boot processor whenever a system call waits or yields, or a turn of about ten
 milliseconds is over; the local APIC timer interrupts programs that make no
 system calls. `wait4` and `waitid`
@@ -575,7 +575,7 @@ them, so each is built with the first item that does:
   back. Still missing:
   growing a shared mapping with `mremap`; processes that use the same program or
   library each have their own copy of the pages they use; a program's file can be
-  overwritten while it runs, and pages not read yet then have the new contents. A process that has more than 41 private file mappings cannot grow
+  overwritten while it runs, and pages not read yet then have the new contents. A process that has more than 288 private file mappings cannot grow
   the others, and `MADV_DONTNEED` keeps their contents.
 - **Processes:** `execve` of non-PIE dynamic programs and of set-user-ID
   files with their owner's rights;
@@ -585,12 +585,13 @@ them, so each is built with the first item that does:
 - **Signals and terminals:** stopping and continuing processes (job control),
   the timers of `setitimer` that count processor time, `int3` as `SIGTRAP`.
 - **`/dev`, `/proc`, `/sys`:** `ptmx`, changing the working directory to
-  `/dev/input` or `/dev/dri`; `/proc/self`, per-PID directories, `mounts`, `cpuinfo`, `meminfo`
-  and `stat`; `/sys` beyond the screen and input devices, and changing the
-  working directory to it; `mount` for all three; opening files with `O_PATH`
-  that are not directories, except in `/sys`.
-- **Extended attributes:** the calls that take a path fail with `ENOENT` even when
-  the file exists, so `ls -l` complains.
+  `/dev/input` or `/dev/dri`; in `/proc` ([docs/SYS.md](docs/SYS.md)) used processor
+  time, `oom_score_adj`, `cgroup`, `ns` and `sys`; `/sys` beyond the screen and input
+  devices; changing the working directory to `/proc` or `/sys`, and paths that go on
+  behind links such as `/proc/self/cwd`; `mount` for all three; opening files with `O_PATH`
+  that are not directories, except in `/sys` and `/proc`.
+- **Files:** extended attributes (no file has any), and locks on parts of files
+  (`fcntl`), which databases such as SQLite use.
 - **Threads and futex:** `clone3`, futexes with priority inheritance, wake-ups
   for `futex_waitv` and `futex_requeue`, user and group ids of a single thread.
 - **ext4 writes that change size:** create, extend and truncate files on disk
@@ -616,8 +617,7 @@ Programs look up the screen, keyboards and mice in `/sys`
 ([docs/SYS.md](docs/SYS.md)), and a netlink socket carries news about them, with
 filters. Debian's udev service runs and marks input devices as keyboards and mice
 for compositors (`make debian-test`). A device file can be opened with `O_PATH`,
-and `/proc/self/fd/N` leads to an open file; except for `/proc/net/pnp` the rest of `/proc` is missing, and
-so is `O_PATH` for ordinary files.
+and `/proc/self/fd/N` leads to an open file; `O_PATH` for ordinary files is missing.
 
 The Wayland compositor weston runs with software drawing, as root, and shows the
 window of a program that keeps drawing (`make debian-test` looks at the screen).
@@ -643,6 +643,10 @@ programs about the network card.
 it has not been tried.
 
 ### 4. Firefox
+
+Without a window and without its sandbox, Firefox 136 draws a page into a picture
+file; no automatic test covers this yet. Missing: a window in weston, a page from the
+network, the sandbox (`seccomp`, user namespaces), and the locks on files from item 1.
 
 **Test:** Firefox loads a page in QEMU (virtio-gpu, software rendering).
 
