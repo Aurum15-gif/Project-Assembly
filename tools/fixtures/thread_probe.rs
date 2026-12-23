@@ -53,6 +53,11 @@ const PAUSE: u64 = 34;
 const FTRUNCATE: u64 = 77;
 const UNLINK: u64 = 87;
 const MEMFD_CREATE: u64 = 319;
+const GETPPID: u64 = 110;
+const TIMES: u64 = 100;
+const SETUID: u64 = 105;
+const PRCTL: u64 = 157;
+const SECCOMP: u64 = 317;
 const MPROTECT: u64 = 10;
 const FCNTL: u64 = 72;
 const FCHMOD: u64 = 91;
@@ -1137,6 +1142,112 @@ fn wait_forever() -> ! {
     exit(86)
 }
 
+/// One step of a filter: code, the steps to skip if true or not, and a value.
+type Step = (u16, u8, u8, u32);
+
+const ALLOWED: u32 = 0x7fff_0000;
+
+/// Give the system call `number` this answer and allow all others.
+fn restrict(number: u64, answer: u32, flags: u64) -> i64 {
+    let steps: [Step; 4] =
+        [(0x20, 0, 0, 0), (0x15, 0, 1, number as u32), (6, 0, 0, answer), (6, 0, 0, ALLOWED)];
+    let program = [4, steps.as_ptr() as u64];
+    call(SECCOMP, [1, flags, program.as_ptr() as u64, 0, 0, 0])
+}
+
+/// How a child ends that does this.
+fn status_of(child: fn() -> !) -> u32 {
+    let pid = call(FORK, [0; 6]);
+    if pid == 0 {
+        child();
+    }
+    let mut status = 1u32;
+    require(call(WAIT4, [pid as u64, &raw mut status as u64, 0, 0, 0, 0]) == pid, 201);
+    status
+}
+
+/// A filter stopped a call. Look at what the kernel says about it, and give
+/// the call another result.
+extern "sysv64" fn answer_call(signal: u64, info: *const i32, context: *mut u64) {
+    // SAFETY: the kernel passes a `siginfo_t` and a `ucontext_t`, whose words
+    // 18 and 21 are RAX and RIP.
+    unsafe {
+        let info = core::slice::from_raw_parts(info, 8);
+        require(signal == 31 && info[..3] == [31, 5, 1], 202);
+        require(info[6] == SCHED_YIELD as i32 && info[7] as u32 == 0xc000_003e, 203);
+        let address = info[4] as u32 as u64 | (info[5] as u64) << 32;
+        require(address == context.add(21).read() && context.add(18).read() == SCHED_YIELD, 204);
+        context.add(18).write(4242);
+    }
+}
+
+extern "sysv64" fn call_at_gate() -> ! {
+    futex(&GATE, WAIT, 0, [0; 3]);
+    require(call(GETPPID, [0; 6]) == -7, 205);
+    end_thread()
+}
+
+/// Filters decide about the system calls of a program and of what it starts.
+fn check_restrictions() -> ! {
+    const DENY: u32 = 0x0005_0000;
+    const TRAP: u32 = 0x0003_0000;
+    const KILL_PROCESS: u32 = 0x8000_0000;
+    const SA_SIGINFO: u64 = 4;
+    const EVERY_THREAD: u64 = 1;
+    const NO_NEW_PRIVS: u64 = 38;
+    const GET_MODE: u64 = 21;
+    // An ordinary user first has to do without programs that give more rights.
+    let ordinary = status_of(|| {
+        require(call(SETUID, [1000, 0, 0, 0, 0, 0]) == 0, 206);
+        require(restrict(GETPPID, DENY | 7, 0) == -13, 207);
+        require(call(PRCTL, [NO_NEW_PRIVS, 1, 0, 0, 0, 0]) == 0, 208);
+        require(restrict(GETPPID, DENY | 7, 0) == 0 && number(GETPPID) as i64 == -7, 209);
+        exit(0)
+    });
+    require(ordinary == 0, 210);
+    let strict = status_of(|| {
+        require(call(PRCTL, [22, 1, 0, 0, 0, 0]) == 0, 211);
+        call(WRITE, [1, 0, 0, 0, 0, 0]);
+        end_thread()
+    });
+    require(strict == 99 << 8, 212);
+    let too_much = status_of(|| {
+        call(PRCTL, [22, 1, 0, 0, 0, 0]);
+        number(GETPID);
+        exit(0)
+    });
+    require(too_much == 9, 213);
+
+    require(call(SECCOMP, [1, 0, 0, 0, 0, 0]) == -14, 214);
+    require(call(PRCTL, [GET_MODE, 0, 0, 0, 0, 0]) == 0, 215);
+    start(0, call_at_gate);
+    require(restrict(GETPPID, DENY | 7, EVERY_THREAD) == 0, 216);
+    require(call(PRCTL, [GET_MODE, 0, 0, 0, 0, 0]) == 2, 217);
+    GATE.store(1, SeqCst);
+    futex(&GATE, WAKE, 1, [0; 3]);
+    join(0);
+    require(status_of(|| exit(-call(GETPPID, [0; 6]) as u64)) == 7 << 8, 218);
+
+    let action = [answer_call as *const () as u64, SA_RESTORER | SA_SIGINFO, restorer as *const () as u64, 0];
+    require(call(RT_SIGACTION, [31, action.as_ptr() as u64, 0, 8, 0, 0]) == 0, 219);
+    require(restrict(SCHED_YIELD, TRAP | 5, 0) == 0 && number(SCHED_YIELD) == 4242, 220);
+    // A program that is started keeps the filters but not the handler.
+    let started = status_of(|| {
+        let path = c"/tests/thread".as_ptr();
+        let arguments = [path, c"xenon".as_ptr(), core::ptr::null()];
+        call(EXECVE, [path as u64, arguments.as_ptr() as u64, 0, 0, 0, 0]);
+        exit(1)
+    });
+    require(started == 31, 221);
+    require(restrict(TIMES, KILL_PROCESS, 0) == 0, 222);
+    let ended = status_of(|| {
+        number(TIMES);
+        exit(0)
+    });
+    require(ended == 31, 223);
+    exit(0)
+}
+
 extern "sysv64" fn run(stack: *const u64) -> ! {
     // SAFETY: the kernel puts the argument count and pointers here.
     let kind = unsafe {
@@ -1156,6 +1267,12 @@ extern "sysv64" fn run(stack: *const u64) -> ! {
         b'c' => check_alarm(),
         b'k' => check_locks(),
         b'g' => share_deleted_file(),
+        b'r' => check_restrictions(),
+        b'x' => {
+            require(call(GETPPID, [0; 6]) == -7, 224);
+            number(SCHED_YIELD);
+            exit(225)
+        }
         b'd' => draw(),
         b'f' => loop {
             core::hint::spin_loop();

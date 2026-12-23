@@ -746,6 +746,7 @@ def build_qemu_command(
     serial_log: Path,
     network_card: str = "virtio-net-pci",
     accelerator: str = "tcg",
+    megabytes: int = 2048,
 ) -> list[str]:
     """Build a headless QEMU command using only the generated ESP directory."""
     return [
@@ -753,7 +754,7 @@ def build_qemu_command(
         "-name", "project-rust-boot-test",
         "-machine", f"q35,accel={accelerator}",
         "-cpu", "max",
-        "-m", "2048",
+        "-m", str(megabytes),
         "-smp", str(QEMU_VCPU_COUNT),
         "-drive", f"if=pflash,format=raw,readonly=on,file={ovmf_code}",
         "-drive", f"if=pflash,format=raw,file={ovmf_vars_copy}",

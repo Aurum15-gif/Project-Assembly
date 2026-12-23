@@ -79,8 +79,8 @@ fn current_break_pointer() -> *mut u64 {
 /// `None` if the break has to stay. The mapped heap always ends at the last
 /// page of the break or at the end of the reserve, whichever is higher.
 #[cfg(any(test, target_os = "none"))]
-fn resize<M: Memory, const WORDS: usize>(
-    space: &mut AddressSpace<'_, M, WORDS>, current: u64, requested: u64, base: u64, reserve: u64,
+fn resize<M: Memory>(
+    space: &mut AddressSpace<'_, M>, current: u64, requested: u64, base: u64, reserve: u64,
 ) -> Option<core::ops::Range<u64>> {
     if !(base..=USER_END).contains(&current) || !(base..=USER_END).contains(&requested) {
         return None;

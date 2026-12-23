@@ -84,6 +84,9 @@ test $code -eq 0 || { echo "open file check $code failed"; exit 67; }
 /tests/thread clock
 code=$?
 test $code -eq 0 || { echo "alarm check $code failed"; exit 68; }
+/tests/thread restrict
+code=$?
+test $code -eq 0 || { echo "system call filter check $code failed"; exit 109; }
 /tests/thread give
 code=$?
 test $code -eq 0 || { echo "shared file check $code failed"; exit 69; }

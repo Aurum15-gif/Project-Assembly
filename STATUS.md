@@ -85,9 +85,21 @@ closed descriptor.
 `set_robust_list` and `get_robust_list` work for the current task.
 
 The kernel handles `prctl` name and integer buffers, parent-death signal, dumpability,
-keep-caps, bounding set and seccomp queries, timer slack, subreaper,
+keep-caps, bounding set queries, timer slack, subreaper,
 no-new-privileges and transparent huge page flags. Process reset restores the
 initial controls and credential changes read the same keep-caps flag.
+
+With `seccomp`, or `prctl(PR_SET_SECCOMP)`, a program gives up system calls for good.
+Its filters (`syscall/seccomp.rs`) look at the number, address and arguments of each
+call and let it pass, give it an error, send `SIGSYS`, or end the thread or the
+process. New threads, child processes and programs that it starts keep the filters,
+and a filter can be put on all threads at once. Without `CAP_SYS_ADMIN` a program first
+has to set no-new-privileges. All programs together can have 64 filters with 32,768
+steps. Filters cannot pass a call to another program (`SECCOMP_RET_USER_NOTIF`) or to a
+debugger, and nothing is logged.
+
+A program that a processor exception ends is named on the serial port, with the place in
+its file, the address it used and the number of free pages.
 
 The kernel dispatches getuid/geteuid/getgid/getegid and getresuid/getresgid through
 the shared six-word process identity table; getres* validates all output
@@ -342,7 +354,7 @@ requires it for every change to the kernel.
 These parts of a Linux userland are still missing. Later items need most of
 them, so each is built with the first item that does:
 
-- **Memory:** All programs together get up to 1 GiB. `MAP_SHARED` aliases 4 KiB-block ext4 snapshot frames for
+- **Memory:** All programs together get the largest free range of the computer's memory, without what the kernel keeps for itself. `MAP_SHARED` aliases 4 KiB-block ext4 snapshot frames for
   coherent shared I/O and writeback; resizing a
   file that a process has shared-mapped returns `EBUSY`. File contents
   share up to 256 MiB of memory, and those that are saved and that nobody has open
@@ -358,7 +370,7 @@ them, so each is built with the first item that does:
   about 500 different ones, because it keeps 512 files' metadata in memory.
 - **Signals and terminals:** stopping and continuing processes (job control),
   the timers of `setitimer` that count processor time, `int3` as `SIGTRAP`.
-- **`/dev`, `/proc`, `/sys`:** `ptmx`, changing the working directory to
+- **`/dev`, `/proc`, `/sys`:** changing the working directory to
   `/dev/input` or `/dev/dri`; in `/proc` ([docs/SYS.md](docs/SYS.md)) used processor
   time, `oom_score_adj`, `cgroup`, `ns` and `sys`; `/sys` beyond the screen and input
   devices; changing the working directory to `/proc` or `/sys`, and paths that go on
@@ -380,7 +392,7 @@ them, so each is built with the first item that does:
 The USB controller starts, and programs can read keyboards and mice from
 `/dev/input/event0` to `event7`. They can be plugged in and pulled out at any
 time. Only the first controller is started. A device whose endpoint reports an
-error stays unused until it is plugged in again. Missing: hubs, the keyboard lights, more than the simple reports (extra keys of the SK-8165 keyboard and
+error stays unused until it is plugged in again. Missing: the keyboard lights, more than the simple reports (extra keys of the SK-8165 keyboard and
 buttons of the AW720M mouse).
 
 Programs can draw through `/dev/dri/card0`: dumb buffers, also shared through
@@ -399,8 +411,7 @@ and `/proc/self/fd/N` leads to an open file; `O_PATH` for ordinary files is miss
 
 The Wayland compositor weston runs with software drawing, as root, and shows the
 window of a program that keeps drawing (`make debian-test` looks at the screen).
-A keyboard or mouse can be taken away from a program (`EVIOCREVOKE`). Missing:
-virtual terminals.
+A keyboard or mouse can be taken away from a program (`EVIOCREVOKE`).
 
 **Test:** a Wayland compositor (cage or weston) shows a window. This passes in
 QEMU; on the target PC it has not been tried.
@@ -423,8 +434,9 @@ it has not been tried.
 ### 4. Firefox
 
 Firefox shows a page from the network in a weston window and runs its script. It
-runs as root and without its sandbox, because the kernel has no `seccomp` and no user
-namespaces: it is not safe for browsing yet. Its settings and history are saved on the disk. It shows its first page after about a quarter of a minute on a real
+runs as root, and only half of its sandbox works: the programs that show pages limit
+their system calls with `seccomp`, but the kernel has no user
+namespaces to hide files and other programs from them. It is not safe for browsing yet. Its settings and history are saved on the disk. It shows its first page after about a quarter of a minute on a real
 processor in GitHub Actions, and after minutes on an emulated one.
 
 **Test:** Firefox loads a page in QEMU (virtio-gpu, software rendering).

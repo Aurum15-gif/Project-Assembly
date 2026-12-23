@@ -1,7 +1,8 @@
-//! Socket filters: small programs that a program attaches to its socket and
-//! that decide how much of each message arrives (Linux "classic BPF").
+//! Filters: small programs (Linux "classic BPF") that a program attaches to its
+//! socket, where they decide how much of each message arrives, or to itself,
+//! where they decide which system calls it can make.
 
-/// One page of them.
+/// The steps of a filter for messages. They fit in a page.
 pub const MOST: usize = 512;
 const WORDS: usize = 16;
 /// Offsets from here on ask for facts that are not in the message.
@@ -94,7 +95,7 @@ pub fn is_valid(steps: &[Step]) -> bool {
         }
     };
     let ends = steps.last().is_some_and(|step| step.code & 7 == RETURN);
-    steps.len() <= MOST && ends && steps.iter().enumerate().all(known)
+    ends && steps.iter().enumerate().all(known)
 }
 
 /// How many bytes of a message to keep. `byte` reads one of its `length`.

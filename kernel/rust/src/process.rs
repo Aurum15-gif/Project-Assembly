@@ -9,6 +9,8 @@
 //! it: its number is that of the process, and its entry stays until the
 //! process has ended and was collected.
 
+use crate::mm::user_memory::Word;
+
 pub const PROCESSES: usize = 1024;
 pub const INIT: u32 = 1;
 const LAST_PID: u32 = 32767;
@@ -32,9 +34,9 @@ pub enum State {
     /// Continue at this processor time. A signal ends the sleep earlier; the
     /// time that was left then goes to this address, unless it is zero.
     Sleeping(u64, u64),
-    /// Waits for a wake-up of the futex at this physical address with one of
+    /// Waits for a wake-up of the futex with this name with one of
     /// these bits, until this processor time.
-    Futex(u64, u32, u64),
+    Futex(Word, u32, u64),
     /// A wake-up has ended the wait for a futex.
     Woken,
     /// Lent its memory to this child, until the child ends.
@@ -86,6 +88,11 @@ pub struct Process {
     pub forgets_children: bool,
     /// The same for all threads of the process, and for no other process.
     pub serial: u32,
+    /// The number of the filter for its system calls, and whether programs that
+    /// it starts get no more rights than it has. Both also hold for new threads
+    /// and processes.
+    pub filter: u8,
+    pub no_new_privs: bool,
 }
 
 /// Where a signal came from, as in `siginfo_t`.
@@ -152,7 +159,7 @@ impl Process {
         state: State::Free, pid: 0, thread: 0, leader: 0, parent: 0, group: 0, session: 0, root: 0, registers: 0,
         variables: 0, descriptors: 0, records: 0, started: 0, directory: 0, own: Signals::NONE, shared: Signals::NONE,
         exit_signal: 0, blocked: 0, real_user: 0, saved_user: 0, forgets_children: false,
-        serial: 0,
+        serial: 0, filter: 0, no_new_privs: false,
     };
     const FIRST: Self = Self {
         state: State::Ready, pid: INIT, thread: INIT, group: INIT, session: INIT, ..Self::NONE
@@ -337,6 +344,7 @@ impl Table {
         let slot = self.processes.get_mut(place)?;
         *slot = Process {
             state: State::Ready, thread: pid, leader: if is_thread { leader } else { place }, group: parent.group, session: parent.session, serial,
+            filter: parent.filter, no_new_privs: parent.no_new_privs,
             ..if is_thread {
                 Process { parent: parent.parent, ..child }
             } else {
@@ -372,6 +380,26 @@ impl Table {
     pub fn has_other_threads(&self) -> bool {
         let own = self.current().pid;
         self.parked().any(|process| process.pid == own)
+    }
+
+    /// Another thread of the running process for which this holds.
+    pub fn find_other_thread(&self, holds: impl Fn(&Process) -> bool) -> Option<u32> {
+        let own = self.current().pid;
+        self.parked().find(|other| other.pid == own && holds(other)).map(|other| other.thread)
+    }
+
+    /// Whether this holds for the filter of some living thread.
+    pub fn any_filter(&self, holds: impl Fn(u8) -> bool) -> bool {
+        self.used().iter().any(|process| process.alive() && process.filter != 0 && holds(process.filter))
+    }
+
+    /// Give the filter of the running thread to the others of its process.
+    pub fn share_filter(&mut self) {
+        let own = self.current();
+        for process in self.used_mut().iter_mut().filter(|process| process.alive() && process.pid == own.pid) {
+            process.filter = own.filter;
+            process.no_new_privs |= own.no_new_privs;
+        }
     }
 
     /// End a thread of the running process other than the running one and
@@ -565,7 +593,7 @@ impl Table {
     }
 
     /// Wake up to `count` threads that wait for one of these bits of a futex.
-    pub fn wake(&mut self, futex: u64, bits: u32, count: u32) -> u32 {
+    pub fn wake(&mut self, futex: Word, bits: u32, count: u32) -> u32 {
         let mut woken = 0;
         for step in 1..=self.used {
             let Some(index) = (self.current + step).checked_rem(self.used) else { break };
@@ -579,7 +607,7 @@ impl Table {
     }
 
     /// Let up to `count` threads that wait for one futex wait for another.
-    pub fn requeue(&mut self, from: u64, to: u64, count: u32) -> u32 {
+    pub fn requeue(&mut self, from: Word, to: Word, count: u32) -> u32 {
         let mut moved = 0;
         for process in self.used_mut() {
             if let State::Futex(at, bits, until) = process.state {
@@ -997,6 +1025,24 @@ mod tests {
     }
 
     #[test]
+    fn filters_are_inherited_and_can_be_shared() {
+        let mut table = threads();
+        let running = table.current_mut().unwrap();
+        (running.filter, running.no_new_privs) = (5, true);
+        assert_eq!(table.add_child(Process { pid: 2, ..Process::NONE }), Some(4));
+        assert_eq!(table.add_child(Process::NONE), Some(5));
+        let filter = |table: &Table, thread| {
+            let thread = table.find_thread(thread).unwrap();
+            (thread.filter, thread.no_new_privs)
+        };
+        assert_eq!([2, 4, 5].map(|thread| filter(&table, thread)), [(0, false), (5, true), (5, true)]);
+        assert_eq!(table.find_other_thread(|other| other.filter != 5), Some(2));
+        table.share_filter();
+        assert_eq!([1, 2].map(|thread| filter(&table, thread)), [(0, false), (5, true)]);
+        assert!(table.any_filter(|filter| filter == 5) && !table.any_filter(|filter| filter == 0));
+    }
+
+    #[test]
     fn a_process_ends_with_its_last_thread() {
         let mut table = threads();
         run(&mut table, 1);
@@ -1057,15 +1103,15 @@ mod tests {
             table.add_child(Process::NONE);
         }
         for process in table.processes.iter_mut().filter(|process| process.exists() && process.pid != 1) {
-            process.state = State::Futex(0x40, if process.pid == 4 { 2 } else { 1 }, 90);
+            process.state = State::Futex((0, 0x40), if process.pid == 4 { 2 } else { 1 }, 90);
         }
-        assert_eq!(table.wake(0x44, !0, 9), 0);
-        assert_eq!(table.wake(0x40, !0, 0), 0);
-        assert_eq!(table.wake(0x40, 1, 1), 1);
+        assert_eq!(table.wake((0, 0x44), !0, 9), 0);
+        assert_eq!(table.wake((0, 0x40), !0, 0), 0);
+        assert_eq!(table.wake((0, 0x40), 1, 1), 1);
         assert_eq!(table.find(2).unwrap().state, State::Woken);
-        assert_eq!(table.requeue(0x40, 0x80, 9), 2);
-        assert_eq!(table.wake(0x40, !0, 9), 0);
-        assert_eq!(table.wake(0x80, 2, 9), 1);
+        assert_eq!(table.requeue((0, 0x40), (0, 0x80), 9), 2);
+        assert_eq!(table.wake((0, 0x40), !0, 9), 0);
+        assert_eq!(table.wake((0, 0x80), 2, 9), 1);
         // The one left gives up when its time is over.
         table.current_mut().unwrap().state = State::Sleeping(200, 0);
         for pid in [2, 4] {
@@ -1074,7 +1120,7 @@ mod tests {
             table.current_mut().unwrap().state = State::Sleeping(200, 0);
         }
         assert_eq!(table.switch(89), None);
-        assert_eq!(table.switch(90), Some(State::Futex(0x80, 1, 90)));
+        assert_eq!(table.switch(90), Some(State::Futex((0, 0x80), 1, 90)));
         assert_eq!(table.current().pid, 3);
     }
 

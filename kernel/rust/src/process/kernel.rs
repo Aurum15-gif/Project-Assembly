@@ -4,6 +4,8 @@ use super::fault::{self, Fault, SIGSEGV};
 use super::signal_frame::{information, places, SignalFrame, FRAME_SIZE};
 use super::*;
 use crate::syscall::mapping::Records;
+use crate::syscall::crash_report;
+use crate::syscall::seccomp::{self, Verdict};
 use crate::fs::ext4_user::save_in_background;
 use crate::irq_frame::IrqFrame;
 use crate::mm::user_memory::{kernel as memory, Outcome, PAGE};
@@ -31,7 +33,7 @@ pub(super) enum Request {
     Disk(u64),
     Sleep(u64),
     /// Wait for a wake-up of this futex with one of these bits.
-    Futex(u64, u32, u64),
+    Futex(Word, u32, u64),
     Yield,
     Lend(u32),
 }
@@ -581,6 +583,71 @@ struct End {
     alone: bool,
 }
 
+pub fn has_no_new_privs() -> bool {
+    table().current().no_new_privs
+}
+
+pub fn set_no_new_privs() {
+    if let Some(running) = table().current_mut() {
+        running.no_new_privs = true;
+    }
+}
+
+/// Set the filter for the system calls of the running thread.
+pub fn set_filter(number: u8) {
+    if let Some(running) = table().current_mut() {
+        running.filter = number;
+    }
+}
+
+/// Another thread of the running process for which this holds.
+pub fn find_other_thread(holds: impl Fn(&Process) -> bool) -> Option<u32> {
+    table().find_other_thread(holds)
+}
+
+/// Whether this holds for the filter of some living thread.
+pub fn any_filter(holds: impl Fn(u8) -> bool) -> bool {
+    table().any_filter(holds)
+}
+
+/// Give the filter of the running thread to the others of its process.
+pub fn share_filter() {
+    table().share_filter();
+}
+
+/// The running thread wants to make the system call in the frame. Its filter
+/// decides whether it may.
+pub fn begin_call(frame: &mut IrqFrame) -> Next {
+    const SIGSYS: u32 = 31;
+    /// `SYS_SECCOMP`.
+    const CODE: i32 = 1;
+    let table = table();
+    let filter = table.current().filter;
+    if filter == 0 {
+        return Next::Call;
+    }
+    let end = match seccomp::kernel::judge(filter, frame) {
+        Verdict::Allow => return Next::Call,
+        Verdict::Return(result) => {
+            frame.rax = result as u64;
+            return Next::Return;
+        }
+        Verdict::Trap(detail) => {
+            let fault = Fault {
+                signal: SIGSYS, code: CODE, address: frame.rip, trap: 0, error: 0, page_address: 0,
+                call: Some([detail, frame.rax as u32]),
+            };
+            if let Some(next) = take_fault(frame, &fault) {
+                return next;
+            }
+            End { status: SIGSYS, alone: false }
+        }
+        Verdict::End { signal, alone } => End { status: signal, alone },
+    };
+    frame.rdi = 128 + u64::from(end.status);
+    go_on(table, frame, Err(end), false)
+}
+
 /// Finish the system call `number` and choose who runs next. `ended` says
 /// that the call ended its process; the frame then holds the reason.
 pub fn finish_call(frame: &mut IrqFrame, number: u64, ended: bool) -> Next {
@@ -728,6 +795,9 @@ pub fn take_fault(frame: &mut IrqFrame, fault: &Fault) -> Option<Next> {
     }
     if table.current().pid == INIT {
         return None;
+    }
+    if fault.call.is_none() {
+        crash_report::report(fault, frame.rip);
     }
     Some(go_on(table, frame, Err(End { status: ending, alone: false }), false))
 }

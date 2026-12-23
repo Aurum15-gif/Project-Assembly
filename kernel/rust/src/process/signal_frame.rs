@@ -4,6 +4,7 @@ use super::fault::Fault;
 use super::Sender;
 use crate::irq_frame::IrqFrame;
 use crate::mm::user_memory::USER_END;
+use crate::syscall::seccomp;
 
 /// The flags a program may set for itself: AC, OF, DF, SF, ZF, AF, PF and CF.
 const USER_FLAGS: u64 = 0x4_0cd5;
@@ -91,12 +92,16 @@ impl SignalFrame {
         }
     }
 
-    /// Tell the handler about the processor exception that caused the signal.
+    /// Tell the handler what the program did to cause the signal.
     pub fn describe(&mut self, fault: &Fault) {
         (self.error, self.trap, self.fault_address) = (fault.error, fault.trap, fault.page_address);
         // `si_addr` is where other signals name their sender.
         let [_, _, _, _, low, high, ..] = &mut self.info;
         (*low, *high) = (fault.address as u32, (fault.address >> 32) as u32);
+        if let Some([detail, number]) = fault.call {
+            let [_, error, _, _, _, _, call, architecture, ..] = &mut self.info;
+            (*error, *call, *architecture) = (detail, number, seccomp::ARCHITECTURE);
+        }
     }
 
     /// Let the process continue in its handler, with this frame at `address`.
@@ -183,6 +188,7 @@ mod tests {
         let fault = Fault {
             signal: 11, code: 2, address: 0x7f12_3456_7000, trap: 14, error: 7,
             page_address: 0x7f12_3456_7000,
+            call: None,
         };
         let sender = Sender { code: fault.code, ..Sender::KERNEL };
         let mut saved = SignalFrame::new(11, sender, &IrqFrame::default(), 0, 0, [0; 3], 0);

@@ -11,7 +11,7 @@ const EFAULT: i64 = -14;
 const ENOSYS: i64 = -38;
 
 /// The name of a futex and its value.
-fn futex(address: u64) -> Result<(u64, u32), i64> {
+fn futex(address: u64) -> Result<(Word, u32), i64> {
     if address % 4 != 0 {
         return Err(EINVAL);
     }

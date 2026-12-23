@@ -121,6 +121,10 @@ pub trait Memory {
     fn read_file(&mut self, file: u16, page: u64, frame: u64, patience: Patience) -> Option<Result<(), i64>>;
 }
 
+/// Names an aligned word of memory: a page-table root and an address there, or
+/// zero and a physical address.
+pub type Word = (u64, u64);
+
 /// How often each page that belongs to a file or picture is mapped.
 pub struct Borrowed {
     /// The part of memory that each group of counts is for, plus one.
@@ -185,36 +189,39 @@ impl Borrowed {
 }
 
 /// The frames processes may use, one bit each; a set bit is in use.
-pub struct FramePool<const WORDS: usize> {
+pub struct FramePool {
     base: u64,
     count: u64,
     free: u64,
     next: u64,
-    used: [u64; WORDS],
+    used: Option<&'static mut [u64]>,
     /// How many page tables use a frame beyond the first.
-    shares: [[u16; 64]; WORDS],
+    shares: Option<&'static mut [u16]>,
     /// How many `IN_FILE` entries name each file. It must stay known for them.
     waiting: [u32; MOST_FILES],
     pub borrowed: Borrowed,
 }
 
-impl<const WORDS: usize> FramePool<WORDS> {
-    pub const EMPTY: Self = Self { base: 0, count: 0, free: 0, next: 0, used: [0; WORDS],
-        shares: [[0; 64]; WORDS], waiting: [0; MOST_FILES], borrowed: Borrowed::EMPTY };
-    pub const CAPACITY: u64 = WORDS as u64 * 64;
+impl FramePool {
+    pub const EMPTY: Self = Self { base: 0, count: 0, free: 0, next: 0, used: None,
+        shares: None, waiting: [0; MOST_FILES], borrowed: Borrowed::EMPTY };
 
-    /// Take over `count` frames from `base`, all free.
-    pub fn assign(&mut self, base: u64, count: u64) {
+    /// Take over frames from `base`, all free: as many as `shares` has counts.
+    /// `used` has a bit for each.
+    pub fn assign(&mut self, base: u64, used: &'static mut [u64], shares: &'static mut [u16]) {
         self.base = base;
-        self.count = count.min(Self::CAPACITY - 1);
+        self.count = (shares.len() as u64).min(used.len() as u64 * 64);
+        (self.used, self.shares) = (Some(used), Some(shares));
         self.release_all();
     }
 
     pub fn release_all(&mut self) {
         self.free = self.count;
         self.next = 0;
-        self.used.fill(0);
-        self.shares.fill([0; 64]);
+        if let (Some(used), Some(shares)) = (&mut self.used, &mut self.shares) {
+            used.fill(0);
+            shares.fill(0);
+        }
         self.waiting.fill(0);
         self.borrowed.clear();
     }
@@ -232,7 +239,7 @@ impl<const WORDS: usize> FramePool<WORDS> {
 
     fn share_count(&mut self, frame: u64) -> Option<&mut u16> {
         let index = self.index(frame)?;
-        self.shares.get_mut((index / 64) as usize)?.get_mut((index % 64) as usize)
+        self.shares.as_mut()?.get_mut(index as usize)
     }
 
     fn is_shared(&mut self, frame: u64) -> bool {
@@ -271,7 +278,7 @@ impl<const WORDS: usize> FramePool<WORDS> {
         let mut step = 0;
         while step < self.count {
             let index = self.next.wrapping_add(step) % self.count;
-            let word = self.used.get_mut((index / 64) as usize)?;
+            let word = self.used.as_mut()?.get_mut((index / 64) as usize)?;
             if *word == u64::MAX {
                 step += 64 - index % 64;
                 continue;
@@ -296,7 +303,7 @@ impl<const WORDS: usize> FramePool<WORDS> {
             return;
         }
         let Some(index) = self.index(frame) else { return };
-        let Some(word) = self.used.get_mut((index / 64) as usize) else { return };
+        let Some(word) = self.used.as_mut().and_then(|used| used.get_mut((index / 64) as usize)) else { return };
         let bit = 1u64 << (index % 64);
         if *word & bit != 0 {
             *word &= !bit;
@@ -315,9 +322,9 @@ enum Slot {
     Large(u64),
 }
 
-pub struct AddressSpace<'a, M: Memory, const WORDS: usize> {
+pub struct AddressSpace<'a, M: Memory> {
     pub memory: M,
-    pub pool: &'a mut FramePool<WORDS>,
+    pub pool: &'a mut FramePool,
     pub root: u64,
     /// 4, or 5 with 57-bit addresses.
     pub levels: u32,
@@ -370,7 +377,7 @@ const fn place_in_file(entry: u64) -> (u64, u64) {
     (place >> PAGE_BITS, place & (MOST_PAGES - 1))
 }
 
-impl<M: Memory, const WORDS: usize> AddressSpace<'_, M, WORDS> {
+impl<M: Memory> AddressSpace<'_, M> {
     fn slot(&self, address: u64) -> Slot {
         let mut table = self.root;
         let mut level = self.levels;
@@ -835,7 +842,7 @@ const fn is_user(entry: u64, level: u32) -> bool {
     }
 }
 
-impl<M: Memory, const WORDS: usize> AddressSpace<'_, M, WORDS> {
+impl<M: Memory> AddressSpace<'_, M> {
     /// Copy the whole address space and return the new root. Kernel mappings are
     /// shared, and so are the frames until one side writes to them.
     pub fn duplicate(&mut self) -> Result<u64, Error> {
@@ -1008,12 +1015,13 @@ pub mod kernel {
     use crate::mm::allocator_mapping::page_allocator_mapping_resolve_direct_alias;
     use core::arch::asm;
 
-    /// 1 GiB, halved until the machine has a free range that large.
-    const POOL_WORDS: usize = 4096;
+    /// 16 GiB, the memory of the target machine. Less is taken until a free range
+    /// is that large.
+    const LARGEST_POOL: u64 = 1 << 22;
     const SMALLEST_POOL: u64 = 256;
     const OWNER_USER_IMAGE: u32 = crate::elf64::initial_stack::PAGE_OWNER_USER_IMAGE;
 
-    static mut POOL: FramePool<POOL_WORDS> = FramePool::EMPTY;
+    static mut POOL: FramePool = FramePool::EMPTY;
     /// Virtual minus physical address in the direct map.
     static mut DIRECT_OFFSET: u64 = 0;
 
@@ -1090,8 +1098,7 @@ pub mod kernel {
         }
     }
 
-    type ProcessPool = FramePool<POOL_WORDS>;
-    pub type ProcessSpace = AddressSpace<'static, DirectMap, POOL_WORDS>;
+    pub type ProcessSpace = AddressSpace<'static, DirectMap>;
 
     /// The address space of the process making the current system call.
     ///
@@ -1108,7 +1115,7 @@ pub mod kernel {
         // SAFETY: resident statics; the caller has them to itself.
         let (offset, pool) = unsafe {
             ((address!(DIRECT_OFFSET) as *const u64).read_volatile(),
-                &mut *(address!(POOL) as *mut FramePool<POOL_WORDS>))
+                &mut *(address!(POOL) as *mut FramePool))
         };
         AddressSpace {
             memory: DirectMap { offset }, pool, root: cr3 & FRAME,
@@ -1222,25 +1229,17 @@ pub mod kernel {
         with_current(|space| space.free(root));
     }
 
-    /// A name for an aligned word that the running process may read. Memory that
-    /// processes share has the same name in each of them: its physical address.
-    /// Other memory can move to a new frame, so its name says which process and
-    /// where.
-    pub fn word(address: u64) -> Option<u64> {
-        const PRIVATE: u64 = 1 << 63;
-        const _: () = assert!(ProcessPool::CAPACITY <= 1 << 18 && USER_END < 1 << 47);
+    /// The name of an aligned word that the running process may read. Memory that
+    /// processes share has the same name in each of them. Other memory can move
+    /// to a new frame, so its name says which process and where.
+    pub fn word(address: u64) -> Option<Word> {
         with_current(|space| {
             if address % 4 != 0 || !space.accessible(address, 4, false) {
                 return None;
             }
             match space.slot(address) {
-                Slot::Page(_, entry) if entry & BORROWED != 0 => Some((entry & FRAME) + address % PAGE),
-                _ => {
-                    // The first process's root is not in the pool, and the pool
-                    // never has its last frame.
-                    let process = space.pool.index(space.root).unwrap_or(ProcessPool::CAPACITY - 1);
-                    Some(PRIVATE | process << 45 | address / 4)
-                }
+                Slot::Page(_, entry) if entry & BORROWED != 0 => Some((0, (entry & FRAME) + address % PAGE)),
+                _ => Some((space.root, address)),
             }
         })
     }
@@ -1399,12 +1398,20 @@ pub mod kernel {
     /// process is running, and no root of an earlier process is used again.
     pub unsafe fn prepare(allocator: u64, alias_context: u64) -> bool {
         // SAFETY: only the boot processor runs, outside any system call.
-        let pool = unsafe { &mut *(address!(POOL) as *mut FramePool<POOL_WORDS>) };
+        let pool = unsafe { &mut *(address!(POOL) as *mut FramePool) };
         if pool.is_assigned() {
             pool.release_all();
             return true;
         }
-        let mut frames = FramePool::<POOL_WORDS>::CAPACITY;
+        // Programs get what the kernel's own uses leave.
+        // SAFETY: forwarded caller contract.
+        unsafe {
+            prepare_screen(allocator, alias_context);
+            prepare_disk_cache(allocator, alias_context);
+            prepare_disk_writer(allocator, alias_context);
+            prepare_pipes(allocator, alias_context);
+        }
+        let mut frames = LARGEST_POOL;
         while frames >= SMALLEST_POOL {
             if let Some(base) = reserve(allocator, frames) {
                 // SAFETY: checks the new range against the caller's records.
@@ -1414,17 +1421,19 @@ pub mod kernel {
                 }
                 // SAFETY: as for `pool`.
                 unsafe { (address!(DIRECT_OFFSET) as *mut u64).write_volatile(alias.wrapping_sub(base)) };
-                pool.assign(base, frames);
-                // SAFETY: forwarded caller contract.
-                unsafe {
-                    prepare_screen(allocator, alias_context);
-                    prepare_disk_cache(allocator, alias_context);
-                    prepare_disk_writer(allocator, alias_context);
-                    prepare_pipes(allocator, alias_context);
-                }
+                // The first frames keep the records about the others.
+                let words = frames.div_ceil(64);
+                let records = (words * 8 + frames * 2).div_ceil(PAGE);
+                // SAFETY: every root has the direct map, the range is new, and any
+                // contents are numbers. Both parts fit into the records' frames.
+                let (used, shares) = unsafe {
+                    (core::slice::from_raw_parts_mut(alias as *mut u64, words as usize),
+                        core::slice::from_raw_parts_mut((alias + words * 8) as *mut u16, (frames - records) as usize))
+                };
+                pool.assign(base + records * PAGE, used, shares);
                 return true;
             }
-            frames /= 2;
+            frames -= frames / 32;
         }
         false
     }
@@ -1443,6 +1452,7 @@ pub mod kernel {
 pub(crate) mod tests {
     use super::*;
     use std::collections::HashMap;
+    use std::vec;
     use std::vec::Vec;
 
     /// Sparse physical memory that records flushed addresses.
@@ -1493,7 +1503,7 @@ pub(crate) mod tests {
         }
     }
 
-    pub(crate) type Space<'a> = AddressSpace<'a, Fake, 2>;
+    pub(crate) type Space<'a> = AddressSpace<'a, Fake>;
     pub(crate) const ROOT: u64 = 0x9000;
     pub(crate) const FRAME_MASK: u64 = super::FRAME;
     pub(crate) const BORROWED_FLAG: u64 = super::BORROWED;
@@ -1510,13 +1520,13 @@ pub(crate) mod tests {
 
     const NONE: Access = Access { read: false, write: false, execute: false };
 
-    pub(crate) fn pool() -> FramePool<2> {
+    pub(crate) fn pool() -> FramePool {
         let mut pool = FramePool::EMPTY;
-        pool.assign(POOL, 100);
+        pool.assign(POOL, Vec::leak(vec![0; 2]), Vec::leak(vec![0; 100]));
         pool
     }
 
-    pub(crate) fn space(pool: &mut FramePool<2>) -> Space<'_> {
+    pub(crate) fn space(pool: &mut FramePool) -> Space<'_> {
         AddressSpace { memory: Fake::default(), pool, root: ROOT, levels: 4 }
     }
 

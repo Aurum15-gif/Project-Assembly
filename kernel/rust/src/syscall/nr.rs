@@ -297,6 +297,7 @@ pub const SENDMMSG: u64 = 307;
 pub const KCMP: u64 = 312;
 pub const FINIT_MODULE: u64 = 313;
 pub const RENAMEAT2: u64 = 316;
+pub const SECCOMP: u64 = 317;
 pub const KEXEC_FILE_LOAD: u64 = 320;
 pub const BPF: u64 = 321;
 pub const USERFAULTFD: u64 = 323;

@@ -122,7 +122,7 @@ pub unsafe extern "sysv64" fn kernel_user_exit_handler(frame: *mut IrqFrame) -> 
     let mut next = match caused {
         None if is_later => process::wait_for_page(registers),
         None if vector == BSP_TIMER_VECTOR => process::end_turn(registers),
-        None => process::Next::Call,
+        None => process::begin_call(registers),
         Some(caused) => match process::take_fault(registers, &caused) {
             Some(next) => next,
             None => return INVALID,

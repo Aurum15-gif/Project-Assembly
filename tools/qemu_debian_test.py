@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import argparse
 import bisect
+import calendar
 import collections
 import hashlib
 import http.server
+import json
 import math
 import os
 from pathlib import Path
@@ -32,6 +34,13 @@ LOGIN = re.compile(rb"(?:^|\n)(?:[^\r\n]* )?login: *$", re.M)
 PASSWORD = re.compile(rb"(?:^|\n)Password: *$", re.M)
 SHELL = re.compile(rb"(?:^|\n)[^\r\n]*\$ *$", re.M)
 MARKER = b"PA_DEBIAN_LOGIN_OK"
+
+
+# Firefox limits the system calls of the programs that show pages. Name them.
+RESTRICTED = (
+    b"grep -ls '^Seccomp:.2$' /proc/[0-9]*/status > /tmp/restricted; xargs -r grep -hs '^Name:' < /tmp/restricted;"
+    b" test -s /tmp/restricted && printf 'PA_DEBIAN_%s\\n' RESTRICTED\n"
+)
 
 
 def reported_init_failure(output: str) -> int | None:
@@ -115,11 +124,10 @@ INTERNET = (
     b" printf 'PA_DEBIAN_%s\\n' INTERNET\n"
 )
 
-# {now} is the time in milliseconds shortly before the program looks. QEMU's clock
-# chip, which the kernel reads once at the start, can itself be a second behind.
+# {now} is the time of the clock chip in milliseconds, shortly before the program looks.
 CLOCK = (
     "ahead=$(($(date +%s%N) / 1000000 - {now})); echo \"the clock is $ahead ms ahead\";"
-    " test $ahead -gt -1200 && test $ahead -lt 10000 && printf 'PA_DEBIAN_%s\\n' CLOCK\n"
+    " test $ahead -gt -300 && test $ahead -lt 10000 && printf 'PA_DEBIAN_%s\\n' CLOCK\n"
 )
 
 BROWSE = (
@@ -255,6 +263,25 @@ def tell_qemu(monitor: Path, order: str) -> str:
     return "\n".join(answer.decode("utf-8", "replace").replace("(qemu)", "").splitlines()[2:])
 
 
+def chip_lead(monitor: Path) -> float:
+    """How many seconds QEMU's clock chip is ahead of this computer. The kernel reads
+    it once at the start, and can only be as right as the chip."""
+    def look() -> int:
+        now = json.loads(tell_qemu(monitor, "qom-get /machine rtc-time"))
+        parts = (now[f"tm_{name}"] for name in ("year", "mon", "mday", "hour", "min", "sec"))
+        year, month, *rest = parts
+        return calendar.timegm((year + 1900, month + 1, *rest))
+
+    # The chip tells only whole seconds, so wait for the next one to begin.
+    first = look()
+    for _ in range(1000):
+        before = time.time()
+        if (second := look()) != first:
+            return second - before
+        time.sleep(0.002)
+    raise RuntimeError("QEMU's clock chip stands still")
+
+
 def standstill(monitor: Path) -> str:
     """Where the processors are and what the disk does, a few times in a row."""
     facts = []
@@ -372,6 +399,8 @@ def run(args: argparse.Namespace) -> str:
             # The predecessor of the target PC's card, which has the same rings.
             qemu, esp, code, vars_copy, directory / "serial.log", network_card="rtl8139",
             accelerator=accelerator,
+            # Firefox and its helpers need more than the other tests have.
+            megabytes=6144,
         )
         command[command.index("-serial") + 1] = "stdio"
         monitor = directory / "monitor"
@@ -494,13 +523,21 @@ def run(args: argparse.Namespace) -> str:
                         show_window_log()
                         return "NO_PAGE"
                     # By now a clock with a wrong speed is wrong, too.
+                    lead = chip_lead(monitor)
+                    print(f"QEMU's clock chip is {lead * 1000:.0f} ms ahead of this computer")
                     asked = time.monotonic()
-                    if not answers(CLOCK.replace("{now}", str(int(time.time() * 1000))).encode(), [b"PA_DEBIAN_CLOCK"], 20):
+                    if not answers(CLOCK.replace("{now}", str(int((time.time() + lead) * 1000))).encode(), [b"PA_DEBIAN_CLOCK"], 20):
                         print(f"The shell is silent, or its clock is wrong:\n{standstill(monitor)}")
                         late = answers(b"", [b"PA_DEBIAN_CLOCK"], 100)
                         print(f"{'An' if late else 'No'} answer after {time.monotonic() - asked:.0f} s")
                         return "WRONG_CLOCK"
                     print(f"Firefox started and showed the page after {time.monotonic() - start:.1f} s")
+                    restricted = answers(RESTRICTED, [b"PA_DEBIAN_RESTRICTED"], 20)
+                    print(last_lines(args.serial_log, 12))
+                    if not restricted:
+                        print("No program of Firefox has given up system calls")
+                        show_window_log()
+                        return "NOT_RESTRICTED"
                     title = b"<title>Example Domain</title>"
                     reached = answers(INTERNET, [title, b"PA_DEBIAN_INTERNET"], 40)
                     print(f"https://example.com: {'reached' if reached else 'not reached'}")
