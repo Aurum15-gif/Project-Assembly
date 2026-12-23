@@ -72,22 +72,6 @@ pub unsafe extern "sysv64" fn ext4_user_validate_directory(cookie: u64, row: u64
     status
 }
 
-/// # Safety
-/// The caller uses a record boundary from the current validated walk.
-/// A returned record must be consumed before the next bounce-page access.
-#[no_mangle]
-#[unsafe(naked)]
-pub unsafe extern "sysv64" fn ext4_user_directory_record(row: u64, cookie: u64) -> u64 {
-    // Preserve the original directory-record ABI for external callers.
-    // Three saved registers also align the stack for the SysV body.
-    core::arch::naked_asm!(
-        "push r9", "push r10", "push r11",
-        "call {body}",
-        "pop r11", "pop r10", "pop r9", "ret",
-        body = sym record,
-    )
-}
-
 /// Get the link count and byte size before starting a getdents64 walk.
 /// An unlinked but still open directory is EOF, even with a stale cookie.
 ///
@@ -103,10 +87,12 @@ pub(crate) unsafe fn directory_metadata(row: u64) -> Option<(u32, u64)> {
     }
 }
 
+/// The address of a directory entry, or zero.
+///
 /// # Safety
-/// Same as ext4_user_directory_record. Callers use the body directly
-/// because the compiler already tracks the SysV caller-saved registers.
-pub(crate) unsafe extern "sysv64" fn record(row: u64, cookie: u64) -> u64 {
+/// The caller uses a record boundary from the current validated walk.
+/// A returned record must be consumed before the next bounce-page access.
+pub unsafe fn record(row: u64, cookie: u64) -> u64 {
     let state = walk();
     // SAFETY: the walk is single-owner. Only a successful validation installs
     // a nonzero row, which remains pinned until the caller ends this walk.

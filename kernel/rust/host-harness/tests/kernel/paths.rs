@@ -8,7 +8,7 @@ use crate::disk::{
     directory, directory_inode, file_inode, link_inode, short_link, Disk, Row, DIRECTORY, FILE, LINK, OWNER, ROOT, SIZES,
 };
 use crate::machine::at;
-use kernel::ext4_lookup::{ext4_namespace_lookup, FLAG_DEMAND, FLAG_FOLLOW_FINAL, FLAG_REAL_IDS, FLAG_SEARCH_PERMISSION};
+use kernel::ext4_lookup::{ext4_namespace_lookup, FLAG_FOLLOW_FINAL, FLAG_REAL_IDS, FLAG_SEARCH_PERMISSION};
 
 const ENOENT: u32 = 2;
 const EIO: u32 = 5;
@@ -27,7 +27,7 @@ fn look_from(disk: &Disk, start: u64, path: &[u8], flags: u32, permission: u64) 
     // SAFETY: the path ends in a zero, and all of the memory is live.
     let status = unsafe {
         ext4_namespace_lookup(
-            disk.namespace(), start, at(&mut path[..]), flags | FLAG_DEMAND, at(&mut space[..]), at(&mut found), permission,
+            disk.namespace(), start, at(&mut path[..]), flags, at(&mut space[..]), at(&mut found), permission,
         )
     };
     if status == 0 { Ok(found) } else { Err(status) }

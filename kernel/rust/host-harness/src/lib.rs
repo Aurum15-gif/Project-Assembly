@@ -364,8 +364,8 @@ pub mod ext4_directory;
 
 #[path = "../../src/elf64/process_map/state.rs"]
 pub mod process_map;
-mod ext4_roots;
-mod ext4_disk;
+pub mod ext4_roots;
+pub mod ext4_disk;
 #[path = "../../src/fs/ext4_superblock.rs"]
 pub mod ext4_superblock;
 #[path = "../../src/fs/ext4_boot.rs"]
@@ -403,9 +403,6 @@ pub static mut ext4_snapshot_dirty_rows: [u8; 512] = [0; 512];
 #[allow(non_upper_case_globals)]
 #[no_mangle]
 pub static mut kernel_user_snapshot_dirty: u8 = 2;
-#[allow(non_upper_case_globals)]
-#[no_mangle]
-pub static mut ext4_namespace_sparse: u8 = 1;
 #[allow(non_upper_case_globals)]
 #[no_mangle]
 pub static mut ext4_writeback_failed: u8 = 0;
@@ -453,27 +450,6 @@ pub unsafe extern "sysv64" fn ext4_cached_read_block(page: *mut u8, block: u64) 
             return 1;
         }
         ext4_disk::ext4_device_read(page, block, 0) as i32
-    }
-}
-
-#[no_mangle]
-pub unsafe extern "sysv64" fn ext4_inode_map_block(inode: *const u8, logical: u64) -> i64 {
-    // SAFETY: these host geometry words mirror the exported BSP mount values.
-    let (block_count, block_size) = unsafe {
-        (
-            core::ptr::read_volatile(core::ptr::addr_of!(ext4_block_count)),
-            core::ptr::read_volatile(core::ptr::addr_of!(ext4_block_size)),
-        )
-    };
-    // SAFETY: forwarded to the same mapper used by the kernel shim.
-    unsafe {
-        ext4_extents::ext4_map_extent_block(
-            inode,
-            logical,
-            block_count,
-            block_size,
-            Some(ext4_cached_read_block),
-        )
     }
 }
 
@@ -529,33 +505,6 @@ pub extern "sysv64" fn kernel_user_caps_store(effective: u64, permitted: u64) {
         );
     }
 }
-
-// Check the two caller-saved registers that the callers use after permission checks. Keep the probes out of the kernel and export them from the cdylib.
-macro_rules! permission_probe {
-    ($name:ident, $target:ident, $($arg:ident: $ty:ty),+) => {
-        /// # Safety
-        /// Pass the same live namespace rows as the corresponding kernel entry.
-        #[no_mangle]
-        #[unsafe(naked)]
-        pub unsafe extern "sysv64" fn $name($($arg: $ty),+) -> u32 {
-            core::arch::naked_asm!(
-                "push rdi", "push rsi", "push rax",
-                "call {entry}",
-                "xor eax, eax",
-                "cmp rsi, [rsp + 8]", "jne 2f",
-                "cmp rdi, [rsp + 16]", "jne 2f",
-                "mov eax, 1",
-                "2:", "add rsp, 24", "ret",
-                entry = sym ext4_permissions::$target,
-            )
-        }
-    }
-}
-
-permission_probe!(ext4_permissions_node_register_probe, ext4_node_permission,
-                  node: *const u8, requested: u32, real_ids: u32);
-permission_probe!(ext4_permissions_mutation_register_probe, ext4_mutation_permission,
-                  parent: *const u8, victim: *const u8);
 
 #[path = "../../src/fs/ext4_lookup.rs"]
 pub mod ext4_lookup;

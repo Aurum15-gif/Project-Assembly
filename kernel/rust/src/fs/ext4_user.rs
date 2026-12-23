@@ -8,9 +8,9 @@ use super::ext4_growth::{
 use super::ext4_times::seconds_now;
 use super::ext4_writeback as writeback;
 pub(crate) use super::patience::Patience;
-use super::ext4_lookup::{discover_missing_row, ext4_namespace_lookup, PRIVATE_DEMAND_FLAGS};
+use super::ext4_lookup::discover_missing_row;
 use super::ext4_rows::{
-    dirty, ext4_namespace, ext4_namespace_sparse, ext4_read_original_range, kernel_symbol_pointer,
+    dirty, ext4_namespace, ext4_read_original_range, kernel_symbol_pointer,
     mark_row, namespace_find, node, r32, r64, row_index, MAX_NODES, PRIVATE_MAPPING_PIN, SHARED_MAPPING_PIN, SHARED_MAPPING_WRITABLE,
     NAMESPACE_BLOCK_SIZE, NAMESPACE_COUNT, NAMESPACE_NODES, NODE_SIZE, KIND_DIRECTORY,
 };
@@ -800,22 +800,13 @@ pub(crate) unsafe fn read_range(
     Ok(done as i64)
 }
 
-/// # Safety
-/// The BSP holds the mount stable for this syscall.
-pub(super) unsafe fn sparse_mount() -> bool {
-    let flag = kernel_symbol_pointer!(ext4_namespace_sparse, *const u8);
-    // SAFETY: this is a resident, one-byte mount flag.
-    unsafe { flag.read_volatile() != 0 }
-}
-
 /// Find a rename participant by inode. Directories have one parent.
 /// Hard-linked regular files and symlinks can have several.
 ///
 /// # Safety
 /// The BSP holds the containing directory pinned on the process root
 /// and serializes changes to the mounted namespace.
-#[no_mangle]
-pub unsafe extern "sysv64" fn ext4_user_find_row(parent: u64, inode: u32) -> u64 {
+pub(super) unsafe fn find_row(parent: u64, inode: u32) -> u64 {
     let ns = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64;
     // SAFETY: namespace_find returns only complete, published rows.
     let row = unsafe { namespace_find(ns, inode) };
@@ -826,38 +817,6 @@ pub unsafe extern "sysv64" fn ext4_user_find_row(parent: u64, inode: u32) -> u64
         }
         return row;
     }
-    // SAFETY: a miss on an eager mount needs no I/O. For sparse mounts
-    // all three attempts share a single kernel-root interval.
-    unsafe {
-        if !sparse_mount() {
-            return 0;
-        }
-        with_kernel_root(|| discover_missing_row(ns, parent, inode, true))
-    }
-}
-
-/// Resolve a kernel-owned basename for creation or removal without
-/// following the final symlink or invoking a user search callback.
-///
-/// # Safety
-/// The caller pins the namespace and start directory on the process
-/// root. The NUL-terminated name, two PATH_MAX halves and output qword
-/// are disjoint, live kernel buffers. The caller passes zero flags.
-#[no_mangle]
-pub unsafe extern "sysv64" fn ext4_user_private_lookup(
-    namespace: u64, start: u64, path: u64, _flags: u32, scratch: u64, output: u64,
-) -> u32 {
-    // SAFETY: the mount and private buffers remain stable. Neither path
-    // requests a permission callback, so supply an explicit null argument.
-    if !unsafe { sparse_mount() } {
-        // SAFETY: the complete eager namespace needs no kernel-root I/O.
-        return unsafe { ext4_namespace_lookup(namespace, start, path, 0, scratch, output, 0) };
-    }
-    let ns = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64;
     // SAFETY: only resident kernel storage crosses the root switch.
-    unsafe {
-        with_kernel_root(|| {
-            ext4_namespace_lookup(ns, start, path, PRIVATE_DEMAND_FLAGS, scratch, output, 0)
-        })
-    }
+    unsafe { with_kernel_root(|| discover_missing_row(ns, parent, inode)) }
 }

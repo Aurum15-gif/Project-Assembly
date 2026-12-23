@@ -20,7 +20,8 @@ const ENOMEM: u32 = 12;
 const EACCES: u32 = 13;
 const ENAMETOOLONG: u32 = 36;
 const PATH_MAX: usize = 4096;
-const LOOKUP_FLAGS: u32 = 165;
+/// Follow a link at the end of the path, and check every directory on the way.
+const LOOKUP_FLAGS: u32 = 5;
 const NS_COUNT: u64 = 48;
 const NS_NODES: u64 = 56;
 const PAGE_ACCESS_VALID: u32 = 1;

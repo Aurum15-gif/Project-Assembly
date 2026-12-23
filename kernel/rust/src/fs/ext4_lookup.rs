@@ -14,18 +14,10 @@ use super::ext4_rows::{
 pub(super) const PATH_MAX: usize = 4096;
 pub(super) const NAME_MAX: usize = 255;
 const SYMLINK_MAX: u32 = 40;
-const FLAGS_VALID: u32 = 237;
 pub const FLAG_FOLLOW_FINAL: u32 = 1;
 pub const FLAG_SEARCH_PERMISSION: u32 = 4;
 pub const FLAG_REAL_IDS: u32 = 8;
-const FLAG_MIXED: u32 = 32;
-pub const FLAG_DISK_IO: u32 = 64;
-/// Directories, links and files may still be on the disk only.
-pub const FLAG_DEMAND: u32 = 128;
-#[cfg(not(test))]
-pub(super) const PRIVATE_DEMAND_FLAGS: u32 = FLAG_MIXED | FLAG_DEMAND;
-const FLAG_ROW_DISCOVERY: u32 = FLAG_MIXED | FLAG_DEMAND;
-const FLAG_UNBACKED_IO: u32 = FLAG_MIXED | FLAG_DISK_IO | FLAG_DEMAND;
+const FLAGS_VALID: u32 = FLAG_FOLLOW_FINAL | FLAG_SEARCH_PERMISSION | FLAG_REAL_IDS;
 
 const E_NOENT: u32 = 2;
 const E_IO: u32 = 5;
@@ -183,21 +175,18 @@ unsafe fn lookup_ram_directory(
     if offset == total { Ok(0) } else { Err(()) }
 }
 
-/// A missing row can still have a live name. Regular-only sparse mounts
-/// stop after the first attempt. Full demand mounts admit all three types.
+/// Give a file that a directory names a row, or return zero.
 ///
 /// # Safety
 /// The BSP owns this mounted namespace and its pinned parent directory.
 /// The kernel root, mount callbacks and scratch page are available.
 #[cfg(not(test))]
-pub(super) unsafe fn discover_missing_row(
-    namespace: u64, parent: u64, inode: u32, demand: bool,
-) -> u64 {
+pub(super) unsafe fn discover_missing_row(namespace: u64, parent: u64, inode: u32) -> u64 {
     // SAFETY: each attempt validates the directory references and inode
     // before publishing a row. No failed attempt advances the high-water mark.
     unsafe {
         let regular = ext4_rows::ext4_discover_regular_row(namespace, parent, inode);
-        if regular != 0 || !demand {
+        if regular != 0 {
             return regular;
         }
         let directory = ext4_rows::ext4_discover_directory_row(namespace, parent, inode);
@@ -408,9 +397,6 @@ unsafe fn namespace_lookup_inner(
                 )
             };
             let inode = if directory_data == 0 {
-                if flags & FLAG_UNBACKED_IO == 0 {
-                    return E_IO;
-                }
                 let Some(name_address) =
                     active_path.checked_add(u64::try_from(name_offset).unwrap_or(u64::MAX))
                 else {
@@ -456,12 +442,9 @@ unsafe fn namespace_lookup_inner(
             // SAFETY: namespace_find scans only the bounded published row prefix.
             let mut row = unsafe { ext4_rows::namespace_find(namespace, inode) };
             if row == 0 {
-                if flags & FLAG_ROW_DISCOVERY == 0 {
-                    return E_IO;
-                }
-                // SAFETY: discovery flags require kernel-root I/O and
-                // current is a validated, published directory.
-                row = unsafe { discover_missing_row(namespace, current, inode, flags & FLAG_DEMAND != 0) };
+                // SAFETY: the kernel root is active, and current is a
+                // validated, published directory.
+                row = unsafe { discover_missing_row(namespace, current, inode) };
                 if row == 0 {
                     return E_IO;
                 }
@@ -474,10 +457,7 @@ unsafe fn namespace_lookup_inner(
                     read_u64(row + node::PARENT).unwrap_or(0),
                 )
             };
-            if flags & FLAG_DEMAND != 0
-                && kind == KIND_DIRECTORY
-                && parent != current
-            {
+            if kind == KIND_DIRECTORY && parent != current {
                 return E_IO;
             }
 
@@ -497,9 +477,6 @@ unsafe fn namespace_lookup_inner(
                 }
                 let mut target = unsafe { read_u64(row + node::DATA) }.unwrap_or(0);
                 if target == 0 {
-                    if flags & FLAG_UNBACKED_IO == 0 {
-                        return E_IO;
-                    }
                     let target_page = platform.scratch();
                     if target_page == 0 || target_page & 4095 != 0 {
                         return E_IO;
@@ -663,7 +640,7 @@ mod tests {
 /// namespace, start, path, scratch and output are live kernel addresses. path
 /// is readable through its first NUL byte (at most PATH_MAX); scratch names
 /// two writable PATH_MAX halves disjoint from the namespace and input path;
-/// output is writable for one qword. If the search-permission flag is set,
+/// output is writable for one qword. The kernel root is active. If the search-permission flag is set,
 /// the seventh argument is a valid SysV64 callback.
 #[cfg(not(test))]
 #[no_mangle]

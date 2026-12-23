@@ -174,8 +174,6 @@ pub static mut ext4_snapshot_dirty_rows: Record<[u8; NODES]> = Record::ZERO;
 #[no_mangle]
 pub static mut ext4_reclaim_protected: Record<[u8; NODES]> = Record::ZERO;
 #[no_mangle]
-pub static mut ext4_namespace_sparse: u8 = 0;
-#[no_mangle]
 pub static mut ext4_inode_count: u32 = 0;
 #[no_mangle]
 pub static mut ext4_dirent_has_filetype: u32 = 0;

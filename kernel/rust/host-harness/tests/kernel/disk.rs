@@ -34,13 +34,34 @@ struct State {
     inodes: BTreeMap<u32, Vec<u8>>,
     /// `None` is a hole. A block that is not here cannot be read.
     blocks: BTreeMap<(u32, u32), Option<Vec<u8>>>,
+    /// A block that is replaced after it was read this many times.
+    later: Option<((u32, u32), u32, Option<Vec<u8>>)>,
     reads: Vec<Read>,
     /// The inode that the kernel has in memory. There is room for one.
     loaded: (u32, [u64; 32]),
+    /// The only page tables that reach the disk.
+    root: Option<u64>,
+    /// Whether something was read with others.
+    wrong_root: bool,
+}
+
+impl State {
+    fn read(&mut self, what: Read) {
+        self.reads.push(what);
+        self.wrong_root |= self.root.is_some_and(|root| root != kernel::ext4_roots::current_root());
+    }
 }
 
 static STATE: Mutex<State> =
-    Mutex::new(State { inodes: BTreeMap::new(), blocks: BTreeMap::new(), reads: Vec::new(), loaded: (0, [0; 32]) });
+    Mutex::new(State {
+        inodes: BTreeMap::new(),
+        blocks: BTreeMap::new(),
+        later: None,
+        reads: Vec::new(),
+        loaded: (0, [0; 32]),
+        root: None,
+        wrong_root: false,
+    });
 
 fn state() -> MutexGuard<'static, State> {
     STATE.lock().unwrap_or_else(PoisonError::into_inner)
@@ -48,7 +69,7 @@ fn state() -> MutexGuard<'static, State> {
 
 extern "sysv64" fn read_inode(number: u32) -> u64 {
     let state = &mut *state();
-    state.reads.push(Read::Inode(number));
+    state.read(Read::Inode(number));
     let Some(inode) = state.inodes.get(&number) else { return 0 };
     let mut words = [0; 32];
     for (word, bytes) in words.iter_mut().zip(inode.chunks(8)) {
@@ -61,9 +82,22 @@ extern "sysv64" fn read_inode(number: u32) -> u64 {
 extern "sysv64" fn copy_block(inode: u64, logical: u32, page: u64) -> i32 {
     let state = &mut *state();
     let number = state.loaded.0;
-    state.reads.push(Read::Block(number, logical));
+    state.read(Read::Block(number, logical));
     if inode != state.loaded.1.as_ptr() as u64 {
         return -1;
+    }
+    if let Some((key, left, block)) = &mut state.later {
+        if *key == (number, logical) {
+            if *left == 0 {
+                match block.take() {
+                    Some(block) => drop(state.blocks.insert(*key, Some(block))),
+                    None => drop(state.blocks.remove(key)),
+                }
+                state.later = None;
+            } else {
+                *left -= 1;
+            }
+        }
     }
     match state.blocks.get(&(number, logical)) {
         // SAFETY: the kernel gives a page with room for one block.
@@ -91,6 +125,15 @@ pub fn inode(mode: u16, size: usize) -> Vec<u8> {
 
 /// The owner and the group of [`inode`].
 pub const OWNER: (u32, u32) = (0x5678_1234, 0x4321_ABCD);
+
+/// The inode as one of the user root, with this many names.
+fn roots(mut inode: Vec<u8>, links: u16) -> Vec<u8> {
+    for owner in [2, 24, 120, 122] {
+        put(&mut inode, owner, 0u16);
+    }
+    put(&mut inode, 26, links);
+    inode
+}
 
 pub fn directory_inode(size: usize) -> Vec<u8> {
     inode(DIRECTORY_MODE, size)
@@ -198,7 +241,7 @@ const _: () = assert!(size_of::<Header>() as u64 == HEADER);
 
 /// The kernel's tables with an empty disk.
 pub struct Disk {
-    _machine: Machine,
+    pub machine: Machine,
     pub size: usize,
 }
 
@@ -209,7 +252,9 @@ impl Disk {
         state.inodes.clear();
         state.blocks.clear();
         state.reads.clear();
-        let disk = Self { _machine: machine, size };
+        state.later = None;
+        (state.root, state.wrong_root) = (None, false);
+        let disk = Self { machine, size };
         disk.set_header(Header {
             // Nothing here puts contents into the kernel's own memory for them.
             arena: 1 << 32,
@@ -285,6 +330,47 @@ impl Disk {
         self.put_block(number, 0, directory(self.size, number, parent, children));
     }
 
+    /// A regular file of root's with one name.
+    pub fn put_file(&self, number: u32, contents: &[u8]) {
+        self.put(number, roots(file_inode(contents.len()), 1));
+        for (logical, part) in contents.chunks(self.size).enumerate() {
+            let mut block = part.to_vec();
+            block.resize(self.size, 0);
+            self.put_block(number, logical as u32, block);
+        }
+    }
+
+    /// A file has more than one name.
+    pub fn set_links(&self, number: u32, links: u16) {
+        put(state().inodes.get_mut(&number).expect("an inode"), 26, links);
+    }
+
+    /// A link of root's.
+    pub fn put_link(&self, number: u32, target: &[u8]) {
+        self.put(number, roots(short_link(target), 1));
+    }
+
+    /// A directory of root's, in one block.
+    pub fn put_names(&self, number: u32, parent: u32, children: &[Entry]) {
+        self.put_directory(number, parent, children);
+        let directories = children.iter().filter(|child| child.2 == DIRECTORY).count();
+        self.put(number, roots(directory_inode(self.size), 2 + directories as u16));
+    }
+
+    /// The files on the disk.
+    pub fn numbers(&self) -> Vec<u32> {
+        state().inodes.keys().copied().collect()
+    }
+
+    /// From now on, only these page tables may be active when the disk is read.
+    pub fn read_only_with(&self, root: u64) {
+        state().root = Some(root);
+    }
+
+    pub fn was_read_with_others(&self) -> bool {
+        state().wrong_root
+    }
+
     /// Run `check` while a block is replaced. Without `block`, reading fails.
     pub fn with_block(&self, number: u32, logical: u32, block: Option<Vec<u8>>, check: impl FnOnce()) {
         let key = (number, logical);
@@ -294,6 +380,12 @@ impl Disk {
         }
         check();
         state().blocks.insert(key, old);
+    }
+
+    /// Replace a block once it was read `reads` more times. Without `block`,
+    /// it cannot be read any more.
+    pub fn replace_after(&self, number: u32, logical: u32, reads: u32, block: Option<Vec<u8>>) {
+        state().later = Some(((number, logical), reads, block));
     }
 
     /// Run `check` while an inode is replaced.

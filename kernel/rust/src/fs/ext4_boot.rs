@@ -228,7 +228,7 @@ mod mount {
     use super::*;
     use super::super::ext4_growth::CACHE_BYTES;
     use super::super::ext4_rows::{
-        ext4_discover_regular_row, ext4_namespace, ext4_namespace_sparse, node, r32, r64,
+        ext4_discover_regular_row, ext4_namespace, node, r32, r64,
         NAMESPACE_COUNT, NAMESPACE_NODES,
     };
     use super::super::ext4_mount::ext4_namespace_build;
@@ -336,7 +336,6 @@ mod mount {
     /// Fill the namespace, then check the file.
     fn build(namespace: u64, arena: u64, pages: u64, found: &Found) -> Result<(), u32> {
         let reader = found.geometry.reader;
-        let sparse = kernel_symbol_pointer!(ext4_namespace_sparse, *mut u8);
         // SAFETY: startup owns the namespace, which holds the header, all rows
         // and their times. The arena is live for the rest of this boot.
         unsafe {
@@ -353,10 +352,8 @@ mod mount {
                 count: 0,
                 inode_size: reader.inode_size,
             });
-            sparse.write(0);
             match ext4_namespace_build(namespace) {
-                // Directories resolve the metadata of their children on demand.
-                0 => sparse.write(1),
+                0 => {}
                 status => return Err(status),
             }
 

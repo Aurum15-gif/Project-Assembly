@@ -16,11 +16,14 @@ pub const ENOEXEC: i64 = -8;
 pub const EBADF: i64 = -9;
 pub const EAGAIN: i64 = -11;
 pub const ENOMEM: i64 = -12;
+pub const EIO: i64 = -5;
 pub const EACCES: i64 = -13;
 pub const EFAULT: i64 = -14;
 pub const EBUSY: i64 = -16;
+pub const EEXIST: i64 = -17;
 pub const EXDEV: i64 = -18;
 pub const ENODEV: i64 = -19;
+pub const ENOTDIR: i64 = -20;
 pub const EISDIR: i64 = -21;
 pub const EINVAL: i64 = -22;
 pub const ENFILE: i64 = -23;
@@ -28,8 +31,10 @@ pub const EMFILE: i64 = -24;
 pub const ENOTTY: i64 = -25;
 pub const ENOSPC: i64 = -28;
 pub const ESPIPE: i64 = -29;
+pub const EMLINK: i64 = -31;
 pub const ENAMETOOLONG: i64 = -36;
 pub const ENOSYS: i64 = -38;
+pub const ENOTEMPTY: i64 = -39;
 pub const EOVERFLOW: i64 = -75;
 pub const ENOTSOCK: i64 = -88;
 pub const EPROTONOSUPPORT: i64 = -93;
@@ -46,6 +51,14 @@ const EXIT: u32 = 2;
 /// Row of the first regular file. Lower rows belong to directories.
 pub const FILE_ROW: usize = 4;
 
+extern "C" {
+    /// Not zero for the blocks of memory for files that were given back.
+    pub static mut ext4_snapshot_free_blocks: [u8; 1 << 18];
+    static mut EXT4_CHANGED_PAGES: [u8; 1 << 16];
+    static mut EXT4_LAST_INODE: u32;
+    static mut EXT4_RECLAIM_PAUSE: u32;
+}
+
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
 /// Zero a table of the kernel.
@@ -58,7 +71,7 @@ macro_rules! clear {
 
 /// Check a list of system calls: `calls!(machine; EBADF => FSYNC(9); …)`.
 macro_rules! calls {
-    ($machine:expr; $($result:expr => $name:ident($($argument:expr),* $(,)?);)+) => {
+    ($machine:expr; $($result:expr => $name:ident($($argument:expr),* $(,)?);)+) => {{
         $(
             assert_eq!(
                 $machine.call(crate::machine::nr::$name, &[$($argument as u64),*]),
@@ -66,7 +79,7 @@ macro_rules! calls {
                 "{}", stringify!($name($($argument),*)),
             );
         )+
-    };
+    }};
 }
 pub(crate) use calls;
 
@@ -109,7 +122,7 @@ impl<T: Copy> Shared<T> {
 macro_rules! set {
     ($($name:ident = $value:expr;)+) => {{
         #[allow(unused_imports)]
-        use project_rust_host_harness::{allocator_mapping::*, aperture_registry::*, guard_registry::*, paging_smp_lock::*, *};
+        use project_rust_host_harness::{allocator_mapping::*, aperture_registry::*, ext4_disk::*, guard_registry::*, paging_smp_lock::*, *};
         // SAFETY: the machine's lock is held.
         $(unsafe { (&raw mut $name).write_volatile($value) };)+
     }};
@@ -120,7 +133,7 @@ pub(crate) use set;
 macro_rules! seen {
     ($name:ident) => {{
         #[allow(unused_imports)]
-        use project_rust_host_harness::{allocator_mapping::*, aperture_registry::*, guard_registry::*, paging_smp_lock::*, *};
+        use project_rust_host_harness::{allocator_mapping::*, aperture_registry::*, ext4_disk::*, guard_registry::*, paging_smp_lock::*, *};
         // SAFETY: the machine's lock is held.
         unsafe { (&raw const $name).read_volatile() }
     }};
@@ -209,6 +222,19 @@ impl Machine {
             kernel::kernel_user_ext4_files,
             kernel::ext4_namespace,
             kernel::ext4_snapshot_dirty_rows,
+            kernel::ext4_snapshot_capacities,
+            kernel::ext4_reclaim_protected,
+            kernel::ext4_user::EXT4_SHARED_MAPPING_PINS,
+            kernel::ext4_user::EXT4_SEALS,
+            kernel::ext4_rows::EXT4_FREE_ROWS,
+            kernel::ext4_writeback_failed,
+            kernel::ext4_path::ext4_root_mode,
+            kernel::ext4_disk::ext4_host_disk,
+            kernel::kernel_user_cwd_node,
+            ext4_snapshot_free_blocks,
+            EXT4_CHANGED_PAGES,
+            EXT4_LAST_INODE,
+            EXT4_RECLAIM_PAUSE,
             kernel::kernel_elf64_test_plan,
             kernel::kernel_user_image_segments,
             kernel::kernel_user_heap_base,
