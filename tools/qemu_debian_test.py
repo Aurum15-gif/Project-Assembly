@@ -117,6 +117,13 @@ INTERNET = (
     b" printf 'PA_DEBIAN_%s\\n' INTERNET\n"
 )
 
+# {now} is the time in milliseconds shortly before the program looks. QEMU's clock
+# chip, which the kernel reads once at the start, can itself be a second behind.
+CLOCK = (
+    "ahead=$(($(date +%s%N) / 1000000 - {now})); echo \"the clock is $ahead ms ahead\";"
+    " test $ahead -gt -1200 && test $ahead -lt 10000 && printf 'PA_DEBIAN_%s\\n' CLOCK\n"
+)
+
 BROWSE = (
     "echo http://10.0.2.2:{port}/ > /tmp/address && mv /tmp/address /tmp/page && printf 'PA_DEBIAN_%s\\n' BROWSE\n"
 )
@@ -325,6 +332,8 @@ def run(args: argparse.Namespace) -> str:
         monitor = directory / "monitor"
         command[command.index("-monitor") + 1] = f"unix:{monitor},server=on,wait=off"
         session = LoginSession()
+        # A certificate made later would not be valid yet if the guest's clock is a little behind.
+        servers = start_file_servers(directory)
         with args.serial_log.open("wb") as serial, args.stderr_log.open("wb") as stderr:
             process = subprocess.Popen(
                 command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr,
@@ -409,20 +418,14 @@ def run(args: argparse.Namespace) -> str:
                         request = NETWORK.replace("{port}", str(server.getsockname()[1])).encode()
                         if not answers(request, [b"PA_DEBIAN_NETWORK"], 60):
                             return "NO_NETWORK"
-                    servers = start_file_servers(directory)
-                    try:
-                        plain, secret = (str(server.server_address[1]) for server in servers)
-                        request = DOWNLOAD.replace("{plain}", plain).replace("{secret}", secret).encode()
-                        digest = hashlib.sha256(FILE).hexdigest().encode() + b"  -"
-                        wanted = [digest, b"the same file came back", b"PA_DEBIAN_DOWNLOAD"]
-                        start = time.monotonic()
-                        if not answers(request, wanted, 240):
-                            return "NO_DOWNLOAD"
-                        print(f"8 MB there and back through TLS: {time.monotonic() - start:.1f} s")
-                    finally:
-                        for server in servers:
-                            server.shutdown()
-                            server.server_close()
+                    plain, secret = (str(server.server_address[1]) for server in servers)
+                    request = DOWNLOAD.replace("{plain}", plain).replace("{secret}", secret).encode()
+                    digest = hashlib.sha256(FILE).hexdigest().encode() + b"  -"
+                    wanted = [digest, b"the same file came back", b"PA_DEBIAN_DOWNLOAD"]
+                    start = time.monotonic()
+                    if not answers(request, wanted, 240):
+                        return "NO_DOWNLOAD"
+                    print(f"8 MB there and back through TLS: {time.monotonic() - start:.1f} s")
                     PageServer.color = b"#" + os.urandom(3).hex().encode()
                     with http.server.ThreadingHTTPServer(("127.0.0.1", 0), PageServer) as server:
                         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -438,6 +441,9 @@ def run(args: argparse.Namespace) -> str:
                         print(f"Firefox does not show the page: {fault}")
                         show_window_log()
                         return "NO_PAGE"
+                    # By now a clock with a wrong speed is wrong, too.
+                    if not answers(CLOCK.replace("{now}", str(int(time.time() * 1000))).encode(), [b"PA_DEBIAN_CLOCK"], 20):
+                        return "WRONG_CLOCK"
                     print(f"Firefox started and showed the page after {time.monotonic() - start:.1f} s")
                     title = b"<title>Example Domain</title>"
                     reached = answers(INTERNET, [title, b"PA_DEBIAN_INTERNET"], 40)
@@ -447,6 +453,9 @@ def run(args: argparse.Namespace) -> str:
                 return "READY"
             finally:
                 _stop_process(process)
+                for server in servers:
+                    server.shutdown()
+                    server.server_close()
 
 
 def main() -> int:

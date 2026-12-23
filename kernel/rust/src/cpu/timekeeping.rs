@@ -5,6 +5,9 @@ use super::pit::Ports;
 const RTC_UIP_POLL_BUDGET: u32 = 1_000_000;
 const TSC_CALIBRATION_PIT_TICKS: u16 = 59_659; // 50 ms at 1.193182 MHz.
 const TSC_CALIBRATION_PER_SECOND: u64 = 20;
+const TSC_CALIBRATION_TRIES: u32 = 5;
+/// A doubt of one part in this many is good enough.
+const TSC_CALIBRATION_PRECISION: u64 = 10_000;
 const TSC_CALIBRATION_POLL_BUDGET: u32 = 100_000_000;
 
 #[no_mangle]
@@ -91,51 +94,91 @@ fn boot_epoch_pointer() -> *mut u64 {
     global_u64_pointer!(kernel_boot_epoch_seconds)
 }
 
+/// TSC cycles that one 50 ms interval of the PIT takes at least and at most.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Cycles {
+    least: u64,
+    most: u64,
+}
+
+impl Cycles {
+    fn doubt(self) -> u64 {
+        self.most.saturating_sub(self.least)
+    }
+
+    fn middle(self) -> u64 {
+        self.least + self.doubt() / 2
+    }
+}
+
 /// Measure the TSC across one bounded 50 ms PIT channel-2 interval.
 ///
 /// The original gate/speaker bits are restored whether OUT2 fires or times out.
-/// A timeout leaves the caller's clock state unchanged.
-fn calibrate_tsc_with(
+fn measure_interval(
     io: &mut impl Ports,
-    mut read_counter: impl FnMut() -> u64,
+    read_counter: &mut impl FnMut() -> u64,
     poll_budget: u32,
-) -> Option<(u64, u64)> {
+) -> Option<Cycles> {
     let saved_port61 = io.read(0x61);
-    io.write(0x61, saved_port61 & 0xfc);
+    // With the gate open, the interval starts when the count is complete.
+    io.write(0x61, (saved_port61 & 0xfc) | 1);
     io.write(0x43, 0xb0);
     let [low, high] = TSC_CALIBRATION_PIT_TICKS.to_le_bytes();
     io.write(0x42, low);
+    let before_start = read_counter();
     io.write(0x42, high);
-    let gate = io.read(0x61);
-    io.write(0x61, gate | 1);
+    let after_start = read_counter();
 
-    let start = read_counter();
-    let mut end = None;
+    // The interval ends between the last look without the signal and the first with it.
+    let mut before_look = after_start;
+    let mut cycles = None;
     for _ in 0..poll_budget {
-        if io.read(0x61) & 0x20 != 0 {
-            end = Some(read_counter());
+        let fired = io.read(0x61) & 0x20 != 0;
+        let after_look = read_counter();
+        if fired {
+            cycles = Some(Cycles {
+                least: before_look.wrapping_sub(after_start),
+                most: after_look.wrapping_sub(before_start),
+            });
             break;
         }
+        before_look = after_look;
     }
 
     let current_port61 = io.read(0x61);
     io.write(0x61, (current_port61 & 0xfc) | (saved_port61 & 0x03));
+    cycles
+}
 
-    end.map(|end| {
-        let cycles = end.wrapping_sub(start);
-        (end, cycles.wrapping_mul(TSC_CALIBRATION_PER_SECOND))
-    })
+/// The TSC's rate. Something else can hold the processor up during a
+/// measurement (firmware, or the host of a virtual machine), and the clock would
+/// then run at a wrong speed. So measure again until the doubt is small, and
+/// take the best result. Nothing if the PIT does not answer.
+fn calibrate_tsc_with(
+    io: &mut impl Ports,
+    mut read_counter: impl FnMut() -> u64,
+    poll_budget: u32,
+) -> Option<u64> {
+    let mut best: Option<Cycles> = None;
+    for _ in 0..TSC_CALIBRATION_TRIES {
+        let cycles = measure_interval(io, &mut read_counter, poll_budget)?;
+        if best.is_none_or(|best| cycles.doubt() < best.doubt()) {
+            best = Some(cycles);
+        }
+        if cycles.doubt() <= cycles.middle() / TSC_CALIBRATION_PRECISION {
+            break;
+        }
+    }
+    best.map(|best| best.middle().wrapping_mul(TSC_CALIBRATION_PER_SECOND))
 }
 
 #[no_mangle]
 pub extern "sysv64" fn time_calibrate_tsc() {
     let mut io = HardwarePorts;
-    if let Some((base, hz)) =
-        calibrate_tsc_with(&mut io, read_tsc, TSC_CALIBRATION_POLL_BUDGET)
-    {
+    if let Some(hz) = calibrate_tsc_with(&mut io, read_tsc, TSC_CALIBRATION_POLL_BUDGET) {
         // SAFETY: this runs once on the BSP during startup before clock readers.
         unsafe {
-            core::ptr::write_volatile(tsc_base_pointer(), base);
+            core::ptr::write_volatile(tsc_base_pointer(), read_tsc());
             core::ptr::write_volatile(tsc_hz_pointer(), hz);
         }
     }
@@ -256,12 +299,41 @@ fn read_rtc_with(io: &mut impl Ports, uip_poll_budget: u32) -> Option<u64> {
     rtc_fields_to_unix(fields)
 }
 
+/// The time, and the counter's value at the moment when it was that time. The
+/// RTC knows only whole seconds, so wait for the next one to begin. If none
+/// begins within `patience`, the RTC stands still and what it says must do.
+fn read_rtc_at_new_second(
+    io: &mut impl Ports,
+    mut read_counter: impl FnMut() -> u64,
+    patience: u64,
+    uip_poll_budget: u32,
+) -> Option<(u64, u64)> {
+    let start = read_counter();
+    let mut last = read_rtc_with(io, uip_poll_budget)?;
+    loop {
+        let epoch = read_rtc_with(io, uip_poll_budget)?;
+        let now = read_counter();
+        // Another step means that one of the two was read during a change.
+        if epoch == last + 1 || now.wrapping_sub(start) > patience {
+            return Some((epoch, now));
+        }
+        last = epoch;
+    }
+}
+
 #[no_mangle]
 pub extern "sysv64" fn time_read_rtc() {
     let mut io = HardwarePorts;
-    if let Some(epoch) = read_rtc_with(&mut io, RTC_UIP_POLL_BUDGET) {
-        // SAFETY: this runs once on the BSP during startup before clock readers.
-        unsafe { core::ptr::write_volatile(boot_epoch_pointer(), epoch) };
+    // SAFETY: this runs once on the BSP during startup, after the calibration
+    // and before clock readers. Without a rate it does not wait.
+    unsafe {
+        let patience = core::ptr::read_volatile(tsc_hz_pointer()).wrapping_mul(3);
+        if let Some((epoch, counter)) =
+            read_rtc_at_new_second(&mut io, read_tsc, patience, RTC_UIP_POLL_BUDGET)
+        {
+            core::ptr::write_volatile(boot_epoch_pointer(), epoch);
+            core::ptr::write_volatile(tsc_base_pointer(), counter);
+        }
     }
 }
 
@@ -277,6 +349,8 @@ mod tests {
         pit_armed: bool,
         pit_reads: u32,
         pit_fire_after: Option<u32>,
+        /// How many times the seconds are still read before they change.
+        seconds_step_after: Option<u32>,
     }
 
     impl FakePorts {
@@ -289,6 +363,7 @@ mod tests {
                 pit_armed: false,
                 pit_reads: 0,
                 pit_fire_after: Some(2),
+                seconds_step_after: None,
             }
         }
 
@@ -325,7 +400,15 @@ mod tests {
                         0
                     }
                 }
-                0x71 => self.cmos[usize::from(self.cmos_index)],
+                0x71 => {
+                    if self.cmos_index == 0 {
+                        if let Some(left) = self.seconds_step_after {
+                            self.cmos[0] += u8::from(left == 0);
+                            self.seconds_step_after = left.checked_sub(1);
+                        }
+                    }
+                    self.cmos[usize::from(self.cmos_index)]
+                }
                 _ => 0,
             }
         }
@@ -334,10 +417,12 @@ mod tests {
             match port {
                 0x61 => {
                     self.port61 = value;
-                    self.pit_armed = value & 1 != 0;
-                    if self.pit_armed {
-                        self.pit_reads = 0;
-                    }
+                    self.pit_armed = false;
+                }
+                // The high byte of the count comes last.
+                0x42 => {
+                    self.pit_armed = self.port61 & 1 != 0;
+                    self.pit_reads = 0;
                 }
                 0x70 => self.cmos_index = value,
                 _ => {}
@@ -348,32 +433,58 @@ mod tests {
     #[test]
     fn calibrates_rate_and_restores_pit_gate_bits() {
         let mut io = FakePorts::new();
-        let mut sample = 0;
-        let result = calibrate_tsc_with(
-            &mut io,
-            || {
-                sample += 1;
-                if sample == 1 { 1_000 } else { 60_659 }
-            },
-            4,
-        );
-        assert_eq!(result, Some((60_659, 1_193_180)));
+        // Before and after the start, and after each of the two looks.
+        let mut times = [1_000, 1_002, 60_000, 60_002].into_iter();
+        let result = calibrate_tsc_with(&mut io, || times.next().unwrap(), 4);
+        // Between 58,998 and 59,002 cycles.
+        assert_eq!(result, Some(59_000 * 20));
         assert_eq!(io.port61 & 0x03, 0x02);
-        assert_eq!(sample, 2);
+    }
+
+    #[test]
+    fn calibration_repeats_disturbed_measurements() {
+        let mut io = FakePorts::new();
+        // The first look comes much too late, and then the start takes too long.
+        let mut times = [
+            0, 2, 50_000, 90_000,
+            0, 9_000, 59_996, 60_000,
+            0, 2, 59_998, 60_000,
+        ].into_iter();
+        let result = calibrate_tsc_with(&mut io, || times.next().unwrap(), 4);
+        assert_eq!(result, Some(59_998 * 20));
+        assert_eq!(times.next(), None);
+
+        // If all of them are disturbed, the best one counts.
+        let mut call = 0;
+        let mut disturbed = || {
+            let (round, step) = (call / 4, call % 4);
+            call += 1;
+            [0, 2, 50_000, if round == 3 { 60_000 } else { 90_000 }][step]
+        };
+        assert_eq!(calibrate_tsc_with(&mut io, &mut disturbed, 4), Some(54_999 * 20));
+        assert_eq!(call, 20);
     }
 
     #[test]
     fn calibration_timeout_restores_gate_without_publishing_a_rate() {
         let mut io = FakePorts::new();
         io.pit_fire_after = None;
-        let mut samples = 0;
-        let result = calibrate_tsc_with(&mut io, || {
-            samples += 1;
-            10_000
-        }, 3);
-        assert_eq!(result, None);
-        assert_eq!(samples, 1);
+        assert_eq!(calibrate_tsc_with(&mut io, || 10_000, 3), None);
         assert_eq!(io.port61 & 0x03, 0x02);
+    }
+
+    #[test]
+    fn the_time_counts_from_the_start_of_a_second() {
+        let mut io = FakePorts::new();
+        io.set_bcd_midnight();
+        // The clock stands still: the last answer counts after the patience.
+        let mut now = 0;
+        let mut counter = || { now += 10; now };
+        assert_eq!(read_rtc_at_new_second(&mut io, &mut counter, 30, 3), Some((946_684_800, 50)));
+        io.seconds_step_after = Some(4);
+        assert_eq!(read_rtc_at_new_second(&mut io, &mut counter, 1_000, 3), Some((946_684_801, 100)));
+        io.uip_busy = 9;
+        assert_eq!(read_rtc_at_new_second(&mut io, &mut counter, 1_000, 3), None);
     }
 
     #[test]
