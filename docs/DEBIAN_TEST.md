@@ -78,7 +78,9 @@ dynamic init, authentication or a shell can run.
 
 If `/dev/kvm` can be used, the real processor runs the guest, which is much faster
 and closer to the target PC. The test says which way it runs. All other tests
-emulate the processor.
+emulate the processor. While Firefox starts, the test looks 20 times a second at
+what the first processor does. Afterwards it prints how often it saw programs and
+each function of the kernel, which shows what makes them wait.
 
 The hosted native workflow runs this test in a job of its own, next to the other
 emulator tests, once the kernel is built. It

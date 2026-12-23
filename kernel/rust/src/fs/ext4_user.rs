@@ -675,6 +675,7 @@ unsafe fn read_piece(
                 return Some(result);
             };
             if patience == Patience::Never {
+                disk::announce();
                 return None;
             }
             if missed.began {
@@ -687,6 +688,7 @@ unsafe fn read_piece(
                     next += PAGE_BYTES as u64;
                 }
             }
+            disk::announce();
             *attempts += u32::from(missed.began);
             if *attempts > MOST_ATTEMPTS || patience == Patience::Wait && is_late() {
                 *attempts = 0;

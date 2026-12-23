@@ -186,6 +186,14 @@ fn reads_fill_the_cache_unless_the_block_changes_or_fails() {
     }
     assert!(queue.is_reading(101) && !queue.is_reading(103));
     assert!(queue.fills(101 % 16, 16) && !queue.fills(3, 16));
+    // The device hears of all at once.
+    let tail = queue.tail;
+    let told = |device: &Device| device.events.iter().filter(|event| matches!(event, Submit(..))).count();
+    assert_eq!(told(&device), 0);
+    queue.announce(&mut device);
+    queue.announce(&mut device);
+    assert_eq!(device.events.last(), Some(&Submit(IO_SQ, tail)));
+    assert_eq!(told(&device), 1);
     // Block 101 changes while its old contents arrive.
     let write = Request { op: Operation::Write, page: 0x2000, ..read(101) };
     device.replies.push_back(0);
@@ -196,6 +204,7 @@ fn reads_fill_the_cache_unless_the_block_changes_or_fails() {
     queue.poll(&mut device);
     let arrived: Vec<_> = device.events.iter().filter(|event| matches!(event, Arrived(_))).collect();
     assert_eq!(arrived, [&Arrived(100)]);
+    assert_eq!(device.events.iter().filter(|event| matches!(event, Consume(_))).count(), 1);
     assert_eq!((queue.unreadable, queue.failed), (102, 0));
     assert!(!queue.is_reading(100) && !queue.fills(101 % 16, 16));
     // There is room for a limited number.

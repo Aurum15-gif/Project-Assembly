@@ -478,9 +478,10 @@ def run(args: argparse.Namespace) -> str:
                         start = time.monotonic()
                         fault = "the shell did not answer"
                         profile = Profile()
-                        os.system("sudo sh -c 'cd /sys/kernel/debug/kvm && grep . *' 2>/dev/null; true")
+                        # A real processor needs about 15 seconds.
+                        patience = min(args.page_timeout, 90) if accelerator == "kvm" else args.page_timeout
                         if answers(request, [b"PA_DEBIAN_BROWSE"], 20):
-                            while fault is not None and time.monotonic() < start + args.page_timeout:
+                            while fault is not None and time.monotonic() < start + patience:
                                 for _ in range(40):
                                     time.sleep(0.05)
                                     profile.look(monitor)
@@ -488,7 +489,6 @@ def run(args: argparse.Namespace) -> str:
                         server.shutdown()
                     print(f"Firefox started. The first processor was here:")
                     print(profile.report((ROOT / "build/kernel.map").read_text(), args.serial_log.read_text("utf-8", "replace")))
-                    os.system("sudo sh -c 'cd /sys/kernel/debug/kvm && grep . *' 2>/dev/null; true")
                     if fault is not None:
                         print(f"Firefox does not show the page: {fault}")
                         show_window_log()
