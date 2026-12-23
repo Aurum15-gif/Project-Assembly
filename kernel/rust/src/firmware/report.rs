@@ -75,7 +75,7 @@ mod kernel {
     pub unsafe extern "sysv64" fn kernel_firmware_tables_report(acpi: *const AcpiInfo, boot: *const BootInfo) {
         let tables = addr_of_mut!(TABLES);
         // SAFETY: `tables` is used only here, and the caller vouches for the
-        // two records and the tables that they name.
+        // two records and the tables that they name. An absent FADT leaves zeros.
         unsafe {
             let address = addr_of!((*acpi).mcfg_address).read();
             print(if address == 0 {
@@ -98,6 +98,7 @@ mod kernel {
 
             let info = addr_of_mut!((*tables).bytecode);
             let valid = aml_inventory_system_tables(acpi, power, info) == 0;
+            crate::firmware::power::kernel::remember(&*acpi, &*power);
             print(bytecode(valid.then_some((*info).tables), (*info).flags & PARTIAL != 0));
         }
     }

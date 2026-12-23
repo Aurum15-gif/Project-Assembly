@@ -98,8 +98,11 @@ setfsuid/setfsgid through the existing credential transactions, which keep
 real/effective/saved/filesystem IDs synchronized and enforce UID capabilities.
 
 The kernel dispatches `reboot`, reading the effective capability snapshot and
-updating the shared Ctrl-Alt-Del policy byte; hardware restart and shutdown
-remain unsupported.
+updating the shared Ctrl-Alt-Del policy byte. A program with `CAP_SYS_BOOT` can turn
+the computer off, stop it or restart it ([docs/POWER.md](docs/POWER.md)). The kernel
+first saves all files and shuts the disk down. This works in QEMU
+(`make qemu-power-test`); it has not been tried on the target PC, nor with Debian's own
+`poweroff`. The power button does nothing, and the computer cannot sleep.
 
 Programs can lock files against each other (`kernel/rust/src/syscall/locks.rs`):
 whole files with `flock`, and ranges of bytes with `fcntl`, for a process or for
@@ -362,8 +365,7 @@ them, so each is built with the first item that does:
   user and group ids and the priority of a single thread.
 - **Saving files** ([docs/EXT4.md](docs/EXT4.md)): a full disk is reported only by
   `fsync` and its relatives, not by `write`; `fsync` saves all files, not only one;
-  `/tmp` and `/run` keep their files after a restart, but not their sockets;
-  turning the computer off and restarting it from a program.
+  `/tmp` and `/run` keep their files after a restart, but not their sockets.
 
 ### 2. Input and display
 

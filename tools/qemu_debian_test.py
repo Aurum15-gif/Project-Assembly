@@ -236,8 +236,8 @@ def page_fault(picture: bytes, color: bytes) -> str | None:
     return None if colors == {color} else f"the middle has {len(colors)} colors, such as {min(colors).decode()}"
 
 
-def tell_qemu(monitor: Path, order: str) -> None:
-    """Give an order to QEMU's monitor and wait until it is done."""
+def tell_qemu(monitor: Path, order: str) -> str:
+    """Give an order to QEMU's monitor, wait until it is done and return what it says."""
     with socket.socket(socket.AF_UNIX) as connection:
         connection.settimeout(10)
         connection.connect(str(monitor))
@@ -249,6 +249,20 @@ def tell_qemu(monitor: Path, order: str) -> None:
             if not data:
                 break
             answer += data
+    # The first line is the order itself.
+    return "\n".join(answer.decode("utf-8", "replace").replace("(qemu)", "").splitlines()[2:])
+
+
+def standstill(monitor: Path) -> str:
+    """Where the processors are and what the disk does, a few times in a row."""
+    facts = []
+    for _ in range(4):
+        facts.append(time.strftime("%H:%M:%S"))
+        registers = tell_qemu(monitor, "info registers -a")
+        facts += re.findall(r"RIP=[0-9a-f]+.*|CR3=\w+", registers)
+        facts.append(tell_qemu(monitor, "info blockstats").strip())
+        time.sleep(1)
+    return "\n".join(facts)
 
 
 def take_picture(monitor: Path, picture: Path) -> bytes:
@@ -438,7 +452,11 @@ def run(args: argparse.Namespace) -> str:
                         show_window_log()
                         return "NO_PAGE"
                     # By now a clock with a wrong speed is wrong, too.
+                    asked = time.monotonic()
                     if not answers(CLOCK.replace("{now}", str(int(time.time() * 1000))).encode(), [b"PA_DEBIAN_CLOCK"], 20):
+                        print(f"The shell is silent, or its clock is wrong:\n{standstill(monitor)}")
+                        late = answers(b"", [b"PA_DEBIAN_CLOCK"], 100)
+                        print(f"{'An' if late else 'No'} answer after {time.monotonic() - asked:.0f} s")
                         return "WRONG_CLOCK"
                     print(f"Firefox started and showed the page after {time.monotonic() - start:.1f} s")
                     title = b"<title>Example Domain</title>"

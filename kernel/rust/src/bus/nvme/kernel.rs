@@ -322,6 +322,22 @@ impl start::Registers for Device {
     fn pause(&mut self) { core::hint::spin_loop() }
 }
 
+/// Let the device put everything that it holds in a safe place. It takes no
+/// commands afterwards.
+///
+/// # Safety
+/// The kernel's page root is live, and no transfer is under way.
+pub unsafe fn shut_down() {
+    let bar = ext4_device_registers();
+    if bar == 0 {
+        return;
+    }
+    let mut device = Device::admin(bar);
+    start::shut_down(&mut device);
+    // The device must answer within seconds, and slow ones do.
+    crate::firmware::power::kernel::wait(5000, || start::is_shut_down(&mut device));
+}
+
 /// Startup writes this to sector 1, which ext4 never uses, and reads it back.
 const PATTERN: &[u8; 32] = b"PA-NVME-WRITE-LBA1-VERIFY-0001\r\n";
 const SUPERBLOCK_SECTOR: u64 = 2;

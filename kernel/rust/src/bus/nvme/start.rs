@@ -10,6 +10,10 @@ const ACQ: u32 = 0x30;
 /// 16-byte completions, 64-byte commands, 4-KiB pages, enabled.
 const CC_ENABLE: u32 = 4 << 20 | 6 << 16 | 1;
 const CSTS_READY: u32 = 1;
+/// Orders the device to get ready for the power to go, and its answer.
+const CC_SHUTDOWN: u32 = 1 << 14;
+const CSTS_SHUTDOWN: u32 = 3 << 2;
+const CSTS_SHUT_DOWN: u32 = 2 << 2;
 const CSTS_FATAL: u32 = 2;
 /// The size field of a queue, which is one less than its entries.
 const QUEUE_SIZE: u32 = super::ENTRIES - 1;
@@ -40,6 +44,16 @@ pub fn disable(io: &mut impl Registers, budget: u32) -> bool {
         io.pause();
     }
     false
+}
+
+/// Tell the running controller that the power will go away.
+pub fn shut_down(io: &mut impl Registers) {
+    io.write(CC, CC_ENABLE | CC_SHUTDOWN);
+}
+
+/// Whether everything that the controller holds is safe now.
+pub fn is_shut_down(io: &mut impl Registers) -> bool {
+    io.read(CSTS) & CSTS_SHUTDOWN == CSTS_SHUT_DOWN
 }
 
 /// Publish the cleared admin queues and wait until the controller is ready.

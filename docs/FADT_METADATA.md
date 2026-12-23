@@ -64,9 +64,9 @@ Source checks verify parser integration, table bounds, checksum/DSDT validation,
 record size, build inclusion, and absence of hardware I/O instructions. Comparison with the target hardware remains required.
 
 The DSDT payload range is a descriptor only. The parser does not interpret AML,
-validate AML opcodes or package lengths, validate or use FACS, derive
-sleep-state packages, set ACPI enable, program fixed registers, or enter a
-power state. SSDT root-table inventory is documented in
+validate AML opcodes or package lengths, validate or use FACS, set
+ACPI enable, program fixed registers, or enter a power state; the code in
+[`docs/POWER.md`](POWER.md) does that. SSDT root-table inventory is documented in
 `docs/ACPI_DISCOVERY.md`; those tables are checksum-validated but their AML
 payloads are not interpreted.
 

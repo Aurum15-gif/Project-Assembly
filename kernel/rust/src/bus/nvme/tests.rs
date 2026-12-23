@@ -168,6 +168,15 @@ fn reset_waits_for_not_ready_within_its_budget() {
 }
 
 #[test]
+fn shutdown_ends_when_the_controller_says_so() {
+    // Not begun, going on, and done.
+    let mut io = registers(&[1, 1 | 1 << 2, 1 | 2 << 2]);
+    start::shut_down(&mut io);
+    assert_eq!(io.writes, [(0x14, 0x0046_4001)]);
+    assert_eq!([(); 3].map(|()| start::is_shut_down(&mut io)), [false, false, true]);
+}
+
+#[test]
 fn enable_publishes_the_queues_first_and_stops_on_a_fatal_status() {
     let mut io = registers(&[0, 1]);
     assert!(start::enable(&mut io, 0x1_2345_6000, 0x9000, 2));
