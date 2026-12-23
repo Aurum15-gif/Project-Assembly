@@ -837,6 +837,7 @@ mod kernel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fs::patience::Patience;
     use crate::mm::user_memory::Outcome;
     use crate::mm::user_memory::tests::{entry, pool, space, Space, FRAME_MASK, BORROWED_FLAG, RW};
 
@@ -999,6 +1000,24 @@ mod tests {
         assert_eq!((entry(&space, at), space.pool.free_count()), (page, free));
         space.memory.read_error = None;
         assert!(space.accessible(at, 1, false));
+    }
+
+    #[test]
+    fn a_page_from_a_slow_disk_comes_later() {
+        let mut pool = pool();
+        let mut space = space(&mut pool);
+        let at = with_file(&mut space, call(0, 2 * PAGE, 1, MAP_PRIVATE, 0), Ok(LIBRARY)) as u64;
+        let (page, free) = (entry(&space, at), space.pool.free_count());
+        space.memory.is_slow = true;
+        assert_eq!(space.provide_within(at, false, false, Patience::Retry), Outcome::Later);
+        assert_eq!((entry(&space, at), space.pool.free_count()), (page, free));
+        // The kernel needs its page now, but not the one next to it.
+        let next = entry(&space, at + PAGE);
+        assert!(space.accessible(at, 1, false));
+        assert_ne!(entry(&space, at), page);
+        assert_eq!(entry(&space, at + PAGE), next);
+        space.memory.is_slow = false;
+        assert_eq!(space.provide_within(at + PAGE, false, false, Patience::Retry), Outcome::Ready);
     }
 
     fn remap(space: &mut Space<'_>, old: u64, sizes: (u64, u64), flags: u64, target: u64) -> i64 {

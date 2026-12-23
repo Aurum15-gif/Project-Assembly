@@ -2,7 +2,7 @@ use super::*;
 
 #[derive(Debug, PartialEq, Eq)]
 enum Event {
-    Invalidate(u64, u32), Stage(u32, Command), Submit(u32, u32), Poll(u32), Pause, Consume(u32),
+    Invalidate(u64, u32), Stage(u32, Command), Submit(u32, u32), Poll(u32), Pause, Consume(u32), Arrived(u64),
 }
 use Event::*;
 
@@ -22,6 +22,7 @@ impl Transport for Device {
     }
     fn pause(&mut self) { self.events.push(Pause); }
     fn consume(&mut self, head: u32) { self.events.push(Consume(head)); }
+    fn arrived(&mut self, block: u64) { self.events.push(Arrived(block)); }
 }
 
 fn request(op: Operation) -> Request {
@@ -59,7 +60,7 @@ fn formats_whole_submission_and_invalidates_before_either_kind_of_write() {
 
 #[test]
 fn wraps_indices_and_identifier_while_ignoring_old_phase() {
-    let mut queue = Queue { tail: 15, head: 15, phase: 1, next_cid: u32::MAX, ..Queue::after_superblock() };
+    let mut queue = Queue { tail: 63, head: 63, phase: 1, next_cid: u32::MAX, ..Queue::after_superblock() };
     let mut device = Device::default();
     device.replies.extend([
         completion(0xffff, 0, 0x7777), completion(0xffff, 1, 0),
@@ -67,7 +68,7 @@ fn wraps_indices_and_identifier_while_ignoring_old_phase() {
     ]);
     assert_eq!(queue.transfer(&mut device, request(Operation::Read), 2), 0);
     assert_eq!(queue, Queue { tail: 0, head: 0, phase: 0, next_cid: 0, ..Queue::after_superblock() });
-    assert_eq!(device.events[1..], [Submit(0x1008, 0), Poll(15), Pause, Poll(15), Consume(0)]);
+    assert_eq!(device.events[1..], [Submit(0x1008, 0), Poll(63), Pause, Poll(63), Consume(0)]);
     device.events.clear();
     assert_eq!(queue.transfer(&mut device, request(Operation::Write), 2), 0x4567);
     assert_eq!(queue, Queue { tail: 1, head: 1, phase: 0, next_cid: 1, ..Queue::after_superblock() });
@@ -175,6 +176,35 @@ fn writes_go_on_together_and_end_in_any_order() {
     assert!(device.replies.is_empty());
 }
 
+#[test]
+fn reads_fill_the_cache_unless_the_block_changes_or_fails() {
+    let mut queue = Queue::after_superblock();
+    let mut device = Device::default();
+    let read = |block: u64| Request { op: Operation::Read, page: 0x1000, lba: block * 8, nlb: 7 };
+    for block in [100, 101, 102] {
+        assert!(queue.start_read(&mut device, block, read(block)));
+    }
+    assert!(queue.is_reading(101) && !queue.is_reading(103));
+    assert!(queue.fills(101 % 16, 16) && !queue.fills(3, 16));
+    // Block 101 changes while its old contents arrive.
+    let write = Request { op: Operation::Write, page: 0x2000, ..read(101) };
+    device.replies.push_back(0);
+    let place = queue.place(&mut device, write.lba, write.nlb, false, 1).unwrap();
+    assert_eq!(queue.start_write(&mut device, place, write), 0);
+    device.events.clear();
+    device.replies.extend([completion(9, 1, 0), completion(10, 1, 2), completion(8, 1, 0), completion(11, 1, 0)]);
+    queue.poll(&mut device);
+    let arrived: Vec<_> = device.events.iter().filter(|event| matches!(event, Arrived(_))).collect();
+    assert_eq!(arrived, [&Arrived(100)]);
+    assert_eq!((queue.unreadable, queue.failed), (102, 0));
+    assert!(!queue.is_reading(100) && !queue.fills(101 % 16, 16));
+    // There is room for a limited number.
+    for block in 0..READS as u64 {
+        assert!(queue.start_read(&mut device, 200 + block, read(200 + block)));
+    }
+    assert!(!queue.start_read(&mut device, 300, read(300)));
+}
+
 /// Controller registers that answer status reads from a list.
 #[derive(Default)]
 struct Registers {
@@ -229,7 +259,8 @@ fn enable_publishes_the_queues_first_and_stops_on_a_fatal_status() {
 fn only_a_plausible_controller_is_started() {
     assert!(start::usable(0x7FF, 0x0001_0000));
     assert!(!start::usable(0x7FF, 0x0000_FFFF));
-    assert!(!start::usable(0xFFFF_0000, 0x0001_0400));
+    assert!(start::usable(0x3F, 0x0001_0400));
+    assert!(!start::usable(0xFFFF_003E, 0x0001_0400));
 }
 
 #[test]
@@ -240,8 +271,8 @@ fn first_commands_have_the_specified_fields() {
     };
     assert_eq!(start::identify_controller(1, page), command(0x1_0006, 0, 1, 0));
     assert_eq!(start::identify_namespace(2, page), command(0x2_0006, 1, 0, 0));
-    assert_eq!(start::create_completion_queue(3, page), command(0x3_0005, 0, 0xF_0001, 1));
-    assert_eq!(start::create_submission_queue(4, page), command(0x4_0001, 0, 0xF_0001, 0x1_0001));
+    assert_eq!(start::create_completion_queue(3, page), command(0x3_0005, 0, 0x3F_0001, 1));
+    assert_eq!(start::create_submission_queue(4, page), command(0x4_0001, 0, 0x3F_0001, 0x1_0001));
 }
 
 #[test]

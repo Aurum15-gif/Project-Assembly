@@ -87,7 +87,7 @@ qemu-init-test: native-build
 qemu-power-test: native-build
 	python3 tools/qemu_power_test.py
 
-# Save a file to a slow disk while another program runs. Requires rustc and e2fsprogs.
+# Read and save files on a slow disk while another program runs. Requires rustc and e2fsprogs.
 qemu-save-test: native-build
 	python3 tools/qemu_save_test.py
 

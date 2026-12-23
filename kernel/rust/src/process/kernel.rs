@@ -27,6 +27,8 @@ pub(super) enum Request {
     None,
     /// Make the call again after something has changed, or at this time.
     Again(u64),
+    /// As `Again`, but for the disk, which signals do not interrupt.
+    Disk,
     Sleep(u64),
     /// Wait for a wake-up of this futex with one of these bits.
     Futex(u64, u32, u64),
@@ -40,6 +42,12 @@ static mut TURN_START: u64 = 0;
 /// When the wait of the call in progress ends; zero if it has not waited.
 #[link_section = ".bss.thread_state"]
 static mut WAIT_END: u64 = 0;
+/// Whether the call in progress waits for the disk.
+#[link_section = ".bss.thread_state"]
+static mut WAITS_FOR_DISK: u32 = 0;
+/// The reads that this thread began since it last got what it needed.
+#[link_section = ".bss.thread_state"]
+static mut DISK_ATTEMPTS: u32 = 0;
 
 macro_rules! address {
     ($symbol:path) => {{
@@ -435,6 +443,18 @@ pub fn call_again() {
     request(Request::Again(0));
 }
 
+/// Make this system call again when the disk may have answered. Others run
+/// meanwhile.
+pub fn wait_for_disk() {
+    request(Request::Disk);
+}
+
+/// How often the running thread has asked the disk for what it needs now.
+pub fn disk_attempts() -> &'static mut u32 {
+    // SAFETY: the running thread's own word, used by one read at a time.
+    unsafe { &mut *(address!(DISK_ATTEMPTS) as *mut u32) }
+}
+
 /// Make this system call again when something has changed, for at most this
 /// many ticks since it first waited. Returns false once they have passed.
 pub fn wait_for(ticks: Option<u64>) -> bool {
@@ -541,6 +561,8 @@ struct End {
 /// that the call ended its process; the frame then holds the reason.
 pub fn finish_call(frame: &mut IrqFrame, number: u64, ended: bool) -> Next {
     let wanted = take_request();
+    // SAFETY: the running thread's own word.
+    unsafe { (address!(WAITS_FOR_DISK) as *mut u32).write(u32::from(matches!(wanted, Request::Disk))) };
     let table = table();
     // How the process goes on, or the status it ends with.
     let fate = if ended {
@@ -560,6 +582,10 @@ pub fn finish_call(frame: &mut IrqFrame, number: u64, ended: bool) -> Next {
                 frame.rax = number;
                 State::Retry(table.changes, until)
             }
+            Request::Disk => {
+                frame.rax = number;
+                State::Retry(table.changes, 0)
+            }
             Request::Sleep(deadline) => State::Sleeping(deadline, match number {
                 nr::NANOSLEEP => frame.rsi,
                 nr::CLOCK_NANOSLEEP if frame.rsi == 0 => frame.r10,
@@ -574,7 +600,7 @@ pub fn finish_call(frame: &mut IrqFrame, number: u64, ended: bool) -> Next {
             Request::None | Request::Yield => State::Ready,
         })
     };
-    if !ended && !matches!(wanted, Request::Again(_)) {
+    if !ended && !matches!(wanted, Request::Again(_) | Request::Disk) {
         // SAFETY: the running process's own word.
         unsafe { (address!(WAIT_END) as *mut u64).write(0) };
         signal_state::restore_mask();
@@ -593,6 +619,13 @@ pub fn end_turn(frame: &mut IrqFrame) -> Next {
     // SAFETY: only `go_on` changes the word.
     let started = unsafe { (address!(TURN_START) as *const u64).read() };
     go_on(table(), frame, Ok(State::Ready), time().wrapping_sub(started) < TURN / 2)
+}
+
+/// The running thread needs a page that is on its way from the disk. Let others
+/// run before it tries again.
+pub fn wait_for_page(frame: &mut IrqFrame) -> Next {
+    rseq::leave_sequence(frame);
+    go_on(table(), frame, Ok(State::Ready), false)
 }
 
 /// The running process used a page that has no frame yet, or one that it shares.
@@ -791,7 +824,9 @@ fn act_on_signals(table: &mut Table, frame: &mut IrqFrame, state: &mut State) ->
     }
     // As on Linux, nothing interrupts the wait for the disk.
     let saves = [nr::FSYNC, nr::FDATASYNC, nr::SYNC, nr::SYNCFS, nr::MSYNC, nr::SYNC_FILE_RANGE];
-    if matches!(state, State::Retry(..)) && saves.iter().any(|&number| number == frame.rax) {
+    // SAFETY: the running thread's own word.
+    let reads = unsafe { (address!(WAITS_FOR_DISK) as *const u32).read() } != 0;
+    if matches!(state, State::Retry(..)) && (reads || saves.iter().any(|&number| number == frame.rax)) {
         return None;
     }
     loop {

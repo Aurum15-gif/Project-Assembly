@@ -1,12 +1,14 @@
-//! /init whose child waits until its file is on the disk. Meanwhile, this
-//! process measures the longest time between two of its own turns.
+//! /init whose children read files and wait until one is on the disk. Meanwhile,
+//! this process measures the longest time between two of its own turns.
 #![no_std]
 #![no_main]
 
 use core::arch::asm;
 
+const READ: u64 = 0;
 const WRITE: u64 = 1;
 const OPEN: u64 = 2;
+const MMAP: u64 = 9;
 const SCHED_YIELD: u64 = 24;
 const FORK: u64 = 57;
 const WAIT4: u64 = 61;
@@ -19,6 +21,11 @@ const MONOTONIC: u64 = 1;
 const NO_HANG: u64 = 1;
 const PIECE: &[u8] = b"slowlyslowlyslowlyslowlyslowlyslowlyslowlyslowlyslowlyslowly";
 const PIECES: usize = 2000;
+const PROT_READ: u64 = 1;
+const MAP_PRIVATE: u64 = 2;
+/// The size of the files to read.
+const SIZE: usize = 1 << 20;
+static mut BUFFER: [u64; SIZE / 8] = [0; SIZE / 8];
 
 fn call(number: u64, arguments: [u64; 4]) -> i64 {
     let [a, b, c, d] = arguments;
@@ -62,19 +69,49 @@ fn exit(code: u64) -> ! {
     }
 }
 
-fn save() -> ! {
+fn save() -> bool {
     let file = call(OPEN, [b"/slow\0".as_ptr() as u64, O_WRONLY_CREAT_EXCL, 0o600, 0]);
-    let written = file >= 0 && (0..PIECES).all(|_| write(file as u64, PIECE));
-    exit(u64::from(!written || call(FSYNC, [file as u64, 0, 0, 0]) != 0))
+    file >= 0 && (0..PIECES).all(|_| write(file as u64, PIECE)) && call(FSYNC, [file as u64, 0, 0, 0]) == 0
 }
 
-#[no_mangle]
-extern "C" fn _start() -> ! {
+/// Read a file with one call.
+fn read() -> bool {
+    let file = call(OPEN, [b"/cold\0".as_ptr() as u64, 0, 0, 0]);
+    let start = &raw mut BUFFER as u64;
+    file >= 0 && call(READ, [file as u64, start, SIZE as u64, 0]) == SIZE as i64 && holds_words(start)
+}
+
+/// Use the pages of another file, which come from the disk one after the other.
+fn map() -> bool {
+    let file = call(OPEN, [b"/mapped\0".as_ptr() as u64, 0, 0, 0]);
+    let start = map_file(file as u64);
+    file >= 0 && start > 0 && holds_words(start as u64)
+}
+
+/// The file consists of numbers that count up.
+fn holds_words(start: u64) -> bool {
+    // SAFETY: the callers read or mapped this many bytes here.
+    (0..SIZE as u64 / 8).all(|word| unsafe { ((start + word * 8) as *const u64).read_volatile() } == word)
+}
+
+fn map_file(file: u64) -> i64 {
+    let result;
+    // SAFETY: maps new memory only.
+    unsafe {
+        asm!("syscall", inlateout("rax") MMAP => result, in("rdi") 0, in("rsi") SIZE, in("rdx") PROT_READ,
+            in("r10") MAP_PRIVATE, in("r8") file, in("r9") 0, lateout("rcx") _, lateout("r11") _, options(nostack));
+    }
+    result
+}
+
+/// Let a child do this, and measure the longest time between two turns of this
+/// process meanwhile.
+fn measure(name: &[u8], job: fn() -> bool) {
+    let start = milliseconds();
     let child = call(FORK, [0; 4]);
     if child == 0 {
-        save();
+        exit(u64::from(!job()));
     }
-    let start = milliseconds();
     let (mut last, mut longest) = (start, 0);
     let mut status = 0u32;
     while call(WAIT4, [child as u64, &raw mut status as u64, NO_HANG, 0]) == 0 {
@@ -83,16 +120,25 @@ extern "C" fn _start() -> ! {
         longest = longest.max(now - last);
         last = now;
     }
+    write(1, b"PA_");
+    write(1, name);
     // SAFETY: a live variable, which the kernel has written.
     if child < 0 || unsafe { (&raw const status).read_volatile() } != 0 {
-        write(1, b"PA_SAVE_FAILED\n");
-    } else {
-        write(1, b"PA_SAVE_PAUSE ");
-        say_number(longest);
-        write(1, b" of ");
-        say_number(last - start);
-        write(1, b" ms\n");
+        write(1, b"_FAILED\n");
+        return;
     }
+    write(1, b"_PAUSE ");
+    say_number(longest);
+    write(1, b" of ");
+    say_number(last - start);
+    write(1, b" ms\n");
+}
+
+#[no_mangle]
+extern "C" fn _start() -> ! {
+    measure(b"READ", read);
+    measure(b"MAP", map);
+    measure(b"SAVE", save);
     call(REBOOT, [0xfee1_dead, 0x2812_1969, 0x4321_fedc, 0]);
     exit(1)
 }

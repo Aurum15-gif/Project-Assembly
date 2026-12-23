@@ -45,7 +45,8 @@ def debugfs(image: Path, *arguments: str) -> bytes:
     return subprocess.run(["debugfs", *arguments, str(image)], check=True, capture_output=True).stdout
 
 
-def start(args: argparse.Namespace, directory: Path, source: str, disk_options: str = "") -> tuple[str, str]:
+def start(args: argparse.Namespace, directory: Path, source: str, disk_options: str = "",
+          files: dict[str, bytes] = {}) -> tuple[str, str]:
     """Run this /init until it turns the computer off. Returns what went wrong,
     if anything, and the serial output."""
     code, variables, detail = resolve_ovmf_pair()
@@ -57,6 +58,9 @@ def start(args: argparse.Namespace, directory: Path, source: str, disk_options: 
     image = nvme_image_path(directory)
     for command in (f"write {probe} init", "set_inode_field /init mode 0100755"):
         debugfs(image, "-w", "-R", command)
+    for name, contents in files.items():
+        (directory / name).write_bytes(contents)
+        debugfs(image, "-w", "-R", f"write {directory / name} {name}")
     vars_copy = directory / "OVMF_VARS.fd"
     shutil.copyfile(variables, vars_copy)
     serial_log = directory / "serial.log"

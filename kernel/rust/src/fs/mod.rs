@@ -27,3 +27,4 @@ pub mod ext4_user;
 pub mod ext4_stream;
 #[cfg(not(test))]
 pub mod ext4_writeback;
+pub mod patience;

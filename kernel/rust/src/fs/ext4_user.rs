@@ -7,6 +7,7 @@ use super::ext4_growth::{
 };
 use super::ext4_times::seconds_now;
 use super::ext4_writeback as writeback;
+pub(crate) use super::patience::Patience;
 use super::ext4_lookup::{discover_missing_row, ext4_namespace_lookup, PRIVATE_DEMAND_FLAGS};
 use super::ext4_rows::{
     dirty, ext4_namespace, ext4_namespace_sparse, ext4_read_original_range, kernel_symbol_pointer,
@@ -619,28 +620,138 @@ pub unsafe extern "sysv64" fn ext4_user_regular_file_size(row: u64) -> i64 {
 pub unsafe extern "sysv64" fn ext4_user_read_range(
     row: u64, offset: u64, count: u64, destination: u64,
 ) -> i64 {
+    // SAFETY: forwarded caller contract.
+    unsafe { read_range(row, offset, count, destination, 0, Patience::Wait) }.unwrap_or(-5)
+}
+
+/// As `ext4_user_read_range`, for a system call that has not done anything yet.
+/// If the disk takes long, others run, and the call is made again. What this
+/// returns then does not count.
+///
+/// # Safety
+/// As for `ext4_user_read_range`.
+#[no_mangle]
+pub unsafe extern "sysv64" fn ext4_user_read_for_call(
+    row: u64, offset: u64, count: u64, destination: u64,
+) -> i64 {
+    #[cfg(target_os = "none")]
+    {
+        // Sizes of files have 32 bits. The word keeps what has been read, and
+        // from where, as another thread can move the position.
+        let word = crate::process::kernel::wait_word();
+        let done = if *word >> 32 == offset { *word & 0xFFFF_FFFF } else { 0 };
+        // SAFETY: forwarded caller contract.
+        match unsafe { read_range(row, offset, count, destination, done, Patience::Retry) } {
+            Ok(read) => read,
+            Err(done) => {
+                *word = offset << 32 | done;
+                crate::process::kernel::wait_for_disk();
+                -11 // EAGAIN
+            }
+        }
+    }
+    #[cfg(not(target_os = "none"))]
+    // SAFETY: forwarded caller contract.
+    unsafe { ext4_user_read_range(row, offset, count, destination) }
+}
+
+/// How many blocks to read ahead beyond what is wanted.
+#[cfg(target_os = "none")]
+const AHEAD: u64 = 16;
+
+/// Read up to a page of a file into `bounce`, or give up. What follows up to
+/// `end` is on its way to the cache then. The whole call began at `start`.
+///
+/// # Safety
+/// As for `ext4_user_read_range`; `bounce` is a page of the kernel.
+#[cfg(target_os = "none")]
+unsafe fn read_piece(
+    (ns, row, bounce): (u64, u64, u64), at: u64, count: u64, end: u64, start: u64, patience: Patience,
+) -> Option<i64> {
+    use crate::bus::nvme::kernel as disk;
+    use crate::process::kernel::{disk_attempts, time};
+    // After so many, blocks that share a slot of the cache displace each other.
+    const MOST_ATTEMPTS: u32 = 32;
+    let second = super::ext4_times::ticks_per_second();
+    // Those who wait do so for each piece.
+    let start = if patience == Patience::Wait { time() } else { start };
+    let late = match patience {
+        Patience::Wait => 5 * second,
+        Patience::Retry => second / 4000,
+        Patience::Never => 0,
+    };
+    let is_late = || time().wrapping_sub(start) >= late;
+    let mut own_attempts = 0;
+    let attempts = if patience == Patience::Retry { disk_attempts() } else { &mut own_attempts };
+    // SAFETY: only kernel records and the bounce page are used.
+    let read = |at, count| unsafe { ext4_read_original_range(ns, row, at, count, bounce) };
+    let operation = || {
+        loop {
+            let (result, missed) = disk::without_waiting(|| read(at, count));
+            let Some(missed) = missed else {
+                *attempts = 0;
+                return Some(result);
+            };
+            if patience == Patience::Never {
+                return None;
+            }
+            if missed.began {
+                let mut next = (at & !(PAGE_BYTES as u64 - 1)) + PAGE_BYTES as u64;
+                for _ in 1..crate::bus::nvme::READS {
+                    if next >= end {
+                        break;
+                    }
+                    disk::without_waiting(|| read(next, 1));
+                    next += PAGE_BYTES as u64;
+                }
+            }
+            *attempts += u32::from(missed.began);
+            if *attempts > MOST_ATTEMPTS || patience == Patience::Wait && is_late() {
+                *attempts = 0;
+                return Some(read(at, count));
+            }
+            if is_late() {
+                return None;
+            }
+            // SAFETY: this runs on the kernel root.
+            unsafe { disk::wait_for(missed, is_late) };
+        }
+    };
+    // SAFETY: as above.
+    unsafe { with_kernel_root(operation) }
+}
+
+/// Read a range of a file of which `done` bytes are there already. Returns how
+/// many are there in the end, or as an error how many are if it gives up.
+///
+/// # Safety
+/// As for `ext4_user_read_range`.
+#[cfg_attr(not(target_os = "none"), allow(unused_variables))]
+pub(crate) unsafe fn read_range(
+    row: u64, offset: u64, count: u64, destination: u64, mut done: u64, patience: Patience,
+) -> Result<i64, u64> {
     if count == 0 {
-        return 0;
+        return Ok(0);
     }
     // SAFETY: the namespace header is live. Reject out-of-table addresses
     // before dereferencing the row or switching paging roots.
     if !unsafe { published_row(row) } {
-        return -5;
+        return Ok(-5);
     }
     // SAFETY: the pinned row contains the complete size and data fields.
     let (size, data) = unsafe { (u64::from(r32(row + node::SIZE)), r64(row + node::DATA)) };
     let length = count.min(size.saturating_sub(offset));
     if length == 0 {
-        return 0;
+        return Ok(0);
     }
     if destination == 0 || destination.checked_add(length).is_none() {
-        return -5;
+        return Ok(-5);
     }
 
     // What is in memory may be newer than the disk.
     if data != 0 {
         if data.checked_add(size).is_none() {
-            return -5;
+            return Ok(-5);
         }
         // SAFETY: length is clipped to the pinned file. Its direct alias
         // is mapped under the process root and disjoint from user memory.
@@ -649,21 +760,44 @@ pub unsafe extern "sysv64" fn ext4_user_read_range(
                 (data + offset) as *const u8, destination as *mut u8, length as usize,
             );
         }
-        return length as i64;
+        return Ok(length as i64);
     }
 
     let ns = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64;
     let bounce = kernel_symbol_pointer!(READ_BOUNCE, *mut u8);
-    let mut done = 0;
+    // SAFETY: a field of the live namespace.
+    #[cfg(target_os = "none")]
+    let has_pages = unsafe { r32(ns + NAMESPACE_BLOCK_SIZE) } == PAGE_BYTES as u32;
+    #[cfg(target_os = "none")]
+    let start = crate::process::kernel::time();
+    // The file can have become shorter since.
+    done = done.min(length);
     while done < length {
         let request = (length - done).min(PAGE_BYTES as u64);
         // SAFETY: only the pinned kernel records and the private bounce page
         // cross into this operation. Offset + done is bounded by the row size.
+        #[cfg(target_os = "none")]
+        let result = {
+            let at = offset + done;
+            let end = (offset + length).max(at + AHEAD * PAGE_BYTES as u64).min(size);
+            if has_pages {
+                // SAFETY: as above.
+                match unsafe { read_piece((ns, row, bounce as u64), at, request, end, start, patience) } {
+                    Some(result) => result,
+                    None => return Err(done),
+                }
+            } else {
+                // SAFETY: as above.
+                unsafe { with_kernel_root(|| ext4_read_original_range(ns, row, at, request, bounce as u64)) }
+            }
+        };
+        #[cfg(not(target_os = "none"))]
+        // SAFETY: as above.
         let result = unsafe {
             with_kernel_root(|| ext4_read_original_range(ns, row, offset + done, request, bounce as u64))
         };
         if result < 0 || result as u64 > request {
-            return if done == 0 { -5 } else { done as i64 };
+            return Ok(if done == 0 { -5 } else { done as i64 });
         }
         if result == 0 {
             break;
@@ -678,7 +812,7 @@ pub unsafe extern "sysv64" fn ext4_user_read_range(
             break;
         }
     }
-    done as i64
+    Ok(done as i64)
 }
 
 /// # Safety
