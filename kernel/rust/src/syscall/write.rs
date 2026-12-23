@@ -119,7 +119,8 @@ unsafe extern "C" {
 
 use crate::fs::ext4_times::ext4_snapshot_touch_data_times;
 use crate::fs::ext4_user::{
-    ext4_user_mark_data_dirty, ext4_user_materialize_row, ext4_user_resize_file, ext4_user_seals,
+    ext4_user_mark_data_dirty, ext4_user_materialize_row, ext4_user_regular_file_size, ext4_user_resize_file,
+    ext4_user_seals,
 };
 
 #[inline]
@@ -160,6 +161,29 @@ fn descriptor_record(state: u32) -> Result<*mut u8, i64> {
     Ok(unsafe { ext4_files_pointer().add(offset) })
 }
 
+/// Write to a file that exists only in memory.
+///
+/// # Safety
+/// The descriptor pins the row, whose file this is, and `buffer` is readable for
+/// `count` bytes.
+#[cfg(target_os = "none")]
+unsafe fn write_memory_file(node: u64, file: u16, offset: u64, count: u64, buffer: u64) -> i64 {
+    use crate::mm::user_memory::memory_files::kernel;
+    let old_size = kernel::size(file).map_or(0, |(size, _)| size);
+    // SAFETY: guaranteed by the caller.
+    unsafe {
+        if !seals_allow(ext4_user_seals(node), offset.saturating_add(count) > old_size) {
+            return ERRNO_EPERM;
+        }
+        let written = kernel::write(file, offset, count, buffer);
+        if written > 0 {
+            ext4_snapshot_touch_data_times(node as *mut u8);
+            super::inotify::about(node, super::inotify::MODIFY);
+        }
+        written
+    }
+}
+
 pub(super) fn write_regular_file(
     state: u32,
     buffer: u64,
@@ -193,17 +217,16 @@ pub(super) fn write_regular_file(
                 return ERRNO_EIO;
             }
             // SAFETY: as above.
-            u64::from(unsafe { read_record_u32(node as *const u8, NODE_SIZE_OFFSET as usize) })
+            match unsafe { ext4_user_regular_file_size(node) } {
+                size if size >= 0 => size as u64,
+                error => return error,
+            }
         }
         Some(value) => value,
         None => {
             // SAFETY: the shared file position is the first qword of this row.
             unsafe { read_record_u64(record, EXT4_FD_POSITION_OFFSET) }
         }
-    };
-    let end = match file_write_end(offset, count) {
-        Ok(value) => value,
-        Err(error) => return error,
     };
     if kernel_user_range_readable(buffer, count) == 0 {
         return ERRNO_EFAULT;
@@ -215,6 +238,22 @@ pub(super) fn write_regular_file(
     if node == 0 {
         return ERRNO_EIO;
     }
+    #[cfg(target_os = "none")]
+    // SAFETY: the row is pinned, and the source was just checked. The position is
+    // the first word of the open description's row.
+    unsafe {
+        if let Some(file) = super::ext4_user::memory_file(node) {
+            let written = write_memory_file(node, file, offset, count, buffer);
+            if written > 0 && explicit_offset.is_none() {
+                write_record_u64(record, EXT4_FD_POSITION_OFFSET, offset + written as u64);
+            }
+            return written;
+        }
+    }
+    let end = match file_write_end(offset, count) {
+        Ok(value) => value,
+        Err(error) => return error,
+    };
     // SAFETY: the user helper validates this row and restores the process root
     // if the original disk-backed contents need materializing.
     let materialized = unsafe { ext4_user_materialize_row(node) };

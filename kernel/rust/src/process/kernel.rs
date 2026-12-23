@@ -333,8 +333,8 @@ pub fn maps_file(start: u64, end: u64) -> bool {
 }
 
 /// Whether any living process runs the program in this file or has private
-/// mappings of it.
-pub fn maps_private_file(node_index: u16) -> bool {
+/// mappings of it, or shared ones of a file in memory.
+pub fn maps_file_of(node_index: u16) -> bool {
     (0..PROCESSES).filter_map(|place| table().entry(place)).any(|process| {
         process.alive() && records_of(&process).is_some_and(|records| records.use_file(node_index))
     })
@@ -1275,6 +1275,7 @@ fn end(table: &mut Table, running: &Process, status: u32) {
         [process.real_user, _, process.saved_user] = credentials::users();
     }
     table.end_current(status);
+    crate::mm::user_memory::memory_files::kernel::free_closed();
 }
 
 const CLONE_SIGNAL: u64 = 0xff;

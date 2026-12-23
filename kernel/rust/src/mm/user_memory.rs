@@ -12,7 +12,7 @@
 //! when something changes for a part of the area.
 //!
 //! After `fork` both processes use the same frames. Whoever writes to one first
-//! gets a copy.
+//! gets a copy. Pages of files that exist only in memory stay shared.
 //!
 //! The kernel reads and writes a process's memory only after `accessible`, which
 //! also gives every page of the range its frame.
@@ -22,6 +22,8 @@
 //! program image lie outside the pool and are never returned to it.
 
 use crate::fs::patience::Patience;
+
+pub mod memory_files;
 
 pub const PAGE: u64 = 4096;
 /// Linux's `TASK_SIZE`: the last page of the lower half is never mapped.
@@ -41,7 +43,9 @@ const BORROWED: u64 = 1 << 11;
 /// The page started as a copy of file contents. The file is not remembered,
 /// so the page can neither be dropped nor continued with zeros.
 const FROM_FILE: u64 = 1 << 52;
-const MARKS: u64 = NO_WRITE | BORROWED | FROM_FILE;
+/// The page belongs to a file in memory, whose other users see all changes.
+const SHARED: u64 = 1 << 55;
+const MARKS: u64 = NO_WRITE | BORROWED | FROM_FILE | SHARED;
 /// The page has not been read from its file yet. The place of the frame holds the
 /// number of the file and the page in it.
 const IN_FILE: u64 = 1 << 53;
@@ -207,12 +211,16 @@ pub struct FramePool {
     shares: Option<&'static mut [u16]>,
     /// How many `IN_FILE` entries name each file. It must stay known for them.
     waiting: [u32; MOST_FILES],
+    files: [memory_files::MemoryFile; MOST_FILES],
+    /// How many of them have no descriptor any more.
+    closed_files: u32,
     pub borrowed: Borrowed,
 }
 
 impl FramePool {
     pub const EMPTY: Self = Self { base: 0, count: 0, free: 0, next: 0, used: None,
-        shares: None, waiting: [0; MOST_FILES], borrowed: Borrowed::EMPTY };
+        shares: None, waiting: [0; MOST_FILES],
+        files: [memory_files::MemoryFile::NONE; MOST_FILES], closed_files: 0, borrowed: Borrowed::EMPTY };
 
     /// Take over frames from `base`, all free: as many as `shares` has counts.
     /// `used` has a bit for each.
@@ -231,6 +239,8 @@ impl FramePool {
             shares.fill(0);
         }
         self.waiting.fill(0);
+        self.files.fill(memory_files::MemoryFile::NONE);
+        self.closed_files = 0;
         self.borrowed.clear();
     }
 
@@ -554,9 +564,21 @@ impl<M: Memory> AddressSpace<'_, M> {
     /// Fill a page that has no frame yet. Returns whether the disk was fast
     /// enough.
     fn load(&mut self, page: u64, slot: u64, entry: u64, patience: Patience) -> Result<bool, Error> {
+        let (file, place) = place_in_file(entry);
+        if entry & SHARED != 0 {
+            // Only the page that is used gets memory, not its neighbors.
+            let Some(frame) = self.memory_file_page(file as u16, place, patience != Patience::Never)? else {
+                return Ok(false);
+            };
+            if !self.pool.share(frame) {
+                return Err(Error::NoMemory);
+            }
+            self.replace(page, slot, leaf(frame, rights(entry), marks(entry)));
+            self.forget(entry & (IN_FILE | FRAME));
+            return Ok(true);
+        }
         let frame = self.new_frame()?;
         if entry & IN_FILE != 0 {
-            let (file, place) = place_in_file(entry);
             let result = self.memory.read_file(file as u16, place, frame, patience);
             if result != Some(Ok(())) {
                 self.pool.release(frame);
@@ -662,11 +684,20 @@ impl<M: Memory> AddressSpace<'_, M> {
     pub fn map_later(
         &mut self, start: u64, end: u64, access: Access, file: Option<(u16, u64)>,
     ) -> Result<(), Error> {
-        let pages = end.saturating_sub(start) / PAGE;
         // As on Linux, a program may ask for more memory than is free now, but not
         // for more than there is.
-        let tables = if file.is_some() { pages / 512 } else { 0 };
-        if tables + SPARE_TABLES > self.pool.free || access.write && pages > self.pool.count {
+        if access.write && end.saturating_sub(start) / PAGE > self.pool.count {
+            return Err(Error::NoMemory);
+        }
+        self.map_with(start, end, access, file, FROM_FILE)
+    }
+
+    /// As `map_later`, with these marks for pages of the file.
+    fn map_with(
+        &mut self, start: u64, end: u64, access: Access, file: Option<(u16, u64)>, marks: u64,
+    ) -> Result<(), Error> {
+        let tables = if file.is_some() { end.saturating_sub(start) / PAGE / 512 } else { 0 };
+        if tables + SPARE_TABLES > self.pool.free {
             return Err(Error::NoMemory);
         }
         self.split(start)?;
@@ -684,10 +715,10 @@ impl<M: Memory> AddressSpace<'_, M> {
                     place if place < MOST_PAGES && usize::from(file) < MOST_FILES => {
                         self.pool.count_waiting(file.into(), 1);
                         let place = (u64::from(file) << PAGE_BITS | place) * PAGE;
-                        leaf(place, access, FROM_FILE | IN_FILE)
+                        leaf(place, access, marks | IN_FILE)
                     }
                     // No file is that long.
-                    _ => leaf(0, access, FROM_FILE),
+                    _ => leaf(0, access, marks),
                 },
             };
             let old = self.memory.read(slot);
@@ -796,7 +827,7 @@ impl<M: Memory> AddressSpace<'_, M> {
             }
             let slot = self.slot_or_create(page)?;
             let mut new = leaf(entry & FRAME, access, marks(entry) | entry & IN_FILE);
-            if access.write && self.pool.is_shared(frame_of(entry)) {
+            if access.write && entry & SHARED == 0 && self.pool.is_shared(frame_of(entry)) {
                 new = new & !WRITE | COPY;
             }
             self.replace(page, slot, new);
@@ -838,7 +869,7 @@ impl<M: Memory> AddressSpace<'_, M> {
                 }
                 _ => 0,
             };
-            let (access, shared) = (rights(entry), marks(entry) & BORROWED != 0);
+            let (access, shared) = (rights(entry), marks(entry) & (BORROWED | SHARED) != 0);
             match &mut found {
                 None if entry == 0 => {}
                 None => found = Some(Region { start: page, end: page, present: 0, access, shared }),
@@ -861,6 +892,11 @@ impl<M: Memory> AddressSpace<'_, M> {
     /// The rights of any mapped page, including a file-backed page.
     pub fn page_access(&self, page: u64) -> Option<Access> {
         Some(self.entry(page)).filter(|&entry| entry != 0).map(rights)
+    }
+
+    /// Whether a mapped page can never become writable.
+    pub fn is_write_protected(&self, page: u64) -> bool {
+        self.entry(page) & NO_WRITE != 0
     }
 
     /// The rights of a mapped page that started as zeros.
@@ -978,6 +1014,9 @@ impl<M: Memory> AddressSpace<'_, M> {
         if level == 1 && entry & BORROWED != 0 {
             self.pool.borrowed.add(from);
             return Ok(entry);
+        }
+        if level == 1 && entry & SHARED != 0 {
+            return if self.pool.share(from) { Ok(entry) } else { Err(Error::NoMemory) };
         }
         if level == 1 && self.pool.share(from) {
             return Ok(if entry & WRITE != 0 { entry & !WRITE | COPY } else { entry });
@@ -1307,7 +1346,7 @@ pub mod kernel {
                 return None;
             }
             match space.slot(address) {
-                Slot::Page(_, entry) if entry & BORROWED != 0 => Some((0, (entry & FRAME) + address % PAGE)),
+                Slot::Page(_, entry) if entry & (BORROWED | SHARED) != 0 => Some((0, (entry & FRAME) + address % PAGE)),
                 _ => Some((space.root, address)),
             }
         })

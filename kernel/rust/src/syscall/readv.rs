@@ -18,7 +18,6 @@ const EXT4_FD_IN_USE_OFFSET: usize = fd_table::EXT4_FD_IN_USE_OFFSET;
 const EXT4_FD_FLAGS_OFFSET: usize = fd_table::EXT4_FD_FLAGS_OFFSET;
 const EXT4_FD_OFFSET_OFFSET: usize = 0;
 const EXT4_FD_NODE_OFFSET: usize = 24;
-const NODE_SIZE_OFFSET: u64 = 20;
 const O_ACCMODE: u32 = 3;
 use fd_table::{FILE_FD_BASE, FILE_FD_END};
 
@@ -39,7 +38,7 @@ struct Iovec {
 use crate::storage::kernel_user_ext4_files;
 
 use crate::fs::ext4_times::ext4_snapshot_touch_atime;
-use crate::fs::ext4_user::{ext4_user_read_for_call, ext4_user_read_range};
+use crate::fs::ext4_user::{ext4_user_read_for_call, ext4_user_read_range, ext4_user_regular_file_size};
 
 #[inline]
 fn ext4_files_pointer() -> *mut u8 {
@@ -110,14 +109,11 @@ fn readv_regular_file(index: usize, iov: u64, iovcnt: u64) -> i64 {
     if node == 0 {
         return ERRNO_EIO;
     }
-    let Some(size_address) = node.checked_add(NODE_SIZE_OFFSET) else {
-        return ERRNO_EIO;
+    // SAFETY: the descriptor reference keeps the row pinned.
+    let file_size = match unsafe { ext4_user_regular_file_size(node) } {
+        size if size >= 0 => size as u64,
+        error => return error,
     };
-    // SAFETY: the descriptor reference keeps the ext4 row pinned; SIZE is a
-    // fixed field in the validated 64-byte EXT4_NODE record.
-    let file_size = u64::from(unsafe {
-        core::ptr::read_unaligned(size_address as *const u32)
-    });
     let mut transferred = 0u64;
     let mut vector_index = 0u64;
     while vector_index < iovcnt {

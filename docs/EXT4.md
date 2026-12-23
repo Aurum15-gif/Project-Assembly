@@ -90,6 +90,8 @@ What is different or missing:
 - `O_PATH` does not work for links and sockets.
 - A file with contents in memory can have at most the 256 MiB that all files share.
 - Changing the size of a file that a process has mapped with `MAP_SHARED` gives `EBUSY`.
+  Files of `memfd_create` do not have these two limits: their contents are not here
+  ([PROGRAMS.md](PROGRAMS.md)).
 
 The rows and contents belong to the first processor, and system calls run one at a time,
 so nothing here needs locks. The disk's registers are only mapped in the kernel's page

@@ -78,6 +78,9 @@ const PARENT_SIGNAL: u64 = 1;
 const TAKE_ORPHANS: u64 = 36;
 const SECCOMP: u64 = 317;
 const MPROTECT: u64 = 10;
+const PREAD64: u64 = 17;
+const PWRITE64: u64 = 18;
+const MREMAP: u64 = 25;
 const CLOCK_GETTIME: u64 = 228;
 const FCNTL: u64 = 72;
 const FCHMOD: u64 = 91;
@@ -470,10 +473,41 @@ fn share_deleted_file() -> ! {
     require(call(WRITEV, [unnamed as u64, pieces.as_ptr() as u64, 3, 0, 0, 0]) == 3, 239);
     // SAFETY: the mapping has one page and stays until the end.
     require(unsafe { &*(shared as *const AtomicU32) }.load(SeqCst) == 0x62_61_01, 203);
-    // It can grow again as soon as nobody has it mapped.
-    let grow = || call(FTRUNCATE, [unnamed as u64, 8192, 0, 0, 0, 0]);
-    require(grow() == -16 && call(MUNMAP, [shared as u64, 4096, 0, 0, 0, 0]) == 0, 205);
-    require(grow() == 0, 206);
+    // It can change its size while it is mapped, and have huge holes.
+    const HUGE: u64 = 16 << 30;
+    require(call(FTRUNCATE, [unnamed as u64, HUGE, 0, 0, 0, 0]) == 0, 205);
+    let end = call(MMAP, [0, 4096, 3, SHARED, unnamed as u64, HUGE - 4096]);
+    require(end > 0, 206);
+    let mut read = [1u32; 2];
+    let place = read.as_mut_ptr() as u64;
+    // SAFETY: the mapping has one page and stays until the end.
+    unsafe { &*((end as u64 + 4092) as *const AtomicU32) }.store(6, SeqCst);
+    require(call(PREAD64, [unnamed as u64, place, 8, HUGE - 8, 0, 0]) == 8, 225);
+    // SAFETY: the kernel wrote behind the compiler's back.
+    require(unsafe { (&raw const read).read_volatile() } == [0, 6], 226);
+    require(call(FTRUNCATE, [unnamed as u64, 2, 0, 0, 0, 0]) == 0, 227);
+    // SAFETY: as for `shared` above.
+    require(unsafe { &*(shared as *const AtomicU32) }.load(SeqCst) == 0x61_01, 228);
+    // The mapping can grow with the file.
+    const MAY_MOVE: u64 = 1;
+    require(call(FTRUNCATE, [unnamed as u64, 12288, 0, 0, 0, 0]) == 0, 232);
+    let shared = call(MREMAP, [shared as u64, 4096, 12288, MAY_MOVE, 0, 0]);
+    require(shared > 0 && call(PWRITE64, [unnamed as u64, place + 4, 4, 8192, 0, 0]) == 4, 233);
+    // SAFETY: the mapping has three pages and stays until the end.
+    let grown = unsafe { core::slice::from_raw_parts(shared as *const AtomicU32, 3072) };
+    require(grown[0].load(SeqCst) == 0x61_01 && grown[2048].load(SeqCst) == 6, 234);
+    // Memory without a file is shared with a child as well.
+    let area = call(MMAP, [0, 8192, 3, SHARED | 0x20, u64::MAX, 0]);
+    require(area > 0, 229);
+    let child_made = call(FORK, [0; 6]);
+    // SAFETY: the mapping has two pages and stays until the end.
+    let word = unsafe { &*((area as u64 + 4096) as *const AtomicU32) };
+    if child_made == 0 {
+        word.store(3, SeqCst);
+        exit(0);
+    }
+    require(child_made > 0 && call(WAIT4, [child_made as u64, 0, 0, 0, 0, 0]) == child_made, 230);
+    require(word.load(SeqCst) == 3, 231);
     // A sealed file keeps its size and cannot be mapped for writing.
     const SEALABLE: u64 = 2;
     let sealed = call(MEMFD_CREATE, [c"sealed".as_ptr() as u64, SEALABLE, 0, 0, 0, 0]) as u64;

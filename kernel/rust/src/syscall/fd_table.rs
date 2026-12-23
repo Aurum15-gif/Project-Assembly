@@ -447,6 +447,8 @@ pub(super) fn release_state(state: u32) {
                 write_u32(base, offset + EXT4_FD_IN_USE_OFFSET, 0);
                 let node = base.add(offset + 24).cast::<u64>().read_unaligned();
                 super::inotify::closed(node, read_u32(base, offset + EXT4_FD_FLAGS_OFFSET));
+                #[cfg(target_os = "none")]
+                super::ext4_user::closed(node);
             }
         }
         return;
