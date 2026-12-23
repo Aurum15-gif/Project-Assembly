@@ -5,7 +5,7 @@
 //! plus its own TSS) and a TSS whose RSP0 is the top of its 16-KiB bootstrap
 //! stack and whose IST1-3 are the three 4-KiB slices below it, all in its
 //! CPU-local record. It loads that GDT, reloads CS and the data segments
-//! (FS and GS null), loads TR, then loads the shared, immutable `idt_table`.
+//! (FS and GS null), loads TR, then loads the shared, immutable `IDT_TABLE`.
 //! Each step is read back: TR must be the busy TSS, the user descriptors
 //! intact and GDTR/IDTR exactly as loaded. IF must stay clear, and the stack
 //! top must match the record's. Returns 0 on success, else 1.
@@ -154,13 +154,12 @@ pub unsafe fn write_idtr(cpu: u64, idt: u64) {
 pub(crate) mod kernel {
     use super::*;
 
-    use crate::cpu::descriptor_storage::idt_table;
+    use crate::cpu::descriptor_storage::IDT_TABLE;
 
     /// See the module documentation.
     ///
     /// # Safety
     /// `cpu` is this AP's live CPU-local record; IF is clear.
-    #[no_mangle]
     pub unsafe extern "sysv64" fn arch_init_ap_descriptors(cpu: u64, stack_top: u64) -> u32 {
         if cpu == 0 || stack_top == 0 {
             return 1;
@@ -219,7 +218,7 @@ pub(crate) mod kernel {
         if !unsafe { register_is(gdtr, GDT_BYTES - 1, cpu + local::GDT) } {
             return 1;
         }
-        let idt = address!(idt_table);
+        let idt = address!(IDT_TABLE);
         let idtr = cpu + local::IDTR;
         // SAFETY: loads the shared, immutable IDT and reads it back.
         unsafe {

@@ -353,17 +353,6 @@ pub(super) mod kernel {
             unsafe { paging_aperture_authorize_commit(context, plan) }
         }
     }
-
-    /// Kernel ABI (unchanged): RDI = `PAGING_COMMIT_CONTEXT*`, RSI = the
-    /// caller's `PAGING_EDIT_PLAN*`; EAX = 0 or a `PAGING_ERROR_*` code.
-    ///
-    /// # Safety
-    /// As for [`commit`].
-    #[no_mangle]
-    pub unsafe extern "sysv64" fn paging_commit_map_4k(context: u64, plan: u64) -> u32 {
-        // SAFETY: forwarded caller contract.
-        unsafe { commit(&mut Kernel, context, plan) }
-    }
 }
 
 #[cfg(test)]

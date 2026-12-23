@@ -111,7 +111,6 @@ fn sequence(info: &ApicInfo, madt: &MadtInfo, target: u32, high: u32) -> Result<
 /// The caller supplies resident, initialized APIC and MADT records, stable
 /// throughout the call, and writable output storage. No output is published
 /// until topology and the destination have been revalidated.
-#[no_mangle]
 pub unsafe extern "sysv64" fn apic_prepare_startup_sequence(
     info: *const ApicInfo, target: u32, out: *mut Sequence,
 ) -> u32 {

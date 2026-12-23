@@ -174,7 +174,6 @@ pub(crate) mod kernel {
     /// # Safety
     /// The caller holds the mutation lock through the page-table edit and
     /// keeps all storage live until every target has acknowledged the request.
-    #[no_mangle]
     pub unsafe extern "sysv64" fn paging_smp_tlb_shootdown(
         info: u64, root: u64, epoch: u64, address: u64, scope: u32, budget: u32,
     ) -> u32 {

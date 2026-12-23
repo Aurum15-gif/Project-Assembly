@@ -79,7 +79,6 @@ fn account(info: &mut MemoryMapInfo, kind: u32, base: u64, pages: u64, attribute
 /// Called after the inventory entry point validates the map, initializes the
 /// summary and checks output capacity. The map is resident with initialized
 /// descriptor fields. Summary, map and writable range array must be disjoint.
-#[no_mangle]
 pub unsafe extern "sysv64" fn memory_map_collect(
     summary: *mut MemoryMapInfo, start: u64, end: u64, stride: u64,
 ) -> u32 {
@@ -201,7 +200,6 @@ const RESERVATION_REJECTED: u32 = 1 << 5;
 /// Valid pointers must designate a live boot record, resident saved map,
 /// writable summary and writable arrays of the stated capacities. The output
 /// regions must be mutually disjoint and separate from all firmware inputs.
-#[no_mangle]
 pub unsafe extern "sysv64" fn memory_map_inventory(
     boot: *const BootInfo, summary: *mut MemoryMapInfo,
     ranges: *mut MemoryRange, capacity: u32,

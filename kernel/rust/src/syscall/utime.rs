@@ -120,27 +120,23 @@ fn update(dirfd: i32, path: u64, address: u64, flags: u32, layout: Layout) -> i6
 }
 
 #[cfg(not(test))]
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_utime(path: u64, times: u64) -> i64 {
     if path == 0 { return EFAULT; }
     update(AT_FDCWD, path, times, 0, Layout::Seconds)
 }
 
 #[cfg(not(test))]
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_utimes(path: u64, times: u64) -> i64 {
     if path == 0 { return EFAULT; }
     update(AT_FDCWD, path, times, 0, Layout::Timeval)
 }
 
 #[cfg(not(test))]
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_futimesat(dirfd: u64, path: u64, times: u64) -> i64 {
     update(dirfd as i32, path, times, 0, Layout::Timeval)
 }
 
 #[cfg(not(test))]
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_utimensat(
     dirfd: u64, path: u64, times: u64, flags: u64,
 ) -> i64 {

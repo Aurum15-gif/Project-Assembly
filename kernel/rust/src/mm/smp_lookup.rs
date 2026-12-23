@@ -37,7 +37,6 @@ const _: [(); 120] = [(); core::mem::size_of::<Info>()];
 /// # Safety
 /// A nonzero aligned header and a structurally valid CPU array must be
 /// resident. The caller needs the mutation lock to modify a returned row.
-#[no_mangle]
 pub unsafe extern "sysv64" fn paging_smp_find_cpu(info: u64, apic_id: u32) -> u64 {
     if info == 0 || info & 7 != 0 || info.checked_add(24).is_none() {
         return 0;
@@ -70,7 +69,6 @@ pub unsafe extern "sysv64" fn paging_smp_find_cpu(info: u64, apic_id: u32) -> u6
 }
 
 /// A one-byte range uses the same 48/57-bit sign extension rule as AP guards.
-#[no_mangle]
 pub extern "sysv64" fn paging_smp_is_canonical(address: u64, bits: u32) -> u32 {
     super::guard_canonical::paging_guard_canonical_range(address, 1, bits)
 }
@@ -128,7 +126,6 @@ pub(super) fn published() -> u64 {
 
 /// Root finalization uses RSI for the physical root. RDI is reserved.
 #[cfg(target_os = "none")]
-#[no_mangle]
 pub extern "sysv64" fn paging_smp_root_quiescent(_reserved: u64, root: u64) -> u32 {
     let inventory = || {
         // SAFETY: this read-only gate verifies ownership, IF, root membership,

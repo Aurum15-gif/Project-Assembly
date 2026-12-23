@@ -80,7 +80,6 @@ pub(crate) fn ext4_directory_has_filetype() -> bool {
 ///
 /// # Safety
 /// row must point to a readable 40-byte EXT4_NODE prefix.
-#[no_mangle]
 pub unsafe extern "sysv64" fn ext4_validate_fd_directory(cookie: u64, row: *const u8) -> u32 {
     if row.is_null() {
         return 1;
@@ -354,7 +353,6 @@ pub unsafe fn stream_lookup(inode: &[u8], name: &[u8], stream: &DirectoryStream,
 ///
 /// # Safety
 /// A non-null `cache` must be readable for `valid_bytes` bytes.
-#[no_mangle]
 pub unsafe extern "sysv64" fn ext4_validate_directory(
     cache: *const u8,
     valid_bytes: u64,

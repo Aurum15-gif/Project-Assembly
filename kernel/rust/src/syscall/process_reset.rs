@@ -265,7 +265,6 @@ unsafe fn write_fs_base(_value: u64) {
 /// frame points to the writable IRQ frame owned by the current syscall
 /// handler; return_ip is the linked kernel-root exit trampoline.
 #[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_user_process_exit_prepare(
     frame: *mut IrqFrame,
     return_ip: u64,

@@ -596,14 +596,12 @@ fn write_pipe(fd: u64, buffer: u64, count: u64) -> PipeDisposition {
 ///
 /// RDI points to the two-int output array and RSI contains pipe2 flags.
 #[cfg(not(test))]
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_pipe_create_compat(fds_address: u64, flags: u32) -> i64 {
     create_pipe(fds_address, flags)
 }
 
 /// SysV adapter for the read syscall handler.
 #[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_user_pipe_read_compat(frame: *mut IrqFrame) -> u32 {
     if frame.is_null() {
         return 0;
@@ -617,7 +615,6 @@ pub unsafe extern "sysv64" fn kernel_user_pipe_read_compat(frame: *mut IrqFrame)
 
 /// SysV adapter for the write syscall handler.
 #[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_user_pipe_write_compat(frame: *mut IrqFrame) -> u32 {
     if frame.is_null() {
         return 0;

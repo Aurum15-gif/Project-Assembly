@@ -15,7 +15,6 @@
 /// # Safety
 /// The record is null or writable for 144 bytes.
 #[cfg(target_os = "none")]
-#[no_mangle]
 #[unsafe(naked)]
 pub unsafe extern "sysv64" fn arch_capture_transition_state(state: u64) -> u32 {
     core::arch::naked_asm!(

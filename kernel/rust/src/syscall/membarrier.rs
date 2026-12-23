@@ -27,7 +27,6 @@ const ERRNO_EINVAL: i32 = -22;
 ///
 /// The return value's low word is the signed Linux result encoded as u32; its
 /// high word is the next private-expedited registration state.
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_membarrier_syscall(
     command: u32,
     flags: u32,

@@ -37,7 +37,6 @@ where
     0
 }
 
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_getrusage(who: i64, usage: u64) -> i64 {
     // SAFETY: the kernel validator checks the complete current user range
     // before getrusage_with_validator writes any of its bytes.

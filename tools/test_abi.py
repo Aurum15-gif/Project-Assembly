@@ -19,7 +19,7 @@ class AbiAuditTests(unittest.TestCase):
         self.assertGreater(checked_calls, 0)
 
     def test_rust_sysv_exports_are_found(self) -> None:
-        self.assertIn("pcie_ecam_validate_physical_address", rust_exports())
+        self.assertIn("arch_serial_write", rust_exports())
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / "lib.rs"
             source.write_text(

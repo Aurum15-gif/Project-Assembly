@@ -27,16 +27,12 @@ const ENOTEMPTY: i64 = -39;
 const ROOT_INODE: u32 = 2;
 
 #[allow(non_upper_case_globals)]
-#[no_mangle]
 pub static mut ext4_path_scratch: [u8; 8192] = [0; 8192];
 #[allow(non_upper_case_globals)]
-#[no_mangle]
 pub static mut ext4_create_name: [u8; 256] = [0; 256];
 #[allow(non_upper_case_globals)]
-#[no_mangle]
 pub static mut ext4_create_name_length: u32 = 0;
 #[allow(non_upper_case_globals)]
-#[no_mangle]
 pub static mut ext4_create_trailing: u8 = 0;
 
 /// # Safety
@@ -200,7 +196,6 @@ pub(crate) unsafe fn own_name<'a>(parent: u64, row: u64) -> Option<&'a [u8]> {
 /// # Safety
 /// The caller holds both pinned rows on the process root. Directory removal
 /// additionally requires a prior empty-directory check.
-#[no_mangle]
 pub unsafe extern "sysv64" fn ext4_snapshot_unlink(parent: u64, target: u64, kind: u32) -> i64 {
     // SAFETY: membership checks precede all row reads. The private
     // basename and pinned rows cannot change during this operation.
@@ -233,7 +228,6 @@ pub unsafe extern "sysv64" fn ext4_snapshot_unlink(parent: u64, target: u64, kin
 /// # Safety
 /// The caller owns the private basename, scratch space and mounted snapshot
 /// and pins the parent on the process root.
-#[no_mangle]
 pub unsafe extern "sysv64" fn ext4_snapshot_rmdir(parent: u64) -> i64 {
     // SAFETY: validate each published row before using its fields. No
     // directory borrow survives the update to the parent record.

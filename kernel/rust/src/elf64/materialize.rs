@@ -473,7 +473,6 @@ mod kernel {
 /// # Safety
 /// As for [`materialize_backing`]; nonzero records are live.
 #[cfg(target_os = "none")]
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_elf64_materialize_backing(
     image: u64,
     plan: *const PagePlan,

@@ -144,7 +144,6 @@ fn readlink(path: u64, dirfd: i32, buffer: u64, count: u64) -> i64 {
 
 /// SysV adapter used by the syscall dispatcher for both readlink variants.
 #[cfg(not(test))]
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_readlink_compat(
     path: u64,
     dirfd: i32,

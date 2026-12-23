@@ -104,7 +104,6 @@ unsafe fn write_fs_base(value: u64) {
 /// fs_saved and saved_fs_base must point to live writable kernel state words
 /// for the current task. A successful ARCH_GET_FS range check guarantees the
 /// output word remains writable through the unaligned store.
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_user_arch_prctl(
     operation: u64,
     argument: u64,

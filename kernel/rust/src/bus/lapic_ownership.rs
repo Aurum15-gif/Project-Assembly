@@ -44,7 +44,7 @@ fn madt_lapic_page(madt: &MadtInfo) -> Option<(u64, u64)> {
 /// UC EFI_MEMORY_MAPPED_IO descriptor (firmware such as OVMF commonly omits
 /// the page from the map, which is accepted) and no boot reservation
 /// aliases it. Both inventories must be complete and every record and array
-/// distinct, as in the ECAM ownership check.
+/// distinct.
 ///
 /// # Safety
 /// Each non-null, 8-byte-aligned, non-wrapping record pointer (including
@@ -73,7 +73,6 @@ pub unsafe fn validate_resource_ownership(madt: *const MadtInfo, map: *const Mem
 ///
 /// # Safety
 /// See [`validate_resource_ownership`].
-#[no_mangle]
 pub unsafe extern "sysv64" fn lapic_validate_resource_ownership(
     madt: *const MadtInfo,
     map: *const MemoryMapInfo,
@@ -108,7 +107,6 @@ pub fn mapping_target_valid(
 ///
 /// # Safety
 /// A non-null, 8-byte-aligned `context` must point to a readable record.
-#[no_mangle]
 pub unsafe extern "sysv64" fn lapic_mapping_target_validate(
     physical: u64,
     owner: u32,

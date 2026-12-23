@@ -71,7 +71,6 @@ pub(crate) mod kernel {
     /// Only the boot processor runs, once per boot, while the firmware's page
     /// tables are live. Both records are resident and already checked, and
     /// so is every table address in `acpi`.
-    #[no_mangle]
     pub unsafe extern "sysv64" fn kernel_firmware_tables_report(acpi: *const AcpiInfo, boot: *const BootInfo) {
         let tables = addr_of_mut!(TABLES);
         // SAFETY: `tables` is used only here, and the caller vouches for the

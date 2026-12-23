@@ -11,7 +11,6 @@ use super::space_checks::{ERROR_CONTEXT, ERROR_NONE, ERROR_OWNER, ERROR_STALE};
 use super::space_ledger::{canonical_range, ERROR_IF_ENABLED, ERROR_INPUT, ERROR_LEDGER, ERROR_LOCKED, MAP_FLAG_VALID, MAP_MASK, MAX_PAGES_PER_MAP};
 
 pub const ERROR_MAPPING: u32 = 33;
-pub const ERROR_NOT_ABSENT: u32 = 34;
 pub const ERROR_CAPACITY: u32 = 35;
 pub const ERROR_OVERFLOW: u32 = 36;
 pub const ERROR_SEALED: u32 = 37;
@@ -24,7 +23,6 @@ const FROZEN: u32 = SPACE_FLAG_SEALED | SPACE_FLAG_EVER_ACTIVATED;
 const MAP_FLAG_WRITE: u32 = 1 << 0;
 const MAP_FLAG_USER: u32 = 1 << 1;
 const MAP_FLAG_NX: u32 = 1 << 2;
-const WALK_NOT_PRESENT: u32 = 7;
 const PAGE: u64 = 4096;
 const ROW_SIZE: u64 = core::mem::size_of::<PagingSpaceMapping>() as u64;
 
@@ -284,108 +282,6 @@ unsafe fn register_locked(p: &mut impl OpsPlatform, info: u64, context: u64, r: 
     Ok(())
 }
 
-/// Remove the ledger row exactly matching `request` once every page of it is
-/// proven absent from the inactive root.
-///
-/// # Safety
-/// As for [`register_verified`].
-pub unsafe fn unregister_unmapped(p: &mut impl OpsPlatform, info: u64, context: u64, request: u64) -> u32 {
-    if !inputs_ok(info, context, request) {
-        return ERROR_INPUT;
-    }
-    let status = p.validate_pair(info, context);
-    if status != ERROR_NONE {
-        return status;
-    }
-    // SAFETY: the validated space record.
-    if unsafe { load::<PagingSpaceInfo>(info) }.flags & FROZEN != 0 {
-        return ERROR_SEALED;
-    }
-    if p.interrupts_enabled() {
-        return ERROR_IF_ENABLED;
-    }
-    if !p.lock_try_acquire() {
-        return ERROR_LOCKED;
-    }
-    // SAFETY: forwarded caller contract.
-    let result = unsafe { unregister_locked(p, info, context, request) };
-    finish(p, info, Locked { owned: true }, result)
-}
-
-unsafe fn unregister_locked(p: &mut impl OpsPlatform, info: u64, context: u64, request: u64) -> Result<(), u32> {
-    let status = p.validate_pair(info, context);
-    if status != ERROR_NONE {
-        return Err(status);
-    }
-    // SAFETY: the validated space record.
-    let space: PagingSpaceInfo = unsafe { load(info) };
-    if space.flags & FROZEN != 0 {
-        return Err(ERROR_SEALED);
-    }
-    let status = p.validate_ledger(info, context);
-    if status != ERROR_NONE {
-        return Err(status);
-    }
-    // SAFETY: the caller's request record.
-    let r: MapRequest = unsafe { load(request) };
-    let rows = space.mappings_pointer;
-    let row_at = |index: u32| -> PagingSpaceMapping {
-        // SAFETY: index < count validated rows.
-        unsafe { load(rows + u64::from(index) * ROW_SIZE) }
-    };
-    let index = (0..space.mapping_count)
-        .find(|&i| {
-            let row = row_at(i);
-            (row.virtual_base, row.physical_base, row.page_count, row.owner_id, row.map_flags)
-                == (r.virtual_base, r.physical_base, r.page_count, r.owner_id, r.map_flags)
-        })
-        .ok_or(ERROR_MAPPING)?;
-    if r.page_count == 0 || r.page_count > MAX_PAGES_PER_MAP || r.virtual_base & 0xFFF != 0 || r.physical_base & 0xFFF != 0 {
-        return Err(ERROR_INPUT);
-    }
-    // SAFETY: the validated context.
-    let c: PagingSpaceContext = unsafe { load(context) };
-    for page in 0..r.page_count {
-        let (va, pa) = (r.virtual_base.wrapping_add(page * PAGE), r.physical_base.wrapping_add(page * PAGE));
-        let call = TargetCall { validator: c.target_validator, physical: pa, owner: r.owner_id, map_flags: r.map_flags, cookie: c.target_cookie };
-        if p.target_valid(call) != 1 {
-            return Err(ERROR_OWNER);
-        }
-        let mut walk = PagingResult::default();
-        if p.walk(c.target_paging_info, va, context, &mut walk) != WALK_NOT_PRESENT {
-            return Err(ERROR_NOT_ABSENT);
-        }
-    }
-    let status = p.validate_pair(info, context);
-    if status != ERROR_NONE {
-        return Err(status);
-    }
-    let status = p.check_snapshot(c.active_paging_info);
-    if status != ERROR_NONE {
-        return Err(status);
-    }
-    // SAFETY: the validated space record.
-    let space: PagingSpaceInfo = unsafe { load(info) };
-    if space.flags & FROZEN != 0 {
-        return Err(ERROR_SEALED);
-    }
-    if space.generation == u64::MAX {
-        return Err(ERROR_OVERFLOW);
-    }
-    // SAFETY: index < count rows of the validated ledger.
-    unsafe {
-        let base = rows as *mut PagingSpaceMapping;
-        for slot in index as usize + 1..space.mapping_count as usize {
-            base.add(slot - 1).write(base.add(slot).read());
-        }
-        let s = info as *mut PagingSpaceInfo;
-        (*s).mapping_count -= 1;
-        (*s).generation += 1;
-        (*s).last_error = ERROR_NONE;
-    }
-    Ok(())
-}
-
 /// Seal the space at `generation` for its first activation.
 ///
 /// # Safety
@@ -558,11 +454,6 @@ pub(crate) mod kernel {
         unsafe { super::register_verified(&mut Kernel, info, context, request) }
     }
 
-    unsafe extern "sysv64" fn unregister_body(info: u64, context: u64, request: u64) -> u32 {
-        // SAFETY: forwarded caller contract.
-        unsafe { super::unregister_unmapped(&mut Kernel, info, context, request) }
-    }
-
     unsafe extern "sysv64" fn seal_body(info: u64, context: u64, generation: u64) -> u32 {
         // SAFETY: forwarded caller contract.
         unsafe { super::seal_for_activation(&mut Kernel, info, context, generation) }
@@ -596,23 +487,12 @@ pub(crate) mod kernel {
         preserving_shim!(register_body)
     }
 
-    /// Kernel ABI (unchanged): as `paging_space_register_verified`.
-    ///
-    /// # Safety
-    /// As for [`super::unregister_unmapped`].
-    #[no_mangle]
-    #[unsafe(naked)]
-    pub unsafe extern "sysv64" fn paging_space_unregister_unmapped(info: u64, context: u64, request: u64) -> u32 {
-        preserving_shim!(unregister_body)
-    }
-
     /// Kernel ABI (unchanged): RDI = `PAGING_SPACE_INFO*`, RSI = context, RDX
     /// = expected generation; EAX = `PAGING_SPACE_ERROR_*`. Preserves every
     /// register except RAX.
     ///
     /// # Safety
     /// As for [`super::seal_for_activation`].
-    #[no_mangle]
     #[unsafe(naked)]
     pub unsafe extern "sysv64" fn paging_space_seal_for_activation(info: u64, context: u64, generation: u64) -> u32 {
         preserving_shim!(seal_body)
@@ -680,7 +560,7 @@ mod tests {
                     *out = PagingResult { physical_address: pa, page_size: PAGE, leaf_entry: pa | 1, effective_flags: flags };
                     0
                 }
-                None => WALK_NOT_PRESENT,
+                None => 7,
             }
         }
     }
@@ -722,11 +602,6 @@ mod tests {
             unsafe { register_verified(p, s, c, &r as *const _ as u64) }
         }
 
-        fn unregister(&self, p: &mut Fake, r: MapRequest) -> u32 {
-            let (s, c) = self.ids();
-            // SAFETY: test records.
-            unsafe { unregister_unmapped(p, s, c, &r as *const _ as u64) }
-        }
     }
 
     fn request(va: u64, pa: u64, pages: u64) -> MapRequest {
@@ -740,7 +615,7 @@ mod tests {
     }
 
     #[test]
-    fn registers_sorted_verified_rows_and_removes_absent_ones() {
+    fn registers_sorted_verified_rows() {
         let w = World::new();
         let mut p = Fake::default();
         map(&mut p, 0x50_0000, 0x20_0000, 2);
@@ -751,13 +626,6 @@ mod tests {
         assert_eq!((w.space.mapping_count, w.space.generation), (2, 3));
         assert_eq!(p.calls.len(), 3);
         assert_eq!(w.register(&mut p, request(0x50_1000, 0x20_1000, 1)), ERROR_MAPPING, "overlaps a row");
-
-        assert_eq!(w.unregister(&mut p, request(0x40_0000, 0x30_0000, 1)), ERROR_NOT_ABSENT);
-        assert_eq!(w.space.last_error, ERROR_NOT_ABSENT);
-        p.mapped.retain(|m| m.0 != 0x40_0000);
-        assert_eq!(w.unregister(&mut p, request(0x40_0000, 0x30_0000, 1)), ERROR_NONE);
-        assert_eq!((w.space.mapping_count, w.rows[0].virtual_base), (1, 0x50_0000));
-        assert_eq!(w.unregister(&mut p, request(0x40_0000, 0x30_0000, 1)), ERROR_MAPPING);
         assert!(!p.held);
     }
 

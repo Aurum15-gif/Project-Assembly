@@ -145,7 +145,6 @@ static mut kernel_user_image_segments: u32 = 0;
 ///
 /// The BSP publishes the validated plan and leading image-segment count before
 /// entering ring 3. They remain stable for the lifetime of this initial task.
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_initial_break() -> u64 {
     // SAFETY: the BSP-owned BSS plan is initialized before user entry and is
     // not mutated while the initial process is running.
@@ -243,7 +242,6 @@ use ranges::*;
 ///
 /// # Safety
 /// As for [`copy_interpreter_path`]; a nonzero `plan` is a live load plan.
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_elf64_copy_interpreter_path(
     image: *const u8,
     plan: *const LoadPlan,
@@ -262,7 +260,6 @@ pub unsafe extern "sysv64" fn kernel_elf64_copy_interpreter_path(
 ///
 /// # Safety
 /// Both plans are live, readable load plans built by `kernel_elf64_build_plan`.
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_elf64_interpreter_plan_is_acceptable(
     main: *const LoadPlan,
     interpreter: *const LoadPlan,
@@ -280,7 +277,6 @@ pub unsafe extern "sysv64" fn kernel_elf64_interpreter_plan_is_acceptable(
 /// # Safety
 /// `image` holds a 64-byte ELF header accepted by `kernel_elf64_build_plan`
 /// and `plan` is its live load plan.
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_elf64_phdr_address(
     image: *const u8,
     plan: *const LoadPlan,

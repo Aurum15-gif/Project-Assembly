@@ -5,7 +5,7 @@
 //! user data and code slots hold the exact DPL3 descriptors the RPL3
 //! selectors name; TR must be the BSP TSS, marked busy, with RSP0 at the
 //! 16-byte-aligned `privilege_stack_top` and no I/O bitmap. IDTR must name
-//! the 256-gate `idt_table`, whose only user-callable entry is the DPL3
+//! the 256-gate `IDT_TABLE`, whose only user-callable entry is the DPL3
 //! vector-0x80 interrupt gate in the kernel code segment.
 
 pub const KERNEL_CS_SELECTOR: u16 = 0x08;
@@ -74,7 +74,7 @@ pub fn verify(state: &Snapshot) -> bool {
 mod kernel {
     use super::*;
 
-    use crate::cpu::descriptor_storage::{gdt64, idt_table, tss64};
+    use crate::cpu::descriptor_storage::{gdt64, IDT_TABLE, tss64};
     extern "C" {
         static privilege_stack_top: u8;
     }
@@ -103,7 +103,7 @@ mod kernel {
             core::arch::asm!("str {0:x}", out(reg) task_register, options(nomem, nostack, preserves_flags));
         }
         let gdt_address = address!(gdt64);
-        let idt_address = address!(idt_table);
+        let idt_address = address!(IDT_TABLE);
         let tss = address!(tss64);
         // SAFETY: the kernel's resident GDT, IDT and TSS.
         let (gdt, syscall_gate, tss_rsp0, tss_io_map_base) = unsafe {
@@ -135,7 +135,6 @@ mod kernel {
 
 /// See the module documentation.
 #[cfg(target_os = "none")]
-#[no_mangle]
 pub extern "sysv64" fn arch_verify_user_descriptors() -> u32 {
     u32::from(!kernel::snapshot_and_verify())
 }

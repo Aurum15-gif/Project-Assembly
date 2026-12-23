@@ -70,7 +70,6 @@ fn update_field(
 }
 
 /// Check all six fields before copying the first byte to userspace.
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_uname(output: u64) -> i64 {
     if kernel_user_range_writable(output, UTSNAME_SIZE as u64) == 0 {
         return ERRNO_EFAULT;
@@ -81,7 +80,6 @@ pub extern "sysv64" fn kernel_user_uname(output: u64) -> i64 {
 
 /// Validate privilege before the length and input range. Even an empty name
 /// must designate a readable position in the current task's load plan.
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_set_utsname(frame: &IrqFrame, effective: u64) -> i64 {
     let field = match frame.rax {
         SYS_SETHOSTNAME => 1,
@@ -116,7 +114,6 @@ pub fn set_utsname_dispatch(frame: &IrqFrame) -> i64 {
 /// # Safety
 /// output must point to a writable 390-byte range validated by the syscall
 /// entry. The pointer may be unaligned and must not overlap kernel storage.
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_user_utsname_write(output: *mut u8) -> i64 {
     if output.is_null() {
         return ERRNO_EFAULT;
@@ -136,7 +133,6 @@ pub unsafe extern "sysv64" fn kernel_user_utsname_write(output: *mut u8) -> i64 
 /// For nonzero length, name must point to at least length readable bytes;
 /// syscall entry validates the user range before calling. Zero length may
 /// use a null pointer.
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_user_utsname_set(
     field_index: u64,
     name: *const u8,

@@ -99,7 +99,6 @@ extern "sysv64" {
 }
 
 /// Linux rseq(ptr, len, flags, sig) registration and unregistration.
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_rseq(
     pointer: u64,
     length: u64,

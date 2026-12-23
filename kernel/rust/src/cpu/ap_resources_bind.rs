@@ -301,7 +301,6 @@ pub(crate) mod kernel {
     ///
     /// # Safety
     /// See [`bind`].
-    #[no_mangle]
     pub unsafe extern "sysv64" fn ap_trampoline_resources_bind(record: u64, request: u64, context: u64) -> u32 {
         // SAFETY: forwarded caller contract.
         u32::from(unsafe { bind(record, request, context, &mut Kernel) })

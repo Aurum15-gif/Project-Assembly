@@ -304,7 +304,6 @@ fn timer_failed(record: Option<*mut ApCpuLocal>) -> ! {
 /// # Safety
 /// Only the boot processor calls this, once per boot, with interrupts off,
 /// after every launched processor has reported its idle thread running.
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_processors_online() {
     if !self_interrupt_works() {
         print(c"Project Rust: BSP TLB IPI transport or self-delivery failed\r\n");

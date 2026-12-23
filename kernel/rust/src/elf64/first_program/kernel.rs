@@ -6,18 +6,18 @@ use crate::elf64::init::kernel::{
     kernel_elf64_run_init_packed, prepare_user_memory, process_state, seal_root, set_process_globals, PageAccessInfo,
 };
 use crate::elf64::initial_stack::{
-    kernel_elf64_initial_stack_argv0, kernel_elf64_initial_stack_diag_stage,
-    kernel_elf64_initial_stack_rsp, kernel_elf64_prepare_initial_stack, BOOTSTRAP_STACK_ARGV0_OFFSET, BOOTSTRAP_STACK_SEGMENT_INDEX,
+    KERNEL_ELF64_INITIAL_STACK_ARGV0, KERNEL_ELF64_INITIAL_STACK_DIAG_STAGE,
+    KERNEL_ELF64_INITIAL_STACK_RSP, kernel_elf64_prepare_initial_stack, BOOTSTRAP_STACK_ARGV0_OFFSET, BOOTSTRAP_STACK_SEGMENT_INDEX,
     PAGE_OWNER_USER_IMAGE,
 };
 use crate::elf64::materialize::kernel_elf64_materialize_backing;
 use crate::elf64::process_map::kernel::{
-    kernel_elf64_map_backing_smoke, kernel_elf64_process_map_context,
-    kernel_elf64_process_map_diag_error, kernel_elf64_process_map_diag_leaked,
-    kernel_elf64_process_map_diag_pa, kernel_elf64_process_map_diag_page,
-    kernel_elf64_process_map_diag_reclaimed, kernel_elf64_process_map_diag_segment,
-    kernel_elf64_process_map_diag_space_error, kernel_elf64_process_map_diag_stage,
-    kernel_elf64_process_map_diag_tables, kernel_elf64_process_map_diag_va,
+    kernel_elf64_map_backing_smoke, KERNEL_ELF64_PROCESS_MAP_CONTEXT,
+    KERNEL_ELF64_PROCESS_MAP_DIAG_ERROR, KERNEL_ELF64_PROCESS_MAP_DIAG_LEAKED,
+    KERNEL_ELF64_PROCESS_MAP_DIAG_PA, KERNEL_ELF64_PROCESS_MAP_DIAG_PAGE,
+    KERNEL_ELF64_PROCESS_MAP_DIAG_RECLAIMED, KERNEL_ELF64_PROCESS_MAP_DIAG_SEGMENT,
+    KERNEL_ELF64_PROCESS_MAP_DIAG_SPACE_ERROR, KERNEL_ELF64_PROCESS_MAP_DIAG_STAGE,
+    KERNEL_ELF64_PROCESS_MAP_DIAG_TABLES, KERNEL_ELF64_PROCESS_MAP_DIAG_VA,
 };
 use crate::elf64::process_map::{ProcessMapContext, KEEP_ROOT, VALID as MAP_VALID};
 use crate::elf64::records::{
@@ -130,7 +130,7 @@ fn publish_contexts() {
     };
     let direct_alias_record = address!(kernel_elf64_direct_alias_context, *mut DirectAliasContext);
     let backing_record = address!(kernel_elf64_backing_context, *mut BackingContext);
-    let map_record = address!(kernel_elf64_process_map_context, *mut ProcessMapContext);
+    let map_record = address!(KERNEL_ELF64_PROCESS_MAP_CONTEXT, *mut ProcessMapContext);
     // SAFETY: each symbol names a record of the written type, and only the
     // boot processor runs.
     unsafe {
@@ -208,16 +208,16 @@ fn run_built_in() -> Result<(), Failure> {
 
     // SAFETY: as above; the stack frames were loaded with zeros.
     let status = unsafe { kernel_elf64_prepare_initial_stack(pages, backing, context) };
-    let published = read!(kernel_elf64_initial_stack_rsp, u64)
+    let published = read!(KERNEL_ELF64_INITIAL_STACK_RSP, u64)
             == BOOTSTRAP_STACK_BASE + BOOTSTRAP_STACK_FRAME_OFFSET
-        && read!(kernel_elf64_initial_stack_argv0, u64)
+        && read!(KERNEL_ELF64_INITIAL_STACK_ARGV0, u64)
             == BOOTSTRAP_STACK_BASE + BOOTSTRAP_STACK_ARGV0_OFFSET;
     if status != 0 || !published {
         return Err(Failure::Stack(failure(status)));
     }
     print!("ELF64 initial user stack frame verified: argc=1 argv[0]=hello envp=empty auxv=AT_PAGESZ,AT_ENTRY,AT_NULL RSP aligned\r\n");
 
-    let map = address!(kernel_elf64_process_map_context, *const ProcessMapContext);
+    let map = address!(KERNEL_ELF64_PROCESS_MAP_CONTEXT, *const ProcessMapContext);
     // SAFETY: as above; the mapper builds a separate, inactive root.
     let status = unsafe { kernel_elf64_map_backing_smoke(pages, backing, map) };
     let kernel_root = read!(inactive_root_smoke_target_info, PagingInfo).root_physical;
@@ -251,16 +251,16 @@ fn report_map() {
             unsafe { &*word }.load(Relaxed).into()
         }};
     }
-    print!("process map diagnostic stage: ", word!(kernel_elf64_process_map_diag_stage, AtomicU32));
-    print!("process map diagnostic segment: ", word!(kernel_elf64_process_map_diag_segment, AtomicU32));
-    print!("process map diagnostic page: ", word!(kernel_elf64_process_map_diag_page, AtomicU32));
-    print!("process map paging error: ", word!(kernel_elf64_process_map_diag_error, AtomicU32));
-    print!("process map virtual address: ", word!(kernel_elf64_process_map_diag_va, AtomicU64));
-    print!("process map space last_error: ", word!(kernel_elf64_process_map_diag_space_error, AtomicU32));
-    print!("process map reclaimed tables: ", word!(kernel_elf64_process_map_diag_reclaimed, AtomicU32));
-    print!("process map leaked tables: ", word!(kernel_elf64_process_map_diag_leaked, AtomicU32));
-    print!("process map table journal count: ", word!(kernel_elf64_process_map_diag_tables, AtomicU32));
-    print!("process map physical address: ", word!(kernel_elf64_process_map_diag_pa, AtomicU64));
+    print!("process map diagnostic stage: ", word!(KERNEL_ELF64_PROCESS_MAP_DIAG_STAGE, AtomicU32));
+    print!("process map diagnostic segment: ", word!(KERNEL_ELF64_PROCESS_MAP_DIAG_SEGMENT, AtomicU32));
+    print!("process map diagnostic page: ", word!(KERNEL_ELF64_PROCESS_MAP_DIAG_PAGE, AtomicU32));
+    print!("process map paging error: ", word!(KERNEL_ELF64_PROCESS_MAP_DIAG_ERROR, AtomicU32));
+    print!("process map virtual address: ", word!(KERNEL_ELF64_PROCESS_MAP_DIAG_VA, AtomicU64));
+    print!("process map space last_error: ", word!(KERNEL_ELF64_PROCESS_MAP_DIAG_SPACE_ERROR, AtomicU32));
+    print!("process map reclaimed tables: ", word!(KERNEL_ELF64_PROCESS_MAP_DIAG_RECLAIMED, AtomicU32));
+    print!("process map leaked tables: ", word!(KERNEL_ELF64_PROCESS_MAP_DIAG_LEAKED, AtomicU32));
+    print!("process map table journal count: ", word!(KERNEL_ELF64_PROCESS_MAP_DIAG_TABLES, AtomicU32));
+    print!("process map physical address: ", word!(KERNEL_ELF64_PROCESS_MAP_DIAG_PA, AtomicU64));
     print!("process supervisor address-space build substage (hex): ",
         u64::from(read!(address_space_build_stage, u32)));
     let build = read!(kernel_process_address_space_build_info, [u32; 2]);
@@ -285,7 +285,7 @@ fn report(failure: Failure) {
         Failure::Stack(status) => {
             print!("ELF64 initial user stack frame preparation failed; status (hex): ", u64::from(status));
             print!("initial stack plan validation stage (hex): ",
-                u64::from(read!(kernel_elf64_initial_stack_diag_stage, u32)));
+                u64::from(read!(KERNEL_ELF64_INITIAL_STACK_DIAG_STAGE, u32)));
         }
         Failure::Map(status) => {
             print!("ELF64 private process-root mapping/teardown smoke failed; status (hex): ", u64::from(status));
@@ -302,7 +302,6 @@ fn report(failure: Failure) {
 /// # Safety
 /// Only the boot processor runs, on the kernel root, after
 /// `kernel_storage_start` and before any other process.
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_first_programs_run() {
     use crate::cpu::bsp_timer::kernel::{start_user_turns, stop_user_turns};
     // SAFETY: forwarded caller contract.

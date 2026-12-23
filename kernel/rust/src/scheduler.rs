@@ -2,7 +2,7 @@
 //!
 //! BSP: vector 32 alternates two kernel threads, A and B, by saving the
 //! interrupted normalized `IRQ_FRAME` and publishing the other thread's saved
-//! frame in `kernel_scheduler_switch_frame`; each thread prints its letter.
+//! frame in `KERNEL_SCHEDULER_SWITCH_FRAME`; each thread prints its letter.
 //!
 //! AP: `kernel_scheduler_ap_init` builds an idle frame and two worker frames
 //! on the AP's private stack pages, the idle thread admits the CPU online, and
@@ -388,11 +388,9 @@ pub(crate) mod kernel {
     }
 
     /// Published frame for the vector-32 return path in `cpu::interrupt_entry`.
-    #[no_mangle]
-    pub static mut kernel_scheduler_switch_frame: u64 = 0;
+    pub static mut KERNEL_SCHEDULER_SWITCH_FRAME: u64 = 0;
     /// Nonzero once `kernel_scheduler_init` has built both BSP frames.
-    #[no_mangle]
-    pub static mut kernel_scheduler_enabled: u8 = 0;
+    pub static mut KERNEL_SCHEDULER_ENABLED: u8 = 0;
 
     const STACK_BYTES: usize = 16384;
 
@@ -422,7 +420,7 @@ pub(crate) mod kernel {
     }
 
     fn publish_switch(frame: u64) {
-        let slot = address!(kernel_scheduler_switch_frame, *mut u64);
+        let slot = address!(KERNEL_SCHEDULER_SWITCH_FRAME, *mut u64);
         // SAFETY: BSP-only word read by the vector-32 return path.
         unsafe { core::ptr::write_volatile(slot, frame) };
     }
@@ -438,7 +436,7 @@ pub(crate) mod kernel {
         let frame_a = stack_top(&THREAD_A_STACK) - core::mem::size_of::<IrqFrame>() as u64;
         let frame_b = stack_top(&THREAD_B_STACK) - core::mem::size_of::<IrqFrame>() as u64;
         let (entry_a, entry_b) = (address!(kernel_scheduler_thread_a), address!(kernel_scheduler_thread_b));
-        let enabled = address!(kernel_scheduler_enabled, *mut u8);
+        let enabled = address!(KERNEL_SCHEDULER_ENABLED, *mut u8);
         publish_switch(0);
         // SAFETY: BSP init with the scheduler disabled; the frames sit at the
         // top of the two private thread stacks. IRETQ restores RSP and SS, and
@@ -559,18 +557,16 @@ pub(crate) mod kernel {
     ///
     /// # Safety
     /// BSP startup, before the vector-32 timer runs.
-    #[no_mangle]
     #[unsafe(naked)]
     pub unsafe extern "sysv64" fn kernel_scheduler_init() -> u32 {
         preserving_shim!(init_body)
     }
 
     /// Kernel ABI (unchanged): RDI = interrupted normalized frame; publishes
-    /// the next frame in `kernel_scheduler_switch_frame`.
+    /// the next frame in `KERNEL_SCHEDULER_SWITCH_FRAME`.
     ///
     /// # Safety
     /// Vector 32 on the BSP after `kernel_scheduler_init`.
-    #[no_mangle]
     #[unsafe(naked)]
     pub unsafe extern "sysv64" fn kernel_scheduler_tick(frame: u64) {
         preserving_shim!(tick_body)
@@ -581,7 +577,6 @@ pub(crate) mod kernel {
     ///
     /// # Safety
     /// As for [`super::ap_init`]; on the AP with IF clear.
-    #[no_mangle]
     #[unsafe(naked)]
     pub unsafe extern "sysv64" fn kernel_scheduler_ap_init(record: u64) -> u32 {
         preserving_shim!(ap_init_body)
@@ -591,7 +586,6 @@ pub(crate) mod kernel {
     ///
     /// # Safety
     /// Vector 33 on an online AP.
-    #[no_mangle]
     #[unsafe(naked)]
     pub unsafe extern "sysv64" fn kernel_scheduler_ap_timer_tick(frame: u64) {
         preserving_shim!(ap_timer_body)
@@ -603,7 +597,6 @@ pub(crate) mod kernel {
     ///
     /// # Safety
     /// Entered only through the frame built by `kernel_scheduler_ap_init`.
-    #[no_mangle]
     #[unsafe(naked)]
     pub unsafe extern "sysv64" fn kernel_scheduler_ap_idle(record: u64) -> ! {
         naked_asm!(

@@ -13,7 +13,7 @@
 //! user RSP and argv[0] addresses are published. User addresses are never
 //! dereferenced. Any failure publishes zeros.
 //!
-//! `kernel_elf64_initial_stack_diag_stage` records how far plan validation
+//! `KERNEL_ELF64_INITIAL_STACK_DIAG_STAGE` records how far plan validation
 //! got (1-13) for boot diagnostics.
 
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -52,14 +52,11 @@ pub(super) const ALLOCATOR_GENERATION: u64 = 64;
 pub(super) const ACCESS_ALLOCATOR_GENERATION: u64 = 24;
 
 /// Initial user RSP of the bootstrap process, or zero.
-#[no_mangle]
-pub static kernel_elf64_initial_stack_rsp: AtomicU64 = AtomicU64::new(0);
+pub static KERNEL_ELF64_INITIAL_STACK_RSP: AtomicU64 = AtomicU64::new(0);
 /// User address of the bootstrap argv[0] string, or zero.
-#[no_mangle]
-pub static kernel_elf64_initial_stack_argv0: AtomicU64 = AtomicU64::new(0);
+pub static KERNEL_ELF64_INITIAL_STACK_ARGV0: AtomicU64 = AtomicU64::new(0);
 /// Last plan-validation stage reached.
-#[no_mangle]
-pub static kernel_elf64_initial_stack_diag_stage: AtomicU32 = AtomicU32::new(0);
+pub static KERNEL_ELF64_INITIAL_STACK_DIAG_STAGE: AtomicU32 = AtomicU32::new(0);
 
 /// The kernel services the stack builder uses.
 pub trait StackPlatform {
@@ -245,13 +242,13 @@ pub(super) mod kernel {
 
     impl StackPlatform for Kernel {
         fn set_stage(&mut self, stage: u32) {
-            let address = address!(kernel_elf64_initial_stack_diag_stage);
+            let address = address!(KERNEL_ELF64_INITIAL_STACK_DIAG_STAGE);
             // SAFETY: the exported, aligned diagnostic word.
             unsafe { &*(address as *const AtomicU32) }.store(stage, Ordering::Relaxed);
         }
         fn publish(&mut self, rsp: u64, argv0: u64) {
-            let rsp_address = address!(kernel_elf64_initial_stack_rsp);
-            let argv_address = address!(kernel_elf64_initial_stack_argv0);
+            let rsp_address = address!(KERNEL_ELF64_INITIAL_STACK_RSP);
+            let argv_address = address!(KERNEL_ELF64_INITIAL_STACK_ARGV0);
             // SAFETY: the exported, aligned publication words.
             unsafe {
                 (&*(rsp_address as *const AtomicU64)).store(rsp, Ordering::Release);
@@ -292,7 +289,6 @@ pub(super) mod kernel {
 /// # Safety
 /// Nonzero arguments are live records; see [`prepare_initial_stack`].
 #[cfg(target_os = "none")]
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_elf64_prepare_initial_stack(
     plan: *const PagePlan,
     backing: *const BackingPlan,

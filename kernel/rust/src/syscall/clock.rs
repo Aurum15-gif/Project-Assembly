@@ -63,7 +63,6 @@ fn timespec_at(
 /// # Safety
 /// output must point to a writable 16-byte range validated by syscall entry.
 /// The pointer may be unaligned.
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_user_clock_gettime(
     output: *mut u8,
     tsc_base: u64,
@@ -91,7 +90,6 @@ pub unsafe extern "sysv64" fn kernel_user_clock_gettime(
 /// # Safety
 /// output must be null or point to a writable 16-byte range validated by
 /// syscall entry. The pointer may be unaligned.
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_user_clock_getres(output: *mut u8) -> i64 {
     if !output.is_null() {
         // SAFETY: syscall entry validated the complete timespec.
@@ -109,7 +107,6 @@ pub unsafe extern "sysv64" fn kernel_user_clock_getres(output: *mut u8) -> i64 {
 /// Each non-null output pointer must designate its complete writable range:
 /// 16 bytes for timeval and 8 bytes for timezone. Syscall entry validates
 /// both ranges before calling; pointers may be unaligned.
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_user_gettimeofday(
     timeval: *mut u8,
     timezone: *mut u64,

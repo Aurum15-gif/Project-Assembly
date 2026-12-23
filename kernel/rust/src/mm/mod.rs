@@ -12,7 +12,6 @@ pub mod allocator_tables;
 pub mod map_policy;
 pub mod records;
 pub mod manifest;
-pub mod teardown;
 pub mod commit;
 pub mod unmap;
 pub mod smp_invalidate;

@@ -3,7 +3,7 @@
 //! put the ledger or a callback cookie on the stack.
 
 use super::*;
-use crate::elf64::initial_stack::kernel_elf64_initial_stack_rsp;
+use crate::elf64::initial_stack::KERNEL_ELF64_INITIAL_STACK_RSP;
 use crate::mm::{
     allocator_claim::page_allocator_allocate,
     allocator_mapping::{page_allocator_mapping_resolve_direct_alias, page_allocator_mapping_resolve_direct_alias_one},
@@ -81,29 +81,18 @@ static mut WORK: Workspace = unsafe { core::mem::zeroed() };
 #[no_mangle]
 pub static mut kernel_elf64_process_state: Aligned<ProcessState> = unsafe { core::mem::zeroed() };
 // SAFETY: the BSP fills every integer field before calling the mapper.
-#[no_mangle]
-pub static mut kernel_elf64_process_map_context: Aligned<ProcessMapContext> = unsafe { core::mem::zeroed() };
+pub static mut KERNEL_ELF64_PROCESS_MAP_CONTEXT: Aligned<ProcessMapContext> = unsafe { core::mem::zeroed() };
 
-#[no_mangle]
-pub static kernel_elf64_process_map_diag_stage: AtomicU32 = AtomicU32::new(0);
-#[no_mangle]
-pub static kernel_elf64_process_map_diag_segment: AtomicU32 = AtomicU32::new(0);
-#[no_mangle]
-pub static kernel_elf64_process_map_diag_page: AtomicU32 = AtomicU32::new(0);
-#[no_mangle]
-pub static kernel_elf64_process_map_diag_error: AtomicU32 = AtomicU32::new(0);
-#[no_mangle]
-pub static kernel_elf64_process_map_diag_space_error: AtomicU32 = AtomicU32::new(0);
-#[no_mangle]
-pub static kernel_elf64_process_map_diag_reclaimed: AtomicU32 = AtomicU32::new(0);
-#[no_mangle]
-pub static kernel_elf64_process_map_diag_leaked: AtomicU32 = AtomicU32::new(0);
-#[no_mangle]
-pub static kernel_elf64_process_map_diag_tables: AtomicU32 = AtomicU32::new(0);
-#[no_mangle]
-pub static kernel_elf64_process_map_diag_va: AtomicU64 = AtomicU64::new(0);
-#[no_mangle]
-pub static kernel_elf64_process_map_diag_pa: AtomicU64 = AtomicU64::new(0);
+pub static KERNEL_ELF64_PROCESS_MAP_DIAG_STAGE: AtomicU32 = AtomicU32::new(0);
+pub static KERNEL_ELF64_PROCESS_MAP_DIAG_SEGMENT: AtomicU32 = AtomicU32::new(0);
+pub static KERNEL_ELF64_PROCESS_MAP_DIAG_PAGE: AtomicU32 = AtomicU32::new(0);
+pub static KERNEL_ELF64_PROCESS_MAP_DIAG_ERROR: AtomicU32 = AtomicU32::new(0);
+pub static KERNEL_ELF64_PROCESS_MAP_DIAG_SPACE_ERROR: AtomicU32 = AtomicU32::new(0);
+pub static KERNEL_ELF64_PROCESS_MAP_DIAG_RECLAIMED: AtomicU32 = AtomicU32::new(0);
+pub static KERNEL_ELF64_PROCESS_MAP_DIAG_LEAKED: AtomicU32 = AtomicU32::new(0);
+pub static KERNEL_ELF64_PROCESS_MAP_DIAG_TABLES: AtomicU32 = AtomicU32::new(0);
+pub static KERNEL_ELF64_PROCESS_MAP_DIAG_VA: AtomicU64 = AtomicU64::new(0);
+pub static KERNEL_ELF64_PROCESS_MAP_DIAG_PA: AtomicU64 = AtomicU64::new(0);
 
 // A direct reference to a globally visible static can go through the
 // GOT. Use the same RIP-relative address as the stack publisher.
@@ -120,25 +109,25 @@ pub(super) fn state_ptr() -> *mut ProcessState {
 }
 
 fn stage(value: u32) {
-    word!(kernel_elf64_process_map_diag_stage, AtomicU32).store(value, Ordering::Relaxed);
+    word!(KERNEL_ELF64_PROCESS_MAP_DIAG_STAGE, AtomicU32).store(value, Ordering::Relaxed);
 }
 
 fn error(value: u32) {
-    word!(kernel_elf64_process_map_diag_error, AtomicU32).store(value, Ordering::Relaxed);
+    word!(KERNEL_ELF64_PROCESS_MAP_DIAG_ERROR, AtomicU32).store(value, Ordering::Relaxed);
 }
 
 fn reset() {
     stage(1);
     // SAFETY: BSP entry exclusively owns the unpublished process record.
     unsafe { state_ptr().write(ProcessState::default()) };
-    word!(kernel_elf64_process_map_diag_segment, AtomicU32).store(0, Ordering::Relaxed);
-    word!(kernel_elf64_process_map_diag_page, AtomicU32).store(0, Ordering::Relaxed);
-    word!(kernel_elf64_process_map_diag_va, AtomicU64).store(0, Ordering::Relaxed);
-    word!(kernel_elf64_process_map_diag_pa, AtomicU64).store(0, Ordering::Relaxed);
-    word!(kernel_elf64_process_map_diag_space_error, AtomicU32).store(0, Ordering::Relaxed);
-    word!(kernel_elf64_process_map_diag_reclaimed, AtomicU32).store(0, Ordering::Relaxed);
-    word!(kernel_elf64_process_map_diag_leaked, AtomicU32).store(0, Ordering::Relaxed);
-    word!(kernel_elf64_process_map_diag_tables, AtomicU32).store(0, Ordering::Relaxed);
+    word!(KERNEL_ELF64_PROCESS_MAP_DIAG_SEGMENT, AtomicU32).store(0, Ordering::Relaxed);
+    word!(KERNEL_ELF64_PROCESS_MAP_DIAG_PAGE, AtomicU32).store(0, Ordering::Relaxed);
+    word!(KERNEL_ELF64_PROCESS_MAP_DIAG_VA, AtomicU64).store(0, Ordering::Relaxed);
+    word!(KERNEL_ELF64_PROCESS_MAP_DIAG_PA, AtomicU64).store(0, Ordering::Relaxed);
+    word!(KERNEL_ELF64_PROCESS_MAP_DIAG_SPACE_ERROR, AtomicU32).store(0, Ordering::Relaxed);
+    word!(KERNEL_ELF64_PROCESS_MAP_DIAG_RECLAIMED, AtomicU32).store(0, Ordering::Relaxed);
+    word!(KERNEL_ELF64_PROCESS_MAP_DIAG_LEAKED, AtomicU32).store(0, Ordering::Relaxed);
+    word!(KERNEL_ELF64_PROCESS_MAP_DIAG_TABLES, AtomicU32).store(0, Ordering::Relaxed);
     error(0);
 }
 
@@ -273,15 +262,15 @@ impl Mapper {
         let w = self.work;
         stage(4);
         for (i, (page, back)) in image.pairs().enumerate() {
-            word!(kernel_elf64_process_map_diag_segment, AtomicU32).store(i as u32, Ordering::Relaxed);
+            word!(KERNEL_ELF64_PROCESS_MAP_DIAG_SEGMENT, AtomicU32).store(i as u32, Ordering::Relaxed);
             let req = request(page, back).map_err(|failed| {
                 stage(failed);
                 PLAN
             })?;
             for (index, (va, pa)) in addresses(&req).enumerate() {
-                word!(kernel_elf64_process_map_diag_va, AtomicU64).store(va, Ordering::Relaxed);
-                word!(kernel_elf64_process_map_diag_pa, AtomicU64).store(pa, Ordering::Relaxed);
-                word!(kernel_elf64_process_map_diag_page, AtomicU32).store(index as u32, Ordering::Relaxed);
+                word!(KERNEL_ELF64_PROCESS_MAP_DIAG_VA, AtomicU64).store(va, Ordering::Relaxed);
+                word!(KERNEL_ELF64_PROCESS_MAP_DIAG_PA, AtomicU64).store(pa, Ordering::Relaxed);
+                word!(KERNEL_ELF64_PROCESS_MAP_DIAG_PAGE, AtomicU32).store(index as u32, Ordering::Relaxed);
                 stage(6);
                 let mut plan = PagingEditPlan::default();
                 // SAFETY: the target is registered and inactive. The commit
@@ -329,10 +318,10 @@ impl Mapper {
         let (last, reclaimed, leaked, tables) = unsafe {
             ((*w).space.last_error, (*w).unmap.reclaimed_count, (*w).unmap.leaked_count, (*w).cookie.table_count)
         };
-        word!(kernel_elf64_process_map_diag_space_error, AtomicU32).store(last, Ordering::Relaxed);
-        word!(kernel_elf64_process_map_diag_reclaimed, AtomicU32).store(reclaimed, Ordering::Relaxed);
-        word!(kernel_elf64_process_map_diag_leaked, AtomicU32).store(leaked, Ordering::Relaxed);
-        word!(kernel_elf64_process_map_diag_tables, AtomicU32).store(tables, Ordering::Relaxed);
+        word!(KERNEL_ELF64_PROCESS_MAP_DIAG_SPACE_ERROR, AtomicU32).store(last, Ordering::Relaxed);
+        word!(KERNEL_ELF64_PROCESS_MAP_DIAG_RECLAIMED, AtomicU32).store(reclaimed, Ordering::Relaxed);
+        word!(KERNEL_ELF64_PROCESS_MAP_DIAG_LEAKED, AtomicU32).store(leaked, Ordering::Relaxed);
+        word!(KERNEL_ELF64_PROCESS_MAP_DIAG_TABLES, AtomicU32).store(tables, Ordering::Relaxed);
     }
 
     fn teardown(&self, image: &Image<'_>, root: u64) -> Result<(), u32> {
@@ -463,7 +452,7 @@ impl Mapper {
 
     fn publish(&self, entry: u64, stack: (u64, u64)) -> Result<(), u32> {
         let w = self.work;
-        let initial_rsp = word!(kernel_elf64_initial_stack_rsp, AtomicU64).load(Ordering::Acquire);
+        let initial_rsp = word!(KERNEL_ELF64_INITIAL_STACK_RSP, AtomicU64).load(Ordering::Acquire);
         // SAFETY: only the BSP publishes this retained record. Preserve the
         // kernel identity and supervisor build pointer supplied by keep().
         unsafe {
@@ -665,7 +654,6 @@ fn process_map_active_root_matches(root: u64, physical_bits: u32) -> bool {
 /// The BSP supplies the pinned process paging records, allocator table context,
 /// active-root context and descriptor storage produced by the process mapper.
 /// Every pointer remains resident and exclusively owned for this transaction.
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_elf64_build_process_kernel_mappings(
     paging: u64,
     space: u64,
@@ -689,7 +677,7 @@ pub unsafe extern "sysv64" fn kernel_elf64_build_process_kernel_mappings(
     unsafe { asm!("cld", options(nomem, nostack)) };
     error(0);
 
-    let process_context_address = address!(kernel_elf64_process_map_context);
+    let process_context_address = address!(KERNEL_ELF64_PROCESS_MAP_CONTEXT);
     // SAFETY: the process-map context is a pinned static record initialized
     // immediately before the call by the process mapper.
     let process_context = unsafe {
@@ -997,7 +985,6 @@ pub unsafe extern "sysv64" fn kernel_elf64_build_process_kernel_mappings(
 /// The BSP supplies immutable plans, pinned context records and exclusive
 /// process workspace, alias registry and diagnostics. The retained path uses
 /// the exported context also consumed by the supervisor mapping builder.
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_elf64_map_backing_smoke(
     pages: *const PagePlan, backing: *const BackingPlan, context: *const ProcessMapContext,
 ) -> u32 {

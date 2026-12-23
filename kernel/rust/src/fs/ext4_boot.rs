@@ -394,7 +394,6 @@ pub(crate) mod mount {
     /// # Safety
     /// Only the boot processor runs, on the kernel root, with the allocator
     /// and the direct map initialized, after `kernel_storage_start`.
-    #[no_mangle]
     pub unsafe extern "sysv64" fn kernel_storage_mount() {
         let flags: u64;
         // SAFETY: saves the interrupt flag, which is restored below.

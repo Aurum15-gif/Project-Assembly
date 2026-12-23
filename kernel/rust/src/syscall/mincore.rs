@@ -59,7 +59,6 @@ where
 }
 
 /// Linux mincore(addr, length, vector) implementation.
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_mincore(address: u64, length: u64, vector: u64) -> i64 {
     let writable = |pointer, size| {
         // SAFETY: the process load plan is stable throughout the syscall.

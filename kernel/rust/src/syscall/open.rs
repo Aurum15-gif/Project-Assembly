@@ -696,7 +696,6 @@ fn decode_openat2_fields(
 /// # Safety
 /// frame must point to the current writable, kernel-owned IRQ frame.
 #[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_user_open_compat(frame: *mut IrqFrame) -> u32 {
     if frame.is_null() {
         return 0;
@@ -724,7 +723,6 @@ pub unsafe extern "sysv64" fn kernel_user_open_compat(frame: *mut IrqFrame) -> u
 /// # Safety
 /// frame must point to the current writable, kernel-owned IRQ frame.
 #[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_user_openat2_compat(frame: *mut IrqFrame) -> u32 {
     if frame.is_null() {
         return 0;

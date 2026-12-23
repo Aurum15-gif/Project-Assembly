@@ -81,7 +81,6 @@ pub fn append_process_reserves(plan: &mut LoadPlan, layout: &mut ProcessLayout) 
 /// # Safety
 /// A nonzero `plan` is a live, writable load plan and a nonzero `layout` a
 /// writable `ELF64_PROCESS_LAYOUT`.
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_elf64_append_process_reserves(
     plan: *mut LoadPlan,
     layout: *mut ProcessLayout,

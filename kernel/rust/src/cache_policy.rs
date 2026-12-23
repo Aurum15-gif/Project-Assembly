@@ -83,46 +83,6 @@ fn variable_segment(default: u32, ranges: &[MtrrRange], address: u64) -> Option<
     Some((found.unwrap_or(default), boundary))
 }
 
-/// Resolve one segment of a validated snapshot. An undefined overlap returns
-/// UINT32_MAX and leaves the caller's boundary untouched.
-///
-/// # Safety
-/// The caller keeps the validated snapshot and its range table stable and
-/// supplies a disjoint, writable, aligned boundary word.
-#[no_mangle]
-pub unsafe extern "sysv64" fn cache_policy_type_at_segment(
-    info: *const CachePolicyInfo, address: u64, next: *mut u64,
-) -> u32 {
-    if info.is_null() || !info.is_aligned() || next.is_null() || !next.is_aligned() {
-        return u32::MAX;
-    }
-    // SAFETY: caller holds the aligned snapshot live across the range walk.
-    let policy = unsafe { &*info };
-    let segment = if policy.flags & FIXED_ENABLED != 0 && address < 0x100000 {
-        fixed_segment(policy, address)
-    } else {
-        let count = policy.variable_count;
-        let ptr = policy.ranges_pointer;
-        let ranges: &[MtrrRange] = if count == 0 {
-            &[]
-        } else {
-            if count > policy.variable_capacity || count > 32 || ptr == 0 || ptr & 7 != 0
-                || ptr.checked_add(u64::from(count) * size_of::<MtrrRange>() as u64).is_none()
-            {
-                return u32::MAX;
-            }
-            // SAFETY: the caller validated the resident table. Rechecked the
-            // count, alignment and nonwrapping byte extent before borrowing.
-            unsafe { core::slice::from_raw_parts(ptr as *const MtrrRange, count as usize) }
-        };
-        variable_segment((policy.mtrr_def_type & 0xff) as u32, ranges, address)
-    };
-    let Some((kind, boundary)) = segment else { return u32::MAX };
-    // SAFETY: the supplied boundary is writable and separate from the policy.
-    unsafe { next.write(boundary) };
-    kind
-}
-
 // Error values and policy flags.
 const INPUT: u32 = 1;
 const OVERFLOW: u32 = 5;
@@ -193,7 +153,6 @@ fn prove_entry(
 /// # Safety
 /// Caller runs at CPL0 on the PAT-capable target with a stable readable policy.
 #[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn cache_policy_range_is_uc(
     info: *const CachePolicyInfo, base: u64, len: u64,
 ) -> u32 {
@@ -404,7 +363,6 @@ pub unsafe extern "sysv64" fn cache_policy_range_is_wb(
 /// # Safety
 /// Caller runs at CPL0 with a stable readable policy and normalized range table.
 #[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn cache_policy_range_is_mtrr_uc(
     info: *const CachePolicyInfo, base: u64, len: u64,
 ) -> u32 {
@@ -544,7 +502,6 @@ unsafe fn verify_snapshot(
 /// Caller runs at CPL0 with a readable, stable snapshot and backing table,
 /// including initialized unused slots. PAT and MTRRs must be supported.
 #[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn cache_policy_verify_live_snapshot(info: *const CachePolicyInfo) -> u32 {
     if info.is_null() || !info.is_aligned() {
         return INPUT;
@@ -686,7 +643,6 @@ unsafe fn capture(
 /// Caller supplies stable CPU and paging records and exclusive writable
 /// output buffers. CPU features must describe the executing CPL0 processor.
 #[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn cache_policy_capture(
     cpu: u64, paging: u64, output: u64, storage: u64, capacity: u32,
 ) -> u32 {
@@ -702,32 +658,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn all_fixed_bytes_override_variable_ranges_up_to_one_mib() {
-        let range = MtrrRange { base: 0, end: 0x200000, memory_type: WB, flags: 1 };
-        let mut policy = CachePolicyInfo {
-            flags: FIXED_ENABLED, variable_count: 1, variable_capacity: 1,
-            ranges_pointer: &range as *const MtrrRange as u64, ..CachePolicyInfo::default()
-        };
+    fn fixed_types_cover_the_first_mib() {
+        let mut policy = CachePolicyInfo { flags: FIXED_ENABLED, ..CachePolicyInfo::default() };
         for (i, word) in policy.fixed_mtrrs.iter_mut().enumerate() {
             for byte in 0..8 {
                 *word |= ((i * 8 + byte) as u64) << (byte * 8);
             }
         }
-        let mut boundary = 0;
         let mut cursor = 0;
         for slot in 0..88 {
             let size = match slot { 0..=7 => 65536, 8..=23 => 16384, _ => 4096 };
             for address in [cursor, cursor + size - 1] {
-                // SAFETY: snapshot, range and separate output remain live.
-                let kind = unsafe { cache_policy_type_at_segment(&policy, address, &mut boundary) };
-                assert_eq!((kind, boundary), (slot, cursor + size));
+                assert_eq!(fixed_segment(&policy, address), Some((slot, cursor + size)));
             }
             cursor += size;
         }
         assert_eq!(cursor, 0x100000);
-        // SAFETY: same live fixture at the first variable address.
-        let kind = unsafe { cache_policy_type_at_segment(&policy, cursor, &mut boundary) };
-        assert_eq!((kind, boundary), (WB, 0x200000));
     }
 
     #[test]
@@ -748,17 +694,9 @@ mod tests {
     }
 
     #[test]
-    fn undefined_overlap_does_not_publish_a_boundary() {
+    fn undefined_overlap_has_no_type() {
         let wb = MtrrRange { base: 0, end: 8192, memory_type: WB, flags: 1 };
-        let ranges = [wb, MtrrRange { memory_type: 1, ..wb }];
-        let policy = CachePolicyInfo {
-            variable_count: 2, variable_capacity: 2, ranges_pointer: ranges.as_ptr() as u64,
-            ..CachePolicyInfo::default()
-        };
-        let mut boundary = 123;
-        // SAFETY: the input table and separate output remain live.
-        let kind = unsafe { cache_policy_type_at_segment(&policy, 0, &mut boundary) };
-        assert_eq!((kind, boundary), (u32::MAX, 123));
+        assert_eq!(variable_segment(UC, &[wb, MtrrRange { memory_type: 1, ..wb }], 0), None);
     }
 }
 

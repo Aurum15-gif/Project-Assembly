@@ -4,9 +4,6 @@
 
 use core::mem::{offset_of, size_of};
 
-/// CPUID leaf that reports MAXPHYADDR in EAX[7:0].
-pub const MAXPHYADDR_LEAF: u32 = 0x8000_0008;
-
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CpuInfo {

@@ -123,7 +123,6 @@ use super::uefi::uefi_acpi_range_valid;
 /// A non-null `info` must be writable; a non-null `table` must be readable
 /// for 8 bytes and, when those name a plausible FADT, for its full length.
 #[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn fadt_parse(
     table: *const u8,
     info: *mut FadtInfo,

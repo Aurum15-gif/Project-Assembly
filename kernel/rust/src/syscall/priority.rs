@@ -21,7 +21,6 @@ const fn pack(result: i32, nice: i32) -> u64 {
 /// The task model has one PID/PGRP (1), one UID (0), and a single nice value.
 /// The 64-bit selector arguments are retained so upper bits cannot be
 /// truncated into a valid process or selector.
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_priority_syscall(
     operation: u64,
     which: u64,

@@ -19,7 +19,6 @@ fn update_personality(current: &mut u32, requested: u64) -> u64 {
 }
 
 /// Linux personality(persona) syscall implementation.
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_personality(requested: u64) -> u64 {
     // SAFETY: the current task is the sole owner of this small state word.
     unsafe {

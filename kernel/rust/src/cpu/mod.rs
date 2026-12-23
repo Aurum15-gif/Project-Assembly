@@ -5,7 +5,6 @@ pub mod ap_entry;
 pub mod ap_local_cache;
 pub mod ap_resources_allocate;
 pub mod ap_resources_bind;
-pub mod ap_resources_lifecycle_begin;
 pub mod ap_resources_initialize;
 pub(crate) mod ap_records;
 pub mod ap_resources_map;

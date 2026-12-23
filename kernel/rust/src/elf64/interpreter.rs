@@ -105,7 +105,6 @@ pub fn rebase(interpreter: &mut LoadPlan, delta: u64) {
 ///
 /// # Safety
 /// Nonzero arguments are live load plans; `interpreter` is writable.
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_elf64_place_interpreter_plan(
     main: *const LoadPlan,
     interpreter: *mut LoadPlan,

@@ -6,7 +6,6 @@ use super::plan_query::{kernel_user_range_readable, kernel_user_range_writable};
 use super::IrqFrame;
 
 #[allow(non_upper_case_globals)]
-#[no_mangle]
 #[cfg_attr(target_os = "none", link_section = ".bss.process_state")]
 pub static mut kernel_user_mempolicy: u8 = 0;
 
@@ -16,7 +15,6 @@ fn current_policy_pointer() -> *mut u8 {
 }
 
 /// Syscall dispatcher entry for the current task's NUMA policy.
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_memory_policy_dispatch(frame: &IrqFrame) -> i64 {
     // SAFETY: the policy word is private current-task state; syscall entry
     // serializes reads and updates before returning to user mode.
@@ -131,7 +129,6 @@ fn get_policy(frame: &IrqFrame, current: u8) -> i64 {
 
 /// Dispatch mbind, set_mempolicy, get_mempolicy and set_mempolicy_home_node.
 /// Only a successful set_mempolicy may replace the task's policy byte.
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_memory_policy(frame: &IrqFrame, current: &mut u8) -> i64 {
     match frame.rax {
         SYS_MBIND => {

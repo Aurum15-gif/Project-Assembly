@@ -410,7 +410,6 @@ pub fn build_plan_from_head(image: &[u8], image_size: u64, plan: &mut LoadPlan) 
 /// # Safety
 /// A nonzero `image` holds `size` readable bytes; a nonzero `plan` is a
 /// writable load plan.
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_elf64_build_plan(image: *const u8, size: u64, plan: *mut LoadPlan) -> u32 {
     // Validate both extents before touching the plan.
     if image.is_null() || plan.is_null() || plan as u64 & 15 != 0 {

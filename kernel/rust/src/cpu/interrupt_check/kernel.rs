@@ -10,10 +10,10 @@ use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 static mut RETURNED: Returned = unsafe { zeroed() };
 
 use crate::cpu::bsp_timer::kernel::{
-    kernel_apic_timer_ticks, kernel_irq_smoke_count, kernel_irq_smoke_frame_error,
+    KERNEL_APIC_TIMER_TICKS, KERNEL_IRQ_SMOKE_COUNT, KERNEL_IRQ_SMOKE_FRAME_ERROR,
     kernel_irq_smoke_handler, kernel_measure_bsp_timer,
 };
-use crate::cpu::descriptor_storage::kernel_breakpoint_count;
+use crate::cpu::descriptor_storage::KERNEL_BREAKPOINT_COUNT;
 use crate::cpu::timer_irq::kernel::arch_register_timer_irq_handler;
 extern "sysv64" {
     fn interrupt_check_breakpoint();
@@ -103,7 +103,7 @@ fn breakpoint_returns() -> bool {
         interrupt_check_breakpoint();
         record.read_volatile()
     };
-    returned.intact() && count!(kernel_breakpoint_count) == 1
+    returned.intact() && count!(KERNEL_BREAKPOINT_COUNT) == 1
 }
 
 /// Register the timer callback, and check that it cannot be replaced and that
@@ -118,7 +118,7 @@ fn callback_runs() -> bool {
     }
     // SAFETY: the vector restores all registers and flags.
     unsafe { asm!("int 0x20") };
-    count!(kernel_irq_smoke_count) == 1 && count!(kernel_irq_smoke_frame_error) == 0
+    count!(KERNEL_IRQ_SMOKE_COUNT) == 1 && count!(KERNEL_IRQ_SMOKE_FRAME_ERROR) == 0
 }
 
 /// Check the interrupt path and leave the timer running with interrupts off,
@@ -127,7 +127,6 @@ fn callback_runs() -> bool {
 /// # Safety
 /// Only the boot processor runs, on the kernel root with the interrupt table
 /// loaded and interrupts off, once per boot.
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_interrupts_check(probe: u32) {
     let failed = if !breakpoint_returns() {
         c"Project Rust: recoverable breakpoint exception smoke failed\r\n"
@@ -140,7 +139,7 @@ pub unsafe extern "sysv64" fn kernel_interrupts_check(probe: u32) {
             // SAFETY: the callback is registered. The measurement rejects a
             // missing or unmapped APIC and returns with interrupts off.
             let status = unsafe { kernel_measure_bsp_timer(probe) };
-            let ticks = count!(kernel_apic_timer_ticks);
+            let ticks = count!(KERNEL_APIC_TIMER_TICKS);
             if status == 0 && ticks != 0 {
                 print(c"Project Rust: APIC timer ticks counted on serial for 1 s: ");
                 // SAFETY: the serial port is ready.

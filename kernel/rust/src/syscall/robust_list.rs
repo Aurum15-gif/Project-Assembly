@@ -25,7 +25,6 @@ fn valid_head_size(size: u64) -> bool {
 ///
 /// The user address is retained without dereferencing it, as in the previous
 /// syscall path. `process::threads` reads the list when the thread ends.
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_set_robust_list(head: u64, size: u64) -> i64 {
     if !valid_head_size(size) {
         return ERRNO_EINVAL;
@@ -83,7 +82,6 @@ pub(crate) fn take_head() -> u64 {
 }
 
 /// Return the current task's robust-list head and ABI size.
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_get_robust_list(
     pid: u32,
     head_output: u64,

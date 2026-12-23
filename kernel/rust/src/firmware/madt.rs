@@ -175,7 +175,6 @@ pub fn parse(table: &[u8], info: &mut MadtInfo) -> bool {
 /// # Safety
 /// A non-null `info` must be writable; a non-null `table` must be readable
 /// for 8 bytes and, when those name a plausible MADT, for its full length.
-#[no_mangle]
 pub unsafe extern "sysv64" fn madt_parse(table: *const u8, info: *mut MadtInfo) -> u64 {
     // SAFETY: the caller guarantees a non-null `info` is writable.
     let Some(info) = (unsafe { info.as_mut() }) else { return 1 };

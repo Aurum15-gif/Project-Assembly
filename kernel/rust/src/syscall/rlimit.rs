@@ -153,7 +153,6 @@ where
 }
 
 /// Linux getrlimit/setrlimit syscall implementation.
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_getrlimit(
     syscall_number: u64,
     resource: u64,
@@ -171,7 +170,6 @@ pub extern "sysv64" fn kernel_user_getrlimit(
 }
 
 /// Linux prlimit64 syscall implementation.
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_prlimit64(
     pid: u64,
     resource: u64,

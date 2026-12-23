@@ -112,7 +112,6 @@ pub(crate) mod hardware {
 
     /// # Safety
     /// Called during kernel startup with exclusive COM1 port access.
-    #[no_mangle]
     pub unsafe extern "sysv64" fn arch_serial_init() {
         ready_flag().store(0, Ordering::Release);
         ready_flag().store(u8::from(initialize(&mut Com1)), Ordering::Release);
@@ -184,7 +183,6 @@ pub(crate) mod hardware {
 
     /// # Safety
     /// Called only in kernel mode with COM1 port access.
-    #[no_mangle]
     #[inline(never)]
     #[link_section = ".serial_hex"]
     pub unsafe extern "sysv64" fn arch_serial_write_hex64(value: u64) {

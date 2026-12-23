@@ -59,7 +59,6 @@ pub fn read_from_frame(frame: &IrqFrame) -> i64 {
 /// A non-null current_priority must be aligned and readable; it must also be
 /// writable when operation is IOPRIO_SET. The syscall entry passes a kernel
 /// BSS word, not a user-supplied pointer.
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_user_ioprio_syscall(
     operation: u64,
     which: u32,

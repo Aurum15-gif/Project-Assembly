@@ -315,7 +315,6 @@ unsafe fn store_current_state(state: &CredentialState) {
 }
 
 #[cfg(not(test))]
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_setfsid(operation: u64, id: u64) -> i64 {
     let Some(is_gid) = operation_kind(operation, SYS_SETFSUID, SYS_SETFSGID) else {
         return ERRNO_EINVAL;
@@ -330,7 +329,6 @@ pub extern "sysv64" fn kernel_user_setfsid(operation: u64, id: u64) -> i64 {
 }
 
 #[cfg(not(test))]
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_setreid(
     operation: u64,
     real: u64,
@@ -351,7 +349,6 @@ pub extern "sysv64" fn kernel_user_setreid(
 }
 
 #[cfg(not(test))]
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_setresid(
     operation: u64,
     real: u64,
@@ -379,7 +376,6 @@ pub extern "sysv64" fn kernel_user_setresid(
 }
 
 #[cfg(not(test))]
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_setid(operation: u64, id: u64) -> i64 {
     let Some(is_gid) = operation_kind(operation, SYS_SETUID, SYS_SETGID) else {
         return ERRNO_EINVAL;

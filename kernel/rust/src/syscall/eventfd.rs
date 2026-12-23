@@ -206,7 +206,6 @@ fn descriptor_row(fd: u64) -> Result<*mut EventFdRow, i64> {
 
 /// SysV adapter for eventfd/eventfd2 creation.
 #[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_user_eventfd_compat(
     frame: *mut super::IrqFrame,
     flags: u32,
@@ -220,7 +219,6 @@ pub unsafe extern "sysv64" fn kernel_user_eventfd_compat(
 
 /// SysV adapter for the read syscall handler.
 #[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_user_eventfd_read_compat(
     frame: *mut super::IrqFrame,
 ) -> u32 {
@@ -254,7 +252,6 @@ pub unsafe extern "sysv64" fn kernel_user_eventfd_read_compat(
 
 /// SysV adapter for the write syscall handler.
 #[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_user_eventfd_write_compat(
     frame: *mut super::IrqFrame,
 ) -> u32 {

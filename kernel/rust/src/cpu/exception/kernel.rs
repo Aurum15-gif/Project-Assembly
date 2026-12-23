@@ -9,7 +9,7 @@ use core::arch::asm;
 use core::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering::Relaxed};
 
 use crate::cpu::apic_ipi::kernel::apic_tlb_ipi_eoi;
-use crate::cpu::descriptor_storage::kernel_breakpoint_count;
+use crate::cpu::descriptor_storage::KERNEL_BREAKPOINT_COUNT;
 use crate::elf64::process_map::exit_dispatch::kernel_user_exit_handler;
 use crate::mm::smp_ipi::kernel::paging_smp_handle_tlb_ipi;
 use crate::storage::{
@@ -45,7 +45,7 @@ impl Events for Kernel {
     }
     #[inline(always)]
     fn breakpoint(&mut self) {
-        atomic!(kernel_breakpoint_count, AtomicU64).fetch_add(1, Relaxed);
+        atomic!(KERNEL_BREAKPOINT_COUNT, AtomicU64).fetch_add(1, Relaxed);
     }
     #[inline(always)]
     fn take_test_nmi(&mut self) -> bool {

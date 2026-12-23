@@ -201,7 +201,6 @@ use super::uefi::uefi_acpi_range_valid;
 /// A non-null `info` must be writable, and memory that uefi_acpi_range_valid
 /// accepts must be readable.
 #[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn acpi_discover(
     rsdp: u64,
     info: *mut AcpiInfo,

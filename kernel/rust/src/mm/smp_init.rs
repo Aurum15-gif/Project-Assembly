@@ -213,10 +213,8 @@ pub(crate) mod kernel {
     use super::*;
     use core::sync::atomic::AtomicU64;
 
-    #[no_mangle]
-    pub static paging_smp_init_failure_stage: AtomicU32 = AtomicU32::new(0);
-    #[no_mangle]
-    pub static paging_smp_init_failure_status: AtomicU32 = AtomicU32::new(0);
+    pub static PAGING_SMP_INIT_FAILURE_STAGE: AtomicU32 = AtomicU32::new(0);
+    pub static PAGING_SMP_INIT_FAILURE_STATUS: AtomicU32 = AtomicU32::new(0);
     #[no_mangle]
     pub static paging_smp_global_info_pointer: AtomicU64 = AtomicU64::new(0);
 
@@ -242,7 +240,7 @@ pub(crate) mod kernel {
 
     impl Platform for Kernel {
         fn stage(&self, value: u32) {
-            word!(paging_smp_init_failure_stage, AtomicU32).store(value, Ordering::Release);
+            word!(PAGING_SMP_INIT_FAILURE_STAGE, AtomicU32).store(value, Ordering::Release);
         }
         fn published(&self) -> u64 { crate::mm::smp_lookup::published() }
         fn current_id(&self) -> u32 {
@@ -276,7 +274,7 @@ pub(crate) mod kernel {
     /// output storage for the header and every declared CPU slot.
     #[no_mangle]
     pub unsafe extern "sysv64" fn paging_smp_init(context: u64) -> u32 {
-        let status = word!(paging_smp_init_failure_status, AtomicU32);
+        let status = word!(PAGING_SMP_INIT_FAILURE_STATUS, AtomicU32);
         status.store(0, Ordering::Release);
         // SAFETY: forwarded startup record contract.
         match unsafe { initialize(&Kernel, context) } {

@@ -109,7 +109,6 @@ fn finish(end: End) -> ! {
 ///
 /// # Safety
 /// The caller must provide exclusive access to the kernel's CAD byte.
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_user_reboot(
     effective: u64,
     magic1: u32,

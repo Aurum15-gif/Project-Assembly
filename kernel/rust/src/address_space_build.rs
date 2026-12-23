@@ -251,7 +251,6 @@ unsafe extern "sysv64" {
     fn paging_global_lock_release();
 }
 
-
 trait InactiveBuildPreflightPlatform {
     fn stage(&mut self, value: u32);
     fn validate_space_pair(&mut self, info: u64, context: u64) -> u32;
@@ -442,7 +441,6 @@ unsafe fn inactive_build_preflight_inner<P: InactiveBuildPreflightPlatform>(
 /// The context must reference a writable aligned build context whose nested
 /// records remain resident and stable throughout this synchronous call.
 #[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn address_space_build_preflight(context: u64) -> u32 {
     let mut platform = NativeInactiveBuildPreflightPlatform;
     // SAFETY: forwarded caller contract; the inner routine validates each extent.
@@ -583,16 +581,6 @@ unsafe fn prepare_activation_candidate_root_inner(context_address: u64) -> u32 {
         core::ptr::write(context.activation_report as *mut ActivationReportView, report);
     }
     0
-}
-
-/// SysV64 candidate-root preflight used by activation orchestration.
-#[cfg(not(test))]
-#[no_mangle]
-pub unsafe extern "sysv64" fn address_space_activation_prepare_candidate_root(
-    context: u64,
-) -> u32 {
-    // SAFETY: inner routine validates the context and every referenced record.
-    unsafe { prepare_activation_candidate_root_inner(context) }
 }
 
 /// Validate the allocator and both inactive installers immediately before the
@@ -774,17 +762,6 @@ unsafe fn prepare_activation_installer_accounting_inner(context_address: u64) ->
     0
 }
 
-/// SysV64 adapter for final inactive-installer and allocator accounting.
-#[cfg(not(test))]
-#[no_mangle]
-pub unsafe extern "sysv64" fn address_space_activation_validate_installer_accounting(
-    context: u64,
-) -> u32 {
-    // SAFETY: inner validation checks every nested record before reading it.
-    unsafe { prepare_activation_installer_accounting_inner(context) }
-}
-
-
 /// Commit the READY report only after the paging-space seal and allocator
 /// generation have both been re-read at the final activation boundary.
 ///
@@ -914,17 +891,6 @@ unsafe fn publish_activation_ready_inner(context_address: u64) -> u32 {
     0
 }
 
-/// SysV64 adapter for the post-seal READY-report publication check.
-#[cfg(not(test))]
-#[no_mangle]
-pub unsafe extern "sysv64" fn address_space_activation_publish_ready(
-    context: u64,
-) -> u32 {
-    // SAFETY: the inner helper validates every nested record before reading it.
-    unsafe { publish_activation_ready_inner(context) }
-}
-
-
 trait ActivationFinishPlatform {
     fn stage(&mut self, stage: u32);
     fn verify_direct_mappings(&mut self, context: u64) -> u32;
@@ -1010,7 +976,6 @@ impl ActivationEntryPlatform for NativeActivationFinishPlatform {
         unsafe { finish_activation_inner(self, context) }
     }
 }
-
 
 /// Complete the final inactive-root audit and publish activation readiness.
 ///
@@ -1119,19 +1084,6 @@ unsafe fn finish_activation_inner<P: ActivationFinishPlatform>(
     platform.stage(7);
     0
 }
-
-/// SysV64 activation-finalization adapter called after candidate and installer checks.
-#[cfg(not(test))]
-#[no_mangle]
-pub unsafe extern "sysv64" fn address_space_activation_finish(
-    context: u64,
-) -> u32 {
-    let mut platform = NativeActivationFinishPlatform;
-    // SAFETY: the inner routine validates its context; nested records are
-    // required to remain stable for this complete activation audit.
-    unsafe { finish_activation_inner(&mut platform, context) }
-}
-
 
 /// Record a post-reset activation failure in both caller-owned status records.
 ///
@@ -1283,7 +1235,6 @@ unsafe fn prepare_activation_inner<P: ActivationEntryPlatform>(
 /// The caller must retain the build context, report, build-info and every
 /// referenced paging record until the activation-readiness transaction returns.
 #[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn address_space_build_prepare_activation(
     context: u64,
 ) -> u32 {
@@ -1410,7 +1361,6 @@ unsafe fn verify_activation_report_current_inner<P: ActivationReportCurrentPlatf
 
 /// SysV64 wrapper for idempotent activation-report revalidation.
 #[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn address_space_activation_report_revalidate(
     context: u64,
 ) -> u32 {
@@ -1752,7 +1702,6 @@ pub unsafe extern "sysv64" fn address_space_transition_verify_range_rust(
     }
 }
 
-
 const ADDRESS_SPACE_BUILD_CONTEXT_VALID: u32 = 1;
 const ADDRESS_SPACE_BUILD_FLAG_VALID: u32 = 1 << 0;
 const ADDRESS_SPACE_BUILD_FLAG_STARTED: u32 = 1 << 1;
@@ -1974,7 +1923,6 @@ fn transition_record_valid(address: u64, length: usize) -> bool {
         && address.checked_add(length as u64).is_some()
 }
 
-
 /// Validate that the conservative boot-map page-table bound fits both the
 /// shared allocation journal and the final active-root access registry.
 ///
@@ -2098,7 +2046,6 @@ unsafe fn validate_boot_table_capacity_inner(build_address: u64) -> u32 {
 /// The build context and all records it references must remain resident and
 /// stable until the read-only preflight completes.
 #[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn address_space_build_validate_boot_table_capacity(
     build_context: u64,
 ) -> u32 {
@@ -2136,16 +2083,6 @@ unsafe fn prepare_activation_report_inner(report_address: u64) -> u32 {
     0
 }
 
-/// SysV64 report-preparation helper used by activation orchestration.
-///
-/// # Safety
-/// `report` must point to a writable activation-report record.
-#[cfg(not(test))]
-#[no_mangle]
-pub unsafe extern "sysv64" fn address_space_activation_report_prepare(report: u64) -> u32 {
-    // SAFETY: inner routine validates the pointer and complete extent.
-    unsafe { prepare_activation_report_inner(report) }
-}
 fn transition_bytes_are_zero(bytes: [u8; 6]) -> bool {
     bytes.iter().all(|byte| *byte == 0)
 }
@@ -2411,25 +2348,6 @@ unsafe fn verify_transition_state_inner<P: TransitionRangePlatform>(
     }
     0
 }
-
-/// Verify the captured BSP continuation and descriptor-table storage in the
-/// prepared inactive root without changing active paging or descriptor state.
-///
-/// # Safety
-/// The context and state records, and every referenced backing record, must
-/// remain readable and stable for the duration of the call.
-#[cfg(not(test))]
-#[no_mangle]
-pub unsafe extern "sysv64" fn address_space_build_verify_transition_state(
-    context: u64,
-    state: u64,
-) -> u32 {
-    let mut platform = NativeTransitionRangePlatform;
-    // SAFETY: Forwarded caller contract. The native adapter runs only in the
-    // kernel and uses the existing paging/cache-policy record interfaces.
-    unsafe { verify_transition_state_inner(&mut platform, context, state) }
-}
-
 
 /// Reconcile the captured CPU paging mode and segment-base MSRs with the live
 /// active root, then prove each non-null FS/GS base is mapped in the candidate.
@@ -2709,24 +2627,6 @@ unsafe fn verify_cpu_state_inner<P: TransitionCpuPlatform>(
     0
 }
 
-/// Verify live CPU mode and segment-base state against the captured BSP image.
-///
-/// # Safety
-/// The context, transition-state, paging-space, install and cache-policy
-/// records must remain readable and stable for the duration of the call.
-#[cfg(not(test))]
-#[no_mangle]
-pub unsafe extern "sysv64" fn address_space_build_verify_cpu_state(
-    context: u64,
-    state: u64,
-) -> u32 {
-    let mut platform = NativeTransitionRangePlatform;
-    // SAFETY: The caller keeps the inactive root and every referenced snapshot
-    // stable, with maskable interrupts disabled.
-    unsafe { verify_cpu_state_inner(&mut platform, context, state) }
-}
-
-
 unsafe fn descriptor_read_u8(base: u64, offset: u64) -> Option<u8> {
     let address = base.checked_add(offset)?;
     // SAFETY: The caller has validated the containing descriptor extent and
@@ -2762,7 +2662,6 @@ fn descriptor_ranges_overlap(a: u64, a_len: u64, b: u64, b_len: u64) -> bool {
     };
     a < b_end && b < a_end
 }
-
 
 unsafe fn verify_descriptor_state_inner<P: TransitionDescriptorPlatform>(
     platform: &mut P,
@@ -3110,24 +3009,6 @@ unsafe fn verify_descriptor_state_inner<P: TransitionDescriptorPlatform>(
     0
 }
 
-/// Verify the live GDT, TSS/IST stacks and every IDT gate in the inactive root.
-///
-/// # Safety
-/// The build context, transition snapshot, descriptor tables, TSS and stack
-/// backing must remain resident and stable for the complete audit.
-#[cfg(not(test))]
-#[no_mangle]
-pub unsafe extern "sysv64" fn address_space_build_verify_descriptor_state(
-    context: u64,
-    state: u64,
-) -> u32 {
-    let mut platform = NativeTransitionRangePlatform;
-    // SAFETY: Forwarded caller contract; the platform adapter only reads CPU
-    // descriptor registers, page-table translations and cache-policy state.
-    unsafe { verify_descriptor_state_inner(&mut platform, context, state) }
-}
-
-
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 struct FaultPathBounds {
@@ -3223,7 +3104,6 @@ fn fault_path_range_length(start: u64, end: u64) -> Option<u64> {
     }
     Some(length)
 }
-
 
 unsafe fn verify_fault_path_inner<P: TransitionDescriptorPlatform>(
     platform: &mut P,
@@ -3343,7 +3223,6 @@ unsafe fn verify_fault_path_inner<P: TransitionDescriptorPlatform>(
 /// The build context, captured transition state and linker-backed code/data
 /// ranges must remain resident and stable for the duration of the audit.
 #[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn address_space_build_verify_fault_path(
     context: u64,
     state: u64,
@@ -3356,7 +3235,6 @@ pub unsafe extern "sysv64" fn address_space_build_verify_fault_path(
     // SAFETY: Forwarded caller contract and stable linker-backed extents.
     unsafe { verify_fault_path_inner(&mut platform, context, state, bounds) }
 }
-
 
 unsafe fn verify_boot_mappings_inner<P: TransitionRangePlatform>(
     platform: &mut P,
@@ -3524,7 +3402,6 @@ unsafe fn verify_boot_mappings_inner<P: TransitionRangePlatform>(
 /// The build and nested boot-map/paging-space records, range array, page-table
 /// resolver and candidate root must remain resident and stable during the call.
 #[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn address_space_build_verify_boot_mappings(
     context_address: u64,
 ) -> u32 {
@@ -3533,7 +3410,6 @@ pub unsafe extern "sysv64" fn address_space_build_verify_boot_mappings(
     // does not edit or activate the candidate root.
     unsafe { verify_boot_mappings_inner(&mut platform, context_address) }
 }
-
 
 const DIRECT_MAP_PAGE_SIZE_2M: u64 = 2 * 1024 * 1024;
 const DIRECT_MAP_PAGES_PER_2M: u64 = DIRECT_MAP_PAGE_SIZE_2M / PAGE_SIZE;
@@ -3895,7 +3771,6 @@ unsafe fn verify_direct_mappings_inner<P: DirectMapRewalkPlatform>(
 /// The address-space build context and every referenced direct-map, paging,
 /// cache-policy, install and range record must remain stable and readable.
 #[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn address_space_build_verify_direct_mappings(
     context_address: u64,
 ) -> u32 {
@@ -3904,7 +3779,6 @@ pub unsafe extern "sysv64" fn address_space_build_verify_direct_mappings(
     // reads records and walks translations without changing paging state.
     unsafe { verify_direct_mappings_inner(&mut platform, context_address) }
 }
-
 
 const TRANSITION_BUILD_CONTEXT_VALID: u32 = 1;
 const TRANSITION_DIRECT_CONTEXT_VALID: u32 = 1;
@@ -4284,7 +4158,6 @@ unsafe fn revalidate_transition_preconditions<P: TransitionPreconditionsPlatform
 }
 
 #[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn address_space_build_verify_transition_preconditions(
     context: u64,
     state: u64,
@@ -4369,7 +4242,6 @@ unsafe fn verify_transition_preconditions_inner<P: TransitionPreconditionsPlatfo
     set_transition_stage(24);
     0
 }
-
 
 fn seal_address_space_error(build_info_address: u64, status: u32) -> u32 {
     if transition_record_valid(
@@ -4718,14 +4590,12 @@ unsafe fn seal_address_space_inner<P: AddressSpaceSealPlatform>(
 /// All build, installer, paging-space, allocator and root-set records must
 /// remain resident and stable until this routine returns.
 #[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn address_space_build_seal(context: u64) -> u32 {
     let mut platform = NativeTransitionRangePlatform;
     // SAFETY: Forwarded caller contract; only the caller-owned root descriptor
     // scratch and final build-info seal fields are mutated.
     unsafe { seal_address_space_inner(&mut platform, context) }
 }
-
 
 trait LedgerChunkPlatform {
     fn expected_validator(&self) -> u64;
@@ -4915,9 +4785,6 @@ unsafe fn register_ledger_chunks_inner<P: LedgerChunkPlatform>(
     0
 }
 
-
-
-
 fn reject_boot_ledger_range<P: LedgerChunkPlatform>(platform: &mut P) -> u32 {
     platform.set_ledger_error(u32::MAX);
     ADDRESS_SPACE_BUILD_ERROR_LEDGER
@@ -5084,7 +4951,6 @@ unsafe fn register_boot_ledger_ranges_inner<P: LedgerChunkPlatform>(
 /// All build, paging-space, owner and boot-map records must remain stable for
 /// the duration of this synchronous operation.
 #[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn address_space_build_register_boot_ledger_ranges(
     build_context: u64,
 ) -> u32 {
@@ -5289,7 +5155,6 @@ unsafe fn probe_boot_ledger_owners_inner<P: LedgerOwnerProbePlatform>(
 /// The build context, both installer contexts, paging-space context, owner
 /// context and boot-map range array must remain resident and stable.
 #[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn address_space_build_probe_boot_ledger_owners(
     build_context: u64,
 ) -> u32 {
@@ -5297,7 +5162,6 @@ pub unsafe extern "sysv64" fn address_space_build_probe_boot_ledger_owners(
     // SAFETY: forwarded caller contract; the inner routine validates all records.
     unsafe { probe_boot_ledger_owners_inner(&mut platform, build_context) }
 }
-
 
 trait InactiveBuildPlatform {
     fn stage(&mut self, stage: u32);
@@ -5791,7 +5655,6 @@ unsafe fn inactive_build_inner<P: InactiveBuildPlatform>(
 /// The caller must keep the complete build context and nested paging/installer
 /// records resident and stable until this synchronous transaction returns.
 #[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn address_space_build_inactive(
     context: u64,
 ) -> u32 {
@@ -5843,7 +5706,6 @@ mod tests {
 
     #[repr(align(8))]
     struct AlignedInactiveBuildTestContext(AddressSpaceBuildContext);
-
 
     #[test]
     fn inactive_build_rejects_invalid_context_before_any_installer_callback() {
@@ -6179,7 +6041,6 @@ mod tests {
         assert_eq!(build_info.last_error, ADDRESS_SPACE_BUILD_ERROR_MAPPING_OWNER);
     }
 
-
     #[derive(Default)]
     struct FakeInactiveBuildPreflightPlatform {
         stages: Vec<u32>,
@@ -6335,7 +6196,6 @@ mod tests {
         assert_eq!(ledger_failure.ledger_calls, 1);
         assert_eq!(failed_info.flags, 0);
     }
-
 
     use crate::mm::direct_map_install::{INFO_BUILT_INACTIVE, INFO_VALID};
     use crate::mm::direct_map_resolver::{FLAG_CACHE_WB_VERIFIED, FLAG_VALID};
@@ -6562,10 +6422,8 @@ mod tests {
         );
     }
 
-
     #[repr(align(8))]
     struct AlignedActivationReadyContext(AddressSpaceBuildContext);
-
 
     #[derive(Default)]
     struct FakeActivationFinishPlatform {
@@ -6642,7 +6500,6 @@ mod tests {
         }
     }
 
-
     impl ActivationEntryPlatform for FakeActivationFinishPlatform {
         fn prepare_report(&mut self, report_address: u64) -> u32 {
             self.entry_prepare_calls += 1;
@@ -6670,7 +6527,6 @@ mod tests {
             self.entry_finish_status
         }
     }
-
 
     #[repr(align(8))]
     struct AlignedActivationEntryContext(AddressSpaceBuildContext);
@@ -7525,7 +7381,6 @@ mod tests {
     #[repr(align(8))]
     struct AlignedSealContext(AddressSpaceBuildContext);
 
-
     #[derive(Clone, Copy)]
     struct FakeLedgerChunkPlatform {
         expected_validator: u64,
@@ -7592,7 +7447,6 @@ mod tests {
         fn set_ledger_error(&mut self, status: u32) { self.ledger_error = status; }
     }
 
-
     #[derive(Clone, Copy)]
     struct FakeLedgerOwnerProbePlatform {
         expected_validator: u64,
@@ -7642,7 +7496,6 @@ mod tests {
 
     #[repr(align(8))]
     struct AlignedOwnerProbeBuildContext(AddressSpaceBuildContext);
-
 
     #[repr(align(8))]
     struct AlignedBootCapacityBuildContext(AddressSpaceBuildContext);
@@ -7938,7 +7791,6 @@ mod tests {
         );
         assert_eq!(platform.calls, 0);
     }
-
 
     #[repr(align(8))]
     struct AlignedBootLedgerBuildContext(AddressSpaceBuildContext);

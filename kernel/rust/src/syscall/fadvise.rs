@@ -58,7 +58,6 @@ pub const fn readahead_result(fd_state: u32, offset: i64, count: i64) -> i64 {
 }
 
 /// Linux fadvise64(fd, offset, length, advice) implementation.
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_fadvise64(
     fd: u64,
     offset: i64,
@@ -72,7 +71,6 @@ pub extern "sysv64" fn kernel_user_fadvise64(
 }
 
 /// Linux readahead(fd, offset, count) implementation.
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_readahead(fd: u64, offset: i64, count: i64) -> i64 {
     // The syscall ABI passes the descriptor as a 32-bit value; entry zero-extends it.
     let descriptor = u64::from(fd as u32);

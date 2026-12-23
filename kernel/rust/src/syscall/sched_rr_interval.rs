@@ -7,7 +7,6 @@ const ERRNO_EINVAL: i64 = -22;
 ///
 /// PID zero denotes the current task. There is no SCHED_RR class in the
 /// current scheduler, so the caller writes a zero timespec after this check.
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_sched_rr_interval_validate(pid: i64) -> i64 {
     if pid < 0 {
         return ERRNO_EINVAL;
@@ -48,7 +47,6 @@ where
 }
 
 /// Linux sched_rr_get_interval(pid, interval) implementation.
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_sched_rr_interval(pid: i64, interval: u64) -> i64 {
     let writable = |address, length| {
         // SAFETY: the active process load plan is stable throughout the syscall.

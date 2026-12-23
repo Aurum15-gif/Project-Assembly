@@ -62,15 +62,14 @@ static mut paging_alias_manifest_hash: HashStorage = HashStorage([0; SLOTS]);
 #[no_mangle]
 static mut paging_alias_manifest_count: u32 = 0;
 #[cfg(not(test))]
-#[no_mangle]
-static paging_alias_manifest_ready: AtomicU32 = AtomicU32::new(0);
+static PAGING_ALIAS_MANIFEST_READY: AtomicU32 = AtomicU32::new(0);
 #[cfg(not(test))]
 #[no_mangle]
 static paging_alias_manifest_generation: AtomicU64 = AtomicU64::new(0);
 
 #[cfg(not(test))]
 fn ready_word() -> &'static AtomicU32 {
-    let ptr = address!(paging_alias_manifest_ready, *mut AtomicU32);
+    let ptr = address!(PAGING_ALIAS_MANIFEST_READY, *mut AtomicU32);
     // SAFETY: the static is initialized and accessed exclusively through atomics.
     unsafe { &*ptr }
 }
@@ -126,7 +125,6 @@ pub(super) unsafe fn reset() {
 /// Only the alias scan holding the global mutation lock may add pages while
 /// building an unpublished table. Zero means success, including duplicates.
 #[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn paging_alias_manifest_add(page: u64) -> u32 {
     let (slots, count) = storage();
     // SAFETY: the builder exclusively owns both disjoint BSS objects.

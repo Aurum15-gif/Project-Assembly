@@ -51,7 +51,6 @@ const _: () = {
 /// `PAGING_SPACE_INFO`. If its mapping count is nonzero, the initialized
 /// mapping prefix must be readable and stable for the duration of this call.
 /// Callers serialize mutations with the global page-table lock.
-#[no_mangle]
 pub unsafe extern "sysv64" fn paging_guard_ledger_range_absent(
     space_info: u64,
     virtual_base: u64,

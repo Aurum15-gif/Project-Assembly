@@ -435,7 +435,6 @@ fn check_root_list() {
 /// # Safety
 /// Only the boot processor runs, with interrupts off, once per boot, after
 /// the new page tables were created and every plan is complete.
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_new_root_build() {
     prepare_direct_map();
     prepare_boot_map();

@@ -87,7 +87,7 @@ mod kernel {
 
     use crate::cpu::exception::kernel::kernel_exception_dispatch;
     use crate::cpu::timer_irq::kernel::kernel_timer_irq_dispatch;
-    use crate::scheduler::kernel::kernel_scheduler_switch_frame;
+    use crate::scheduler::kernel::KERNEL_SCHEDULER_SWITCH_FRAME;
 
     /// # Safety
     /// Called with IF clear and a complete vector-32 frame on the BSP stack.
@@ -103,7 +103,7 @@ mod kernel {
                 return frame;
             }
         }
-        let slot = address!(kernel_scheduler_switch_frame, *mut u64);
+        let slot = address!(KERNEL_SCHEDULER_SWITCH_FRAME, *mut u64);
         // SAFETY: the BSP exclusively owns this switch slot.
         unsafe {
             kernel_timer_irq_dispatch(frame);

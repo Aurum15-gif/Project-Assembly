@@ -216,7 +216,6 @@ extern "sysv64" {
 /// Linux nanosleep(request, rem) implementation.
 ///
 /// Signals cannot interrupt a sleep yet, so the remainder pointer is intentionally left untouched.
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_user_nanosleep(
     request: u64,
     tsc_hz: u64,
@@ -239,7 +238,6 @@ pub unsafe extern "sysv64" fn kernel_user_nanosleep(
 /// Linux clock_nanosleep(clock, flags, request, remainder) implementation.
 ///
 /// The remainder is unused because signals cannot interrupt a sleep yet.
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_user_clock_nanosleep(
     clock: u64,
     flags: u64,

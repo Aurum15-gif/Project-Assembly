@@ -296,7 +296,6 @@ pub(crate) mod kernel {
     /// # Safety
     /// Called with the global page-table mutation lock held and IF=0; the
     /// records the context names must be readable.
-    #[no_mangle]
     pub unsafe extern "sysv64" fn paging_mapping_policy_validate(context: u64, plan: u64) -> u32 {
         // SAFETY: forwarded caller contract.
         unsafe { validate(&mut Kernel, context, plan) }

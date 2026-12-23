@@ -90,7 +90,6 @@ unsafe fn write_timex(info: *mut u8, seconds: u64, microseconds: u64) {
 /// # Safety
 /// info must be non-null and point to a writable 208-byte range already
 /// validated by the syscall entry. The pointer may be unaligned.
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_user_adjtimex_read(
     info: *mut u8,
     tsc_base: u64,

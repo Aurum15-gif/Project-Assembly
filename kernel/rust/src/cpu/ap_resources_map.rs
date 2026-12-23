@@ -1,17 +1,17 @@
 //! Journaled mapping of one AP's stack and CPU-local extents.
 //!
-//! The four entry points share the ABI `(RDI=AP_TRAMPOLINE_MAP_TRANSACTION*,
+//! `ap_trampoline_resources_map` has the ABI `(RDI=AP_TRAMPOLINE_MAP_TRANSACTION*,
 //! RSI=AP_TRAMPOLINE_RESOURCE_RECORD*, RDX=AP_TRAMPOLINE_REQUEST*,
 //! RCX=PAGING_SPACE_INFO*, R8=PAGING_SPACE_CONTEXT*,
-//! R9=AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT*) -> EAX=AP_TRAMPOLINE_RESOURCE_STATUS_*`
-//! and differ only in mode:
+//! R9=AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT*) -> EAX=AP_TRAMPOLINE_RESOURCE_STATUS_*`.
+//! `map` behind it has these modes, of which the kernel only uses the first:
 //!
-//! * `ap_trampoline_resources_map` starts (EMPTY) or continues (PREPARED).
-//! * `ap_trampoline_resources_map_recover` resolves a page whose mapping
+//! * `MODE_INITIAL` starts (EMPTY) or continues (PREPARED).
+//! * `MODE_MAPPING_RECOVERY` resolves a page whose mapping
 //!   outcome was uncertain (MAPPING_RECOVERY).
-//! * `ap_trampoline_resources_ledger_recover` retries a ledger registration
+//! * `MODE_LEDGER_RECOVERY` retries a ledger registration
 //!   (COMMITTED_UNLEDGERED / LEDGER_PARTIAL).
-//! * `ap_trampoline_resources_map_rollback_recover` retries a rollback
+//! * `MODE_ROLLBACK` retries a rollback
 //!   (ROLLBACK_REQUIRED).
 //!
 //! Each page is journaled as pending before the adapter maps it, verified
@@ -907,10 +907,7 @@ fn rollback(t: u64, info: u64, adapter: u64, status: u32, platform: &mut impl Pl
 
 #[cfg(not(test))]
 pub(crate) mod kernel {
-    use super::{
-        map, GuardReservation, MapRequest, Platform, MODE_INITIAL, MODE_LEDGER_RECOVERY, MODE_MAPPING_RECOVERY,
-        MODE_ROLLBACK,
-    };
+    use super::{map, GuardReservation, MapRequest, Platform, MODE_INITIAL};
 
     use crate::mm::guard_registry::{paging_guard_release, paging_guard_reserve};
     use crate::mm::space_checks::kernel::paging_space_validate_pair;
@@ -965,40 +962,9 @@ pub(crate) mod kernel {
     ///
     /// # Safety
     /// See [`map`].
-    #[no_mangle]
     pub unsafe extern "sysv64" fn ap_trampoline_resources_map(txn: u64, rec: u64, req: u64, info: u64, ctx: u64, adapter: u64) -> u32 {
         // SAFETY: forwarded caller contract.
         unsafe { map(txn, rec, req, info, ctx, adapter, MODE_INITIAL, &mut Kernel) }
-    }
-
-    /// See the module documentation.
-    ///
-    /// # Safety
-    /// See [`map`].
-    #[no_mangle]
-    pub unsafe extern "sysv64" fn ap_trampoline_resources_map_recover(txn: u64, rec: u64, req: u64, info: u64, ctx: u64, adapter: u64) -> u32 {
-        // SAFETY: forwarded caller contract.
-        unsafe { map(txn, rec, req, info, ctx, adapter, MODE_MAPPING_RECOVERY, &mut Kernel) }
-    }
-
-    /// See the module documentation.
-    ///
-    /// # Safety
-    /// See [`map`].
-    #[no_mangle]
-    pub unsafe extern "sysv64" fn ap_trampoline_resources_ledger_recover(txn: u64, rec: u64, req: u64, info: u64, ctx: u64, adapter: u64) -> u32 {
-        // SAFETY: forwarded caller contract.
-        unsafe { map(txn, rec, req, info, ctx, adapter, MODE_LEDGER_RECOVERY, &mut Kernel) }
-    }
-
-    /// See the module documentation.
-    ///
-    /// # Safety
-    /// See [`map`].
-    #[no_mangle]
-    pub unsafe extern "sysv64" fn ap_trampoline_resources_map_rollback_recover(txn: u64, rec: u64, req: u64, info: u64, ctx: u64, adapter: u64) -> u32 {
-        // SAFETY: forwarded caller contract.
-        unsafe { map(txn, rec, req, info, ctx, adapter, MODE_ROLLBACK, &mut Kernel) }
     }
 }
 

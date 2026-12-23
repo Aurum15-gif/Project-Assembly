@@ -209,7 +209,6 @@ fn aligned_interval(base: u64, length: u64) -> Option<u64> {
 /// # Safety
 /// Call on a processor with initialized paging lock state.
 #[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn paging_alias_guard_held_for_range(base: u64, length: u64) -> u32 {
     let Some(end) = aligned_interval(base, length) else { return 0 };
     let Some(tx) = owned_transaction() else { return 0 };
@@ -221,7 +220,6 @@ pub unsafe extern "sysv64" fn paging_alias_guard_held_for_range(base: u64, lengt
 /// Entered by the guard callback for END. The BEGIN context and root inventory
 /// must remain resident until the transaction has been successfully released.
 #[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn paging_alias_guard_end(
     _operation: u64, base: u64, length: u64, cache: u64, context: u64,
 ) -> u32 {
@@ -235,7 +233,6 @@ pub unsafe extern "sysv64" fn paging_alias_guard_end(
     unsafe { paging_global_lock_release() };
     1
 }
-
 
 // The root loop is shared by the kernel and host fixtures. The backend owns
 // privileged reads, the page-table resolver and publication of the manifest.
@@ -361,8 +358,7 @@ pub struct LockWord(u64);
 pub static mut paging_global_mutation_lock: LockWord = LockWord(0);
 
 #[cfg(not(test))]
-#[no_mangle]
-static mut paging_alias_guard_active: Transaction = Transaction {
+static mut PAGING_ALIAS_GUARD_ACTIVE: Transaction = Transaction {
     active: 0, base: 0, end: 0, cache: 0, context: 0, root_set: 0,
     generation: 0, roots: 0, count: 0, capacity: 0,
 };
@@ -401,7 +397,7 @@ fn transaction(req: &Request, cache: u64, context: u64, root_set: u64, set: &Pag
 
 #[cfg(not(test))]
 fn transaction_ptr() -> *mut Transaction {
-    address!(paging_alias_guard_active, *mut Transaction)
+    address!(PAGING_ALIAS_GUARD_ACTIVE, *mut Transaction)
 }
 
 #[cfg(not(test))]
@@ -524,7 +520,6 @@ unsafe fn begin(op: Operation, base: u64, end: u64, cache: Region, context: Regi
 /// the context and serializes startup and rebuilds. BEGIN retains the lock on
 /// success. END must receive the original records and physical interval.
 #[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn paging_alias_guard_callback(
     operation: u64, base: u64, len: u64, cache: u64, context: u64,
 ) -> u32 {
@@ -554,17 +549,6 @@ pub unsafe extern "sysv64" fn paging_alias_guard_callback(
     // SAFETY: the caller supplies an exclusive writable context through return.
     unsafe { (*(context as *mut Context)).last_error = result.err().unwrap_or(0) };
     u32::from(result.is_ok())
-}
-
-/// # Safety
-/// Same contract as the callback. Refresh requires a matching, held BEGIN.
-#[cfg(not(test))]
-#[no_mangle]
-pub unsafe extern "sysv64" fn paging_alias_guard_refresh_locked(
-    operation: u64, base: u64, len: u64, cache: u64, context: u64,
-) -> u32 {
-    // SAFETY: forward the same validated caller contract.
-    unsafe { paging_alias_guard_callback(operation, base, len, cache, context) }
 }
 
 #[cfg(test)]

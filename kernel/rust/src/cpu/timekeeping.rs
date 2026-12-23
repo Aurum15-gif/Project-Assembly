@@ -156,7 +156,6 @@ fn calibrate_tsc_with(
     best.map(|best| best.middle().wrapping_mul(TSC_CALIBRATION_PER_SECOND))
 }
 
-#[no_mangle]
 pub extern "sysv64" fn time_calibrate_tsc() {
     let mut io = HardwarePorts;
     if let Some(hz) = calibrate_tsc_with(&mut io, read_tsc, TSC_CALIBRATION_POLL_BUDGET) {
@@ -305,7 +304,6 @@ fn read_rtc_at_new_second(
     }
 }
 
-#[no_mangle]
 pub extern "sysv64" fn time_read_rtc() {
     let mut io = HardwarePorts;
     // SAFETY: this runs once on the BSP during startup, after the calibration

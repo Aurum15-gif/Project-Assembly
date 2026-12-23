@@ -205,7 +205,6 @@ fn fallocate_file(fd: u64, mode: u64, offset: u64, length: u64) -> i64 {
 /// # Safety
 /// frame must point to the current writable kernel-owned IRQ frame.
 #[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_user_fallocate_compat(frame: *mut IrqFrame) -> u32 {
     if frame.is_null() {
         return 0;

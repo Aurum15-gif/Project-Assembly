@@ -251,7 +251,6 @@ pub(crate) mod kernel {
     /// # Safety
     /// The aligned SMP header and its root inventory must remain readable
     /// under the mutation lock, as required by [`super::validate`].
-    #[no_mangle]
     pub unsafe extern "sysv64" fn paging_smp_find_root_info_locked(
         smp: u64, physical: u64, generation: u64,
     ) -> u64 {

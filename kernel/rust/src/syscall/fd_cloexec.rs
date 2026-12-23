@@ -28,7 +28,6 @@ pub const fn setfd_state(fd_state: u32, flags: u64) -> Option<u32> {
 }
 
 /// Linux fcntl(F_GETFD) implementation.
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_fcntl_getfd(fd: u64) -> i64 {
     // The syscall ABI supplies an unsigned-int descriptor.
     let fd = u64::from(fd as u32);
@@ -36,7 +35,6 @@ pub extern "sysv64" fn kernel_user_fcntl_getfd(fd: u64) -> i64 {
 }
 
 /// Linux fcntl(F_SETFD) implementation.
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_fcntl_setfd(fd: u64, flags: u64) -> i64 {
     // The syscall ABI supplies an unsigned-int descriptor.
     let fd = u64::from(fd as u32);

@@ -68,7 +68,6 @@ fn close_range_with<O: DescriptorOps>(
 }
 
 /// Linux close_range(first, last, flags).
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_close_range(
     first: u64,
     last: u64,

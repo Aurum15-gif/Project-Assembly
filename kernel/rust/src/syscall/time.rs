@@ -43,7 +43,6 @@ fn clock_ticks_at(tsc_now: u64, tsc_base: u64, tsc_hz: u64) -> u64 {
 /// # Safety
 /// user_seconds must be null or point to an eight-byte writable range that
 /// the syscall entry has validated. The pointer may be unaligned.
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_user_time_read(
     user_seconds: *mut u64,
     tsc_base: u64,
@@ -66,7 +65,6 @@ pub unsafe extern "sysv64" fn kernel_user_time_read(
 /// # Safety
 /// user_tms must be null or point to a 32-byte writable range that the
 /// syscall entry has validated. Byte writes do not require alignment.
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_user_times_read(
     user_tms: *mut u8,
     tsc_base: u64,

@@ -44,12 +44,11 @@ pub static mut gdt64: [u64; 7] = BOOT_GDT;
 pub static mut gdtr: TableRegister = TableRegister::new(GDT_BYTES);
 #[no_mangle]
 pub static mut idtr: TableRegister = TableRegister::new(IDT_BYTES);
-#[no_mangle]
-pub static mut idt_table: Table<{ IDT_BYTES as usize }> = Table([0; IDT_BYTES as usize]);
+pub static mut IDT_TABLE: Table<{ IDT_BYTES as usize }> = Table([0; IDT_BYTES as usize]);
 #[no_mangle]
 pub static mut tss64: Table<{ TSS_SIZE as usize }> = Table([0; TSS_SIZE as usize]);
 
-// The linker names the high ends of these distinct, downward-growing stacks.
+// The linker script names the high ends of these stacks.
 #[no_mangle]
 pub static mut privilege_stack_bottom: Stack = Stack([0; TSS_STACK_BYTES as usize]);
 #[no_mangle]
@@ -59,8 +58,7 @@ pub static mut nmi_stack_bottom: Stack = Stack([0; TSS_STACK_BYTES as usize]);
 #[no_mangle]
 pub static mut machine_check_stack_bottom: Stack = Stack([0; TSS_STACK_BYTES as usize]);
 
-#[no_mangle]
-pub static kernel_breakpoint_count: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+pub static KERNEL_BREAKPOINT_COUNT: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
 
 #[cfg(test)]
 mod tests {

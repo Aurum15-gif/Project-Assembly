@@ -644,7 +644,6 @@ fn launch(page: StartPage, slot: usize) {
 /// # Safety
 /// Only the boot processor calls this, once per boot, with interrupts off, on
 /// the kernel root, and with the validated boot record.
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_processors_launch(boot_info: u64) {
     if field!(apic(), madt) == 0 {
         init_failed(1, 0, 0);

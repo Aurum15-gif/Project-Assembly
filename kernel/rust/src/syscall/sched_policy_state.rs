@@ -1,12 +1,10 @@
 //! Mutable scheduling-policy and nice state shared by syscall handlers.
 
 #[allow(non_upper_case_globals)]
-#[no_mangle]
 #[cfg_attr(target_os = "none", link_section = ".bss.thread_state")]
 pub static mut kernel_user_sched_policy: u8 = 0;
 
 #[allow(non_upper_case_globals)]
-#[no_mangle]
 #[cfg_attr(target_os = "none", link_section = ".bss.thread_state")]
 pub static mut kernel_user_nice: i32 = 0;
 

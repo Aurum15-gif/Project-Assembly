@@ -223,7 +223,6 @@ pub(super) fn time_limit(address: u64, unit: u64) -> Result<Option<u64>, i64> {
 }
 
 /// Linux poll(fds, nfds, timeout) with a timeout in milliseconds.
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_poll(fds: u64, nfds: u64, timeout: i32) -> i64 {
     poll(fds, nfds, u64::try_from(timeout).ok().map(|limit| limit * 1_000_000))
 }

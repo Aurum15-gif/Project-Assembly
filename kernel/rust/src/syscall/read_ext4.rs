@@ -47,7 +47,6 @@ const fn clipped_read_length(offset: u64, file_size: u64, requested: u64) -> u64
     }
 }
 
-
 /// Select the shared read offset or a caller-supplied positional offset.
 fn selected_read_offset(current: u64, explicit: Option<u64>) -> Result<u64, i64> {
     match explicit {
@@ -370,7 +369,6 @@ fn read_regular_file_at(fd: u64, buffer: u64, count: u64, explicit_offset: Optio
 /// # Safety
 /// frame must point to the current writable, kernel-owned IRQ frame.
 #[cfg(not(test))]
-#[no_mangle]
 pub unsafe extern "sysv64" fn kernel_user_read_ext4_compat(frame: *mut IrqFrame) -> u32 {
     if frame.is_null() {
         return 0;
@@ -378,27 +376,6 @@ pub unsafe extern "sysv64" fn kernel_user_read_ext4_compat(frame: *mut IrqFrame)
     // SAFETY: the dispatcher passes the current mutable IRQ frame.
     let frame = unsafe { &mut *frame };
     frame.rax = read_regular_file(frame.rdi, frame.rsi, frame.rdx) as u64;
-    0
-}
-
-/// SysV adapter for the regular-file branch of pread64(fd, buffer, count, offset).
-///
-/// # Safety
-/// frame must point to the current writable, kernel-owned IRQ frame.
-#[cfg(not(test))]
-#[no_mangle]
-pub unsafe extern "sysv64" fn kernel_user_pread_ext4_compat(frame: *mut IrqFrame) -> u32 {
-    if frame.is_null() {
-        return 0;
-    }
-    // SAFETY: the dispatcher passes the current mutable IRQ frame.
-    let frame = unsafe { &mut *frame };
-    frame.rax = read_regular_file_at(
-        frame.rdi,
-        frame.rsi,
-        frame.rdx,
-        Some(frame.r10),
-    ) as u64;
     0
 }
 
@@ -435,7 +412,6 @@ mod tests {
         assert!(!readable_open_flags(3));
         assert!(!readable_open_flags(0x800 | 1));
     }
-
 
     #[test]
     fn pread64_uses_an_explicit_nonnegative_offset_and_never_advances_shared_state() {

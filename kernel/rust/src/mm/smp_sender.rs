@@ -94,7 +94,6 @@ pub(crate) mod kernel {
 
     /// # Safety
     /// The callback and cookie must remain valid for all subsequent shootdowns.
-    #[no_mangle]
     pub unsafe extern "sysv64" fn paging_smp_set_ipi_sender(info: u64, sender: u64, cookie: u64) -> u32 {
         // SAFETY: the kernel publishes its permanent inventory during SMP init.
         unsafe { install(&Kernel, info, sender, cookie) }

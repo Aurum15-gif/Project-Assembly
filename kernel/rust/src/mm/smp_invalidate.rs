@@ -64,7 +64,6 @@ pub(crate) mod kernel {
     /// # Safety
     /// Called at CPL0 with interrupts disabled after the IPI handler validates
     /// the mailbox, active root and (for PAGE) canonical address.
-    #[no_mangle]
     pub unsafe extern "sysv64" fn paging_smp_invalidate_local(scope: u32, address: u64) -> u32 {
         let read_cr3 = || {
             let value: u64;

@@ -40,7 +40,6 @@ where
 }
 
 /// Implement getcpu(cpu, node); the tcache argument is intentionally ignored.
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_getcpu(cpu: u64, node: u64) -> i64 {
     // SAFETY: the validator checks each complete user range in the active
     // process address space before getcpu_with_validator writes to it.

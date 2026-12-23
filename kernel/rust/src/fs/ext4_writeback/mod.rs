@@ -159,7 +159,6 @@ static mut STATE: State = FIRST;
 /// Where the memory of the writer is, or zero.
 static mut MEMORY: u64 = 0;
 /// The least size that each file had since its last save.
-#[no_mangle]
 static mut EXT4_LEAST_SIZES: [u32; ROWS] = [u32::MAX; ROWS];
 
 /// Give the writer its memory, with which it begins. Without it, nothing can
