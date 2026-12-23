@@ -9,7 +9,7 @@ use crate::syscall::seccomp::{self, Verdict};
 use crate::fs::ext4_user::save_in_background;
 use crate::irq_frame::IrqFrame;
 use crate::mm::user_memory::{kernel as memory, Outcome, PAGE};
-use crate::syscall::{credentials, event_files, fd_table, itimer, nr, robust_list, rseq, sigaltstack, signal_state, terminal, plan_query::{kernel_user_range_readable, kernel_user_range_writable}, set_tid_address};
+use crate::syscall::{credentials, event_files, fd_table, itimer, nr, robust_list, rseq, sigaltstack, signal_state, terminal, umask, plan_query::{kernel_user_range_readable, kernel_user_range_writable}, set_tid_address};
 use core::arch::asm;
 use core::mem::size_of;
 
@@ -110,7 +110,7 @@ pub unsafe fn reset_floating_point(area: u64) {
     }
 }
 
-use crate::storage::kernel_user_cwd_node;
+use crate::storage::{kernel_user_cwd_node, kernel_user_root_node};
 extern "C" {
     static mut kernel_user_process_state_start: u8;
     static mut kernel_user_thread_state_end: u8;
@@ -392,11 +392,42 @@ pub fn listed(thread: u32) -> Option<Process> {
     table().find_listed(thread)
 }
 
-/// The working directories of the processes that are not running.
+/// The working and root directories of the processes that are not running.
 pub fn parked_directories() -> impl Iterator<Item = u64> {
     let table = table();
     let own = table.current().pid;
-    table.parked().filter(move |process| process.pid != own).map(|process| process.directory)
+    table.parked().filter(move |process| process.pid != own).flat_map(|process| [process.directory, process.top])
+}
+
+/// Give the processes that share them the directories of the running one and its
+/// mask for new files.
+pub fn tell_sharers() {
+    let words = [address!(kernel_user_cwd_node), address!(kernel_user_root_node)];
+    // SAFETY: the running process's own words.
+    let [directory, top] = words.map(|word| unsafe { (word as *const u64).read() });
+    let mask = umask::address();
+    let start = address!(kernel_user_thread_state_end);
+    for process in table().sharers() {
+        (process.directory, process.top) = (directory, top);
+        if process.variables == 0 {
+            continue;
+        }
+        let copy = memory::alias(process.variables);
+        for (address, length) in words.into_iter().map(|word| (word, 8)).chain([(mask, 4)]) {
+            // SAFETY: the variables of a process that does not run are in this
+            // frame, in the same order.
+            unsafe {
+                core::ptr::copy_nonoverlapping(
+                    address as *const u8, (copy + (address - start)) as *mut u8, length,
+                );
+            }
+        }
+    }
+}
+
+/// `unshare` for what `tell_sharers` is about.
+pub fn leave_view() {
+    table().leave_view();
 }
 
 pub fn set_group(pid: u32, group: i32) -> i64 {
@@ -880,6 +911,8 @@ fn go_on(
 fn publish(process: &mut Process) {
     // SAFETY: the running process's own word.
     process.directory = unsafe { (address!(kernel_user_cwd_node, *const u64)).read() };
+    // SAFETY: as above.
+    process.top = unsafe { (address!(kernel_user_root_node, *const u64)).read() };
     [process.real_user, _, process.saved_user] = credentials::users();
     process.blocked = signal_state::blocked();
     process.forgets_children = signal_state::forgets_children();
@@ -1162,11 +1195,13 @@ fn end(table: &mut Table, running: &Process, status: u32) {
 
 const CLONE_SIGNAL: u64 = 0xff;
 const CLONE_VM: u64 = 0x100;
+/// The working directory, the root and the mask for new files are shared.
+const CLONE_FS: u64 = 0x200;
 const CLONE_VFORK: u64 = 0x4000;
 const CLONE_THREAD: u64 = 0x1_0000;
 /// Threads share the working directory, the open files and signal handlers,
 /// whose flags therefore come together. The last two flags change nothing.
-const CLONE_THREAD_SHARES: u64 = CLONE_VM | 0x200 | 0x400 | 0x800;
+const CLONE_THREAD_SHARES: u64 = CLONE_VM | CLONE_FS | 0x400 | 0x800;
 const CLONE_THREAD_ACCEPTED: u64 = CLONE_THREAD | CLONE_THREAD_SHARES | 0x4_0000 | 0x40_0000;
 const CLONE_SETTLS: u64 = 0x8_0000;
 const CLONE_PARENT_SETTID: u64 = 0x10_0000;
@@ -1174,7 +1209,7 @@ const CLONE_CHILD_CLEARTID: u64 = 0x20_0000;
 const CLONE_CHILD_SETTID: u64 = 0x100_0000;
 /// The low byte is the signal for the parent; the others change nothing for
 /// a new process or are hints.
-const CLONE_ACCEPTED: u64 = CLONE_SIGNAL | CLONE_VM | CLONE_VFORK | CLONE_SETTLS | CLONE_PARENT_SETTID
+const CLONE_ACCEPTED: u64 = CLONE_SIGNAL | CLONE_VM | CLONE_FS | CLONE_VFORK | CLONE_SETTLS | CLONE_PARENT_SETTID
     | CLONE_CHILD_CLEARTID | CLONE_CHILD_SETTID;
 
 /// `fork`, `vfork` and `clone`.
@@ -1210,6 +1245,10 @@ pub fn create(frame: &IrqFrame) -> i64 {
     }
 
     let borrowed = flags & CLONE_VM != 0;
+    if let Some(process) = table.current_mut() {
+        // A new process does not get the number of a directory in use.
+        publish(process);
+    }
     let own = table.current();
     let mut child = Process { pid: if thread { own.pid } else { 0 }, ..Process::NONE };
     child.registers = memory::zero_frame();
@@ -1244,6 +1283,10 @@ pub fn create(frame: &IrqFrame) -> i64 {
         }
         return ENOMEM;
     };
+
+    if !thread && flags & CLONE_FS != 0 {
+        table.share_view(pid);
+    }
 
     let mut start = *frame;
     start.rax = 0;

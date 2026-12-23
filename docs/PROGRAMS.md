@@ -63,6 +63,21 @@ Descriptors marked close-on-exec are closed and caught signals return to their d
 action. Identity, working directory, ignored signals, the signal mask and the other
 descriptors stay. Set-user-ID bits are ignored.
 
+## Working directory and root
+
+`kernel/rust/src/syscall/places.rs` keeps both for each process. Each is a directory
+of the disk or one in `/proc`, `/sys` or `/dev`. `chroot` needs `CAP_SYS_CHROOT` and
+changes where absolute paths and absolute links start, and what `..` does not leave.
+Below another root than that of the disk, `/proc`, `/sys` and `/dev` do not exist. As on
+Linux, the working directory and open directories stay as they are, so a program that
+wants to be confined has to change and close them. `getcwd` then writes `(unreachable)`
+in front of a path outside of the root.
+
+After `clone` with `CLONE_FS`, two processes share both and the mask for new files, until
+one calls `unshare`. A process that shares them is told in the system call that changes
+them, so paths cost nothing more. The number of an ended process is not given to a new
+one as long as its directory in `/proc` is somebody's working directory or root.
+
 ## Where things are
 
 | Range | Use |

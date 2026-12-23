@@ -24,9 +24,6 @@ const FLAG_FOLLOW_FINAL: u32 = 1;
 const FLAG_REAL_IDS: u32 = 8;
 const FD_TYPE_MASK: u32 = super::fd_table::FD_TYPE_MASK;
 
-const NAMESPACE_COUNT_OFFSET: u64 = 48;
-const NAMESPACE_NODES_OFFSET: u64 = 56;
-const NODE_SIZE: u64 = 64;
 /// Same as in `ext4_rows`; `storage` checks it.
 pub const MAX_NODES: u32 = 512;
 
@@ -36,17 +33,7 @@ const EXT4_FD_DIR_NODE_OFFSET: u64 = 0;
 use crate::fs::ext4_path;
 use crate::fs::ext4_permissions::ext4_node_permission;
 
-use crate::storage::{ext4_namespace, kernel_user_cwd_node, kernel_user_ext4_files};
-
-#[inline]
-fn namespace_pointer() -> *const u8 {
-    address!(ext4_namespace, *const u8)
-}
-
-#[inline]
-fn cwd_pointer() -> *const u64 {
-    address!(kernel_user_cwd_node, *const u64)
-}
+use crate::storage::kernel_user_ext4_files;
 
 #[inline]
 fn ext4_files_pointer() -> *const u8 {
@@ -165,47 +152,6 @@ pub(super) fn row_from_state(state: u32) -> Result<u64, i64> {
     Ok(node)
 }
 
-pub(super) fn current_directory_row() -> Result<u64, i64> {
-    let namespace = namespace_pointer() as u64;
-    if namespace == 0 {
-        return Err(ERRNO_EIO);
-    }
-    let Some(count_address) = namespace.checked_add(NAMESPACE_COUNT_OFFSET) else {
-        return Err(ERRNO_EIO);
-    };
-    let Some(nodes) = namespace.checked_add(NAMESPACE_NODES_OFFSET) else {
-        return Err(ERRNO_EIO);
-    };
-    // SAFETY: the serialized syscall path protects the mounted namespace and
-    // the pinned current-directory row while this snapshot is inspected.
-    let (count, cwd) = unsafe {
-        (
-            read_u32(count_address),
-            core::ptr::read_volatile(cwd_pointer()),
-        )
-    };
-    if count == 0 {
-        return Err(ERRNO_ENOENT);
-    }
-    if count > MAX_NODES {
-        return Err(ERRNO_EIO);
-    }
-    let Some(bytes) = u64::from(count).checked_mul(NODE_SIZE) else {
-        return Err(ERRNO_EIO);
-    };
-    let Some(end) = nodes.checked_add(bytes) else {
-        return Err(ERRNO_EIO);
-    };
-    let row = if cwd == 0 { nodes } else { cwd };
-    let Some(row_end) = row.checked_add(NODE_SIZE) else {
-        return Err(ERRNO_EIO);
-    };
-    if row < nodes || row_end > end || (row - nodes) % NODE_SIZE != 0 {
-        return Err(ERRNO_EIO);
-    }
-    Ok(row)
-}
-
 #[inline]
 fn check_node(row: u64, mode: u32, real_ids: u32) -> i64 {
     if row == 0 {
@@ -218,25 +164,6 @@ fn check_node(row: u64, mode: u32, real_ids: u32) -> i64 {
 
 pub(super) fn access_common(path: u64, dirfd: i32, mode: u32, flags: u32) -> i64 {
     let real_ids = permission_uses_real_ids(flags);
-    if flags & AT_EMPTY_PATH != 0 {
-        if kernel_user_range_readable(path, 1) == 0 {
-            return ERRNO_EFAULT;
-        }
-        // SAFETY: the complete first byte of the user path was checked above.
-        let empty = unsafe { core::ptr::read_volatile(path as *const u8) == 0 };
-        if empty {
-            let row = if dirfd == AT_FDCWD {
-                current_directory_row()
-            } else {
-                row_from_fd(dirfd as u32)
-            };
-            return match row {
-                Ok(row) => check_node(row, mode, real_ids),
-                Err(error) => error,
-            };
-        }
-    }
-
     let of_target = |found| {
         use super::own_files::Target;
         match found {
@@ -246,6 +173,22 @@ pub(super) fn access_common(path: u64, dirfd: i32, mode: u32, flags: u32) -> i64
             Ok(Target::Disk(row)) => check_node(row, mode, real_ids),
         }
     };
+    if flags & AT_EMPTY_PATH != 0 {
+        if kernel_user_range_readable(path, 1) == 0 {
+            return ERRNO_EFAULT;
+        }
+        // SAFETY: the complete first byte of the user path was checked above.
+        let empty = unsafe { core::ptr::read_volatile(path as *const u8) == 0 };
+        if empty {
+            let target = if dirfd == AT_FDCWD {
+                super::places::current().target()
+            } else {
+                row_from_fd(dirfd as u32).map(super::own_files::Target::Disk)
+            };
+            return of_target(target);
+        }
+    }
+
     if let Some(found) = super::own_files::lookup(dirfd, path).filter(|_| flags & AT_SYMLINK_NOFOLLOW == 0) {
         return of_target(found);
     }

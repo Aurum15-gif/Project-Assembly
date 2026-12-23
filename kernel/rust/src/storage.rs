@@ -74,6 +74,8 @@ pub static mut kernel_user_fd_xor: Record<[u8; fd_table::NOFILE_LIMIT]> = Record
 #[link_section = ".bss.process_state"]
 pub static mut kernel_user_cwd_node: u64 = 0;
 #[link_section = ".bss.process_state"]
+pub static mut kernel_user_root_node: u64 = 0;
+#[link_section = ".bss.process_state"]
 pub static mut kernel_user_ioprio: u32 = 0;
 #[no_mangle]
 #[link_section = ".bss.process_state"]

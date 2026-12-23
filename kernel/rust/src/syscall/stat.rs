@@ -222,19 +222,19 @@ fn query(frame: &IrqFrame) -> Result<(), i64> {
         _ => return Err(EINVAL),
     };
 
+    let of_target = |target| {
+        check_output(output, extended)?;
+        Ok::<Stat, i64>(match target {
+            own_files::Target::Device(node) => Stat::device(node),
+            own_files::Target::System(row) => Stat::system_file(row),
+            own_files::Target::Disk(row) => Stat::from_inode(row)?,
+        })
+    };
     let record = match target {
         Target::Path { dirfd, path, follow } => {
             if path == 0 {
                 return Err(EFAULT);
             }
-            let of_target = |target| {
-                check_output(output, extended)?;
-                Ok::<Stat, i64>(match target {
-                    own_files::Target::Device(node) => Stat::device(node),
-                    own_files::Target::System(row) => Stat::system_file(row),
-                    own_files::Target::Disk(row) => Stat::from_inode(row)?,
-                })
-            };
             if let Some(found) = own_files::lookup(dirfd, path).filter(|_| follow) {
                 of_target(found?)?
             } else if let Some(node) = devices::lookup(dirfd, path) {
@@ -269,12 +269,7 @@ fn query(frame: &IrqFrame) -> Result<(), i64> {
                 None => Stat::special(state),
             }
         }
-        Target::Cwd => {
-            check_output(output, extended)?;
-            // SAFETY: the current directory is pinned across the lookup.
-            let row = unsafe { metadata_target(AT_FDCWD, 0, true, false) }?.ok_or(EIO)?;
-            Stat::from_inode(row)?
-        }
+        Target::Cwd => of_target(super::places::current().target()?)?,
     };
     // SAFETY: each branch validated this exact layout on the process root.
     // The entire record is initialized and user alignment is unrestricted.

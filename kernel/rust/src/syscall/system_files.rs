@@ -9,7 +9,8 @@
 
 use super::input::{self, DEVICES};
 use super::proc_files;
-use super::{access, devices, event_files, fd_table, plan_query};
+use super::places::{self, Place};
+use super::{event_files, plan_query};
 
 const ENOENT: i64 = -2;
 const ENOTDIR: i64 = -20;
@@ -550,7 +551,6 @@ fn news(row: usize, asked: &[u8], by_program: bool, number: u64, description: &[
 }
 
 /// Add the absolute path of a row.
-#[cfg(target_os = "none")]
 pub(super) fn push_path(line: &mut Line, row: usize) {
     if proc_files::owns(row) {
         return proc_files::push_way(line, row);
@@ -571,6 +571,13 @@ pub(super) fn push_path(line: &mut Line, row: usize) {
 fn walk(
     start: usize, path: &[u8], follow: bool, there: impl Fn(usize) -> bool,
 ) -> Option<Result<usize, i64>> {
+    walk_below(None, start, path, follow, there)
+}
+
+/// The same for a process whose root is the row `top`, which `..` does not leave.
+fn walk_below(
+    top: Option<usize>, start: usize, path: &[u8], follow: bool, there: impl Fn(usize) -> bool,
+) -> Option<Result<usize, i64>> {
     let mut parts = path.split(|&byte| byte == b'/').filter(|part| !matches!(*part, b"" | b"."));
     // Only a directory can have a slash after its name.
     let slash = matches!(path, [.., b'/'] | [.., b'/', b'.']);
@@ -582,6 +589,9 @@ fn walk(
             return Some(Err(ENOTDIR));
         }
         if part == b".." {
+            if top == Some(row) {
+                continue;
+            }
             if row == ROOT || row == proc_files::TOP {
                 return None;
             }
@@ -654,19 +664,34 @@ fn is_there(row: usize) -> bool {
     }
 }
 
-/// Whether paths relative to this descriptor start at the disk's root.
-fn is_disk_root(dirfd: i32) -> bool {
-    const AT_FDCWD: i32 = -100;
-    let row = if dirfd == AT_FDCWD {
-        access::current_directory_row()
-    } else {
-        access::row_from_fd(dirfd as u32)
-    };
-    row.is_ok_and(|row| devices::disk_file(b"/") == Some(row))
+/// The row that is the caller's root.
+fn own_top() -> Option<usize> {
+    match places::root() {
+        Place::System(row) => Some(row),
+        _ => None,
+    }
+}
+
+/// How long the first part of a path is that leads out of `/sys` and `/proc`,
+/// from a directory in one of them to the root of the disk.
+pub fn way_out(row: usize, path: &[u8]) -> Option<usize> {
+    let mut end = 0;
+    for part in path.split(|&byte| byte == b'/') {
+        end += part.len();
+        match walk_below(own_top(), row, path.get(..end)?, true, is_there) {
+            None => return Some(end),
+            Some(Err(_)) => return None,
+            Some(Ok(_)) => end += 1,
+        }
+    }
+    None
 }
 
 /// The row that an absolute path names, as for `lookup`.
 pub fn named(path: &[u8]) -> Option<Result<usize, i64>> {
+    if places::root() != Place::TOP {
+        return None;
+    }
     let (top, rest) = start(path)?;
     walk(top, rest, true, is_there)
 }
@@ -690,22 +715,26 @@ pub fn lookup(dirfd: i32, path: u64, follow: bool) -> Option<Result<usize, i64>>
         // SAFETY: this byte was just checked, and system calls run one at a time.
         *slot = unsafe { (address as *const u8).read_volatile() };
         if *slot == 0 {
+            if offset == 0 {
+                return None;
+            }
             let path = bytes.get(..offset)?;
             if start.is_some() {
-                return walk(start?, path, follow, is_there);
+                return walk_below(own_top(), start?, path, follow, is_there);
             }
             let (top, rest) = self::start(path)?;
-            if !absolute && !is_disk_root(dirfd) {
+            if !absolute && !places::is_top(dirfd) {
                 return None;
             }
             return walk(top, rest, follow, is_there);
         }
         if offset == 0 {
             absolute = *slot == b'/';
-            if !absolute {
-                let state = u64::try_from(dirfd).map_or(0, |fd| fd_table::kernel_user_fd_state_impl(fd));
-                start = event_files::system_file(state).map(|(row, _)| row);
-            }
+            start = match if absolute { Some(places::root()) } else { places::made_up(dirfd) } {
+                Some(Place::System(row)) => Some(row),
+                Some(place) if absolute && place != Place::TOP => return None,
+                _ => None,
+            };
         }
         // Nearly every path is an ordinary one, so stop at its first letters.
         if start.is_none() && !may_lead_here(absolute, offset, *slot) {

@@ -100,7 +100,7 @@ pub(super) unsafe fn lookup(parent: u64) -> Result<u64, i64> {
     // Nobody asks for permission, so there is no callback.
     let status = unsafe {
         with_kernel_root(|| ext4_namespace_lookup(
-            ns, parent, name, 0, scratch, core::ptr::addr_of_mut!(target) as u64, 0,
+            ns, parent, name, 0, scratch, core::ptr::addr_of_mut!(target) as u64, 0, 0,
         ))
     };
     if status == 0 { Ok(target) } else { Err(-i64::from(status)) }

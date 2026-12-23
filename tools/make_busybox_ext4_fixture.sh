@@ -113,6 +113,16 @@ test -S /check.sock && /bin/busybox rm /check.sock && test ! -e /check.sock || e
 kill $!
 wait $!
 test $? -eq 143 || exit 61
+# A program with another root finds nothing outside of it.
+/tests/thread views
+code=$?
+test $code -eq 0 || { echo "directory check $code failed"; exit 110; }
+/bin/busybox mkdir /jail && /bin/busybox cp /bin/busybox /jail/ || exit 111
+/bin/busybox chroot /jail /busybox test -x /busybox -a ! -e /bin -a ! -e ../tests -a ! -e /proc/self -a ! -e /dev/null || exit 112
+/bin/busybox rm -r /jail || exit 113
+test "$(cd /proc/self/task && cd ../../../dev/input && pwd -P && /bin/busybox ls)" = '/dev/input
+event0
+event1' || exit 114
 # The screen: the test looks at the picture before it presses the key.
 /tests/thread draw
 code=$?

@@ -24,7 +24,7 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         nr::CONNECT | nr::ACCEPT | nr::ACCEPT4 | nr::RECVFROM | nr::RECVMSG | nr::SHUTDOWN
         | nr::BIND | nr::LISTEN | nr::GETSOCKNAME | nr::GETPEERNAME | nr::SETSOCKOPT
         | nr::GETSOCKOPT => super::sockets::call(frame).unwrap_or_else(|error| error),
-        nr::CHROOT => system_admin::kernel_user_chroot(a),
+        nr::CHROOT => super::places::chroot(a),
         nr::PIVOT_ROOT => system_admin::kernel_user_pivot_root(a, b),
         nr::UMOUNT2 => system_admin::kernel_user_umount2(a, b),
         nr::SWAPON => system_admin::kernel_user_swapon(a),
@@ -80,20 +80,8 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         nr::FACCESSAT2 => super::access::kernel_user_faccessat2(a, b, c, frame.r10),
         nr::UMASK => umask::kernel_user_umask(a),
         nr::GETCWD => super::getcwd::kernel_user_getcwd(a, b),
-        nr::CHDIR | nr::FCHDIR => {
-            use super::ext4_path::{change_directory, DirectoryTarget};
-            let target = if frame.rax == nr::CHDIR {
-                DirectoryTarget::Path(a)
-            } else {
-                DirectoryTarget::Descriptor(a as u32)
-            };
-            // SAFETY: preflight pinned the process root, descriptor table
-            // and namespace. The path adapter validates user bytes.
-            match unsafe { change_directory(target) } {
-                Ok(()) => 0,
-                Err(error) => error,
-            }
-        }
+        nr::CHDIR => super::places::chdir(a),
+        nr::FCHDIR => super::places::fchdir(a),
         nr::UNAME => utsname::kernel_user_uname(a),
         nr::WAIT4 => wait::wait4(a, b, c, frame.r10),
         nr::BRK => super::brk::kernel_user_brk_syscall(a),

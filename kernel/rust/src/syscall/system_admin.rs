@@ -66,13 +66,6 @@ where
     scan_path(path)
 }
 
-fn chroot_result<P>(path: u64, scan_path: P) -> i64
-where
-    P: FnOnce(u64) -> i64,
-{
-    scan_path(path)
-}
-
 /// acct(NULL) disables an already-disabled accounting stream; other paths
 /// are checked only after CAP_SYS_PACCT has been established.
 fn acct_result<P>(effective: u64, path: u64, scan_path: P) -> i64
@@ -161,10 +154,6 @@ pub(super) fn scan_user_path(path: u64) -> i64 {
             Some(unsafe { core::ptr::read_volatile(address as *const u8) })
         },
     )
-}
-
-pub extern "sysv64" fn kernel_user_chroot(path: u64) -> i64 {
-    chroot_result(path, scan_user_path)
 }
 
 pub extern "sysv64" fn kernel_user_pivot_root(new_root: u64, _put_old: u64) -> i64 {
@@ -262,11 +251,6 @@ mod tests {
             ERRNO_ENAMETOOLONG
         );
         assert_eq!(reads, PATH_MAX as usize);
-    }
-
-    #[test]
-    fn chroot_scans_a_path_without_a_capability_gate() {
-        assert_eq!(chroot_result(0x1000, |_| ERRNO_ENOENT), ERRNO_ENOENT);
     }
 
     #[test]

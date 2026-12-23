@@ -24,6 +24,7 @@ mod page_aliases;
 mod paging_lock;
 mod paths;
 mod pipes;
+mod places;
 mod process;
 mod row_reuse;
 mod scheduling;

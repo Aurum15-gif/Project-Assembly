@@ -85,6 +85,7 @@ pub mod crash_report;
 mod sockets;
 pub(crate) mod inotify;
 mod own_files;
+pub mod places;
 pub mod readv;
 pub mod positional_io;
 pub mod reboot;

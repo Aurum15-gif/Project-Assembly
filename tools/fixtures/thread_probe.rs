@@ -23,6 +23,13 @@ const WAIT4: u64 = 61;
 const EXECVE: u64 = 59;
 const EXIT: u64 = 60;
 const UMASK: u64 = 95;
+const ACCESS: u64 = 21;
+const GETCWD: u64 = 79;
+const CHDIR: u64 = 80;
+const CHROOT: u64 = 161;
+const UNSHARE: u64 = 272;
+/// Processes with the same working directory, root and mask for new files.
+const CLONE_FS: u64 = 0x200;
 const ARCH_PRCTL: u64 = 158;
 const GETTID: u64 = 186;
 const FUTEX: u64 = 202;
@@ -1248,6 +1255,44 @@ fn check_restrictions() -> ! {
     exit(0)
 }
 
+/// What one process does to the directories that it shares holds for the others,
+/// also after it has ended.
+fn check_directories() -> ! {
+    let with_child = |act: &dyn Fn()| {
+        let child = call(CLONE, [CLONE_FS | 17, 0, 0, 0, 0, 0]);
+        if child == 0 {
+            act();
+            exit(0);
+        }
+        let mut status = 1u32;
+        require(child > 0 && call(WAIT4, [child as u64, &raw mut status as u64, 0, 0, 0, 0]) == child, 230);
+        require(status == 0, status as u64 >> 8);
+    };
+    let change = |number, path: &core::ffi::CStr| call(number, [path.as_ptr() as u64, 0, 0, 0, 0, 0]);
+    let is_here = |start: &[u8]| {
+        let mut path = [0u8; 64];
+        let length = call(GETCWD, [path.as_mut_ptr() as u64, 64, 0, 0, 0, 0]);
+        length > 0 && path.iter().zip(start).all(|(is, should)| is == should)
+    };
+    with_child(&|| {
+        require(change(CHDIR, c"/proc/self/task") == 0, 231);
+        call(UMASK, [0o77, 0, 0, 0, 0, 0]);
+    });
+    require(is_here(b"/proc/") && call(UMASK, [0o22, 0, 0, 0, 0, 0]) == 0o77, 232);
+    with_child(&|| {
+        require(call(UNSHARE, [CLONE_FS, 0, 0, 0, 0, 0]) == 0 && change(CHDIR, c"/tests") == 0, 233);
+    });
+    require(is_here(b"/proc/") && change(ACCESS, c"/tests") == 0, 234);
+    // The root in the child's directory of `/proc` stays when the child has ended, and
+    // then nothing can be found. This is how Firefox hides all files.
+    with_child(&|| require(change(CHROOT, c"/proc/self/fdinfo") == 0 && change(CHDIR, c"/") == 0, 235));
+    require(is_here(b"/\0"), 236);
+    for path in [c"/tests", c"/proc", c"/dev/null", c"../../tests", c"0"] {
+        require(change(ACCESS, path) < 0, 237);
+    }
+    exit(0)
+}
+
 extern "sysv64" fn run(stack: *const u64) -> ! {
     // SAFETY: the kernel puts the argument count and pointers here.
     let kind = unsafe {
@@ -1268,6 +1313,7 @@ extern "sysv64" fn run(stack: *const u64) -> ! {
         b'k' => check_locks(),
         b'g' => share_deleted_file(),
         b'r' => check_restrictions(),
+        b'v' => check_directories(),
         b'x' => {
             require(call(GETPPID, [0; 6]) == -7, 224);
             number(SCHED_YIELD);

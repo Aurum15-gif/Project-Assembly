@@ -28,8 +28,16 @@ pub extern "sysv64" fn kernel_user_umask(mask: u64) -> i64 {
         let stored = core::ptr::read_volatile(pointer);
         let result = kernel_user_umask_update(mask as u32, stored);
         core::ptr::write_volatile(pointer, result as u32);
+        #[cfg(target_os = "none")]
+        crate::process::kernel::tell_sharers();
         (result >> 32) as i64
     }
+}
+
+/// Where the running process has its mask.
+#[cfg(target_os = "none")]
+pub fn address() -> u64 {
+    stored_xor_pointer() as u64
 }
 
 /// Return the previous umask in the high word and the stored XOR value low.

@@ -219,6 +219,7 @@ impl Machine {
             kernel::ext4_path::ext4_root_mode,
             kernel::ext4_disk::ext4_host_disk,
             kernel::kernel_user_cwd_node,
+            kernel::kernel_user_root_node,
             ext4_snapshot_free_blocks,
             EXT4_CHANGED_PAGES,
             EXT4_LAST_INODE,
