@@ -6,10 +6,10 @@ const ERRNO_EFAULT: i64 = -14;
 const ERRNO_ENOMEM: i64 = -12;
 const ERRNO_EINVAL: i64 = -22;
 
+use crate::elf64::plan_query::kernel_user_range_writable;
 extern "sysv64" {
     #[cfg(not(target_os = "none"))]
     fn kernel_user_range_readable(address: u64, length: u64) -> u32;
-    fn kernel_user_range_writable(address: u64, length: u64) -> u32;
 }
 
 /// Validate the range and fill one resident byte for every covered page.
@@ -61,8 +61,7 @@ where
 /// Linux mincore(addr, length, vector) implementation.
 pub extern "sysv64" fn kernel_user_mincore(address: u64, length: u64, vector: u64) -> i64 {
     let writable = |pointer, size| {
-        // SAFETY: the process load plan is stable throughout the syscall.
-        unsafe { kernel_user_range_writable(pointer, size) != 0 }
+        kernel_user_range_writable(pointer, size) != 0
     };
     #[cfg(target_os = "none")]
     use crate::mm::user_memory::kernel::{is_mapped, is_present};

@@ -31,7 +31,6 @@ pub(super) struct Run {
     block: u64,
 }
 
-
 fn node_seed(volume: &Volume, inode: &Inode, number: u32) -> u32 {
     inode_seed(volume.seed, number, inode.generation())
 }

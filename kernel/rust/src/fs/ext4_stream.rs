@@ -8,10 +8,8 @@ use super::ext4_original::{
     ext4_original_canonical_entry, ext4_original_directory_block,
     ext4_original_directory_validate, ext4_original_symlink_target,
 };
-use super::ext4_rows::{
-    canonical_entry, ext4_namespace, 
-    node, r32, r64, NAMESPACE_BLOCK_SIZE,
-};
+use super::ext4_rows::{canonical_entry, node, r32, r64, NAMESPACE_BLOCK_SIZE};
+use crate::storage::ext4_namespace;
 use super::ext4_user::{with_kernel_root, BouncePage, PAGE_BYTES};
 
 struct Walk {
@@ -47,7 +45,6 @@ unsafe fn stream(row: u64) -> bool {
 /// # Safety
 /// The caller owns the serialized snapshot and has the process root active.
 /// A successful call starts a walk at a validated absolute cookie.
-#[no_mangle]
 pub unsafe extern "sysv64" fn ext4_user_validate_directory(cookie: u64, row: u64) -> u32 {
     let state = walk();
     // SAFETY: retire the previous walk even on invalid input or failed I/O.
@@ -145,7 +142,6 @@ pub unsafe fn record(row: u64, cookie: u64) -> u64 {
 /// # Safety
 /// The caller pins the child and its parent and consumes the returned
 /// record before another operation borrows the directory page.
-#[no_mangle]
 pub unsafe extern "sysv64" fn ext4_user_canonical_entry(row: u64) -> u64 {
     // SAFETY: validate the child before following its parent.
     if !unsafe { published_row(row) } {
@@ -171,7 +167,6 @@ pub unsafe extern "sysv64" fn ext4_user_canonical_entry(row: u64) -> u64 {
 /// # Safety
 /// The symlink row stays pinned. The caller consumes the target immediately,
 /// before using the directory page again.
-#[no_mangle]
 pub unsafe extern "sysv64" fn ext4_user_symlink_target(row: u64) -> u64 {
     // SAFETY: verify membership before reading the data pointer.
     if !unsafe { published_row(row) } {

@@ -34,9 +34,11 @@ pub(crate) use pool::{Memory, MEMORY_BYTES};
 
 use super::ext4_growth::{page_marks, CACHE_BYTES};
 use super::ext4_rows::{
-    dirty, ext4_namespace, ext4_snapshot_dirty_rows, ext4_writeback_failed, 
-    kernel_user_snapshot_dirty, node as field, r32, r64, w64, KIND_DIRECTORY, KIND_SYMLINK, MAX_NODES,
-    NAMESPACE_COUNT, NAMESPACE_NODES, NAMESPACE_TIMES, NODE_SIZE, NODE_TIMES_BYTES,
+    dirty, node as field, r32, r64, w64, KIND_DIRECTORY, KIND_SYMLINK, MAX_NODES, NAMESPACE_COUNT,
+    NAMESPACE_NODES, NAMESPACE_TIMES, NODE_SIZE, NODE_TIMES_BYTES,
+};
+use crate::storage::{
+    ext4_namespace, ext4_snapshot_dirty_rows, ext4_writeback_failed, kernel_user_snapshot_dirty,
 };
 use super::ext4_checksum::{crc32c, inode_seed};
 use bytes::{get16, get32, put32};

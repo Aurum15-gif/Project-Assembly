@@ -9,38 +9,8 @@ const METADATA: u8 = 2;
 pub const NAMESPACE_BYTES: usize =
     NAMESPACE_NODES as usize + MAX_NODES as usize * (NODE_SIZE as usize + TIMES_SIZE as usize);
 
-#[cfg(not(test))]
-extern "C" {
-    static mut ext4_namespace: [u8; NAMESPACE_BYTES];
-    static mut ext4_snapshot_dirty_rows: [u8; MAX_NODES as usize];
-    static mut kernel_user_snapshot_dirty: u8;
-    static mut kernel_tsc_hz: u64;
-    static mut kernel_tsc_base: u64;
-    static mut kernel_boot_epoch_seconds: u64;
-}
-
-#[cfg(test)]
-#[repr(align(8))]
-struct TestNamespace([u8; NAMESPACE_BYTES]);
-
-#[cfg(test)]
-#[allow(non_upper_case_globals)]
-static mut ext4_namespace: TestNamespace = TestNamespace([0; NAMESPACE_BYTES]);
-#[cfg(test)]
-#[allow(non_upper_case_globals)]
-static mut ext4_snapshot_dirty_rows: [u8; MAX_NODES as usize] = [0; MAX_NODES as usize];
-#[cfg(test)]
-#[allow(non_upper_case_globals)]
-static mut kernel_user_snapshot_dirty: u8 = 2;
-#[cfg(test)]
-#[allow(non_upper_case_globals)]
-static mut kernel_tsc_hz: u64 = 0;
-#[cfg(test)]
-#[allow(non_upper_case_globals)]
-static mut kernel_tsc_base: u64 = 0;
-#[cfg(test)]
-#[allow(non_upper_case_globals)]
-static mut kernel_boot_epoch_seconds: u64 = 0;
+use crate::cpu::timekeeping::{kernel_boot_epoch_seconds, kernel_tsc_base, kernel_tsc_hz};
+use crate::storage::{ext4_namespace, ext4_snapshot_dirty_rows, kernel_user_snapshot_dirty};
 
 #[inline]
 fn namespace_pointer() -> *mut u8 {
@@ -214,7 +184,6 @@ unsafe fn commit_times(
 /// # Safety
 /// The caller owns the current process credentials and the mounted namespace.
 /// Both-omit requests have already returned without resolving a path.
-#[cfg(not(test))]
 pub unsafe fn set_user_times(row: u64, times: [RequestedTime; 2]) -> i64 {
     use super::ext4_permissions::{ext4_node_permission, owner_or_fowner};
     use super::ext4_rows::{node, r32};
@@ -268,22 +237,18 @@ fn touch(row: *mut u8, kind: u32) {
     unsafe { mark(index) };
 }
 
-#[no_mangle]
 pub extern "sysv64" fn ext4_snapshot_touch_ctime(row: *mut u8) {
     touch(row, 0);
 }
 
-#[no_mangle]
 pub extern "sysv64" fn ext4_snapshot_touch_data_times(row: *mut u8) {
     touch(row, 1);
 }
 
-#[no_mangle]
 pub extern "sysv64" fn ext4_snapshot_touch_new_times(row: *mut u8) {
     touch(row, 2);
 }
 
-#[no_mangle]
 pub extern "sysv64" fn ext4_snapshot_touch_atime(row: *mut u8) {
     touch(row, 3);
 }

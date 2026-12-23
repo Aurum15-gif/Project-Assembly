@@ -9,21 +9,16 @@
 
 use super::input::{self, DEVICES};
 use super::proc_files;
-#[cfg(not(test))]
 use super::{access, devices, event_files, fd_table, plan_query};
 
 const ENOENT: i64 = -2;
 const ENOTDIR: i64 = -20;
-#[cfg(not(test))]
 const EFAULT: i64 = -14;
-#[cfg(not(test))]
 const EACCES: i64 = -13;
-#[cfg(not(test))]
 const EISDIR: i64 = -21;
 
 pub(super) const NAME_BYTES: usize = 20;
 /// The longest path that is recognized, with its NUL.
-#[cfg(not(test))]
 const LONGEST: usize = 256;
 /// Links and files are at most this long.
 const LINE_BYTES: usize = 512;
@@ -32,10 +27,8 @@ const NEWS_BYTES: usize = 1024;
 /// More than the directories above any entry.
 const DEEPEST: usize = 8;
 /// Inode numbers that neither a small disk nor `/dev` has.
-#[cfg(not(test))]
 const FIRST_INODE: u32 = 0xFFFE_0000;
 /// Linux gives every file this size, because it is made when it is read.
-#[cfg(not(test))]
 const FILE_BYTES: u64 = 4096;
 
 /// What a file tells. The number is that of a keyboard or mouse.
@@ -252,7 +245,6 @@ impl AsRef<[u8]> for Name {
 }
 
 /// Takes a text from its start, and gives a program the part that it reads.
-#[cfg(not(test))]
 pub(super) struct Output {
     position: u64,
     /// The length of what was pushed so far.
@@ -263,7 +255,6 @@ pub(super) struct Output {
     failed: bool,
 }
 
-#[cfg(not(test))]
 impl Output {
     pub fn new(position: u64, buffer: u64, room: u64) -> Self {
         Self { position, told: 0, buffer, room, given: 0, failed: false }
@@ -640,7 +631,6 @@ fn start(mut path: &[u8]) -> Option<(usize, &[u8])> {
 
 /// Whether a path with this byte here can still lead to such a row. Repeated
 /// slashes and dots move the letters of absolute paths.
-#[cfg(not(test))]
 fn may_lead_here(absolute: bool, offset: usize, byte: u8) -> bool {
     match (absolute, offset) {
         (true, 0) => byte == b'/',
@@ -654,7 +644,6 @@ fn may_lead_here(absolute: bool, offset: usize, byte: u8) -> bool {
 }
 
 /// Whether the computer has what this row is about.
-#[cfg(not(test))]
 fn is_there(row: usize) -> bool {
     if proc_files::owns(row) {
         return true;
@@ -666,7 +655,6 @@ fn is_there(row: usize) -> bool {
 }
 
 /// Whether paths relative to this descriptor start at the disk's root.
-#[cfg(not(test))]
 fn is_disk_root(dirfd: i32) -> bool {
     const AT_FDCWD: i32 = -100;
     let row = if dirfd == AT_FDCWD {
@@ -678,7 +666,6 @@ fn is_disk_root(dirfd: i32) -> bool {
 }
 
 /// The row that an absolute path names, as for `lookup`.
-#[cfg(not(test))]
 pub fn named(path: &[u8]) -> Option<Result<usize, i64>> {
     let (top, rest) = start(path)?;
     walk(top, rest, true, is_there)
@@ -686,7 +673,6 @@ pub fn named(path: &[u8]) -> Option<Result<usize, i64>> {
 
 /// The row that a path of the caller names. `None` if the path does not lead to
 /// `/sys` or `/proc`, so that the disk has to look for it.
-#[cfg(not(test))]
 pub fn lookup(dirfd: i32, path: u64, follow: bool) -> Option<Result<usize, i64>> {
     let mut bytes = [0u8; LONGEST];
     let mut readable = 0;
@@ -730,7 +716,6 @@ pub fn lookup(dirfd: i32, path: u64, follow: bool) -> Option<Result<usize, i64>>
 }
 
 /// `open`.
-#[cfg(not(test))]
 pub fn open(row: usize, flags: u32) -> i64 {
     use super::open::{O_ACCMODE, O_CLOEXEC, O_CREAT_EXCL, O_DIRECTORY, O_NONBLOCK, O_PATH, O_TRUNC};
     const EEXIST: i64 = -17;
@@ -756,12 +741,10 @@ pub fn open(row: usize, flags: u32) -> i64 {
     event_files::open_system_file(row, only_path, flags & O_ACCMODE, flags & kept)
 }
 
-#[cfg(not(test))]
 pub fn is_directory(row: usize) -> bool {
     matches!(body(row), Some(Body::Directory))
 }
 
-#[cfg(not(test))]
 fn is_root() -> bool {
     #[cfg(target_os = "none")]
     return matches!(super::credentials::effective(), [0, _]);
@@ -770,7 +753,6 @@ fn is_root() -> bool {
 }
 
 /// Copy a text to the caller, or the start of it.
-#[cfg(not(test))]
 fn give(text: &[u8], buffer: u64, room: u64) -> i64 {
     let length = (text.len() as u64).min(room);
     if length == 0 {
@@ -786,7 +768,6 @@ fn give(text: &[u8], buffer: u64, room: u64) -> i64 {
 }
 
 /// `read`.
-#[cfg(not(test))]
 pub fn read(row: usize, position: &mut u64, buffer: u64, room: u64) -> i64 {
     const EBADF: i64 = -9;
     let text = match body(row) {
@@ -804,7 +785,6 @@ pub fn read(row: usize, position: &mut u64, buffer: u64, room: u64) -> i64 {
     count
 }
 
-#[cfg(not(test))]
 fn current_text(text: Text) -> Line {
     let keyboard = match text {
         Text::Input(device) | Text::InputName(device) | Text::Ability(device, _) => {
@@ -817,7 +797,6 @@ fn current_text(text: Text) -> Line {
 
 /// `write`: announce the device again. Only files that describe one can be
 /// opened for writing.
-#[cfg(not(test))]
 pub fn write(row: usize, asked: &[u8]) -> i64 {
     let Some(Body::File(text)) = body(row) else { return EACCES };
     match tell(row, asked, true, current_text(text).text()) {
@@ -846,7 +825,6 @@ pub fn tell_about_input(number: usize, is_new: bool, keyboard: bool) {
     }
 }
 
-#[cfg(not(test))]
 fn tell(row: usize, asked: &[u8], by_program: bool, description: &[u8]) -> Result<(), i64> {
     static mut NUMBER: u64 = 0;
     // SAFETY: system calls run one at a time.
@@ -860,7 +838,6 @@ fn tell(row: usize, asked: &[u8], by_program: bool, description: &[u8]) -> Resul
 }
 
 /// `readlink`.
-#[cfg(not(test))]
 pub fn read_link(row: usize, buffer: u64, room: u64) -> i64 {
     const EINVAL: i64 = -22;
     match body(row) {
@@ -881,7 +858,6 @@ pub fn read_link(row: usize, buffer: u64, room: u64) -> i64 {
 
 /// Everyone can read everything. Only root can announce devices, and nothing
 /// else can be written.
-#[cfg(not(test))]
 pub fn permission(row: usize, requested: u32) -> i64 {
     if proc_files::owns(row) {
         let denied = proc_files::permission(row);
@@ -896,7 +872,6 @@ pub fn permission(row: usize, requested: u32) -> i64 {
     if requested & !allowed != 0 { EACCES } else { 0 }
 }
 
-#[cfg(not(test))]
 pub fn mode(row: usize) -> u32 {
     if proc_files::owns(row) {
         return proc_files::mode(row);
@@ -909,37 +884,31 @@ pub fn mode(row: usize) -> u32 {
     }
 }
 
-#[cfg(not(test))]
 pub fn size(row: usize) -> u64 {
     if !proc_files::owns(row) && matches!(body(row), Some(Body::File(_))) { FILE_BYTES } else { 0 }
 }
 
 /// The user and the group.
-#[cfg(not(test))]
 pub fn owner(row: usize) -> (u32, u32) {
     if proc_files::owns(row) { proc_files::owner(row) } else { (0, 0) }
 }
 
 /// The number of the file system.
-#[cfg(not(test))]
 pub fn file_system(row: usize) -> u64 {
     if proc_files::owns(row) || row == PROC_NET || parent(row) == PROC_NET { 2 } else { 1 }
 }
 
 /// Whether the row is a link that leads to an open file.
-#[cfg(not(test))]
 pub fn is_opened(row: usize) -> bool {
     matches!(body(row), Some(Body::Opened))
 }
 
-#[cfg(not(test))]
 pub fn inode(row: usize) -> u32 {
     if proc_files::owns(row) { row as u32 } else { FIRST_INODE + row as u32 }
 }
 
 /// The entry of a directory at this position: its row and name, or nothing that
 /// the directory shows. `None` after the last one.
-#[cfg(not(test))]
 pub fn entry(directory: usize, position: u64) -> Option<Option<(usize, Name)>> {
     if directory == proc_files::TOP {
         // `net` comes after the others.

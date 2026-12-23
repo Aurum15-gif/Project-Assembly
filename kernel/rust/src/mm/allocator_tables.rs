@@ -1,6 +1,6 @@
 //! Single-page physical allocator callbacks used by mapping and root teardown.
 
-use super::direct_map_install::TableAllocCookie;
+use crate::mm::records::TableAllocCookie;
 
 const TABLE: u32 = 2;
 const MAX_TABLES: u32 = 256;
@@ -80,10 +80,7 @@ fn release_root(a: &impl Allocator, root: u64, owner: u32, info: u64) -> u32 {
 pub(crate) mod kernel {
     use super::*;
 
-    extern "sysv64" {
-        fn page_allocator_allocate(info: u64, count: u64, alignment: u64, owner: u32, output: u64) -> u32;
-        fn page_allocator_release(info: u64, physical: u64, count: u64, owner: u32) -> u32;
-    }
+    use crate::mm::allocator_claim::{page_allocator_allocate, page_allocator_release};
 
     struct Kernel;
     impl Allocator for Kernel {
@@ -101,7 +98,6 @@ pub(crate) mod kernel {
 
     /// # Safety
     /// Supply a resident cookie, disjoint writable slots and locked allocator.
-    #[no_mangle]
     pub unsafe extern "sysv64" fn page_allocator_mapping_table_allocate(owner: u32, cookie: u64) -> Allocation {
         // SAFETY: forwarded callback contract.
         unsafe { allocate(&Kernel, owner, cookie) }
@@ -109,7 +105,6 @@ pub(crate) mod kernel {
 
     /// # Safety
     /// Same storage and serialization requirements as the allocation callback.
-    #[no_mangle]
     pub unsafe extern "sysv64" fn page_allocator_mapping_table_release(page: u64, owner: u32, cookie: u64) -> u32 {
         // SAFETY: forwarded callback contract.
         unsafe { release(&Kernel, page, owner, cookie) }

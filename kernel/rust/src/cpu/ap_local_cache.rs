@@ -404,9 +404,7 @@ pub(crate) mod kernel {
     use crate::cpu::ap_trampoline_validate::kernel::ap_trampoline_validate_root;
     use crate::cpu::cpuid::cpu_detect;
     use crate::mm::walk::kernel::paging_capture_context;
-    extern "sysv64" {
-        fn paging_global_lock_is_held_by(apic_id: u64) -> u32;
-    }
+    use crate::mm::paging_smp_lock::paging_global_lock_is_held_by;
 
     use crate::storage::{ap_startup_local_cache_stage, ap_startup_mtrr_raw};
 

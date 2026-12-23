@@ -20,9 +20,7 @@ pub extern "sysv64" fn kernel_user_sched_rr_interval_validate(pid: i64) -> i64 {
 const INTERVAL_RECORD_SIZE: u64 = 16;
 const ERRNO_EFAULT: i64 = -14;
 
-extern "sysv64" {
-    fn kernel_user_range_writable(address: u64, length: u64) -> u32;
-}
+use crate::elf64::plan_query::kernel_user_range_writable;
 
 /// Validate the PID and write the current zero-length scheduler interval.
 ///
@@ -49,8 +47,7 @@ where
 /// Linux sched_rr_get_interval(pid, interval) implementation.
 pub extern "sysv64" fn kernel_user_sched_rr_interval(pid: i64, interval: u64) -> i64 {
     let writable = |address, length| {
-        // SAFETY: the active process load plan is stable throughout the syscall.
-        unsafe { kernel_user_range_writable(address, length) != 0 }
+        kernel_user_range_writable(address, length) != 0
     };
     // SAFETY: the range check covers the complete output record.
     unsafe { interval_with_validator(pid, interval, writable) }

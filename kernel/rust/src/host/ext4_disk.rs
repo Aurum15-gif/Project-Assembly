@@ -12,7 +12,6 @@ pub static mut ext4_host_disk_writes: [u64; 64] = [0; 64];
 #[no_mangle]
 pub static mut ext4_host_disk_write_count: u64 = 0;
 /// Root switches seen by the last look for the device.
-#[no_mangle]
 pub static mut ext4_host_disk_switches: [u32; 2] = [0; 2];
 
 /// The image bytes of one block, if the test supplied an image.

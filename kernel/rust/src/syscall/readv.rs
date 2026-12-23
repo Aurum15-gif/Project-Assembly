@@ -36,19 +36,11 @@ struct Iovec {
     length: u64,
 }
 
-#[cfg(not(test))]
-unsafe extern "C" {
-    static mut kernel_user_ext4_files: [u8; fd_table::EXT4_FD_COUNT * fd_table::EXT4_FD_SIZE];
-}
+use crate::storage::kernel_user_ext4_files;
 
-#[cfg(not(test))]
-unsafe extern "sysv64" {
-    fn ext4_user_read_range(row: u64, offset: u64, count: u64, destination: u64) -> i64;
-    fn ext4_user_read_for_call(row: u64, offset: u64, count: u64, destination: u64) -> i64;
-    fn ext4_snapshot_touch_atime(row: *mut u8);
-}
+use crate::fs::ext4_times::ext4_snapshot_touch_atime;
+use crate::fs::ext4_user::{ext4_user_read_for_call, ext4_user_read_range};
 
-#[cfg(not(test))]
 #[inline]
 fn ext4_files_pointer() -> *mut u8 {
     address!(kernel_user_ext4_files, *mut u8)
@@ -70,28 +62,24 @@ fn next_file_read_offset(offset: u64, bytes: u64) -> Option<u64> {
     offset.checked_add(bytes)
 }
 
-#[cfg(not(test))]
 #[inline]
 unsafe fn ext4_record_u32(record: *const u8, offset: usize) -> u32 {
     // SAFETY: record is a fixed-size descriptor row and offset is an in-row word.
     unsafe { core::ptr::read_unaligned(record.add(offset).cast::<u32>()) }
 }
 
-#[cfg(not(test))]
 #[inline]
 unsafe fn ext4_record_u64(record: *const u8, offset: usize) -> u64 {
     // SAFETY: record is a fixed-size descriptor row and offset is an in-row qword.
     unsafe { core::ptr::read_unaligned(record.add(offset).cast::<u64>()) }
 }
 
-#[cfg(not(test))]
 #[inline]
 unsafe fn ext4_write_record_u64(record: *mut u8, offset: usize, value: u64) {
     // SAFETY: record is a fixed-size descriptor row and offset is an in-row qword.
     unsafe { core::ptr::write_unaligned(record.add(offset).cast::<u64>(), value) };
 }
 
-#[cfg(not(test))]
 fn readv_regular_file(index: usize, iov: u64, iovcnt: u64) -> i64 {
     if index < FILE_FD_BASE || index >= FILE_FD_END {
         return ERRNO_EBADF;
@@ -245,7 +233,6 @@ fn iovec_array_bytes(count: u64) -> Result<Option<u64>, i64> {
     Ok(Some(bytes))
 }
 
-#[cfg(not(test))]
 fn validate_iovec_array(address: u64, count: u64) -> Result<bool, i64> {
     let bytes = match iovec_array_bytes(count)? {
         Some(bytes) => bytes,
@@ -258,7 +245,6 @@ fn validate_iovec_array(address: u64, count: u64) -> Result<bool, i64> {
 }
 
 /// Read one already-validated iovec using unaligned loads.
-#[cfg(not(test))]
 unsafe fn read_iovec(address: u64, index: u64) -> Option<Iovec> {
     let offset = index.checked_mul(IOVEC_SIZE)?;
     let entry = address.checked_add(offset)?;
@@ -273,14 +259,12 @@ unsafe fn read_iovec(address: u64, index: u64) -> Option<Iovec> {
     Some(Iovec { base, length })
 }
 
-#[cfg(not(test))]
 fn readv_device(device: u32, iov: u64, iovcnt: u64) -> i64 {
     // SAFETY: `readv_each` checks every destination.
     readv_each(iov, iovcnt, |base, length| unsafe { super::devices::read(device, base, length) })
 }
 
 /// Fill the buffers one after the other. `read` gets checked ones.
-#[cfg(not(test))]
 fn readv_each(iov: u64, iovcnt: u64, mut read: impl FnMut(u64, u64) -> i64) -> i64 {
     let mut transferred = 0i64;
     for index in 0..iovcnt {
@@ -301,7 +285,6 @@ fn readv_each(iov: u64, iovcnt: u64, mut read: impl FnMut(u64, u64) -> i64) -> i
 }
 
 /// A terminal gives at most one line, so the first buffer with room gets it.
-#[cfg(not(test))]
 fn readv_terminal(fd: u64, iov: u64, iovcnt: u64) -> i64 {
     for index in 0..iovcnt {
         // SAFETY: the full iovec array was validated before this call.
@@ -318,7 +301,6 @@ fn readv_terminal(fd: u64, iov: u64, iovcnt: u64) -> i64 {
 }
 
 /// Linux readv(fd, iov, iovcnt).
-#[cfg(not(test))]
 pub extern "sysv64" fn kernel_user_readv(fd: u64, iov: u64, iovcnt: u64) -> i64 {
     // Linux declares fd as unsigned int, but iovcnt is an unsigned long.
     let state = fd_table::kernel_user_fd_state_impl(u64::from(fd as u32));

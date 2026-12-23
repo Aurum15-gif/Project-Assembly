@@ -291,10 +291,7 @@ pub(crate) mod kernel {
     use crate::mm::smp_gate::kernel::paging_smp_mutations_allowed;
     use crate::mm::smp_membership::kernel::paging_smp_bsp_root_handoff;
     use crate::storage::paging_smp_info_record;
-    extern "sysv64" {
-        fn paging_global_lock_try_acquire() -> u32;
-        fn paging_global_lock_release();
-    }
+    use crate::mm::paging_smp_lock::{paging_global_lock_release, paging_global_lock_try_acquire};
 
     struct Kernel;
 
@@ -328,9 +325,6 @@ pub(crate) mod kernel {
         }
         // Root handoffs never reach the removal and retirement checks below;
         // they fail closed if they ever do.
-        fn root_has_reservation(&mut self, _: u64) -> bool {
-            true
-        }
         fn validate_space_pair(&mut self, _: u64, _: u64) -> u32 {
             1
         }
@@ -456,9 +450,6 @@ mod tests {
         }
         fn cr3(&self) -> u64 {
             self.cr3
-        }
-        fn root_has_reservation(&mut self, _: u64) -> bool {
-            false
         }
         fn validate_space_pair(&mut self, _: u64, _: u64) -> u32 {
             0

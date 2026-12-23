@@ -18,15 +18,7 @@ pub const FLAG_VALID: u32 = 1 << 0;
 pub const FLAG_CACHE_WB_VERIFIED: u32 = 1 << 3;
 pub const MAX_RANGES: u32 = 1024;
 
-/// `DIRECT_MAP_RESOLVER_CONTEXT` (24 bytes).
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default)]
-pub struct ResolverContext {
-    pub plan_info: u64,
-    pub install_info: u64,
-    pub flags: u32,
-    pub reserved: u32,
-}
+use crate::mm::records::DirectMapResolverContext;
 
 /// The leading fields of `DIRECT_MAP_INSTALL_INFO` the resolver reads.
 #[repr(C)]
@@ -68,7 +60,6 @@ pub struct DirectMapRange {
 }
 
 const _: () = {
-    assert!(core::mem::size_of::<ResolverContext>() == 24);
     assert!(core::mem::size_of::<DirectMapInfo>() == 72);
     assert!(core::mem::size_of::<DirectMapRange>() == 32);
 };
@@ -93,7 +84,7 @@ unsafe fn lookup(page: u64, context: u64, cr3: u64) -> Option<u64> {
     }
     // SAFETY (whole body): each record is read only after its pointer check.
     unsafe {
-        let c: ResolverContext = ptr::read(context as *const ResolverContext);
+        let c: DirectMapResolverContext = ptr::read(context as *const DirectMapResolverContext);
         if c.flags != RESOLVER_CONTEXT_VALID || c.reserved != 0 || !aligned(c.install_info) {
             return None;
         }
@@ -173,7 +164,7 @@ mod tests {
     const BASE: u64 = 0xFFFF_8800_0000_0000;
 
     struct World {
-        ctx: Box<ResolverContext>,
+        ctx: Box<DirectMapResolverContext>,
         install: Box<InstallHead>,
         plan: Box<DirectMapInfo>,
         ranges: Vec<DirectMapRange>,
@@ -193,7 +184,7 @@ mod tests {
             physical_address_bits: 39,
             ..Default::default()
         });
-        let ctx = Box::new(ResolverContext {
+        let ctx = Box::new(DirectMapResolverContext {
             plan_info: &*plan as *const _ as u64,
             install_info: &*install as *const _ as u64,
             flags: RESOLVER_CONTEXT_VALID,

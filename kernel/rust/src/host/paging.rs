@@ -3,7 +3,6 @@
 use crate::mm::{paging_smp_lock, records};
 
 // Whether the lock is held, for tests that never take it.
-#[no_mangle]
 pub static mut paging_guard_host_lock_owned: u32 = 0;
 
 #[no_mangle]
@@ -11,7 +10,7 @@ pub extern "sysv64" fn paging_global_lock_is_owned() -> u32 {
     // SAFETY: the real AtomicU64 is the production synchronization word. The
     // compatibility flag models callers which enter with a pre-owned lock in
     // legacy host tests that do not exercise acquisition.
-    let real_lock = paging_smp_lock::paging_smp_host_mutation_lock
+    let real_lock = paging_smp_lock::PAGING_SMP_HOST_MUTATION_LOCK
         .0
         .load(core::sync::atomic::Ordering::Acquire);
     if real_lock == 1 {
@@ -24,39 +23,22 @@ pub extern "sysv64" fn paging_global_lock_is_owned() -> u32 {
 
 // Deterministic host substitutes for the platform calls used by the
 // AP guard reservation and release entry points.
-#[no_mangle]
 pub static mut paging_guard_host_lock_available: u32 = 1;
-#[no_mangle]
 pub static mut paging_guard_host_pair_status: u32 = 0;
-#[no_mangle]
 pub static mut paging_guard_host_ledger_status: u32 = 0;
-#[no_mangle]
 pub static mut paging_guard_host_walk_present_va: u64 = 0;
-#[no_mangle]
 pub static mut page_allocator_host_walk_status: u32 = 0;
-#[no_mangle]
 pub static mut page_allocator_host_walk_any_present: u32 = 0;
-#[no_mangle]
 pub static mut page_allocator_host_walk_page_size: u64 = 4096;
-#[no_mangle]
 pub static mut page_allocator_host_walk_leaf_entry: u64 = (1u64 << 63) | 1;
-#[no_mangle]
 pub static mut page_allocator_host_walk_effective_flags: u64 = 1 | 8;
-#[no_mangle]
 pub static mut page_allocator_host_walk_resolver: u64 = 0;
-#[no_mangle]
 pub static mut page_allocator_host_walk_cookie: u64 = 0;
-#[no_mangle]
 pub static mut page_allocator_host_walk_paging_info: u64 = 0;
-#[no_mangle]
 pub static mut page_allocator_host_walk_virtual_address: u64 = 0;
-#[no_mangle]
 pub static mut page_allocator_host_cache_policy_status: u32 = 0;
-#[no_mangle]
 pub static mut page_allocator_host_cache_policy_info: u64 = 0;
-#[no_mangle]
 pub static mut page_allocator_host_cache_policy_base: u64 = 0;
-#[no_mangle]
 pub static mut page_allocator_host_cache_policy_length: u64 = 0;
 
 #[no_mangle]
@@ -114,7 +96,6 @@ pub extern "sysv64" fn paging_space_validate_ledger(_space_info: u64, _context: 
     }
 }
 
-#[no_mangle]
 pub static mut paging_guard_host_walk_present_pa: u64 = 0x9000;
 
 #[repr(C)]
@@ -126,26 +107,16 @@ pub struct HostMappingLeaf {
     pub valid: u32,
 }
 
-#[no_mangle]
 pub static mut page_allocator_host_mapping_target_info: u64 = 0;
-#[no_mangle]
 pub static mut page_allocator_host_mapping_leaf_count: u32 = 0;
-#[no_mangle]
 pub static mut page_allocator_host_mapping_leaves: [HostMappingLeaf; 8] =
     [HostMappingLeaf { virtual_page:0, physical_page:0, map_flags:0, valid:0 }; 8];
-#[no_mangle]
 pub static mut page_allocator_host_mapping_plan_status: u32 = 0;
-#[no_mangle]
 pub static mut page_allocator_host_mapping_unmap_status: u32 = 0;
-#[no_mangle]
 pub static mut page_allocator_host_mapping_commit_calls: u32 = 0;
-#[no_mangle]
 pub static mut page_allocator_host_mapping_table_fail_after: u32 = u32::MAX;
-#[no_mangle]
 pub static mut page_allocator_host_mapping_plan_calls: u32 = 0;
-#[no_mangle]
 pub static mut page_allocator_host_mapping_register_calls: u32 = 0;
-#[no_mangle]
 pub static mut page_allocator_host_mapping_unmap_calls: u32 = 0;
 
 #[no_mangle]
@@ -272,91 +243,11 @@ pub extern "sysv64" fn paging_space_checked_table_resolver(_table: u64, _context
     0x100000
 }
 
-// The aperture-registry host fixture supplies the manifest-hash identity
-// symbol that production receives from the mm::manifest module.
-#[repr(C, align(64))]
-pub struct HostApertureManifestHash(pub [u64; 65_536]);
-
-#[no_mangle]
-pub static mut paging_alias_manifest_hash: HostApertureManifestHash =
-    HostApertureManifestHash([0; 65_536]);
-
-// Host controls for the sparse-aperture reservation transaction.
-#[no_mangle]
-pub static mut paging_aperture_host_if_enabled: u32 = 0;
-#[no_mangle]
-pub static mut paging_aperture_host_root_set_status: u32 = 1;
-#[no_mangle]
-pub static mut paging_aperture_host_manifest_success: u64 = 1;
-#[no_mangle]
-pub static mut paging_aperture_host_manifest_fingerprint: u64 = 0x1234_5678;
-#[no_mangle]
-pub static mut paging_alias_manifest_generation: u64 = 7;
-#[no_mangle]
-pub static mut paging_alias_manifest_count: u32 = 8;
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct HostApertureManifestResult {
-    pub success: u64,
-    pub value: u64,
-}
-
-#[no_mangle]
-pub extern "sysv64" fn paging_aperture_host_interrupts_enabled() -> u32 {
-    // SAFETY: deterministic host-test input.
-    unsafe { core::ptr::read_volatile(core::ptr::addr_of!(paging_aperture_host_if_enabled)) }
-}
-
-#[no_mangle]
-pub extern "sysv64" fn paging_root_set_validate_locked(_root_set: u64) -> u32 {
-    // SAFETY: deterministic host-test input.
-    unsafe { core::ptr::read_volatile(core::ptr::addr_of!(paging_aperture_host_root_set_status)) }
-}
-
-#[no_mangle]
-pub extern "sysv64" fn paging_alias_manifest_validate() -> HostApertureManifestResult {
-    // SAFETY: deterministic host-test inputs; ABI returns status in RAX and
-    // manifest fingerprint in RDX as two integer eightbytes.
-    unsafe {
-        HostApertureManifestResult {
-            success: core::ptr::read_volatile(core::ptr::addr_of!(paging_aperture_host_manifest_success)),
-            value: core::ptr::read_volatile(core::ptr::addr_of!(paging_aperture_host_manifest_fingerprint)),
-        }
-    }
-}
-
-#[no_mangle]
-pub static mut paging_aperture_host_manifest_find_success: u64 = 1;
-#[no_mangle]
-pub static mut paging_aperture_host_manifest_find_slot: u64 = 5;
-
-#[no_mangle]
-pub extern "sysv64" fn paging_alias_manifest_find(_page: u64) -> HostApertureManifestResult {
-    // SAFETY: deterministic host-test inputs; two integer eightbytes return
-    // the success and slot values in RAX and RDX as required by the ABI.
-    unsafe {
-        HostApertureManifestResult {
-            success: core::ptr::read_volatile(
-                core::ptr::addr_of!(paging_aperture_host_manifest_find_success)
-            ),
-            value: core::ptr::read_volatile(
-                core::ptr::addr_of!(paging_aperture_host_manifest_find_slot)
-            ),
-        }
-    }
-}
-
 // Host fixtures for the direct-map plan and resolver calls.
-#[no_mangle]
 pub static mut page_allocator_host_direct_plan_status: u32 = 0;
-#[no_mangle]
 pub static mut page_allocator_host_direct_plan_alias: u64 = 0xFFFF_8000_0000_9000;
-#[no_mangle]
 pub static mut page_allocator_host_direct_plan_info: u64 = 0;
-#[no_mangle]
 pub static mut page_allocator_host_direct_plan_physical: u64 = 0;
-#[no_mangle]
 pub static mut page_allocator_host_direct_plan_length: u64 = 0;
 
 #[no_mangle]
@@ -386,7 +277,6 @@ pub extern "sysv64" fn direct_map_resolve_table(_page: u64, _context: u64) -> u6
     0xFFFF_8000_0000_1000
 }
 
-#[no_mangle]
 pub static mut page_allocator_host_reclamation_allowed: u32 = 1;
 
 #[no_mangle]
@@ -438,11 +328,8 @@ struct HostSpaceInfo {
 
 #[no_mangle]
 pub static mut paging_global_mutation_lock: u64 = 0;
-#[no_mangle]
 pub static mut page_allocator_host_root_register_status: u32 = 0;
-#[no_mangle]
 pub static mut page_allocator_host_root_unregister_status: u32 = 0;
-#[no_mangle]
 pub static mut page_allocator_host_root_validate_result: u32 = 1;
 
 #[no_mangle]
@@ -527,7 +414,7 @@ pub extern "sysv64" fn paging_root_set_unregister_inactive(
 }
 
 #[no_mangle]
-pub extern "sysv64" fn page_allocator_host_validate_root_set(set_address: u64) -> u32 {
+pub extern "sysv64" fn paging_root_set_validate_locked(set_address: u64) -> u32 {
     // SAFETY: validate only while the modeled global mutation lock is owned.
     unsafe {
         if paging_global_lock_is_owned()!=1 || set_address==0 || set_address&7!=0 { return 0; }

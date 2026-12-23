@@ -33,23 +33,10 @@ pub const MAX_NODES: u32 = 512;
 const EXT4_FD_NODE_OFFSET: u64 = 24;
 const EXT4_FD_DIR_NODE_OFFSET: u64 = 0;
 
-#[repr(C)]
-struct PathResult {
-    value: i64,
-    status: u64,
-}
+use crate::fs::ext4_path;
+use crate::fs::ext4_permissions::ext4_node_permission;
 
-extern "sysv64" {
-    fn ext4_root_path_lookup(address: u64, dirfd: i32, flags: u32) -> PathResult;
-    fn ext4_node_permission(node: *const u8, requested: u32, real_ids: u32) -> i64;
-}
-
-extern "C" {
-    static mut ext4_namespace: u8;
-    static mut kernel_user_cwd_node: u64;
-    static mut kernel_user_ext4_files:
-        [u8; fd_table::EXT4_FD_COUNT * fd_table::EXT4_FD_SIZE];
-}
+use crate::storage::{ext4_namespace, kernel_user_cwd_node, kernel_user_ext4_files};
 
 #[inline]
 fn namespace_pointer() -> *const u8 {
@@ -112,16 +99,6 @@ const fn path_lookup_flags(flags: u32) -> u32 {
 #[inline]
 const fn permission_uses_real_ids(flags: u32) -> u32 {
     if flags & AT_EACCESS == 0 { 1 } else { 0 }
-}
-
-/// Map the ext4 path resolver's two-register result into a row or Linux errno.
-fn path_lookup_result(result: PathResult) -> Result<u64, i64> {
-    match result.status {
-        0 if result.value != 0 => Ok(result.value as u64),
-        0 | 1 => Err(ERRNO_EIO),
-        2 => Err(result.value),
-        _ => Err(ERRNO_EIO),
-    }
 }
 
 /// Resolve the ext4 file or directory row selected by an open descriptor.
@@ -260,7 +237,6 @@ pub(super) fn access_common(path: u64, dirfd: i32, mode: u32, flags: u32) -> i64
         }
     }
 
-    #[cfg(not(test))]
     let of_target = |found| {
         use super::own_files::Target;
         match found {
@@ -270,24 +246,19 @@ pub(super) fn access_common(path: u64, dirfd: i32, mode: u32, flags: u32) -> i64
             Ok(Target::Disk(row)) => check_node(row, mode, real_ids),
         }
     };
-    #[cfg(not(test))]
     if let Some(found) = super::own_files::lookup(dirfd, path).filter(|_| flags & AT_SYMLINK_NOFOLLOW == 0) {
         return of_target(found);
     }
-    #[cfg(not(test))]
     if let Some(node) = super::devices::lookup(dirfd, path) {
         return node.permission(mode);
     }
-    #[cfg(not(test))]
     if let Some(found) = super::system_files::lookup(dirfd, path, flags & AT_SYMLINK_NOFOLLOW == 0) {
         return found.map_or_else(|error| error, |row| super::system_files::permission(row, mode));
     }
     // SAFETY: the resolver copies and validates the user path and checks each
     // traversed directory using the credential selector encoded in flags.
-    let resolved = unsafe { ext4_root_path_lookup(path, dirfd, path_lookup_flags(flags)) };
-    match path_lookup_result(resolved) {
+    match unsafe { ext4_path::resolve(path, dirfd, path_lookup_flags(flags)) } {
         Ok(row) => check_node(row, mode, real_ids),
-        #[cfg(not(test))]
         Err(ERRNO_ENOENT) if flags & AT_SYMLINK_NOFOLLOW == 0 => {
             super::own_files::behind_link(dirfd, path).map_or(ERRNO_ENOENT, of_target)
         }
@@ -377,25 +348,5 @@ mod tests {
         assert_eq!(fd_row_layout(fd_table::FD_EVENTFD), Err(ERRNO_EOPNOTSUPP));
         assert_eq!(fd_row_layout(fd_table::FD_PIPE_READ), Err(ERRNO_EOPNOTSUPP));
         assert_eq!(fd_row_layout(fd_table::FD_CONSOLE as u32), Err(ERRNO_EOPNOTSUPP));
-    }
-
-    #[test]
-    fn path_lookup_status_preserves_linux_errno_mapping() {
-        assert_eq!(
-            path_lookup_result(PathResult { value: 0x1234, status: 0 }),
-            Ok(0x1234)
-        );
-        assert_eq!(
-            path_lookup_result(PathResult { value: 0, status: 0 }),
-            Err(ERRNO_EIO)
-        );
-        assert_eq!(
-            path_lookup_result(PathResult { value: 0, status: 1 }),
-            Err(ERRNO_EIO)
-        );
-        assert_eq!(
-            path_lookup_result(PathResult { value: ERRNO_ENOENT, status: 2 }),
-            Err(ERRNO_ENOENT)
-        );
     }
 }

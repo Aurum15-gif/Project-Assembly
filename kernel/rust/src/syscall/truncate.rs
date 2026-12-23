@@ -14,21 +14,11 @@ const NODE_KIND_DIRECTORY: u32 = 2;
 const EXT4_FD_IN_USE_OFFSET: usize = 12;
 const EXT4_FD_NODE_OFFSET: usize = 24;
 
-#[repr(C)]
-struct PathResult {
-    value: i64,
-    status: u64,
-}
+use crate::fs::ext4_path;
+use crate::fs::ext4_permissions::ext4_node_permission;
+use crate::fs::ext4_user::ext4_user_resize_file;
 
-extern "sysv64" {
-    fn ext4_root_path_lookup(address: u64, dirfd: i32, flags: u32) -> PathResult;
-    fn ext4_node_permission(node: *const u8, requested: u32, real_ids: u32) -> i64;
-    fn ext4_user_resize_file(row: u64, size: usize) -> i64;
-}
-
-extern "C" {
-    static mut kernel_user_ext4_files: [u8; fd_table::EXT4_FD_COUNT * fd_table::EXT4_FD_SIZE];
-}
+use crate::storage::kernel_user_ext4_files;
 
 #[inline]
 fn checked_size(length: u64) -> Result<usize, i64> {
@@ -36,16 +26,6 @@ fn checked_size(length: u64) -> Result<usize, i64> {
         return Err(ERRNO_EINVAL);
     }
     Ok(length as usize)
-}
-
-#[inline]
-fn lookup_result(result: PathResult) -> Result<u64, i64> {
-    match result.status {
-        0 if result.value != 0 => Ok(result.value as u64),
-        0 | 1 => Err(ERRNO_EIO),
-        2 => Err(result.value),
-        _ => Err(ERRNO_EIO),
-    }
 }
 
 #[inline]
@@ -143,10 +123,9 @@ pub extern "sysv64" fn kernel_user_truncate(path: u64, length: u64) -> i64 {
         Err(error) => return error,
     };
 
-    // SAFETY: ext4_root_path_lookup validates the user path before reading it
+    // SAFETY: the resolver validates the user path before reading it
     // and returns a pinned namespace row while syscall entry is serialized.
-    let result = unsafe { ext4_root_path_lookup(path, AT_FDCWD, FOLLOW_FINAL_PATH) };
-    let row = match lookup_result(result) {
+    let row = match unsafe { ext4_path::resolve(path, AT_FDCWD, FOLLOW_FINAL_PATH) } {
         Ok(value) => value,
         Err(error) => return error,
     };
@@ -203,15 +182,6 @@ mod tests {
         assert_eq!(checked_size(i64::MAX as u64), Ok(i64::MAX as usize));
         assert_eq!(checked_size(1u64 << 63), Err(ERRNO_EINVAL));
         assert_eq!(checked_size(u64::MAX), Err(ERRNO_EINVAL));
-    }
-
-    #[test]
-    fn path_lookup_preserves_ext4_error_mapping() {
-        assert_eq!(lookup_result(PathResult { value: 0x1234, status: 0 }), Ok(0x1234));
-        assert_eq!(lookup_result(PathResult { value: 0, status: 0 }), Err(ERRNO_EIO));
-        assert_eq!(lookup_result(PathResult { value: 0, status: 1 }), Err(ERRNO_EIO));
-        assert_eq!(lookup_result(PathResult { value: -2, status: 2 }), Err(-2));
-        assert_eq!(lookup_result(PathResult { value: 0, status: 99 }), Err(ERRNO_EIO));
     }
 
     #[test]

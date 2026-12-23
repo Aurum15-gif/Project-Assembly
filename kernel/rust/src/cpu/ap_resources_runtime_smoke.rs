@@ -47,34 +47,13 @@ const ZERO_WAS_ALLOWED: u32 = 15;
 const ZERO_ERROR_INVALID: u32 = 16;
 const ACCESS_REBASE_FAILED: u32 = 17;
 
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-struct AllocatorInfo {
-    flags: u32, last_error: u32, free_range_count: u32, free_range_capacity: u32,
-    owner_count: u32, owner_capacity: u32, total_pages: u64, free_pages: u64,
-    owned_pages: u64, free_ranges_pointer: u64, owners_pointer: u64, generation: u64,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-struct OwnerRange {
-    base: u64, page_count: u64, owner_id: u32, flags: u32,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-struct AccessInfo {
-    flags: u32, last_error: u32, mapping_count: u32, mapping_capacity: u32,
-    mappings_pointer: u64, allocator_generation: u64, virtual_address_bits: u32,
-    reserved: u32,
-}
+use crate::mm::records::{PageAccessInfo, PageAllocatorInfo, PageOwnerRange};
 
 const _: () = {
     assert!(size_of::<ResourceRecord>() == RECORD_BYTES as usize);
     assert!(size_of::<Request>() == REQUEST_BYTES as usize);
-    assert!(size_of::<AllocatorInfo>() == ALLOCATOR_BYTES as usize);
-    assert!(size_of::<OwnerRange>() == 24);
-    assert!(size_of::<AccessInfo>() == ACCESS_BYTES as usize);
+    assert!(size_of::<PageAllocatorInfo>() == ALLOCATOR_BYTES as usize);
+    assert!(size_of::<PageAccessInfo>() == ACCESS_BYTES as usize);
 };
 
 fn extent(address: u64, bytes: u64, alignment: u64) -> bool {
@@ -111,12 +90,12 @@ unsafe fn write<T: Copy>(address: u64, value: T) {
     unsafe { core::ptr::write_volatile(address as *mut T, value) }
 }
 
-fn totals_valid(info: &AllocatorInfo) -> bool {
+fn totals_valid(info: &PageAllocatorInfo) -> bool {
     info.free_pages.checked_add(info.owned_pages) == Some(info.total_pages)
 }
 
 fn snapshot_unchanged(
-    info: &AllocatorInfo, free: u64, owned: u64, total: u64, generation: u64,
+    info: &PageAllocatorInfo, free: u64, owned: u64, total: u64, generation: u64,
     free_count: u32, owner_count: u32,
 ) -> bool {
     info.free_pages == free && info.owned_pages == owned && info.total_pages == total
@@ -129,14 +108,14 @@ unsafe fn owner_matches(
 ) -> bool {
     let Some(address) = owners.checked_add(u64::from(index) * 24) else { return false; };
     // SAFETY: allocator owner table was checked against its full capacity.
-    let row: OwnerRange = unsafe { read(address) };
+    let row: PageOwnerRange = unsafe { read(address) };
     row.base == base && row.page_count == pages
         && row.owner_id == owner_id && row.flags == OWNER_VALID
 }
 
 unsafe fn access_matches(address: u64, mappings: u64, generation: u64) -> bool {
     // SAFETY: the complete PAGE_ACCESS_INFO extent was checked by the caller.
-    let info: AccessInfo = unsafe { read(address) };
+    let info: PageAccessInfo = unsafe { read(address) };
     info.flags == ACCESS_VALID && info.last_error == 0 && info.mapping_count == 0
         && info.mapping_capacity == MAX_MAPPINGS && info.mappings_pointer == mappings
         && info.allocator_generation == generation
@@ -148,10 +127,7 @@ use crate::cpu::ap_resources_allocate::kernel::ap_trampoline_resources_allocate;
 use crate::serial::hardware::arch_serial_write;
 
 #[cfg(target_os = "none")]
-extern "sysv64" {
-    fn paging_global_lock_try_acquire() -> u32;
-    fn paging_global_lock_release();
-}
+use crate::mm::paging_smp_lock::{paging_global_lock_release, paging_global_lock_try_acquire};
 
 /// Take the paging lock, if interrupts are off.
 #[cfg(target_os = "none")]
@@ -198,7 +174,7 @@ unsafe fn release_and_reconcile(
     if *ownership & 3 != 0 {
         // SAFETY: record and allocator are stable while the mutation lock is held.
         let mut rec: ResourceRecord = unsafe { read(record_address) };
-        let info: AllocatorInfo = unsafe { read(allocator) };
+        let info: PageAllocatorInfo = unsafe { read(allocator) };
         rec.state = RESOURCE_ROLLBACK;
         rec.last_error = ALLOC_ROLLBACK;
         rec.rollback_error = info.last_error;
@@ -209,7 +185,7 @@ unsafe fn release_and_reconcile(
                 access_address, mappings, MAX_MAPPINGS, allocator, width,
             )
         };
-        let info: AllocatorInfo = unsafe { read(allocator) };
+        let info: PageAllocatorInfo = unsafe { read(allocator) };
         if initialized == 0
             || !unsafe { access_matches(access_address, mappings, info.generation) }
         {
@@ -253,7 +229,7 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_runtime_smoke(
     }
 
     // SAFETY: allocator header is a complete aligned ABI object.
-    let initial: AllocatorInfo = unsafe { read(allocator) };
+    let initial: PageAllocatorInfo = unsafe { read(allocator) };
     if initial.flags != 1 || initial.free_range_capacity == 0
         || initial.free_range_capacity > MAX_FREE
         || initial.free_range_count > initial.free_range_capacity
@@ -312,7 +288,7 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_runtime_smoke(
     serial(b"Project Rust: AP smoke lock acquired\r\n\0");
 
     // Snapshot allocator counters only after serialization is established.
-    let before: AllocatorInfo = unsafe { read(allocator) };
+    let before: PageAllocatorInfo = unsafe { read(allocator) };
     let free_pages = before.free_pages;
     let owned_pages = before.owned_pages;
     let total_pages = before.total_pages;
@@ -335,7 +311,7 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_runtime_smoke(
         {
             result = RECORD_MUTATED;
         } else {
-            let after: AllocatorInfo = unsafe { read(allocator) };
+            let after: PageAllocatorInfo = unsafe { read(allocator) };
             if !snapshot_unchanged(
                 &after, free_pages, owned_pages, total_pages, generation, free_count, owner_count,
             ) { result = ALLOCATOR_MUTATED; }
@@ -368,7 +344,7 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_runtime_smoke(
 
     if result == 0 {
         rec = unsafe { read(record_address) };
-        let current: AllocatorInfo = unsafe { read(allocator) };
+        let current: PageAllocatorInfo = unsafe { read(allocator) };
         let Some(expected_generation) = generation.checked_add(2) else {
             result = ACCOUNTING_INVALID;
             return unsafe {
@@ -414,7 +390,7 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_runtime_smoke(
         } else {
             ownership |= 8;
             serial(b"Project Rust: empty access registry initialized\r\n\0");
-            let current: AllocatorInfo = unsafe { read(allocator) };
+            let current: PageAllocatorInfo = unsafe { read(allocator) };
             if !unsafe { access_matches(access_address, mappings, current.generation) } {
                 result = ACCESS_REGISTRY_INVALID;
             }
@@ -431,7 +407,7 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_runtime_smoke(
         if denied != 0 {
             result = ZERO_WAS_ALLOWED;
         } else {
-            let access: AccessInfo = unsafe { read(access_address) };
+            let access: PageAccessInfo = unsafe { read(access_address) };
             if access.last_error != ACCESS_NOT_MAPPED || access.mapping_count != 0 {
                 result = ZERO_ERROR_INVALID;
             } else {
@@ -451,7 +427,7 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_runtime_smoke(
         if denied != 0 {
             result = ZERO_WAS_ALLOWED;
         } else {
-            let access: AccessInfo = unsafe { read(access_address) };
+            let access: PageAccessInfo = unsafe { read(access_address) };
             if access.last_error != ACCESS_NOT_MAPPED || access.mapping_count != 0 {
                 result = ZERO_ERROR_INVALID;
             } else {
@@ -462,7 +438,7 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_runtime_smoke(
 
     if result == 0 {
         rec = unsafe { read(record_address) };
-        let current: AllocatorInfo = unsafe { read(allocator) };
+        let current: PageAllocatorInfo = unsafe { read(allocator) };
         if generation.checked_add(2) != Some(current.generation)
             || rec.allocator_generation != current.generation
             || owner_count.checked_add(2) != Some(current.owner_count)
@@ -492,7 +468,7 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_runtime_smoke(
     }
 
     if result == 0 {
-        let current: AllocatorInfo = unsafe { read(allocator) };
+        let current: PageAllocatorInfo = unsafe { read(allocator) };
         if current.free_pages != free_pages || current.owned_pages != owned_pages
             || current.total_pages != total_pages
             || generation.checked_add(4) != Some(current.generation)
@@ -555,11 +531,11 @@ mod tests {
 
     #[test]
     fn runtime_smoke_checks_allocator_aggregate_accounting() {
-        let valid = AllocatorInfo {
-            total_pages: 32, free_pages: 29, owned_pages: 3, ..AllocatorInfo::default()
+        let valid = PageAllocatorInfo {
+            total_pages: 32, free_pages: 29, owned_pages: 3, ..PageAllocatorInfo::default()
         };
         assert!(totals_valid(&valid));
-        let invalid = AllocatorInfo { owned_pages: 2, ..valid };
+        let invalid = PageAllocatorInfo { owned_pages: 2, ..valid };
         assert!(!totals_valid(&invalid));
     }
 }

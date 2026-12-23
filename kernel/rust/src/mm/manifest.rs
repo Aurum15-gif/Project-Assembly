@@ -175,9 +175,7 @@ impl<'a> Manifest<'a> {
 
 #[cfg(target_os = "none")]
 unsafe fn inspect(read: impl FnOnce(Manifest<'_>) -> Option<u64>) -> ManifestResult {
-    extern "sysv64" {
-        fn paging_global_lock_is_owned() -> u32;
-    }
+    use crate::mm::paging_smp_lock::paging_global_lock_is_owned;
     let (slots, count) = storage();
     let state = ready_word().load(Ordering::Acquire);
     // SAFETY: the ownership helper only reads the calling CPU's lock state.

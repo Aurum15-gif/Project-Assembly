@@ -599,7 +599,6 @@ where R: FnMut(u64, u64) -> bool, W: FnMut(u64, u64) -> bool
         return terminal.control(request, frame.rdx, caller, user, session_of);
     }
     if request == FIONREAD {
-        #[cfg(not(test))]
         if state & fd_table::FD_SOCKET != 0 {
             return user.put(frame.rdx, super::sockets::waiting(state)?);
         }
@@ -637,7 +636,6 @@ fn session_of(group: u32) -> Option<u32> {
 }
 
 /// `ioctl`.
-#[cfg(not(test))]
 pub fn ioctl(frame: &IrqFrame) -> i64 {
     use super::plan_query::{kernel_user_range_readable, kernel_user_range_writable};
     let state = fd_table::kernel_user_fd_state_impl(u64::from(frame.rdi as u32));
@@ -671,7 +669,6 @@ pub(crate) fn reset() {
 }
 
 #[cfg(not(any(test, target_os = "none")))]
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_terminal_reset() {
     reset();
 }
@@ -698,7 +695,6 @@ pub(crate) fn take_signals() -> (u32, u64) {
 }
 
 /// Opening the terminal gives it to a session leader without one.
-#[cfg(not(test))]
 pub(super) fn opened() {
     let caller = caller();
     let terminal = terminal();
@@ -714,7 +710,6 @@ pub(crate) fn vhangup() -> Option<u32> {
 }
 
 /// Whether the terminal controls the calling process.
-#[cfg(not(test))]
 pub(super) fn controls_caller() -> bool {
     let session = terminal().session;
     session != 0 && session == caller().session
@@ -743,7 +738,6 @@ pub(crate) fn poll() -> bool {
     any
 }
 
-#[cfg(not(test))]
 extern "sysv64" {
     fn arch_serial_write_bytes(data: *const u8, count: usize);
 }
@@ -752,7 +746,6 @@ extern "sysv64" {
 ///
 /// # Safety
 /// The process may read all `count` bytes at `buffer`.
-#[cfg(not(test))]
 pub(super) unsafe fn write(buffer: u64, count: u64) {
     let terminal = terminal();
     let mut line = [0u8; 128];
@@ -781,7 +774,6 @@ pub(super) unsafe fn write(buffer: u64, count: u64) {
 ///
 /// # Safety
 /// The process may write all `count` bytes at `buffer`.
-#[cfg(not(test))]
 pub(super) unsafe fn read(fd: u64, buffer: u64, count: u64) -> i64 {
     if count == 0 {
         return 0;

@@ -1,6 +1,6 @@
 //! Transactional physical-page extent claims.
 
-use core::mem::{offset_of, size_of};
+use core::mem::size_of;
 
 const PAGE_SHIFT: u32 = 12;
 const PAGE_SIZE: u64 = 1 << PAGE_SHIFT;
@@ -26,43 +26,16 @@ struct FreeRange {
     page_count: u64,
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-struct OwnerRange {
-    base: u64,
-    page_count: u64,
-    owner_id: u32,
-    flags: u32,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-struct AllocatorInfo {
-    flags: u32,
-    last_error: u32,
-    free_range_count: u32,
-    free_range_capacity: u32,
-    owner_count: u32,
-    owner_capacity: u32,
-    total_pages: u64,
-    free_pages: u64,
-    owned_pages: u64,
-    free_ranges_pointer: u64,
-    owners_pointer: u64,
-    generation: u64,
-}
+use crate::mm::records::{PageAllocatorInfo, PageOwnerRange};
 
 const _: () = {
     assert!(size_of::<FreeRange>() == 16);
-    assert!(size_of::<OwnerRange>() == 24);
-    assert!(size_of::<AllocatorInfo>() == 72);
-    assert!(offset_of!(AllocatorInfo, generation) == 64);
 };
 
+use crate::mm::paging_smp_lock::{
+    paging_global_lock_is_owned, paging_global_lock_release, paging_global_lock_try_acquire,
+};
 extern "sysv64" {
-    fn paging_global_lock_is_owned() -> u32;
-    fn paging_global_lock_try_acquire() -> u32;
-    fn paging_global_lock_release();
     fn paging_smp_reclamation_allowed() -> u32;
 }
 
@@ -79,7 +52,7 @@ unsafe fn claim(
     owner_id: u32,
 ) -> Result<(), u32> {
     // SAFETY: the public ABI validates this record's alignment and extent.
-    let mut info = unsafe { core::ptr::read(info_address as *const AllocatorInfo) };
+    let mut info = unsafe { core::ptr::read(info_address as *const PageAllocatorInfo) };
     if info.flags != FLAG_VALID {
         return Err(ERROR_INPUT);
     }
@@ -135,7 +108,7 @@ unsafe fn claim(
         .checked_mul(size_of::<FreeRange>() as u64)
         .ok_or(ERROR_OVERFLOW)?;
     let owner_bytes = u64::from(info.owner_capacity)
-        .checked_mul(size_of::<OwnerRange>() as u64)
+        .checked_mul(size_of::<PageOwnerRange>() as u64)
         .ok_or(ERROR_OVERFLOW)?;
     if !readable_span(info.free_ranges_pointer, free_bytes, 8)
         || !readable_span(info.owners_pointer, owner_bytes, 8)
@@ -202,7 +175,7 @@ unsafe fn claim(
         return Err(ERROR_NOT_FREE);
     };
 
-    let owners = info.owners_pointer as *const OwnerRange;
+    let owners = info.owners_pointer as *const PageOwnerRange;
     let mut owner_sum = 0u64;
     for index in 0..info.owner_count {
         // SAFETY: the complete owner-table capacity span was checked above.
@@ -236,7 +209,7 @@ unsafe fn claim(
         return Err(ERROR_CAPACITY);
     }
     let owner_slot_bytes = u64::from(info.owner_count)
-        .checked_mul(size_of::<OwnerRange>() as u64)
+        .checked_mul(size_of::<PageOwnerRange>() as u64)
         .ok_or(ERROR_OVERFLOW)?;
     let owner_slot = info.owners_pointer
         .checked_add(owner_slot_bytes)
@@ -305,8 +278,8 @@ unsafe fn claim(
     // SAFETY: owner_slot is inside the validated owner-table capacity.
     unsafe {
         core::ptr::write(
-            owner_slot as *mut OwnerRange,
-            OwnerRange {
+            owner_slot as *mut PageOwnerRange,
+            PageOwnerRange {
                 base,
                 page_count: pages,
                 owner_id,
@@ -320,7 +293,7 @@ unsafe fn claim(
     info.generation = new_generation;
     info.last_error = ERROR_NONE;
     // SAFETY: the allocator header was validated by the exported entry point.
-    unsafe { core::ptr::write(info_address as *mut AllocatorInfo, info) };
+    unsafe { core::ptr::write(info_address as *mut PageAllocatorInfo, info) };
     Ok(())
 }
 
@@ -333,14 +306,13 @@ unsafe fn claim(
 /// # Safety
 /// The allocator header and its complete free/owner table capacities must be
 /// readable and writable, remain resident, and not overlap unrelated storage.
-#[no_mangle]
 pub unsafe extern "sysv64" fn page_allocator_claim(
     info: u64,
     base: u64,
     pages: u64,
     owner_id: u32,
 ) -> u32 {
-    if !readable_span(info, size_of::<AllocatorInfo>() as u64, 8) {
+    if !readable_span(info, size_of::<PageAllocatorInfo>() as u64, 8) {
         return 0;
     }
     // SAFETY: the allocator header passed the public ABI alignment/extent check.
@@ -355,7 +327,6 @@ pub unsafe extern "sysv64" fn page_allocator_claim(
         }
     }
 }
-
 
 fn overlaps(a_start: u64, a_end: u64, b_start: u64, b_end: u64) -> bool {
     a_start < b_end && b_start < a_end
@@ -372,7 +343,6 @@ fn overlaps(a_start: u64, a_end: u64, b_start: u64, b_end: u64) -> bool {
 /// # Safety
 /// The allocator and metadata tables must remain resident and stable under the
 /// caller-owned mutation lock; output must address one writable aligned qword.
-#[no_mangle]
 pub unsafe extern "sysv64" fn page_allocator_allocate(
     info_address: u64,
     pages: u64,
@@ -380,11 +350,11 @@ pub unsafe extern "sysv64" fn page_allocator_allocate(
     owner_id: u32,
     output: u64,
 ) -> u32 {
-    if !readable_span(info_address, size_of::<AllocatorInfo>() as u64, 8) {
+    if !readable_span(info_address, size_of::<PageAllocatorInfo>() as u64, 8) {
         return 0;
     }
     // SAFETY: the header passed the public ABI alignment and extent check.
-    let info = unsafe { core::ptr::read(info_address as *const AllocatorInfo) };
+    let info = unsafe { core::ptr::read(info_address as *const PageAllocatorInfo) };
     let fail = |error: u32| -> u32 {
         // SAFETY: last_error is within the validated allocator header.
         unsafe {
@@ -425,7 +395,7 @@ pub unsafe extern "sysv64" fn page_allocator_allocate(
         return fail(ERROR_OVERFLOW);
     };
 
-    let Some(info_end) = info_address.checked_add(size_of::<AllocatorInfo>() as u64) else {
+    let Some(info_end) = info_address.checked_add(size_of::<PageAllocatorInfo>() as u64) else {
         return fail(ERROR_OVERFLOW);
     };
     if overlaps(output, output_end, info_address, info_end) {
@@ -468,7 +438,7 @@ pub unsafe extern "sysv64" fn page_allocator_allocate(
         return fail(ERROR_LEDGER);
     }
     let Some(owner_bytes) = u64::from(info.owner_capacity)
-        .checked_mul(size_of::<OwnerRange>() as u64) else {
+        .checked_mul(size_of::<PageOwnerRange>() as u64) else {
         return fail(ERROR_OVERFLOW);
     };
     let Some(owners_end) = info.owners_pointer.checked_add(owner_bytes) else {
@@ -559,7 +529,6 @@ pub unsafe extern "sysv64" fn page_allocator_allocate(
     1
 }
 
-
 const ERROR_NOT_OWNED: u32 = 7;
 const ERROR_OWNER_MISMATCH: u32 = 8;
 
@@ -577,18 +546,17 @@ fn intervals_overlap(a_start: u64, a_end: u64, b_start: u64, b_end: u64) -> bool
 /// # Safety
 /// The allocator header and complete free/owner table capacities must remain
 /// resident, readable and writable under the caller-owned mutation lock.
-#[no_mangle]
 pub unsafe extern "sysv64" fn page_allocator_release(
     info_address: u64,
     base: u64,
     pages: u64,
     expected_owner: u32,
 ) -> u32 {
-    if !readable_span(info_address, size_of::<AllocatorInfo>() as u64, 8) {
+    if !readable_span(info_address, size_of::<PageAllocatorInfo>() as u64, 8) {
         return 0;
     }
     // SAFETY: the public ABI validates the complete allocator header.
-    let mut info = unsafe { core::ptr::read(info_address as *const AllocatorInfo) };
+    let mut info = unsafe { core::ptr::read(info_address as *const PageAllocatorInfo) };
     let fail = |error: u32| -> u32 {
         // SAFETY: last_error is inside the validated allocator header.
         unsafe {
@@ -654,7 +622,7 @@ pub unsafe extern "sysv64" fn page_allocator_release(
         return fail(ERROR_OVERFLOW);
     };
     let Some(owner_bytes) = u64::from(info.owner_capacity)
-        .checked_mul(size_of::<OwnerRange>() as u64) else {
+        .checked_mul(size_of::<PageOwnerRange>() as u64) else {
         return fail(ERROR_OVERFLOW);
     };
     if !readable_span(info.free_ranges_pointer, free_bytes, 8)
@@ -677,7 +645,7 @@ pub unsafe extern "sysv64" fn page_allocator_release(
     };
 
     let free_rows = info.free_ranges_pointer as *mut FreeRange;
-    let owner_rows = info.owners_pointer as *mut OwnerRange;
+    let owner_rows = info.owners_pointer as *mut PageOwnerRange;
     let mut free_sum = 0u64;
     let mut previous_free_end = 0u64;
 
@@ -715,7 +683,7 @@ pub unsafe extern "sysv64" fn page_allocator_release(
     // Validate every owner row; reject owner-owner and owner-free overlap,
     // reconcile the owned-page sum, and find exactly one containing owner.
     let mut owner_sum = 0u64;
-    let mut target: Option<(usize, OwnerRange, u64)> = None;
+    let mut target: Option<(usize, PageOwnerRange, u64)> = None;
     for index in 0..info.owner_count {
         // SAFETY: owner index is within the validated table capacity.
         let row = unsafe { core::ptr::read(owner_rows.add(index as usize)) };
@@ -953,7 +921,7 @@ pub unsafe extern "sysv64" fn page_allocator_release(
         unsafe {
             core::ptr::write(
                 owner_rows.add(owner_index),
-                OwnerRange {
+                PageOwnerRange {
                     base: owner.base,
                     page_count: (base - owner.base) >> PAGE_SHIFT,
                     owner_id: owner.owner_id,
@@ -962,7 +930,7 @@ pub unsafe extern "sysv64" fn page_allocator_release(
             );
             core::ptr::write(
                 owner_rows.add(owner_index + 1),
-                OwnerRange {
+                PageOwnerRange {
                     base: end,
                     page_count: (owner_end - end) >> PAGE_SHIFT,
                     owner_id: owner.owner_id,
@@ -978,10 +946,9 @@ pub unsafe extern "sysv64" fn page_allocator_release(
     info.generation += 1;
     info.last_error = ERROR_NONE;
     // SAFETY: allocator header extent passed validation before any mutation.
-    unsafe { core::ptr::write(info_address as *mut AllocatorInfo, info) };
+    unsafe { core::ptr::write(info_address as *mut PageAllocatorInfo, info) };
     1
 }
-
 
 const OWNER_GENERIC: u32 = 5;
 const OWNER_DRIVER: u32 = 4;
@@ -998,12 +965,12 @@ struct AllocatorSmokeSnapshot {
     owner_count: u32,
 }
 
-unsafe fn smoke_read_info(info_address: u64) -> Option<AllocatorInfo> {
-    if !readable_span(info_address, size_of::<AllocatorInfo>() as u64, 8) {
+unsafe fn smoke_read_info(info_address: u64) -> Option<PageAllocatorInfo> {
+    if !readable_span(info_address, size_of::<PageAllocatorInfo>() as u64, 8) {
         return None;
     }
     // SAFETY: the smoke caller pins the allocator header for its full call.
-    Some(unsafe { core::ptr::read_volatile(info_address as *const AllocatorInfo) })
+    Some(unsafe { core::ptr::read_volatile(info_address as *const PageAllocatorInfo) })
 }
 
 unsafe fn smoke_snapshot_matches(
@@ -1087,17 +1054,17 @@ unsafe fn smoke_last_owner_matches(info_address: u64, base: u64) -> bool {
         return false;
     }
     let Some(offset) = u64::from(info.owner_count - 1)
-        .checked_mul(size_of::<OwnerRange>() as u64) else {
+        .checked_mul(size_of::<PageOwnerRange>() as u64) else {
         return false;
     };
     let Some(address) = info.owners_pointer.checked_add(offset) else {
         return false;
     };
-    if !readable_span(address, size_of::<OwnerRange>() as u64, 8) {
+    if !readable_span(address, size_of::<PageOwnerRange>() as u64, 8) {
         return false;
     }
     // SAFETY: the last owner row is inside the validated owner-table prefix.
-    let owner = unsafe { core::ptr::read_volatile(address as *const OwnerRange) };
+    let owner = unsafe { core::ptr::read_volatile(address as *const PageOwnerRange) };
     owner.base == base
         && owner.page_count == 2
         && owner.owner_id == OWNER_GENERIC
@@ -1262,11 +1229,10 @@ unsafe fn allocator_runtime_smoke_locked(
 /// The allocator and its complete metadata tables must remain resident. The
 /// caller must enter with interrupts disabled; this routine acquires the shared
 /// mutation lock and releases it before returning.
-#[no_mangle]
 pub unsafe extern "sysv64" fn page_allocator_runtime_smoke(
     info_address: u64,
 ) -> u32 {
-    if !readable_span(info_address, size_of::<AllocatorInfo>() as u64, 8) {
+    if !readable_span(info_address, size_of::<PageAllocatorInfo>() as u64, 8) {
         return 1;
     }
     // SAFETY: the ABI header span was checked and the caller pins the record.

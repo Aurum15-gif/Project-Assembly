@@ -1,7 +1,7 @@
 //! Read-only preflight for mapping one 4-KiB or 2-MiB page.
 //!
-//! The planner validates the edit context and request, checks the guard and
-//! aperture registries, asks the target validator about the exact page, then
+//! The planner validates the edit context and request, checks the guard
+//! registry, asks the target validator about the exact page, then
 //! walks the target root to find the first missing table or the empty leaf
 //! slot, aggregating ancestor RW/US/NX rights. It never allocates, writes a
 //! table entry, changes CR* or touches the TLB; a plan is only a snapshot the
@@ -17,7 +17,6 @@ pub const ERROR_MAP_CONFLICT: u32 = 11;
 pub const ERROR_MAP_PERMISSION: u32 = 12;
 pub const ERROR_MAP_TARGET: u32 = 13;
 pub const ERROR_MAP_CONTEXT: u32 = 14;
-const APERTURE_ERROR_RESERVED: u32 = 53;
 
 pub const MAP_FLAG_WRITE: u32 = 1 << 0;
 pub const MAP_FLAG_USER: u32 = 1 << 1;
@@ -35,8 +34,6 @@ const ENTRY_ADDRESS: u64 = 0x000F_FFFF_FFFF_F000;
 /// The services the planner calls; tests supply fakes.
 pub trait PlanPlatform {
     fn guard_check(&mut self, root: u64, virtual_address: u64, length: u64) -> u32;
-    fn aperture_check(&mut self, root: u64, virtual_address: u64, length: u64) -> u32;
-    fn aperture_authorize(&mut self, edit: u64, virtual_address: u64, physical: u64, flags: u32, length: u64) -> u32;
     /// `target_validator(physical, owner, flags, cookie) == 1`.
     fn target_valid(&mut self, validator: u64, physical: u64, owner: u32, flags: u32, cookie: u64) -> bool;
     /// `table_resolver(table, cookie)`.
@@ -131,13 +128,9 @@ unsafe fn run<P: PlanPlatform>(
         if pa >> bits != 0 || (flags & MAP_FLAG_NX != 0 && info.flags & FLAG_NXE == 0) {
             return Err(ERROR_MAP_CONTEXT);
         }
-        // Guarded ranges and root-scoped aperture reservations.
         check(p.guard_check(root, va, size))?;
-        match p.aperture_check(root, va, size) {
-            0 if edit.reserved != 0 => return Err(ERROR_MAP_CONTEXT),
-            0 => {}
-            APERTURE_ERROR_RESERVED => check(p.aperture_authorize(edit_address, va, pa, flags, size))?,
-            status => return Err(status),
+        if edit.reserved != 0 {
+            return Err(ERROR_MAP_CONTEXT);
         }
         if !p.target_valid(edit.target_validator, pa, edit.target_owner_id, flags, edit.target_cookie) {
             return Err(ERROR_MAP_TARGET);
@@ -251,7 +244,6 @@ pub(crate) use kernel::paging_plan_map_4k;
 pub(crate) mod kernel {
     use super::*;
 
-    use crate::mm::aperture_registry::{paging_aperture_authorize_plan, paging_aperture_check_range};
     use crate::mm::guard_registry::paging_guard_check_range;
 
     type Validator = unsafe extern "sysv64" fn(u64, u32, u32, u64) -> u32;
@@ -262,13 +254,6 @@ pub(crate) mod kernel {
     impl PlanPlatform for Kernel {
         fn guard_check(&mut self, root: u64, virtual_address: u64, length: u64) -> u32 {
             paging_guard_check_range(root, virtual_address, length)
-        }
-        fn aperture_check(&mut self, root: u64, virtual_address: u64, length: u64) -> u32 {
-            paging_aperture_check_range(root, virtual_address, length)
-        }
-        fn aperture_authorize(&mut self, edit: u64, virtual_address: u64, physical: u64, flags: u32, length: u64) -> u32 {
-            // SAFETY: capability check over the validated edit context.
-            unsafe { paging_aperture_authorize_plan(edit, virtual_address, physical, flags, length) }
         }
         fn target_valid(&mut self, validator: u64, physical: u64, owner: u32, flags: u32, cookie: u64) -> bool {
             // SAFETY: a nonzero validator with the documented ABI.
@@ -309,21 +294,12 @@ mod tests {
 
     struct Fake {
         guard: u32,
-        aperture: u32,
-        authorize: u32,
         target_ok: bool,
     }
 
     impl PlanPlatform for Fake {
         fn guard_check(&mut self, _: u64, _: u64, _: u64) -> u32 {
             self.guard
-        }
-        fn aperture_check(&mut self, _: u64, _: u64, _: u64) -> u32 {
-            self.aperture
-        }
-        fn aperture_authorize(&mut self, _: u64, _: u64, _: u64, _: u32, length: u64) -> u32 {
-            assert_eq!(length, 4096);
-            self.authorize
         }
         fn target_valid(&mut self, _: u64, _: u64, owner: u32, _: u32, _: u64) -> bool {
             assert_eq!(owner, 5);
@@ -377,7 +353,7 @@ mod tests {
     }
 
     fn fake() -> Fake {
-        Fake { guard: 0, aperture: 0, authorize: 0, target_ok: true }
+        Fake { guard: 0, target_ok: true }
     }
 
     fn run(w: &World, f: &mut Fake, pa: u64, flags: u32) -> (u32, PagingEditPlan) {
@@ -457,13 +433,8 @@ mod tests {
         let mut f = fake();
         f.guard = 27;
         assert_eq!(run(&w, &mut f, 0x55_5000, 0).0, 27);
-        let mut f = fake();
-        f.aperture = APERTURE_ERROR_RESERVED;
-        assert_eq!(run(&w, &mut f, 0x55_5000, 0).0, 0, "an authorized aperture slot");
-        f.authorize = 54;
-        assert_eq!(run(&w, &mut f, 0x55_5000, 0).0, 54);
         w.edit.reserved = 1;
-        assert_eq!(run(&w, &mut fake(), 0x55_5000, 0).0, ERROR_MAP_CONTEXT, "aperture context without a reservation");
+        assert_eq!(run(&w, &mut fake(), 0x55_5000, 0).0, ERROR_MAP_CONTEXT);
         w.edit.reserved = 0;
         w.info.flags &= !FLAG_NXE;
         assert_eq!(run(&w, &mut fake(), 0x55_5000, MAP_FLAG_NX).0, ERROR_MAP_CONTEXT);

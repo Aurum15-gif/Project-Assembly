@@ -1,16 +1,9 @@
 //! Bounded ext4 logical-to-physical block lookup, the inode record reader and
 //! the four-slot block read cache for the bootstrap reader.
-//!
-//! Every read callback keeps the original register contract: RDI = 4-KiB
-//! aligned destination, RSI = physical block, EAX = 0 on success. The kernel's
-//! NVMe reader also expects the caller's RBX (NVMe BAR0) unchanged, so the
-//! exported entry points capture RBX in naked shims and [`call_read`] restores
-//! it around every callback.
 
-use core::arch::naked_asm;
-
-/// `read_block(RDI = page, RSI = physical block) -> EAX` (0 success).
-pub type ReadFn = unsafe extern "sysv64" fn(*mut u8, u64) -> i32;
+/// Read a physical block of the device with these registers into an aligned
+/// page. Returns 0 on success.
+pub type ReadFn = unsafe extern "sysv64" fn(*mut u8, u64, u64) -> i32;
 
 const INODE_FLAGS: usize = 0x20;
 const INODE_BLOCK: usize = 0x28;
@@ -53,13 +46,12 @@ const _: () = assert!(core::mem::size_of::<InodeReader>() == 56);
 #[repr(C, align(4096))]
 struct Scratch([u8; 4096]);
 
-#[cfg(not(test))]
 static mut EXTENT_SCRATCH: Scratch = Scratch([0; 4096]);
 
 // The kernel has a single BSP caller. Parallel unit tests have separate
 // mock disks but must still serialize access to the one transfer page.
 #[cfg(test)]
-static EXTENT_SCRATCH: std::sync::Mutex<Scratch> = std::sync::Mutex::new(Scratch([0; 4096]));
+static EXTENT_SCRATCH_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn block_size_valid(size: u32) -> bool {
     (1024..=4096).contains(&size) && size.is_power_of_two()
@@ -73,24 +65,6 @@ fn u16_at(bytes: &[u8], offset: usize) -> Option<u16> {
 fn u32_at(bytes: &[u8], offset: usize) -> Option<u32> {
     let raw = bytes.get(offset..offset.checked_add(4)?)?;
     Some(u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]))
-}
-
-/// Call `read` with the caller's RBX restored, as the callers expect.
-///
-/// # Safety
-/// `read` must honor the read callback contract for `page` and `block`.
-#[unsafe(naked)]
-pub unsafe extern "sysv64" fn call_read(page: *mut u8, block: u64, read: ReadFn, rbx: u64) -> i32 {
-    naked_asm!("push rbx", "mov rbx, rcx", "call rdx", "pop rbx", "ret")
-}
-
-/// A read through [`call_read`]; `true` on success.
-///
-/// # Safety
-/// As for [`call_read`].
-unsafe fn read_into(read: ReadFn, page: *mut u8, block: u64, rbx: u64) -> bool {
-    // SAFETY: forwarded caller contract.
-    unsafe { call_read(page, block, read, rbx) == 0 }
 }
 
 /// One validated extent tree node.
@@ -127,13 +101,13 @@ pub unsafe fn map_extent_block(
     block_count: u64,
     block_size: u32,
     read: Option<ReadFn>,
-    rbx: u64,
+    registers: u64,
 ) -> i64 {
     // SAFETY: forwarded caller contract.
-    unsafe { walk(inode, logical, block_count, block_size, read, rbx) }.unwrap_or(MAP_INVALID)
+    unsafe { walk(inode, logical, block_count, block_size, read, registers) }.unwrap_or(MAP_INVALID)
 }
 
-unsafe fn walk(inode: &[u8], logical: u64, blocks: u64, block_size: u32, read: Option<ReadFn>, rbx: u64) -> Option<i64> {
+unsafe fn walk(inode: &[u8], logical: u64, blocks: u64, block_size: u32, read: Option<ReadFn>, registers: u64) -> Option<i64> {
     if u32_at(inode, INODE_FLAGS)? & EXTENTS_FL == 0 || logical > u64::from(u32::MAX) || blocks == 0 {
         return None;
     }
@@ -152,8 +126,7 @@ unsafe fn walk(inode: &[u8], logical: u64, blocks: u64, block_size: u32, read: O
     let mut end: u64 = 1 << 32; // exclusive subtree end
     let mut capacity = ROOT_MAX;
     #[cfg(test)]
-    let mut scratch = EXTENT_SCRATCH.lock().expect("extent scratch lock poisoned");
-    #[cfg(not(test))]
+    let _alone = EXTENT_SCRATCH_LOCK.lock().expect("extent scratch lock poisoned");
     // SAFETY: the scratch page is only touched here, serialized by the caller.
     let scratch = unsafe { &mut *core::ptr::addr_of_mut!(EXTENT_SCRATCH) };
     let mut in_root = true;
@@ -239,7 +212,7 @@ unsafe fn walk(inode: &[u8], logical: u64, blocks: u64, block_size: u32, read: O
         visited += 1;
         depth -= 1;
         // SAFETY: the scratch page is 4-KiB aligned and holds a full block.
-        if !unsafe { read_into(read, scratch.0.as_mut_ptr(), selected, rbx) } {
+        if unsafe { read(scratch.0.as_mut_ptr(), selected, registers) } != 0 {
             return None;
         }
         in_root = false;
@@ -261,7 +234,7 @@ pub unsafe fn read_inode_record(
     read: Option<ReadFn>,
     desc_page: *mut u8,
     inode_page: *mut u8,
-    rbx: u64,
+    registers: u64,
 ) -> Option<usize> {
     reader.disk_block = 0;
     reader.inode_offset = 0;
@@ -308,7 +281,7 @@ pub unsafe fn read_inode_record(
     if gdt != reader.cached_gdt {
         reader.cached_gdt = 0;
         // SAFETY: caller contract on the descriptor page.
-        if !unsafe { read_into(read, desc_page, gdt, rbx) } {
+        if unsafe { read(desc_page, gdt, registers) } != 0 {
             return None;
         }
         reader.cached_gdt = gdt;
@@ -329,7 +302,7 @@ pub unsafe fn read_inode_record(
     }
     let offset = record_bytes.checked_rem(u64::from(size))? as u32;
     // SAFETY: caller contract on the inode page.
-    if !unsafe { read_into(read, inode_page, block, rbx) } {
+    if unsafe { read(inode_page, block, registers) } != 0 {
         return None;
     }
     reader.disk_block = block;
@@ -351,7 +324,7 @@ pub unsafe fn read_cached_block(
     (tags, slots, count): (*mut u64, *mut u8, u64),
     block_size: u32,
     read: Option<ReadFn>,
-    rbx: u64,
+    registers: u64,
 ) -> bool {
     let Some(read) = read else { return false };
     if destination.is_null() || block == 0 || !count.is_power_of_two() || tags.is_null() || slots.is_null() {
@@ -370,7 +343,7 @@ pub unsafe fn read_cached_block(
             return true;
         }
         tag.write(0);
-        if !read_into(read, destination, block, rbx) {
+        if read(destination, block, registers) != 0 {
             return false;
         }
         core::ptr::copy(destination, cached, block_size as usize);
@@ -389,14 +362,11 @@ mod tests {
         static DISK: RefCell<(HashMap<u64, Vec<u8>>, Vec<u64>, u64)> = RefCell::new((HashMap::new(), Vec::new(), 0));
     }
 
-    unsafe extern "sysv64" fn disk_read(page: *mut u8, block: u64) -> i32 {
-        let rbx: u64;
-        // SAFETY: reads a register.
-        unsafe { core::arch::asm!("mov {}, rbx", out(reg) rbx) };
+    unsafe extern "sysv64" fn disk_read(page: *mut u8, block: u64, registers: u64) -> i32 {
         DISK.with(|d| {
             let mut d = d.borrow_mut();
             d.1.push(block);
-            d.2 = rbx;
+            d.2 = registers;
             match d.0.get(&block) {
                 Some(data) => {
                     // SAFETY: test pages are large enough.
@@ -620,16 +590,6 @@ mod tests {
     struct Page([u8; 4096]);
 
     #[test]
-    fn callbacks_see_the_callers_rbx() {
-        DISK.with(|d| d.borrow_mut().0 = [(7u64, vec![1u8; 16])].into_iter().collect());
-        let mut page = Box::new(Page([0; 4096]));
-        // SAFETY: valid test page and callback.
-        assert_eq!(unsafe { call_read(page.0.as_mut_ptr(), 7, disk_read, 0x5A5A) }, 0);
-        assert_eq!(DISK.with(|d| d.borrow().2), 0x5A5A);
-        assert_eq!(page.0[15], 1);
-    }
-
-    #[test]
     fn cached_reads_hit_miss_and_invalidate_failed_slots() {
         DISK.with(|d| {
             let mut d = d.borrow_mut();
@@ -642,7 +602,7 @@ mod tests {
         let mut read = |block: u64| {
             // SAFETY: valid test buffers.
             unsafe {
-                read_cached_block(dest.0.as_mut_ptr(), block, (tags.as_mut_ptr(), slots.as_mut_ptr(), 4), 1024, Some(disk_read), 0)
+                read_cached_block(dest.0.as_mut_ptr(), block, (tags.as_mut_ptr(), slots.as_mut_ptr(), 4), 1024, Some(disk_read), 0x5A5A)
             }
         };
         assert!(read(1));
@@ -652,6 +612,7 @@ mod tests {
         assert!(read(1));
         assert!(!read(0));
         assert_eq!(DISK.with(|d| d.borrow().1.clone()), vec![1, 5, 9, 1]);
+        assert_eq!(DISK.with(|d| d.borrow().2), 0x5A5A);
         assert_eq!(tags, [0, 1, 0, 0]);
         assert_eq!(&dest.0[..1024], &[b'A'; 1024][..]);
     }

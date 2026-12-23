@@ -13,11 +13,14 @@ use crate::boot_map::{
 use crate::cpu::apic::ApicInfo;
 use crate::cpu::processors_memory::kernel_processors_memory_map;
 use crate::pci_info::PciXhciInfo;
-use crate::mm::allocator_mapping::{AliasContext, PageAccessInfo, PageAllocatorTableCookie};
+use crate::mm::allocator_mapping::AliasContext;
+use crate::mm::records::{
+    PageAccessInfo, PageAllocatorInfo, PagingCommitContext, PagingEditContext, PagingInfo,
+    PagingRootSetInfo, TableAllocContext, TableAllocCookie,
+};
 use crate::mm::device_map::kernel_device_registers_map;
 use crate::mm::direct_map_estimate::OWNER_RAM;
-use crate::mm::direct_map_install::{InstallContext, PageAllocatorInfo, TableAllocContext};
-use crate::mm::records::{PagingCommitContext, PagingEditContext, PagingInfo, PagingRootSetInfo};
+use crate::mm::direct_map_install::InstallContext;
 use crate::serial::hardware::{arch_serial_write, arch_serial_write_hex64, kernel_halt};
 use core::ffi::CStr;
 use core::ptr::{addr_of, addr_of_mut};
@@ -136,7 +139,7 @@ fn commit_context(edit: u64) -> PagingCommitContext {
 
 /// Prepare the records for mapping all usable memory.
 fn prepare_direct_map() {
-    store(address!(direct_map_table_cookie), PageAllocatorTableCookie {
+    store(address!(direct_map_table_cookie), TableAllocCookie {
         allocator_info: address!(page_allocator_info_record),
         table_pages_pointer: address!(direct_map_table_pages),
         table_capacity: MAX_TABLES,

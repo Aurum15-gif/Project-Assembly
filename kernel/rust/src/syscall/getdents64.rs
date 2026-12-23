@@ -1,25 +1,17 @@
 //! Linux getdents64(2) over validated ext4 directory streams.
 
-#[cfg(not(test))]
 use super::{
     devices, event_files, ext4_directory, ext4_stream, ext4_times, fd_table, plan_query::kernel_user_range_writable,
     system_files, IrqFrame,
 };
 
-#[cfg(not(test))]
 const ERRNO_EFAULT: i64 = -14;
-#[cfg(not(test))]
 const ERRNO_EIO: i64 = -5;
-#[cfg(not(test))]
 const ERRNO_EBADF: i64 = -9;
-#[cfg(not(test))]
 const ERRNO_ENOTDIR: i64 = -20;
-#[cfg(not(test))]
 const ERRNO_EINVAL: i64 = -22;
 
-#[cfg(not(test))]
 const DIR_NODE_OFFSET: usize = 0;
-#[cfg(not(test))]
 const DIR_POSITION_OFFSET: usize = 24;
 
 const DT_UNKNOWN: u8 = 0;
@@ -78,14 +70,12 @@ impl Header {
     }
 }
 
-#[cfg(not(test))]
 struct Directory {
     node: u64,
     size: u64,
     has_filetype: bool,
 }
 
-#[cfg(not(test))]
 impl Directory {
     /// The returned address expires at the next access to the stream.
     fn entry(&self, position: u64) -> Result<(Header, *const u8), i64> {
@@ -158,12 +148,10 @@ impl Directory {
 
 /// Positions in the disk's `/dev` from here on are those of the device files,
 /// which follow the disk's own entries.
-#[cfg(not(test))]
 pub(super) const DEVICES_START: u64 = 1 << 40;
 
 /// List a directory of device files from a position. Returns the new position
 /// and the number of bytes, or the error if there are none.
-#[cfg(not(test))]
 fn list_devices(
     node: &'static devices::Node, on_disk: bool, position: u64, output: u64, room: u64,
 ) -> (u64, Result<u64, i64>) {
@@ -182,7 +170,6 @@ fn list_devices(
 }
 
 /// List a directory of `/sys` from a position, as `list_devices`.
-#[cfg(not(test))]
 fn list_system_files(directory: usize, position: u64, output: u64, room: u64) -> (u64, Result<u64, i64>) {
     list(position, output, room, |position| {
         let entry = system_files::entry(directory, position)?;
@@ -199,7 +186,6 @@ fn list_system_files(directory: usize, position: u64, output: u64, room: u64) ->
 
 /// Store the entries from a position. `entry` tells the inode, type and name of
 /// the one at a position, or that nothing is shown there, or that it is the end.
-#[cfg(not(test))]
 fn list<Name: AsRef<[u8]>>(
     mut position: u64, output: u64, room: u64,
     entry: impl Fn(u64) -> Option<Option<(u32, u8, Name)>>,
@@ -219,7 +205,6 @@ fn list<Name: AsRef<[u8]>>(
 }
 
 /// Whether the disk's `/dev` has an entry with this name.
-#[cfg(not(test))]
 fn is_on_disk(name: &[u8]) -> bool {
     const PREFIX: &[u8] = b"/dev/";
     let mut path = [0; 24];
@@ -230,7 +215,6 @@ fn is_on_disk(name: &[u8]) -> bool {
     path.get(..length).is_some_and(|path| devices::disk_file(path).is_some())
 }
 
-#[cfg(not(test))]
 fn store_entry(
     address: u64, room: u64, inode: u32, next: u64, kind: u8, name: &[u8],
 ) -> Result<u64, i64> {
@@ -255,7 +239,6 @@ fn store_entry(
     Ok(u64::from(length))
 }
 
-#[cfg(not(test))]
 pub fn kernel_user_getdents64(frame: &IrqFrame) -> i64 {
     let state = fd_table::kernel_user_fd_state_impl(u64::from(frame.rdi as u32));
     let room = u64::from(frame.rdx as u32);

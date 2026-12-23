@@ -1,8 +1,6 @@
 //! Linux writev(2) for console, pipe and regular-file descriptors.
 
-#[cfg(not(test))]
 use super::plan_query::kernel_user_range_readable;
-#[cfg(not(test))]
 use super::IrqFrame;
 use super::fd_table;
 use core::ptr;
@@ -71,7 +69,6 @@ fn add_iovec_length(total: u64, length: u64) -> Result<u64, i64> {
 /// # Safety
 /// `address + index * 16` through the following 16 bytes must be readable.
 /// The user address space must remain stable for the current syscall.
-#[cfg(not(test))]
 pub(super) unsafe fn read_iovec(address: u64, index: u64) -> Option<IoVec> {
     let byte_offset = index.checked_mul(IOVEC_BYTES)?;
     let entry = address.checked_add(byte_offset)?;
@@ -86,22 +83,18 @@ pub(super) unsafe fn read_iovec(address: u64, index: u64) -> Option<IoVec> {
     Some(IoVec { base, len })
 }
 
-#[cfg(not(test))]
 unsafe extern "C" {
     static mut kernel_user_write_count: u64;
 }
 
-#[cfg(not(test))]
 unsafe extern "sysv64" {
 }
 
-#[cfg(not(test))]
 #[inline]
 fn write_count_pointer() -> *mut u64 {
     address!(kernel_user_write_count, *mut u64)
 }
 
-#[cfg(not(test))]
 fn validate_iovecs(address: u64, count: u64) -> Result<u64, i64> {
     let bytes = iovec_array_bytes(count)?;
     if kernel_user_range_readable(address, bytes) == 0 {
@@ -129,7 +122,6 @@ fn validate_iovecs(address: u64, count: u64) -> Result<u64, i64> {
     Ok(total)
 }
 
-#[cfg(not(test))]
 fn write_console_iovecs(address: u64, count: u64, total: u64) -> i64 {
     if total == 0 {
         return 0;
@@ -159,7 +151,6 @@ fn write_console_iovecs(address: u64, count: u64, total: u64) -> i64 {
 
 /// Write the pieces one after another. After an error, tell how much was
 /// written before it.
-#[cfg(not(test))]
 fn write_file_iovecs(state: u32, address: u64, count: u64) -> i64 {
     let mut written = 0;
     for index in 0..count {
@@ -180,7 +171,6 @@ fn write_file_iovecs(state: u32, address: u64, count: u64) -> i64 {
 }
 
 /// Dispatch writev(2), returning COMPLETED or EXIT for the normal SIGPIPE path.
-#[cfg(not(test))]
 pub fn kernel_user_writev(frame: &mut IrqFrame) -> u32 {
     let fd = u64::from(frame.rdi as u32);
     let state = fd_table::kernel_user_fd_state_impl(fd);

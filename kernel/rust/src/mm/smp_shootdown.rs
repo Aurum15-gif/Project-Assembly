@@ -137,9 +137,7 @@ pub(crate) mod kernel {
     use crate::mm::root_set_validate::kernel::paging_smp_find_root_info_locked;
     use crate::mm::smp_gate::kernel::paging_smp_reclamation_allowed;
     use crate::mm::smp_ipi::kernel::paging_smp_handle_tlb_ipi;
-    extern "sysv64" {
-        fn paging_global_lock_is_owned() -> u32;
-    }
+    use crate::mm::paging_smp_lock::paging_global_lock_is_owned;
 
     struct Kernel;
     impl Platform for Kernel {

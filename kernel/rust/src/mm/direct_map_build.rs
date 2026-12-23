@@ -26,20 +26,7 @@ const USABLE_MAX_RANGES: u32 = 1024;
 const PAGE_SHIFT: u32 = 12;
 const PAGE_MASK: u64 = (1 << PAGE_SHIFT) - 1;
 
-/// `MEMORY_USABLE_INFO` (48 bytes).
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default)]
-pub struct MemoryUsableInfo {
-    pub flags: u32,
-    pub candidate_count: u32,
-    pub blocked_count: u32,
-    pub output_count: u32,
-    pub usable_bytes: u64,
-    pub page_count: u64,
-    pub ranges_pointer: u64,
-    pub ranges_capacity: u32,
-    pub reserved0: u32,
-}
+use crate::mm::records::MemoryUsableInfo;
 
 /// `MEMORY_USABLE_RANGE` (16 bytes).
 #[repr(C)]
@@ -50,9 +37,7 @@ pub struct MemoryUsableRange {
 }
 
 const _: () = {
-    assert!(size_of::<MemoryUsableInfo>() == 48);
     assert!(size_of::<MemoryUsableRange>() == 16);
-    assert!(size_of::<PagingInfo>() == 64);
 };
 
 /// Boot progress lines on the serial console.

@@ -40,9 +40,7 @@ pub static mut kernel_user_exit_count: u64 = 0;
 #[no_mangle]
 pub static mut kernel_user_write_count: u64 = 0;
 
-#[no_mangle]
 pub static mut kernel_user_host_serial_bytes: [u8; 8192] = [0; 8192];
-#[no_mangle]
 pub static mut kernel_user_host_serial_len: usize = 0;
 
 /// Keep what the kernel would send to the serial port.
@@ -70,8 +68,7 @@ pub unsafe extern "sysv64" fn arch_serial_write_bytes(data: *const u8, count: us
 }
 
 #[no_mangle]
-pub static mut kernel_user_pipe_rings: fd_table::AlignedBytes<{ pipe_io::RINGS_BYTES }> =
-    fd_table::AlignedBytes([0; pipe_io::RINGS_BYTES]);
+pub static mut kernel_user_pipe_rings: Record<[u8; pipe_io::RINGS_BYTES]> = Record::ZERO;
 
 #[no_mangle]
 pub extern "sysv64" fn kernel_user_fd_state(fd: u64) -> u32 {
@@ -101,13 +98,12 @@ pub extern "sysv64" fn kernel_user_fd_release(fd: u64) {
 #[no_mangle]
 pub static mut kernel_elf64_test_plan: plan::LoadPlan = plan::LoadPlan::ZERO;
 
-pub unsafe extern "sysv64" fn ext4_cached_read_block(page: *mut u8, block: u64) -> i32 {
+pub unsafe extern "sysv64" fn ext4_cached_read_block(page: *mut u8, block: u64, registers: u64) -> i32 {
     // SAFETY: tests that supply an image read every block from it.
     unsafe {
         if ext4_disk::ext4_host_disk == 0 || page.is_null() {
             return 1;
         }
-        ext4_disk::ext4_device_read(page, block, 0) as i32
+        ext4_disk::ext4_device_read(page, block, registers) as i32
     }
 }
-

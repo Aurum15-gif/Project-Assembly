@@ -36,10 +36,7 @@ use crate::storage::{
     ap_startup_resource_slot_count, apic_info_record, paging_smp_info_record,
     paging_smp_ipi_last_error, paging_smp_ipi_smoke_armed, paging_smp_ipi_smoke_count,
 };
-extern "sysv64" {
-    fn paging_global_lock_try_acquire() -> u32;
-    fn paging_global_lock_release();
-}
+use crate::mm::paging_smp_lock::{paging_global_lock_release, paging_global_lock_try_acquire};
 
 macro_rules! atomic {
     ($symbol:path, $kind:ty) => {{

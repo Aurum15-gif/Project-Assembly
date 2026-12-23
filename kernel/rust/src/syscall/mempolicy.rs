@@ -21,7 +21,6 @@ pub extern "sysv64" fn kernel_user_memory_policy_dispatch(frame: &IrqFrame) -> i
     unsafe { kernel_user_memory_policy(frame, &mut *current_policy_pointer()) }
 }
 
-
 const SYS_MBIND: u64 = 237;
 const SYS_SET_MEMPOLICY: u64 = 238;
 const SYS_GET_MEMPOLICY: u64 = 239;
@@ -185,4 +184,3 @@ mod dispatch_tests {
         assert_eq!(current, PREFERRED as u8);
     }
 }
-

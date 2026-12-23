@@ -5,8 +5,7 @@ use crate::cache_policy::CachePolicyInfo;
 use crate::cpu::ap_entry::ApCpuLocal;
 use crate::cpu::ap_records::{Request, ResourceRecord};
 use crate::cpu::apic::{ApicInfo, Sequence};
-use crate::mm::direct_map_install::PageAllocatorInfo;
-use crate::mm::records::{PagingInfo, PagingRootSetInfo};
+use crate::mm::records::{PageAllocatorInfo, PagingInfo, PagingRootSetInfo};
 use crate::mm::smp_lookup::Info;
 use crate::serial::hardware::{arch_serial_write, arch_serial_write_hex64, kernel_halt};
 use core::arch::{asm, global_asm};
@@ -133,11 +132,10 @@ use crate::storage::{
     memory_map_info_record, page_allocator_info_record, paging_root_set_info_record,
     paging_smp_info_record,
 };
+use crate::mm::paging_smp_lock::{paging_global_lock_release, paging_global_lock_try_acquire};
 extern "sysv64" {
     fn ap_entry();
     fn ap_entry_end();
-    fn paging_global_lock_try_acquire() -> u32;
-    fn paging_global_lock_release();
 }
 
 // Where a new processor enters the kernel in long mode. The launch checks

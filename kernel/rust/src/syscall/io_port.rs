@@ -52,13 +52,11 @@ fn ioperm_result(
 }
 
 /// SysV adapter used by the syscall dispatcher.
-#[cfg(not(test))]
 pub extern "sysv64" fn kernel_user_iopl_compat(level: u64) -> i64 {
     iopl_result(level, super::credentials::current_effective_capabilities)
 }
 
 /// SysV adapter used by the syscall dispatcher.
-#[cfg(not(test))]
 pub extern "sysv64" fn kernel_user_ioperm_compat(
     from: u64,
     count: u64,

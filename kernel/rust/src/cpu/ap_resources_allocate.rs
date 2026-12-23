@@ -427,9 +427,7 @@ pub(crate) mod kernel {
 
     use crate::mm::allocator_claim::{page_allocator_claim, page_allocator_release};
     use crate::mm::smp_gate::kernel::paging_smp_reclamation_allowed;
-    extern "sysv64" {
-        fn paging_global_lock_is_owned() -> u32;
-    }
+    use crate::mm::paging_smp_lock::paging_global_lock_is_owned;
 
     struct Kernel;
 

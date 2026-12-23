@@ -2,7 +2,6 @@
 
 use super::fd_table;
 
-#[cfg(not(test))]
 use super::{plan_query::kernel_user_range_readable, IrqFrame};
 
 const ERRNO_EPERM: i64 = -1;
@@ -113,55 +112,44 @@ const fn explicit_write_offset_valid(offset: u64) -> bool {
     (offset as i64) >= 0
 }
 
-#[cfg(not(test))]
+use crate::storage::kernel_user_ext4_files;
 unsafe extern "C" {
-    static mut kernel_user_ext4_files: u8;
     static mut kernel_user_write_count: u64;
 }
 
-#[cfg(not(test))]
-unsafe extern "sysv64" {
-    fn ext4_user_materialize_row(row: u64) -> i64;
-    fn ext4_user_resize_file(row: u64, size: usize) -> i64;
-    fn ext4_user_mark_data_dirty(row: u64, offset: usize, length: usize) -> i64;
-    fn ext4_user_seals(row: u64) -> u32;
-    fn ext4_snapshot_touch_data_times(row: *mut u8);
-}
+use crate::fs::ext4_times::ext4_snapshot_touch_data_times;
+use crate::fs::ext4_user::{
+    ext4_user_mark_data_dirty, ext4_user_materialize_row, ext4_user_resize_file, ext4_user_seals,
+};
 
-#[cfg(not(test))]
 #[inline]
 fn ext4_files_pointer() -> *mut u8 {
     address!(kernel_user_ext4_files, *mut u8)
 }
 
-#[cfg(not(test))]
 #[inline]
 fn write_count_pointer() -> *mut u64 {
     address!(kernel_user_write_count, *mut u64)
 }
 
-#[cfg(not(test))]
 #[inline]
 unsafe fn read_record_u32(record: *const u8, offset: usize) -> u32 {
     // SAFETY: the caller bounds offset to a field inside one fixed descriptor row.
     unsafe { core::ptr::read_unaligned(record.add(offset).cast::<u32>()) }
 }
 
-#[cfg(not(test))]
 #[inline]
 unsafe fn read_record_u64(record: *const u8, offset: usize) -> u64 {
     // SAFETY: the caller bounds offset to a field inside one fixed descriptor row.
     unsafe { core::ptr::read_unaligned(record.add(offset).cast::<u64>()) }
 }
 
-#[cfg(not(test))]
 #[inline]
 unsafe fn write_record_u64(record: *mut u8, offset: usize, value: u64) {
     // SAFETY: the caller bounds offset to the shared-position field in a fixed row.
     unsafe { core::ptr::write_unaligned(record.add(offset).cast::<u64>(), value) };
 }
 
-#[cfg(not(test))]
 fn descriptor_record(state: u32) -> Result<*mut u8, i64> {
     let index = regular_file_index(state)?;
     let Some(offset) = index.checked_mul(fd_table::EXT4_FD_SIZE) else {
@@ -172,7 +160,6 @@ fn descriptor_record(state: u32) -> Result<*mut u8, i64> {
     Ok(unsafe { ext4_files_pointer().add(offset) })
 }
 
-#[cfg(not(test))]
 pub(super) fn write_regular_file(
     state: u32,
     buffer: u64,
@@ -299,7 +286,6 @@ pub(super) fn write_regular_file(
     i64::try_from(count).unwrap_or(ERRNO_ENOSPC)
 }
 
-#[cfg(not(test))]
 fn write_console(buffer: u64, count: u64) -> i64 {
     let length = console_write_length(count);
     if length == 0 {
@@ -321,7 +307,6 @@ fn write_console(buffer: u64, count: u64) -> i64 {
 
 /// Run the Linux write(2) descriptor routing. The return value is the
 /// syscall-dispatch outcome: COMPLETED or EXIT for default SIGPIPE handling.
-#[cfg(not(test))]
 pub fn kernel_user_write(frame: &mut IrqFrame) -> u32 {
     let fd = u64::from(frame.rdi as u32);
     let state = fd_table::kernel_user_fd_state_impl(fd);
@@ -373,7 +358,6 @@ pub fn kernel_user_write(frame: &mut IrqFrame) -> u32 {
 
 /// Linux pwrite64(fd, buffer, count, offset). Its signed offset is checked
 /// before descriptor lookup, and a positional write never advances the OFD.
-#[cfg(not(test))]
 pub fn kernel_user_pwrite64(fd: u64, buffer: u64, count: u64, offset: u64) -> i64 {
     if !explicit_write_offset_valid(offset) {
         return ERRNO_EINVAL;

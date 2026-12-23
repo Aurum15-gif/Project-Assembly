@@ -176,11 +176,9 @@ pub(crate) mod kernel {
     use crate::cpu::cpuid::paging_smp_current_apic_id;
     use crate::mm::root_set_validate::kernel::paging_smp_find_root_info_locked;
     use crate::mm::smp_gate::kernel::paging_smp_reclamation_allowed;
-    extern "sysv64" {
-        fn paging_global_lock_is_owned() -> u32;
-        fn paging_global_lock_try_acquire() -> u32;
-        fn paging_global_lock_release();
-    }
+    use crate::mm::paging_smp_lock::{
+        paging_global_lock_is_owned, paging_global_lock_release, paging_global_lock_try_acquire,
+    };
 
     struct Kernel;
 

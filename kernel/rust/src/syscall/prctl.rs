@@ -33,10 +33,7 @@ const DEFAULT_NAME: &[u8; TASK_COMM_LEN] = b"init\0\0\0\0\0\0\0\0\0\0\0\0";
 const EFAULT: i64 = -14;
 const EINVAL: i64 = -22;
 
-extern "sysv64" {
-    fn kernel_user_range_readable(address: u64, length: u64) -> u32;
-    fn kernel_user_range_writable(address: u64, length: u64) -> u32;
-}
+use crate::elf64::plan_query::{kernel_user_range_readable, kernel_user_range_writable};
 
 struct Controls {
     timer_slack: u64,
@@ -64,8 +61,7 @@ impl Controls {
     };
 
     fn set_name(&mut self, ptr: u64) -> i64 {
-        // SAFETY: the validator accepts arbitrary user addresses and checks the whole record.
-        if unsafe { kernel_user_range_readable(ptr, TASK_COMM_LEN as u64) } == 0 {
+        if kernel_user_range_readable(ptr, TASK_COMM_LEN as u64) == 0 {
             return EFAULT;
         }
         // SAFETY: the input was validated and is disjoint from the task's kernel storage.
@@ -73,8 +69,7 @@ impl Controls {
     }
 
     fn get_name(&self, ptr: u64) -> i64 {
-        // SAFETY: the validator checks the complete output before the copy.
-        if unsafe { kernel_user_range_writable(ptr, TASK_COMM_LEN as u64) } == 0 {
+        if kernel_user_range_writable(ptr, TASK_COMM_LEN as u64) == 0 {
             return EFAULT;
         }
         // SAFETY: the user range is writable and disjoint from the live kernel records.
@@ -124,8 +119,7 @@ impl Controls {
 }
 
 fn put_int(ptr: u64, value: u32) -> i64 {
-    // SAFETY: the validator accepts arbitrary user addresses.
-    if unsafe { kernel_user_range_writable(ptr, 4) } == 0 {
+    if kernel_user_range_writable(ptr, 4) == 0 {
         return EFAULT;
     }
     // SAFETY: the entire word is writable, with no alignment requirement.

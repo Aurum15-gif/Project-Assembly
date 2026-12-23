@@ -16,26 +16,9 @@ const EVENTFD_COUNTER_OFFSET: usize = 0;
 const ERRNO_EFAULT: i64 = -14;
 const ERRNO_EINVAL: i64 = -22;
 
-#[cfg(not(test))]
-extern "sysv64" {
-    fn kernel_user_range_writable(address: u64, length: u64) -> u32;
-}
+use crate::elf64::plan_query::kernel_user_range_writable;
 
-#[cfg(not(test))]
-extern "C" {
-    static mut kernel_user_pipes: [u8; fd_table::PIPE_COUNT * fd_table::PIPE_SIZE];
-    static mut kernel_user_eventfds: [u8; fd_table::EVENTFD_COUNT * fd_table::EVENTFD_SIZE];
-}
-
-#[cfg(test)]
-#[allow(non_upper_case_globals)]
-static mut kernel_user_pipes: [u8; fd_table::PIPE_COUNT * fd_table::PIPE_SIZE] =
-    [0; fd_table::PIPE_COUNT * fd_table::PIPE_SIZE];
-
-#[cfg(test)]
-#[allow(non_upper_case_globals)]
-static mut kernel_user_eventfds: [u8; fd_table::EVENTFD_COUNT * fd_table::EVENTFD_SIZE] =
-    [0; fd_table::EVENTFD_COUNT * fd_table::EVENTFD_SIZE];
+use crate::storage::{kernel_user_eventfds, kernel_user_pipes};
 
 #[inline]
 fn pipes_pointer() -> *mut u8 {
@@ -47,16 +30,8 @@ fn eventfds_pointer() -> *mut u8 {
     address!(kernel_user_eventfds, *mut u8)
 }
 
-#[cfg(test)]
 fn user_range_is_writable(address: u64, length: u64) -> bool {
-    address != 0 && length != 0
-}
-
-#[cfg(not(test))]
-fn user_range_is_writable(address: u64, length: u64) -> bool {
-    // SAFETY: this kernel validator checks the complete process mapping before
-    // the handler reads or writes the user-provided pollfd array.
-    unsafe { kernel_user_range_writable(address, length) != 0 }
+    kernel_user_range_writable(address, length) != 0
 }
 
 fn eventfd_counter(index: usize) -> u64 {
@@ -192,7 +167,6 @@ pub(super) fn wait(limit: Option<u64>) -> bool {
 }
 
 /// Block other signals during this call.
-#[cfg(not(test))]
 pub(super) fn use_mask(address: u64, size: u64) -> Result<(), i64> {
     #[cfg(target_os = "none")]
     return super::signal_state::use_mask(address, size);
@@ -204,7 +178,6 @@ pub(super) fn use_mask(address: u64, size: u64) -> Result<(), i64> {
 }
 
 /// Read a time limit made of seconds and a fraction of `unit` nanoseconds.
-#[cfg(not(test))]
 pub(super) fn time_limit(address: u64, unit: u64) -> Result<Option<u64>, i64> {
     const SECOND: u64 = 1_000_000_000;
     if address == 0 {
@@ -228,7 +201,6 @@ pub extern "sysv64" fn kernel_user_poll(fds: u64, nfds: u64, timeout: i32) -> i6
 }
 
 /// `ppoll`.
-#[cfg(not(test))]
 pub(super) fn ppoll(frame: &super::IrqFrame) -> i64 {
     match time_limit(frame.rdx, 1).and_then(|limit| {
         use_mask(frame.r10, frame.r8)?;
@@ -276,7 +248,6 @@ const SETS: [(u16, u16); 3] = [
 
 /// `select` and `pselect6`, whose time limits count fractions of `unit`
 /// nanoseconds. Unlike Linux, they do not store the time that was left.
-#[cfg(not(test))]
 pub(super) fn select(frame: &super::IrqFrame, unit: u64) -> i64 {
     let limit = match time_limit(frame.r8, unit) {
         Ok(limit) => limit,

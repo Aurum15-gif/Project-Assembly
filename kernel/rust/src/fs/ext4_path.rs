@@ -9,10 +9,8 @@ use super::ext4_mutation::{
     ext4_path_scratch,
 };
 use super::ext4_permissions::ext4_node_permission;
-use super::ext4_rows::{
-    ext4_namespace, kernel_user_cwd_node, kernel_user_ext4_files,
-    r32, r64, NAMESPACE_COUNT, NAMESPACE_NODES,
-};
+use super::ext4_rows::{r32, r64, NAMESPACE_COUNT, NAMESPACE_NODES};
+use crate::storage::{ext4_namespace, kernel_user_cwd_node, kernel_user_ext4_files};
 use super::ext4_user::with_kernel_root;
 use crate::{elf64::plan_query::user_readable_span, syscall::fd_table};
 
@@ -20,7 +18,6 @@ pub(crate) const AT_FDCWD: i32 = -100;
 pub(super) const PARENT: u32 = 2;
 pub(super) const TRIM_TRAILING: u32 = 4;
 const ENOENT: i64 = -2;
-const EIO: i64 = -5;
 const EBADF: i64 = -9;
 const EFAULT: i64 = -14;
 const EEXIST: i64 = -17;
@@ -165,7 +162,7 @@ unsafe extern "sysv64" fn search_permission(row: u64, requested: u32, real_ids: 
 /// # Safety
 /// The current syscall owns the process root, immutable user mappings,
 /// descriptor table, pinned snapshot and private path buffers.
-pub(super) unsafe fn resolve(address: u64, dirfd: i32, flags: u32) -> Result<u64, i64> {
+pub(crate) unsafe fn resolve(address: u64, dirfd: i32, flags: u32) -> Result<u64, i64> {
     // SAFETY: forwarded caller contract.
     unsafe { resolve_with(dirfd, flags, |path| copy_user_path(address, path)) }
 }
@@ -174,7 +171,6 @@ pub(super) unsafe fn resolve(address: u64, dirfd: i32, flags: u32) -> Result<u64
 ///
 /// # Safety
 /// As for `resolve`.
-#[cfg(target_os = "none")]
 pub(crate) unsafe fn resolve_kernel(name: &[u8], dirfd: i32, follow: bool) -> Result<u64, i64> {
     // SAFETY: forwarded caller contract.
     unsafe { resolve_name(name, dirfd, if follow { FLAG_FOLLOW_FINAL } else { 0 }) }
@@ -324,26 +320,4 @@ pub unsafe fn metadata_target(
     // SAFETY: dirfd names a directory, so start_directory reads its live
     // description and never uses the fallback mount root.
     unsafe { start_directory(0, false, dirfd) }.map(Some)
-}
-
-/// SysV returns two INTEGER eightbytes in RAX and RDX respectively.
-#[repr(C)]
-pub struct PathResult {
-    pub value: i64,
-    pub status: u64,
-}
-
-/// # Safety
-/// Same serialized process and mount requirements as resolve. The input
-/// address itself is untrusted and is checked before each segment read.
-#[no_mangle]
-pub unsafe extern "sysv64" fn ext4_root_path_lookup(address: u64, dirfd: i32, flags: u32)
-    -> PathResult
-{
-    // SAFETY: the syscall entry keeps all process and mount records stable.
-    match unsafe { resolve(address, dirfd, flags) } {
-        Ok(row) => PathResult { value: row as i64, status: 0 },
-        Err(EIO) => PathResult { value: 0, status: 1 },
-        Err(error) => PathResult { value: error, status: 2 },
-    }
 }

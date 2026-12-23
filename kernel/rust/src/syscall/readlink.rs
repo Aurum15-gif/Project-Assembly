@@ -1,6 +1,5 @@
 //! Linux readlink/readlinkat syscall adapter for the ext4 snapshot.
 
-#[cfg(not(test))]
 use super::plan_query::kernel_user_range_writable;
 
 const NODE_SIZE_OFFSET: u64 = 20;
@@ -11,25 +10,7 @@ const EIO: i64 = -5;
 const EFAULT: i64 = -14;
 const KIND_SYMLINK: u32 = 7;
 
-/// ext4_root_path_lookup returns the row in RAX and a status in RDX.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct PathResult {
-    value: i64,
-    status: u64,
-}
-
-fn path_lookup_result(result: PathResult) -> Result<u64, i64> {
-    match result.status {
-        0 if result.value != 0 => Ok(result.value as u64),
-        0 => Err(EIO),
-        1 => Err(EIO),
-        _ if result.value < 0 => Err(result.value),
-        _ => Err(EIO),
-    }
-}
-
-/// Preserve the legacy handler's signed 32-bit count check.
+/// Linux takes the size as a signed 32-bit number.
 fn requested_count(count: u64) -> Result<u32, i64> {
     let count = count as u32;
     if count as i32 <= 0 {
@@ -43,15 +24,11 @@ fn target_length(requested: u32, size: u32) -> u32 {
     core::cmp::min(requested, size)
 }
 
-#[cfg(not(test))]
-unsafe extern "sysv64" {
-    fn ext4_root_path_lookup(address: u64, dirfd: i32, flags: u32) -> PathResult;
-    fn ext4_user_symlink_target(row: u64) -> u64;
-    fn ext4_snapshot_touch_atime(row: *mut u8);
-}
+use crate::fs::ext4_path;
+use crate::fs::ext4_stream::ext4_user_symlink_target;
+use crate::fs::ext4_times::ext4_snapshot_touch_atime;
 
 /// The link in `/sys` that `dirfd` names (`O_PATH`), if the path is empty.
-#[cfg(not(test))]
 fn opened_link(path: u64, dirfd: i32) -> Option<usize> {
     const TYPE: u32 = 0o170000;
     const LINK: u32 = 0o120000;
@@ -74,7 +51,6 @@ fn opened_link(path: u64, dirfd: i32) -> Option<usize> {
 /// The path resolver pins the row for the syscall. ext4_user_symlink_target
 /// returns either its materialized bytes or the serialized original-target
 /// bounce page, which is consumed before the next filesystem operation.
-#[cfg(not(test))]
 fn readlink(path: u64, dirfd: i32, buffer: u64, count: u64) -> i64 {
     let requested = match requested_count(count) {
         Ok(value) => value,
@@ -92,10 +68,9 @@ fn readlink(path: u64, dirfd: i32, buffer: u64, count: u64) -> i64 {
             |error| error, |row| super::system_files::read_link(row, buffer, u64::from(requested)),
         );
     }
-    // SAFETY: ext4_root_path_lookup validates and copies the user path before
+    // SAFETY: the resolver validates and copies the user path before
     // touching filesystem metadata. It pins the returned row for this call.
-    let lookup = unsafe { ext4_root_path_lookup(path, dirfd, 0) };
-    let row = match path_lookup_result(lookup) {
+    let row = match unsafe { ext4_path::resolve(path, dirfd, 0) } {
         Ok(row) => row,
         Err(error) => return error,
     };
@@ -143,7 +118,6 @@ fn readlink(path: u64, dirfd: i32, buffer: u64, count: u64) -> i64 {
 }
 
 /// SysV adapter used by the syscall dispatcher for both readlink variants.
-#[cfg(not(test))]
 pub extern "sysv64" fn kernel_user_readlink_compat(
     path: u64,
     dirfd: i32,
@@ -156,22 +130,6 @@ pub extern "sysv64" fn kernel_user_readlink_compat(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn path_resolution_preserves_kernel_addresses_and_maps_errors() {
-        assert_eq!(
-            path_lookup_result(PathResult { value: 0x1234, status: 0 }),
-            Ok(0x1234)
-        );
-        let high_address = 0xffff_8000_0000_1234u64;
-        assert_eq!(
-            path_lookup_result(PathResult { value: high_address as i64, status: 0 }),
-            Ok(high_address)
-        );
-        assert_eq!(path_lookup_result(PathResult { value: 0, status: 1 }), Err(EIO));
-        assert_eq!(path_lookup_result(PathResult { value: -2, status: 2 }), Err(-2));
-        assert_eq!(path_lookup_result(PathResult { value: 0, status: 2 }), Err(EIO));
-    }
 
     #[test]
     fn readlink_count_keeps_the_legacy_signed_32_bit_validation() {

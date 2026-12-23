@@ -19,9 +19,7 @@ const ERRNO_EPERM: i64 = -1;
 const SYS_PRLIMIT64: u64 = 302;
 
 #[cfg(target_os = "none")]
-extern "C" {
-    static mut kernel_user_stack_bytes: u64;
-}
+use crate::storage::kernel_user_stack_bytes;
 
 #[cfg(not(target_os = "none"))]
 static mut HOST_STACK_BYTES: u64 = 0x8000;
@@ -55,9 +53,7 @@ pub fn read_from_frame(frame: &IrqFrame) -> i64 {
     dispatch_with_stack_bytes(frame, current_stack_bytes())
 }
 
-extern "sysv64" {
-    fn kernel_user_range_writable(address: u64, length: u64) -> u32;
-}
+use crate::elf64::plan_query::kernel_user_range_writable;
 
 #[inline]
 fn limit_value(resource: u64, stack_bytes: u64) -> u64 {

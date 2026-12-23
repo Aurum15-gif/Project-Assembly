@@ -118,10 +118,9 @@ fn initial_break_for_plan(plan: &LoadPlan, image_segments: u32) -> u64 {
     highest
 }
 
-#[cfg(not(test))]
+use crate::storage::kernel_user_image_segments;
 extern "C" {
-    static kernel_elf64_test_plan: LoadPlan;
-    static kernel_user_image_segments: u32;
+    static mut kernel_elf64_test_plan: LoadPlan;
 }
 
 #[inline]
@@ -133,13 +132,6 @@ fn shared_plan_pointer() -> *const LoadPlan {
 fn image_segment_count_pointer() -> *const u32 {
     address!(kernel_user_image_segments, *const u32)
 }
-
-#[cfg(test)]
-#[allow(non_upper_case_globals)]
-static mut kernel_elf64_test_plan: LoadPlan = LoadPlan::ZERO;
-#[cfg(test)]
-#[allow(non_upper_case_globals)]
-static mut kernel_user_image_segments: u32 = 0;
 
 /// Preserve the zero-argument System V ABI used by the syscall path.
 ///
@@ -161,14 +153,12 @@ pub extern "sysv64" fn kernel_user_range_readable(address: u64, length: u64) -> 
 }
 
 /// Kernel ABI: RDI = user address, RSI = length, EAX = 1 or 0.
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_range_writable(address: u64, length: u64) -> u32 {
     u32::from(ranges::accessible(address, length, true))
 }
 
 /// Consecutive readable bytes from this address, up to some boundary.
 /// String scans can recheck there without reading past a NUL.
-#[cfg(not(test))]
 pub(crate) fn user_readable_span(address: u64) -> u64 {
     ranges::readable_span(address)
 }
@@ -227,7 +217,6 @@ mod ranges {
         user_range_has_permission(plan, address, length, if write { PF_W } else { PF_R })
     }
 
-    #[cfg(not(test))]
     pub(super) fn readable_span(address: u64) -> u64 {
         // SAFETY: as for `accessible`.
         let plan = unsafe { &*shared_plan_pointer() };
@@ -553,5 +542,4 @@ mod tests {
         assert_eq!(kernel_user_range_writable(0x600100, 0x20), 1);
         assert_eq!(kernel_user_range_writable(0x400100, 0x20), 0);
     }
-
 }

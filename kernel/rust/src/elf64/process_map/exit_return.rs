@@ -44,9 +44,7 @@ const _: () = {
     assert!(USER_CODE_SELECTOR == 0x23);
     assert!(PROCESS_STATE_SPACE_INFO_OFFSET == 72);
     assert!(PROCESS_STATE_KERNEL_ROOT_OFFSET == 88);
-    assert!(size_of::<PagingRootSetInfo>() == 40);
     assert!(ROOT_SET_GENERATION_OFFSET == 16);
-    assert!(size_of::<PagingSpaceInfo>() == 64);
     assert!(SPACE_FLAGS_OFFSET == 0);
 };
 
@@ -60,7 +58,6 @@ extern "C" {
 }
 
 use crate::mm::root_set_activation::kernel::paging_root_set_switch_active_root;
-
 
 // Enter the retained user root from the single BSP.
 //

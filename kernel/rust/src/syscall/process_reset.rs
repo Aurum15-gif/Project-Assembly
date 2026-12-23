@@ -6,13 +6,11 @@ use super::IrqFrame;
 #[cfg(not(target_os = "none"))]
 pub const HOST_PROCESS_STATE_BYTES: usize = 512;
 
-#[cfg(not(test))]
 extern "sysv64" {
     fn kernel_user_fd_state(fd: u64) -> u32;
     fn kernel_user_fd_release(fd: u64);
 }
 
-#[cfg(not(test))]
 extern "C" {
     static mut kernel_user_exit_status: u64;
     static mut kernel_user_exit_count: u64;
@@ -32,29 +30,10 @@ extern "C" {
     static mut kernel_user_process_state_host: [u8; HOST_PROCESS_STATE_BYTES];
 }
 
-#[cfg(test)]
-#[allow(non_upper_case_globals)]
-static mut kernel_user_exit_status: u64 = 0;
-#[cfg(test)]
-#[allow(non_upper_case_globals)]
-static mut kernel_user_exit_count: u64 = 0;
-#[cfg(test)]
-#[allow(non_upper_case_globals)]
-static mut kernel_user_write_count: u64 = 0;
-#[cfg(test)]
-#[allow(non_upper_case_globals)]
-static mut kernel_user_process_state_host: [u8; HOST_PROCESS_STATE_BYTES] =
-    [0; HOST_PROCESS_STATE_BYTES];
-
-#[cfg(not(test))]
+use crate::storage::{kernel_user_eventfds, kernel_user_ext4_files, kernel_user_pipes};
 extern "C" {
     #[cfg(not(target_os = "none"))]
     static mut kernel_user_fd_xor: [u8; NOFILE_LIMIT];
-    static mut kernel_user_pipes: [u8; super::fd_table::PIPE_COUNT * super::fd_table::PIPE_SIZE];
-    static mut kernel_user_eventfds:
-        [u8; super::fd_table::EVENTFD_COUNT * super::fd_table::EVENTFD_SIZE];
-    static mut kernel_user_ext4_files:
-        [u8; super::fd_table::EXT4_FD_COUNT * super::fd_table::EXT4_FD_SIZE];
 }
 
 #[cfg(target_os = "none")]
@@ -65,13 +44,7 @@ fn process_state_range() -> Option<(*mut u8, usize)> {
     Some((start as *mut u8, length))
 }
 
-#[cfg(all(not(target_os = "none"), not(test)))]
-fn process_state_range() -> Option<(*mut u8, usize)> {
-    let start = core::ptr::addr_of_mut!(kernel_user_process_state_host).cast::<u8>();
-    Some((start, HOST_PROCESS_STATE_BYTES))
-}
-
-#[cfg(test)]
+#[cfg(not(target_os = "none"))]
 fn process_state_range() -> Option<(*mut u8, usize)> {
     let start = core::ptr::addr_of_mut!(kernel_user_process_state_host).cast::<u8>();
     Some((start, HOST_PROCESS_STATE_BYTES))
@@ -92,26 +65,12 @@ fn write_count_pointer() -> *mut u64 {
     address!(kernel_user_write_count, usize) as *mut u64
 }
 
-#[cfg(test)]
-#[inline]
-fn descriptor_state(fd: u64) -> u32 {
-    crate::syscall::fd_table::kernel_user_fd_state_impl(fd)
-}
-
-#[cfg(not(test))]
 #[inline]
 fn descriptor_state(fd: u64) -> u32 {
     // SAFETY: the descriptor table exports the legacy System V entry point.
     unsafe { kernel_user_fd_state(fd) }
 }
 
-#[cfg(test)]
-#[inline]
-fn release_descriptor(fd: u64) {
-    crate::syscall::fd_table::kernel_user_fd_release_impl(fd);
-}
-
-#[cfg(not(test))]
 #[inline]
 fn release_descriptor(fd: u64) {
     // SAFETY: the descriptor table exports the legacy System V entry point.
@@ -127,7 +86,7 @@ unsafe fn clear_bytes(start: *mut u8, length: usize) {
     unsafe { core::ptr::write_bytes(start, 0, length) };
 }
 
-#[cfg(all(not(target_os = "none"), not(test)))]
+#[cfg(not(target_os = "none"))]
 unsafe fn clear_host_descriptor_tables() {
     // The tests have the descriptor arrays as separate statics, whereas
     // the kernel stores them inside the process-state BSS range.
@@ -155,7 +114,6 @@ unsafe fn clear_host_descriptor_tables() {
     }
 }
 
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_process_reset() {
     super::signal_state::kernel_user_signal_state_reset();
     super::sigaltstack::reset();
@@ -191,7 +149,7 @@ pub extern "sysv64" fn kernel_user_process_reset() {
     // range; restore root credentials explicitly before the next image runs.
     crate::user_capabilities::reset();
 
-    #[cfg(all(not(target_os = "none"), not(test)))]
+    #[cfg(not(target_os = "none"))]
     {
         // SAFETY: host resource tables are separate fixed-size statics.
         unsafe { clear_host_descriptor_tables() };
@@ -206,8 +164,6 @@ pub extern "sysv64" fn kernel_user_process_reset() {
         core::ptr::write_volatile(write_count_pointer(), 0);
     }
 }
-
-
 
 const IA32_FS_BASE_MSR: u32 = 0xC000_0100;
 const KERNEL_CS_SELECTOR: u64 = 0x08;
@@ -253,7 +209,7 @@ unsafe fn write_fs_base(value: u64) {
     }
 }
 
-#[cfg(all(not(target_os = "none"), not(test)))]
+#[cfg(not(target_os = "none"))]
 #[inline]
 unsafe fn write_fs_base(_value: u64) {
     // The tests have no architectural FS-base MSR to restore.
@@ -264,7 +220,6 @@ unsafe fn write_fs_base(_value: u64) {
 /// # Safety
 /// frame points to the writable IRQ frame owned by the current syscall
 /// handler; return_ip is the linked kernel-root exit trampoline.
-#[cfg(not(test))]
 pub unsafe extern "sysv64" fn kernel_user_process_exit_prepare(
     frame: *mut IrqFrame,
     return_ip: u64,
@@ -308,7 +263,6 @@ pub unsafe extern "sysv64" fn kernel_user_process_exit_prepare(
 #[cfg(test)]
 mod tests {
     use super::*;
-
 
     #[test]
     fn fs_base_restore_is_skipped_when_arch_prctl_never_changed_fs() {

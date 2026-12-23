@@ -49,14 +49,10 @@ impl PagingGuardRange {
 
 const _: () = assert!(core::mem::size_of::<PagingGuardRange>() == 64);
 
-#[no_mangle]
-pub static mut paging_guard_registry_state: u32 = 0;
-#[no_mangle]
-pub static mut paging_guard_registry_count: u32 = 0;
-#[no_mangle]
-pub static mut paging_guard_registry_generation: u64 = 0;
-#[no_mangle]
-pub static mut paging_guard_registry_rows: [PagingGuardRange; MAX_RANGES as usize] =
+pub static mut PAGING_GUARD_REGISTRY_STATE: u32 = 0;
+pub static mut PAGING_GUARD_REGISTRY_COUNT: u32 = 0;
+pub static mut PAGING_GUARD_REGISTRY_GENERATION: u64 = 0;
+pub static mut PAGING_GUARD_REGISTRY_ROWS: [PagingGuardRange; MAX_RANGES as usize] =
     [PagingGuardRange::EMPTY; MAX_RANGES as usize];
 
 /// Compute permanent registry addresses with RIP-relative LEA instructions.
@@ -69,16 +65,14 @@ fn registry_storage() -> (
     *mut u64,
     *mut PagingGuardRange,
 ) {
-    let state = address!(paging_guard_registry_state, *mut u32);
-    let count = address!(paging_guard_registry_count, *mut u32);
-    let generation = address!(paging_guard_registry_generation, *mut u64);
-    let rows = address!(paging_guard_registry_rows, *mut PagingGuardRange);
+    let state = address!(PAGING_GUARD_REGISTRY_STATE, *mut u32);
+    let count = address!(PAGING_GUARD_REGISTRY_COUNT, *mut u32);
+    let generation = address!(PAGING_GUARD_REGISTRY_GENERATION, *mut u64);
+    let rows = address!(PAGING_GUARD_REGISTRY_ROWS, *mut PagingGuardRange);
     (state, count, generation, rows)
 }
 
-extern "sysv64" {
-    fn paging_guard_canonical_range(base: u64, length: u64, virtual_address_bits: u32) -> u32;
-}
+use crate::mm::guard_canonical::paging_guard_canonical_range;
 
 /// Validate registry state and all stored rows.
 /// EAX = 1 for a valid empty or populated registry, otherwise EAX = 0.
@@ -89,7 +83,6 @@ extern "sysv64" {
 /// Readers may call this while a registry writer is active: the state marker
 /// is published as 2 before mutation and the validator fails closed for that
 /// marker. The registry statics must remain resident for the kernel lifetime.
-#[no_mangle]
 pub extern "sysv64" fn paging_guard_registry_validate_internal() -> u32 {
     let (state_ptr, count_ptr, generation_ptr, rows_ptr) = registry_storage();
     // SAFETY: these are fixed kernel statics. Volatile reads observe the
@@ -140,15 +133,7 @@ pub extern "sysv64" fn paging_guard_registry_validate_internal() -> u32 {
             return 0;
         };
 
-        // SAFETY: width was restricted to 48 or 57; this is the same
-        // side-effect-free predicate used by registry validation and reserve.
-        let canonical = unsafe {
-            paging_guard_canonical_range(
-                row.guard_virtual_base,
-                interval_bytes,
-                row.virtual_address_bits,
-            )
-        };
+        let canonical = paging_guard_canonical_range( row.guard_virtual_base, interval_bytes, row.virtual_address_bits, );
         if canonical == 0 {
             return 0;
         }
@@ -181,7 +166,6 @@ pub extern "sysv64" fn paging_guard_registry_validate_internal() -> u32 {
     1
 }
 
-
 pub(crate) const ERROR_GUARD_RESERVED: u32 = 27;
 const ERROR_GUARD_REGISTRY: u32 = 28;
 
@@ -190,7 +174,6 @@ const ERROR_GUARD_REGISTRY: u32 = 28;
 /// RDI = root physical, RSI = page-aligned virtual base, RDX = byte length.
 /// EAX = 0 when clear, 27 when a guard page overlaps, or 28 for invalid
 /// input or a corrupt/busy registry.
-#[no_mangle]
 pub extern "sysv64" fn paging_guard_check_range(
     root_physical: u64,
     virtual_base: u64,
@@ -235,23 +218,12 @@ pub extern "sysv64" fn paging_guard_check_range(
     0
 }
 
-
-/// Public registry-validation entry point used by AP setup and diagnostics.
-///
-/// No-argument System V AMD64 entry.
-#[no_mangle]
-pub extern "sysv64" fn paging_guard_validate_registry() -> u32 {
-    paging_guard_registry_validate_internal()
-}
-
-
+use crate::mm::paging_smp_lock::{
+    paging_global_lock_is_owned, paging_global_lock_release, paging_global_lock_try_acquire,
+};
 extern "sysv64" {
-    fn paging_global_lock_is_owned() -> u32;
-    fn paging_global_lock_try_acquire() -> u32;
-    fn paging_global_lock_release();
     fn paging_space_validate_pair(space_info: u64, context: u64) -> u32;
     fn paging_space_validate_ledger(space_info: u64, context: u64) -> u32;
-    fn paging_aperture_check_range(root: u64, virtual_base: u64, length: u64) -> u32;
     fn paging_walk_virtual(
         paging_info: u64,
         virtual_address: u64,
@@ -269,7 +241,6 @@ extern "sysv64" {
 /// retirement proofs remain the responsibility of the root-set finalizer.
 ///
 /// RDI = root physical; EAX = 1 on success, otherwise 0.
-#[no_mangle]
 pub extern "sysv64" fn paging_guard_forget_root(root_physical: u64) -> u32 {
     if root_physical == 0 || root_physical & (PAGE_SIZE - 1) != 0 {
         return 0;
@@ -355,21 +326,20 @@ pub extern "sysv64" fn paging_guard_forget_root(root_physical: u64) -> u32 {
     1
 }
 
-
 // AP guard reservation request. This is a fixed 56-byte ABI.
 #[repr(C)]
-#[derive(Clone, Copy)]
-struct PagingGuardReservation {
-    guard_virtual_base: u64,
-    stack_virtual_base: u64,
-    stack_page_count: u64,
-    launch_generation: u64,
-    apic_id: u32,
-    owner_id: u32,
-    virtual_address_bits: u32,
-    flags: u32,
-    reserved: u32,
-    reserved2: u32,
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct PagingGuardReservation {
+    pub guard_virtual_base: u64,
+    pub stack_virtual_base: u64,
+    pub stack_page_count: u64,
+    pub launch_generation: u64,
+    pub apic_id: u32,
+    pub owner_id: u32,
+    pub virtual_address_bits: u32,
+    pub flags: u32,
+    pub reserved: u32,
+    pub reserved2: u32,
 }
 
 const _: () = assert!(size_of::<PagingGuardReservation>() == 56);
@@ -411,14 +381,7 @@ fn reservation_extent(request: &PagingGuardReservation) -> Option<(u64, u64)> {
     let pages = request.stack_page_count.checked_add(1)?;
     let length = pages.checked_mul(PAGE_SIZE)?;
     let end = request.guard_virtual_base.checked_add(length)?;
-    // SAFETY: this side-effect-free kernel predicate has no pointer arguments.
-    let canonical = unsafe {
-        paging_guard_canonical_range(
-            request.guard_virtual_base,
-            length,
-            request.virtual_address_bits,
-        )
-    };
+    let canonical = paging_guard_canonical_range( request.guard_virtual_base, length, request.virtual_address_bits, );
     if canonical == 0 {
         return None;
     }
@@ -511,19 +474,6 @@ unsafe fn reserve_locked(
         return STATUS_REGISTRY;
     }
     let (state_ptr, count_ptr, generation_ptr, rows_ptr) = registry_storage();
-    // The first aperture check is only a preflight; repeat it while serialized.
-    // SAFETY: the validated target root and checked request extent are scalar values.
-    if unsafe {
-        paging_aperture_check_range(
-            target.root_physical,
-            request.guard_virtual_base,
-            interval_length,
-        )
-    } != 0
-    {
-        return STATUS_CONFLICT;
-    }
-
     // Scan root-scoped reservations. An exact tuple is the only idempotent
     // re-registration; every other same-root interval must be disjoint.
     let count = unsafe { read_volatile(count_ptr) };
@@ -648,7 +598,6 @@ unsafe fn reserve_locked(
 ///
 /// # Safety
 /// The three aligned pointers must reference live ABI-compatible records.
-#[no_mangle]
 pub unsafe extern "sysv64" fn paging_guard_reserve(
     space_info: u64,
     context: u64,
@@ -674,18 +623,6 @@ pub unsafe extern "sysv64" fn paging_guard_reserve(
         return STATUS_INVALID;
     }
 
-    // Preserve the cheap preflight before the pair/lock checks.
-    // SAFETY: root and interval are scalar values from validated records.
-    if unsafe {
-        paging_aperture_check_range(
-            target.root_physical,
-            request.guard_virtual_base,
-            interval_length,
-        )
-    } != 0
-    {
-        return STATUS_CONFLICT;
-    }
     // SAFETY: the two ABI records were checked for alignment and extent.
     if unsafe { paging_space_validate_pair(space_info, context) } != 0
         || !unsafe { space_is_inactive(space_info) }
@@ -832,7 +769,6 @@ unsafe fn release_locked(
 ///
 /// # Safety
 /// The three aligned pointers must reference live ABI-compatible records.
-#[no_mangle]
 pub unsafe extern "sysv64" fn paging_guard_release(
     space_info: u64,
     context: u64,

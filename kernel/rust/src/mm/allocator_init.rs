@@ -4,7 +4,7 @@
 //! the initial free extents and clears the owner ledger. It only reads and
 //! writes caller-owned metadata; it never dereferences a physical page.
 
-use core::mem::{offset_of, size_of};
+use core::mem::size_of;
 
 const PAGE_SHIFT: u32 = 12;
 const PAGE_SIZE: u64 = 1 << PAGE_SHIFT;
@@ -27,19 +27,7 @@ struct MemoryUsableRange {
     length: u64,
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-struct MemoryUsableInfo {
-    flags: u32,
-    candidate_count: u32,
-    blocked_count: u32,
-    output_count: u32,
-    usable_bytes: u64,
-    page_count: u64,
-    ranges_pointer: u64,
-    ranges_capacity: u32,
-    reserved0: u32,
-}
+use crate::mm::records::{MemoryUsableInfo, PageAllocatorInfo, PageOwnerRange};
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -48,41 +36,9 @@ pub(crate) struct PageFreeRange {
     page_count: u64,
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-pub(crate) struct PageOwnerRange {
-    base: u64,
-    page_count: u64,
-    owner_id: u32,
-    flags: u32,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-struct PageAllocatorInfo {
-    flags: u32,
-    last_error: u32,
-    free_range_count: u32,
-    free_range_capacity: u32,
-    owner_count: u32,
-    owner_capacity: u32,
-    total_pages: u64,
-    free_pages: u64,
-    owned_pages: u64,
-    free_ranges_pointer: u64,
-    owners_pointer: u64,
-    generation: u64,
-}
-
 const _: () = {
     assert!(size_of::<MemoryUsableRange>() == 16);
-    assert!(size_of::<MemoryUsableInfo>() == 48);
-    assert!(offset_of!(MemoryUsableInfo, usable_bytes) == 16);
-    assert!(offset_of!(MemoryUsableInfo, ranges_pointer) == 32);
     assert!(size_of::<PageFreeRange>() == 16);
-    assert!(size_of::<PageOwnerRange>() == 24);
-    assert!(size_of::<PageAllocatorInfo>() == 72);
-    assert!(offset_of!(PageAllocatorInfo, generation) == 64);
 };
 
 fn aligned_span(address: u64, bytes: u64, alignment: u64) -> bool {
@@ -235,7 +191,6 @@ unsafe fn initialize(
 /// # Safety
 /// Each non-null input and storage pointer must address the readable or
 /// writable extent implied by its count/capacity and remain live for the call.
-#[no_mangle]
 pub unsafe extern "sysv64" fn page_allocator_init(
     usable_info: u64,
     allocator_info: u64,

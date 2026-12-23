@@ -2,7 +2,6 @@
 
 use super::fd_table;
 
-#[cfg(not(test))]
 use super::plan_query::{kernel_user_range_readable, kernel_user_range_writable};
 
 const EINVAL: i64 = -22;
@@ -183,7 +182,6 @@ unsafe fn write_counter_from_user(
     8
 }
 
-#[cfg(not(test))]
 fn descriptor_row(fd: u64) -> Result<*mut EventFdRow, i64> {
     let state = fd_table::kernel_user_fd_state_impl(fd);
     let kind = state & FD_TYPE_MASK;
@@ -205,7 +203,6 @@ fn descriptor_row(fd: u64) -> Result<*mut EventFdRow, i64> {
 }
 
 /// SysV adapter for eventfd/eventfd2 creation.
-#[cfg(not(test))]
 pub unsafe extern "sysv64" fn kernel_user_eventfd_compat(
     frame: *mut super::IrqFrame,
     flags: u32,
@@ -218,7 +215,6 @@ pub unsafe extern "sysv64" fn kernel_user_eventfd_compat(
 }
 
 /// SysV adapter for the read syscall handler.
-#[cfg(not(test))]
 pub unsafe extern "sysv64" fn kernel_user_eventfd_read_compat(
     frame: *mut super::IrqFrame,
 ) -> u32 {
@@ -251,7 +247,6 @@ pub unsafe extern "sysv64" fn kernel_user_eventfd_read_compat(
 }
 
 /// SysV adapter for the write syscall handler.
-#[cfg(not(test))]
 pub unsafe extern "sysv64" fn kernel_user_eventfd_write_compat(
     frame: *mut super::IrqFrame,
 ) -> u32 {

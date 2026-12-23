@@ -38,7 +38,6 @@ pub const fn syncfs_result(fd_state: u32) -> i64 {
 }
 
 /// Validate an fsync/fdatasync descriptor using the live descriptor table.
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_fsync_validate(fd: u64) -> i64 {
     // The Linux syscall ABI passes an unsigned-int descriptor.
     let state = super::fd_table::kernel_user_fd_state_impl(u64::from(fd as u32));
@@ -46,7 +45,6 @@ pub extern "sysv64" fn kernel_user_fsync_validate(fd: u64) -> i64 {
 }
 
 /// Validate a syncfs descriptor using the live descriptor table.
-#[no_mangle]
 pub extern "sysv64" fn kernel_user_syncfs_validate(fd: u64) -> i64 {
     // The Linux syscall ABI passes an unsigned-int descriptor.
     let state = super::fd_table::kernel_user_fd_state_impl(u64::from(fd as u32));

@@ -123,7 +123,7 @@ impl<T: Copy> Shared<T> {
 macro_rules! set {
     ($($name:ident = $value:expr;)+) => {{
         #[allow(unused_imports)]
-        use project_rust_kernel::host::{allocator_mapping::*, aperture_registry::*, ext4_disk::*, guard_registry::*, paging_smp_lock::*, *};
+        use project_rust_kernel::host::{allocator_mapping::*, ext4_disk::*, guard_registry::*, paging_smp_lock::*, *};
         // SAFETY: the machine's lock is held.
         $(unsafe { (&raw mut $name).write_volatile($value) };)+
     }};
@@ -134,7 +134,7 @@ pub(crate) use set;
 macro_rules! seen {
     ($name:ident) => {{
         #[allow(unused_imports)]
-        use project_rust_kernel::host::{allocator_mapping::*, aperture_registry::*, ext4_disk::*, guard_registry::*, paging_smp_lock::*, *};
+        use project_rust_kernel::host::{allocator_mapping::*, ext4_disk::*, guard_registry::*, paging_smp_lock::*, *};
         // SAFETY: the machine's lock is held.
         unsafe { (&raw const $name).read_volatile() }
     }};
@@ -143,36 +143,23 @@ pub(crate) use seen;
 
 /// Paging as the kernel finds it: nothing mapped, the lock free.
 fn reset_paging() {
-    let lock = &kernel::paging_smp_lock::paging_smp_host_mutation_lock.0;
+    let lock = &kernel::paging_smp_lock::PAGING_SMP_HOST_MUTATION_LOCK.0;
     lock.store(0, std::sync::atomic::Ordering::SeqCst);
     clear!(
-        kernel::guard_registry::paging_guard_registry_state,
-        kernel::guard_registry::paging_guard_registry_count,
-        kernel::guard_registry::paging_guard_registry_generation,
-        kernel::guard_registry::paging_guard_registry_rows,
-        kernel::aperture_registry::paging_aperture_registry_state,
-        kernel::aperture_registry::paging_aperture_registry_count,
-        kernel::aperture_registry::paging_aperture_token_counter,
-        kernel::aperture_registry::paging_aperture_registry_rows,
-        kernel::paging_alias_manifest_hash,
+        kernel::guard_registry::PAGING_GUARD_REGISTRY_STATE,
+        kernel::guard_registry::PAGING_GUARD_REGISTRY_COUNT,
+        kernel::guard_registry::PAGING_GUARD_REGISTRY_GENERATION,
+        kernel::guard_registry::PAGING_GUARD_REGISTRY_ROWS,
     );
     set! {
-        paging_smp_host_interrupts_enabled = 0;
-        paging_smp_host_apic_id = 0;
+        PAGING_SMP_HOST_INTERRUPTS_ENABLED = 0;
+        PAGING_SMP_HOST_APIC_ID = 0;
         paging_guard_host_lock_available = 1;
         paging_guard_host_lock_owned = 0;
         paging_guard_host_pair_status = 0;
         paging_guard_host_ledger_status = 0;
         paging_guard_host_walk_present_va = 0;
         paging_guard_host_walk_present_pa = 0x9000;
-        paging_aperture_host_if_enabled = 0;
-        paging_aperture_host_root_set_status = 1;
-        paging_aperture_host_manifest_success = 1;
-        paging_aperture_host_manifest_fingerprint = 0x1234_5678;
-        paging_aperture_host_manifest_find_success = 1;
-        paging_aperture_host_manifest_find_slot = 5;
-        paging_alias_manifest_generation = 7;
-        paging_alias_manifest_count = 8;
         page_allocator_host_reclamation_allowed = 1;
         page_allocator_host_walk_status = 0;
         page_allocator_host_walk_any_present = 0;
@@ -193,7 +180,7 @@ fn reset_paging() {
         page_allocator_host_mapping_register_calls = 0;
         page_allocator_host_mapping_unmap_calls = 0;
         page_allocator_host_mapping_table_fail_after = u32::MAX;
-        page_allocator_inactive_mapping_data_base = 0;
+        PAGE_ALLOCATOR_INACTIVE_MAPPING_DATA_BASE = 0;
     }
 }
 

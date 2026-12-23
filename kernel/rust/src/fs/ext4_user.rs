@@ -10,10 +10,11 @@ use super::ext4_writeback as writeback;
 pub(crate) use super::patience::Patience;
 use super::ext4_lookup::discover_missing_row;
 use super::ext4_rows::{
-    dirty, ext4_namespace, ext4_read_original_range, 
-    mark_row, namespace_find, node, r32, r64, row_index, MAX_NODES, PRIVATE_MAPPING_PIN, SHARED_MAPPING_PIN, SHARED_MAPPING_WRITABLE,
-    NAMESPACE_BLOCK_SIZE, NAMESPACE_COUNT, NAMESPACE_NODES, NODE_SIZE, KIND_DIRECTORY,
+    dirty, ext4_read_original_range, mark_row, namespace_find, node, r32, r64, row_index, MAX_NODES,
+    PRIVATE_MAPPING_PIN, SHARED_MAPPING_PIN, SHARED_MAPPING_WRITABLE, NAMESPACE_BLOCK_SIZE,
+    NAMESPACE_COUNT, NAMESPACE_NODES, NODE_SIZE, KIND_DIRECTORY,
 };
+use crate::storage::ext4_namespace;
 #[cfg(target_os = "none")]
 use crate::mm::user_memory::kernel::{current_root, set_root};
 #[cfg(not(target_os = "none"))]
@@ -50,7 +51,6 @@ pub(super) unsafe fn with_kernel_root<T>(operation: impl FnOnce() -> T) -> T {
 
 /// # Safety
 /// The BSP is on the process root and holds the pinned snapshot stable.
-#[no_mangle]
 pub unsafe extern "sysv64" fn ext4_user_materialize_row(row: u64) -> i64 {
     // SAFETY: check row membership before the fast path reads its data field.
     if !unsafe { published_row(row) } {
@@ -69,7 +69,6 @@ pub unsafe extern "sysv64" fn ext4_user_materialize_row(row: u64) -> i64 {
 
 /// Resolve a regular file's page-aligned snapshot range to its physical frames.
 /// A zero return indicates that the layout or backing cannot be shared.
-#[no_mangle]
 pub unsafe extern "sysv64" fn ext4_user_shared_mapping(
     row: u64, offset: u64, length: u64,
 ) -> u64 {
@@ -130,7 +129,6 @@ pub unsafe extern "sysv64" fn ext4_user_shared_mapping(
 /// # Safety
 /// The caller holds the published row, with its contents in memory, and
 /// serializes the namespace.
-#[no_mangle]
 pub unsafe extern "sysv64" fn ext4_user_mark_data_dirty(row: u64, offset: usize, length: usize) -> i64 {
     // SAFETY: reject stale or out-of-table pointers first.
     unsafe {
@@ -159,7 +157,6 @@ use crate::process::kernel::maps_file;
 ///
 /// # Safety
 /// The caller serializes the namespace, and the row is one of its table.
-#[cfg(not(test))]
 unsafe fn is_mapped_shared(row: u64) -> bool {
     let nodes = address!(ext4_namespace, *const u8) as u64 + NAMESPACE_NODES;
     let Some(index) = row_index(nodes, row) else { return false };
@@ -182,7 +179,6 @@ unsafe fn is_mapped_shared(row: u64) -> bool {
 ///
 /// # Safety
 /// As for `is_mapped_shared`.
-#[cfg(not(test))]
 pub(super) unsafe fn is_mapped(row: u64) -> bool {
     // SAFETY: guaranteed by the caller.
     if unsafe { is_mapped_shared(row) } {
@@ -220,7 +216,6 @@ pub(crate) unsafe fn is_mapped_writable(row: u64) -> bool {
 }
 
 /// The seals of each row's file, as `syscall::seals` defines them.
-#[no_mangle]
 pub static mut EXT4_SEALS: [u8; MAX_NODES as usize] = [0; MAX_NODES as usize];
 const SEAL_SHRINK: u8 = 2;
 const SEAL_GROW: u8 = 4;
@@ -236,7 +231,6 @@ pub(crate) unsafe fn seals(row: u64) -> u8 {
 
 /// # Safety
 /// The caller serializes the namespace.
-#[no_mangle]
 pub unsafe extern "sysv64" fn ext4_user_seals(row: u64) -> u32 {
     // SAFETY: forwarded caller contract.
     u32::from(unsafe { seals(row) })
@@ -257,7 +251,6 @@ pub(crate) unsafe fn set_seals(row: u64, seals: u8) {
 ///
 /// # Safety
 /// The caller owns a pinned regular-file descriptor and serializes the namespace.
-#[no_mangle]
 pub unsafe extern "sysv64" fn ext4_user_mark_private_mapping(row: u64) -> i64 {
     if !unsafe { published_row(row) } {
         return -5;
@@ -311,7 +304,6 @@ pub(crate) fn mapping_row(index: u16) -> Option<u64> {
 
 /// Pin an ext4 row for MAP_SHARED. Writable mappings also record that the
 /// row must be marked dirty before every later sync.
-#[no_mangle]
 pub unsafe extern "sysv64" fn ext4_user_mark_shared_mapping(
     row: u64, writable: u64,
 ) -> i64 {
@@ -350,7 +342,6 @@ pub unsafe extern "sysv64" fn ext4_user_mark_shared_mapping(
 /// # Safety
 /// The caller owns a pinned regular-file row in the current process and
 /// serializes snapshot mutation. Even a shrink needs the original bytes.
-#[no_mangle]
 pub unsafe extern "sysv64" fn ext4_user_resize_file(row: u64, size: usize) -> i64 {
     if size > CACHE_BYTES {
         return -28;
@@ -567,7 +558,6 @@ pub(crate) unsafe fn save_in_background(now: u64, idle: bool) {
 ///
 /// # Safety
 /// The caller holds a live open description that pins this namespace row.
-#[no_mangle]
 pub unsafe extern "sysv64" fn ext4_user_regular_file_size(row: u64) -> i64 {
     // SAFETY: validate namespace membership before reading the row fields.
     if !unsafe { published_row(row) } {
@@ -592,7 +582,6 @@ pub unsafe extern "sysv64" fn ext4_user_regular_file_size(row: u64) -> i64 {
 /// The caller has validated the writable destination under the process
 /// root and clipped the count to the file. The BSP owns the namespace,
 /// mounted backing ranges and bounce page throughout this syscall.
-#[no_mangle]
 pub unsafe extern "sysv64" fn ext4_user_read_range(
     row: u64, offset: u64, count: u64, destination: u64,
 ) -> i64 {
@@ -606,7 +595,6 @@ pub unsafe extern "sysv64" fn ext4_user_read_range(
 ///
 /// # Safety
 /// As for `ext4_user_read_range`.
-#[no_mangle]
 pub unsafe extern "sysv64" fn ext4_user_read_for_call(
     row: u64, offset: u64, count: u64, destination: u64,
 ) -> i64 {

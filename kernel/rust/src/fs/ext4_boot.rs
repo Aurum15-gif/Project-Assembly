@@ -56,16 +56,11 @@ static mut WORK: Work = Work { metadata: Page::ZERO, data: Page::ZERO };
 /// The result of the last read, for the rewrite and the mount.
 static mut FOUND: Option<Found> = None;
 
-extern "sysv64" {
-    static mut ext4_block_count: u64;
-    static mut ext4_block_size: u32;
-    static mut ext4_inode_count: u32;
-    static mut ext4_dirent_has_filetype: u32;
-    static mut ext4_checksum_type: u8;
-    static mut ext4_inode_reader: InodeReader;
-    static mut ext4_gdt_block: [u8; 4096];
-    static mut ext4_root_mode: u32;
-}
+use crate::fs::ext4_path::ext4_root_mode;
+use crate::storage::{
+    ext4_block_count, ext4_block_size, ext4_checksum_type, ext4_dirent_has_filetype, ext4_gdt_block,
+    ext4_inode_count, ext4_inode_reader,
+};
 
 /// Publish the geometry for every later user of the filesystem.
 fn publish(geometry: &Geometry) {
@@ -141,8 +136,8 @@ fn find(superblock: &[u8; SUPERBLOCK_BYTES], sectors: u64, work: &mut Work)
         scratch: work.metadata.0.as_mut_ptr(),
     };
     // SAFETY: the inode is a full record and the scratch page is not borrowed
-    // during the lookup. The callback does not use its saved register.
-    let inode = match unsafe { stream_lookup(&root.bytes, FILE_NAME, &stream, 0) } {
+    // during the lookup.
+    let inode = match unsafe { stream_lookup(&root.bytes, FILE_NAME, &stream) } {
         LOOKUP_MAPPING => return Err(Stage::Root),
         LOOKUP_TRANSFER => return Err(Stage::RootRead),
         found => u32::try_from(found).ok().filter(|&inode| inode != 0).ok_or(Stage::Missing)?,
@@ -227,9 +222,9 @@ pub(crate) mod mount {
     use super::*;
     use super::super::ext4_growth::CACHE_BYTES;
     use super::super::ext4_rows::{
-        ext4_discover_regular_row, ext4_namespace, node, r32, r64,
-        NAMESPACE_COUNT, NAMESPACE_NODES,
+        ext4_discover_regular_row, node, r32, r64, NAMESPACE_COUNT, NAMESPACE_NODES,
     };
+    use crate::storage::ext4_namespace;
     use super::super::ext4_mount::ext4_namespace_build;
     use crate::serial::hardware::{arch_serial_write, arch_serial_write_hex64, kernel_halt};
 
@@ -260,21 +255,15 @@ pub(crate) mod mount {
     }
     const _: () = assert!(core::mem::size_of::<Header>() as u64 == NAMESPACE_NODES);
 
+    use crate::fs::ext4_growth::abi::{ext4_materialize_row, ext4_snapshot_free_blocks};
+    use crate::fs::ext4_namespace_io::{ext4_namespace_copy_block, ext4_namespace_read_inode};
+    use crate::mm::allocator_claim::{page_allocator_allocate, page_allocator_release};
+    use crate::mm::allocator_mapping::page_allocator_mapping_resolve_direct_alias;
+    use crate::mm::page_access::page_access_owner_contains;
+    use crate::storage::page_allocator_info_record;
+    use crate::mm::paging_smp_lock::{paging_global_lock_release, paging_global_lock_try_acquire};
     extern "sysv64" {
-        static mut page_allocator_info_record: u8;
         static mut kernel_elf64_direct_alias_context: u8;
-        static mut ext4_snapshot_free_blocks: [u8; CACHE_BYTES / 1024];
-        fn paging_global_lock_try_acquire() -> u32;
-        fn paging_global_lock_release();
-        fn page_allocator_allocate(info: u64, count: u64, alignment: u64, owner: u32, output: u64)
-            -> u32;
-        fn page_allocator_release(info: u64, physical: u64, count: u64, owner: u32) -> u32;
-        fn page_access_owner_contains(allocator: u64, start: u64, end: u64, owner: u32) -> u32;
-        fn page_allocator_mapping_resolve_direct_alias(physical: u64, count: u64, context: u64)
-            -> u64;
-        fn ext4_namespace_read_inode(inode: u32) -> u64;
-        fn ext4_namespace_copy_block(inode: u64, logical: u32, destination: u64) -> i32;
-        fn ext4_materialize_row(row: u64) -> i64;
     }
 
     /// Run `body` with the paging lock held, or return `None` if it is taken.

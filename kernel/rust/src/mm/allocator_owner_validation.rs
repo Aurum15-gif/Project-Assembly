@@ -6,14 +6,7 @@
 const PAGE_SIZE: u64 = 4096;
 const OWNER_PAGE_TABLE: u32 = 2;
 
-extern "sysv64" {
-    fn page_access_owner_contains(
-        allocator: u64,
-        start: u64,
-        end: u64,
-        owner: u32,
-    ) -> u32;
-}
+use crate::mm::page_access::page_access_owner_contains;
 
 /// Return one only when the complete page is owned as a page-table page.
 ///
@@ -22,7 +15,6 @@ extern "sysv64" {
 /// # Safety
 /// The allocator record and both metadata tables must remain readable and
 /// stable for the duration of the page-access ledger query.
-#[no_mangle]
 pub unsafe extern "sysv64" fn page_allocator_validate_table_owner(
     physical: u64,
     required_owner: u32,
@@ -47,7 +39,6 @@ pub unsafe extern "sysv64" fn page_allocator_validate_table_owner(
 /// # Safety
 /// The allocator record and both metadata tables must remain readable and
 /// stable for the duration of the page-access ledger query.
-#[no_mangle]
 pub unsafe extern "sysv64" fn page_allocator_validate_mapping_owner(
     physical: u64,
     owner: u32,
@@ -66,46 +57,14 @@ pub unsafe extern "sysv64" fn page_allocator_validate_mapping_owner(
     } == 0)
 }
 
-
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-struct PageOwnerRange {
-    base: u64,
-    page_count: u64,
-    owner_id: u32,
-    flags: u32,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-struct PageAllocatorInfo {
-    flags: u32,
-    last_error: u32,
-    free_range_count: u32,
-    free_range_capacity: u32,
-    owner_count: u32,
-    owner_capacity: u32,
-    total_pages: u64,
-    free_pages: u64,
-    owned_pages: u64,
-    free_ranges_pointer: u64,
-    owners_pointer: u64,
-    generation: u64,
-}
-
-const _: () = {
-    assert!(core::mem::size_of::<PageOwnerRange>() == 24);
-    assert!(core::mem::size_of::<PageAllocatorInfo>() == 72);
-};
+use crate::mm::records::{PageAllocatorInfo, PageOwnerRange};
 
 const MAX_OWNERS: u32 = 256;
 const OWNER_VALID: u32 = 1;
 
-extern "sysv64" {
-    fn paging_global_lock_is_owned() -> u32;
-    fn paging_global_lock_try_acquire() -> u32;
-    fn paging_global_lock_release();
-}
+use crate::mm::paging_smp_lock::{
+    paging_global_lock_is_owned, paging_global_lock_release, paging_global_lock_try_acquire,
+};
 
 /// Validate a newly allocated page-table page directly in the allocator ledger.
 ///
@@ -118,7 +77,6 @@ extern "sysv64" {
 /// # Safety
 /// The allocator record and owner-table capacity must describe readable,
 /// resident metadata. The shared lock serializes the owner prefix for this call.
-#[no_mangle]
 pub unsafe extern "sysv64" fn page_allocator_validate_table_owner_claim(
     physical: u64,
     required_owner: u32,
@@ -148,7 +106,6 @@ pub unsafe extern "sysv64" fn page_allocator_validate_table_owner_claim(
     }
     u32::from(valid)
 }
-
 
 const OWNER_USER_IMAGE: u32 = 8;
 const MAP_FLAG_WRITE: u32 = 1 << 0;
@@ -255,7 +212,6 @@ unsafe fn exclusive_claim(
 /// # Safety
 /// The allocator record and owner table must remain resident. This routine
 /// serializes its snapshot with the global page-table mutation lock.
-#[no_mangle]
 pub unsafe extern "sysv64" fn page_allocator_validate_mapping_owner_claim(
     physical: u64,
     owner: u32,

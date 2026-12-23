@@ -364,11 +364,9 @@ static mut PAGING_ALIAS_GUARD_ACTIVE: Transaction = Transaction {
 };
 
 #[cfg(target_os = "none")]
-extern "sysv64" {
-    fn paging_global_lock_is_owned() -> u32;
-    fn paging_global_lock_try_acquire() -> u32;
-    fn paging_global_lock_release();
-}
+use crate::mm::paging_smp_lock::{
+    paging_global_lock_is_owned, paging_global_lock_release, paging_global_lock_try_acquire,
+};
 
 #[cfg(target_os = "none")]
 fn interrupts_disabled() -> bool {

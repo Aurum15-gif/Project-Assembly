@@ -7,14 +7,12 @@
 use super::fd_table::{FD_CONSOLE, FD_DEVICE};
 use super::fd_table;
 use super::{event_files, input::DEVICES, screen};
-#[cfg(not(test))]
 use super::ext4_permissions;
 
 const ENOSPC: i64 = -28;
 const EACCES: i64 = -13;
 const NAME_BYTES: usize = 12;
 /// The longest spelling of a path that is recognized, with its NUL.
-#[cfg(not(test))]
 const LONGEST: usize = 64;
 const S_IFCHR: u32 = 0o020000;
 const S_IFDIR: u32 = 0o040000;
@@ -149,14 +147,12 @@ impl Node {
     }
 
     /// Whether the computer has this device.
-    #[cfg(not(test))]
     fn is_there(&self) -> bool {
         self.input().is_none_or(|device| event_files::is_keyboard(device).is_some())
             && (!self.is_screen() || event_files::has_screen())
     }
 
     /// The entry of a directory at this position, with its name.
-    #[cfg(not(test))]
     pub fn entry(&'static self, position: usize) -> Option<Entry> {
         match position {
             0 => Some(Entry::Here(self, b".")),
@@ -184,7 +180,6 @@ impl Node {
     }
 
     /// `chmod` and `chown`.
-    #[cfg(not(test))]
     pub(crate) fn change(&self, change: ext4_permissions::AttributeChange) -> Result<(), i64> {
         use ext4_permissions::AttributeChange::{Mode, Owner};
         const EPERM: i64 = -1;
@@ -215,7 +210,6 @@ impl Node {
     }
 
     /// Check an access request of the calling process.
-    #[cfg(not(test))]
     pub fn permission(&self, requested: u32) -> i64 {
         let Attributes { uid, gid, .. } = self.attributes();
         let member = ext4_permissions::in_group(gid).unwrap_or(false);
@@ -236,7 +230,6 @@ impl Node {
 }
 
 /// What a position in a directory holds.
-#[cfg(not(test))]
 pub enum Entry {
     /// Nothing that the directory shows.
     Skip,
@@ -244,7 +237,6 @@ pub enum Entry {
 }
 
 /// `/dev` itself.
-#[cfg(not(test))]
 pub fn root() -> Option<&'static Node> {
     NODES.iter().find(|node| node.state == DIRECTORY)
 }
@@ -300,7 +292,6 @@ pub fn of_descriptor(state: u32) -> Option<&'static Node> {
 }
 
 /// Whether the disk has a file with this name.
-#[cfg(not(test))]
 pub fn disk_file(path: &[u8]) -> Option<u64> {
     #[cfg(target_os = "none")]
     {
@@ -327,7 +318,6 @@ fn may_name_device(offset: usize, byte: u8) -> bool {
 }
 
 /// The device or directory of devices that an absolute path names.
-#[cfg(not(test))]
 pub fn named(path: &[u8]) -> Option<&'static Node> {
     find(path, None).filter(|node| node.is_there())
 }
@@ -335,7 +325,6 @@ pub fn named(path: &[u8]) -> Option<&'static Node> {
 /// The device or directory of devices that a user path names, relative to an
 /// open directory. Any other path, an unreadable one included, is left to the
 /// file system.
-#[cfg(not(test))]
 pub fn lookup(dirfd: i32, path: u64) -> Option<&'static Node> {
     let mut bytes = [0u8; LONGEST];
     let mut readable = 0;
@@ -404,14 +393,12 @@ pub const fn write(index: u32, count: u64) -> i64 {
 
 /// Open the file with `O_PATH`: the descriptor names it, and the device does not
 /// notice.
-#[cfg(not(test))]
 pub fn open_name(node: &Node, flags: u32) -> i64 {
     const ENXIO: i64 = -6;
     node.index().map_or(ENXIO, |number| event_files::name_device(number, flags))
 }
 
 /// Open the device: a new descriptor on the lowest free number.
-#[cfg(not(test))]
 pub fn open(node: &Node, close_on_exec: bool) -> i64 {
     const EMFILE: i64 = -24;
     let fd = fd_table::kernel_user_fd_lowest_free_impl(0);

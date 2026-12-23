@@ -72,7 +72,7 @@ pub static mut lapic_mmio_handle: Record<mmio_registry::Handle> = Record::ZERO;
 pub static mut memory_map_info_record: Record<MemoryMapInfo> = Record::ZERO;
 pub static mut memory_map_ranges: Record<[MemoryRange; MEMORY_RANGES]> = Record::ZERO;
 pub static mut memory_reservations: Record<[MemoryReservation; RESERVATIONS]> = Record::ZERO;
-pub static mut memory_usable_info_record: Record<direct_map_build::MemoryUsableInfo> = Record::ZERO;
+pub static mut memory_usable_info_record: Record<crate::mm::records::MemoryUsableInfo> = Record::ZERO;
 pub static mut memory_usable_ranges: Record<[direct_map_build::MemoryUsableRange; USABLE_RANGES]> = Record::ZERO;
 pub static mut direct_map_info_record: Record<direct_map_resolver::DirectMapInfo> = Record::ZERO;
 pub static mut direct_map_ranges: Record<[direct_map_resolver::DirectMapRange; DIRECT_MAP_RANGES]> = Record::ZERO;
@@ -89,10 +89,9 @@ pub static mut mmio_registry_info_record: Record<allocator_mapping::MmioRegistry
 pub static mut mmio_registry_entries: Record<[mmio_registry::Entry; DEVICE_CLAIMS]> = Record::ZERO;
 
 // The page allocator.
-#[no_mangle]
-pub static mut page_allocator_info_record: Record<direct_map_install::PageAllocatorInfo> = Record::ZERO;
+pub static mut page_allocator_info_record: Record<crate::mm::records::PageAllocatorInfo> = Record::ZERO;
 pub static mut page_allocator_free_ranges: Record<[allocator_init::PageFreeRange; FREE_RANGES]> = Record::ZERO;
-pub static mut page_allocator_owners: Record<[allocator_init::PageOwnerRange; OWNERS]> = Record::ZERO;
+pub static mut page_allocator_owners: Record<[crate::mm::records::PageOwnerRange; OWNERS]> = Record::ZERO;
 
 // Starting the other processors, and what is reported when that fails.
 pub static mut ap_startup_resource_record: Record<ap_records::ResourceRecord> = Record::ZERO;
@@ -139,24 +138,21 @@ pub static mut ap_trampoline_resources_init_debug_row_pages: u64 = 0;
 pub static mut ap_trampoline_resources_init_debug_row_owner: u32 = 0;
 pub static mut ap_trampoline_resources_init_debug_row_flags: u32 = 0;
 pub static mut ap_trampoline_resources_init_debug_owner_check: u32 = 0;
-#[no_mangle]
 pub static mut ap_trampoline_resources_init_debug_zero_expected: u32 = 0;
-#[no_mangle]
 pub static mut ap_trampoline_resources_init_debug_zero_actual: u32 = 0;
-#[no_mangle]
 pub static mut ap_trampoline_resources_init_debug_zero_index: u32 = 0;
 pub static mut ap_trampoline_resources_init_debug_row_address: u64 = 0;
 pub static mut ap_trampoline_resources_init_debug_ranges_pointer: u64 = 0;
 
 // Creating and filling the kernel's page tables.
-pub static mut page_access_info_record: Record<allocator_mapping::PageAccessInfo> = Record::ZERO;
+pub static mut page_access_info_record: Record<crate::mm::records::PageAccessInfo> = Record::ZERO;
 pub static mut page_access_ranges: Record<[[u64; 4]; ACCESS_MAPPINGS]> = Record::ZERO;
 pub static mut page_allocator_root_smoke_context: Record<allocator_mapping::AllocatorRootSmokeContext> = Record::ZERO;
 pub static mut direct_map_alias_context: Record<allocator_mapping::AliasContext> = Record::ZERO;
 pub static mut direct_map_edit_context: Record<records::PagingEditContext> = Record::ZERO;
 pub static mut direct_map_commit_context: Record<records::PagingCommitContext> = Record::ZERO;
-pub static mut direct_map_table_alloc_context: Record<direct_map_install::TableAllocContext> = Record::ZERO;
-pub static mut direct_map_table_cookie: Record<allocator_mapping::PageAllocatorTableCookie> = Record::ZERO;
+pub static mut direct_map_table_alloc_context: Record<crate::mm::records::TableAllocContext> = Record::ZERO;
+pub static mut direct_map_table_cookie: Record<crate::mm::records::TableAllocCookie> = Record::ZERO;
 pub static mut direct_map_table_pages: Record<[u64; TABLE_PAGES]> = Record::ZERO;
 pub static mut direct_map_install_context: Record<direct_map_install::InstallContext> = Record::ZERO;
 pub static mut direct_map_install_info: Record<direct_map_install::InstallInfo> = Record::ZERO;
@@ -192,7 +188,7 @@ pub static mut address_space_activation_report_record: Record<address_space_buil
 pub static mut kernel_process_direct_map_install_info: Record<direct_map_install::InstallInfo> = Record::ZERO;
 pub static mut kernel_process_address_space_build_info: Record<address_space_build::AddressSpaceBuildInfo> =
     Record::ZERO;
-pub static mut kernel_root_resolver_context: Record<direct_map_resolver::ResolverContext> = Record::ZERO;
+pub static mut kernel_root_resolver_context: Record<crate::mm::records::DirectMapResolverContext> = Record::ZERO;
 #[no_mangle]
 pub static mut address_space_activation_stage_record: u32 = 0;
 pub static mut address_space_mapping_owner_context_record: Record<MappingOwnerContext> = Record::ZERO;

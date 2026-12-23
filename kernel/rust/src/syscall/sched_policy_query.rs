@@ -9,9 +9,7 @@ const ERRNO_EINVAL: i64 = -22;
 const ERRNO_ESRCH: i64 = -3;
 const ERRNO_EFAULT: i64 = -14;
 
-extern "sysv64" {
-    fn kernel_user_range_writable(address: u64, length: u64) -> u32;
-}
+use crate::elf64::plan_query::kernel_user_range_writable;
 
 /// Validate a scheduler query and optionally write the zero static priority.
 ///

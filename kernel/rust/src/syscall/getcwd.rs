@@ -24,11 +24,9 @@ struct RowInfo {
     parent: u64,
 }
 
-extern "sysv64" {
-    static mut kernel_user_cwd_node: u64;
-    fn ext4_user_canonical_entry(row: u64) -> u64;
-    fn kernel_user_range_writable(address: u64, length: u64) -> u32;
-}
+use crate::elf64::plan_query::kernel_user_range_writable;
+use crate::fs::ext4_stream::ext4_user_canonical_entry;
+use crate::storage::kernel_user_cwd_node;
 
 fn build_path<N, C>(
     cwd: u64,
@@ -196,8 +194,7 @@ pub extern "sysv64" fn kernel_user_getcwd(output: u64, size: u64) -> i64 {
         kernel_row_info,
         kernel_canonical_name,
         |address, length| {
-            // SAFETY: validate the complete user output range.
-            unsafe { kernel_user_range_writable(address, length) != 0 }
+            kernel_user_range_writable(address, length) != 0
         },
         |address, bytes| {
             if address == 0 {

@@ -136,9 +136,7 @@ fn valid(entries: &[Entry], active: u32, next: u64) -> bool {
 
 #[cfg(target_os = "none")]
 mod paging {
-    extern "sysv64" {
-        fn paging_global_lock_is_owned() -> u32;
-    }
+    use crate::mm::paging_smp_lock::paging_global_lock_is_owned;
 
     pub fn owned() -> bool {
         let flags: u64;

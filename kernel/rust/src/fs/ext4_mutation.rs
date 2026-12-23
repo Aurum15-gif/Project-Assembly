@@ -5,9 +5,8 @@
 use super::ext4_directory::{ext4_validate_fd_directory, records};
 use super::ext4_growth::{has_backing, published_row};
 use super::ext4_permissions::ext4_mutation_permission;
-use super::ext4_rows::{
-    dirty, ext4_namespace, mark_row, node, r32, r64, w32, w64, KIND_DIRECTORY,
-};
+use super::ext4_rows::{dirty, mark_row, node, r32, r64, w32, w64, KIND_DIRECTORY};
+use crate::storage::ext4_namespace;
 use super::ext4_times::{ext4_snapshot_touch_ctime, ext4_snapshot_touch_data_times};
 use super::ext4_user::{ext4_user_materialize_row, with_kernel_root};
 use super::ext4_lookup::ext4_namespace_lookup;

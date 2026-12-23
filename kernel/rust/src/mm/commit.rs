@@ -7,14 +7,14 @@
 //! re-plans under the lock and requires a byte-identical plan, revalidates
 //! table ownership, proves the writable parent alias through a supervisor RW
 //! walk of the active root, rechecks control registers, runs the mapping
-//! policy and aperture gates, and only then stores the leaf into an empty
+//! policy gate, and only then stores the leaf into an empty
 //! slot. It never allocates tables, replaces a present entry or flushes TLBs.
 
 use core::mem::size_of;
 use core::ptr;
 
 use super::records::{
-    PagingCommitContext, PagingEditContext, PagingEditPlan, PagingInfo, PagingResult, PagingSpaceInfo,
+    PagingCommitContext, PagingEditContext, PagingEditPlan, PagingInfo, PagingResult,
     PAGING_COMMIT_CONTEXT_VALID, PAGING_ERROR_COMMIT_CONTEXT, PAGING_FLAG_VALID, PAGING_RESULT_PRESENT,
     PAGING_RESULT_USER, PAGING_RESULT_WRITABLE,
 };
@@ -64,7 +64,6 @@ pub trait CommitPlatform {
     fn resolve_alias(&mut self, resolver: u64, physical: u64, cookie: u64) -> u64;
     fn walk(&mut self, info: u64, virtual_address: u64, resolver: u64, cookie: u64, out: *mut PagingResult) -> u32;
     fn policy(&mut self, context: u64, plan: u64) -> u32;
-    fn aperture(&mut self, context: u64, plan: u64) -> u32;
 }
 
 fn record(address: u64, bytes: usize) -> bool {
@@ -132,12 +131,7 @@ unsafe fn run<P: CommitPlatform>(p: &mut P, state: &mut State, context: u64, pla
             return Err(COMMIT_CONTEXT);
         }
         let e: PagingEditContext = load(c.edit_context);
-        // An aperture-checked edit context requires its address-space record.
-        if e.reserved != 0 {
-            if !record(c.reserved, size_of::<PagingSpaceInfo>()) {
-                return Err(COMMIT_CONTEXT);
-            }
-        } else if c.reserved != 0 {
+        if e.reserved != 0 || c.reserved != 0 {
             return Err(COMMIT_CONTEXT);
         }
         if !record(c.active_paging_info, size_of::<PagingInfo>()) {
@@ -252,10 +246,6 @@ unsafe fn run<P: CommitPlatform>(p: &mut P, state: &mut State, context: u64, pla
         if current.leaf_entry & 1 == 0 {
             return Err(COMMIT_CONTEXT);
         }
-        let status = p.aperture(context, plan);
-        if status != 0 {
-            return Err(status);
-        }
         ptr::write_volatile(slot, current.leaf_entry);
         core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
         (*(plan as *mut PagingEditPlan)).plan_flags |= PLAN_FLAG_COMMITTED;
@@ -268,14 +258,10 @@ pub(super) mod kernel {
     use super::*;
 
     use crate::mm::alias_guard::paging_global_mutation_lock;
-    use crate::mm::aperture_registry::paging_aperture_authorize_commit;
     use crate::mm::map_policy::kernel::paging_mapping_policy_validate;
     use crate::mm::plan::kernel::paging_plan_map_4k;
     use crate::mm::walk::kernel::paging_walk_virtual;
-    extern "sysv64" {
-        fn paging_global_lock_try_acquire() -> u32;
-        fn paging_global_lock_release();
-    }
+    use crate::mm::paging_smp_lock::{paging_global_lock_release, paging_global_lock_try_acquire};
 
     type Validator = unsafe extern "sysv64" fn(u64, u32, u64) -> u32;
     type Resolver = unsafe extern "sysv64" fn(u64, u64) -> u64;
@@ -347,11 +333,6 @@ pub(super) mod kernel {
             // SAFETY: lock held (or borrowed) with IF=0.
             unsafe { paging_mapping_policy_validate(context, plan) }
         }
-
-        fn aperture(&mut self, context: u64, plan: u64) -> u32 {
-            // SAFETY: lock held (or borrowed) with IF=0.
-            unsafe { paging_aperture_authorize_commit(context, plan) }
-        }
     }
 }
 
@@ -385,7 +366,6 @@ mod tests {
         owners_ok: bool,
         walk_flags: u64,
         policy: u32,
-        aperture: u32,
         expected: PagingEditPlan,
         alias: u64,
         calls: Vec<&'static str>,
@@ -437,10 +417,6 @@ mod tests {
             self.calls.push("policy");
             self.policy
         }
-        fn aperture(&mut self, _: u64, _: u64) -> u32 {
-            self.calls.push("aperture");
-            self.aperture
-        }
     }
 
     fn world() -> (Box<World>, Fake) {
@@ -491,7 +467,6 @@ mod tests {
             owners_ok: true,
             walk_flags: RESULT_PRESENT | RESULT_WRITABLE,
             policy: 0,
-            aperture: 0,
             expected: w.plan,
             alias: w.table.0.as_ptr() as u64,
             calls: Vec::new(),
@@ -513,7 +488,7 @@ mod tests {
         assert_eq!(w.table.0[0], 0x55_5003);
         assert_eq!(w.plan.plan_flags, PLAN_FLAG_VALID | PLAN_FLAG_COMMITTED);
         assert_eq!(w.info.last_error, 0);
-        assert_eq!(f.calls, ["policy", "aperture", "release"]);
+        assert_eq!(f.calls, ["policy", "release"]);
     }
 
     #[test]
@@ -554,7 +529,7 @@ mod tests {
     }
 
     #[test]
-    fn owner_alias_policy_and_aperture_failures_leave_the_table_untouched() {
+    fn owner_alias_and_policy_failures_leave_the_table_untouched() {
         let (mut w, mut f) = world();
         f.owners_ok = false;
         assert_eq!(run(&mut w, &mut f), COMMIT_OWNER);
@@ -568,9 +543,6 @@ mod tests {
         f.policy = 26;
         assert_eq!(run(&mut w, &mut f), 26);
         assert_eq!(w.info.last_error, 26);
-        let (mut w, mut f) = world();
-        f.aperture = 30;
-        assert_eq!(run(&mut w, &mut f), 30);
         assert_eq!(w.table.0[0], 0);
     }
 

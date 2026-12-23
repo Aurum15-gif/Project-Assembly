@@ -16,9 +16,7 @@ const ERRNO_ESRCH: i32 = -3;
 const ERRNO_EFAULT: i32 = -14;
 const ERRNO_EINVAL: i32 = -22;
 
-extern "sysv64" {
-    fn kernel_user_range_readable(address: u64, length: u64) -> u32;
-}
+use crate::elf64::plan_query::kernel_user_range_readable;
 
 #[inline]
 const fn pack(result: i32, policy: u32) -> u64 {

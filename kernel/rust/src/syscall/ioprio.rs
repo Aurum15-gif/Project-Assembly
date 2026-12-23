@@ -17,9 +17,7 @@ const ERRNO_ESRCH: i64 = -3;
 const ERRNO_EINVAL: i64 = -22;
 
 #[cfg(target_os = "none")]
-extern "C" {
-    static mut kernel_user_ioprio: u32;
-}
+use crate::storage::kernel_user_ioprio;
 
 #[cfg(not(target_os = "none"))]
 static mut HOST_KERNEL_USER_IOPRIO: u32 = 0;

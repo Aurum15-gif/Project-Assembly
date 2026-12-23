@@ -22,7 +22,6 @@ pub const STATUS_ACTIVE: u32 = 7;
 pub const STATUS_GENERATION: u32 = 8;
 pub const STATUS_RETIRE: u32 = 10;
 pub const STATUS_SPACE: u32 = 11;
-pub const STATUS_NOT_EMPTY: u32 = 12;
 
 const SPACE_FLAG_SEALED: u32 = 1 << 1;
 const SPACE_FLAG_EVER_ACTIVATED: u32 = 1 << 2;
@@ -42,8 +41,6 @@ pub trait LifecyclePlatform {
     /// `paging_smp_mutations_allowed`.
     fn mutations_allowed(&mut self) -> bool;
     fn cr3(&self) -> u64;
-    /// `paging_aperture_root_has_reservation`.
-    fn root_has_reservation(&mut self, root: u64) -> bool;
     /// `paging_space_validate_pair`: zero when valid.
     fn validate_space_pair(&mut self, info: u64, space: u64) -> u32;
     /// `paging_space_validate_ledger`: zero when valid.
@@ -208,9 +205,6 @@ pub unsafe fn unregister_inactive(p: &mut impl LifecyclePlatform, set: u64, root
         if descriptor(index).flags != INACTIVE {
             return Err(STATUS_ACTIVE);
         }
-        if p.root_has_reservation(root) {
-            return Err(STATUS_NOT_EMPTY);
-        }
         if header.generation == u64::MAX {
             return Err(STATUS_GENERATION);
         }
@@ -338,14 +332,10 @@ pub unsafe fn retire_inactive(p: &mut impl LifecyclePlatform, set: u64, root: u6
 pub(crate) mod kernel {
     use super::LifecyclePlatform;
 
-    use crate::mm::aperture_registry::paging_aperture_root_has_reservation;
     use crate::mm::smp_gate::kernel::paging_smp_mutations_allowed;
     use crate::mm::space_checks::kernel::paging_space_validate_pair;
     use crate::mm::space_ledger::kernel::paging_space_validate_ledger;
-    extern "sysv64" {
-        fn paging_global_lock_try_acquire() -> u32;
-        fn paging_global_lock_release();
-    }
+    use crate::mm::paging_smp_lock::{paging_global_lock_release, paging_global_lock_try_acquire};
 
     struct Kernel;
 
@@ -376,9 +366,6 @@ pub(crate) mod kernel {
             // SAFETY: CPL0 read of CR3.
             unsafe { core::arch::asm!("mov {}, cr3", out(reg) cr3, options(nomem, nostack, preserves_flags)) };
             cr3
-        }
-        fn root_has_reservation(&mut self, root: u64) -> bool {
-            paging_aperture_root_has_reservation(root) != 0
         }
         fn validate_space_pair(&mut self, info: u64, space: u64) -> u32 {
             // SAFETY: aligned, disjoint paging-space records.
@@ -438,7 +425,6 @@ mod tests {
         invalid_set: bool,
         frozen: bool,
         cr3: u64,
-        reserved: bool,
         bad_space: bool,
     }
 
@@ -462,9 +448,6 @@ mod tests {
         }
         fn cr3(&self) -> u64 {
             self.cr3
-        }
-        fn root_has_reservation(&mut self, _: u64) -> bool {
-            self.reserved
         }
         fn validate_space_pair(&mut self, _: u64, _: u64) -> u32 {
             u32::from(self.bad_space)
@@ -558,7 +541,6 @@ mod tests {
         assert_eq!(w.roots[3], PagingRootDescriptor::default());
         assert_eq!(unregister(&w, &mut p, 0xA000), STATUS_NOT_FOUND);
         assert_eq!(unregister(&w, &mut p, 0x1000), STATUS_ACTIVE);
-        assert_eq!(unregister(&w, &mut Fake { reserved: true, ..fake() }, 0x9000), STATUS_NOT_EMPTY);
         assert_eq!(unregister(&w, &mut Fake { cr3: 0x9000, ..fake() }, 0x9000), STATUS_ACTIVE);
         assert_eq!(unregister(&w, &mut p, 0x9001), STATUS_INVALID);
     }

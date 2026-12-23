@@ -139,7 +139,6 @@ fn current_id(mut cpuid: impl FnMut(u32, u32) -> Leaf) -> u32 {
 
 /// Read the executing processor's full APIC ID on each call. The owner
 /// lock and interrupt handlers must never use a cached BSP identity.
-#[no_mangle]
 pub extern "sysv64" fn paging_smp_current_apic_id() -> u32 {
     current_id(native_leaf)
 }

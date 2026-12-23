@@ -18,7 +18,7 @@ use crate::firmware::madt::madt_parse;
 use crate::firmware::usable::memory_map_plan_usable;
 use crate::memory_info::MemoryMapInfo;
 use crate::mm::device_claim::kernel_device_registers_claim;
-use crate::mm::direct_map_build::MemoryUsableInfo;
+use crate::mm::records::MemoryUsableInfo;
 use crate::mm::direct_map_resolver::DirectMapInfo;
 use crate::serial::hardware::{arch_serial_write, arch_serial_write_hex64};
 use core::ptr::addr_of;

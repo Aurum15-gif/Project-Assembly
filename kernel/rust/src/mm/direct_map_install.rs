@@ -99,55 +99,12 @@ pub struct InstallInfo {
     pub allocator_generation: u64,
 }
 
-/// `PAGE_ALLOCATOR_INFO` (72 bytes).
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default)]
-pub struct PageAllocatorInfo {
-    pub flags: u32,
-    pub last_error: u32,
-    pub free_range_count: u32,
-    pub free_range_capacity: u32,
-    pub owner_count: u32,
-    pub owner_capacity: u32,
-    pub total_pages: u64,
-    pub free_pages: u64,
-    pub owned_pages: u64,
-    pub free_ranges_pointer: u64,
-    pub owners_pointer: u64,
-    pub generation: u64,
-}
-
-/// `PAGING_TABLE_ALLOC_CONTEXT` (40 bytes).
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default)]
-pub struct TableAllocContext {
-    pub allocate_page: u64,
-    pub allocate_cookie: u64,
-    pub release_page: u64,
-    pub release_cookie: u64,
-    pub flags: u32,
-    pub reserved: u32,
-}
-
-/// `PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE` (32 bytes).
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default)]
-pub struct TableAllocCookie {
-    pub allocator_info: u64,
-    pub table_pages_pointer: u64,
-    pub table_capacity: u32,
-    pub table_count: u32,
-    pub flags: u32,
-    pub reserved: u32,
-}
+use crate::mm::records::{PageAllocatorInfo, TableAllocContext, TableAllocCookie};
 
 const _: () = {
     assert!(size_of::<InstallContext>() == 88);
     assert!(size_of::<InstallInfo>() == 88);
     assert!(core::mem::offset_of!(InstallInfo, current_range) == 72);
-    assert!(size_of::<PageAllocatorInfo>() == 72);
-    assert!(size_of::<TableAllocContext>() == 40);
-    assert!(size_of::<TableAllocCookie>() == 32);
 };
 
 const FREE_RANGE_SIZE: u64 = 16;
@@ -641,10 +598,7 @@ mod kernel {
     use crate::mm::full::kernel::paging_commit_map_full;
     use crate::mm::plan::kernel::paging_plan_map_4k;
     use crate::mm::walk::kernel::paging_walk_virtual;
-    extern "sysv64" {
-        fn paging_global_lock_try_acquire() -> u32;
-        fn paging_global_lock_release();
-    }
+    use crate::mm::paging_smp_lock::{paging_global_lock_release, paging_global_lock_try_acquire};
 
     type Validator = unsafe extern "sysv64" fn(u64, u32, u64) -> u32;
 

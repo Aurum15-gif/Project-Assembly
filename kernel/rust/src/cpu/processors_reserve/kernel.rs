@@ -30,10 +30,7 @@ use crate::storage::{
     ap_startup_resource_requests, ap_startup_resource_slot_count, apic_info_record,
     apic_init_target_id, page_access_info_record, page_access_ranges, page_allocator_info_record,
 };
-extern "sysv64" {
-    fn paging_global_lock_try_acquire() -> u32;
-    fn paging_global_lock_release();
-}
+use crate::mm::paging_smp_lock::{paging_global_lock_release, paging_global_lock_try_acquire};
 
 macro_rules! word {
     ($symbol:path, $kind:ty) => {{

@@ -880,20 +880,16 @@ impl Sockets {
 fn new_page() -> u64 {
     #[cfg(target_os = "none")]
     return crate::mm::user_memory::kernel::zero_frame();
-    #[cfg(test)]
+    #[cfg(not(target_os = "none"))]
     return std::boxed::Box::into_raw(std::boxed::Box::new([0u64; PAGE as usize / 8])) as u64;
-    #[cfg(not(any(test, target_os = "none")))]
-    0
 }
 
 fn free_page(page: u64) {
     #[cfg(target_os = "none")]
     crate::mm::user_memory::kernel::free_frame(page);
-    #[cfg(test)]
+    #[cfg(not(target_os = "none"))]
     // SAFETY: `new_page` made it.
     drop(unsafe { std::boxed::Box::from_raw(page as *mut [u64; PAGE as usize / 8]) });
-    #[cfg(not(any(test, target_os = "none")))]
-    let _ = page;
 }
 
 /// Where the kernel sees a page.
@@ -1014,7 +1010,6 @@ fn close_lost_files() {
 }
 
 /// The system calls.
-#[cfg(not(test))]
 mod calls {
     use super::*;
     use super::super::{nr, plan_query::{kernel_user_range_readable, kernel_user_range_writable}, pipe_io, writev, IrqFrame};
@@ -2246,7 +2241,6 @@ mod calls {
     }
 }
 
-#[cfg(not(test))]
 pub(super) use calls::{
     call, create, create_internet, create_netlink, create_pair, is_socket, read_or_write, send_call, send_many,
 };

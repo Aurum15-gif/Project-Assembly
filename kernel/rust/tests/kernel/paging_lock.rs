@@ -11,18 +11,18 @@ const NO_PROCESSOR: u32 = u32::MAX;
 fn run_on(processor: u32, interrupts: bool) {
     // SAFETY: every caller holds the machine.
     unsafe {
-        paging_smp_host_apic_id = processor;
-        paging_smp_host_interrupts_enabled = u32::from(interrupts);
+        PAGING_SMP_HOST_APIC_ID = processor;
+        PAGING_SMP_HOST_INTERRUPTS_ENABLED = u32::from(interrupts);
     }
 }
 
 fn set(lock: u64, owner: u64) {
-    paging_smp_host_mutation_lock.0.store(lock, SeqCst);
+    PAGING_SMP_HOST_MUTATION_LOCK.0.store(lock, SeqCst);
     PAGING_LOCK_OWNER.store(owner, SeqCst);
 }
 
 fn state() -> (u64, u64) {
-    (paging_smp_host_mutation_lock.0.load(SeqCst), PAGING_LOCK_OWNER.load(SeqCst))
+    (PAGING_SMP_HOST_MUTATION_LOCK.0.load(SeqCst), PAGING_LOCK_OWNER.load(SeqCst))
 }
 
 #[test]

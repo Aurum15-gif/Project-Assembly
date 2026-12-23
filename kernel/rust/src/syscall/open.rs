@@ -75,13 +75,6 @@ enum ExistingNode {
     Directory,
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct PathResult {
-    value: i64,
-    status: u64,
-}
-
 fn decode_request(
     syscall: u64,
     rdi: u64,
@@ -118,16 +111,6 @@ const fn path_lookup_flags(flags: u32) -> u32 {
         PATH_FOLLOW_FINAL
     } else {
         0
-    }
-}
-
-/// Decode the path resolver's RAX/RDX result into a pinned node or errno.
-fn path_lookup_result(result: PathResult) -> Result<u64, i64> {
-    match result.status {
-        0 if result.value != 0 => Ok(result.value as u64),
-        0 | 1 => Err(ERRNO_EIO),
-        2 => Err(result.value),
-        _ => Err(ERRNO_EIO),
     }
 }
 
@@ -235,32 +218,23 @@ fn first_free_slot(
     None
 }
 
-#[cfg(not(test))]
-unsafe extern "C" {
-    static mut kernel_user_ext4_files: u8;
-    static mut ext4_root_mode: u32;
-}
+use crate::fs::ext4_path::ext4_root_mode;
+use crate::storage::kernel_user_ext4_files;
 
-#[cfg(not(test))]
-unsafe extern "sysv64" {
-    fn ext4_root_path_lookup(address: u64, dirfd: i32, flags: u32) -> PathResult;
-    fn ext4_node_permission(node: *const u8, requested: u32, real_ids: u32) -> i64;
-    fn ext4_user_resize_file(row: u64, size: usize) -> i64;
-}
+use crate::fs::ext4_path;
+use crate::fs::ext4_permissions::ext4_node_permission;
+use crate::fs::ext4_user::ext4_user_resize_file;
 
-#[cfg(not(test))]
 #[inline]
 fn ext4_files_pointer() -> *mut u8 {
     address!(kernel_user_ext4_files, *mut u8)
 }
 
-#[cfg(not(test))]
 #[inline]
 fn root_mode_pointer() -> *const u32 {
     address!(ext4_root_mode, *const u32)
 }
 
-#[cfg(not(test))]
 fn descriptor_record(index: usize) -> Option<*mut u8> {
     if index >= fd_table::EXT4_FD_COUNT {
         return None;
@@ -271,7 +245,6 @@ fn descriptor_record(index: usize) -> Option<*mut u8> {
     Some(address as *mut u8)
 }
 
-#[cfg(not(test))]
 #[inline]
 unsafe fn read_record_u32(record: *const u8, offset: usize) -> u32 {
     // SAFETY: record is one of the fixed 32-byte descriptor rows and offset
@@ -279,7 +252,6 @@ unsafe fn read_record_u32(record: *const u8, offset: usize) -> u32 {
     unsafe { core::ptr::read_unaligned(record.add(offset).cast::<u32>()) }
 }
 
-#[cfg(not(test))]
 #[inline]
 unsafe fn write_record_u32(record: *mut u8, offset: usize, value: u32) {
     // SAFETY: record is one of the fixed 32-byte descriptor rows and offset
@@ -287,7 +259,6 @@ unsafe fn write_record_u32(record: *mut u8, offset: usize, value: u32) {
     unsafe { core::ptr::write_unaligned(record.add(offset).cast::<u32>(), value) };
 }
 
-#[cfg(not(test))]
 #[inline]
 unsafe fn write_record_u64(record: *mut u8, offset: usize, value: u64) {
     // SAFETY: record is one of the fixed 32-byte descriptor rows and offset
@@ -295,19 +266,16 @@ unsafe fn write_record_u64(record: *mut u8, offset: usize, value: u64) {
     unsafe { core::ptr::write_unaligned(record.add(offset).cast::<u64>(), value) };
 }
 
-#[cfg(not(test))]
 fn first_unused_file() -> Option<usize> {
     first_free_slot(fd_table::FILE_FD_BASE, fd_table::FILE_FD_END, record_in_use)
 }
 
-#[cfg(not(test))]
 fn first_unused_directory() -> Option<usize> {
     first_free_slot(0, fd_table::DIRECTORY_FD_COUNT, |number| {
         record_in_use(fd_table::directory_row_of(number))
     })
 }
 
-#[cfg(not(test))]
 fn record_in_use(index: usize) -> bool {
     let Some(record) = descriptor_record(index) else {
         return true;
@@ -316,7 +284,6 @@ fn record_in_use(index: usize) -> bool {
     unsafe { read_record_u32(record, fd_table::EXT4_FD_IN_USE_OFFSET) != 0 }
 }
 
-#[cfg(not(test))]
 fn initialize_directory_record(number: usize, node: u64, flags: u32) -> Result<(), i64> {
     let Some(record) = descriptor_record(fd_table::directory_row_of(number)) else {
         return Err(ERRNO_EIO);
@@ -333,7 +300,6 @@ fn initialize_directory_record(number: usize, node: u64, flags: u32) -> Result<(
     Ok(())
 }
 
-#[cfg(not(test))]
 fn initialize_file_record(index: usize, node: u64, flags: u32) -> Result<(), i64> {
     let Some(record) = descriptor_record(index) else {
         return Err(ERRNO_EIO);
@@ -350,7 +316,6 @@ fn initialize_file_record(index: usize, node: u64, flags: u32) -> Result<(), i64
     Ok(())
 }
 
-#[cfg(not(test))]
 fn publish_descriptor(fd: u64, index: usize, directory: bool, flags: u32) -> i64 {
     let state = descriptor_state(index, directory, flags);
     // SAFETY: index was selected from the bounded directory or file row range;
@@ -360,7 +325,6 @@ fn publish_descriptor(fd: u64, index: usize, directory: bool, flags: u32) -> i64
     fd as i64
 }
 
-#[cfg(not(test))]
 fn open_directory(row: u64, flags: u32) -> i64 {
     // SAFETY: ext4 path lookup returned a pinned row and root_mode is a
     // kernel-owned mount state word.
@@ -391,7 +355,6 @@ fn open_directory(row: u64, flags: u32) -> i64 {
     fd
 }
 
-#[cfg(not(test))]
 fn open_regular(row_or_parent: u64, flags: u32, mode: u32, creating: bool) -> i64 {
     let requested = match regular_permission_request(flags, creating) {
         Ok(requested) => requested,
@@ -447,7 +410,6 @@ fn open_regular(row_or_parent: u64, flags: u32, mode: u32, creating: bool) -> i6
 
 /// `memfd_create(name, flags)`. The name is only checked, because nothing
 /// shows it.
-#[cfg(not(test))]
 pub(super) fn memfd_create(name: u64, flags: u32) -> i64 {
     const CLOEXEC: u32 = 1;
     const ALLOW_SEALING: u32 = 2;
@@ -499,7 +461,6 @@ pub(super) fn memfd_create(name: u64, flags: u32) -> i64 {
     publish_descriptor(fd, index, false, flags)
 }
 
-#[cfg(not(test))]
 fn open_existing(row: u64, flags: u32, mode: u32) -> i64 {
     if row == 0 {
         return ERRNO_EIO;
@@ -520,15 +481,12 @@ fn open_existing(row: u64, flags: u32, mode: u32) -> i64 {
     }
 }
 
-#[cfg(not(test))]
 fn lookup_path(path: u64, dirfd: i32, flags: u32) -> Result<u64, i64> {
     // SAFETY: the ext4 resolver validates and copies every user path segment;
     // the process root and pinned cwd are stable during syscall entry.
-    let result = unsafe { ext4_root_path_lookup(path, dirfd, flags) };
-    path_lookup_result(result)
+    unsafe { ext4_path::resolve(path, dirfd, flags) }
 }
 
-#[cfg(not(test))]
 fn open_device(node: &super::devices::Node, flags: u32) -> i64 {
     if flags & O_CREAT_EXCL == O_CREAT_EXCL {
         return ERRNO_EEXIST;
@@ -579,7 +537,6 @@ fn open_device(node: &super::devices::Node, flags: u32) -> i64 {
     fd
 }
 
-#[cfg(not(test))]
 fn open_target(target: super::own_files::Target, flags: u32, mode: u32) -> i64 {
     use super::own_files::Target;
     match target {
@@ -589,7 +546,6 @@ fn open_target(target: super::own_files::Target, flags: u32, mode: u32) -> i64 {
     }
 }
 
-#[cfg(not(test))]
 fn open_request(request: OpenRequest) -> i64 {
     use super::own_files;
     if let Some(found) = own_files::lookup(request.dirfd, request.path) {
@@ -648,7 +604,6 @@ fn open_request(request: OpenRequest) -> i64 {
     }
 }
 
-
 /// Validate the variable-sized open_how ABI before touching its user fields.
 fn openat2_size(size: u64) -> Result<(), i64> {
     if size < OPEN_HOW_SIZE_VER0 {
@@ -695,7 +650,6 @@ fn decode_openat2_fields(
 ///
 /// # Safety
 /// frame must point to the current writable, kernel-owned IRQ frame.
-#[cfg(not(test))]
 pub unsafe extern "sysv64" fn kernel_user_open_compat(frame: *mut IrqFrame) -> u32 {
     if frame.is_null() {
         return 0;
@@ -717,12 +671,10 @@ pub unsafe extern "sysv64" fn kernel_user_open_compat(frame: *mut IrqFrame) -> u
     0
 }
 
-
 /// SysV adapter for openat2(dirfd, pathname, how, size).
 ///
 /// # Safety
 /// frame must point to the current writable, kernel-owned IRQ frame.
-#[cfg(not(test))]
 pub unsafe extern "sysv64" fn kernel_user_openat2_compat(frame: *mut IrqFrame) -> u32 {
     if frame.is_null() {
         return 0;
@@ -770,7 +722,6 @@ pub unsafe extern "sysv64" fn kernel_user_openat2_compat(frame: *mut IrqFrame) -
 #[cfg(test)]
 mod tests {
     use super::*;
-
 
     #[test]
     fn openat2_checks_open_how_size_and_full_flag_width() {
@@ -931,26 +882,6 @@ mod tests {
         assert_eq!(
             directory_record_flags(O_DIRECTORY | O_NONBLOCK | O_CLOEXEC),
             O_DIRECTORY | O_NONBLOCK | O_LARGEFILE
-        );
-    }
-
-    #[test]
-    fn path_result_maps_lookup_io_and_errno_statuses() {
-        assert_eq!(
-            path_lookup_result(PathResult { value: 0x1000, status: 0 }),
-            Ok(0x1000)
-        );
-        assert_eq!(
-            path_lookup_result(PathResult { value: 0, status: 0 }),
-            Err(ERRNO_EIO)
-        );
-        assert_eq!(
-            path_lookup_result(PathResult { value: 0, status: 1 }),
-            Err(ERRNO_EIO)
-        );
-        assert_eq!(
-            path_lookup_result(PathResult { value: ERRNO_ENOENT, status: 2 }),
-            Err(ERRNO_ENOENT)
         );
     }
 }

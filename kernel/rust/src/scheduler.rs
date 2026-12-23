@@ -842,4 +842,3 @@ mod readiness_message_tests {
         );
     }
 }
-

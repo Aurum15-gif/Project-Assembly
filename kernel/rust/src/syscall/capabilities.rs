@@ -12,7 +12,6 @@ const CAP_SETPCAP: u64 = 1 << 8;
 const CAPABILITY_HEADER_SIZE: u64 = 8;
 const CAPABILITY_DATA_SIZE: u64 = 24;
 
-
 use crate::user_capabilities::{CapabilitySets, ALL_CAPABILITIES};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,7 +21,6 @@ enum CapabilityOperation {
 }
 
 /// Validate the fixed v3 header and preserve the syscall-specific PID errors.
-#[cfg(not(test))]
 fn validate_header(address: u64, operation: CapabilityOperation) -> Result<(), i64> {
     if plan_query::kernel_user_range_writable(address, CAPABILITY_HEADER_SIZE) == 0 {
         return Err(ERRNO_EFAULT);
@@ -99,7 +97,6 @@ fn capset_transition(
     Ok(next)
 }
 
-#[cfg(not(test))]
 fn capget(frame: &IrqFrame) -> i64 {
     if let Err(error) = validate_header(frame.rdi, CapabilityOperation::Get) {
         return error;
@@ -142,7 +139,6 @@ fn capget(frame: &IrqFrame) -> i64 {
     0
 }
 
-#[cfg(not(test))]
 fn capset(frame: &IrqFrame) -> i64 {
     if let Err(error) = validate_header(frame.rdi, CapabilityOperation::Set) {
         return error;
@@ -178,7 +174,6 @@ fn capset(frame: &IrqFrame) -> i64 {
 }
 
 /// Dispatch capget/capset after validating their complete user buffers.
-#[cfg(not(test))]
 pub fn read_from_frame(frame: &IrqFrame) -> i64 {
     match frame.rax {
         super::nr::CAPGET => capget(frame),

@@ -2,9 +2,6 @@
 //! the root directory. Lookups add the rows of other files when a program
 //! needs them.
 
-// The row helpers are not in the unit tests of the kernel crate.
-#![cfg(not(test))]
-
 use super::ext4_original::Platform;
 use super::ext4_reference::NamespacePlatform;
 use super::ext4_rows::{

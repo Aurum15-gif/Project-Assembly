@@ -113,4 +113,3 @@ mod dispatch_tests {
         assert_eq!(kernel_user_move_pages(&frame, 0), 0);
     }
 }
-

@@ -209,9 +209,7 @@ where
     0
 }
 
-extern "sysv64" {
-    fn kernel_user_range_readable(address: u64, length: u64) -> u32;
-}
+use crate::elf64::plan_query::kernel_user_range_readable;
 
 /// Linux nanosleep(request, rem) implementation.
 ///

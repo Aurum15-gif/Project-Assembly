@@ -3,7 +3,7 @@
 //! The pages are only set aside here. They are mapped later.
 
 use crate::cpu::ap_records::ResourceRecord;
-use crate::mm::direct_map_install::PageAllocatorInfo;
+use crate::mm::records::PageAllocatorInfo;
 
 /// `AP_TRAMPOLINE_RESOURCE_*`.
 const STATE_READY: u32 = 2;

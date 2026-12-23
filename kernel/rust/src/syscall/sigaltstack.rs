@@ -65,10 +65,7 @@ pub(crate) fn set([sp, flags, size]: [u64; 3]) {
     unsafe { core::ptr::addr_of_mut!(ALTSTACK_STATE).write(AltStackState { sp, size, enabled }) };
 }
 
-extern "sysv64" {
-    fn kernel_user_range_readable(address: u64, length: u64) -> u32;
-    fn kernel_user_range_writable(address: u64, length: u64) -> u32;
-}
+use crate::elf64::plan_query::{kernel_user_range_readable, kernel_user_range_writable};
 
 unsafe fn read_stack(address: u64) -> UserStack {
     // SAFETY: the caller validated all 24 input bytes before reading any field.

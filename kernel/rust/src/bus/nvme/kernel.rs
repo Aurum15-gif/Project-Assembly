@@ -2,11 +2,11 @@
 //! all accesses with the ext4 reader and writeback.
 
 use super::*;
-use crate::fs::ext4_extents::{read_cached_block, InodeReader, ReadFn};
+use crate::fs::ext4_extents::{read_cached_block, InodeReader};
 use crate::fs::ext4_superblock;
 use crate::pci_info::PciNvmeInfo;
 use crate::serial::hardware::{arch_serial_write, arch_serial_write_hex64};
-use core::arch::{asm, naked_asm};
+use core::arch::asm;
 use core::ptr::{addr_of, addr_of_mut};
 use core::sync::atomic::{fence, Ordering};
 
@@ -203,17 +203,12 @@ extern "sysv64" fn write_fua(page: u64, lba: u64, nlb: u32, bar: u64) -> u32 {
 }
 
 /// # Safety
-/// RBX is the mapped BAR and the destination is one writable DMA page.
-#[unsafe(naked)]
-pub unsafe extern "sysv64" fn ext4_read_block(page: *mut u8, block: u64) -> i32 {
-    naked_asm!("mov rdx, rbx", "jmp {body}", body = sym read_block)
-}
-
-extern "sysv64" fn read_block(page: u64, block: u64, bar: u64) -> u32 {
+/// `bar` is the mapped BAR and the destination is one writable DMA page.
+unsafe extern "sysv64" fn read_block(page: *mut u8, block: u64, bar: u64) -> i32 {
     let Some((lba, nlb)) = block_range(
         block, field!(ext4_block_count, u64), field!(ext4_block_size, u32),
     ) else { return 1 };
-    issue(bar, Request { op: Operation::Read, page, lba, nlb })
+    issue(bar, Request { op: Operation::Read, page: page as u64, lba, nlb }) as i32
 }
 
 /// The mapped controller registers, or zero if the device is not mapped.
@@ -226,10 +221,11 @@ pub extern "sysv64" fn ext4_device_registers() -> u64 {
 }
 
 /// # Safety
-/// As for ext4_read_block, with the mapped BAR as an ordinary argument.
+/// As for read_block.
 #[no_mangle]
 pub unsafe extern "sysv64" fn ext4_device_read(page: *mut u8, block: u64, bar: u64) -> u32 {
-    read_block(page as u64, block, bar)
+    // SAFETY: the caller's contract.
+    unsafe { read_block(page, block, bar) as u32 }
 }
 
 /// Write one filesystem block durably and check that it reads back unchanged.
@@ -256,7 +252,8 @@ pub unsafe extern "sysv64" fn ext4_device_write_verified(page: *const u8, block:
     // A transfer that moves no data must not leave a matching page behind.
     // SAFETY: the serialized writer owns this whole scratch page.
     unsafe { core::ptr::write_bytes(readback, 0, length) };
-    if read_block(readback as u64, block, bar) != 0 {
+    // SAFETY: as above.
+    if unsafe { read_block(readback, block, bar) } != 0 {
         return 1;
     }
     // SAFETY: both distinct pages hold at least one block, and no transfer
@@ -315,13 +312,8 @@ pub extern "sysv64" fn ext4_device_flush_poll(bar: u64) -> u32 {
 }
 
 /// # Safety
-/// As for ext4_read_block. The destination is distinct from the cache.
-#[unsafe(naked)]
-pub unsafe extern "sysv64" fn ext4_cached_read_block(page: *mut u8, block: u64) -> i32 {
-    naked_asm!("mov rdx, rbx", "jmp {body}", body = sym cached)
-}
-
-unsafe extern "sysv64" fn cached(page: *mut u8, block: u64, bar: u64) -> u32 {
+/// As for read_block. The destination is distinct from the cache.
+pub unsafe extern "sysv64" fn ext4_cached_read_block(page: *mut u8, block: u64, bar: u64) -> i32 {
     if block == 0 || block >= field!(ext4_block_count, u64) {
         return 1;
     }
@@ -367,15 +359,15 @@ unsafe extern "sysv64" fn cached(page: *mut u8, block: u64, bar: u64) -> u32 {
         }
         if !has_it() && queue().fills(slot, count) {
             // The slot belongs to the device just now.
-            return read_block(page as u64, block, bar);
+            // SAFETY: the caller's contract.
+            return unsafe { read_block(page, block, bar) };
         }
     }
-    let raw: ReadFn = ext4_read_block;
-    // SAFETY: the callback has the reader's exact ABI. Its trampoline
-    // reinstalls the incoming BAR in RBX only when a cache miss needs I/O.
-    unsafe {
-        u32::from(!read_cached_block(page, block, (tags, slots as *mut u8, count), size, Some(raw), bar))
-    }
+    // SAFETY: the caller's contract, and the cache has `count` slots and tags.
+    let read = unsafe {
+        read_cached_block(page, block, (tags, slots as *mut u8, count), size, Some(read_block), bar)
+    };
+    i32::from(!read)
 }
 
 /// Why an operation failed that must not wait for the disk.

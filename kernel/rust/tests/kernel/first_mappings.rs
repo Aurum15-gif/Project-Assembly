@@ -250,7 +250,7 @@ fn map_and_unmap() -> (u32, Mapped) {
         page_allocator_host_walk_any_present = 1;
         page_allocator_host_mapping_target_info = target.at();
         page_allocator_host_mapping_leaf_count = 0;
-        page_allocator_inactive_mapping_data_base = 0;
+        PAGE_ALLOCATOR_INACTIVE_MAPPING_DATA_BASE = 0;
     }
     // SAFETY: complete records.
     let result = unsafe { page_allocator_inactive_mapping_smoke(at(&mut context)) };
@@ -284,7 +284,7 @@ fn unmapping_the_last_page_frees_the_tables_but_not_the_data() {
     assert_eq!(tables.owners(), [owned(root, 1, 2), owned(root + PAGE, 4, 5)]);
     assert_eq!(tables.free(), [(root + 5 * PAGE, 27)]);
     assert_eq!((mapped.access.get().count, mapped.access.get().generation), (5, 8));
-    assert_eq!(seen!(page_allocator_inactive_mapping_data_base), root + PAGE);
+    assert_eq!(seen!(PAGE_ALLOCATOR_INACTIVE_MAPPING_DATA_BASE), root + PAGE);
 }
 
 #[test]
@@ -295,7 +295,7 @@ fn a_failed_mapping_frees_only_what_is_not_mapped() {
         let tables = mapped.allocator.get();
         assert_eq!((tables.totals(), tables.owners().len()), (pages, owners));
         assert_eq!((mapped.access.get().count, mapped.access.get().generation), (reachable, pages.2));
-        assert_eq!(seen!(page_allocator_inactive_mapping_data_base), 0);
+        assert_eq!(seen!(PAGE_ALLOCATOR_INACTIVE_MAPPING_DATA_BASE), 0);
     };
     // Before the first table, after the first of three, and once all is mapped.
     set!(page_allocator_host_mapping_plan_status = 13;);

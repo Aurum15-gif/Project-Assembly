@@ -52,7 +52,6 @@ fn sync_file_range_result(
     0
 }
 
-#[cfg(not(test))]
 fn sync_file_range(fd: u64, offset: u64, length: u64, flags: u64) -> i64 {
     // Linux declares fd and flags as unsigned ints.
     let fd = u64::from(fd as u32);
@@ -74,7 +73,6 @@ fn sync_file_range(fd: u64, offset: u64, length: u64, flags: u64) -> i64 {
 ///
 /// # Safety
 /// frame must point to the current writable, kernel-owned IRQ frame.
-#[cfg(not(test))]
 pub unsafe extern "sysv64" fn kernel_user_sync_file_range_compat(
     frame: *mut IrqFrame,
 ) -> u32 {

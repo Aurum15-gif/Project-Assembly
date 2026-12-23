@@ -122,24 +122,21 @@ impl Arena {
     }
 }
 
-#[cfg(not(test))]
 pub use abi::{
     ext4_materialize_row, ext4_snapshot_allocate_growth, ext4_snapshot_plan_directory,
     ext4_snapshot_resize,
 };
-#[cfg(not(test))]
 pub(super) use abi::{has_backing, make_room, mark_range, page_marks, release_backing};
-#[cfg(not(test))]
 pub(crate) use abi::published_row;
 
-#[cfg(not(test))]
 pub(crate) mod abi {
     use super::{Arena, FreeMap, CACHE_BYTES, PAGE};
     use super::super::ext4_rows::{
-        dirty, ext4_materialize_snapshot_row, ext4_namespace, ext4_snapshot_capacities, 
-        mark_row, node, r32, r64, published_index as published, release_saved, release_unused_files, w32, w64,
+        dirty, ext4_materialize_snapshot_row, mark_row, node, r32, r64,
+        published_index as published, release_saved, release_unused_files, w32, w64,
         NAMESPACE_BLOCK_SIZE,
     };
+    use crate::storage::{ext4_namespace, ext4_snapshot_capacities};
     use super::super::ext4_times::ext4_snapshot_touch_data_times;
     use core::ops::Range;
 
@@ -256,7 +253,6 @@ pub(crate) mod abi {
 
     /// # Safety
     /// The caller exclusively owns the live namespace and its allocation map.
-    #[no_mangle]
     pub unsafe extern "sysv64" fn ext4_snapshot_allocate_growth(bytes: u32) -> usize {
         let ns = namespace();
         // SAFETY: the BSP serializes access to the namespace and free map.
@@ -311,7 +307,6 @@ pub(crate) mod abi {
     /// # Safety
     /// The BSP holds the kernel root active and has exclusive access to the
     /// namespace, arena and original inode/block callbacks.
-    #[no_mangle]
     pub unsafe extern "sysv64" fn ext4_materialize_row(row: u64) -> i64 {
         let ns = namespace();
         // SAFETY: the complete fixed record is checked before reading a field.
@@ -361,7 +356,6 @@ pub(crate) mod abi {
 
     /// # Safety
     /// The caller holds the mounted snapshot stable through plan and commit.
-    #[no_mangle]
     pub unsafe extern "sysv64" fn ext4_snapshot_plan_directory(
         row: u64, size: u32, child_bytes: u32,
     ) -> u32 {
@@ -390,7 +384,6 @@ pub(crate) mod abi {
     /// # Safety
     /// The BSP must own the mounted snapshot and its disjoint writable arena.
     /// The caller materializes a nonempty row before requesting a size change.
-    #[no_mangle]
     pub unsafe extern "sysv64" fn ext4_snapshot_resize(row: u64, size: usize) -> i64 {
         if size > CACHE_BYTES {
             return ENOSPC;

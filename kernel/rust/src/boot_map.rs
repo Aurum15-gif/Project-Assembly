@@ -8,11 +8,11 @@ use core::sync::atomic::{AtomicU64, Ordering};
 
 use crate::cache_policy::CachePolicyInfo;
 use crate::mm::direct_map_install::{
-    InstallInfo as DirectMapInstallInfo, PageAllocatorInfo, INFO_BUILT_INACTIVE, INFO_VALID,
+    InstallInfo as DirectMapInstallInfo, INFO_BUILT_INACTIVE, INFO_VALID,
 };
 use crate::mm::records::{
-    PagingCommitContext, PagingEditContext, PagingEditPlan, PagingInfo, PagingResult,
-    PAGING_COMMIT_CONTEXT_VALID, PAGING_FLAG_VALID, PAGING_RESULT_NO_EXECUTE,
+    PageAllocatorInfo, PagingCommitContext, PagingEditContext, PagingEditPlan, PagingInfo,
+    PagingResult, PAGING_COMMIT_CONTEXT_VALID, PAGING_FLAG_VALID, PAGING_RESULT_NO_EXECUTE,
     PAGING_RESULT_PRESENT, PAGING_RESULT_USER, PAGING_RESULT_WRITABLE,
 };
 use crate::memory_info::{
@@ -78,43 +78,43 @@ const BOOT_MAP_CACHE_TYPE_WC: u32 = 1;
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 #[allow(dead_code)]
-pub(crate) struct BootMapPlanInfo {
-    pub(crate) flags: u32,
-    pub(crate) last_error: u32,
-    pub(crate) range_count: u32,
-    pub(crate) range_capacity: u32,
-    pub(crate) level_count: u32,
-    pub(crate) reserved: u32,
-    pub(crate) ranges_pointer: u64,
-    pub(crate) total_pages: u64,
-    pub(crate) total_bytes: u64,
-    pub(crate) table_pages: u64,
-    pub(crate) kernel_pages: u64,
-    pub(crate) loader_pages: u64,
-    pub(crate) acpi_pages: u64,
-    pub(crate) framebuffer_pages: u64,
+pub struct BootMapPlanInfo {
+    pub flags: u32,
+    pub last_error: u32,
+    pub range_count: u32,
+    pub range_capacity: u32,
+    pub level_count: u32,
+    pub reserved: u32,
+    pub ranges_pointer: u64,
+    pub total_pages: u64,
+    pub total_bytes: u64,
+    pub table_pages: u64,
+    pub kernel_pages: u64,
+    pub loader_pages: u64,
+    pub acpi_pages: u64,
+    pub framebuffer_pages: u64,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 #[allow(dead_code)]
-pub(crate) struct BootMapContext {
-    pub(crate) boot_info: u64,
-    pub(crate) memory_map_info: u64,
-    pub(crate) cache_policy_info: u64,
-    pub(crate) target_paging_info: u64,
-    pub(crate) direct_map_install_info: u64,
-    pub(crate) edit_context: u64,
-    pub(crate) commit_context: u64,
-    pub(crate) table_alloc_context: u64,
-    pub(crate) page_allocator_info: u64,
-    pub(crate) plan_info: u64,
-    pub(crate) install_info: u64,
-    pub(crate) install_lock: u64,
-    pub(crate) ranges_pointer: u64,
-    pub(crate) ranges_capacity: u32,
-    pub(crate) flags: u32,
-    pub(crate) reserved: u64,
+pub struct BootMapContext {
+    pub boot_info: u64,
+    pub memory_map_info: u64,
+    pub cache_policy_info: u64,
+    pub target_paging_info: u64,
+    pub direct_map_install_info: u64,
+    pub edit_context: u64,
+    pub commit_context: u64,
+    pub table_alloc_context: u64,
+    pub page_allocator_info: u64,
+    pub plan_info: u64,
+    pub install_info: u64,
+    pub install_lock: u64,
+    pub ranges_pointer: u64,
+    pub ranges_capacity: u32,
+    pub flags: u32,
+    pub reserved: u64,
 }
 
 #[repr(C)]
@@ -526,7 +526,6 @@ pub unsafe extern "sysv64" fn boot_map_plan_clear_outputs(
     0
 }
 
-
 /// Validate the target paging mode and captured PAT/MTRR state against CR0.
 ///
 /// Returns the boot-map status, the paging diagnostic detail, and the supported
@@ -751,7 +750,6 @@ pub unsafe extern "sysv64" fn boot_map_emit_range(
     0
 }
 
-
 /// Add a runtime kernel section as an identity-mapped WB range.
 ///
 /// The requested byte interval is rounded outward to page boundaries, then
@@ -812,7 +810,6 @@ pub unsafe extern "sysv64" fn boot_map_emit_kernel_section(
     // SAFETY: The context and all referenced plan storage remain valid.
     unsafe { boot_map_emit_range(context, aligned_start, length, map_flags, owner_id) }
 }
-
 
 /// Emit the optional low-memory AP SIPI trampoline page as executable loader data.
 ///
@@ -890,7 +887,6 @@ pub unsafe extern "sysv64" fn boot_map_emit_ap_trampoline(context: u64) -> u32 {
         )
     }
 }
-
 
 /// Emit every valid ACPI Reclaim or ACPI NVS range as a read-only/NX WB mapping.
 ///
@@ -989,7 +985,6 @@ pub unsafe extern "sysv64" fn boot_map_emit_acpi_ranges(context: u64) -> u32 {
 
     0
 }
-
 
 /// Emit the GOP framebuffer as the only UC identity-mapped device interval.
 ///
@@ -1607,14 +1602,13 @@ pub unsafe extern "sysv64" fn boot_map_descriptor_find(
     0
 }
 
-
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct BootMapRange {
-    pub(crate) base: u64,
-    pub(crate) length: u64,
-    pub(crate) map_flags: u32,
-    pub(crate) owner_id: u32,
+pub struct BootMapRange {
+    pub base: u64,
+    pub length: u64,
+    pub map_flags: u32,
+    pub owner_id: u32,
 }
 
 const _: () = assert!(size_of::<BootMapRange>() == 24);
@@ -1684,7 +1678,6 @@ pub unsafe extern "sysv64" fn boot_map_target_validate(
 
     1
 }
-
 
 #[derive(Clone, Copy)]
 struct BootMapValidatedInputs {
@@ -2154,21 +2147,20 @@ pub unsafe extern "sysv64" fn boot_map_plan_build(context_address: u64) -> u32 {
     0
 }
 
-
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct BootMapInstallInfo {
-    pub(crate) flags: u32,
-    pub(crate) last_error: u32,
-    pub(crate) root_physical: u64,
-    pub(crate) expected_pages: u64,
-    pub(crate) committed_pages: u64,
-    pub(crate) committed_bytes: u64,
-    pub(crate) estimated_table_pages: u64,
-    pub(crate) failed_physical: u64,
-    pub(crate) current_range: u32,
-    pub(crate) plan_error: u32,
-    pub(crate) allocator_generation: u64,
+pub struct BootMapInstallInfo {
+    pub flags: u32,
+    pub last_error: u32,
+    pub root_physical: u64,
+    pub expected_pages: u64,
+    pub committed_pages: u64,
+    pub committed_bytes: u64,
+    pub estimated_table_pages: u64,
+    pub failed_physical: u64,
+    pub current_range: u32,
+    pub plan_error: u32,
+    pub allocator_generation: u64,
 }
 
 const _: () = {
@@ -2429,7 +2421,7 @@ unsafe fn boot_map_install_inner<P: BootMapInstallPlatform>(
     }
     #[cfg(test)]
     boot_map_install_test_mark(108);
-    if !boot_map_record_valid(table_alloc_address, size_of::<crate::mm::full::TableAllocContext>()) {
+    if !boot_map_record_valid(table_alloc_address, size_of::<crate::mm::records::TableAllocContext>()) {
         return boot_map_install_early_error(context_address, BOOT_MAP_ERROR_CONTEXT);
     }
     #[cfg(test)]
@@ -2569,7 +2561,7 @@ unsafe fn boot_map_install_inner<P: BootMapInstallPlatform>(
     boot_map_install_test_mark(6);
 
         let table_alloc = unsafe {
-        &*(table_alloc_address as *const crate::mm::full::TableAllocContext)
+        &*(table_alloc_address as *const crate::mm::records::TableAllocContext)
     };
     if table_alloc.flags != PAGING_TABLE_ALLOC_CONTEXT_VALID
         || table_alloc.allocate_page == 0
@@ -3165,11 +3157,11 @@ mod tests {
             cache_policy: &cache_policy as *const CachePolicyInfo as u64,
             ..PagingCommitContext::default()
         };
-        let table_alloc = crate::mm::full::TableAllocContext {
+        let table_alloc = crate::mm::records::TableAllocContext {
             allocate_page: 0x7000,
             release_page: 0x8000,
             flags: PAGING_TABLE_ALLOC_CONTEXT_VALID,
-            ..crate::mm::full::TableAllocContext::default()
+            ..crate::mm::records::TableAllocContext::default()
         };
         let allocator = PageAllocatorInfo {
             flags: PAGE_ALLOCATOR_FLAG_VALID,
@@ -3204,7 +3196,7 @@ mod tests {
             direct_map_install_info: &direct_info as *const DirectMapInstallInfo as u64,
             edit_context: &mut edit as *mut PagingEditContext as u64,
             commit_context: &commit as *const PagingCommitContext as u64,
-            table_alloc_context: &table_alloc as *const crate::mm::full::TableAllocContext as u64,
+            table_alloc_context: &table_alloc as *const crate::mm::records::TableAllocContext as u64,
             page_allocator_info: &allocator as *const PageAllocatorInfo as u64,
             plan_info: &mut plan as *mut BootMapPlanInfo as u64,
             install_info: &mut install_info as *mut BootMapInstallInfo as u64,
@@ -3323,8 +3315,6 @@ mod tests {
         assert_eq!(install_info.expected_pages, 0);
         assert_eq!(install_info.committed_pages, 0);
     }
-
-
 
     #[test]
     fn target_policy_validation_preserves_paging_detail_codes() {

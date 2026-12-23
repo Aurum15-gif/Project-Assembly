@@ -37,7 +37,6 @@ fn credential_call(operation: u64) -> Option<CredentialCall> {
 }
 
 /// Route UID/GID mutation calls to the existing credential transactions.
-#[cfg(not(test))]
 pub fn read_from_frame(frame: &IrqFrame) -> i64 {
     match credential_call(frame.rax) {
         Some(CredentialCall::SingleId) => kernel_user_setid(frame.rax, frame.rdi),
@@ -213,24 +212,13 @@ fn setid_state(state: &mut CredentialState, is_gid: bool, id: u32) -> i64 {
     0
 }
 
-extern "C" {
-    static mut kernel_user_ids: [u32; 6];
-    static mut kernel_user_fsids: [u32; 2];
-}
+use crate::storage::{kernel_user_fsids, kernel_user_ids};
 
-#[cfg(not(test))]
 pub fn current_effective_capabilities() -> u64 {
     crate::user_capabilities::current_sets().effective
 }
 
-#[cfg(test)]
-pub fn current_effective_capabilities() -> u64 {
-    // Unit tests inject capability values into the syscall-specific helpers.
-    0
-}
-
 /// Whether the process may use files as their owner could.
-#[cfg(not(test))]
 pub fn overrides_file_permissions() -> bool {
     const CAP_DAC_OVERRIDE: u32 = 1;
     current_effective_capabilities() & (1 << CAP_DAC_OVERRIDE) != 0
@@ -261,7 +249,6 @@ pub(crate) fn users() -> [u32; 3] {
     [real, effective, saved]
 }
 
-#[cfg(not(test))]
 unsafe fn load_current_state() -> CredentialState {
     let ids = address!(kernel_user_ids, *const u32);
     let fsids = address!(kernel_user_fsids, *const u32);
@@ -295,7 +282,6 @@ unsafe fn load_current_state() -> CredentialState {
     }
 }
 
-#[cfg(not(test))]
 unsafe fn store_current_state(state: &CredentialState) {
     crate::user_capabilities::publish_sets(crate::user_capabilities::CapabilitySets {
         effective: state.effective_capabilities,
@@ -314,7 +300,6 @@ unsafe fn store_current_state(state: &CredentialState) {
     }
 }
 
-#[cfg(not(test))]
 pub extern "sysv64" fn kernel_user_setfsid(operation: u64, id: u64) -> i64 {
     let Some(is_gid) = operation_kind(operation, SYS_SETFSUID, SYS_SETFSGID) else {
         return ERRNO_EINVAL;
@@ -328,7 +313,6 @@ pub extern "sysv64" fn kernel_user_setfsid(operation: u64, id: u64) -> i64 {
     }
 }
 
-#[cfg(not(test))]
 pub extern "sysv64" fn kernel_user_setreid(
     operation: u64,
     real: u64,
@@ -348,7 +332,6 @@ pub extern "sysv64" fn kernel_user_setreid(
     }
 }
 
-#[cfg(not(test))]
 pub extern "sysv64" fn kernel_user_setresid(
     operation: u64,
     real: u64,
@@ -375,7 +358,6 @@ pub extern "sysv64" fn kernel_user_setresid(
     }
 }
 
-#[cfg(not(test))]
 pub extern "sysv64" fn kernel_user_setid(operation: u64, id: u64) -> i64 {
     let Some(is_gid) = operation_kind(operation, SYS_SETUID, SYS_SETGID) else {
         return ERRNO_EINVAL;

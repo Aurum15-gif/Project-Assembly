@@ -4,7 +4,6 @@
 use crate::allocator::PAGE;
 use crate::machine::{at, seen, set, Machine, Shared};
 use crate::page_aliases::tables_at;
-use crate::table_windows;
 use project_rust_kernel::host as kernel;
 use kernel::guard_registry::*;
 use kernel::records::{PagingInfo, PagingSpaceContext, PagingSpaceInfo, PagingSpaceMapping};
@@ -48,36 +47,30 @@ fn moved(guard: u64, pages: u64) -> PagingGuardRange {
 
 pub fn publish(rows: &[PagingGuardRange], generation: u64) {
     // SAFETY: the callers hold the machine, and the table has room.
-    let table = unsafe { &mut *(&raw mut paging_guard_registry_rows) };
+    let table = unsafe { &mut *(&raw mut PAGING_GUARD_REGISTRY_ROWS) };
     table[..rows.len()].copy_from_slice(rows);
     set! {
-        paging_guard_registry_state = 1;
-        paging_guard_registry_count = rows.len() as u32;
-        paging_guard_registry_generation = generation;
+        PAGING_GUARD_REGISTRY_STATE = 1;
+        PAGING_GUARD_REGISTRY_COUNT = rows.len() as u32;
+        PAGING_GUARD_REGISTRY_GENERATION = generation;
     }
-}
-
-/// A guard page and one stack page at this address of [`ROOT`].
-pub fn publish_one(guard: u64) {
-    publish(&[moved(guard, 1)], 1);
 }
 
 /// State, rows in use, and changes.
 fn registry() -> (u32, u32, u64) {
     (
-        seen!(paging_guard_registry_state),
-        seen!(paging_guard_registry_count),
-        seen!(paging_guard_registry_generation),
+        seen!(PAGING_GUARD_REGISTRY_STATE),
+        seen!(PAGING_GUARD_REGISTRY_COUNT),
+        seen!(PAGING_GUARD_REGISTRY_GENERATION),
     )
 }
 
 fn first() -> PagingGuardRange {
-    seen!(paging_guard_registry_rows)[0]
+    seen!(PAGING_GUARD_REGISTRY_ROWS)[0]
 }
 
 fn valid() -> bool {
-    let result = paging_guard_validate_registry();
-    assert_eq!(result, paging_guard_registry_validate_internal());
+    let result = paging_guard_registry_validate_internal();
     result == 1
 }
 
@@ -89,9 +82,9 @@ fn a_registry_needs_sound_rows() {
         [(0, 1, 0, false), (0, 0, 1, false), (2, 0, 0, false), (3, 0, 0, false), (1, ROWS as u32 + 1, 1, false), (1, 0, 0, false), (1, 0, 1, true)]
     {
         set! {
-            paging_guard_registry_state = state;
-            paging_guard_registry_count = count;
-            paging_guard_registry_generation = generation;
+            PAGING_GUARD_REGISTRY_STATE = state;
+            PAGING_GUARD_REGISTRY_COUNT = count;
+            PAGING_GUARD_REGISTRY_GENERATION = generation;
         }
         assert_eq!(valid(), expected, "{state} {count} {generation}");
     }
@@ -159,9 +152,9 @@ fn a_mapping_must_not_cover_a_guard_page() {
         assert_eq!(paging_guard_check_range(root, base, length), expected, "{root:#x} {base:#x} {length:#x}");
     }
     let unsound: [fn(); 4] = [
-        || set!(paging_guard_registry_state = 2;),
-        || set!(paging_guard_registry_count = ROWS as u32 + 1;),
-        || set!(paging_guard_registry_generation = 0;),
+        || set!(PAGING_GUARD_REGISTRY_STATE = 2;),
+        || set!(PAGING_GUARD_REGISTRY_COUNT = ROWS as u32 + 1;),
+        || set!(PAGING_GUARD_REGISTRY_GENERATION = 0;),
         || publish(&[moved(0x0000_8000_0000_0000, 2)], 1),
     ];
     for unsound in unsound {
@@ -187,7 +180,7 @@ fn a_root_that_ends_gives_up_its_guard_pages() {
     assert_eq!(paging_guard_forget_root(ROOT), 1);
     assert_eq!(registry(), (1, 1, 3));
 
-    set!(paging_guard_registry_generation = u64::MAX;);
+    set!(PAGING_GUARD_REGISTRY_GENERATION = u64::MAX;);
     assert_eq!(paging_guard_forget_root(0x2000), 0);
     assert_eq!((registry(), first().root_physical), ((1, 1, u64::MAX), 0x2000));
     kernel::paging_global_lock_release();
@@ -320,9 +313,6 @@ fn a_stack_is_reserved_only_where_nothing_is() {
     space.list_mapping(true);
     assert_eq!(space.reserve(row()), LEDGER);
     space.list_mapping(false);
-    table_windows::publish_one(ROOT, 0);
-    assert_eq!(space.reserve(row()), CONFLICT);
-    set!(paging_aperture_registry_state = 0; paging_aperture_registry_count = 0; paging_aperture_token_counter = 0;);
 
     set!(paging_guard_host_pair_status = 1;);
     assert_eq!(space.reserve(row()), STATE);
@@ -330,9 +320,9 @@ fn a_stack_is_reserved_only_where_nothing_is() {
     assert_eq!(space.reserve(row()), LOCK);
     set!(paging_guard_host_lock_available = 1; paging_guard_host_ledger_status = 1;);
     assert_eq!(space.reserve(row()), LEDGER);
-    set!(paging_guard_host_ledger_status = 0; paging_guard_registry_state = 2;);
+    set!(paging_guard_host_ledger_status = 0; PAGING_GUARD_REGISTRY_STATE = 2;);
     assert_eq!(space.reserve(row()), REGISTRY);
-    set!(paging_guard_registry_state = 0;);
+    set!(PAGING_GUARD_REGISTRY_STATE = 0;);
     assert_eq!(space.reserve(PagingGuardRange { owner_id: 9, ..row() }), INVALID);
     // A sealed root takes no more changes.
     space.info.change(|info| info.flags |= 2);
@@ -365,8 +355,8 @@ fn a_stack_is_released_once_nothing_is_mapped() {
     space.list_mapping(true);
     assert_eq!(space.release(row()), LEDGER);
     space.list_mapping(false);
-    set!(paging_guard_registry_generation = u64::MAX;);
+    set!(PAGING_GUARD_REGISTRY_GENERATION = u64::MAX;);
     assert_eq!((space.release(row()), registry()), (REGISTRY, (1, 1, u64::MAX)));
-    set!(paging_guard_registry_generation = 1;);
+    set!(PAGING_GUARD_REGISTRY_GENERATION = 1;);
     assert_eq!((space.release(row()), registry()), (OK, (1, 0, 2)));
 }

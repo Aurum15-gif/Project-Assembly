@@ -72,7 +72,6 @@ unsafe fn initialize_pipe_row(row: *mut u8, flags: u8) {
 }
 
 /// Allocate a pipe resource and its two lowest-free descriptor numbers.
-#[cfg(not(test))]
 fn create_pipe(fds_address: u64, flags: u32) -> i64 {
     let (descriptor_flags, pipe_flags) = match pipe_creation_flags(flags) {
         Ok(encoded) => encoded,
@@ -136,24 +135,16 @@ fn create_pipe(fds_address: u64, flags: u32) -> i64 {
     0
 }
 
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum PipeDisposition {
     Return(i64),
     Exit(u64),
 }
 
-#[cfg(not(test))]
-unsafe extern "C" {
-    static mut kernel_user_pipes: [u8; fd_table::PIPE_COUNT * fd_table::PIPE_SIZE];
-}
+use crate::storage::kernel_user_pipes;
 
-#[cfg(not(test))]
-unsafe extern "sysv64" {
-    fn kernel_user_signal_handler(signum: u64) -> u64;
-}
+use crate::syscall::signal_state::kernel_user_signal_handler;
 
-#[cfg(not(test))]
 #[inline]
 fn pipes_pointer() -> *mut u8 {
     address!(kernel_user_pipes, *mut u8)
@@ -190,12 +181,12 @@ fn ring_pointer(index: usize) -> Option<*mut u8> {
     ((index as u64) < count).then(|| (address + index as u64 * u64::from(PIPE_CAPACITY)) as *mut u8)
 }
 
-#[cfg(all(not(target_os = "none"), not(test)))]
+#[cfg(not(target_os = "none"))]
 unsafe extern "C" {
     static mut kernel_user_pipe_rings: [u8; RINGS_BYTES];
 }
 
-#[cfg(all(not(target_os = "none"), not(test)))]
+#[cfg(not(target_os = "none"))]
 fn ring_pointer(index: usize) -> Option<*mut u8> {
     // SAFETY: the bounded index selects one ring.
     (index < fd_table::PIPE_COUNT).then(|| unsafe {
@@ -227,7 +218,6 @@ fn pipe_row_offset(index: usize) -> Option<usize> {
     index.checked_mul(fd_table::PIPE_SIZE)
 }
 
-#[cfg(not(test))]
 #[inline]
 fn pipe_row_pointer(index: usize) -> Option<*mut u8> {
     let offset = pipe_row_offset(index)?;
@@ -236,21 +226,18 @@ fn pipe_row_pointer(index: usize) -> Option<*mut u8> {
     Some(unsafe { pipes_pointer().add(offset) })
 }
 
-#[cfg(not(test))]
 #[inline]
 unsafe fn read_u32(row: *const u8, offset: usize) -> u32 {
     // SAFETY: the caller supplies a fixed pipe row and a known aligned field.
     unsafe { core::ptr::read_volatile(row.add(offset).cast::<u32>()) }
 }
 
-#[cfg(not(test))]
 #[inline]
 unsafe fn write_u32(row: *mut u8, offset: usize, value: u32) {
     // SAFETY: the caller supplies a fixed pipe row and a known aligned field.
     unsafe { core::ptr::write_volatile(row.add(offset).cast::<u32>(), value) };
 }
 
-#[cfg(not(test))]
 #[inline]
 unsafe fn read_u8(row: *const u8, offset: usize) -> u8 {
     // SAFETY: the caller supplies a byte field inside the fixed pipe row.
@@ -350,7 +337,6 @@ unsafe fn copy_from_ring(
 }
 
 /// What an open pipe holds.
-#[cfg(not(test))]
 struct Contents {
     row: *mut u8,
     ring: *mut u8,
@@ -358,7 +344,6 @@ struct Contents {
     queued: u32,
 }
 
-#[cfg(not(test))]
 impl Contents {
     fn of(index: usize) -> Result<Self, i64> {
         let row = pipe_row_pointer(index).ok_or(ERRNO_EIO)?;
@@ -390,7 +375,6 @@ impl Contents {
 
 /// Fill a program's buffers from a pipe. The caller has checked the table of
 /// buffers, but not the buffers.
-#[cfg(not(test))]
 pub(super) fn read_pipe_vectored(index: usize, iovecs_address: u64, iovecs_count: u64) -> i64 {
     let mut contents = match Contents::of(index) {
         Ok(contents) => contents,
@@ -431,7 +415,6 @@ pub(super) fn read_pipe_vectored(index: usize, iovecs_address: u64, iovecs_count
 }
 
 /// Linux read(pipe): preserve zero-count, EOF/EAGAIN and destination-fault order.
-#[cfg(not(test))]
 fn read_pipe(fd: u64, buffer: u64, count: u64) -> i64 {
     let state = fd_table::kernel_user_fd_state_impl(u64::from(fd as u32));
     let index = match pipe_index(state, fd_table::FD_PIPE_READ) {
@@ -465,10 +448,8 @@ fn read_pipe(fd: u64, buffer: u64, count: u64) -> i64 {
 }
 
 /// A program wrote although nobody can read it any more.
-#[cfg(not(test))]
 pub(super) fn broken_pipe() -> PipeDisposition {
-    // SAFETY: the signal helper reads the current process's SIGPIPE action.
-    let handler = unsafe { kernel_user_signal_handler(SIGPIPE) };
+    let handler = kernel_user_signal_handler(SIGPIPE);
     #[cfg(target_os = "none")]
     super::signal_state::raise_handled(SIGPIPE);
     sigpipe_disposition(handler)
@@ -490,7 +471,6 @@ fn sigpipe_disposition(handler: u64) -> PipeDisposition {
 /// stable until this synchronous copy completes.
 ///
 /// `before` of the `total` bytes were written earlier.
-#[cfg(not(test))]
 pub(super) unsafe fn write_pipe_vectored(
     fd: u64,
     iovecs_address: u64,
@@ -554,7 +534,6 @@ pub(super) unsafe fn write_pipe_vectored(
     PipeDisposition::Return(i64::from(length))
 }
 
-#[cfg(not(test))]
 fn write_pipe(fd: u64, buffer: u64, count: u64) -> PipeDisposition {
     let state = fd_table::kernel_user_fd_state_impl(u64::from(fd as u32));
     let index = match pipe_index(state, fd_table::FD_PIPE_WRITE) {
@@ -595,13 +574,11 @@ fn write_pipe(fd: u64, buffer: u64, count: u64) -> PipeDisposition {
 /// SysV adapter for the pipe and pipe2 syscalls.
 ///
 /// RDI points to the two-int output array and RSI contains pipe2 flags.
-#[cfg(not(test))]
 pub extern "sysv64" fn kernel_user_pipe_create_compat(fds_address: u64, flags: u32) -> i64 {
     create_pipe(fds_address, flags)
 }
 
 /// SysV adapter for the read syscall handler.
-#[cfg(not(test))]
 pub unsafe extern "sysv64" fn kernel_user_pipe_read_compat(frame: *mut IrqFrame) -> u32 {
     if frame.is_null() {
         return 0;
@@ -614,7 +591,6 @@ pub unsafe extern "sysv64" fn kernel_user_pipe_read_compat(frame: *mut IrqFrame)
 }
 
 /// SysV adapter for the write syscall handler.
-#[cfg(not(test))]
 pub unsafe extern "sysv64" fn kernel_user_pipe_write_compat(frame: *mut IrqFrame) -> u32 {
     if frame.is_null() {
         return 0;
@@ -630,7 +606,6 @@ pub unsafe extern "sysv64" fn kernel_user_pipe_write_compat(frame: *mut IrqFrame
 
 /// Put the result of a write into the frame, or wait until the rest fits.
 /// Returns 1 if the program ends.
-#[cfg(not(test))]
 pub(super) fn finish_pipe_write(frame: &mut IrqFrame, before: u64, total: u64, outcome: PipeDisposition) -> u32 {
     match outcome {
         PipeDisposition::Return(value) => {
@@ -805,4 +780,3 @@ mod tests {
         assert_eq!(&target[..4], &[25,26,27,28]);
     }
 }
-

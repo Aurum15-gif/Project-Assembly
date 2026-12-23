@@ -2,9 +2,7 @@
 
 use crate::fs::ext4_times::RequestedTime;
 
-#[cfg(not(test))]
 use crate::fs::{ext4_path, ext4_times};
-#[cfg(not(test))]
 use super::plan_query::kernel_user_range_readable;
 
 const AT_FDCWD: i32 = -100;
@@ -38,7 +36,6 @@ fn decode(layout: Layout, seconds: u64, fraction: u64) -> Result<RequestedTime, 
     }
 }
 
-#[cfg(not(test))]
 fn read_times(address: u64, layout: Layout) -> Result<[RequestedTime; 2], i64> {
     if address == 0 {
         return Ok([RequestedTime::Now; 2]);
@@ -62,7 +59,6 @@ fn read_times(address: u64, layout: Layout) -> Result<[RequestedTime; 2], i64> {
     Ok([decode(layout, a, af)?, decode(layout, m, mf)?])
 }
 
-#[cfg(not(test))]
 fn update(dirfd: i32, path: u64, address: u64, flags: u32, layout: Layout) -> i64 {
     if flags & !(AT_EMPTY_PATH | AT_SYMLINK_NOFOLLOW) != 0 {
         return EINVAL;
@@ -114,24 +110,20 @@ fn update(dirfd: i32, path: u64, address: u64, flags: u32, layout: Layout) -> i6
     }
 }
 
-#[cfg(not(test))]
 pub extern "sysv64" fn kernel_user_utime(path: u64, times: u64) -> i64 {
     if path == 0 { return EFAULT; }
     update(AT_FDCWD, path, times, 0, Layout::Seconds)
 }
 
-#[cfg(not(test))]
 pub extern "sysv64" fn kernel_user_utimes(path: u64, times: u64) -> i64 {
     if path == 0 { return EFAULT; }
     update(AT_FDCWD, path, times, 0, Layout::Timeval)
 }
 
-#[cfg(not(test))]
 pub extern "sysv64" fn kernel_user_futimesat(dirfd: u64, path: u64, times: u64) -> i64 {
     update(dirfd as i32, path, times, 0, Layout::Timeval)
 }
 
-#[cfg(not(test))]
 pub extern "sysv64" fn kernel_user_utimensat(
     dirfd: u64, path: u64, times: u64, flags: u64,
 ) -> i64 {

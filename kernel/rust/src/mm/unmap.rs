@@ -481,10 +481,7 @@ pub(crate) mod kernel {
     };
     use crate::mm::space_ledger::kernel::paging_space_validate_ledger;
     use crate::mm::walk::kernel::paging_walk_virtual;
-    extern "sysv64" {
-        fn paging_global_lock_try_acquire() -> u32;
-        fn paging_global_lock_release();
-    }
+    use crate::mm::paging_smp_lock::{paging_global_lock_release, paging_global_lock_try_acquire};
 
     type TargetValidator = unsafe extern "sysv64" fn(u64, u32, u32, u64) -> u32;
     type AliasResolver = unsafe extern "sysv64" fn(u64, u64) -> u64;

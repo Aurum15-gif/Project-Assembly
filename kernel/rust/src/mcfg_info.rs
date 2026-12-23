@@ -54,4 +54,3 @@ const _: () = {
     assert!(offset_of!(McfgInfo, allocations) == 16);
     assert!(size_of::<McfgInfo>() == 16 + MCFG_MAX_ALLOCATIONS * 16);
 };
-

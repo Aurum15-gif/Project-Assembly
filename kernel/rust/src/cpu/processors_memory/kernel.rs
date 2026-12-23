@@ -4,14 +4,14 @@ use super::*;
 use crate::cpu::ap_records::{Request, ResourceRecord};
 use crate::cpu::ap_resources_initialize::ap_trampoline_resources_initialize;
 use crate::cpu::apic::ApicInfo;
-use crate::mm::allocator_mapping::{page_allocator_mapping_refresh_access, PageAccessInfo};
-use crate::mm::direct_map_estimate::OWNER_RAM;
-use crate::mm::direct_map_install::PageAllocatorInfo;
-use crate::mm::guard_registry::{paging_guard_check_range, ERROR_GUARD_RESERVED};
+use crate::mm::allocator_mapping::page_allocator_mapping_refresh_access;
 use crate::mm::records::{
-    PagingEditContext, PagingInfo, PagingResult, PagingRootSetInfo, PagingSpaceContext, PagingSpaceInfo,
-    PagingSpaceMapping, PagingSpaceUnmapContext, PAGING_SPACE_UNMAP_CONTEXT_VALID,
+    PageAccessInfo, PageAllocatorInfo, PagingEditContext, PagingInfo, PagingResult,
+    PagingRootSetInfo, PagingSpaceContext, PagingSpaceInfo, PagingSpaceMapping,
+    PagingSpaceUnmapContext, PAGING_SPACE_UNMAP_CONTEXT_VALID,
 };
+use crate::mm::direct_map_estimate::OWNER_RAM;
+use crate::mm::guard_registry::{paging_guard_check_range, ERROR_GUARD_RESERVED};
 use crate::mm::walk::{paging_walk_virtual, ERROR_NOT_PRESENT};
 use crate::serial::hardware::{arch_serial_write, arch_serial_write_hex64, kernel_halt};
 use core::ffi::CStr;
@@ -111,7 +111,7 @@ use crate::cpu::ap_resources_map::kernel::ap_trampoline_resources_map;
 use crate::cpu::ap_startup_pages::kernel::{ap_startup_map_page, ap_startup_verify_page};
 use crate::mm::alias_guard::paging_global_mutation_lock;
 use crate::mm::allocator_mapping::{
-    page_allocator_inactive_mapping_data_base, page_allocator_mapping_resolve_writable_alias,
+    PAGE_ALLOCATOR_INACTIVE_MAPPING_DATA_BASE, page_allocator_mapping_resolve_writable_alias,
 };
 use crate::mm::allocator_owner_validation::page_allocator_validate_table_owner;
 use crate::mm::allocator_tables::kernel::page_allocator_mapping_table_release;
@@ -136,10 +136,9 @@ use crate::storage::{
     page_allocator_info_record, page_allocator_root_smoke_context, paging_root_set_info_record,
     paging_uefi_resolver_context,
 };
+use crate::mm::paging_smp_lock::{paging_global_lock_release, paging_global_lock_try_acquire};
 extern "sysv64" {
     static kernel_stack_top: u8;
-    fn paging_global_lock_try_acquire() -> u32;
-    fn paging_global_lock_release();
 }
 
 /// Read one field of a kernel record.
@@ -301,7 +300,7 @@ fn map(slot: u32) -> Result<(), u32> {
     // be rebuilt before initialization adds to it.
     let root = address!(page_allocator_root_smoke_context);
     let alias = address!(direct_map_alias_context);
-    let data = word!(page_allocator_inactive_mapping_data_base, u64);
+    let data = word!(PAGE_ALLOCATOR_INACTIVE_MAPPING_DATA_BASE, u64);
     let tables = address!(direct_map_table_cookie);
     // SAFETY: the records are complete, and nothing else changes them now.
     if unsafe { page_allocator_mapping_refresh_access(root, alias, data, tables, 0, DATA_PAGES) } != 1 {
