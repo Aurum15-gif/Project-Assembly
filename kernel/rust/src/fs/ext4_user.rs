@@ -15,60 +15,36 @@ use super::ext4_rows::{
     NAMESPACE_BLOCK_SIZE, NAMESPACE_COUNT, NAMESPACE_NODES, NODE_SIZE, KIND_DIRECTORY,
 };
 #[cfg(target_os = "none")]
-use crate::{elf64::process_map::ProcessState, mm::records::{PagingRootSetInfo, PagingSpaceInfo}};
+use crate::{elf64::process_map::ProcessState, mm::user_memory::kernel::{current_root, set_root}};
 #[cfg(not(target_os = "none"))]
-use super::{process_map::ProcessState, records::{PagingRootSetInfo, PagingSpaceInfo}};
+use super::{ext4_roots::{current_root, set_root}, process_map::ProcessState};
 
 extern "sysv64" {
     static mut kernel_elf64_process_state: ProcessState;
-    static mut inactive_root_smoke_space_info: PagingSpaceInfo;
-    fn paging_root_set_switch_active_root(
-        set: u64, root: u64, generation: u64, target: u64, current: u64,
-    ) -> u32;
     fn kernel_halt() -> !;
 }
 
+/// The interrupt handler of the timer switches in the same way.
+///
 /// # Safety
-/// The BSP owns the live process and both registered address spaces, with
-/// interrupts disabled. The operation can use only kernel-mapped storage.
-/// It must return on the kernel root without retaining aliases to user data.
+/// The BSP owns the live process, with interrupts disabled. The operation can
+/// use only kernel-mapped storage. It must not retain aliases to user data.
 pub(super) unsafe fn with_kernel_root<T>(operation: impl FnOnce() -> T) -> T {
     let state = kernel_symbol_pointer!(kernel_elf64_process_state, *const ProcessState);
-    let kernel = kernel_symbol_pointer!(inactive_root_smoke_space_info, *mut PagingSpaceInfo) as u64;
-    // SAFETY: read only the resident process record. Do not borrow either
-    // paging-space descriptor across a call that changes its lifecycle.
-    let (set, kernel_root, user_root, user) = unsafe {
-        ((*state).root_set, (*state).kernel_root_physical, (*state).root_physical, (*state).space_info)
-    };
-    if set == 0 || set & 7 != 0 || user == 0 || user_root == 0 || kernel_root == 0 {
-        // SAFETY: an unavailable return root is fatal before any I/O.
-        unsafe { kernel_halt() }
-    }
-    let switch = |root, target, current| {
-        // SAFETY: the BSP owns this root set. Activation changes its
-        // generation, so read it anew for each direction of the handoff.
-        unsafe {
-            let generation = core::ptr::addr_of!((*(set as *const PagingRootSetInfo)).generation)
-                .read_volatile();
-            if paging_root_set_switch_active_root(set, root, generation, target, current) != 0 {
-                kernel_halt();
-            }
+    // SAFETY: a program was running, so the loader has filled in the kernel's
+    // root. It maps this code, its stack and its data at the same addresses as
+    // the program's root, which is put back.
+    unsafe {
+        let kernel_root = core::ptr::addr_of!((*state).kernel_root_physical).read_volatile();
+        if kernel_root == 0 {
+            kernel_halt();
         }
-    };
-    // Only the first process's root is registered with the paging code. Every
-    // other root has the same kernel mappings, so pass through that one.
-    #[cfg(target_os = "none")]
-    let own_root = crate::mm::user_memory::kernel::current_root();
-    #[cfg(target_os = "none")]
-    // SAFETY: the first process's root stays valid while any process exists.
-    unsafe { crate::mm::user_memory::kernel::set_root(user_root) };
-    switch(kernel_root, kernel, user);
-    let result = operation();
-    switch(user_root, user, kernel);
-    #[cfg(target_os = "none")]
-    // SAFETY: the root that was active before.
-    unsafe { crate::mm::user_memory::kernel::set_root(own_root) };
-    result
+        let own_root = current_root();
+        set_root(kernel_root);
+        let result = operation();
+        set_root(own_root);
+        result
+    }
 }
 
 /// # Safety
@@ -178,8 +154,7 @@ fn maps_file(_start: u64, _end: u64) -> bool {
 use crate::process::kernel::maps_file;
 
 /// Whether a process still has this row's file mapped for sharing. Only files
-/// with a pin, which were mapped at some time, need the slow look at all page
-/// tables.
+/// with a pin were mapped at some time.
 ///
 /// # Safety
 /// The caller serializes the namespace, and the row is one of its table.

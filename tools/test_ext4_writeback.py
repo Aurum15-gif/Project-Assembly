@@ -93,7 +93,7 @@ class System:
         "kernel_user_test_effective_caps": c.c_uint64, "kernel_user_test_permitted_caps": c.c_uint64,
         "kernel_user_group_count": c.c_uint32, "kernel_user_fd_xor": c.c_ubyte * 1024,
         "kernel_user_ext4_files": c.c_ubyte * (8 * 32), "kernel_elf64_process_state": c.c_uint64 * 13,
-        "inactive_root_smoke_space_info": c.c_uint64 * 8, "ext4_host_switch_count": c.c_uint32,
+        "ext4_host_switch_count": c.c_uint32,
     }
     USER_BYTES = 1 << 20
 
@@ -116,10 +116,8 @@ class System:
         plan = self.records["kernel_elf64_test_plan"]
         struct.pack_into("<II", plan, 16, 1, 1)
         struct.pack_into("<QQQQIIQ", plan, 80, 0, self.user_at, self.USER_BYTES, self.USER_BYTES, 6, 0, 1)
-        self.space, self.root_set = (c.c_uint64 * 8)(), (c.c_uint64 * 5)()
         process = self.records["kernel_elf64_process_state"]
         process[1], process[11] = 0x3000, 0x1000
-        process[8], process[9] = c.addressof(self.root_set), c.addressof(self.space)
         self.set("kernel_tsc_hz", 1 << 32)
         self.set("kernel_boot_epoch_seconds", 1_700_000_000)
         self.set("kernel_user_test_effective_caps", (1 << 40) - 1)

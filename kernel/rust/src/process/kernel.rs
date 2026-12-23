@@ -329,9 +329,7 @@ pub fn current_root(first: u64) -> u64 {
 
 /// Whether a living process maps file contents in this physical range.
 pub fn maps_file(start: u64, end: u64) -> bool {
-    let maps = |root| memory::has_borrowed_mapping(root, start, end);
-    maps(memory::current_root())
-        || table().parked().any(|process| maps(if process.root == 0 { first_root() } else { process.root }))
+    memory::is_borrowed(start, end)
 }
 
 /// Whether any living process runs the program in this file or has private
