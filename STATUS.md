@@ -85,9 +85,18 @@ closed descriptor.
 `set_robust_list` and `get_robust_list` work for the current task.
 
 The kernel handles `prctl` name and integer buffers, parent-death signal, dumpability,
-keep-caps, bounding set and seccomp queries, timer slack, subreaper,
+keep-caps, bounding set queries, timer slack, subreaper,
 no-new-privileges and transparent huge page flags. Process reset restores the
 initial controls and credential changes read the same keep-caps flag.
+
+With `seccomp`, or `prctl(PR_SET_SECCOMP)`, a program gives up system calls for good.
+Its filters (`syscall/seccomp.rs`) look at the number, address and arguments of each
+call and let it pass, give it an error, send `SIGSYS`, or end the thread or the
+process. New threads, child processes and programs that it starts keep the filters,
+and a filter can be put on all threads at once. Without `CAP_SYS_ADMIN` a program first
+has to set no-new-privileges. All programs together can have 64 filters with 32,768
+steps. Filters cannot pass a call to another program (`SECCOMP_RET_USER_NOTIF`) or to a
+debugger, and nothing is logged.
 
 The kernel dispatches getuid/geteuid/getgid/getegid and getresuid/getresgid through
 the shared six-word process identity table; getres* validates all output
@@ -423,7 +432,7 @@ it has not been tried.
 ### 4. Firefox
 
 Firefox shows a page from the network in a weston window and runs its script. It
-runs as root and without its sandbox, because the kernel has no `seccomp` and no user
+runs as root and without its sandbox, because the kernel has no user
 namespaces: it is not safe for browsing yet. Its settings and history are saved on the disk. It shows its first page after about a quarter of a minute on a real
 processor in GitHub Actions, and after minutes on an emulated one.
 

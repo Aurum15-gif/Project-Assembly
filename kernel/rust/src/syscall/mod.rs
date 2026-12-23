@@ -83,6 +83,7 @@ pub mod eventfd;
 pub mod input;
 pub mod screen;
 mod packet_filter;
+pub mod seccomp;
 mod sockets;
 pub(crate) mod inotify;
 mod own_files;

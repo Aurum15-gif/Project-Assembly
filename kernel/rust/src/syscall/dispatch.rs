@@ -397,6 +397,8 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
         #[cfg(not(test))]
         nr::ALARM => itimer::alarm(a as u32),
         nr::PRCTL => super::prctl::prctl(frame),
+        #[cfg(target_os = "none")]
+        nr::SECCOMP => super::seccomp::kernel::seccomp(a as u32, b, c),
         nr::PERSONALITY => personality::kernel_user_personality(a) as i64,
         #[cfg(not(test))]
         nr::LSEEK => super::lseek::kernel_user_lseek(a, b, c),

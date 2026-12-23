@@ -1,7 +1,7 @@
 //! What the running system puts into `/proc`.
 
 use super::super::{
-    access, brk, clock_entry, credentials, devices, event_files, fd_table, getcwd, own_files, prctl, signal_state, sysinfo,
+    access, brk, clock_entry, credentials, devices, event_files, fd_table, getcwd, own_files, prctl, seccomp, signal_state, sysinfo,
     system_files::{self, Line, Output},
 };
 use super::{descriptor, is_private, push_abilities, thread, what, Mapping, What};
@@ -497,6 +497,10 @@ fn push_status(subject: &Subject, output: &mut Output) {
     line.push_number(subject.threads(), 10);
     line.push(b"\nSigBlk:\t");
     line.push_padded(subject.variable(signal_state::mask_address()).unwrap_or(0), 16, 16);
+    line.push(b"\nNoNewPrivs:\t");
+    line.push_number(subject.shown.no_new_privs.into(), 10);
+    line.push(b"\nSeccomp:\t");
+    line.push_number(match subject.shown.filter { 0 => 0, seccomp::STRICT => 1, _ => 2 }, 10);
     line.push(b"\nCpus_allowed:\t1\nCpus_allowed_list:\t0\n");
     output.push(line.text());
 }

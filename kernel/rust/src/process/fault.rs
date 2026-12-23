@@ -31,6 +31,9 @@ pub struct Fault {
     pub error: u64,
     /// The address a page fault was about, or zero.
     pub page_address: u64,
+    /// For a system call that a filter stops: the filter's number for the
+    /// handler, and the number of the call.
+    pub call: Option<[u32; 2]>,
 }
 
 /// The signal for this exception vector. The others are about the machine or
@@ -74,6 +77,7 @@ impl Fault {
         Some(Self {
             signal, code, address, trap: frame.vector, error: frame.error,
             page_address: if page_fault { cr2 } else { 0 },
+            call: None,
         })
     }
 }
