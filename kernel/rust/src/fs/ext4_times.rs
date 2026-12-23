@@ -4,8 +4,8 @@ use super::ext4_rows::{MAX_NODES, NODE_SIZE, NAMESPACE_NODES};
 
 const TIMES_SIZE: u64 = 48;
 const NSEC_PER_SEC: u64 = 1_000_000_000;
-const DIRTY_CTIME: u8 = 0x10;
-const DIRTY_MTIME: u8 = 0x20;
+/// `ext4_rows::dirty::METADATA`.
+const METADATA: u8 = 2;
 pub const NAMESPACE_BYTES: usize =
     NAMESPACE_NODES as usize + MAX_NODES as usize * (NODE_SIZE as usize + TIMES_SIZE as usize);
 
@@ -204,6 +204,18 @@ fn realtime_now() -> Option<(u64, u64)> {
     timestamp_from_counter(epoch, hz, base, read_tsc())
 }
 
+/// How fast the processor's clock runs, or zero if this is not known.
+#[cfg(target_os = "none")]
+pub(super) fn ticks_per_second() -> u64 {
+    // SAFETY: startup has written this resident word.
+    unsafe { kernel_symbol_pointer!(kernel_tsc_hz, *const u64).read() }
+}
+
+/// The seconds since 1970, or zero without a clock.
+pub(super) fn seconds_now() -> u32 {
+    realtime_now().map_or(0, |(seconds, _)| seconds as u32)
+}
+
 /// Find the parallel timestamp slot for a complete, aligned namespace row.
 fn timestamp_slot(row: *mut u8) -> Option<(u64, u64)> {
     let namespace = namespace_pointer() as u64;
@@ -252,11 +264,20 @@ pub enum RequestedTime {
     Explicit(u64, u64),
 }
 
-fn persistent_times(state: u8, kind: u32, mode: u32) -> bool {
-    state != 1 && match kind {
-        1 | 7 => mode & 0o7000 == 0,
-        2 => mode & 0o4000 == 0,
-        _ => false,
+/// Note that the disk does not have the times of this row any more.
+///
+/// # Safety
+/// The index is below `MAX_NODES`, and the caller serializes the namespace.
+unsafe fn mark(index: u64) {
+    let state = snapshot_dirty_pointer().cast_mut();
+    // SAFETY: the caller bounds the index of the table. Both are resident.
+    unsafe {
+        let marks = dirty_rows_pointer().add(index as usize);
+        marks.write_volatile(marks.read_volatile() | METADATA);
+        // On a filesystem that cannot be written, it stays that way.
+        if state.read_volatile() != 1 {
+            state.write_volatile(2);
+        }
     }
 }
 
@@ -266,7 +287,7 @@ fn persistent_times(state: u8, kind: u32, mode: u32) -> bool {
 /// # Safety
 /// The caller exclusively owns a validated namespace timestamp slot and row.
 unsafe fn commit_times(
-    slot: u64, index: u64, times: [RequestedTime; 2], now: (u64, u64), persistent: bool,
+    slot: u64, index: u64, times: [RequestedTime; 2], now: (u64, u64),
 ) {
     for (offset, time) in [0, 16].into_iter().zip(times) {
         let (sec, nsec) = match time {
@@ -281,11 +302,7 @@ unsafe fn commit_times(
     // the dirty map, and the BSP owns the writable snapshot state byte.
     unsafe {
         write_pair(slot, 32, now.0, now.1);
-        if persistent {
-            let flags = dirty_rows_pointer().add(index as usize);
-            flags.write_volatile(flags.read_volatile() | 8);
-        }
-        snapshot_dirty_pointer().cast_mut().write_volatile(if persistent { 2 } else { 1 });
+        mark(index);
     }
 }
 
@@ -300,9 +317,7 @@ pub unsafe fn set_user_times(row: u64, times: [RequestedTime; 2]) -> i64 {
         return -5;
     };
     // SAFETY: timestamp_slot requires an aligned and complete namespace row.
-    let (uid, kind, mode) = unsafe {
-        (r32(row + node::UID), r32(row + node::KIND), r32(row + node::MODE))
-    };
+    let uid = unsafe { r32(row + node::UID) };
     if !owner_or_fowner(uid) {
         if times != [RequestedTime::Now; 2] {
             return -1;
@@ -314,10 +329,8 @@ pub unsafe fn set_user_times(row: u64, times: [RequestedTime; 2]) -> i64 {
         }
     }
     let Some(now) = realtime_now() else { return -22 };
-    // SAFETY: the syscall has exclusive access to the mounted snapshot.
-    let state = unsafe { snapshot_dirty_pointer().read_volatile() };
     // SAFETY: the slot and index came from timestamp_slot for this live row.
-    unsafe { commit_times(slot, index, times, now, persistent_times(state, kind, mode)) };
+    unsafe { commit_times(slot, index, times, now) };
     0
 }
 
@@ -346,27 +359,8 @@ fn touch(row: *mut u8, kind: u32) {
     if kind == 3 {
         return;
     }
-    // Unsupported/volatile namespaces retain RAM timestamp changes but do not
-    // acquire data-writeback dirty bits.
-    // SAFETY: the BSP and host harness provide stable one-byte/128-byte arrays.
-    let snapshot_state = unsafe { core::ptr::read_volatile(snapshot_dirty_pointer()) };
-    if snapshot_state != 2 {
-        return;
-    }
-    let dirty = dirty_rows_pointer() as u64;
-    let Some(dirty_address) = dirty.checked_add(index) else {
-        return;
-    };
-    // SAFETY: index is within the fixed 128-row dirty map.
-    unsafe {
-        let old = core::ptr::read_volatile(dirty_address as *const u8);
-        let mask = if kind == 0 {
-            DIRTY_CTIME
-        } else {
-            DIRTY_CTIME | DIRTY_MTIME
-        };
-        core::ptr::write_volatile(dirty_address as *mut u8, old | mask);
-    }
+    // SAFETY: timestamp_slot bounds the index.
+    unsafe { mark(index) };
 }
 
 #[no_mangle]
@@ -400,28 +394,16 @@ mod tests {
         // SAFETY: this test alone owns the test-only dirty map and state,
         // and record is a complete aligned timestamp slot.
         unsafe {
-            dirty_rows_pointer().write(0x20);
-            commit_times(slot, 0, [RequestedTime::Omit, RequestedTime::Explicit(7, 8)],
-                         (9, 10), true);
+            dirty_rows_pointer().write(1);
+            commit_times(slot, 0, [RequestedTime::Omit, RequestedTime::Explicit(7, 8)], (9, 10));
             assert_eq!(record, [1, 2, 7, 8, 9, 10]);
-            assert_eq!(dirty_rows_pointer().read(), 0x28);
-            assert_eq!(snapshot_dirty_pointer().read(), 2);
-            commit_times(slot, 0, [RequestedTime::Now; 2], (11, 12), false);
+            assert_eq!((dirty_rows_pointer().read(), snapshot_dirty_pointer().read()), (3, 2));
+            snapshot_dirty_pointer().cast_mut().write(1);
+            commit_times(slot, 0, [RequestedTime::Now; 2], (11, 12));
             assert_eq!(record, [11, 12, 11, 12, 11, 12]);
             assert_eq!(snapshot_dirty_pointer().read(), 1);
-            assert_eq!(dirty_rows_pointer().read(), 0x28);
+            snapshot_dirty_pointer().cast_mut().write(2);
         }
-    }
-
-    #[test]
-    fn persistence_depends_on_snapshot_and_inode_mode() {
-        assert!(persistent_times(0, 1, 0o100644));
-        assert!(persistent_times(2, 7, 0o120777));
-        assert!(persistent_times(2, 2, 0o043755));
-        assert!(!persistent_times(1, 1, 0o100644));
-        assert!(!persistent_times(0, 1, 0o101644));
-        assert!(!persistent_times(2, 2, 0o044755));
-        assert!(!persistent_times(2, 3, 0));
     }
 
     #[test]

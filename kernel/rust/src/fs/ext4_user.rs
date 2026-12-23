@@ -3,14 +3,14 @@
 //! after the process root has been restored.
 
 use super::ext4_growth::{
-    ext4_materialize_row, ext4_snapshot_resize, has_backing, published_row, CACHE_BYTES,
+    ext4_materialize_row, ext4_snapshot_resize, has_backing, make_room, mark_range, published_row, CACHE_BYTES,
 };
+use super::ext4_times::seconds_now;
+use super::ext4_writeback as writeback;
 use super::ext4_lookup::{discover_missing_row, ext4_namespace_lookup, PRIVATE_DEMAND_FLAGS};
 use super::ext4_rows::{
-    ext4_namespace, ext4_namespace_sparse, ext4_read_original_range, ext4_snapshot_dirty_rows,
-    ext4_writeback_failed, kernel_symbol_pointer, kernel_user_snapshot_dirty, namespace_find, node,
-    r32, r64, read_uses_disk, row_index, rearm_shared_mapping_rows, DIRTY_DATA,
-    DIRTY_SHARED_MAPPING_DATA, MAX_NODES, PRIVATE_MAPPING_PIN, SHARED_MAPPING_PIN, SHARED_MAPPING_WRITABLE,
+    dirty, ext4_namespace, ext4_namespace_sparse, ext4_read_original_range, kernel_symbol_pointer,
+    mark_row, namespace_find, node, r32, r64, row_index, MAX_NODES, PRIVATE_MAPPING_PIN, SHARED_MAPPING_PIN, SHARED_MAPPING_WRITABLE,
     NAMESPACE_BLOCK_SIZE, NAMESPACE_COUNT, NAMESPACE_NODES, NODE_SIZE, KIND_DIRECTORY,
 };
 #[cfg(target_os = "none")]
@@ -25,7 +25,6 @@ extern "sysv64" {
         set: u64, root: u64, generation: u64, target: u64, current: u64,
     ) -> u32;
     fn kernel_halt() -> !;
-    fn ext4_snapshot_sync() -> i64;
 }
 
 /// # Safety
@@ -58,7 +57,7 @@ pub(super) unsafe fn with_kernel_root<T>(operation: impl FnOnce() -> T) -> T {
     // Only the first process's root is registered with the paging code. Every
     // other root has the same kernel mappings, so pass through that one.
     #[cfg(target_os = "none")]
-    let own_root = crate::process::kernel::current_root(user_root);
+    let own_root = crate::mm::user_memory::kernel::current_root();
     #[cfg(target_os = "none")]
     // SAFETY: the first process's root stays valid while any process exists.
     unsafe { crate::mm::user_memory::kernel::set_root(user_root) };
@@ -66,7 +65,7 @@ pub(super) unsafe fn with_kernel_root<T>(operation: impl FnOnce() -> T) -> T {
     let result = operation();
     switch(user_root, user, kernel);
     #[cfg(target_os = "none")]
-    // SAFETY: the running process's own root, which was active before.
+    // SAFETY: the root that was active before.
     unsafe { crate::mm::user_memory::kernel::set_root(own_root) };
     result
 }
@@ -83,8 +82,11 @@ pub unsafe extern "sysv64" fn ext4_user_materialize_row(row: u64) -> i64 {
     if unsafe { r64(row + node::DATA) } != 0 {
         return 0;
     }
+    const ENOSPC: i64 = -28;
     // SAFETY: the fill uses only the kernel-owned row, arena and I/O callbacks.
-    unsafe { with_kernel_root(|| ext4_materialize_row(row)) }
+    let fill = || unsafe { with_kernel_root(|| ext4_materialize_row(row)) };
+    // SAFETY: the caller uses no contents of other files.
+    unsafe { make_room(row, || Some(fill()).filter(|&status| status != ENOSPC)) }.unwrap_or(ENOSPC)
 }
 
 /// Resolve a regular file's page-aligned snapshot range to its physical frames.
@@ -145,39 +147,19 @@ pub unsafe extern "sysv64" fn ext4_user_shared_mapping(
     physical
 }
 
-/// Mark a successfully modified regular-file row in the volatile snapshot.
-///
-/// The per-row dirty marker is omitted while the namespace is in its metadata
-/// publication state, matching the regular write path's existing dirty-state
-/// rules.
+/// Note that a program has written these bytes of a regular file.
 ///
 /// # Safety
-/// The caller holds the published regular-file row pinned and serializes
-/// snapshot mutation for the duration of this update.
+/// The caller holds the published row, with its contents in memory, and
+/// serializes the namespace.
 #[no_mangle]
-pub unsafe extern "sysv64" fn ext4_user_mark_data_dirty(row: u64) -> i64 {
-    // SAFETY: reject stale or out-of-table pointers before deriving the slot.
-    if !unsafe { published_row(row) } {
-        return -5;
-    }
-    let namespace = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64;
-    let Some(nodes) = namespace.checked_add(NAMESPACE_NODES) else {
-        return -5;
-    };
-    let Some(index) = row_index(nodes, row) else {
-        return -5;
-    };
-
-    let state = kernel_symbol_pointer!(kernel_user_snapshot_dirty, *mut u8);
-    // SAFETY: index is bounded by row_index to the fixed MAX_NODES table.
-    // Both dirty-state globals are resident kernel-owned BSS.
+pub unsafe extern "sysv64" fn ext4_user_mark_data_dirty(row: u64, offset: usize, length: usize) -> i64 {
+    // SAFETY: reject stale or out-of-table pointers first.
     unsafe {
-        if state.read_volatile() != 1 {
-            let dirty = kernel_symbol_pointer!(ext4_snapshot_dirty_rows, *mut u8);
-            let slot = dirty.add(index);
-            slot.write_volatile(slot.read_volatile() | DIRTY_DATA);
-            state.write_volatile(2);
+        if !published_row(row) {
+            return -5;
         }
+        mark_range(row, offset, length);
     }
     0
 }
@@ -368,26 +350,9 @@ pub unsafe extern "sysv64" fn ext4_user_mark_shared_mapping(
         return -5;
     };
 
-    let state = kernel_symbol_pointer!(kernel_user_snapshot_dirty, *const u8);
-    // SAFETY: the state byte is resident BSS.
-    let state = unsafe { state.read_volatile() };
-    if state > 2 {
-        return -5;
-    }
-    // In state 1 nothing is written back until the restart, so there is
-    // nothing to schedule: the file lives in memory only.
-    if writable != 0 && state != 1 {
-        // Reuse the normal write path's dirty-state transition.
-        let status = unsafe { ext4_user_mark_data_dirty(row) };
-        if status != 0 {
-            return status;
-        }
-        let dirty = kernel_symbol_pointer!(ext4_snapshot_dirty_rows, *mut u8);
-        // SAFETY: index is bounded by row_index to the fixed dirty-row table.
-        unsafe {
-            let slot = dirty.add(index);
-            slot.write_volatile(slot.read_volatile() | DIRTY_SHARED_MAPPING_DATA);
-        }
+    if writable != 0 {
+        // SAFETY: the row is published.
+        unsafe { mark_row(row, dirty::DATA | dirty::SHARED_MAPPING) };
     }
 
     let pins = kernel_symbol_pointer!(EXT4_SHARED_MAPPING_PINS, *mut u8);
@@ -449,52 +414,155 @@ pub(super) struct BouncePage(pub(super) [u8; PAGE_BYTES]);
 // Only the serialized BSP read path owns this supervisor page.
 static mut READ_BOUNCE: BouncePage = BouncePage([0; PAGE_BYTES]);
 
-/// # Safety
-/// The caller holds the snapshot stable while deciding which backing to use.
-pub(super) unsafe fn snapshot_state() -> (u32, u32) {
-    let dirty = kernel_symbol_pointer!(kernel_user_snapshot_dirty, *const u8);
-    let failed = kernel_symbol_pointer!(ext4_writeback_failed, *const u8);
-    // SAFETY: both flags are resident single-byte fields.
-    unsafe { (u32::from(dirty.read_volatile()), u32::from(failed.read_volatile())) }
-}
-
-/// Export a compact snapshot status word for syscall validation modules.
-#[no_mangle]
-pub extern "sysv64" fn ext4_user_snapshot_flags() -> u32 {
-    // SAFETY: snapshot_state reads only the two resident kernel-owned flags.
-    let (dirty, failed) = unsafe { snapshot_state() };
-    (if dirty != 0 { 1 } else { 0 }) | ((if failed != 0 { 1 } else { 0 }) << 1)
-}
-
-/// Write the snapshot back, or report why it cannot be written. Only
-/// eligible data needs device access and so the kernel root.
+/// Programs can write to these files without a system call, so their contents
+/// may have changed since the last save.
 ///
 /// # Safety
-/// The serialized syscall runs on the process root and holds no reference
-/// into the namespace.
-pub(crate) unsafe fn synchronize() -> i64 {
-    // Re-arm rows that may have changed through already-writable MAP_SHARED
-    // PTEs since the previous sync. Do not override the unsupported metadata
-    // state: in that state the writeback planner must continue to refuse.
-    let state = kernel_symbol_pointer!(kernel_user_snapshot_dirty, *mut u8);
-    // SAFETY: these symbols are fixed kernel-owned BSS arrays/bytes with the
-    // same MAX_NODES extent; the BSP serializes snapshot and syscall access.
+/// The caller serializes the namespace, on a process's page tables.
+unsafe fn mark_mapped_files() {
+    let namespace = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64;
+    let pins = kernel_symbol_pointer!(EXT4_SHARED_MAPPING_PINS, *mut u8);
+    // SAFETY: the index bounds both tables.
     unsafe {
-        if matches!(state.read_volatile(), 0 | 2) {
-            let pins = kernel_symbol_pointer!(EXT4_SHARED_MAPPING_PINS, *const u8);
-            let rows = kernel_symbol_pointer!(ext4_snapshot_dirty_rows, *mut u8);
-            let pins = core::slice::from_raw_parts(pins, MAX_NODES as usize);
-            let rows = core::slice::from_raw_parts_mut(rows, MAX_NODES as usize);
-            if rearm_shared_mapping_rows(pins, rows) {
-                state.write_volatile(2);
+        for index in 0..r32(namespace + NAMESPACE_COUNT).min(MAX_NODES) as usize {
+            let row = namespace + NAMESPACE_NODES + index as u64 * NODE_SIZE;
+            let pin = pins.add(index);
+            // A deleted file is not saved.
+            if pin.read_volatile() & SHARED_MAPPING_WRITABLE == 0 || r32(row + node::NLINK) == 0 {
+                continue;
+            }
+            mark_row(row, dirty::DATA | dirty::SHARED_MAPPING);
+            if !is_mapped_shared(row) {
+                pin.write_volatile(pin.read_volatile() & !SHARED_MAPPING_WRITABLE);
             }
         }
+    }
+}
 
-        // The writer checks the snapshot state itself and touches the device
-        // only in the state that selects the kernel root.
-        match snapshot_state() {
-            (2, 0) => with_kernel_root(|| ext4_snapshot_sync()),
-            _ => ext4_snapshot_sync(),
+/// Do a few disk transfers for a save.
+///
+/// # Safety
+/// As for `mark_mapped_files`, with no reference into the namespace.
+pub(crate) unsafe fn save_a_little() {
+    // SAFETY: forwarded caller contract.
+    unsafe {
+        let held = writeback::held();
+        with_kernel_root(|| writeback::step(&held, seconds_now()));
+    }
+}
+
+/// Save all changes so far. Nothing else runs meanwhile.
+///
+/// # Safety
+/// As for `save_a_little`.
+pub(super) unsafe fn save_everything() -> i64 {
+    let target = writeback::target();
+    loop {
+        if let Some(outcome) = writeback::outcome(target) {
+            return outcome;
+        }
+        // SAFETY: forwarded caller contract.
+        unsafe { save_a_little() };
+    }
+}
+
+/// The body of `fsync` and the like: save all changes so far, or report why
+/// this cannot be done.
+///
+/// # Safety
+/// As for `save_a_little`.
+#[cfg(not(target_os = "none"))]
+pub(crate) unsafe fn synchronize() -> i64 {
+    // SAFETY: forwarded caller contract.
+    unsafe {
+        mark_mapped_files();
+        save_everything()
+    }
+}
+
+/// As above, but others run between the steps. The system call is then made
+/// again, and what it returns now does not count.
+///
+/// # Safety
+/// As for `save_a_little`.
+#[cfg(target_os = "none")]
+pub(crate) unsafe fn synchronize() -> i64 {
+    // SAFETY: forwarded caller contract. The word belongs to the running
+    // thread, and is zero when it makes the call for the first time.
+    unsafe {
+        let target = crate::process::kernel::wait_word();
+        if *target == 0 {
+            mark_mapped_files();
+            *target = writeback::target();
+        }
+        if let Some(outcome) = writeback::outcome(*target) {
+            return outcome;
+        }
+        // Others wait no longer than this for a program that saves.
+        let end = crate::process::kernel::time() + super::ext4_times::ticks_per_second() / 4000;
+        while crate::process::kernel::time() < end && writeback::outcome(*target).is_none() {
+            save_a_little();
+        }
+    }
+    crate::process::kernel::call_again();
+    0
+}
+
+/// When the next thing is due, in ticks of the processor's clock.
+#[cfg(target_os = "none")]
+struct Schedule {
+    /// When the oldest change that is not on the disk was seen, or zero.
+    changed: u64,
+    step: u64,
+    look: u64,
+}
+#[cfg(target_os = "none")]
+static mut SCHEDULE: Schedule = Schedule { changed: 0, step: 0, look: 0 };
+
+/// Save changes that are some seconds old. A step takes about a tenth of a
+/// millisecond. It runs while all programs wait, or else 500 times a second
+/// once the changes are old.
+///
+/// # Safety
+/// As for `save_a_little`.
+#[cfg(target_os = "none")]
+pub(crate) unsafe fn save_in_background(now: u64, idle: bool) {
+    const YOUNG: u64 = 5;
+    const OLD: u64 = 30;
+    // SAFETY: this function runs one call at a time and alone uses the record.
+    let schedule = unsafe { &mut *kernel_symbol_pointer!(SCHEDULE, *mut Schedule) };
+    let second = super::ext4_times::ticks_per_second();
+    if second == 0 || writeback::refusal().is_some() {
+        return;
+    }
+    if now >= schedule.look {
+        schedule.look = now + OLD * second;
+        // SAFETY: forwarded caller contract.
+        unsafe {
+            mark_mapped_files();
+            writeback::look_for_orphans();
+        }
+    }
+    if !writeback::is_busy() {
+        if !writeback::has_changes() {
+            schedule.changed = 0;
+            return;
+        }
+        if schedule.changed == 0 {
+            schedule.changed = now;
+        }
+        let age = now.saturating_sub(schedule.changed);
+        let wait = if idle && !writeback::is_full() { YOUNG } else { OLD };
+        if age < wait * second {
+            return;
+        }
+    }
+    if idle || now >= schedule.step {
+        // SAFETY: forwarded caller contract.
+        unsafe { save_a_little() };
+        schedule.step = now + second / 500;
+        if !writeback::is_busy() {
+            schedule.changed = 0;
         }
     }
 }
@@ -553,24 +621,19 @@ pub unsafe extern "sysv64" fn ext4_user_read_range(
         return -5;
     }
 
-    // An unbacked row has no pending data changes, even if another inode
-    // made the namespace dirty. Backed rows must respect the RAM view.
+    // What is in memory may be newer than the disk.
     if data != 0 {
-        // SAFETY: snapshot state is stable while this syscall runs.
-        let (dirty, failed) = unsafe { snapshot_state() };
-        if !read_uses_disk(dirty, failed) {
-            if data.checked_add(size).is_none() {
-                return -5;
-            }
-            // SAFETY: length is clipped to the pinned file. Its direct alias
-            // is mapped under the process root and disjoint from user memory.
-            unsafe {
-                core::ptr::copy_nonoverlapping(
-                    (data + offset) as *const u8, destination as *mut u8, length as usize,
-                );
-            }
-            return length as i64;
+        if data.checked_add(size).is_none() {
+            return -5;
         }
+        // SAFETY: length is clipped to the pinned file. Its direct alias
+        // is mapped under the process root and disjoint from user memory.
+        unsafe {
+            core::ptr::copy_nonoverlapping(
+                (data + offset) as *const u8, destination as *mut u8, length as usize,
+            );
+        }
+        return length as i64;
     }
 
     let ns = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64;

@@ -625,17 +625,6 @@ class Ext4ReadCache:
         return self.data[index]
 
 
-def ext4_read_uses_disk(dirty_state, writeback_failed):
-    """Never bypass unsynchronized snapshot data or uncertain writeback."""
-    return not (dirty_state or writeback_failed)
-
-
-def ext4_directory_uses_disk(node, dirty_state, writeback_failed):
-    """Unbacked originals always stream; backed rows follow snapshot policy."""
-    return (node is not None and node.kind == 2 and
-            (node.data is None or ext4_read_uses_disk(dirty_state, writeback_failed)))
-
-
 def ext4_read_original_range(inode, kind, row_size, offset, count, *,
                              inode_count, block_size, read_inode, read_block):
     """Resolve and check the original inode before reading clean data."""

@@ -243,6 +243,47 @@ pub(super) struct Record<'a> {
     pub(super) name: &'a [u8],
 }
 
+/// The record at the end of a block that holds the checksum of the block. It
+/// looks like a vacant one with this kind.
+pub(super) const CHECKSUM_KIND: u8 = 0xDE;
+pub(super) const CHECKSUM_BYTES: usize = 12;
+
+/// Make this block empty but for the record with its checksum, which has no
+/// valid value yet. Names go in the record in front of it, from `start` on.
+pub(super) fn clear_names(block: &mut [u8], start: usize) {
+    let end = block.len().saturating_sub(CHECKSUM_BYTES);
+    if let Some(rest) = block.get_mut(start..) {
+        rest.fill(0);
+    }
+    let length = end.saturating_sub(start) as u16;
+    for (at, value) in [(start + 4, length), (end + 4, CHECKSUM_BYTES as u16)] {
+        if let Some(place) = block.get_mut(at..).and_then(|rest| rest.first_chunk_mut()) {
+            *place = value.to_le_bytes();
+        }
+    }
+    if let Some(kind) = block.get_mut(end + 7) {
+        *kind = CHECKSUM_KIND;
+    }
+}
+
+/// Turn the blocks with the index of a directory into ordinary ones. The names
+/// themselves stay where they are, and are found without an index.
+pub(super) fn remove_index(bytes: &mut [u8], block_size: usize) {
+    const DOTS: usize = 24;
+    for (number, block) in bytes.chunks_exact_mut(block_size.max(DOTS)).enumerate() {
+        if number == 0 {
+            // The record of ".." covers the root of the index.
+            let length = (block.len() - DOTS + 12).saturating_sub(CHECKSUM_BYTES) as u16;
+            clear_names(block, DOTS);
+            if let Some(place) = block.get_mut(16..18).and_then(|place| place.first_chunk_mut()) {
+                *place = length.to_le_bytes();
+            }
+        } else if u32_at(block, 0) == 0 && usize::from(u16_at(block, 4)) == block.len() {
+            clear_names(block, 0);
+        }
+    }
+}
+
 /// Walk a fully validated chain, including vacant records. Every access
 /// stays inside the current record and even a short chain terminates.
 pub(super) fn records(bytes: &[u8]) -> impl Iterator<Item = Record<'_>> {

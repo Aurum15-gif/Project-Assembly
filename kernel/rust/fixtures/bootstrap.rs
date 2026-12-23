@@ -288,8 +288,8 @@ fn nested(b: &mut Buffer) {
     close(fd);
 }
 
-// The ext4 writeback fixture exercises both mapped and sparse growth. The
-// starting sector count decides which block boundary to truncate through.
+// The ext4 fixtures check saved growth across a block and saved cuts. The size
+// of the file decides which boundary to cut through.
 #[inline(never)]
 #[link_section = ".mapped"]
 fn mapped_writeback(b: &mut Buffer) {
@@ -304,10 +304,10 @@ fn mapped_writeback(b: &mut Buffer) {
     check(sys!(PWRITE, fd, b"XY12".as_ptr(), 4, at) == 4);
     check(sys!(FSYNC, fd) == 0 && fstat(fd, b));
     if b.dword(48) < 339 * 4096 {
-        let mut length = match b.0[64] {
-            40 | 64 => 0,
-            48 => 4097,
-            _ => 4098,
+        let mut length = match size {
+            8196 => 4097,
+            8197 => 4098,
+            _ => 0,
         };
         loop {
             check(sys!(FTRUNCATE, fd, length) == 0 && sys!(FSYNC, fd) == 0);

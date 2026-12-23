@@ -26,8 +26,9 @@ whose final status is unknown.
   the page-aligned transfer buffers. The reader bounds block addresses by
   `s_blocks_count` and checks the shift to 512-byte LBAs.
 - Linux inode layout and `EXTENTS` are required. The allowed additional
-  incompatibility flags are `FILETYPE`, `64BIT`, `FLEX_BG` and `CSUM_SEED`.
-  The last requires `METADATA_CSUM`. The reader does not verify metadata
+  incompatibility flags are `FILETYPE`, `64BIT`, `FLEX_BG`, `CSUM_SEED` and
+  `RECOVER`, whose journal is replayed first.
+  `CSUM_SEED` requires `METADATA_CSUM`. The reader does not verify metadata
   checksums. It rejects `BIGALLOC` and unsupported descriptor layouts (including
   `META_BG`). M475 selects the required primary descriptor block on demand,
   caching one page by its physical block number. The inode table uses a
@@ -103,13 +104,10 @@ syscall reads; it does not yet remove the snapshot's arena or row limits.
 ## Regular-file syscall reads
 
 The regular-file `read` and `pread64` paths use the same inode-backed
-range reader when the snapshot has no unsynchronized changes and no
-latched writeback failure. The stable row's inode number is resolved
-again, and its regular-file type and full on-disk size must agree with
-the row before reading. Dirty snapshots use their pinned RAM data,
-including namespace changes, truncation and unsynchronized writes.
-This conservative whole-snapshot policy never exposes stale disk data
-instead of newer RAM contents.
+range reader when the file's contents are not in memory. The stable row's
+inode number is resolved again, and its regular-file type and full on-disk size
+must agree with the row before reading. Contents in memory are always newest,
+because a file has to be there before it can change.
 
 The user range is validated under the process root before I/O. The
 process root excludes NVMe MMIO, so each at-most-4-KiB chunk switches
@@ -142,21 +140,13 @@ mapping or make one writable later with `mprotect`.
 The PTE records that these frames belong to the ext4 arena, not the process
 frame pool. Address-space duplication retains the same file frames, while
 unmap/free never returns them to the process pool. Extending or truncating a
-file after any `MAP_SHARED` mapping has been created returns `EBUSY`.
-The mapping pin is stored separately from the writeback-dirty table and is
-conservatively retained until restart: process page-table roots can be
-dormant after fork, so this avoids resizing or reusing pages that another
-process may still map, even after the current process unmaps.
+file while a process has it mapped with `MAP_SHARED` returns `EBUSY`.
+The mapping pin is stored separately from the table of changes. A file with a pin
+keeps its memory while the page tables of any process refer to it.
 
-Writable shared rows are re-armed in the dirty-row table immediately before
-each explicit sync. Stores through already-writable PTEs do not trap, so the
-kernel cannot mark a later store dirty after `fsync`; re-arming ensures the
-next sync writes those rows again without keeping the whole snapshot globally
-dirty between sync calls. Read-only mappings pin the allocation but do not
-force data writeback. Creating a writable shared mapping while the snapshot
-is already in the unsupported metadata-dirty state fails with `EOPNOTSUPP`.
-
-
+Stores through already-writable PTEs do not trap. A save therefore compares
+the pages of every file that is mapped writable with the disk, and writes the
+different ones. Read-only mappings pin the allocation but do not force writes.
 
 ## Read-only namespace
 
@@ -205,10 +195,9 @@ allocation or alias (7), file readback (8) and rollback failure (9).
 
 ## Demand-backed directory enumeration
 
-For a clean snapshot, `getdents64` and directory `lseek` validate the
-original directory inode's type, size and every mapped directory block.
-Dirty snapshots and failed writeback use RAM for materialized directories.
-An unbacked original still streams. A cookie must point to a record boundary
+For a directory that is not in memory, `getdents64` and directory `lseek` validate
+the original inode's type, size and every mapped directory block. A directory in
+memory is read from there. A cookie must point to a record boundary
 or EOF. Corruption anywhere in the directory takes precedence over an
 invalid cookie. Disk holes and I/O failures are rejected.
 
@@ -255,10 +244,9 @@ against current RAM backing, checking bounds, inode and record/name length;
 containing a canonical cookie into a caller-owned aligned bounce page.
 It verifies geometry, inode identity, the whole block's records and the
 record boundary and child inode at that cookie. No RAM directory backing
-is needed. Clean getcwd uses this reader under a tracked kernel-root
-switch and consumes the private record after restoring the process root.
-Dirty or uncertain writeback state continues to resolve the RAM cookie;
-mount still reserves directory backing.
+is needed. getcwd uses this reader for directories that are not in memory, under a
+tracked kernel-root switch, and consumes the private record after restoring the
+process root.
 
 ## Streamed directory reference accounting (M490)
 
@@ -313,9 +301,8 @@ Uncertain records keep the inode occupied.
 
 ## Mixed-view directory reads
 
-Clean namespaces continue to stream original directory records. In a dirty
-or uncertain namespace, backed directories use current RAM records, whereas
-unbacked original directories still stream from disk: mutation requires
+Directories in memory use their current RAM records, and all others stream from
+the disk: mutation requires
 materialization before any record edit. Lookup flag bit 5 authorizes
 kernel-root I/O for discovery and unbacked components; a RAM-only walk
 without that authorization rejects an unbacked component. Enumeration and
@@ -333,8 +320,7 @@ variant. Before publishing mount readiness, the kernel verifies that root
 and every original directory row are unbacked, and emits a required serial
 marker. Dirty path walks under either mount mode may stream unbacked
 original directories; complete-row walks do not discover missing metadata.
-Metadata-only directory sync accepts unbacked rows while still rejecting
-unbacked data-dirty rows. Existing QEMU syscall and mutation tests exercise
+Existing QEMU syscall and mutation tests exercise
 the deferred mount rather than the previous eager directory reservations.
 Symlink backing and the pinned metadata limit remain.
 
@@ -377,8 +363,7 @@ the inode's global i_links_count rather than treating the currently pinned
 parent subset as the complete alias count, and validates the target before
 publication.
 Existing symlink alias semantics and backed mount variants are preserved.
-The active kernel mount continues to use the previous variants pending
-unbacked symlink metadata writeback integration.
+
 
 ## Bounded demand-directory verification (M497)
 
@@ -415,12 +400,7 @@ The kernel selects the complete metadata-only builder first and the
 sparse-regular metadata builder on capacity failure. Before materializing
 the bootstrap file, it verifies zero arena use and null data pointers on
 all original rows; the required QEMU marker records deferred directory
-and symlink backing. Symlink metadata-only writeback still requires the
-existing inline or single-block extent geometry, unchanged size, supported
-flags, checksum and metadata masks. The original target must be nonempty,
-bounded and NUL-free. A backed symlink additionally requires exact target
-byte equality; an unbacked symlink has no private target edits. No target
-bytes are written. Demand directory/symlink row discovery remains gated;
+and symlink backing. Demand directory/symlink row discovery remains gated;
 full metadata capacity and global reference accounting remain bounded.
 
 ## Global inode references and metadata reclamation (M501)
@@ -431,7 +411,8 @@ symlink rows from the containing directory; discovered directories validate
 their original dot/dot-dot chain without queuing descendants. Non-directory
 EXT4_NODE.references stores the inode's global i_links_count, not merely
 the number of aliases found in cached parents. Discovery rejects an observed
-cached-parent count greater than that global count. Volatile inode allocation
+cached-parent count greater than that global count. A new inode number is one that
+is free on the disk, near the parent directory's; on a complete mount the search
 goes on after the number it gave out last. It reads i_links_count and, if that
 is zero, scans pinned RAM/original directories, so a
 linked inode remains occupied even when all of its parent directory rows have
@@ -443,12 +424,11 @@ At syscall boundaries, the metadata reclaimer first drops unbacked
 regular-file and symlink rows whose reference count agrees with i_links_count,
 then removes leaf directory rows only after all child rows are gone. It repeats
 the leaf pass to reclaim parent chains without moving any surviving row.
-Root/reserved rows, dirty or materialized rows, rows with arena reservations,
+Root/reserved rows, changed or materialized rows, rows with arena reservations,
 open file/directory descriptions, cwd and every live parent ancestry remain
-pinned. While the namespace is dirty, only rows that still equal what was read
-from the disk can go; after a failed writeback, none can. This makes the 512-row table a bounded working set instead of a
-mount-time directory-count ceiling; materialized data and the 4 MiB arena
-remain bounded. The Debian login-shell baseline remains unmeasured.
+pinned. Rows with unsaved changes stay; after a failed save, none can go. This makes the 512-row table a bounded working set instead of a
+mount-time directory-count ceiling; materialized data and the arena
+remain bounded.
 
 ## Path lookup
 
@@ -457,15 +437,14 @@ published namespace. Absolute paths start at inode 2; relative paths
 start at a caller-supplied directory row. Repeated slashes and `.` are
 skipped, `..` moves to the row's recorded parent and stays at the root.
 Each ordinary component maps its directory entry's inode to a stable
-row. M483 lets a clean disk walk discover a missing regular-file row
+row. A walk discovers a missing regular-file row
 when its inode is referenced by the containing pinned directory.
 The discovery routine counts all aliases in pinned directory records,
 keeps the first canonical entry and parent, and decodes the inode with
 the same metadata decoder as mount. Conflicting directory-entry types,
 invalid inode metadata, missing references and row exhaustion fail
 without publishing a new row. New rows initially have no data backing.
-Repeated lookups reuse the same stable row. Dirty RAM walks still require
-an existing row. M484 first tries the established lazy-data mount; on capacity failure it
+Repeated lookups reuse the same stable row. M484 first tries the established lazy-data mount; on capacity failure it
 retries with explicitly typed regular-file dirents omitted from the row
 queue. Directory and symlink rows remain eager, and unknown-type missing
 rows cannot be deferred. A post-traversal check rejects a typed dirent
@@ -473,15 +452,14 @@ that disagrees with a populated row. The bootstrap hello row is discovered
 before materialization. On sparse mounts, RAM walks also permit discovery
 (bit 5) under the tracked kernel root, including dirty namespace walks,
 rename and internal creation/rmdir lookups. Creation checks both the row
-table and pinned directory references before choosing an unused volatile
+table and pinned directory references before choosing an unused
 inode number. Deferred inode metadata is validated at first access.
 The 512-row limit now bounds discovered/pinned rows rather than the total
 number of typed regular files in a sparse mount. The kernel frees up to sixteen
 slots at syscall entry when the table approaches exhaustion. Only
 clean, linked, unbacked regular rows without open descriptions or retained
 capacity are eligible, and reclamation is disabled after a failed writeback.
-In a dirty namespace, a row must also equal the copy kept from when it was
-read from the disk (`EXT4_ROWS_AS_READ`, without the access time). It clears the row and timestamps; volatile atime
+If too few rows are clean, the call saves first. It clears the row and timestamps; the atime
 may be lost on eviction. A zero inode denotes a hole beneath the table's
 high-water count. Discovery and creation reuse holes without moving other
 rows, and failed discovery leaves the slot unpublished. Sixteen free
@@ -495,9 +473,8 @@ The stream validates every block, including after a match, and distinguishes
 a missing name from mapping, transfer, or record corruption (EIO).
 Clean syscall path walks use this flag and the existing tracked kernel-root
 transition after copying the entire user path to private memory. They
-restore the process root before returning, including on error. A dirty
-snapshot or latched writeback error selects the original RAM walk instead,
-so uncommitted names remain visible. Parent pointers, permissions, symlink
+restore the process root before returning, including on error. Directories in
+memory are read there, so unsaved names are visible. Parent pointers, permissions, symlink
 targets and inode rows are still pinned; this is a demand lookup primitive,
 not yet lazy directory mounting or inode-row discovery.
 
@@ -664,16 +641,10 @@ are immutable across F_SETFL; read/pread64 reject write-only descriptions,
 and write/pwrite64 reject read-only descriptions. All opens and hard-link
 aliases observe the same node bytes. Dup shares the sequential offset;
 pwrite64 never advances it. Check the clipped source range before mutation.
-The first nonempty successful write marks the snapshot dirty. fsync,
-fdatasync, syncfs and sync reject dirty snapshots with EOPNOTSUPP because
-no writeback exists. These are volatile changes, not durable ext4 writes.
+Each write marks its pages for the next save (see "Saving changes").
 `sync_file_range` validates the file descriptor, signed range and allowed
-WAIT_BEFORE/WRITE/WAIT_AFTER flags. A clean regular-file snapshot is already
-synchronized and returns success; dirty or failed-writeback snapshots return
-EOPNOTSUPP because this filesystem has no durable writeback path.
-Size changes, creation, truncation, append, vectored writes, permission
-checks and disk persistence remain unsupported. The synthetic model fixture
-without a mounted namespace remains read-only.
+WAIT_BEFORE/WRITE/WAIT_AFTER flags, then saves everything if there are any flags.
+The synthetic model fixture without a mounted namespace remains read-only.
 
 ## M402 file size changes
 
@@ -688,19 +659,16 @@ The initial capacity is the block-rounded mount allocation; a separate
 per-node table remembers the capacity. A larger reservation
 is described in "Relocation and directory allocation". Zero-fill
 on regrowth prevents exposure of truncated bytes. Resized nodes report
-block-rounded logical RAM allocation in st_blocks, not on-disk allocation.
-Dirty state still rejects durability operations; no on-disk writes, inode
-creation, append, permission enforcement or deletion are added here.
+block-rounded logical RAM allocation in st_blocks until they are saved.
 
-## Volatile fallocate
+## fallocate
 
 `fallocate(fd, 0, offset, len)` accepts a writable regular-file description,
 checks nonnegative signed offsets and a positive length, and materializes the
 selected snapshot row. It extends the logical file to `max(current_size,
 offset + len)` with zero-filled growth; a range already inside EOF does not
 shrink the file. Other allocation modes return `EOPNOTSUPP`. This is bounded
-RAM preallocation only: it does not reserve on-disk ext4 blocks or make data
-durable. The snapshot arena can return `ENOSPC` when capacity is exhausted.
+preallocation in memory: a save gives blocks only to pages that are not all zeros. The snapshot arena can return `ENOSPC` when capacity is exhausted.
 
 ## M403 bounded regular-file creation
 
@@ -715,9 +683,7 @@ are retained and existing record addresses remain stable. No directory
 blocks are added. A full node table, inode-number range or directory block
 chain returns ENOSPC. Creation through a dangling symlink is deferred;
 existing resolvable symlinks retain normal open semantics. File contents
-use the M402 bounded resize path. This remains volatile and does not
-allocate on-disk ext4 inodes or update ext4 checksums. No unlink, mkdir or
-permission enforcement is introduced.
+use the M402 bounded resize path.
 
 ## M404 bounded directory expansion
 
@@ -730,10 +696,9 @@ directory changes. The directory node remains stable, and all canonical
 child dirent cookies remain unchanged if backing moves (M488). Directory descriptors
 retain their byte cookies, including old EOF at the new block boundary;
 stat reports the new size and logical block allocation. The superseded
-reservation is not reclaimed. Changes remain volatile, without on-disk
-allocation or checksum updates.
+reservation is not reclaimed.
 
-## Volatile file unlink
+## File unlink
 
 `unlink` and `unlinkat` with zero flags remove one non-directory name
 from the snapshot. The last component names the link itself. Intermediate
@@ -750,7 +715,7 @@ normal mutation timestamps. A pinned row and its bytes remain available
 through open descriptions after its last link disappears. Detached rows
 become eligible for reuse only after the last pin is gone.
 
-## M406 volatile directory creation
+## Directory creation
 
 `mkdir` and `mkdirat` create a pinned directory node through the same
 parent/name resolution and record insertion path as regular-file creation.
@@ -763,10 +728,9 @@ updated metadata. The child supports lookup, enumeration, chdir/fchdir,
 and creation of further children. Before any mutation, capacity is checked
 for both the child's block and any required parent relocation. Exhaustion
 returns ENOSPC without a partial creation. The 512-node and 4 MiB shared
-arena limits remain (M481 removes the separate 16-block directory limit). Special mode bits, permission
-checks, directory removal, reclamation and disk writeback remain deferred.
+arena limits remain (M481 removes the separate 16-block directory limit).
 
-## Volatile directory removal
+## Directory removal
 
 `rmdir` and `unlinkat(AT_REMOVEDIR)` resolve the actual parent and final
 name, allowing trailing separators without following the final symlink.
@@ -828,7 +792,7 @@ A file that gets shorter gives back its blocks, except for one. So does a delete
 file when its row is used again. Every newly exposed byte is zeroed. Row addresses,
 parent-relative entry cookies and open descriptors remain stable. Eligible
 regular files keep their disk block count and acquire the data dirty bit.
-Volatile mutations use the block-rounded RAM size in 512-byte units. A real
+Mutations use the block-rounded RAM size in 512-byte units. A real
 regular-file size change also updates mtime and ctime when the clock is ready.
 
 Directory creation first checks growth of the parent, release of the old parent
@@ -841,7 +805,7 @@ and the old parent range can supply the child. No compaction or I/O occurs.
 ## M412 file renaming
 
 `rename`, `renameat` and `renameat2` (zero flags or `RENAME_NOREPLACE`) move
-regular-file and symlink names in the volatile snapshot. Each parent is resolved
+regular-file and symlink names in the snapshot. Each parent is resolved
 relative to its own dirfd, or cwd; final symlinks are not followed. Existing
 non-directory destinations can be replaced without invalidating pinned open
 inode rows. Renaming aliases of the same inode is a no-op (NOREPLACE instead
@@ -872,7 +836,7 @@ existing cwd and descriptors. Same-parent replacement subtracts one parent
 link. The moved directory and descendants retain inode rows and cookies;
 getcwd observes their new ancestry. Allocation failure and link-count overflow
 are rejected before publishing any namespace change. EXCHANGE and WHITEOUT
-remain unsupported; all mutations are serialized and volatile.
+remain unsupported; all mutations are serialized.
 
 ## M414 hard-link creation
 
@@ -890,13 +854,13 @@ return EXDEV. The ext4 non-directory link limit is 65000 (EMLINK).
 Destination names must be absent in a live directory. Record slack or holes
 are reused first; when necessary the destination grows via the existing
 bounded arena allocator. Capacity failure leaves names, inode counts and
-link counts unchanged. This shares the existing serialized, volatile
+link counts unchanged. This shares the existing serialized
 snapshot contract; full Linux discretionary permission and protected-hardlink
 policy, symlink creation, and persistent metadata updates remain deferred.
 
 ## M415 symbolic-link creation and target retrieval
 
-`symlink` and `symlinkat` create new volatile inode rows with mode 0120777
+`symlink` and `symlinkat` create new inode rows with mode 0120777
 (independent of umask) and opaque nonempty target bytes (up to 4095 bytes).
 The target may be absolute, relative, dangling or cyclic; creation does
 not resolve it. Existing final names, including dangling symlinks, are not
@@ -912,7 +876,7 @@ published without changing other inode identities or directory cookies.
 `readlink` and `readlinkat` return at most the requested number of target
 bytes without a NUL terminator and do not follow the final symlink. These
 calls validate the output range and reject nonsymlink nodes. Empty-path
-readlinkat on O_PATH descriptors is deferred. Storage remains volatile.
+readlinkat on O_PATH descriptors is deferred.
 
 ## M416 access checks
 
@@ -932,7 +896,7 @@ a detached pinned row) or AT_FDCWD. Other descriptor types are not supported
 for empty-path queries yet. Unknown flags or mode bits return EINVAL;
 insufficient final-inode permissions return EACCES. These checks do not yet
 enforce directory search permission at every path component, ACLs, or access
-policy in other filesystem operations. All metadata remains volatile.
+policy in other filesystem operations.
 
 ## Mode modification
 
@@ -972,7 +936,7 @@ are visible through aliases, existing open descriptions and stat/access
 queries. Denied requests leave metadata and dirty state intact. Rust marks
 ownership changes for writeback on supported regular files, directories and
 symlinks. An explicit request that clears set-id bits marks the mode too.
-Volatile namespaces stay volatile. ACLs and file capabilities are unsupported.
+ACLs and file capabilities are unsupported.
 
 ## M419 open and cwd permission enforcement
 
@@ -1021,510 +985,65 @@ Checks precede allocation and publication; denied operations preserve namespace
 and dirty state. ACLs, protected-hardlink policy, timestamps and persistence
 remain outside the bounded snapshot contract.
 
-## M422 in-place snapshot writeback
-
-The original boot-validated single-block /hello.txt inode supports synchronous
-in-place writeback. The dirty classification distinguishes clean, boot-file
-only, and unsupported mutations. A resize, namespace or metadata mutation,
-or a write to a different inode makes the snapshot unsupported for subsequent
-sync, even if the original size is restored. fsync, fdatasync, syncfs and sync
-retain their existing global-snapshot scope. For eligible writes, the BSP
-reads the original block into the aligned DMA buffer, overlays only the logical
-file bytes, writes with NVMe Force Unit Access, and reads back the logical bytes
-before clearing dirty state. Device MMIO remains absent from the process root;
-the syscall uses the registered sole-BSP sealed-root switch to enter the kernel
-root only for writeback, restoring the process root before returning to CPL3. Bytes beyond EOF are preserved. An I/O or readback
-failure latches EIO and leaves the dirty state intact; no further queue use is
-attempted by sync after an uncertain completion. No ext4 metadata is changed.
-The embedded CPL3 fixture synchronizes a changed byte and its restoration, then
-checks that a resize still fails sync. The existing one-BSP serialized queue
-and disposable image restrictions apply. General file writeback, sparse block
-allocation, metadata persistence and crash-consistent transactions are deferred.
-
-## M423 mapped regular-file writeback
-
-Supersedes the single-file eligibility of M422. Same-size writes to original
-regular-file rows track dirty inode identity across descriptors and aliases.
-The global sync path enters the sealed kernel root and preflights all dirty
-rows against on-disk inode size, type and initialized extent mappings before
-issuing any writes. The bounded plan holds at most 4096 physical blocks (the
-4 MiB arena at the minimum 1 KiB block size); duplicate physical blocks in the
-plan are rejected. Only ordinary extent flags and non-set-ID files qualify.
-Holes, unsupported flags, metadata changes and any resize keep sync at
-EOPNOTSUPP; invalid mappings or I/O failure latch EIO. Each planned block uses
-read-modify-write, NVMe FUA and readback, preserving the final block tail.
-Successful completion clears all dirty rows; failure retains dirty state.
-This is not an atomic multi-block transaction: earlier blocks may persist
-before an I/O failure. The existing trusted disposable-image contract applies;
-this is not a full ext4 allocation/metadata consistency verifier. The required
-native boot gate also runs the nested fixture with writes across a block
-boundary and two dirty inodes, and checks the resulting disk copy with debugfs
-and e2fsck. Sparse allocation, persistent resizing and metadata transactions
-remain deferred.
-
-## M424 persistent tail resize
-
-Eligible original regular files can grow or shrink to a nonzero size without
-changing the number of logical blocks. All blocks must already be initialized
-and mapped. Crossing an allocation boundary or resizing to zero keeps the
-snapshot volatile, even if a later resize restores the old size. This slice
-requires 256-byte Linux inodes with both CRC32C checksum fields and valid
-extra_isize for size-changing writeback. The seed comes from s_checksum_seed
-when CSUM_SEED is enabled, otherwise CRC32C(~0, s_uuid). Inode CRC covers the
-little-endian inode number, generation and complete inode with checksum fields
-treated as zero. The Rust checksum routines feed zero bytes for these two
-fields and for the group descriptor checksum word, keeping the input buffers
-unchanged throughout calculation. Preflight checks the existing inode
-checksum, rejects data aliases
-with planned inode-table blocks, and preserves the allocation count. Shrink
-zeros the final block after EOF. Growth exposes zero-filled gaps. Data FUA
-and readback complete before inode i_size and its checksum are updated by
-full inode-table-block read-modify-write, FUA and full-block readback. Multiple
-inodes sharing a table block are reloaded separately. Failures latch EIO and
-retain dirty state; this is not journaled or crash-atomic, and data can reach
-disk before size publication. The nested QEMU probe grows the file by one byte
-across the final block boundary of the write (not allocation), and host debugfs
-checks the exact new length/content; e2fsck checks consistency. General block
-allocation, freeing, zero-length truncation and timestamps remain deferred.
-
-## M425 sparse file growth
-
-Extends M424 to nonempty regular files that grow across logical block
-boundaries. Snapshot growth zero-fills newly exposed bytes and preserves
-original disk block accounting while eligible for synchronization. The
-preflight mapper distinguishes initialized blocks and holes. A hole whose
-logical bytes are all zero requires no data transfer; a nonzero hole rejects
-the entire sync with EOPNOTSUPP before any writes. Existing initialized blocks
-use the same FUA/readback path and inode size is published with verified
-CRC32C after the data phase, even when no mapped data needs transfer. Sparse
-logical growth does not modify extent trees, allocation bitmaps or counters.
-Shrink across block boundaries and zero-length transitions remain volatile;
-actual allocation for nonzero holes and block release are deferred. The nested
-QEMU fixture grows the payload by one filesystem block, reads across the hole
-boundary, and verifies exact persisted contents, unchanged existing mappings,
-an unmapped new logical block and clean e2fsck on the disk copy. This is still
-not journaled or crash-atomic.
-
-## M426 initialized extent allocation
-
-One appended nonzero logical block may be allocated per global sync on a clean
-single-group 4 KiB ext4 image with 64-byte group descriptors, metadata_csum,
-256-byte inodes and room in an inline depth-zero extent leaf. Only growth
-beyond the old logical allocation boundary qualifies; interior holes and
-multiple nonzero new blocks remain unsupported. Verify the primary superblock,
-group descriptor and block bitmap CRC32C and compare counted free bits with
-both counters. Check known metadata reservations, reject data/metadata aliases
-in the dirty plan, and preserve reserved-block capacity. Stage one free bit,
-updated counters and checksums in private buffers before writing anything.
-Initialize the full new block (including bytes beyond EOF) using FUA and
-readback. Publish bitmap, group descriptor and superblock with FUA and full
-readback before appending the extent and updating i_blocks, i_size and inode
-checksum. The existing trusted disposable-image contract applies; this is not
-a full metadata validator or journal. Interruption can leak a block; I/O
-errors latch EIO, and exhausted eligible free space returns ENOSPC. General
-allocation, extent merging, indexed tree mutation and block release are not
-implemented. The nested QEMU fixture verifies persisted bytes, original
-mappings, new physical block, free-block count, zero tail and e2fsck.
-
-## M427 multi-block extent allocation
-
-Supersedes M426's one-block limit. A single growing original regular inode
-may receive multiple appended initialized blocks per global sync, bounded by
-the 4 MiB snapshot arena, the free-block bitmap and inline depth-zero extent
-capacity. The first allocation verifies the supported single-group 4 KiB
-layout and metadata checksums. Subsequent reservations reuse the staged
-bitmap, counters and private 60-byte extent leaf. A new reservation either
-extends the last extent when both logical and physical blocks are consecutive
-and its length permits, or appends a new extent if an inline slot is free.
-Zero-only holes are still left unmapped. Cumulative sector accounting is
-checked for overflow. No data or allocation metadata is published until the
-whole preflight succeeds; ENOSPC or extent-capacity rejection leaves disk
-unchanged. Each new block is fully initialized and verified, then the staged
-bitmap, group descriptor and superblock are published once before the final
-inode leaf, size, sector count and checksum. A second allocation inode,
-interior holes, indexed-tree updates and block release remain unsupported.
-This is not a crash-atomic transaction; interrupted metadata writes may leak
-blocks. The nested CPL3 fixture writes across two newly allocated blocks and
-host disk inspection checks their distinct mappings, exact contents, zero
-tails, free count and e2fsck. The model also exercises fragmented runs,
-inline capacity and insufficient space after a staged reservation.
-
-## M428 persistent tail-block release
-
-A nonzero shrink may remove exactly one mapped final logical block from an
-original regular inode's inline initialized extent leaf on the same verified
-single-group 4 KiB layout as M427. The final extent is shortened or its
-singleton slot removed; its sector count decreases by eight. The release
-preflight checks the original inode and allocation checksums, the allocated
-bitmap bit, metadata bounds and dirty-plan aliases. It stages the released
-bit, free counts and checksums in private buffers. Retained data and the
-zeroed partial tail are verified first; the shortened inode is published and
-read back before the bitmap, group descriptor and superblock are written.
-No allocation or second release may share this release transaction. This
-ordering is not crash-atomic; an interrupted write may leak the removed
-block. No secure erasure is promised. Zero-length, sparse-tail, multi-block
-and indexed-tree release remain unsupported. The nested QEMU fixture first
-allocates two adjacent blocks, then truncates across one boundary; it checks
-size and sector counts in CPL3 and verifies the surviving data, bitmap,
-free counts and e2fsck on the host. The model covers coalesced and singleton
-extent release, reuse, and preflight rejection.
-
-## M429 multi-block release
-
-Supersedes M428's single-block limit. Nonzero shrink may remove a contiguous
-logical suffix of initialized mapped blocks from one inline extent inode on
-the same supported single-group image. Preflight walks removed logical blocks
-backwards, shortening or deleting successive private leaf entries. It reuses
-the staged allocation buffers, checks the cumulative sector decrement, and
-records every released physical block for data and inode-table alias checks.
-A corrupt bit, duplicate physical block, unsupported sparse tail or mixed
-allocation/release fails before disk writes. Retained data and the shortened
-inode are published before the staged free bits and checksums. The model
-covers coalesced and fragmented suffixes and failure after a staged release;
-the nested CPL3 fixture allocates two blocks, releases both in one sync, and
-checks the resulting size, sectors, retained bytes, free bits and e2fsck.
-Zero-length transitions, sparse-tail release, indexed mutation and crash
-atomicity remain unsupported.
-
-## M430 zero-length and sparse-tail release
-
-Supersedes M429's nonzero and fully mapped suffix restrictions on supported
-4 KiB inline extent files. A shrink walks the removed logical blocks backwards,
-validating the original leaf and skipping holes without changing allocation
-counts. Mapped blocks use the existing staged release transaction and the
-shortened checksummed inode is durable before their bitmap bits are freed.
-Truncation to zero can remove the final extent slot; subsequent growth from a
-validated empty inline root uses the existing allocation and sparse growth
-paths. Preallocation beyond old EOF, indexed mutation, unwritten extents,
-multiple allocating/releasing inodes and crash atomicity remain unsupported.
-The nested CPL3 test writes beyond a hole then truncates to zero, checking
-EOF, size, sectors, disk allocation bits, counters and e2fsck. Model tests
-also cover hole-only shrink, empty-file allocation and wholly sparse files.
-
-## M431 indexed extent append
-
-The append transaction also accepts an existing depth-one root with one
-external initialized leaf on the supported 4 KiB single-group image. The
-leaf is staged independently, with its inode/generation-seeded CRC32C verified
-at byte 4092 and its bitmap reservation and data/inode aliases checked. The
-same append/coalesce logic uses its 340-slot capacity. Data is written and
-read back before allocation metadata, then the checksummed external leaf,
-then the inode size and sector count. The inline root index remains unchanged.
-The model abstracts the existing leaf reservation and capacity; the QEMU
-fixture uses a debugfs-created external leaf and checks disk data, mapping,
-root preservation, sector/free counts, bitmap and e2fsck. Indexed release,
-multiple children, tree growth/splits, unwritten extents and crash atomicity
-remain unsupported.
-
-## M432 indexed extent tail release
-
-The bounded single-child depth-one tree now supports cross-block shrink
-provided at least its first mapped block remains. Authenticate the external
-leaf in scratch before testing the old EOF and retained index key; stage
-mapped tail blocks in reverse logical order, skipping holes and rejecting
-preallocation beyond EOF, aliasing the leaf block, or insufficient inode
-sectors (including the leaf's eight sectors). The unchanged root continues
-pointing to a nonempty leaf. After retained-data readback, publish the new
-inode size and sectors, then the shortened checksummed leaf and finally the
-free bitmap and counters. The append order is unchanged. The reference
-model checks fragmented/sparse release, pure-hole shrink, leaf retention
-and corrupt reservations. The QEMU indexed fixture appends two data blocks
-beyond a hole and releases them plus an original block, verifying retained
-bytes, zeroed tail, leaf/root, sector/free counts, bitmap and e2fsck.
-Empty-leaf collapse, multiple children, tree splits, unwritten extents and
-crash atomicity remain unsupported.
-
-## M433 empty extent-leaf collapse
-
-A shrink removing all mappings in an existing single-child depth-one tree
-also stages release of the external leaf itself. The release plan includes
-one extra metadata slot and counts the leaf's eight sectors, preserving
-its physical address for data and inode alias checks. Build a zero-entry
-inline extent root with the normal four-slot capacity and publish it in the
-checksummed inode before freeing any data or leaf bits. Never publish an
-empty external leaf. The resulting inode may be empty or wholly sparse;
-subsequent growth uses the existing inline allocation path. The model covers
-zero-length collapse, sparse prefix retention, regrowth, and invalid leaf
-reservations. QEMU appends, shrinks and collapses the indexed payload, checks
-the intermediate retained block's zero tail, empty root, data/leaf bits,
-sector/free counts and e2fsck. Multiple children, tree splits, unwritten
-extents and crash atomicity remain unsupported.
-
-## M434 multi-child indexed append
-
-A depth-one root with up to four existing children can append initialized
-blocks to its rightmost leaf. Authenticate every child using the inode seed,
-validate its full mapping and old EOF bounds, and verify all child bitmap
-reservations and aliases with planned data and inode destinations. Preserve
-the complete root and earlier leaves; publish the rightmost leaf after data
-and allocation metadata, then the inode. No new tree blocks are allocated.
-The model covers append, malformed keys, duplicate/free/aliased child blocks
-and continued rejection of multi-child cross-block shrink. QEMU constructs
-an actual checksummed two-child fixture, appends beyond a hole, and checks
-root and earlier leaf bytes, mapping, data, bitmap, counts and e2fsck.
-Multi-child release, deeper mutation, tree splits, unwritten extents and
-crash atomicity remain unsupported.
-
-## M435 multi-child indexed tail release
-
-A checked depth-one root with multiple children now supports cross-block
-shrink when the rightmost leaf's first mapped block remains. Authenticate
-all children and their EOF bounds, stage only the rightmost leaf, check all
-child reservations and aliases with released or retained data and inode
-blocks, and account for every leaf in inode sector bounds. The existing
-inode/leaf-before-free publication order applies; earlier leaves and the
-root remain byte-identical. Reject shrinking past the rightmost key before
-any publication. The model covers sparse/fragmented release, hole-only
-shrink, rejection of child removal, and malformed reservations. The QEMU
-two-child fixture appends across a hole then shrinks to two data blocks,
-checking retained bytes, zero tail, rightmost checksum, sibling/root,
-sector/free counts, bitmap and e2fsck. Child removal, deeper mutations,
-tree splits, unwritten extents and crash atomicity remain unsupported.
-
-## M436 rightmost indexed-child removal
-
-A supported depth-one multi-child tree may lose its entire rightmost leaf
-in a single shrink transaction. Stage the original inline root separately,
-remove its final index entry, and retain all earlier index entries and
-external leaves. Stage the emptied leaf's physical block alongside its data
-blocks, preserving all original child addresses for alias checks. Publish
-the shortened checksummed inode and root before freeing any bits; do not
-write an empty leaf. The final child still collapses to an empty inline
-root as in M433. A second mapped release after child removal is rejected
-before disk publication; holes preceding the removed leaf are allowed.
-The model covers two/three-child removal, repeated syncs, regrowth,
-corrupt reservations, and rejection of multi-leaf release. The QEMU fixture
-appends and shrinks before removing the rightmost child, checking retained
-root/sibling, last durable freed leaf, bytes, sector/free counts and e2fsck.
-Multi-leaf transactions, deeper changes, tree splits, unwritten extents
-and crash atomicity remain unsupported.
-
-## M437 multi-leaf indexed extent release
-
-A checked depth-one root can lose multiple rightmost children in one shrink
-transaction. Once a leaf becomes empty, stage its block release and remove
-its index; reuse the external buffer for the preceding child. Check all
-original reservations before staging, retain original child addresses for
-alias checks, and account for the remaining children in sector bounds.
-Only the final surviving modified leaf needs publication. Publish the staged
-root and surviving leaf before releasing any data or metadata bitmap bits.
-The model covers complete collapse, regrowth and partial preceding-leaf
-release; QEMU additionally constructs a three-child fixture and collapses
-it in one sync, checking the empty inode, mappings, allocation counts and
-e2fsck. Tree splits, deeper changes, unwritten extents and crash atomicity
-remain unsupported.
-
-## M438 inline extent root promotion
-
-When an appended initialized run exceeds the four inline slots, reserve a
-second free block for one new checksummed external leaf. Copy the original
-staged extents, construct a depth-one root keyed by the first extent, and
-continue appending into the external buffer. Include the metadata block in
-bitmap, sector and alias checks. Publish data and allocation metadata,
-then the authenticated leaf, then the inode root; no new references are
-published on preflight ENOSPC. The model tests promotion, later append in
-the same sync, collapse and insufficient space. The QEMU fragmented-pool
-fixture checks promotion through subsequent shrink and collapse, including
-last durable leaf checksum, data initialization, counters and e2fsck.
-External leaf splitting, deeper changes and crash atomicity remain open.
-
-## M439 external extent leaf growth
-
-A full depth-one rightmost leaf can receive a new rightmost sibling when
-its inode root has a spare index. Reserve one metadata block alongside the
-new data block and preserve the preceding leaf, including staged appends.
-Publish allocation metadata and both checksummed leaves before the new
-root index. The original child addresses and the new reservation remain
-in alias checks. At most one metadata block is allocated per transaction;
-full indexed roots and deeper changes remain unsupported. Tests cover
-full and nearly full leaves, insufficient space, further append and release,
-plus a QEMU fragmented external-leaf growth fixture.
-
-## M440 indexed root promotion
-
-When all four inline indexes are occupied and the rightmost leaf fills,
-reserve a new leaf and a new external index. Copy the four original
-indexes, add the fifth, and stage a single depth-two inline index. Preserve
-prior children and stage any changes to the previous rightmost leaf.
-Count both new metadata reservations, check data/inode aliases against
-all six metadata blocks, and publish leaves, then external index, then
-inode after allocation metadata. Reject insufficient space before writes.
-The model covers promotion, subsequent staged append, ENOSPC and rejection
-of later depth-two release; QEMU verifies the resulting topology, checksums,
-retained children, data and allocation counters with e2fsck. Subsequent
-extent-changing depth-two transactions and crash atomicity remain open.
-
-## M441 existing depth-two append
-
-Accept a depth-two inode root with one checksummed external index and one
-through five initialized leaf children for append within the rightmost
-leaf. Validate the parent checksum, key, depth and capacity, walk every
-child, reject duplicate metadata addresses, and check all reservations
-and data/inode aliases. The parent and inode root stay unchanged; publish
-the modified leaf after allocation metadata and before the resized inode.
-No new index or leaf is allocated in this path. Existing depth-two leaf
-growth, release, multiple parents and crash atomicity remain unsupported.
-Model coverage includes corrupt parent/child reservations and aliases;
-QEMU reuses the promoted tree and verifies data, unchanged indexes,
-checksums, allocation counts and e2fsck.
-
-## M442 depth-two leaf growth
-
-A single depth-two external index may have up to 340 initialized leaf
-children. When the rightmost leaf fills, stage one new sibling and append
-its index to the existing authenticated parent. Preserve the original
-inode root and earlier children; retain the staged previous leaf. Check
-all child and parent reservations against allocation and writeback plans.
-Publish both leaves before the checksummed changed parent and inode.
-A full external index cannot grow further in this transaction. Model tests
-cover sixth-child growth and ENOSPC without publication; the QEMU fixture
-checks the six-child topology, checksum, counts, contents and e2fsck.
-Multiple parents, depth-two tail release and crash atomicity remain open.
-
-## M443 depth-two tail release
-
-For a depth-two root with one external parent, descend through its leaf
-children in reverse logical order, skipping holes. Unlink emptied leaves
-from the staged parent; authenticate the next surviving leaf before
-editing. If no child survives, remove the parent and rebuild an empty
-inline root. Account for every released data and metadata block, retain
-all original metadata addresses for alias checks, and publish the inode,
-surviving leaf and shortened parent before clearing the allocation bits.
-Model tests cover partial/full collapse and invalid reservations; QEMU
-verifies both outcomes, retained mappings, checksums, counts and e2fsck.
-Multiple-parent mutation and crash atomicity remain unsupported.
-
-## M444 multiple-parent append
-
-Accept up to four external parents at depth two, each with at most 340
-leaf children. Authenticate every parent and leaf, keep all 1364 possible
-metadata addresses for duplicate, reservation and destination-alias checks,
-and append within the existing rightmost leaf. Preserve the root and all
-parents unchanged. Publish the updated leaf before the resized inode.
-The model represents multiple parents by ordered key/block pairs and
-rejects invalid earlier-parent reservations and aliases. QEMU verifies
-append to a two-parent tree, unchanged indexes, data, counts and e2fsck.
-Multiple-parent leaf growth and release, deeper mutation and crash
-atomicity remain unsupported.
-
-## M445 multiple-parent leaf growth
-
-When the rightmost leaf fills and its authenticated external parent has
-room, add one new leaf to that parent, including in trees with two to
-four parents. The staged address array reserves the last parent's child
-slots separately from all earlier metadata; retain earlier parents and
-leaf blocks unchanged. Publish the old and new leaves before the changed
-parent and inode. The model checks capacity per parent and subsequent
-appends to a staged leaf; tests cover ENOSPC without publication. QEMU
-checks a two-parent growth fixture, preserved metadata, checksums, counts,
-contents and e2fsck. Full-parent splitting, multiple-parent release and
-crash atomicity remain unsupported.
-
-## M446 multiple-parent tail release
-
-Release mapped tail blocks and emptied leaves within the last external
-parent of a depth-two tree, retaining at least one child in that parent.
-Account for all original and surviving metadata reservations, including
-earlier parents; reject aliases to any original extent metadata. Publish
-the surviving leaf and shortened parent before releasing bitmap bits.
-Removing an entire parent, full-parent splitting and crash atomicity remain
-unsupported.
-
-## M447 whole-parent release
-
-Remove a suffix of emptied external parents from a depth-two inode root.
-Reload the new rightmost parent and leaf when the next mapped tail block
-requires it; verify their checksums. Count surviving metadata reservations
-using the staged bitmap and keep all original addresses for alias checks.
-Publish surviving references before releasing data, leaf and parent bits.
-A completely empty tree collapses into the empty inline extent root.
-Full-parent growth and crash atomicity remain unsupported.
-
-## M448 full-parent growth
-
-When a full rightmost leaf belongs to a full external parent, append a new
-rightmost parent and leaf if the depth-two inode root has a spare slot.
-Reserve both blocks and the data block without using reserved space. Preserve
-all original address reservations and the old parent, and publish leaves and
-new parent before the inode root. One growth event per sync remains the
-limit; a full inode root and depth-three growth remain unsupported.
-
-## M449 durable regular-file permissions
-
-Ordinary chmod changes on original regular files are eligible for sync when
-no unsupported namespace mutation has occurred. Require the verified 256-byte
-CRC32C inode layout and ordinary extent flags; reject special mode bits in
-both original and requested modes. A separate dirty-row bit distinguishes
-permission-only sync from data or size updates. Publish the inode mode with
-its checksum using FUA and full inode-table-block readback. Permission-only
-sync does not rewrite file data or change allocation. Ownership, directory
-permissions, special mode bits, timestamps and crash atomicity remain open.
-
-## M450 durable regular-file ownership
-
-Persist the low and high UID/GID words of original ordinary regular files
-using the existing checked inode-table writeback plan. A distinct ownership
-dirty bit permits owner-only synchronization without rewriting file data,
-and composes with mode, data and size updates. Reject original or requested
-special mode bits, external xattr blocks and nonempty inline xattr headers;
-this slice does not implement capability or ACL removal. Namespace changes,
-directory ownership and crash atomicity remain unsupported.
-
-## M451 durable directory permissions
-
-Permit mode-only synchronization on original directories with ordinary
-extent flags, unchanged size and no special mode bits. Require matching
-on-disk directory type and the verified CRC32C inode layout; no directory
-entry or allocation changes are published. Reject extended attributes for
-permission updates on both files and directories to avoid stale ACLs.
-Directory ownership, special bits, namespace mutations and crash atomicity
-remain outside this slice.
-
-## M452 durable directory ownership
-
-Allow original ordinary directories to publish ownership-only or combined
-permission/ownership updates through the checked inode writeback path.
-Preserve full 32-bit IDs, size, directory data and allocation. Directory
-writeback rejects data dirty bits, unsupported extent flags, special modes
-and xattrs before publishing any planned writes. Namespace mutations and
-crash atomicity remain unsupported.
-
-## M453 durable inline symlink ownership
-
-Permit ownership-only publication on original fast symlinks with no flags,
-no allocated sectors, a nonempty target of at most 60 bytes, no special
-mode bits or xattrs, and identical original and snapshot target bytes.
-Use the checked 256-byte inode checksum and existing FUA/readback path;
-never follow the symlink for lchown, change its target, or rewrite data.
-Block-backed links, namespace changes and crash atomicity remain unsupported.
-
-## M454 durable block-backed symlink ownership
-
-Extend M453 to ordinary extent-backed symlinks longer than 60 bytes and
-no longer than one filesystem block. Require a single initialized inline
-extent at logical block zero, exactly one allocated block, unchanged size,
-ordinary modes and no xattrs. Compare target bytes read from the mapped
-block against the snapshot before any write. Publish only the checksummed
-inode ownership, never the target block. Other link layouts remain unsupported.
-
-## M455 durable sticky directory permissions
-
-Permit setting and clearing the sticky bit on original directories, and
-ownership updates on sticky directories, via the existing metadata-only
-inode plan. Retain rejection of set-ID modes, unsupported flags and xattrs;
-regular-file and symlink special-mode restrictions are unchanged. Directory
-contents and allocations are not written. Namespace changes remain volatile.
-
-## M456 durable removal of regular-file set-ID bits
-
-Allow existing regular-file set-user-ID and executable set-group-ID bits to
-be removed by authorized chmod or chown through the checked inode metadata
-plan. The resulting mode must have no special bits, and an originally set-ID
-inode must have a mode dirty bit, unchanged size and no pending data writes.
-Chown marks the mode dirty as well as ownership when it strips privilege bits.
-Reject xattrs, unsupported flags, remaining or newly set privilege bits and
-mixed data changes on that inode before publication. Directory and symlink
-set-ID restrictions remain unchanged. No file data or allocation is changed.
+## Saving changes
+
+Everything that programs change is saved: contents, sizes, new and deleted
+files, directories, symlinks, names, modes, owners and times. The code is in
+`kernel/rust/src/fs/ext4_writeback/`. Programs always work with the contents in
+memory. A save copies what has changed since the last one to the disk:
+
+1. **Contents.** Changed pages of files go to their blocks. New blocks come from
+   the free ones; a block that is freed in this save is not used again in it.
+   Up to 8 blocks are written at a time, and programs run in between.
+2. **Metadata.** Inodes, extent trees, directories, bitmaps, group descriptors
+   and the superblock are collected in memory in one go, so that they belong
+   together, with their checksums.
+3. **Journal.** Copies of these metadata blocks go to the filesystem's own
+   journal in the format of Linux (jbd2, checksums version 3). After a flush, one
+   block makes them count.
+4. **Places.** The metadata blocks go to their places. After another flush, the
+   journal is empty.
+
+A power cut leaves either the state before the save or the state after it. Only
+contents that were overwritten in place can be new without the rest, as with
+Linux's `data=ordered`. The start of the system replays the journal before it
+reads anything else (a failure is stage `0xE40A`); `e2fsck` can do the same. The
+`RECOVER` flag stays set while the system runs and after it is turned off.
+
+**When.** `fsync`, `fdatasync`, `sync`, `syncfs`, `msync(MS_SYNC)` and
+`sync_file_range` with flags wait until everything that was changed before the
+call is on the disk, not only the one file. Other programs run meanwhile: the
+caller does up to 0.25 ms of the work, then the others get their turn, and a
+flush of the disk blocks nobody else. Without such a call, a save begins 5
+seconds after a change if the computer is idle, and 30 seconds after it
+otherwise. It then takes one small step in at most 500 system calls a second.
+
+**Memory.** The contents of a saved file can leave the memory when nobody has it
+open, so files together can be larger than the 256 MiB that they share. When this
+memory is full, the call that needs some saves first.
+
+**Deleted files in use** stay on the disk's list of orphans until the last
+program closes them. After a power cut, the next save frees them.
+
+**Errors.** Without enough free blocks, a save is tried again without contents, so
+that deleted files make room, and then once more. If that fails too, the call
+returns `ENOSPC` and the changes stay in memory. After an error of the disk,
+nothing more is written until a restart, and the calls return `EIO`.
+
+**Not written:** the names of sockets, and access times alone. Directories that
+had a hash index lose it when they change; Linux reads them all the same, only
+slower.
+
+**Requirements:** 4 KiB blocks, 256-byte inodes, `metadata_csum` with CRC32C, and
+of the other features that forbid writing only `sparse_super`, `large_file`,
+`huge_file`, `dir_nlink` and `extra_isize`. A filesystem without a journal works,
+but a power cut can damage it. With any other layout changes stay in memory, and
+the calls return `EOPNOTSUPP`.
+
+`tools/test_ext4_writeback.py` makes random system calls and compares the disk
+with a directory of the host through `debugfs` and `e2fsck`, also after power cuts
+between any two writes. `tools/qemu_ext4_test.py` starts the kernel again from
+the disk that it has written.
 
 ## M457 setgid directory inheritance
 
@@ -1535,20 +1054,7 @@ membership. New subdirectories also inherit set-group-ID independently of
 umask. Ordinary permission bits still respect umask; symlink mode remains
 0777 and regular files do not inherit set-group-ID. The caller's filesystem
 UID remains the new inode owner. With an ordinary parent, the filesystem GID
-is used as before. Existing entries are not changed. Creation remains
-volatile and durable setgid directory mode changes are not yet supported.
-
-## M458 durable setgid directory permissions
-
-Allow authorized chmod to set or clear set-group-ID on original directories
-and chown to change their ownership while preserving setgid. The sticky bit
-may coexist with setgid. Existing owner, group membership and CAP_FSETID
-checks determine the final mode before it is eligible for publication.
-Continue rejecting set-user-ID directory modes, unsupported inode flags,
-xattrs and directory data or size changes. Publish only the checked inode
-metadata; directory entries and allocation remain unchanged. Regular-file
-and symlink special-mode policies remain unchanged. Creation and other
-namespace changes remain volatile.
+is used as before. Existing entries are not changed.
 
 ## M459 snapshot inode timestamps
 
@@ -1559,11 +1065,9 @@ add its two epoch bits and extract its 30-bit nanosecond value. Reject
 nanoseconds outside the valid range. Stat, lstat, fstat, newfstatat and
 statx expose the shared row's seconds and nanoseconds; symlink following
 and descriptor identity are unchanged. New/reused rows start at zero,
-without leaking old inode times. Birth time, timestamp mutation,
-automatic time updates and durable timestamp changes are not implemented
-in this slice.
+without leaking old inode times.
 
-## M460 volatile utimensat
+## utimensat
 
 Resolve original or created snapshot inodes by path, descriptor (NULL path)
 or AT_EMPTY_PATH, respecting AT_SYMLINK_NOFOLLOW. Validate both timespecs
@@ -1572,13 +1076,11 @@ timestamps and mixed NOW/OMIT require the owner or CAP_FOWNER. NULL times
 or two NOW values additionally permit nonowners with write access. Sample
 the realtime clock once for NOW and ctime; if the clock is unavailable,
 return EINVAL without mutation. Update the shared row and preserve omitted
-times. Mark timestamp changes volatile: sync refuses them rather than
-silently dropping them. Legacy utime/utimes/futimesat, timestamp writeback,
-automatic time updates and birth time remain unsupported.
+times. The birth time cannot be changed.
 
 ## M461 legacy timestamp setters
 
-Route utime, utimes and futimesat through the existing volatile inode
+Route utime, utimes and futimesat through the existing inode
 timestamp update. utime accepts two signed 64-bit seconds and sets
 nanoseconds to zero. utimes and futimesat accept two timeval records,
 each with microseconds in 0..999999, and convert to nanoseconds.
@@ -1586,70 +1088,21 @@ Validate the entire argument before publication; NOW/OMIT sentinel
 values are not valid microseconds. NULL times select current time.
 Legacy paths follow symlinks; futimesat supports directory-relative
 paths and its NULL-path descriptor form. Keep existing authorization,
-shared ctime sampling, and volatile sync rejection. Automatic timestamp
-updates and durable timestamp writeback remain deferred.
-
-## M462 durable regular-file timestamps
-
-Track an independent timestamp-dirty bit for original ordinary regular
-files. For a 256-byte CRC32C inode with valid extra-isize covering all
-three timestamp extensions, no xattrs, unchanged size and no same-inode
-data changes, preflight all three signed seconds and nanosecond values.
-The representable seconds range is -2147483648 through 15032385535;
-encode the low signed word and the two epoch bits separately from
-nanoseconds. Publish atime, mtime and ctime with the existing checksum,
-FUA and full inode-table-block readback. Compatible mode/owner changes
-may share the transaction. Reject unsupported layouts before any writes.
-Directory, symlink, newly created inode and mixed same-inode data/timestamp
-changes remain volatile. Automatic timestamps and crash atomicity remain
-unfinished.
-
-## M463 durable directory timestamps
-
-Extend the timestamp dirty bit and checksummed metadata-only transaction
-to original extent-backed directories. Permit sticky/setgid modes and
-compatible mode/owner changes, but exclude setuid directories, xattrs,
-short timestamp extensions and unrepresentable times. Preserve directory
-size, contents, links and allocation. Namespace changes remain volatile
-and prevent writeback, even when a timestamp change is also dirty.
-Symlink timestamps, automatic updates and crash atomicity remain deferred.
-
-## M464 durable symlink timestamps
-
-Allow the timestamp dirty bit alongside the ownership bit on supported
-original inline and single-block extent-backed symlinks. The existing
-symlink size, extent, mode and target-byte checks still apply before
-the common 256-byte CRC32C inode timestamp preflight and publication.
-AT_SYMLINK_NOFOLLOW selects the link itself; ordinary following calls
-continue to update the target inode. Preserve inline bytes, target
-blocks, allocation and link counts. Reject xattrs, unsupported timestamp
-extensions, out-of-range times and namespace mutations. Target mismatch
-latches an I/O error before publication. Automatic timestamp updates,
-broader symlink layouts and crash atomicity remain deferred.
+and shared ctime sampling.
 
 ## M465 automatic metadata ctime
 
 Successful chmod/chown mutations that actually change mode or ownership
 sample realtime and update the shared inode change time. With no usable
 clock, retain the existing time. No-op and failed requests do not stamp.
-Track automatic ctime separately from explicit atime/mtime/ctime updates;
-the original checked metadata transaction needs only eight bytes of
-extra-isize for ctime and may still include compatible data changes.
-Preserve atime and mtime, existing mode/ownership restrictions and
-volatile namespace state. Automatic data and namespace timestamps
-remain deferred.
+Atime and mtime stay as they are.
 
 ## M466 automatic regular-file data timestamps
 
 Nonzero successful write/pwrite and actual regular-file size changes update
 mtime and ctime from a shared realtime sample; atime is unchanged. No clock
 leaves prior timestamps intact. Failed, zero-length and unchanged-size
-operations do not stamp. An independent mtime bit accompanies data/ctime
-writeback, including same-size writes, without relaxing the explicit
-utimensat mixed-data restriction. Require valid mtime/ctime extra words,
-representable times and no xattrs before publishing. The existing data,
-allocation and checksummed inode ordering is unchanged. Namespace timestamps,
-read atime and crash atomicity remain deferred.
+operations do not stamp.
 
 ## M467 automatic namespace timestamps
 
@@ -1660,8 +1113,7 @@ rename stamp ctime on affected existing inodes, including replaced and
 pinned detached rows. Cross-directory rename stamps both parents; same-inode
 rename and failed operations do not stamp. Existing atime is unchanged.
 No usable clock retains old times (zero on fresh rows). Each row samples
-realtime independently. Namespace mutations remain volatile and reject
-synchronization; no new durable transaction is introduced.
+realtime independently.
 
 ## M468 automatic access timestamps
 
@@ -1672,10 +1124,8 @@ the shared open-description offset only by bytes actually delivered. Partial
 successful directory enumeration stamps once. Preserve mtime, ctime, read
 positions and previous times without a clock. Zero-byte, EOF and failed
 operations do not stamp. Path lookup alone does not stamp symlinks.
-Automatic atime is RAM-only and does not mark dirty rows or prevent existing
-data synchronization; explicit pending timestamp transactions may still
-publish the current atime. Durable automatic atime, relatime and O_NOATIME
-are deferred.
+Automatic atime does not mark dirty rows; it is saved only together with other
+changes of the file. Relatime and O_NOATIME are deferred.
 
 
 ## M502 machine-checked reference and reclamation model
@@ -1701,8 +1151,8 @@ reclamation. Its theorems establish:
 - The sweep retains each row in its original slot or clears it only when all
   eligibility guards hold; it never moves rows or changes slot count.
 - The sweep clears no more occupied slots than `desired - free`.
-- Reclamation is disabled outside a sparse, clean, writeback-successful,
-  near-capacity syscall boundary.
+- Reclamation happens only on a sparse mount near capacity, at a syscall
+  boundary, and not after a failed save.
 
 This is a machine-checked proof of the abstract model, not of the NASM
 implementation. It assumes the stored reference count matches all actual

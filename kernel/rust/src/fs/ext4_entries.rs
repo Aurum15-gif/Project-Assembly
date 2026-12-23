@@ -1,7 +1,7 @@
 //! Adding, linking and moving names in the mounted snapshot. Every check
 //! and allocation finishes before a record, inode row or link count changes.
 
-use super::ext4_directory::records;
+use super::ext4_directory::{clear_names, records, CHECKSUM_BYTES, CHECKSUM_KIND};
 use super::ext4_growth::{
     ext4_snapshot_allocate_growth, ext4_snapshot_plan_directory, ext4_snapshot_resize,
     published_row, release_backing, CACHE_BYTES,
@@ -9,7 +9,7 @@ use super::ext4_growth::{
 use super::ext4_lookup::{FLAG_FOLLOW_FINAL, PATH_MAX};
 use super::ext4_mutation::{
     basename, check_directory, directory, ext4_create_trailing, ext4_snapshot_rmdir,
-    ext4_snapshot_unlink, find_record, lookup, mark_volatile,
+    ext4_snapshot_unlink, find_record, lookup,
 };
 use super::ext4_path::{
     copy_user_path, metadata_target, resolve, resolve_name, AT_FDCWD, PARENT, TRIM_TRAILING,
@@ -19,15 +19,16 @@ use super::ext4_permissions::{
     LINUX_CAP_DAC_READ_SEARCH,
 };
 use super::ext4_rows::{
-    ext4_namespace, ext4_snapshot_capacities, ext4_snapshot_reusable_row, kernel_symbol_pointer,
-    namespace_find, node, published_index, r32, r64, w32, w64, KIND_DIRECTORY, KIND_SYMLINK,
+    dirty, ext4_namespace, ext4_snapshot_capacities, ext4_snapshot_reusable_row, kernel_symbol_pointer,
+    mark_new_row, mark_row, namespace_find, node, published_index, r32, r64, w32, w64, KIND_DIRECTORY, KIND_SYMLINK,
     MAX_NODES, NAMESPACE_BLOCK_SIZE, NAMESPACE_COUNT, NAMESPACE_HAS_FILETYPE,
-    NAMESPACE_INODE_COUNT, NAMESPACE_NODES, NAMESPACE_TIMES, NODE_SIZE, NODE_TIMES_BYTES,
+    NAMESPACE_INODE_COUNT, NAMESPACE_NODES, NAMESPACE_RO_COMPAT, NAMESPACE_TIMES, NODE_SIZE, NODE_TIMES_BYTES,
 };
 use super::ext4_times::{
     ext4_snapshot_touch_ctime, ext4_snapshot_touch_data_times, ext4_snapshot_touch_new_times,
 };
-use super::ext4_reference::{ext4_namespace_inode_referenced, inodes_after, FIRST_INODE};
+use super::ext4_reference::FIRST_INODE;
+use super::ext4_writeback::{find_free_inode, names_are_checked};
 use super::ext4_user::{ext4_user_find_row, set_seals, sparse_mount, with_kernel_root};
 #[cfg(target_os = "none")]
 use crate::{elf64::plan_query::user_readable_span, syscall::umask::current_umask};
@@ -62,7 +63,6 @@ const S_IFDIR: u32 = 0o040000;
 const S_IFREG: u32 = 0o100000;
 const S_IFLNK: u32 = 0o120000;
 const S_ISGID: u32 = 0o2000;
-const CHECKSUM_TAIL: u8 = 0xDE;
 /// Resolve the containing directory, ignoring slashes after the last name.
 const NEW_NAME: u32 = FLAG_FOLLOW_FINAL | PARENT | TRIM_TRAILING;
 
@@ -116,7 +116,7 @@ struct Slot {
 fn find_slot(bytes: &[u8], needed: usize) -> Option<Slot> {
     records(bytes).find_map(|record| {
         let used = match record.inode {
-            0 if record.kind == CHECKSUM_TAIL => return None,
+            0 if record.kind == CHECKSUM_KIND => return None,
             0 => 0,
             _ => record_bytes(record.name.len()),
         };
@@ -135,9 +135,34 @@ unsafe fn appended_slot(parent: u64) -> Result<Slot, i64> {
         (r32(parent + node::SIZE) as usize, r32(namespace() + NAMESPACE_BLOCK_SIZE) as usize)
     };
     match offset.checked_add(length) {
-        Some(end) if end <= CACHE_BYTES => Ok(Slot { offset, used: 0, length }),
+        Some(end) if end <= CACHE_BYTES => Ok(Slot { offset, used: 0, length: length - checksum_bytes() }),
         _ => Err(ENOSPC),
     }
+}
+
+/// What the end of each directory block is kept for.
+fn checksum_bytes() -> usize {
+    // SAFETY: the feature word is in the fixed namespace header.
+    if names_are_checked(unsafe { r32(namespace() + NAMESPACE_RO_COMPAT) }) { CHECKSUM_BYTES } else { 0 }
+}
+
+/// Add the block of this slot to the parent, without names.
+///
+/// # Safety
+/// The slot comes from `appended_slot`. No borrow of the parent's bytes is live.
+unsafe fn append_block(parent: u64, slot: Slot) -> Result<(), i64> {
+    let size = slot.offset + slot.length + checksum_bytes();
+    // SAFETY: after the resize, the block is part of the parent's reservation.
+    unsafe {
+        check(ext4_snapshot_resize(parent, size))?;
+        let base = r64(parent + node::DATA) + slot.offset as u64;
+        if checksum_bytes() != 0 {
+            clear_names(core::slice::from_raw_parts_mut(base as *mut u8, size - slot.offset), 0);
+        } else {
+            w16(base + 4, slot.length as u16);
+        }
+    }
+    Ok(())
 }
 
 /// Find or allocate space for a name without publishing it.
@@ -152,7 +177,7 @@ unsafe fn reserve_slot(parent: u64, name: usize) -> Result<Slot, i64> {
             return Ok(slot);
         }
         let slot = appended_slot(parent)?;
-        check(ext4_snapshot_resize(parent, slot.offset + slot.length))?;
+        append_block(parent, slot)?;
         Ok(slot)
     }
 }
@@ -195,33 +220,26 @@ unsafe fn trailing_slash() -> bool {
     unsafe { kernel_symbol_pointer!(ext4_create_trailing, *const u8).read() != 0 }
 }
 
-/// The inode number that was given out last. A search goes on from there, because
-/// a disk with a system on it has thousands in use at its start.
+/// The inode number that was given out last. A search goes on from there.
 #[no_mangle]
 static mut EXT4_LAST_INODE: u32 = 0;
 
-/// An unused inode number, or ENOSPC.
+/// An unused inode number, or ENOSPC. It is near the one of `parent` on the disk.
 ///
 /// # Safety
 /// The caller owns the mounted namespace on the process root.
-unsafe fn free_inode() -> Result<u32, i64> {
+unsafe fn free_inode(parent: u32) -> Result<u32, i64> {
     let ns = namespace();
-    // SAFETY: the header is live, and system calls own the last number. The disk
-    // scan runs on the kernel root and reports an inode as referenced whenever
-    // it cannot prove otherwise.
+    // SAFETY: the header is live, and system calls own the last number.
     unsafe {
-        let count = r32(ns + NAMESPACE_INODE_COUNT);
         if !sparse_mount() {
+            let count = r32(ns + NAMESPACE_INODE_COUNT);
             return (FIRST_INODE..=count).find(|&inode| namespace_find(ns, inode) == 0).ok_or(ENOSPC);
         }
         let last = kernel_symbol_pointer!(EXT4_LAST_INODE, *mut u32);
-        let mut candidates = inodes_after(last.read(), count);
-        let found = with_kernel_root(|| {
-            candidates.find(|&inode| {
-                namespace_find(ns, inode) == 0 && ext4_namespace_inode_referenced(ns, inode) == 0
-            })
-        });
-        let inode = found.ok_or(ENOSPC)?;
+        // Files that are not on the disk yet have a row.
+        let taken = |inode| namespace_find(ns, inode) != 0;
+        let inode = with_kernel_root(|| find_free_inode(parent, last.read(), taken)).ok_or(ENOSPC)?;
         last.write(inode);
         Ok(inode)
     }
@@ -280,7 +298,7 @@ unsafe fn create(parent: u64, mode: u32, kind: u32, target: &[u8]) -> Result<u64
             return Err(ENOSPC);
         }
         let previous = if reused != 0 { r32(reused + node::INODE) } else { 0 };
-        let inode = if previous != 0 { previous } else { free_inode()? };
+        let inode = if previous != 0 { previous } else { free_inode(r32(parent + node::INODE))? };
 
         // Growing the parent must leave enough room for the child as well.
         let name = basename()?;
@@ -289,11 +307,11 @@ unsafe fn create(parent: u64, mode: u32, kind: u32, target: &[u8]) -> Result<u64
             Some(slot) => slot,
             None => {
                 let slot = appended_slot(parent)?;
-                let size = slot.offset + slot.length;
+                let size = slot.offset + slot.length + checksum_bytes();
                 if ext4_snapshot_plan_directory(parent, size as u32, fresh as u32) == 0 {
                     return Err(ENOSPC);
                 }
-                check(ext4_snapshot_resize(parent, size))?;
+                append_block(parent, slot)?;
                 slot
             }
         };
@@ -358,13 +376,18 @@ unsafe fn create(parent: u64, mode: u32, kind: u32, target: &[u8]) -> Result<u64
         if kind == KIND_DIRECTORY {
             w16(data + 4, 12);
             write_record(row, 0, inode, KIND_DIRECTORY, b".");
-            w16(data + 16, (block - 12) as u16);
+            if checksum_bytes() != 0 {
+                clear_names(core::slice::from_raw_parts_mut(data as *mut u8, block), 12);
+            } else {
+                w16(data + 16, (block - 12) as u16);
+            }
             write_record(row, 12, r32(parent + node::INODE), KIND_DIRECTORY, b"..");
             add32(parent + node::NLINK, 1);
         } else {
             core::ptr::copy_nonoverlapping(target.as_ptr(), data as *mut u8, target.len());
         }
-        mark_volatile();
+        mark_row(parent, dirty::DATA | dirty::METADATA);
+        mark_new_row(row);
         ext4_snapshot_touch_data_times(parent as *mut u8);
         ext4_snapshot_touch_new_times(row as *mut u8);
         set_seals(row, 0);
@@ -414,7 +437,7 @@ pub(crate) unsafe fn create_unnamed(seals: u8, executable: bool) -> Result<u64, 
         };
         let index = ((row - ns - NAMESPACE_NODES) / NODE_SIZE) as usize;
         let previous = if reused != 0 { r32(row + node::INODE) } else { 0 };
-        let inode = if previous != 0 { previous } else { free_inode()? };
+        let inode = if previous != 0 { previous } else { free_inode(ROOT_INODE)? };
         let (data, retained) = if reused == 0 {
             (r64(ns), 0)
         } else {
@@ -448,7 +471,7 @@ pub(crate) unsafe fn create_unnamed(seals: u8, executable: bool) -> Result<u64, 
         w64(row + node::ENTRY_COOKIE, 0);
         w32(row + node::KIND, KIND_REGULAR);
         w32(row + node::REFERENCES, 0);
-        mark_volatile();
+        mark_new_row(row);
         ext4_snapshot_touch_new_times(row as *mut u8);
         set_seals(row, seals);
         Ok(row)
@@ -465,8 +488,8 @@ pub(crate) unsafe fn create_file(parent: u64, mode: u32) -> Result<u64, i64> {
     unsafe { create(parent, mode, KIND_REGULAR, &[]) }
 }
 
-/// Create the file of a Unix socket and return its inode number. Like other
-/// new files it lasts until the restart.
+/// Create the file of a Unix socket and return its inode number. It lasts until
+/// the restart, like the socket.
 ///
 /// # Safety
 /// As for the operations below. The name is in kernel memory.
@@ -621,7 +644,8 @@ pub(crate) unsafe fn link(
         write_record(parent, offset, r32(source + node::INODE), kind, name);
         add32(source + node::NLINK, 1);
         add32(source + node::REFERENCES, 1);
-        mark_volatile();
+        mark_row(parent, dirty::DATA | dirty::METADATA);
+        mark_row(source, dirty::METADATA);
         ext4_snapshot_touch_data_times(parent as *mut u8);
         ext4_snapshot_touch_ctime(source as *mut u8);
         inotify::entry(source, inotify::ATTRIB, 0, &[]);
@@ -835,7 +859,13 @@ pub(crate) unsafe fn rename(
             w64(source + node::PARENT, to);
             w64(source + node::ENTRY_COOKIE, cookie);
         }
-        mark_volatile();
+        mark_row(from, dirty::DATA | dirty::METADATA);
+        mark_row(to, dirty::DATA | dirty::METADATA);
+        // A directory also has the name of its parent.
+        mark_row(source, dirty::METADATA | if is_dir { dirty::DATA } else { 0 });
+        if let Some(victim) = victim {
+            mark_row(victim, dirty::METADATA);
+        }
         ext4_snapshot_touch_data_times(from as *mut u8);
         if from != to {
             ext4_snapshot_touch_data_times(to as *mut u8);

@@ -29,11 +29,13 @@ const ROOT_INODE: u32 = 2;
 const SECTOR_BYTES: u64 = 512;
 
 const FILETYPE: u32 = 0x0002;
+/// The journal may have changes that are not in their places yet.
+const RECOVER: u32 = 0x0004;
 const EXTENTS: u32 = 0x0040;
 const WIDE_BLOCKS: u32 = 0x0080;
 const FLEX_BG: u32 = 0x0200;
 const CSUM_SEED: u32 = 0x2000;
-const SUPPORTED: u32 = FILETYPE | EXTENTS | WIDE_BLOCKS | FLEX_BG | CSUM_SEED;
+const SUPPORTED: u32 = FILETYPE | RECOVER | EXTENTS | WIDE_BLOCKS | FLEX_BG | CSUM_SEED;
 
 pub const RO_HUGE_FILE: u32 = 0x0008;
 const RO_BIGALLOC: u32 = 0x0200;
@@ -220,7 +222,7 @@ mod tests {
             ("block size shift", new().word(LOG_BLOCK_SIZE, 40)),
             ("creator", new().word(CREATOR_OS, 1)),
             ("no extents", new().word(FEATURE_INCOMPAT, FILETYPE)),
-            ("journal recovery", new().word(FEATURE_INCOMPAT, EXTENTS | 4)),
+            ("journal device", new().word(FEATURE_INCOMPAT, EXTENTS | 8)),
             ("META_BG", new().word(FEATURE_INCOMPAT, EXTENTS | 0x10)),
             ("BIGALLOC", new().word(FEATURE_RO_COMPAT, RO_BIGALLOC)),
             ("no root inode", new().word(INODES_COUNT, 1)),

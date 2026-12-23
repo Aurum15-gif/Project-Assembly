@@ -83,6 +83,20 @@ class LookupTests(unittest.TestCase):
                                 c.c_void_p, c.POINTER(c.c_uint64), c.c_void_p]
         self.native.restype = c.c_int
 
+    def native_from_disk(self, path, follow=False):
+        """Look a path up while no directory has its contents in memory."""
+        rows = [c.c_uint64.from_address(row + 32) for row in self.rows.values()
+                if c.c_uint32.from_address(row + 4).value & 0o170000 == 0o040000]
+        saved = [row.value for row in rows]
+        for row in rows:
+            row.value = 0
+        out = c.c_uint64(0)
+        status = self.native(self.context, self.rows[2], path, 32 | 128 | int(follow),
+                             c.create_string_buffer(8192), c.byref(out), None)
+        for row, value in zip(rows, saved):
+            row.value = value
+        return status, out.value
+
     def check(self, path, expected, start=2, follow=False):
         self.assertEqual(ext4_namespace_lookup(self.nodes, start, path, follow=follow),
                          expected, path)
@@ -123,7 +137,7 @@ class LookupTests(unittest.TestCase):
             if expected == -13:
                 self.assertEqual(calls[-1][0], 11)
 
-    def test_streamed_path_walk_uses_disk_not_cached_names(self):
+    def test_a_walk_reads_directories_that_are_not_in_memory_from_the_disk(self):
         def lookup(node, name):
             return ext4_original_directory_lookup(
                 node, name, block_size=4096, inode_count=0xFFFFFFFF,
@@ -135,13 +149,10 @@ class LookupTests(unittest.TestCase):
                              follow=follow, disk_lookup=lookup), expected)
             if self.native is None:
                 return
-            scratch = c.create_string_buffer(8192)
-            out = c.c_uint64(0)
-            status = self.native(self.context, self.rows[2], path,
-                                 16 | int(follow), scratch, c.byref(out), None)
-            self.assertEqual(-status if status else self.inodes[out.value], expected)
+            status, row = self.native_from_disk(path, follow)
+            self.assertEqual(-status if status else self.inodes[row], expected)
             if status:
-                self.assertEqual(out.value, 0)
+                self.assertEqual(row, 0)
 
         check(b"/bin/sh", 13, True)
         check(b"/usr/up/run.sh", 15, True)
@@ -191,16 +202,13 @@ class LookupTests(unittest.TestCase):
                 self.nodes, 2, b"/tests/run.sh", disk_lookup=lookup,
                 discover=discover), expected)
             if self.native is not None:
-                scratch = c.create_string_buffer(8192)
-                out = c.c_uint64()
-                status = self.native(self.context, self.rows[2], b"/tests/run.sh",
-                                     16, scratch, c.byref(out), None)
+                status, pointer = self.native_from_disk(b"/tests/run.sh")
                 self.assertEqual(status, 0 if expected == 15 else 5)
-                self.assertEqual(out.value, expected_pointer if expected == 15 else 0)
+                self.assertEqual(pointer, expected_pointer if expected == 15 else 0)
                 self.assertEqual(c.c_uint32.from_buffer(self.context, 48).value,
                                  len(self.nodes))
                 if expected == 15:
-                    row = ROW.unpack(c.string_at(out.value, ROW.size))
+                    row = ROW.unpack(c.string_at(pointer, ROW.size))
                     self.assertEqual(row[:8], (15, original.mode, original.uid,
                                      original.gid, original.nlink, len(original.data),
                                      original.blocks, 0))
@@ -351,13 +359,12 @@ class SnapshotPathTests(SnapshotPathFixture):
         self.assertEqual(self.walk(b"child"), (0, 1))
         self.assert_root_pairs(5)
 
-    def test_clean_and_mixed_walks_use_the_right_view_and_restore_on_failure(self):
-        self.state.value = 0
-        # The fixture's inode callback has only the child, not the root.
-        self.assertEqual(self.walk(b"child"), (0, 1))
-        self.assertEqual(self.reads[-1], ("inode", 2, 1))
-        self.failed.value = 1
-        self.assertEqual(self.walk(b"child"), (self.row, 0))
+    def test_walks_use_what_is_in_memory_and_restore_the_root_on_failure(self):
+        for dirty in (0, 1):
+            self.state.value = dirty
+            self.reads.clear()
+            self.assertEqual(self.walk(b"child"), (self.row, 0))
+            self.assertEqual(self.reads, [])
         self.evict()
         self.assertEqual(self.walk(b"child"), (0, 1))
         self.sparse.value = 1

@@ -64,11 +64,106 @@ pub unsafe extern "sysv64" fn ext4_device_read(page: *mut u8, block: u64, _regis
     0
 }
 
+/// What the device was told to do, so that a test can cut the power anywhere.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Logged {
+    block: u64,
+    /// 0 for a write that needs a flush, 1 for a durable one, 2 for a flush.
+    kind: u64,
+    data: [u8; 4096],
+}
+const MOST_LOGGED: usize = 16384;
+#[no_mangle]
+pub static mut ext4_host_disk_log: [Logged; MOST_LOGGED] =
+    [Logged { block: 0, kind: 0, data: [0; 4096] }; MOST_LOGGED];
+#[no_mangle]
+pub static mut ext4_host_disk_logged: u64 = 0;
+static mut FLUSHING: bool = false;
+
+/// # Safety
+/// `data` is null or holds one block.
+unsafe fn log(block: u64, kind: u64, data: *const u8) {
+    // SAFETY: host tests run one call at a time.
+    unsafe {
+        let log = core::ptr::addr_of_mut!(ext4_host_disk_log).cast::<Logged>();
+        if (ext4_host_disk_logged as usize) < MOST_LOGGED {
+            let entry = &mut *log.add(ext4_host_disk_logged as usize);
+            (entry.block, entry.kind) = (block, kind);
+            if !data.is_null() {
+                core::ptr::copy_nonoverlapping(data, entry.data.as_mut_ptr(), super::ext4_block_size as usize);
+            }
+        }
+        ext4_host_disk_logged += 1;
+    }
+}
+
+#[repr(C, align(4096))]
+struct WriterMemory([u8; super::ext4_writeback::MEMORY_BYTES]);
+static mut WRITER_MEMORY: WriterMemory = WriterMemory([0; super::ext4_writeback::MEMORY_BYTES]);
+
+/// Give the writer its memory, or take it away.
+#[no_mangle]
+pub extern "sysv64" fn ext4_host_prepare_writer(present: bool) {
+    let memory = core::ptr::addr_of_mut!(WRITER_MEMORY) as u64;
+    // SAFETY: nothing else uses the memory. A test that failed can have left a
+    // flush behind.
+    unsafe {
+        FLUSHING = false;
+        super::ext4_writeback::give_memory(if present { memory } else { 0 });
+    }
+}
+
+/// Look for deleted files whose last user is gone, as the kernel does now and
+/// then.
+#[no_mangle]
+pub extern "sysv64" fn ext4_host_look_for_orphans() {
+    // SAFETY: host tests run one call at a time.
+    unsafe { super::ext4_writeback::look_for_orphans() };
+}
+
+/// Do one step of a save, as the kernel does while programs run. Returns
+/// whether the save goes on.
+#[no_mangle]
+pub extern "sysv64" fn ext4_host_save_a_little() -> bool {
+    // SAFETY: host tests run one call at a time.
+    unsafe { super::ext4_user::save_a_little() };
+    super::ext4_writeback::is_busy()
+}
+
+#[no_mangle]
+pub extern "sysv64" fn ext4_device_flush_start(_registers: u64) -> u32 {
+    // SAFETY: host tests run one call at a time.
+    unsafe {
+        assert!(!FLUSHING);
+        FLUSHING = true;
+    }
+    0
+}
+
+#[no_mangle]
+pub extern "sysv64" fn ext4_device_flush_poll(_registers: u64) -> u32 {
+    // SAFETY: as above.
+    unsafe {
+        FLUSHING = false;
+        log(0, 2, core::ptr::null());
+    }
+    0
+}
+
 /// # Safety
 /// `page` holds one block.
 #[no_mangle]
-pub unsafe extern "sysv64" fn ext4_device_write_verified(
-    page: *const u8, block: u64, _registers: u64,
+pub unsafe extern "sysv64" fn ext4_device_write_verified(page: *const u8, block: u64, registers: u64) -> u32 {
+    // SAFETY: forwarded caller contract.
+    unsafe { ext4_device_write(page, block, registers, 1) }
+}
+
+/// # Safety
+/// `page` holds one block.
+#[no_mangle]
+pub unsafe extern "sysv64" fn ext4_device_write(
+    page: *const u8, block: u64, _registers: u64, durable: u32,
 ) -> u32 {
     // SAFETY: the image and the page are separate.
     unsafe {
@@ -82,7 +177,37 @@ pub unsafe extern "sysv64" fn ext4_device_write_verified(
             *slot = block;
         }
         ext4_host_disk_write_count += 1;
+        log(block, u64::from(durable != 0), page);
         core::ptr::copy_nonoverlapping(page, target, size);
     }
     0
+}
+
+static mut INODE_PAGE: super::ext4_writeback::volume::Page = super::ext4_writeback::volume::Page::ZERO;
+
+/// The namespace's own readers, for an image instead of the device.
+#[no_mangle]
+pub extern "sysv64" fn ext4_host_read_inode(number: u32) -> u64 {
+    // SAFETY: host tests run one call at a time.
+    let page = unsafe { &mut *core::ptr::addr_of_mut!(INODE_PAGE) };
+    let volume = super::ext4_writeback::volume::Volume::open();
+    let inode = volume.and_then(|volume| volume.load_inode(number, page));
+    inode.map_or(0, |inode| page.0.as_ptr() as u64 + inode.offset as u64)
+}
+
+/// # Safety
+/// As for the kernel's callback.
+#[no_mangle]
+pub unsafe extern "sysv64" fn ext4_host_copy_block(inode: u64, logical: u32, destination: u64) -> i32 {
+    let Ok(volume) = super::ext4_writeback::volume::Volume::open() else { return -1 };
+    // SAFETY: the caller passes a whole record and a page.
+    let (record, page) = unsafe {
+        (core::slice::from_raw_parts(inode as *const u8, 128), destination as *mut u8)
+    };
+    match volume.map_record(record, logical) {
+        Ok(None) => 1,
+        // SAFETY: as above.
+        Ok(Some(block)) => if unsafe { ext4_device_read(page, block, 0) } == 0 { 0 } else { -1 },
+        Err(_) => -1,
+    }
 }

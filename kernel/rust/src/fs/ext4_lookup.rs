@@ -15,20 +15,17 @@ use super::ext4_rows::{
 pub(super) const PATH_MAX: usize = 4096;
 pub(super) const NAME_MAX: usize = 255;
 const SYMLINK_MAX: u32 = 40;
-const FLAGS_VALID: u32 = 253;
+const FLAGS_VALID: u32 = 237;
 pub(super) const FLAG_FOLLOW_FINAL: u32 = 1;
 pub(super) const FLAG_SEARCH_PERMISSION: u32 = 4;
 pub(super) const FLAG_REAL_IDS: u32 = 8;
-pub(super) const FLAG_CLEAN_DISK: u32 = 16;
 const FLAG_MIXED: u32 = 32;
 pub(super) const FLAG_DISK_IO: u32 = 64;
 const FLAG_DEMAND: u32 = 128;
 #[cfg(not(test))]
 pub(super) const PRIVATE_DEMAND_FLAGS: u32 = FLAG_MIXED | FLAG_DEMAND;
-const FLAG_ROW_DISCOVERY: u32 = FLAG_CLEAN_DISK | FLAG_MIXED | FLAG_DEMAND;
-const FLAG_UNBACKED_DIRECTORY_IO: u32 = FLAG_MIXED | FLAG_DISK_IO | FLAG_DEMAND;
-const FLAG_UNBACKED_SYMLINK_IO: u32 =
-    FLAG_CLEAN_DISK | FLAG_MIXED | FLAG_DISK_IO | FLAG_DEMAND;
+const FLAG_ROW_DISCOVERY: u32 = FLAG_MIXED | FLAG_DEMAND;
+const FLAG_UNBACKED_IO: u32 = FLAG_MIXED | FLAG_DISK_IO | FLAG_DEMAND;
 
 const E_NOENT: u32 = 2;
 const E_IO: u32 = 5;
@@ -410,10 +407,8 @@ unsafe fn namespace_lookup_inner(
                     read_u32(current + node::SIZE).unwrap_or(0),
                 )
             };
-            let inode = if flags & FLAG_CLEAN_DISK != 0 || directory_data == 0 {
-                if flags & FLAG_CLEAN_DISK == 0
-                    && flags & FLAG_UNBACKED_DIRECTORY_IO == 0
-                {
+            let inode = if directory_data == 0 {
+                if flags & FLAG_UNBACKED_IO == 0 {
                     return E_IO;
                 }
                 let Some(name_address) =
@@ -502,7 +497,7 @@ unsafe fn namespace_lookup_inner(
                 }
                 let mut target = unsafe { read_u64(row + node::DATA) }.unwrap_or(0);
                 if target == 0 {
-                    if flags & FLAG_UNBACKED_SYMLINK_IO == 0 {
+                    if flags & FLAG_UNBACKED_IO == 0 {
                         return E_IO;
                     }
                     let target_page = platform.scratch();
