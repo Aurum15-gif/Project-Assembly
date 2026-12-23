@@ -10,15 +10,10 @@ const ERRNO_EBADF: i64 = -9;
 const ERRNO_EFAULT: i64 = -14;
 const ERRNO_EINVAL: i64 = -22;
 const ERRNO_EISDIR: i64 = -21;
-const ERRNO_EAGAIN: i64 = -11;
 
 const FD_TYPE_MASK: u32 = super::fd_table::FD_TYPE_MASK;
 const IOVEC_SIZE: u64 = 16;
 const IOV_MAX: u64 = 1024;
-const PIPE_CAPACITY: u32 = 4096;
-const PIPE_HEAD_OFFSET: usize = 4096;
-const PIPE_COUNT_OFFSET: usize = 4100;
-const PIPE_WRITERS_OFFSET: usize = fd_table::PIPE_WRITERS_OFFSET;
 const EXT4_FD_IN_USE_OFFSET: usize = fd_table::EXT4_FD_IN_USE_OFFSET;
 const EXT4_FD_FLAGS_OFFSET: usize = fd_table::EXT4_FD_FLAGS_OFFSET;
 const EXT4_FD_OFFSET_OFFSET: usize = 0;
@@ -43,7 +38,6 @@ struct Iovec {
 
 #[cfg(not(test))]
 unsafe extern "C" {
-    static mut kernel_user_pipes: [u8; fd_table::PIPE_COUNT * fd_table::PIPE_SIZE];
     static mut kernel_user_ext4_files: [u8; fd_table::EXT4_FD_COUNT * fd_table::EXT4_FD_SIZE];
 }
 
@@ -52,30 +46,6 @@ unsafe extern "sysv64" {
     fn ext4_user_read_range(row: u64, offset: u64, count: u64, destination: u64) -> i64;
     fn ext4_user_read_for_call(row: u64, offset: u64, count: u64, destination: u64) -> i64;
     fn ext4_snapshot_touch_atime(row: *mut u8);
-}
-
-#[cfg(target_os = "none")]
-#[inline]
-fn pipes_pointer() -> *mut u8 {
-    let address: u64;
-    // SAFETY: RIP-relative LEA obtains the kernel-owned pipe array without
-    // introducing a GOT relocation into the flat kernel image.
-    unsafe {
-        core::arch::asm!(
-            "lea {}, [rip + {}]",
-            out(reg) address,
-            sym kernel_user_pipes,
-            options(nomem, nostack, preserves_flags)
-        );
-    }
-    address as *mut u8
-}
-
-#[cfg(all(not(target_os = "none"), not(test)))]
-#[inline]
-fn pipes_pointer() -> *mut u8 {
-    // SAFETY: the host harness exports the same fixed pipe array.
-    unsafe { core::ptr::addr_of_mut!(kernel_user_pipes).cast::<u8>() }
 }
 
 #[cfg(target_os = "none")]
@@ -310,17 +280,6 @@ fn iovec_array_bytes(count: u64) -> Result<Option<u64>, i64> {
     Ok(Some(bytes))
 }
 
-/// Return an EOF/would-block result for an empty pipe; non-empty pipes continue.
-fn empty_pipe_result(count: u32, writers: u8) -> Option<i64> {
-    if count != 0 {
-        None
-    } else if writers == 0 {
-        Some(0)
-    } else {
-        Some(ERRNO_EAGAIN)
-    }
-}
-
 #[cfg(not(test))]
 fn validate_iovec_array(address: u64, count: u64) -> Result<bool, i64> {
     let bytes = match iovec_array_bytes(count)? {
@@ -347,155 +306,6 @@ unsafe fn read_iovec(address: u64, index: u64) -> Option<Iovec> {
         )
     };
     Some(Iovec { base, length })
-}
-
-#[cfg(not(test))]
-#[inline]
-fn pipe_row_pointer(index: usize) -> Option<*mut u8> {
-    if index >= fd_table::PIPE_COUNT {
-        return None;
-    }
-    let offset = index.checked_mul(fd_table::PIPE_SIZE)?;
-    // SAFETY: index selects one row in the fixed kernel pipe array.
-    Some(unsafe { pipes_pointer().add(offset) })
-}
-
-#[cfg(not(test))]
-#[inline]
-unsafe fn pipe_read_u32(row: *const u8, offset: usize) -> u32 {
-    // SAFETY: head/count are aligned u32 fields inside a fixed pipe row.
-    unsafe { core::ptr::read_volatile(row.add(offset).cast::<u32>()) }
-}
-
-#[cfg(not(test))]
-#[inline]
-unsafe fn pipe_write_u32(row: *mut u8, offset: usize, value: u32) {
-    // SAFETY: head/count are aligned u32 fields inside a fixed pipe row.
-    unsafe { core::ptr::write_volatile(row.add(offset).cast::<u32>(), value) };
-}
-
-#[cfg(not(test))]
-#[inline]
-unsafe fn pipe_read_u8(row: *const u8, offset: usize) -> u8 {
-    // SAFETY: writer count is a byte inside the fixed pipe row.
-    unsafe { core::ptr::read_volatile(row.add(offset)) }
-}
-
-/// Compute the two copy lengths and next ring head without touching memory.
-fn ring_copy_plan(head: u32, length: u32) -> Option<(usize, usize, u32)> {
-    if head >= PIPE_CAPACITY || length > PIPE_CAPACITY {
-        return None;
-    }
-    let first = core::cmp::min(length, PIPE_CAPACITY - head);
-    let wrapped = length - first;
-    let next_head = head.wrapping_add(length) & (PIPE_CAPACITY - 1);
-    Some((first as usize, wrapped as usize, next_head))
-}
-
-/// Copy one validated chunk from the ring into a writable user iovec range.
-///
-/// # Safety
-/// row must point to a complete pipe row, and destination must be writable
-/// for length bytes for the duration of this call.
-unsafe fn copy_ring_chunk(
-    row: *const u8,
-    head: u32,
-    destination: u64,
-    length: u32,
-) -> Option<u32> {
-    let (first, wrapped, next_head) = ring_copy_plan(head, length)?;
-    let destination_second = destination.checked_add(first as u64)?;
-    // SAFETY: caller validated the complete destination range. row is a
-    // pinned pipe row, and head/length are bounded by the ring capacity.
-    unsafe {
-        core::ptr::copy_nonoverlapping(
-            row.add(head as usize),
-            destination as *mut u8,
-            first,
-        );
-        if wrapped != 0 {
-            core::ptr::copy_nonoverlapping(
-                row,
-                destination_second as *mut u8,
-                wrapped,
-            );
-        }
-    }
-    Some(next_head)
-}
-
-#[cfg(not(test))]
-fn readv_pipe(index_of_pipe: usize, iov: u64, iovcnt: u64) -> i64 {
-    let Some(row) = pipe_row_pointer(index_of_pipe) else {
-        return ERRNO_EIO;
-    };
-    // SAFETY: row points to one of the bounded fixed-size pipe records.
-    let initial_count = unsafe { pipe_read_u32(row, PIPE_COUNT_OFFSET) };
-    if initial_count > PIPE_CAPACITY {
-        return ERRNO_EIO;
-    }
-    // SAFETY: writer count is in the same fixed pipe record.
-    let writers = unsafe { pipe_read_u8(row, PIPE_WRITERS_OFFSET) };
-    if let Some(result) = empty_pipe_result(initial_count, writers) {
-        return result;
-    }
-
-    let mut transferred = 0u64;
-    let mut index = 0u64;
-    while index < iovcnt {
-        // SAFETY: the full iovec array was validated before entering this loop.
-        let Some(vector) = (unsafe { read_iovec(iov, index) }) else {
-            return if transferred == 0 { ERRNO_EFAULT } else { transferred as i64 };
-        };
-        // SAFETY: read the producer/consumer state from the selected pipe row.
-        let available = unsafe { pipe_read_u32(row, PIPE_COUNT_OFFSET) };
-        if available > PIPE_CAPACITY {
-            return if transferred == 0 { ERRNO_EIO } else { transferred as i64 };
-        }
-        if available == 0 {
-            break;
-        }
-        let candidate = core::cmp::min(vector.length, u64::from(available));
-        if candidate == 0 {
-            index += 1;
-            continue;
-        }
-        if kernel_user_range_writable(vector.base, candidate) == 0 {
-            return if transferred == 0 { ERRNO_EFAULT } else { transferred as i64 };
-        }
-
-        // Re-read ring state after the range check. Cap the next amount by
-        // candidate so the destination span cannot exceed the checked range.
-        // SAFETY: the pipe row remains allocated while its descriptor is open.
-        let current_count = unsafe { pipe_read_u32(row, PIPE_COUNT_OFFSET) };
-        let current_head = unsafe { pipe_read_u32(row, PIPE_HEAD_OFFSET) };
-        if current_count > PIPE_CAPACITY || current_head >= PIPE_CAPACITY {
-            return if transferred == 0 { ERRNO_EIO } else { transferred as i64 };
-        }
-        let amount = core::cmp::min(
-            core::cmp::min(vector.length, u64::from(current_count)),
-            candidate,
-        ) as u32;
-        if amount == 0 {
-            index += 1;
-            continue;
-        }
-        // SAFETY: the complete amount-byte user range was validated above.
-        let Some(next_head) =
-            (unsafe { copy_ring_chunk(row, current_head, vector.base, amount) })
-        else {
-            return if transferred == 0 { ERRNO_EIO } else { transferred as i64 };
-        };
-        // SAFETY: these words remain within this fixed pipe record.
-        unsafe {
-            pipe_write_u32(row, PIPE_HEAD_OFFSET, next_head);
-            pipe_write_u32(row, PIPE_COUNT_OFFSET, current_count - amount);
-        }
-        super::epoll::note(fd_table::FD_PIPE_READ | fd_table::object_bits(index_of_pipe));
-        transferred += u64::from(amount);
-        index += 1;
-    }
-    transferred as i64
 }
 
 #[cfg(not(test))]
@@ -567,7 +377,7 @@ pub extern "sysv64" fn kernel_user_readv(fd: u64, iov: u64, iovcnt: u64) -> i64 
     }
     match target {
         ReadvTarget::Console => readv_terminal(fd, iov, iovcnt),
-        ReadvTarget::Pipe(index) => fd_table::wait_if_blocking(fd, readv_pipe(index, iov, iovcnt)),
+        ReadvTarget::Pipe(index) => fd_table::wait_if_blocking(fd, super::pipe_io::read_pipe_vectored(index, iov, iovcnt)),
         ReadvTarget::Device(index) => readv_device(index, iov, iovcnt),
         ReadvTarget::Ext4(index) => readv_regular_file(index, iov, iovcnt),
     }
@@ -638,49 +448,5 @@ mod tests {
         assert_eq!(iovec_array_bytes(1), Ok(Some(IOVEC_SIZE)));
         assert_eq!(iovec_array_bytes(IOV_MAX), Ok(Some(IOV_MAX * IOVEC_SIZE)));
         assert_eq!(iovec_array_bytes(IOV_MAX + 1), Err(ERRNO_EINVAL));
-    }
-
-    #[test]
-    fn empty_pipe_result_matches_eof_and_single_task_would_block_behavior() {
-        assert_eq!(empty_pipe_result(0, 0), Some(0));
-        assert_eq!(empty_pipe_result(0, 1), Some(ERRNO_EAGAIN));
-        assert_eq!(empty_pipe_result(1, 0), None);
-    }
-
-    #[test]
-    fn ring_copy_plan_wraps_at_the_pipe_capacity() {
-        assert_eq!(ring_copy_plan(0, 8), Some((8, 0, 8)));
-        assert_eq!(ring_copy_plan(PIPE_CAPACITY - 4, 8), Some((4, 4, 4)));
-        assert_eq!(ring_copy_plan(PIPE_CAPACITY, 1), None);
-        assert_eq!(ring_copy_plan(0, PIPE_CAPACITY + 1), None);
-    }
-
-    #[test]
-    fn ring_copy_copies_both_sides_of_the_wrap_boundary() {
-        let mut row = [0u8; fd_table::PIPE_SIZE];
-        for (index, byte) in row[..PIPE_CAPACITY as usize].iter_mut().enumerate() {
-            *byte = index.wrapping_mul(17) as u8;
-        }
-        let mut output = [0u8; 8];
-        // SAFETY: array contains a pipe row and output is writable.
-        let next = unsafe {
-            copy_ring_chunk(
-                row.as_ptr(),
-                PIPE_CAPACITY - 4,
-                output.as_mut_ptr() as u64,
-                output.len() as u32,
-            )
-        };
-        assert_eq!(next, Some(4));
-        assert_eq!(
-            output,
-            [
-                row[PIPE_CAPACITY as usize - 4],
-                row[PIPE_CAPACITY as usize - 3],
-                row[PIPE_CAPACITY as usize - 2],
-                row[PIPE_CAPACITY as usize - 1],
-                row[0], row[1], row[2], row[3],
-            ]
-        );
     }
 }
