@@ -2,7 +2,7 @@
 
 use super::bytes::Bytes;
 use super::dhcp::Lease;
-use super::packet::End;
+use super::packet::{End, Mac};
 use super::stack::ENETUNREACH;
 use super::tcp::table::{Table, Wire};
 use super::tcp::Segment;
@@ -24,6 +24,10 @@ pub fn tcp<R>(work: impl FnOnce(&mut Table, u64, &mut Nothing) -> R) -> R {
 
 pub fn send(_: u16, _: End, _: usize, _: impl FnOnce(&mut [u8])) -> Result<(), i64> {
     Err(ENETUNREACH)
+}
+
+pub fn mac() -> Option<Mac> {
+    None
 }
 
 pub fn lease() -> Option<&'static Lease> {

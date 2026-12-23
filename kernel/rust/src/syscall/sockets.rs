@@ -1,12 +1,12 @@
 //! Linux Unix sockets: connected pairs, and servers with a name. Netlink
-//! sockets for news about devices, which the kernel and programs send. UDP and
-//! TCP sockets (`docs/NETWORK.md`); the connections are in `net/tcp`.
+//! sockets for news about devices, which the kernel and programs send, and for
+//! questions and news about the network (`route.rs`). UDP and TCP sockets (`docs/NETWORK.md`); the connections are in `net/tcp`.
 //!
 //! Data waits at its receiver in a ring of records. Each record keeps who sent
 //! it and may carry open files. A name is the inode of a file, or abstract.
 //! Other address families do not exist yet.
 
-use super::{fd_table, packet_filter::{self, Step}};
+use super::{fd_table, packet_filter::{self, Step}, route};
 use crate::namespaces::Network;
 use crate::net::{kernel as network, packet::End};
 #[cfg(target_os = "none")]
@@ -60,6 +60,8 @@ impl Address {
 /// What a netlink socket has besides its queue.
 #[derive(Clone, Copy)]
 struct Netlink {
+    /// Who listens to one protocol hears nothing of the others.
+    protocol: u32,
     own: Address,
     /// Where messages without an address go.
     to: Address,
@@ -634,28 +636,30 @@ impl Sockets {
     /// choose, preferably that of the process.
     fn bind_netlink(&mut self, index: usize, wanted: Address, process: u32) -> Result<(), i64> {
         let Socket { netlink: Some(mut netlink), network, .. } = *self.at(index) else { return Err(EINVAL) };
+        let protocol = netlink.protocol;
         if netlink.own.port != 0 {
             if wanted.port != 0 && wanted.port != netlink.own.port {
                 return Err(EINVAL);
             }
         } else if wanted.port != 0 {
-            if self.find_netlink(network, wanted.port).is_some() {
+            if self.find_netlink(protocol, network, wanted.port).is_some() {
                 return Err(EADDRINUSE);
             }
             netlink.own.port = wanted.port;
         } else {
             const LAST: u32 = -4097i32 as u32;
             netlink.own.port = core::iter::once(process).chain((0..=LAST).rev())
-                .find(|&port| self.find_netlink(network, port).is_none()).ok_or(EADDRINUSE)?;
+                .find(|&port| self.find_netlink(protocol, network, port).is_none()).ok_or(EADDRINUSE)?;
         }
         netlink.own.groups = wanted.groups;
         self.at(index).netlink = Some(netlink);
         Ok(())
     }
 
-    fn find_netlink(&self, network: Network, port: u32) -> Option<usize> {
+    fn find_netlink(&self, protocol: u32, network: Network, port: u32) -> Option<usize> {
         self.list.iter().position(|socket| {
-            socket.used && socket.network == network && socket.netlink.is_some_and(|netlink| netlink.own.port == port)
+            socket.used && socket.network == network
+                && socket.netlink.is_some_and(|netlink| netlink.protocol == protocol && netlink.own.port == port)
         })
     }
 
@@ -720,23 +724,28 @@ impl Sockets {
     /// Give a message to everyone in these networks who listens to a group. Who
     /// has no room is told that something is missing.
     fn tell_group(
-        &mut self, except: Option<usize>, reaches: impl Fn(Network) -> bool, length: u32, sender: Sender, from: Address,
-        fill: &impl Fn(&mut Queue, u32),
+        &mut self, protocol: u32, except: Option<usize>, reaches: impl Fn(Network) -> bool, length: u32,
+        sender: Sender, from: Address, fill: &impl Fn(&mut Queue, u32),
     ) {
         for index in (0..SOCKETS).filter(|&index| Some(index) != except) {
             if !reaches(self.at(index).network) {
                 continue;
             }
-            let listens = |netlink: Netlink| netlink.own.groups & from.groups != 0;
+            let listens = |netlink: Netlink| netlink.protocol == protocol && netlink.own.groups & from.groups != 0;
             if !self.at(index).netlink.is_some_and(listens) || self.deliver(index, length, sender, from, fill) {
                 continue;
             }
-            let socket = self.at(index);
-            if let Some(netlink) = &mut socket.netlink {
-                netlink.overrun = true;
-            }
-            socket.note();
+            self.lose_message(index);
         }
+    }
+
+    /// A message for this socket did not fit.
+    fn lose_message(&mut self, index: usize) {
+        let socket = self.at(index);
+        if let Some(netlink) = &mut socket.netlink {
+            netlink.overrun = true;
+        }
+        socket.note();
     }
 
     /// Send from a netlink socket to a group, one socket, or both.
@@ -748,6 +757,7 @@ impl Sockets {
             return Err(EMSGSIZE);
         }
         let length = total as u32;
+        let protocol = self.at(index).netlink.ok_or(EINVAL)?.protocol;
         let own = |sockets: &mut Self| sockets.at(index).netlink.map_or(Address::NONE, |netlink| netlink.own);
         if own(self).port == 0 {
             let groups = own(self).groups;
@@ -757,11 +767,11 @@ impl Sockets {
         let from = Address { port: own(self).port, groups: to.groups & to.groups.wrapping_neg() };
         let network = self.at(index).network;
         if from.groups != 0 {
-            self.tell_group(Some(index), |other| other == network, length, sender, from, fill);
+            self.tell_group(protocol, Some(index), |other| other == network, length, sender, from, fill);
         }
-        // The kernel takes messages too, but none that it knows.
+        // The kernel takes messages too, but `ask` has those that it knows.
         if to.port != 0 {
-            let target = self.find_netlink(network, to.port).ok_or(ECONNREFUSED)?;
+            let target = self.find_netlink(protocol, network, to.port).ok_or(ECONNREFUSED)?;
             if !self.deliver(target, length, sender, from, fill) {
                 return Err(EAGAIN);
             }
@@ -921,13 +931,40 @@ fn sockets() -> &'static mut Sockets {
     unsafe { &mut *core::ptr::addr_of_mut!(TABLE) }
 }
 
+const NETLINK_ROUTE: u32 = 0;
+const NETLINK_KOBJECT_UEVENT: u32 = 15;
+
 /// Send a message of the kernel about a device to everyone who listens.
 pub(super) fn announce(message: &[u8]) {
     const KERNEL: Address = Address { port: 0, groups: 1 };
     // Those of an ordinary user hear nothing about devices.
-    sockets().tell_group(None, |network| network.users == 0, message.len() as u32, [0; 3], KERNEL, &|queue, length| {
+    let reaches = |network: Network| network.users == 0;
+    let length = message.len() as u32;
+    sockets().tell_group(NETLINK_KOBJECT_UEVENT, None, reaches, length, [0; 3], KERNEL, &|queue, length| {
         queue.put(message.as_ptr(), length);
     });
+}
+
+/// Tell everyone who listens when the card has a new address. True if it has.
+#[cfg(target_os = "none")]
+pub(super) fn tell_about_network() -> bool {
+    static mut BEFORE: Option<route::Card> = None;
+    let now = route::card();
+    // SAFETY: only this function uses it, and it does not run twice at once.
+    let before = unsafe { &mut *address!(BEFORE, *mut Option<route::Card>) };
+    if *before == now {
+        return false;
+    }
+    if let (Some(before), Some(now)) = (core::mem::replace(before, now), now) {
+        route::news(before, now, |groups, message| {
+            let from = Address { port: 0, groups };
+            let reaches = |network| network == Network::FIRST;
+            sockets().tell_group(NETLINK_ROUTE, None, reaches, message.len() as u32, [0; 3], from, &|queue, length| {
+                queue.put(message.as_ptr(), length);
+            });
+        });
+    }
+    true
 }
 
 /// Take in what the network has for a program. False if nobody wants it.
@@ -1054,7 +1091,6 @@ mod calls {
     const SCM_RIGHTS: u32 = 1;
     const SCM_CREDENTIALS: u32 = 2;
     const AF_NETLINK: u16 = 16;
-    const NETLINK_KOBJECT_UEVENT: u32 = 15;
     const NETLINK_ADDRESS: u64 = 12;
     const AF_INET: u16 = 2;
     const INTERNET_ADDRESS: u64 = 16;
@@ -1175,13 +1211,13 @@ mod calls {
             2 => false,
             _ => return Err(ESOCKTNOSUPPORT),
         };
-        if protocol != NETLINK_KOBJECT_UEVENT {
+        if !matches!(protocol, NETLINK_ROUTE | NETLINK_KOBJECT_UEVENT) {
             return Err(EPROTONOSUPPORT);
         }
         let fd = free_descriptor(0)?;
         let index = new_socket(DATAGRAM)?;
         sockets().at(index).netlink = Some(Netlink {
-            own: Address::NONE, to: Address::NONE, raw, overrun: false, filter: 0, steps: 0,
+            protocol, own: Address::NONE, to: Address::NONE, raw, overrun: false, filter: 0, steps: 0,
         });
         Ok(open(fd, index, flags))
     }
@@ -1772,6 +1808,71 @@ mod calls {
         if flags & MSG_DONTWAIT != 0 { result } else { fd_table::wait_if_blocking(fd, result) }
     }
 
+    fn own_network(index: usize) -> route::Own {
+        if is_alone(index) { route::Own::Alone } else { route::Own::With(route::card()) }
+    }
+
+    /// Ask the kernel about the network. The answers wait at the socket.
+    fn ask(index: usize, netlink: Netlink, process: u32, mut buffers: Buffers) -> Result<u32, i64> {
+        let mut requests = [0u8; route::LONGEST];
+        let requests = requests.get_mut(..buffers.total as usize).ok_or(EMSGSIZE)?;
+        let mut place = requests.as_mut_ptr();
+        buffers.advance(requests.len() as u32, |base, part| {
+            // SAFETY: the program's memory was checked, and all parts together
+            // are as long as `requests`.
+            unsafe {
+                core::ptr::copy_nonoverlapping(base as *const u8, place, part as usize);
+                place = place.add(part as usize);
+            }
+        });
+        if netlink.own.port == 0 {
+            sockets().bind_netlink(index, netlink.own, process)?;
+        }
+        let port = sockets().at(index).netlink.map_or(0, |netlink| netlink.own.port);
+        route::answer(requests, port, own_network(index), rules(index, CAP_NET_ADMIN), |message| {
+            let fits = sockets().deliver(index, message.len() as u32, [0; 3], Address::NONE, &|queue, length| {
+                queue.put(message.as_ptr(), length);
+            });
+            if !fits {
+                sockets().lose_message(index);
+            }
+        });
+        Ok(requests.len() as u32)
+    }
+
+    /// `ioctl` about the network. `None` if it is about something else.
+    pub(crate) fn control(state: u32, command: u32, address: u64) -> Option<Result<(), i64>> {
+        const SIOCGIFCONF: u32 = 0x8912;
+        let own = own_network(fd_table::object_index(state));
+        if command == SIOCGIFCONF {
+            return Some(list_interfaces(own, address));
+        }
+        route::is_known(command).then(|| {
+            let mut request = load::<[u8; route::REQUEST]>(address)?;
+            route::control(command, &mut request, own)?;
+            store(address, request)
+        })
+    }
+
+    /// Store as many interfaces as fit, or only the size of all of them if there
+    /// is no place for them.
+    fn list_interfaces(own: route::Own, address: u64) -> Result<(), i64> {
+        const SIZE: u64 = route::REQUEST as u64;
+        let room = load::<i32>(address)?;
+        let place = load::<u64>(address.checked_add(8).ok_or(EFAULT)?)?;
+        let mut length = 0;
+        for record in route::configured(own) {
+            if place != 0 {
+                if length + SIZE > room.max(0) as u64 {
+                    break;
+                }
+                store(place.checked_add(length).ok_or(EFAULT)?, record)?;
+            }
+            length += SIZE;
+        }
+        store(address, length as u32)
+    }
+
     fn send(
         index: usize, address: u64, address_length: u64, mut buffers: Buffers, extra: &Extra,
     ) -> Result<u32, i64> {
@@ -1784,6 +1885,9 @@ mod calls {
             let [process, ..] = caller();
             if to != Address::NONE && !rules(index, CAP_NET_ADMIN) {
                 return Err(EPERM);
+            }
+            if to == Address::NONE && netlink.protocol == NETLINK_ROUTE {
+                return ask(index, netlink, process, buffers);
             }
             return sockets().send_netlink(index, to, buffers.total, extra.sender, process, &|queue, length| {
                 // Everyone who listens gets a copy.
@@ -2081,7 +2185,7 @@ mod calls {
             3 if socket.netlink.is_some_and(|netlink| netlink.raw) => ([3, 0, 0], 4),
             3 => ([u32::from(socket.kind), 0, 0], 4),
             4 if sockets().take_overrun(index).is_err() => ([-ENOBUFS as u32, 0, 0], 4),
-            38 if socket.netlink.is_some() => ([NETLINK_KOBJECT_UEVENT, 0, 0], 4),
+            38 if socket.netlink.is_some() => ([socket.netlink.map_or(0, |netlink| netlink.protocol), 0, 0], 4),
             39 if socket.netlink.is_some() => ([AF_NETLINK.into(), 0, 0], 4),
             4 => ([sockets().take_error(index).map_or_else(|error| -error as u32, |()| 0), 0, 0], 4),
             6 => ([u32::from(socket.internet.is_some_and(|internet| internet.broadcast)), 0, 0], 4),
@@ -2316,7 +2420,7 @@ mod calls {
 }
 
 pub(super) use calls::{
-    call, create, create_internet, create_netlink, create_pair, is_socket, read_or_write, send_call, send_many,
+    call, control, create, create_internet, create_netlink, create_pair, is_socket, read_or_write, send_call, send_many,
 };
 
 #[cfg(test)]
@@ -2549,9 +2653,13 @@ mod tests {
     }
 
     fn listener(sockets: &mut Sockets, port: u32, groups: u32) -> usize {
+        listener_of(sockets, NETLINK_KOBJECT_UEVENT, port, groups)
+    }
+
+    fn listener_of(sockets: &mut Sockets, protocol: u32, port: u32, groups: u32) -> usize {
         let index = sockets.create(DATAGRAM, ME).unwrap();
         sockets.at(index).netlink = Some(Netlink {
-            own: Address::NONE, to: Address::NONE, raw: true, overrun: false, filter: 0, steps: 0,
+            protocol, own: Address::NONE, to: Address::NONE, raw: true, overrun: false, filter: 0, steps: 0,
         });
         sockets.bind_netlink(index, Address { port, groups }, 7).unwrap();
         index
@@ -2588,6 +2696,21 @@ mod tests {
         let nobody = Address { port: 99, groups: 0 };
         assert_eq!(tell(&mut sockets, first, nobody, b"x"), Err(ECONNREFUSED));
         assert_eq!(tell(&mut sockets, first, Address::NONE, b"kernel"), Ok(6));
+    }
+
+    #[test]
+    fn protocols_do_not_hear_each_other() {
+        let mut sockets = new();
+        let devices = listener(&mut sockets, 5, 0);
+        // The same number is free for another protocol.
+        let network = listener_of(&mut sockets, NETLINK_ROUTE, 5, 1);
+        tell(&mut sockets, devices, Address { port: 0, groups: 1 }, b"news").unwrap();
+        assert_eq!(receive(&mut sockets, network, 9).err(), Some(EAGAIN));
+        assert_eq!(tell(&mut sockets, devices, Address { port: 6, groups: 0 }, b"x"), Err(ECONNREFUSED));
+        let other = listener_of(&mut sockets, NETLINK_ROUTE, 6, 0);
+        tell(&mut sockets, other, Address { port: 5, groups: 1 }, b"way").unwrap();
+        assert_eq!(receive(&mut sockets, network, 9).unwrap().0, b"way");
+        assert_eq!(receive(&mut sockets, devices, 9).err(), Some(EAGAIN));
     }
 
     #[test]
