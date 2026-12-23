@@ -1,8 +1,9 @@
 //! Linux poll(2) readiness for the current single-task descriptor model.
 
 use super::fd_table;
+use crate::process::Awaited;
 
-const POLLIN: u16 = 0x001;
+pub(super) const POLLIN: u16 = 0x001;
 const POLLOUT: u16 = 0x004;
 const POLLERR: u16 = 0x008;
 const POLLHUP: u16 = 0x010;
@@ -163,6 +164,45 @@ pub(super) fn file_readiness(state: u32, events: u16) -> u16 {
     compute_revents(state, events, count, readers, writers, value)
 }
 
+/// Whether waiting calls can go on, seen from outside of their processes.
+#[cfg(target_os = "none")]
+pub(crate) struct Look {
+    /// The `epoll` instances that have something to report, once they are needed: for
+    /// threads without and with signals.
+    instances: [Option<u32>; 2],
+}
+
+#[cfg(target_os = "none")]
+impl Look {
+    pub(crate) const fn new() -> Self {
+        Self { instances: [None; 2] }
+    }
+
+    pub(crate) fn is_due(&mut self, files: &[(u32, u16)], has_signals: bool) -> bool {
+        files.iter().any(|&(file, events)| {
+            if file & fd_table::FD_EPOLL != 0 {
+                let [without, with] = &mut self.instances;
+                let instances = if has_signals { with } else { without };
+                let ready = *instances.get_or_insert_with(|| super::epoll::ready_instances(has_signals));
+                return super::epoll::is_among(file, ready);
+            }
+            if super::event_files::is_about_signals(file) {
+                return has_signals;
+            }
+            // Zero stands for an unused place.
+            file != 0 && file_readiness(file, events) != 0
+        })
+    }
+}
+
+/// The call in progress waits until this descriptor is ready, if it waits at all.
+pub(super) fn await_file(fd: u64, events: u16) {
+    let mut awaited = Awaited::NO_FILES;
+    awaited.add(fd_table::kernel_user_fd_state_impl(u64::from(fd as u32)), events);
+    #[cfg(target_os = "none")]
+    crate::process::kernel::wait_only_for(awaited);
+}
+
 /// Make this system call again until a time limit in nanoseconds has passed.
 /// Returns false when it has.
 pub(super) fn wait(limit: Option<u64>) -> bool {
@@ -231,6 +271,7 @@ fn poll(fds: u64, nfds: u64, limit: Option<u64>) -> i64 {
     }
 
     let mut ready_count = 0i64;
+    let mut awaited = Awaited::NO_FILES;
     for index in 0..nfds as usize {
         let entry = (fds as *mut u8).wrapping_add(index * POLLFD_SIZE);
         // SAFETY: the range validator accepted all nfds * 8 bytes; these
@@ -238,13 +279,18 @@ fn poll(fds: u64, nfds: u64, limit: Option<u64>) -> i64 {
         let (fd, events) = unsafe {
             (entry.cast::<i32>().read_unaligned(), entry.wrapping_add(4).cast::<u16>().read_unaligned())
         };
-        let revents = if fd < 0 { 0 } else { readiness(fd, events) };
+        let state = if fd < 0 { 0 } else { fd_table::kernel_user_fd_state_impl(fd as u64) };
+        let revents = if fd < 0 { 0 } else { file_readiness(state, events) };
+        if state != 0 && ready_count == 0 {
+            awaited.add(state, events);
+        }
         // SAFETY: revents is the 2-byte field at offset six in the validated row.
         unsafe { entry.wrapping_add(6).cast::<u16>().write_unaligned(revents) };
         ready_count += i64::from(revents != 0);
     }
-    if ready_count == 0 {
-        wait(limit);
+    if ready_count == 0 && wait(limit) {
+        #[cfg(target_os = "none")]
+        crate::process::kernel::wait_only_for(awaited);
     }
     ready_count
 }

@@ -87,7 +87,7 @@ fn measurement_masks_before_programming_and_uses_only_the_selected_transport() {
 }
 
 #[test]
-fn turns_last_ten_times_as_long_as_the_measured_millisecond() {
+fn programs_are_interrupted_every_measured_millisecond() {
     let masked = [Port(0x21, 255), Port(0xa1, 255)];
     let mut machine = Machine { passed: 6_000, ..Default::default() };
     assert!(start_turns(&mut machine, 0, MODE_X2APIC, 0, false));
@@ -95,7 +95,7 @@ fn turns_last_ten_times_as_long_as_the_measured_millisecond() {
     assert_eq!(machine.events[..2], masked);
     assert_eq!(machine.events[2..], [
         Msr(0x808, 0), Msr(0x80f, 0x1ff), Msr(0x832, 0x10020), Msr(0x83e, 3), Msr(0x838, u32::MAX),
-        Msr(0x838, 60_000), Msr(0x832, 0x20020), Msr(0x832, 0x10020), Msr(0x838, 0),
+        Msr(0x838, 6_000), Msr(0x832, 0x20020), Msr(0x832, 0x10020), Msr(0x838, 0),
     ]);
     // Without a usable timer only the old controllers are masked.
     let mut machine = Machine::default();

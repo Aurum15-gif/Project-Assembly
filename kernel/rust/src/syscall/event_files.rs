@@ -763,6 +763,11 @@ fn sent_signals() -> u32 {
     0
 }
 
+/// Whether this is a `signalfd`, whose content depends on who reads.
+pub(super) fn is_about_signals(state: u32) -> bool {
+    state & super::fd_table::FD_EVENT_FILE != 0 && matches!(file(state).map(|file| file.kind), Some(Kind::Signals(_)))
+}
+
 /// Whether there is something to read.
 pub(super) fn is_ready(state: u32) -> bool {
     match file(state).map(|file| file.kind) {
@@ -1088,7 +1093,7 @@ pub(super) fn read(fd: u64, buffer: u64, length: u64) -> i64 {
         Kind::Watcher(index) => super::inotify::read(*index, buffer, length),
         Kind::Named(_) | Kind::Free => EBADF,
     };
-    fd_table::wait_if_blocking(fd, result)
+    fd_table::wait_to_read(fd, result)
 }
 
 #[cfg(test)]

@@ -1292,7 +1292,7 @@ mod calls {
             Ok(new) => new,
             Err(error) => {
                 sockets().end(index);
-                return Err(finish(frame.rdi, 0, error));
+                return Err(finish_reading(frame.rdi, 0, error));
             }
         };
         sockets().at(index).tcp = Some(new);
@@ -1761,6 +1761,12 @@ mod calls {
         COMPLETED
     }
 
+    /// `finish` for a call that can go on once there is something to read or accept.
+    fn finish_reading(fd: u64, flags: u32, result: i64) -> i64 {
+        super::super::poll::await_file(fd, super::super::poll::POLLIN);
+        finish(fd, flags, result)
+    }
+
     fn finish(fd: u64, flags: u32, result: i64) -> i64 {
         if flags & MSG_DONTWAIT != 0 { result } else { fd_table::wait_if_blocking(fd, result) }
     }
@@ -1878,7 +1884,7 @@ mod calls {
                     close_lost_files();
                 }
                 let result = result.map_or_else(|error| error, |received| received.bytes as i64);
-                frame.rax = finish(frame.rdi, 0, result) as u64;
+                frame.rax = finish_reading(frame.rdi, 0, result) as u64;
                 COMPLETED
             }
             Err(error) => {
@@ -1937,7 +1943,7 @@ mod calls {
         let one = [frame.rsi, frame.rdx];
         let received = match receive(index, Buffers::one(&one, true)?, flags) {
             Ok(received) => received,
-            Err(error) => return Err(finish(frame.rdi, flags, error)),
+            Err(error) => return Err(finish_reading(frame.rdi, flags, error)),
         };
         sockets().lose(received.batch);
         close_lost_files();
@@ -1982,7 +1988,7 @@ mod calls {
         }
         let received = match receive(index, Buffers::new(list, count, true)?, flags) {
             Ok(received) => received,
-            Err(error) => return Err(finish(frame.rdi, flags, error)),
+            Err(error) => return Err(finish_reading(frame.rdi, flags, error)),
         };
         let Socket { wants_senders, kind, .. } = *sockets().at(index);
         let mut used = 0;
@@ -2033,7 +2039,7 @@ mod calls {
         let fd = free_descriptor(0)?;
         let new = match sockets().accept(index) {
             Ok(new) => new,
-            Err(error) => return Err(finish(frame.rdi, 0, error)),
+            Err(error) => return Err(finish_reading(frame.rdi, 0, error)),
         };
         let name = sockets().peer(new).map_or(Name::NONE, |peer| sockets().at(peer).name);
         open(fd, new, flags);

@@ -323,7 +323,7 @@ pub extern "sysv64" fn kernel_user_readv(fd: u64, iov: u64, iovcnt: u64) -> i64 
     }
     match target {
         ReadvTarget::Console => readv_terminal(fd, iov, iovcnt),
-        ReadvTarget::Pipe(index) => fd_table::wait_if_blocking(fd, super::pipe_io::read_pipe_vectored(index, iov, iovcnt)),
+        ReadvTarget::Pipe(index) => fd_table::wait_to_read(fd, super::pipe_io::read_pipe_vectored(index, iov, iovcnt)),
         ReadvTarget::Device(index) => readv_device(index, iov, iovcnt),
         ReadvTarget::Ext4(index) => readv_regular_file(index, iov, iovcnt),
     }
