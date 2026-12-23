@@ -253,6 +253,19 @@ pub(super) fn open_system_file(row: usize, only_path: bool, access: u32, flags: 
     create(Kind::System(System { row, position: 0, only_path, access }), flags)
 }
 
+/// What such a file is, as `/proc` tells it.
+#[cfg(target_os = "none")]
+pub(super) fn push_kind(state: u32, line: &mut super::system_files::Line) {
+    line.push(b"anon_inode:");
+    match file(state).map(|file| file.kind) {
+        Some(Kind::Timer(..)) => line.push(b"[timerfd]"),
+        Some(Kind::Signals(_)) => line.push(b"[signalfd]"),
+        Some(Kind::Watcher(_)) => line.push(b"inotify"),
+        Some(Kind::Process(_)) => line.push(b"[pidfd]"),
+        _ => line.push(b"dmabuf"),
+    }
+}
+
 /// How a file was opened, for `fcntl`.
 pub(super) fn access_mode(state: u32) -> u32 {
     match file(state).map(|file| file.kind) {

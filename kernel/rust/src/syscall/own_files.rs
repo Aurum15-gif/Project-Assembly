@@ -1,17 +1,15 @@
-//! The paths `/proc/self/fd/N`, which lead to an open file. Programs use them
-//! where a call takes only a path. The rest of `/proc` does not exist yet.
+//! The links of `/proc` that lead to open files, such as `/proc/self/fd/N`.
+//! Programs use them where a call takes only a path.
 //!
 //! Also links on the disk that lead to files which are not on it.
 
 #[cfg(not(test))]
-use super::{devices, event_files, ext4_path, fd_table, plan_query::kernel_user_range_readable, system_files};
+use super::{devices, event_files, ext4_path, system_files};
 
 #[cfg(not(test))]
 extern "sysv64" {
     fn ext4_user_symlink_target(row: u64) -> u64;
 }
-
-const PREFIX: &[u8; 14] = b"/proc/self/fd/";
 
 /// What such a path leads to.
 #[cfg(not(test))]
@@ -23,50 +21,18 @@ pub enum Target {
     Disk(u64),
 }
 
-/// The number at the end of such a path. `byte` gets the bytes of the path one
-/// after another; nearly every other path ends this at its second one.
-fn descriptor(mut byte: impl FnMut(u64) -> Option<u8>) -> Option<u32> {
-    let mut place = 0;
-    for &wanted in PREFIX {
-        if byte(place)? != wanted {
-            return None;
-        }
-        place += 1;
-    }
-    let mut number = None;
-    loop {
-        match byte(place)? {
-            0 => return number,
-            digit @ b'0'..=b'9' => {
-                let digit = u32::from(digit - b'0');
-                number = Some(number.unwrap_or(0u32).checked_mul(10)?.checked_add(digit)?);
-            }
-            _ => return None,
-        }
-        place += 1;
-    }
-}
-
-/// `None` for every other path.
+/// `None` for every path that does not end with such a link.
 #[cfg(not(test))]
-pub fn lookup(path: u64) -> Option<Result<Target, i64>> {
-    let fd = descriptor(|place| {
-        let address = path.checked_add(place)?;
-        if kernel_user_range_readable(address, 1) == 0 {
-            return None;
-        }
-        // SAFETY: this byte was just checked, and system calls run one at a time.
-        Some(unsafe { (address as *const u8).read_volatile() })
-    })?;
-    Some(open_file(fd))
+pub fn lookup(dirfd: i32, path: u64) -> Option<Result<Target, i64>> {
+    let row = system_files::lookup(dirfd, path, true)?.ok()?;
+    system_files::is_opened(row).then(|| super::proc_files::link_target(row))
 }
 
 /// What a descriptor of the caller stands for.
 #[cfg(not(test))]
-fn open_file(fd: u32) -> Result<Target, i64> {
+pub(super) fn open_file(state: u32) -> Result<Target, i64> {
     const ENOENT: i64 = -2;
     const ENXIO: i64 = -6;
-    let state = fd_table::kernel_user_fd_state_impl(u64::from(fd));
     if state == 0 {
         return Err(ENOENT);
     }
@@ -76,17 +42,12 @@ fn open_file(fd: u32) -> Result<Target, i64> {
     if let Some(node) = devices::of_descriptor(state) {
         return Ok(Target::Device(node));
     }
-    // SAFETY: the descriptor is open and pins its row during this call.
-    match unsafe { ext4_path::metadata_target(fd as i32, 0, false, false) } {
-        Ok(Some(row)) => Ok(Target::Disk(row)),
-        Ok(None) => Err(ENXIO),
-        Err(error) => Err(error),
-    }
+    super::access::row_from_state(state).map(Target::Disk).map_err(|_| ENXIO)
 }
 
 /// For a path that the disk could not follow to its end: what it leads to if its
-/// last part is a link on the disk to a file in `/dev`, `/sys`, `/proc/net` or
-/// `/proc/self/fd`. The link has to hold an absolute path.
+/// last part is a link on the disk to a file in `/dev`, `/sys` or `/proc`. The
+/// link has to hold an absolute path.
 #[cfg(not(test))]
 pub fn behind_link(dirfd: i32, path: u64) -> Option<Result<Target, i64>> {
     const SIZE: u64 = 20;
@@ -114,14 +75,14 @@ pub fn behind_link(dirfd: i32, path: u64) -> Option<Result<Target, i64>> {
         if target.first() != Some(&b'/') {
             return None;
         }
-        if let Some(fd) = descriptor(|place| text.get(place as usize).copied()) {
-            return Some(open_file(fd));
-        }
         if let Some(node) = devices::named(target) {
             return Some(Ok(Target::Device(node)));
         }
         if let Some(found) = system_files::named(target) {
-            return Some(found.map(Target::System));
+            return Some(found.and_then(|row| match system_files::is_opened(row) {
+                true => super::proc_files::link_target(row),
+                false => Ok(Target::System(row)),
+            }));
         }
         row = next_link(target)?;
     }
@@ -137,22 +98,4 @@ fn next_link(path: &[u8]) -> Option<u64> {
 #[cfg(not(any(test, target_os = "none")))]
 fn next_link(_: &[u8]) -> Option<u64> {
     None
-}
-
-#[cfg(test)]
-mod tests {
-    use super::descriptor;
-
-    #[test]
-    fn only_the_files_of_the_caller_are_found() {
-        let find = |path: &[u8]| descriptor(|place| path.get(place as usize).copied());
-        assert_eq!(find(b"/proc/self/fd/0\0"), Some(0));
-        assert_eq!(find(b"/proc/self/fd/1023\0"), Some(1023));
-        for path in [
-            &b"/proc/self/fd/\0"[..], b"/proc/self/fd/3/\0", b"/proc/self/fd\0", b"/proc/self/fd/3",
-            b"/proc/self/fd/4294967296\0", b"/proc/1/fd/3\0", b"proc/self/fd/3\0", b"\0", b"",
-        ] {
-            assert_eq!(find(path), None);
-        }
-    }
 }

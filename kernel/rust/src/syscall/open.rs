@@ -619,7 +619,7 @@ fn open_target(target: super::own_files::Target, flags: u32, mode: u32) -> i64 {
 #[cfg(not(test))]
 fn open_request(request: OpenRequest) -> i64 {
     use super::own_files;
-    if let Some(found) = own_files::lookup(request.path) {
+    if let Some(found) = own_files::lookup(request.dirfd, request.path) {
         const ERRNO_ELOOP: i64 = -40;
         return match found {
             Err(error) => error,

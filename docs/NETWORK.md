@@ -35,7 +35,7 @@ firmware has agreed on with the other end of the cable.
 The kernel gets its address, router and name servers with DHCP. Programs find the
 name servers in `/proc/net/pnp`, in the format of Linux; `/etc/resolv.conf` can
 be a link to that file. It is empty until there is an address. Nothing else in
-`/proc/net` exists.
+`/proc/net` exists yet; [SYS.md](SYS.md) has the rest of `/proc`.
 
 ## UDP
 

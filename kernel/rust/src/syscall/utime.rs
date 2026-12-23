@@ -90,7 +90,7 @@ fn update(dirfd: i32, path: u64, address: u64, flags: u32, layout: Layout) -> i6
         false
     };
     let follow = flags & AT_SYMLINK_NOFOLLOW == 0;
-    let open_file = if path == 0 || empty || !follow { None } else { super::own_files::lookup(path) };
+    let open_file = if path == 0 || empty || !follow { None } else { super::own_files::lookup(dirfd, path) };
     let target = match open_file {
         Some(Ok(super::own_files::Target::Disk(row))) => Ok(Some(row)),
         Some(Ok(_)) => Ok(None),

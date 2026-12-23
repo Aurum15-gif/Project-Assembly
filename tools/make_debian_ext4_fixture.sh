@@ -83,6 +83,33 @@ echo "the keyboard was not taken away"
 cat /run/window-log
 exit 1
 CHECK
+# What programs learn about themselves and others in /proc. The login test runs
+# this as an ordinary user.
+cat > "$CONTENT/etc/process-check" <<'PROCESSES'
+fail() { echo "/proc is wrong about $1"; exit 1; }
+test "$(readlink /proc/$$/exe)" = "$(readlink -f /bin/sh)" || fail "its program"
+test "$(readlink /proc/self/cwd)" = "$(pwd -P)" || fail "the working directory"
+sleep 60 3> /tmp/open-file &
+for second in 1 2 3 4 5 6 7 8 9 10; do
+    test "$(tr '\0' ' ' < /proc/$!/cmdline)" = "sleep 60 " && break
+    sleep 1
+done
+test "$(tr '\0' ' ' < /proc/$!/cmdline)" = "sleep 60 " || fail "arguments"
+test "$(readlink /proc/$!/fd/3)" = /tmp/open-file || fail "open files"
+test "$(cat /proc/$!/comm)" = sleep || fail "the name"
+grep -qx "PPid:[[:space:]]*$$" /proc/$!/status || fail "the parent"
+grep -q "^$! (sleep) [RS] $$ " /proc/$!/stat || fail "the state"
+grep -q ' r-xp .*/libc.so.6$' /proc/$!/maps || fail "memory"
+grep -q '\[stack\]$' /proc/self/maps || fail "the stack"
+test -d /proc/$!/task/$! || fail "threads"
+kill $! && wait $!
+test ! -e /proc/$! || fail "a process that has ended"
+cat /proc/1/maps 2> /dev/null && fail "what an ordinary user may see"
+grep -q '^MemTotal: *[1-9]' /proc/meminfo || fail "all memory"
+grep -q '^flags.* sse2 ' /proc/cpuinfo || fail "the processor"
+grep -q '^[^ ]* / ext4 ' /proc/mounts || fail "the disk"
+ls -l /proc/ > /tmp/listing 2>&1 || { cat /tmp/listing; fail "its own files"; }
+PROCESSES
 # A Wayland compositor shows the window of a program that keeps drawing. There
 # is no login manager and there are no virtual terminals, so it takes the devices
 # itself.

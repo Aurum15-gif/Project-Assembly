@@ -9,7 +9,7 @@
 //! it: its number is that of the process, and its entry stays until the
 //! process has ended and was collected.
 
-pub const PROCESSES: usize = 64;
+pub const PROCESSES: usize = 1024;
 pub const INIT: u32 = 1;
 const LAST_PID: u32 = 32767;
 
@@ -46,6 +46,8 @@ pub struct Process {
     /// The number of the process, which all its threads share.
     pub pid: u32,
     pub thread: u32,
+    /// Where the leader's entry most likely is in the table.
+    leader: usize,
     pub parent: u32,
     pub group: u32,
     pub session: u32,
@@ -58,6 +60,10 @@ pub struct Process {
     pub variables: u64,
     /// Another frame of the process, for the rest of its descriptor table.
     pub descriptors: u64,
+    /// A frame with the `Records` of the process's memory. Zero until needed.
+    pub records: u64,
+    /// The processor time when the thread began.
+    pub started: u64,
     /// The row of the working directory while another process runs.
     pub directory: u64,
     /// Signals for this thread alone.
@@ -138,8 +144,8 @@ impl Signals {
 
 impl Process {
     const NONE: Self = Self {
-        state: State::Free, pid: 0, thread: 0, parent: 0, group: 0, session: 0, root: 0, registers: 0,
-        variables: 0, descriptors: 0, directory: 0, own: Signals::NONE, shared: Signals::NONE,
+        state: State::Free, pid: 0, thread: 0, leader: 0, parent: 0, group: 0, session: 0, root: 0, registers: 0,
+        variables: 0, descriptors: 0, records: 0, started: 0, directory: 0, own: Signals::NONE, shared: Signals::NONE,
         exit_signal: 0, blocked: 0, real_user: 0, saved_user: 0, forgets_children: false,
         serial: 0,
     };
@@ -147,16 +153,16 @@ impl Process {
         state: State::Ready, pid: INIT, thread: INIT, group: INIT, session: INIT, ..Self::NONE
     };
 
-    fn exists(&self) -> bool {
+    pub fn exists(&self) -> bool {
         self.state != State::Free
     }
 
-    fn alive(&self) -> bool {
+    pub fn alive(&self) -> bool {
         !matches!(self.state, State::Free | State::Zombie(_) | State::Ended(_))
     }
 
     /// Whether this entry stands for a whole process.
-    fn leads(&self) -> bool {
+    pub fn leads(&self) -> bool {
         self.exists() && self.thread == self.pid
     }
 
@@ -199,6 +205,8 @@ impl Selection {
 
 pub struct Table {
     processes: [Process; PROCESSES],
+    /// The entries from this one on have not been needed yet.
+    used: usize,
     current: usize,
     last_pid: u32,
     /// Counts completed system calls. Nothing else can end a wait.
@@ -212,15 +220,34 @@ pub struct Table {
 impl Table {
     /// Unused until `reset`; all zero, so that it takes no room in the image.
     pub const EMPTY: Self =
-        Self { processes: [Process::NONE; PROCESSES], current: 0, last_pid: 0, changes: 0, sent: 0, created: 0 };
+        Self { processes: [Process::NONE; PROCESSES], used: 0, current: 0, last_pid: 0, changes: 0, sent: 0, created: 0 };
 
     /// Only the first process exists, and it is running.
     pub fn reset(&mut self) {
-        *self = Self::EMPTY;
+        // In place, as the table is too large for the stack.
+        self.processes.iter_mut().for_each(|process| *process = Process::NONE);
+        (self.used, self.current, self.changes, self.sent, self.created) = (1, 0, 0, 0, 0);
         self.last_pid = INIT;
         if let Some(first) = self.processes.first_mut() {
             *first = Process::FIRST;
         }
+    }
+
+    fn used(&self) -> &[Process] {
+        self.processes.get(..self.used).unwrap_or(&[])
+    }
+
+    fn used_mut(&mut self) -> &mut [Process] {
+        self.processes.get_mut(..self.used).unwrap_or(&mut [])
+    }
+
+    /// The place of the entry that leads this thread's process.
+    fn leader(&self, thread: &Process) -> Option<usize> {
+        let leads = |process: &Process| process.leads() && process.pid == thread.pid;
+        if self.processes.get(thread.leader).is_some_and(leads) {
+            return Some(thread.leader);
+        }
+        self.used().iter().position(leads)
     }
 
     pub fn is_ready(&self) -> bool {
@@ -240,32 +267,44 @@ impl Table {
         if pid == 0 {
             return Some(self.current());
         }
-        self.processes.iter().find(|process| process.leads() && process.pid == pid).copied()
+        self.used().iter().find(|process| process.leads() && process.pid == pid).copied()
+    }
+
+    /// The entry of a thread or of a whole process at this place in the table,
+    /// for listing them.
+    pub fn entry(&self, place: usize) -> Option<Process> {
+        self.processes.get(place).copied()
+    }
+
+    /// The entry of a thread with this number, or of a process that has ended
+    /// and was not yet collected.
+    pub fn find_listed(&self, thread: u32) -> Option<Process> {
+        self.used().iter().find(|process| process.exists() && process.thread == thread).copied()
     }
 
     /// The living thread with this number.
     pub fn find_thread(&self, thread: u32) -> Option<Process> {
-        self.processes.iter().find(|process| process.alive() && process.thread == thread).copied()
+        self.used().iter().find(|process| process.alive() && process.thread == thread).copied()
     }
 
     /// Threads that are not running now but may run again.
     pub fn parked(&self) -> impl Iterator<Item = &Process> {
         let current = self.current;
-        self.processes.iter().enumerate()
+        self.used().iter().enumerate()
             .filter(move |(index, process)| *index != current && process.alive())
             .map(|(_, process)| process)
     }
 
     /// A group or session keeps its number in use after its leader has gone.
     fn pid_in_use(&self, pid: u32) -> bool {
-        self.processes.iter().any(|process| {
+        self.used().iter().any(|process| {
             process.exists()
                 && [process.pid, process.thread, process.group, process.session].contains(&pid)
         })
     }
 
     pub fn has_room(&self) -> bool {
-        self.processes.iter().any(|process| !process.exists())
+        self.used < PROCESSES || self.used().iter().any(|process| !process.exists())
     }
 
     /// Add a child of the running process and return its pid. The caller
@@ -282,16 +321,19 @@ impl Table {
             }
         }
         let is_thread = child.pid == parent.pid;
+        let leader = self.leader(&parent).unwrap_or(0);
         let serial = if is_thread { parent.serial } else { self.created.wrapping_add(1) };
-        let slot = self.processes.iter_mut().find(|process| !process.exists())?;
+        let place = self.used().iter().position(|process| !process.exists()).unwrap_or(self.used);
+        let slot = self.processes.get_mut(place)?;
         *slot = Process {
-            state: State::Ready, thread: pid, group: parent.group, session: parent.session, serial,
+            state: State::Ready, thread: pid, leader: if is_thread { leader } else { place }, group: parent.group, session: parent.session, serial,
             ..if is_thread {
                 Process { parent: parent.parent, ..child }
             } else {
                 Process { pid, parent: parent.pid, ..child }
             }
         };
+        self.used = self.used.max(place + 1);
         self.last_pid = pid;
         if !is_thread {
             self.created = serial;
@@ -303,7 +345,7 @@ impl Table {
     /// continues.
     pub fn return_memory(&mut self) {
         let borrower = self.current().pid;
-        for process in &mut self.processes {
+        for process in self.used_mut() {
             if process.state == State::Lent(borrower) {
                 process.state = State::Ready;
             }
@@ -313,7 +355,7 @@ impl Table {
     /// Whether another process still uses this memory.
     pub fn memory_in_use(&self, root: u64) -> bool {
         let own = self.current().pid;
-        self.processes.iter().any(|process| process.alive() && process.pid != own && process.root == root)
+        self.used().iter().any(|process| process.alive() && process.pid != own && process.root == root)
     }
 
     /// Whether the running process has other living threads.
@@ -327,7 +369,7 @@ impl Table {
     pub fn remove_other_thread(&mut self) -> Option<Process> {
         let own = self.current().pid;
         let current = self.current;
-        let (_, process) = self.processes.iter_mut().enumerate()
+        let (_, process) = self.used_mut().iter_mut().enumerate()
             .find(|(index, process)| *index != current && process.alive() && process.pid == own)?;
         let removed = *process;
         if process.leads() {
@@ -366,7 +408,7 @@ impl Table {
             return;
         }
         let mut shared = Signals::NONE;
-        for process in &mut self.processes {
+        for process in self.used_mut() {
             if process.leads() && process.pid == own.pid {
                 shared = process.shared;
                 *process = Process::NONE;
@@ -381,10 +423,10 @@ impl Table {
     /// Remove a living thread, to clear the table when the first process has
     /// ended. Says also whether its memory and its process have other users.
     pub fn take_any(&mut self) -> Option<(Process, bool, bool)> {
-        let slot = self.processes.iter_mut().find(|process| process.alive())?;
+        let slot = self.used_mut().iter_mut().find(|process| process.alive())?;
         let taken = core::mem::replace(slot, Process::NONE);
         let others = |same: fn(&Process, &Process) -> bool| {
-            self.processes.iter().any(|process| process.alive() && same(process, &taken))
+            self.used().iter().any(|process| process.alive() && same(process, &taken))
         };
         Some((taken, others(|a, b| a.root == b.root), others(|a, b| a.pid == b.pid)))
     }
@@ -392,7 +434,7 @@ impl Table {
     /// Let all threads of the running process know what they have in common.
     pub fn publish(&mut self) {
         let own = self.current();
-        for process in self.processes.iter_mut().filter(|process| process.exists()) {
+        for process in self.used_mut().iter_mut().filter(|process| process.exists()) {
             if process.pid == own.pid {
                 process.directory = own.directory;
                 process.real_user = own.real_user;
@@ -408,7 +450,7 @@ impl Table {
         let ended = self.current().pid;
         self.return_memory();
         self.leave_zombie(status);
-        for index in 0..PROCESSES {
+        for index in 0..self.used {
             let Some(process) = self.processes.get_mut(index) else { continue };
             if process.exists() && process.parent == ended {
                 process.parent = INIT;
@@ -416,7 +458,7 @@ impl Table {
                 self.tell_parent(index);
             }
         }
-        if let Some(leader) = self.processes.iter().position(|process| process.leads() && process.pid == ended) {
+        if let Some(leader) = self.used().iter().position(|process| process.leads() && process.pid == ended) {
             self.tell_parent(leader);
         }
         self.changes = self.changes.wrapping_add(1);
@@ -428,7 +470,7 @@ impl Table {
         if let Some(process) = self.current_mut() {
             *process = if own.leads() { own } else { Process::NONE };
         }
-        for process in &mut self.processes {
+        for process in self.used_mut() {
             if process.leads() && process.pid == own.pid {
                 process.state = State::Zombie(status);
                 process.real_user = own.real_user;
@@ -443,7 +485,7 @@ impl Table {
         let State::Zombie(status) = child.state else { return };
         let mut forget = false;
         self.sent = self.sent.wrapping_add(1);
-        for parent in self.processes.iter_mut().filter(|process| process.leads_living()) {
+        for parent in self.used_mut().iter_mut().filter(|process| process.leads_living()) {
             if parent.pid == child.parent {
                 forget = parent.forgets_children && child.exit_signal == SIGCHLD;
                 parent.shared.post(child.exit_signal, Sender::child(&child, status));
@@ -463,7 +505,7 @@ impl Table {
         let caller = self.current().pid;
         let one_thread = matches!(receivers, Selection::Thread(_));
         let mut result = ESRCH;
-        for process in self.processes.iter_mut() {
+        for process in self.used_mut().iter_mut() {
             if !(if one_thread { process.alive() } else { process.leads() }) {
                 continue;
             }
@@ -492,7 +534,7 @@ impl Table {
 
     /// The signals that wait for this thread, blocked or not.
     fn signals_for(&self, thread: &Process) -> u64 {
-        let leader = self.processes.iter().find(|process| process.leads() && process.pid == thread.pid);
+        let leader = self.leader(thread).and_then(|place| self.processes.get(place));
         thread.own.pending | leader.map_or(0, |leader| leader.shared.pending)
     }
 
@@ -508,15 +550,15 @@ impl Table {
         if let Some(taken) = process.own.take(wanted) {
             return Some(taken);
         }
-        self.processes.iter_mut().find(|process| process.leads() && process.pid == pid)?
+        self.used_mut().iter_mut().find(|process| process.leads() && process.pid == pid)?
             .shared.take(wanted)
     }
 
     /// Wake up to `count` threads that wait for one of these bits of a futex.
     pub fn wake(&mut self, futex: u64, bits: u32, count: u32) -> u32 {
         let mut woken = 0;
-        for step in 1..=PROCESSES {
-            let index = (self.current + step) % PROCESSES;
+        for step in 1..=self.used {
+            let Some(index) = (self.current + step).checked_rem(self.used) else { break };
             let Some(process) = self.processes.get_mut(index).filter(|_| woken < count) else { break };
             if matches!(process.state, State::Futex(at, wanted, _) if at == futex && wanted & bits != 0) {
                 process.state = State::Woken;
@@ -529,7 +571,7 @@ impl Table {
     /// Let up to `count` threads that wait for one futex wait for another.
     pub fn requeue(&mut self, from: u64, to: u64, count: u32) -> u32 {
         let mut moved = 0;
-        for process in &mut self.processes {
+        for process in self.used_mut() {
             if let State::Futex(at, bits, until) = process.state {
                 if at == from && moved < count {
                     process.state = State::Futex(to, bits, until);
@@ -546,8 +588,8 @@ impl Table {
     /// may have to go on sleeping. After `Futex` nobody has woken it: its time
     /// is over or a signal has come.
     pub fn switch(&mut self, now: u64) -> Option<State> {
-        for step in 1..=PROCESSES {
-            let index = (self.current + step) % PROCESSES;
+        for step in 1..=self.used {
+            let Some(index) = (self.current + step).checked_rem(self.used) else { break };
             let Some(&thread) = self.processes.get(index) else { continue };
             let signalled = matches!(thread.state, State::Sleeping(..) | State::Futex(..))
                 && self.signals_for(&thread) & !thread.blocked != 0;
@@ -572,7 +614,7 @@ impl Table {
     pub fn wait(&mut self, children: Selection, collect: bool) -> Result<Option<(u32, u32)>, i64> {
         let parent = self.current().pid;
         let mut any = false;
-        for process in &mut self.processes {
+        for process in self.used_mut() {
             if !process.leads() || process.parent != parent || !children.include(process) {
                 continue;
             }
@@ -600,13 +642,13 @@ impl Table {
             return ESRCH;
         };
         let group = if group == 0 { target.pid } else { group as u32 };
-        let joinable = group == target.pid || self.processes.iter().any(|process| {
+        let joinable = group == target.pid || self.used().iter().any(|process| {
             process.exists() && process.group == group && process.session == target.session
         });
         if target.session == target.pid || target.session != caller.session || !joinable {
             return EPERM;
         }
-        for process in self.processes.iter_mut().filter(|process| process.exists()) {
+        for process in self.used_mut().iter_mut().filter(|process| process.exists()) {
             if process.pid == target.pid {
                 process.group = group;
             }
@@ -616,17 +658,17 @@ impl Table {
 
     /// The session a process group belongs to.
     pub fn session_of_group(&self, group: u32) -> Option<u32> {
-        self.processes.iter().find(|process| process.exists() && process.group == group)
+        self.used().iter().find(|process| process.exists() && process.group == group)
             .map(|process| process.session)
     }
 
     /// `setsid`: the caller leads a new session and a new group.
     pub fn new_session(&mut self) -> i64 {
         let pid = self.current().pid;
-        if self.processes.iter().any(|process| process.exists() && process.group == pid) {
+        if self.used().iter().any(|process| process.exists() && process.group == pid) {
             return EPERM;
         }
-        for process in self.processes.iter_mut().filter(|process| process.pid == pid) {
+        for process in self.used_mut().iter_mut().filter(|process| process.pid == pid) {
             process.group = pid;
             process.session = pid;
         }

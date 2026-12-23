@@ -331,6 +331,26 @@ pub unsafe fn plan_stack(args: &ExecArgs, base: u64, top: u64) -> Result<StackFr
     layout(&Extent { base, top, pages: 0, physical: 0 }, args, strings).map(StackFrame)
 }
 
+/// Where the arguments and the environment end up on a stack with this top,
+/// each as the first address and the one after the last.
+///
+/// # Safety
+/// As for [`plan_stack`].
+#[cfg(target_os = "none")]
+pub unsafe fn texts(args: &ExecArgs, top: u64) -> [(u64, u64); 2] {
+    let (mut arguments, mut environment) = (0, 0);
+    // SAFETY: forwarded. Strings that do not fit leave everything empty.
+    let name = unsafe {
+        let measured = measure(args.argv, args.argc, &mut arguments)
+            .and_then(|()| measure(args.envp, args.envc, &mut environment));
+        measured.and_then(|()| string_length(args.execfn))
+    };
+    let Ok(name) = name else { return [(0, 0); 2] };
+    let end = top - 8 - (name + 1);
+    let middle = end - environment;
+    [(middle - arguments, middle), (middle, end)]
+}
+
 /// Write a planned frame to the stack of the active address space; returns
 /// the entry stack pointer.
 ///

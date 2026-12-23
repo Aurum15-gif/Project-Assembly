@@ -2,7 +2,7 @@
 
 const ROOT_INODE: u32 = 2;
 const MAX_DEPTH: usize = 128;
-const PATH_MAX: usize = 4096;
+pub(super) const PATH_MAX: usize = 4096;
 const NAME_MAX: usize = 255;
 
 const ENOENT: i64 = -2;
@@ -167,6 +167,18 @@ fn kernel_canonical_name(row: u64, output: &mut [u8; NAME_MAX]) -> Option<usize>
         core::ptr::copy_nonoverlapping(name_address as *const u8, output.as_mut_ptr(), length);
     }
     Some(length)
+}
+
+/// The absolute path of a row, unless its name is gone.
+#[cfg(target_os = "none")]
+pub(super) fn path_of(row: u64, path: &mut [u8; PATH_MAX]) -> Option<&[u8]> {
+    let (start, length) = build_path(row, path, kernel_row_info, kernel_canonical_name).ok()?;
+    path.get(start..start.checked_add(length)?.checked_sub(1)?)
+}
+
+#[cfg(target_os = "none")]
+pub(super) fn inode_of(row: u64) -> u32 {
+    kernel_row_info(row).map_or(0, |info| info.inode)
 }
 
 #[cfg(target_os = "none")]

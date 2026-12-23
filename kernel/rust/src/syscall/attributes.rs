@@ -40,7 +40,7 @@ fn apply(dirfd: i32, path: Option<u64>, flags: u32, change: AttributeChange) -> 
         _ => false,
     };
     let follow = flags & AT_SYMLINK_NOFOLLOW == 0;
-    if let Some(found) = path.filter(|_| !empty && follow).and_then(own_files::lookup) {
+    if let Some(found) = path.filter(|_| !empty && follow).and_then(|path| own_files::lookup(dirfd, path)) {
         return match found? {
             Target::Device(node) => node.change(change),
             Target::System(_) => Err(EPERM),

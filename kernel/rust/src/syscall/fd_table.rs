@@ -330,6 +330,25 @@ pub extern "sysv64" fn kernel_user_fd_state_impl(fd: u64) -> u32 {
     u32::from(decode_state(fd, stored)) | u32::from(high) << 8
 }
 
+/// The same for a descriptor of any living process.
+#[cfg(target_os = "none")]
+pub(super) fn state_of(process: &crate::process::Process, fd: u32) -> u32 {
+    use crate::process::kernel as processes;
+    if process.pid == processes::running().pid {
+        return kernel_user_fd_state_impl(u64::from(fd));
+    }
+    if fd as usize >= NOFILE_LIMIT || process.descriptors == 0 {
+        return 0;
+    }
+    // SAFETY: the table holds one plain byte for each descriptor.
+    let stored = unsafe { processes::variable::<u8>(process, fd_table_pointer() as u64 + u64::from(fd)) };
+    // SAFETY: the other bytes of a process that does not run are in this frame.
+    let high = unsafe {
+        (crate::mm::user_memory::kernel::alias(process.descriptors) as *const u8).add(fd as usize).read()
+    };
+    stored.map_or(0, |stored| u32::from(decode_state(u64::from(fd), stored)) | u32::from(high) << 8)
+}
+
 /// `kernel_user_fd_store(RDI=fd, ESI=state)`; out-of-range stores are ignored.
 #[no_mangle]
 pub extern "sysv64" fn kernel_user_fd_store_impl(fd: u64, state: u32) {

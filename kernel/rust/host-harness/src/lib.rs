@@ -72,6 +72,8 @@ mod sockets;
 mod inotify;
 #[path = "../../src/syscall/own_files.rs"]
 mod own_files;
+#[path = "../../src/syscall/proc_files.rs"]
+mod proc_files;
 #[path = "../../src/syscall/eventfd.rs"]
 pub mod eventfd;
 #[path = "../../src/syscall/open.rs"]

@@ -12134,15 +12134,15 @@ class RustClockEntryTests(unittest.TestCase):
         return self.dispatch(frame, 0, hz, self.epoch, self.zone, caps)
 
     def test_resolution_and_clock_selection_before_buffer_validation(self):
-        for clock in (0, 1, 4, 7):
+        for clock in (0, 1, 4, 5, 6, 7):
             with self.subTest(clock=clock):
                 self.assertEqual(self.call(LINUX_SYS_CLOCK_GETRES, clock, 0, hz=0), 0)
                 self.assertEqual(self.call(LINUX_SYS_CLOCK_GETRES, clock, self.ptr), 0)
                 self.assertEqual(struct.unpack_from("<QQ", self.storage, 1), (0, 1))
                 self.assertEqual(self.call(LINUX_SYS_CLOCK_GETTIME, clock, self.ptr), 0)
                 self.assertEqual(struct.unpack_from("<Q", self.storage, 1)[0],
-                                 self.epoch.value if clock == 0 else 0)
-        for clock in (2, 3, 5, 6, 8, 1 << 32):
+                                 self.epoch.value if clock in (0, 5) else 0)
+        for clock in (2, 3, 8, 1 << 32):
             self.assertEqual(self.call(LINUX_SYS_CLOCK_GETRES, clock, 1), -22)
             self.assertEqual(self.call(LINUX_SYS_CLOCK_GETTIME, clock, 1), -22)
         self.assertEqual(self.call(LINUX_SYS_CLOCK_GETTIME, 0, 1, hz=0), -22)

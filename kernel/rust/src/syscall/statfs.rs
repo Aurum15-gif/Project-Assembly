@@ -13,6 +13,7 @@ const PAGE: u64 = 4096;
 /// The numbers by which programs know the filesystems.
 const DISK: u64 = 0xEF53;
 const SYSTEM_FILES: u64 = 0x6265_6572;
+const PROCESS_FILES: u64 = 0x9FA0;
 const DEVICE_FILES: u64 = 0x0102_1994;
 const PIPES: u64 = 0x5049_5045;
 const SOCKETS: u64 = 0x534F_434B;
@@ -23,7 +24,7 @@ pub fn of_path(path: u64, output: u64) -> i64 {
     let kind = if path == 0 {
         Err(EFAULT)
     } else if let Some(found) = system_files::lookup(AT_FDCWD, path, true) {
-        found.map(|_| SYSTEM_FILES)
+        found.map(system_kind)
     } else if devices::lookup(AT_FDCWD, path).is_some() {
         Ok(DEVICE_FILES)
     } else {
@@ -32,6 +33,11 @@ pub fn of_path(path: u64, output: u64) -> i64 {
         unsafe { metadata_target(AT_FDCWD, path, false, true) }.map(|_| DISK)
     };
     kind.and_then(|kind| store(kind, output)).err().unwrap_or(0)
+}
+
+/// `/sys` or `/proc`.
+fn system_kind(row: usize) -> u64 {
+    if system_files::file_system(row) == 2 { PROCESS_FILES } else { SYSTEM_FILES }
 }
 
 pub fn of_descriptor(fd: u32, output: u64) -> i64 {
@@ -52,8 +58,8 @@ fn kind_of(fd: u32) -> Result<u64, i64> {
         || event_files::directory(state).is_some()
         || event_files::is_screen(state)
         || event_files::named_device(state).is_some();
-    Ok(if event_files::system_file(state).is_some() {
-        SYSTEM_FILES
+    Ok(if let Some((row, _)) = event_files::system_file(state) {
+        system_kind(row)
     } else if has(fd_table::FD_SOCKET) {
         SOCKETS
     } else if !is_device && has(fd_table::FD_EVENTFD) {

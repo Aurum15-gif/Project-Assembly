@@ -332,7 +332,7 @@ mod calls {
             return Err(EFAULT);
         }
         let follow = mask & DO_NOT_FOLLOW == 0;
-        let open_file = if follow { own_files::lookup(path).transpose()? } else { None };
+        let open_file = if follow { own_files::lookup(ext4_path::AT_FDCWD, path).transpose()? } else { None };
         let (place, is_directory) = if let Some(file) = open_file {
             match file {
                 own_files::Target::Device(node) => {
