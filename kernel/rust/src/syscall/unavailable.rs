@@ -243,8 +243,9 @@ fn clone_flags(flags: u32) -> Result<(), i64> {
     const SIGHAND: u32 = 0x800;
     const THREAD: u32 = 0x10000;
     const NEWNS_OR_NEWUSER: u32 = 0x1002_0000;
+    const NEWUSER_OR_NEWPID: u32 = 0x3000_0000;
     let has = |bits| flags & bits != 0;
-    require(!has(THREAD) || has(SIGHAND), EINVAL)?;
+    require(!has(THREAD) || has(SIGHAND) && !has(NEWUSER_OR_NEWPID), EINVAL)?;
     require(!has(SIGHAND) || has(VM), EINVAL)?;
     require(!has(FS) || !has(NEWNS_OR_NEWUSER), EINVAL)
 }

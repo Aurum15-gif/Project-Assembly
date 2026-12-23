@@ -396,6 +396,27 @@ pub fn uses_namespace(users: u32) -> bool {
     table().uses_namespace(users)
 }
 
+/// The namespace of processes that the running one is in.
+pub fn own_space() -> u32 {
+    table().current().space
+}
+
+/// Whether the running process is the first one of a namespace that began later.
+pub fn leads_space() -> bool {
+    let table = table();
+    table.leads_space(&table.current())
+}
+
+/// See `Table::has_ended`.
+pub fn has_ended(process: &Process) -> bool {
+    table().has_ended(process)
+}
+
+/// See `Table::add_space`.
+pub fn add_space(number: u32) -> Result<(), i64> {
+    table().add_space(number, |space| space == namespaces::own().processes)
+}
+
 /// See `Table::has_other_threads`.
 pub fn has_other_threads() -> bool {
     table().has_other_threads()
@@ -998,12 +1019,14 @@ fn act_on_signals(table: &mut Table, frame: &mut IrqFrame, state: &mut State) ->
         return None;
     }
     loop {
-        let first = table.current().pid == INIT;
+        let own = table.current();
+        let first = own.pid == INIT;
         let (signal, sender) = table.take_signal(!signal_state::blocked())?;
         let action = match signal_state::response(signal) {
             signal_state::Response::Ignore => continue,
-            // Nothing ends the first process but itself.
-            signal_state::Response::End if first => continue,
+            // Nothing ends the first process but itself. That of a namespace can be
+            // killed, but only from outside.
+            signal_state::Response::End if first || signal != spaces::SIGKILL && table.leads_space(&own) => continue,
             signal_state::Response::End => return Some(signal),
             signal_state::Response::Run(action) => action,
         };
@@ -1216,7 +1239,7 @@ fn end(table: &mut Table, running: &Process, status: u32) {
     threads::end_others(table);
     itimer::stop(running.pid);
     // Other processes may share the memory of these locks.
-    threads::give_up_locks(table, running.thread);
+    threads::give_up_locks(table, running);
     for fd in 0..fd_table::NOFILE_LIMIT as u64 {
         fd_table::kernel_user_fd_release_impl(fd);
     }
@@ -1263,7 +1286,7 @@ const CLONE_CHILD_SETTID: u64 = 0x100_0000;
 /// The low byte is the signal for the parent; the others change nothing for
 /// a new process or are hints.
 const CLONE_ACCEPTED: u64 = CLONE_SIGNAL | CLONE_VM | CLONE_FS | CLONE_VFORK | CLONE_SETTLS | CLONE_PARENT_SETTID
-    | CLONE_CHILD_CLEARTID | CLONE_CHILD_SETTID | NEW_USERS | NEW_NETWORK | NEW_IPC;
+    | CLONE_CHILD_CLEARTID | CLONE_CHILD_SETTID | NEW_USERS | NEW_NETWORK | NEW_IPC | NEW_PROCESSES;
 
 /// `fork`, `vfork` and `clone`.
 pub fn create(frame: &IrqFrame) -> i64 {
@@ -1275,10 +1298,8 @@ pub fn create(frame: &IrqFrame) -> i64 {
     let thread = flags & CLONE_THREAD != 0;
     // Processes can share memory only while the parent waits for the child.
     let possible = if thread {
-        flags & !(CLONE_ACCEPTED | CLONE_THREAD_ACCEPTED) == 0 && flags & (NEW_USERS | NEW_NETWORK | NEW_IPC) == 0
+        flags & !(CLONE_ACCEPTED | CLONE_THREAD_ACCEPTED) == 0 && flags & (NEW_USERS | NEW_NETWORK | NEW_IPC | NEW_PROCESSES) == 0
             && flags & (CLONE_THREAD_SHARES | CLONE_VFORK) == CLONE_THREAD_SHARES
-    } else if flags & NEW_PROCESSES != 0 {
-        return EINVAL;
     } else {
         flags & !CLONE_ACCEPTED == 0 && flags & (CLONE_VM | CLONE_VFORK) != CLONE_VM
             // With its new rights the child could change the root of its parent.
@@ -1294,8 +1315,8 @@ pub fn create(frame: &IrqFrame) -> i64 {
         return EFAULT;
     }
     let own_namespaces = namespaces::own();
-    if !thread && own_namespaces.ends_processes {
-        return ENOMEM;
+    if thread && own_namespaces.processes != own_space() {
+        return EINVAL;
     }
     let child_namespaces = match namespace::new_namespaces(flags) {
         Ok(new) => new,
@@ -1304,6 +1325,9 @@ pub fn create(frame: &IrqFrame) -> i64 {
     let table = table();
     if !table.has_room() {
         return EAGAIN;
+    }
+    if !table.takes_processes(child_namespaces.processes) {
+        return ENOMEM;
     }
     if !prepare_to_switch(table) {
         return ENOMEM;
@@ -1389,12 +1413,13 @@ pub fn create(frame: &IrqFrame) -> i64 {
 
     if flags & CLONE_CHILD_SETTID != 0 {
         // As on Linux, a bad address is ignored.
-        memory::write_word(child.root, child_tid, pid);
+        let space = if thread { own.space } else { child_namespaces.processes };
+        memory::write_word(child.root, child_tid, table.shown_in(pid, space));
     }
     // The process shares its frames now, so it may need a new one to write to.
     if flags & CLONE_PARENT_SETTID != 0 && kernel_user_range_writable(parent_tid, 4) != 0 {
         // SAFETY: just checked.
-        unsafe { (parent_tid as *mut u32).write_unaligned(pid) };
+        unsafe { (parent_tid as *mut u32).write_unaligned(table.shown(pid)) };
     }
     if flags & CLONE_VFORK != 0 {
         request(Request::Lend(pid));
@@ -1463,8 +1488,9 @@ pub fn wait4(pid: i32, status: u64, options: u32, usage: u64) -> i64 {
     if usage != 0 {
         clear(usage, RUSAGE_BYTES);
     }
+    let shown = table.shown(found.0);
     let _ = table.wait(Selection::Pid(found.0), true);
-    i64::from(found.0)
+    i64::from(shown)
 }
 
 /// `waitid`, after its options were checked. `info` receives a `siginfo_t`.
@@ -1502,7 +1528,7 @@ pub fn waitid(kind: u32, id: u32, info: u64, options: u32, usage: u64) -> i64 {
             let signal = status & 0x7f;
             let (code, value) =
                 if signal == 0 { (CLD_EXITED, status >> 8) } else { (CLD_KILLED, signal) };
-            for (offset, word) in [(0, SIGCHLD), (8, code), (16, pid), (24, value)] {
+            for (offset, word) in [(0, SIGCHLD), (8, code), (16, table.shown(pid)), (24, value)] {
                 // SAFETY: inside the record checked above.
                 unsafe { (info.wrapping_add(offset) as *mut u32).write_unaligned(word) };
             }

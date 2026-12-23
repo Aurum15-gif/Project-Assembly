@@ -81,9 +81,10 @@ counts and aggregate lengths return `EINVAL`; non-current PIDs return
 
 `rseq` registers and unregisters with its alignment and length checks.
 
-A program can leave the users, the network and the System V memory of the computer for
-its own, as an ordinary user too ([docs/PROGRAMS.md](docs/PROGRAMS.md)). `setns` cannot
-join such a namespace: it returns EINVAL, or EBADF for a closed descriptor.
+A program can leave the users, the processes, the network and the System V memory of the
+computer for its own, as an ordinary user too ([docs/PROGRAMS.md](docs/PROGRAMS.md)).
+`setns` cannot join such a namespace: it returns EINVAL, or EBADF for a closed
+descriptor.
 
 `set_robust_list` and `get_robust_list` work for the current task.
 
@@ -453,17 +454,20 @@ Both tests also record a USB microphone that they provide themselves, the second
 A page in Firefox plays its sound through PipeWire.
 The udev service knows the sound card. It has not been tried with the ROG Pelta.
 
-Missing: names
-that one thread gives another (`/proc/self/task/*/comm`); the volume of the device; and
-microphones that do not offer 48000 frames a second with 16 bits. There is no driver for
-QEMU's virtio-sound, because its USB sound card tests the driver that the target PC needs.
+Missing: names that one thread gives another (`/proc/self/task/*/comm`); the volume of the
+device; and microphones that do not offer 48000 frames a second with 16 bits. There is no
+driver for QEMU's virtio-sound, because its USB sound card tests the driver that the
+target PC needs.
 
 **Test:** Firefox plays a test tone on QEMU's USB sound card, then on the Pelta.
 
 ### 6. Discord
 
-Its sandbox needs namespaces of processes (`CLONE_NEWPID`), which the kernel does not
-have yet.
+Its sandbox needs namespaces of users, processes and the network, which work
+([docs/PROGRAMS.md](docs/PROGRAMS.md)). No program made with Electron has been tried.
+
+Missing: a parent-death signal and a subreaper (`prctl`) are remembered but do nothing
+yet.
 
 **Test:** Discord (Electron) reaches its login screen.
 

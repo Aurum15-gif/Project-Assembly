@@ -289,7 +289,7 @@ mod kernel {
                     request = Request {
                         kind: if other.alone { WRITE } else { READ }, whence: 0, start: other.start as i64,
                         length: if other.end == FOREVER { 0 } else { (other.end - other.start) as i64 },
-                        process: if let Owner::Process(process) = other.owner { process as i32 } else { -1 },
+                        process: if let Owner::Process(process) = other.owner { super::super::task_identity::shown(process) as i32 } else { -1 },
                     };
                 }
             }

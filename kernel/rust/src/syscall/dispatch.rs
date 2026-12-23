@@ -14,6 +14,24 @@ const ENOSYS: i64 = -38;
 /// A completed syscall updates RAX. An exit supplies the status in RDI.
 #[no_mangle]
 pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
+    if !task::has_other_numbers() {
+        return dispatch(frame);
+    }
+    let call = frame.rax;
+    let old = task::replace_numbers(frame, task::known);
+    let result = dispatch(frame);
+    if result == COMPLETED {
+        if let Some(old) = old {
+            [frame.rdi, frame.rsi] = old;
+        }
+        if task::returns_number(call) && (frame.rax as i64) > 0 {
+            frame.rax = task::shown(frame.rax as u32).into();
+        }
+    }
+    result
+}
+
+fn dispatch(frame: &mut IrqFrame) -> u32 {
     let (a, b, c) = (frame.rdi, frame.rsi, frame.rdx);
     const EBADF: i64 = -9;
     let result = match frame.rax {

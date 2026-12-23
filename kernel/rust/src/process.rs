@@ -10,6 +10,7 @@
 //! process has ended and was collected.
 
 use schedule::{Budget, Limits, Schedule};
+use spaces::Spaces;
 use crate::mm::user_memory::Word;
 use crate::namespaces::{self, Kind, Namespaces};
 use crate::syscall::places::Place;
@@ -102,6 +103,11 @@ pub struct Process {
     pub parent: u32,
     pub group: u32,
     pub session: u32,
+    /// The namespace of processes that it is in, and those of the leaders of its
+    /// group and session.
+    pub space: u32,
+    group_space: u32,
+    session_space: u32,
     /// Page-table root.
     pub root: u64,
     /// Frames holding what belongs to the thread and the kernel variables of
@@ -165,9 +171,13 @@ impl Sender {
         Self { code, pid: process.pid, uid: process.real_user, status }
     }
 
-    /// The same with the number of the user that the receiver knows.
-    fn shown_to(self, receiver: &Process) -> Self {
-        Self { uid: namespaces::shown_to(receiver.namespaces.users, Kind::User, self.uid), ..self }
+    /// The same with the numbers that the receiver knows, of the user and of the
+    /// process, which is in this namespace.
+    fn shown_to(self, receiver: &Process, space: u32, spaces: &Spaces) -> Self {
+        Self {
+            pid: spaces.shown(self.pid, space, receiver.space),
+            uid: namespaces::shown_to(receiver.namespaces.users, Kind::User, self.uid), ..self
+        }
     }
 }
 
@@ -212,7 +222,7 @@ impl Process {
     const NONE: Self = Self {
         state: State::Free, awaited: Awaited::Anything, time: 0,
         schedule: Schedule { policy: 0, priority: 0, nice: 0, resets: false },
-        limits: Limits { nice: [0; 2], priority: [0; 2] }, pid: 0, thread: 0, leader: 0, parent: 0, group: 0, session: 0, root: 0, registers: 0,
+        limits: Limits { nice: [0; 2], priority: [0; 2] }, pid: 0, thread: 0, leader: 0, parent: 0, group: 0, session: 0, space: 0, group_space: 0, session_space: 0, root: 0, registers: 0,
         variables: 0, descriptors: 0, records: 0, started: 0, directory: 0, top: 0, view: 0, own: Signals::NONE, shared: Signals::NONE,
         exit_signal: 0, blocked: 0, real_user: 0, saved_user: 0, forgets_children: false,
         namespaces: Namespaces::FIRST,
@@ -274,6 +284,7 @@ impl Selection {
 
 pub struct Table {
     processes: [Process; PROCESSES],
+    spaces: Spaces,
     /// The entries from this one on have not been needed yet.
     used: usize,
     current: usize,
@@ -293,7 +304,7 @@ pub struct Table {
 impl Table {
     /// Unused until `reset`; all zero, so that it takes no room in the image.
     pub const EMPTY: Self =
-        Self { processes: [Process::NONE; PROCESSES], used: 0, current: 0, level: 0, real_time: Budget::NEW, last_pid: 0, changes: 0, sent: 0, created: 0 };
+        Self { processes: [Process::NONE; PROCESSES], spaces: Spaces::NONE, used: 0, current: 0, level: 0, real_time: Budget::NEW, last_pid: 0, changes: 0, sent: 0, created: 0 };
 
     /// Only the first process exists, and it is running.
     pub fn reset(&mut self) {
@@ -302,6 +313,7 @@ impl Table {
         (self.used, self.current, self.changes, self.sent, self.created) = (1, 0, 0, 0, 0);
         (self.level, self.real_time) = (0, Budget::NEW);
         self.last_pid = INIT;
+        self.spaces = Spaces::NONE;
         if let Some(first) = self.processes.first_mut() {
             *first = Process::FIRST;
         }
@@ -397,12 +409,14 @@ impl Table {
         }
         let is_thread = child.pid == parent.pid;
         let leader = self.leader(&parent).unwrap_or(0);
+        let space = if is_thread { parent.space } else { child.namespaces.processes };
         let serial = if is_thread { parent.serial } else { self.created.wrapping_add(1) };
         let place = self.used().iter().position(|process| !process.exists()).unwrap_or(self.used);
         let slot = self.processes.get_mut(place)?;
         *slot = Process {
             state: State::Ready, time: parent.time, schedule: parent.schedule.for_child(), limits: parent.limits,
             thread: pid, leader: if is_thread { leader } else { place }, group: parent.group, session: parent.session, serial,
+            space, group_space: parent.group_space, session_space: parent.session_space,
             filter: parent.filter, no_new_privs: parent.no_new_privs, view: if is_thread { parent.view } else { serial },
             ..if is_thread {
                 Process { parent: parent.parent, ..child }
@@ -413,6 +427,7 @@ impl Table {
         self.used = self.used.max(place + 1);
         self.last_pid = pid;
         if !is_thread {
+            self.enter_space(space, pid);
             self.created = serial;
         }
         Some(pid)
@@ -576,13 +591,16 @@ impl Table {
     /// End the running process, whose other threads are gone. Its children go
     /// to the first process, and a parent that lent it memory continues.
     pub fn end_current(&mut self, status: u32) {
-        let ended = self.current().pid;
+        let own = self.current();
+        let ended = own.pid;
         self.return_memory();
         self.leave_zombie(status);
+        self.end_space(&own);
+        let parent = self.new_parent(&own);
         for index in 0..self.used {
             let Some(process) = self.processes.get_mut(index) else { continue };
             if process.exists() && process.parent == ended {
-                process.parent = INIT;
+                process.parent = parent;
                 process.exit_signal = SIGCHLD;
                 self.tell_parent(index);
             }
@@ -590,6 +608,7 @@ impl Table {
         if let Some(leader) = self.used().iter().position(|process| process.leads() && process.pid == ended) {
             self.tell_parent(leader);
         }
+        self.finish_spaces(&own);
         self.changes = self.changes.wrapping_add(1);
     }
 
@@ -612,12 +631,16 @@ impl Table {
     fn tell_parent(&mut self, index: usize) {
         let Some(&child) = self.processes.get(index) else { return };
         let State::Zombie(status) = child.state else { return };
-        let mut forget = false;
+        if !self.has_ended(&child) {
+            return;
+        }
+        let mut forget = child.parent == 0 && child.pid != INIT;
         self.sent = self.sent.wrapping_add(1);
-        for parent in self.used_mut().iter_mut().filter(|process| process.leads_living()) {
+        let spaces = &self.spaces;
+        for parent in self.processes.iter_mut().filter(|process| process.leads_living()) {
             if parent.pid == child.parent {
                 forget = parent.forgets_children && child.exit_signal == SIGCHLD;
-                parent.shared.post(child.exit_signal, Sender::child(&child, status).shown_to(parent));
+                parent.shared.post(child.exit_signal, Sender::child(&child, status).shown_to(parent, child.space, spaces));
             }
         }
         if let (true, Some(process)) = (forget, self.processes.get_mut(index)) {
@@ -626,20 +649,20 @@ impl Table {
     }
 
     /// Send a signal, or only look for its receivers if it is zero. Everybody
-    /// means neither the first process nor the caller.
+    /// means neither the first process nor the caller, nor whom the caller does not see.
     pub fn send(
         &mut self, receivers: Selection, signal: u32, sender: Sender,
         allowed: impl Fn(&Process) -> bool,
     ) -> i64 {
-        let caller = self.current().pid;
+        let Process { pid: caller, space, .. } = self.current();
         let one_thread = matches!(receivers, Selection::Thread(_));
         let mut result = ESRCH;
-        for process in self.used_mut().iter_mut() {
+        for index in 0..self.used {
+            let Some(process) = self.processes.get(index) else { break };
             if !(if one_thread { process.alive() } else { process.leads() }) {
                 continue;
             }
-            let excluded = receivers == Selection::Any
-                && (process.pid == INIT || process.pid == caller);
+            let excluded = receivers == Selection::Any && (process.pid == caller || !self.is_everybody(process));
             if excluded || !receivers.include(process) {
                 continue;
             }
@@ -650,8 +673,12 @@ impl Table {
                 continue;
             }
             result = 0;
+            let (spaces, Some(process)) = (&self.spaces, self.processes.get_mut(index)) else { break };
+            if spaces.protects(process, signal, space) {
+                continue;
+            }
             // Zero and less come from a program.
-            let sender = if sender.code <= 0 { sender.shown_to(process) } else { sender };
+            let sender = if sender.code <= 0 { sender.shown_to(process, space, spaces) } else { sender };
             if one_thread {
                 process.own.post(signal, sender);
             } else if process.leads_living() {
@@ -752,7 +779,7 @@ impl Table {
     pub fn has_news_of_children(&self, place: usize) -> bool {
         let pid = self.used().get(place).map_or(0, |thread| thread.pid);
         let mut children = self.used().iter().filter(|child| child.leads() && child.parent == pid).peekable();
-        children.peek().is_none() || children.any(|child| !child.leads_living())
+        children.peek().is_none() || children.any(|child| self.has_ended(child))
     }
 
     /// Nothing that the thread at this place waits for has happened so far.
@@ -858,15 +885,16 @@ impl Table {
     pub fn wait(&mut self, children: Selection, collect: bool) -> Result<Option<(u32, u32)>, i64> {
         let parent = self.current().pid;
         let mut any = false;
-        for process in self.used_mut() {
+        for index in 0..self.used {
+            let Some(process) = self.processes.get(index) else { break };
             if !process.leads() || process.parent != parent || !children.include(process) {
                 continue;
             }
             any = true;
-            if let State::Zombie(status) = process.state {
+            if let (State::Zombie(status), true) = (process.state, self.has_ended(process)) {
                 let pid = process.pid;
                 if collect {
-                    *process = Process::NONE;
+                    self.processes.get_mut(index).into_iter().for_each(|process| *process = Process::NONE);
                     self.let_parent_look(parent);
                 }
                 return Ok(Some((pid, status)));
@@ -900,12 +928,16 @@ impl Table {
         let joinable = group == target.pid || self.used().iter().any(|process| {
             process.exists() && process.group == group && process.session == target.session
         });
+        let space = if group == target.pid { Some(target.space) } else {
+            self.used().iter().find(|process| process.exists() && process.group == group).map(|process| process.group_space)
+        };
         if target.session == target.pid || target.session != caller.session || !joinable {
             return EPERM;
         }
         for process in self.used_mut().iter_mut().filter(|process| process.exists()) {
             if process.pid == target.pid {
                 process.group = group;
+                process.group_space = space.unwrap_or(target.space);
             }
         }
         self.let_parent_look(target.parent);
@@ -927,6 +959,7 @@ impl Table {
         for process in self.used_mut().iter_mut().filter(|process| process.pid == pid) {
             process.group = pid;
             process.session = pid;
+            (process.group_space, process.session_space) = (process.space, process.space);
         }
         i64::from(pid)
     }
@@ -939,6 +972,7 @@ pub mod threads;
 pub mod fault;
 pub mod signal_frame;
 pub mod schedule;
+pub mod spaces;
 
 #[cfg(test)]
 mod tests {

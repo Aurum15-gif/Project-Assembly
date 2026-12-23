@@ -50,10 +50,10 @@ impl Handle {
 
     #[cfg(target_os = "none")]
     fn stage(self) -> Stage {
-        use crate::process::{kernel, State};
+        use crate::process::kernel;
         match kernel::find(self.pid).filter(|process| process.serial == self.serial) {
             None => Stage::Gone,
-            Some(process) if matches!(process.state, State::Zombie(_)) => Stage::Ended,
+            Some(process) if kernel::has_ended(&process) => Stage::Ended,
             Some(_) => Stage::Running,
         }
     }

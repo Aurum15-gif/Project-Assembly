@@ -188,7 +188,7 @@ fn namespace_number(row: usize) -> Option<u32> {
         b"user" => (own.users, 0xEFFF_FFFD),
         b"net" => (own.network.number, 0xEFFF_FFF9),
         b"ipc" => (own.ipc, 0xEFFF_FFFF),
-        b"pid" => (0, 0xEFFF_FFFC),
+        b"pid" => (subject.shown.space, 0xEFFF_FFFC),
         b"mnt" => (0, 0xEFFF_FFF8),
         _ => (0, 0xEFFF_FFFE),
     };

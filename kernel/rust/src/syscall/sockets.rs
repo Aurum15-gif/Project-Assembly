@@ -1098,7 +1098,7 @@ mod calls {
 
     /// The same with the numbers that the program has for them.
     fn shown([process, user, group]: Sender) -> Sender {
-        [process, namespaces::shown(Kind::User, user), namespaces::shown(Kind::Group, group)]
+        [crate::syscall::task_identity::shown(process), namespaces::shown(Kind::User, user), namespaces::shown(Kind::Group, group)]
     }
 
     /// A new socket of the program.
@@ -1679,6 +1679,7 @@ mod calls {
     fn named_sender([process, ..]: Sender, [named, user, group]: Sender) -> Result<Sender, i64> {
         const CAP_SETGID: u32 = 6;
         const CAP_SETUID: u32 = 7;
+        let named = crate::syscall::task_identity::known(named);
         let user = namespaces::outside(Kind::User, user).ok_or(EINVAL)?;
         let group = namespaces::outside(Kind::Group, group).ok_or(EINVAL)?;
         let may = |capability: u32| credentials::own_effective_capabilities() & 1 << capability != 0;

@@ -1,5 +1,7 @@
 //! Current-task Linux PID, TID, parent, process-group and session identity reads.
 
+use super::{nr, IrqFrame};
+
 pub const PID_OFFSET: u32 = 0;
 pub const TID_OFFSET: u32 = 4;
 pub const PPID_OFFSET: u32 = 8;
@@ -83,6 +85,74 @@ pub(super) fn own_pid() -> u64 {
 /// The caller's thread number.
 pub(super) fn own_tid() -> u64 {
     current(TID_OFFSET, 0) as u64
+}
+
+/// The number that the program has for a process, thread, group or session, or zero
+/// if it does not see that one.
+pub(super) fn shown(number: u32) -> u32 {
+    #[cfg(target_os = "none")]
+    return crate::process::kernel::table().shown(number);
+    #[cfg(not(target_os = "none"))]
+    number
+}
+
+/// What the kernel calls something that the program names.
+pub(super) fn known(number: u32) -> u32 {
+    #[cfg(target_os = "none")]
+    return crate::process::kernel::table().known(number);
+    #[cfg(not(target_os = "none"))]
+    number
+}
+
+/// Whether the program has other numbers for processes than the kernel.
+pub(super) fn has_other_numbers() -> bool {
+    #[cfg(target_os = "none")]
+    return crate::process::kernel::own_space() != 0;
+    #[cfg(not(target_os = "none"))]
+    false
+}
+
+/// Replace the numbers of processes that a program gives to a system call. The result
+/// is what the first two arguments were, if the call takes such numbers.
+pub(super) fn replace_numbers(frame: &mut IrqFrame, known: impl Fn(u32) -> u32) -> Option<[u64; 2]> {
+    let old = [frame.rdi, frame.rsi];
+    // Negative ones stay, because calls refuse them or read them in their own way.
+    let one = |word: u64| match known(word as u32) {
+        same if same == word as u32 => word,
+        number => number.into(),
+    };
+    // Below -1, this is a group.
+    let one_or_group = |word: u64| match word as i32 {
+        ..-1 => match known((word as i32).unsigned_abs()) {
+            same if same == (word as i32).unsigned_abs() => word,
+            number => -i64::from(number) as u64,
+        },
+        _ => one(word),
+    };
+    match frame.rax {
+        nr::KILL | nr::WAIT4 => frame.rdi = one_or_group(frame.rdi),
+        nr::TGKILL | nr::SETPGID | nr::KCMP => [frame.rdi, frame.rsi] = old.map(one),
+        nr::TKILL | nr::GETPGID | nr::GETSID | nr::PIDFD_OPEN | nr::PRLIMIT64 | nr::GET_ROBUST_LIST
+        | nr::SCHED_SETSCHEDULER | nr::SCHED_GETSCHEDULER | nr::SCHED_SETPARAM | nr::SCHED_GETPARAM
+        | nr::SCHED_SETAFFINITY | nr::SCHED_GETAFFINITY | nr::SCHED_RR_GET_INTERVAL | nr::MIGRATE_PAGES
+        | nr::MOVE_PAGES | nr::PROCESS_VM_READV | nr::PROCESS_VM_WRITEV => frame.rdi = one(frame.rdi),
+        // The kind of the number comes first: that of a process or a group.
+        nr::GETPRIORITY | nr::SETPRIORITY if matches!(frame.rdi as u32, 0 | 1) => frame.rsi = one(frame.rsi),
+        nr::WAITID | nr::IOPRIO_GET | nr::IOPRIO_SET if matches!(frame.rdi as u32, 1 | 2) => {
+            frame.rsi = one(frame.rsi);
+        }
+        _ => return None,
+    }
+    Some(old)
+}
+
+/// Whether this call returns the number of a process that exists, or of its group.
+pub(super) fn returns_number(call: u64) -> bool {
+    matches!(
+        call,
+        nr::GETPID | nr::GETTID | nr::GETPPID | nr::GETPGRP | nr::GETPGID | nr::GETSID | nr::SETSID
+            | nr::SET_TID_ADDRESS | nr::FORK | nr::VFORK | nr::CLONE
+    )
 }
 
 /// Translate a pid argument for the calls that work only on the caller: they
@@ -169,6 +239,29 @@ mod tests {
             pgid: 41,
             sid: 41,
         }
+    }
+
+    #[test]
+    fn replaces_only_numbers_of_processes() {
+        let replaced = |rax, rdi: i64, rsi: i64| {
+            let mut frame = IrqFrame { rax, rdi: rdi as u64, rsi: rsi as u64, ..IrqFrame::default() };
+            let known = |number: u32| if (1..100).contains(&number) { number + 1000 } else { number };
+            let old = replace_numbers(&mut frame, known);
+            assert!(old.is_none_or(|old| old == [rdi as u64, rsi as u64]));
+            (frame.rdi as i64, frame.rsi as i64)
+        };
+        assert_eq!(replaced(nr::KILL, 5, 9), (1005, 9));
+        assert_eq!(replaced(nr::KILL, -1, 9), (-1, 9));
+        assert_eq!(replaced(nr::WAIT4, -5, 9), (-1005, 9));
+        assert_eq!(replaced(nr::KILL, i32::MIN.into(), 9), (i32::MIN.into(), 9));
+        assert_eq!(replaced(nr::TGKILL, 5, 6), (1005, 1006));
+        assert_eq!(replaced(nr::GETPGID, -5, 6), (-5, 6));
+        assert_eq!(replaced(nr::SCHED_GETPARAM, 0, 6), (0, 6));
+        assert_eq!(replaced(nr::SETPRIORITY, 0, 6), (0, 1006));
+        assert_eq!(replaced(nr::SETPRIORITY, 2, 6), (2, 6));
+        assert_eq!(replaced(nr::WAITID, 1, 6), (1, 1006));
+        assert_eq!(replaced(nr::WAITID, 3, 6), (3, 6));
+        assert_eq!(replaced(nr::DUP2, 5, 6), (5, 6));
     }
 
     #[test]

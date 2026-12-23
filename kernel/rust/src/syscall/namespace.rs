@@ -25,21 +25,37 @@ pub(crate) fn new_namespaces(flags: u64) -> Result<Namespaces, i64> {
     if flags & NEW_USERS != 0 && places::root() != places::Place::TOP {
         return Err(ERRNO_EPERM);
     }
+    // As on Linux, a process that has children elsewhere cannot do it again.
+    if flags & NEW_PROCESSES != 0 && namespaces::own().processes != own_space() {
+        return Err(ERRNO_EINVAL);
+    }
     let caller = credentials::caller();
     // The entry of the running process may be older than what it did last.
-    namespaces::fresh(flags, &caller, |users| users == caller.users || is_used(users))
+    let new = namespaces::fresh(flags, &caller, |users| users == caller.users || is_used(users))?;
+    if flags & NEW_PROCESSES != 0 {
+        add_space(new.processes)?;
+    }
+    Ok(new)
 }
 
 #[cfg(target_os = "none")]
-use crate::process::kernel::{has_other_threads, leave_view, uses_namespace as is_used};
+use crate::process::kernel::{add_space, has_other_threads, own_space, leave_view, uses_namespace as is_used};
 
 #[cfg(not(target_os = "none"))]
-use alone::{has_other_threads, is_used, leave_view};
+use alone::{add_space, has_other_threads, own_space, is_used, leave_view};
 /// Outside the kernel there is one process with one thread.
 #[cfg(not(target_os = "none"))]
 mod alone {
     pub fn is_used(_: u32) -> bool {
         false
+    }
+
+    pub fn own_space() -> u32 {
+        0
+    }
+
+    pub fn add_space(_: u32) -> Result<(), i64> {
+        Ok(())
     }
 
     pub fn has_other_threads() -> bool {

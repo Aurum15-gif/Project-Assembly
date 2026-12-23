@@ -80,8 +80,8 @@ one as long as its directory in `/proc` is somebody's working directory or root.
 
 ## Private users and networks
 
-With `clone` or `unshare`, a process can leave the users, the network and the System V
-memory of the computer for its own, which Linux calls namespaces
+With `clone` or `unshare`, a process can leave the users, the processes, the network and the
+System V memory of the computer for its own, which Linux calls namespaces
 (`kernel/rust/src/namespaces.rs`). An ordinary user may do this. A browser hides the
 computer this way from the programs that show pages.
 
@@ -95,8 +95,19 @@ computer this way from the programs that show pages.
   and ports and abstract socket names are its own. Sockets that were open before, or
   that another program hands over, still belong to their first network.
 - `CLONE_NEWIPC` changes nothing but the number, because there are no System V objects.
-- `CLONE_NEWPID` works only with `unshare`, and the process can then start no others
-  (`ENOMEM`). Namespaces of processes do not exist yet.
+- `CLONE_NEWPID` hides all processes outside (`process/spaces.rs`). With `clone` it is for
+  the new process, with `unshare` for the ones that the caller starts next. The first of
+  them has the number 1 and gets the orphans. From inside, no signal ends it that it does
+  not handle, and from outside only `SIGKILL` does. When it ends, all others there are
+  killed, and only then does its parent hear of it. Afterwards nobody can be started
+  there (`ENOMEM`).
+
+The kernel itself uses one number for each process. A namespace counts them from its first
+process on, so 1 is followed by whichever number is next in the whole computer, and
+programs outside pay for this with one comparison in each system call. `/proc` always
+shows the processes of the whole computer. Who has ended, or is outside, is process 0
+there in `SO_PEERCRED` and `SCM_CREDENTIALS`. There can be 64 such namespaces, 32 of them
+in each other.
 
 `/proc/PID/ns` shows which processes share a namespace. Not supported: joining one with
 `setns`, private mounts, host names, clocks and control groups (`EINVAL`), and `unshare`
