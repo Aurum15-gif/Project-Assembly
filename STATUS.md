@@ -132,7 +132,7 @@ rights. Private file mappings keep their inode and offset across descriptor
 closure and fork; they can grow or move with `mremap`, and `MADV_DONTNEED`
 reloads the original file bytes. A page gets its memory when it is first used, and private file pages are
 read then. `MAP_SHARED` mappings alias ext4 snapshot frames for coherent I/O and
-writeback. Resizing a file on the disk that a process has shared-mapped returns `EBUSY`.
+writeback, also after the file got longer or shorter.
 Files of `memfd_create`, files in `/dev/shm` and shared memory without a file have pages of their own, only for
 the parts that are used. They can be larger than the memory, and grow and shrink while
 they are mapped, also with `mremap`.
@@ -366,8 +366,7 @@ These parts of a Linux userland are still missing. Later items need most of
 them, so each is built with the first item that does:
 
 - **Memory:** All programs together get the largest free range of the computer's memory, without what the kernel keeps for itself. `MAP_SHARED` aliases 4 KiB-block ext4 snapshot frames for
-  coherent shared I/O and writeback; resizing a
-  file on the disk that a process has shared-mapped returns `EBUSY`. The contents of these files
+  coherent shared I/O and writeback. The contents of these files
   share up to 256 MiB of memory, and those that are saved and that nobody has open
   make room for others. Still missing:
   growing a shared mapping of a file on the disk with `mremap`; processes that use the same program or
@@ -481,7 +480,7 @@ Discord's own program for Linux updates itself, opens its window and shows the l
 screen, drawn by the processor. `make debian-test` does this if Discord's servers answer
 ([docs/DEBIAN_TEST.md](docs/DEBIAN_TEST.md)). Missing on the way there, without stopping it: `oom_score_adj` and
 `/proc/sys/fs/inotify/max_user_watches`, `ptrace` for its crash reports, netlink sockets
-for network changes, shared mappings of files on the disk that grow while they are mapped, the cache for drawn pages ("Gpu Cache Creation failed") and the system's D-Bus. Its
+for network changes and the system's D-Bus. Its
 microphone, sound and calls have not been tried.
 
 **Test:** Discord (Electron) reaches its login screen (`make debian-test`).

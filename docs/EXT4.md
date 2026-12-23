@@ -89,8 +89,7 @@ What is different or missing:
   access time, but only in memory. It is saved together with another change of the file.
 - `O_PATH` does not work for links and sockets.
 - A file with contents in memory can have at most the 256 MiB that all files share.
-- Changing the size of a file that a process has mapped with `MAP_SHARED` gives `EBUSY`.
-  Files of `memfd_create` and in `/dev/shm` do not have these two limits: their contents
+  Files of `memfd_create` and in `/dev/shm` do not have this limit: their contents
   are not here ([PROGRAMS.md](PROGRAMS.md)).
 - `/dev/shm` must be a directory of the disk. Regular files that are made directly in it
   exist only in memory and are gone after a restart; the save leaves out their names, as
@@ -108,7 +107,10 @@ switches back and only then writes to the program.
 
 `mmap(MAP_SHARED)` maps the contents in memory directly, so programs, `read` and `write`
 see the same bytes. It needs 4 KiB blocks and a range within the file, rounded up to a
-page. The file keeps its place while it is mapped.
+page. A file that is mapped can get longer and shorter. If it has to move to grow, the
+kernel changes the page tables of all processes that map it, one after the other, and stops
+as soon as it has found as many pages as were counted. That is seldom, because a moved file gets room to spare. A mapped file that gets shorter
+keeps its room, and the pages behind its end show zeros instead of giving `SIGBUS`.
 
 Stores through already-writable PTEs do not trap. A save therefore compares the pages of
 every file that is mapped writable with the disk, and writes the different ones.
@@ -174,7 +176,8 @@ directory of the host through `debugfs` and `e2fsck`, also after power cuts betw
 two writes. `tools/qemu_ext4_test.py` starts the kernel again from the disk that it has
 written. `tools/qemu_save_test.py` reads, maps and saves files on a disk that does few
 transfers a second, and measures how long another program stands still. It also makes a
-file in `/dev/shm` and looks that the disk does not have it.
+file in `/dev/shm` and looks that the disk does not have it, and changes the
+size of a file that two processes have mapped.
 
 Without the requirements, everything still works until the computer is turned off.
 

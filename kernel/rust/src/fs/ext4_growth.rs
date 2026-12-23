@@ -403,6 +403,8 @@ pub(crate) mod abi {
         let Some(old) = (unsafe { backing(arena, &*free_map(), row, index) }) else { return ENOSPC };
         // SAFETY: as above.
         let regular = unsafe { r32(row + node::KIND) } == 1;
+        // SAFETY: the row is published, and this runs on a process's page tables.
+        let mapped = regular && unsafe { super::super::ext4_user::is_mapped_shared(row) };
         // Half as much again. An empty file often gets its final size at once.
         let spare = if regular && !old.is_empty() { needed / 2 } else { 0 };
         let place = || {
@@ -413,6 +415,9 @@ pub(crate) mod abi {
             // SAFETY: only the row's own contents are in use, which stay.
             let Some(new) = (unsafe { make_room(row, place) }) else { return ENOSPC };
             new
+        } else if mapped {
+            // Programs can still use what is mapped behind the end.
+            old.clone()
         } else {
             // Keep one block, so that the file still has a place.
             old.start..old.end.min(old.start + needed.max(1))
@@ -431,8 +436,13 @@ pub(crate) mod abi {
                     core::ptr::copy(page_marks().add(old.start), page_marks().add(new.start), old.len());
                 }
             }
+            if mapped {
+                super::super::ext4_user::follow(old_data as u64, data as u64, arena.bytes(old.len()) as u64);
+            }
         }
         let reserved = new.len();
+        // A mapping still shows what a file has lost.
+        let cleared = if mapped { needed.max(arena.blocks(old_size).unwrap_or(0)) } else { needed };
         if let Some(released) = map.get_mut(old) {
             released.fill(1);
         }
@@ -446,9 +456,9 @@ pub(crate) mod abi {
         // What a block has after the end of the file is always zero, on the disk
         // too, where the block with the end thus has to be written.
         let end = size.min(old_size);
-        // SAFETY: the reservation has all blocks of the new size. They can
+        // SAFETY: the reservation has all these blocks. They can
         // contain what other files had there.
-        unsafe { core::ptr::write_bytes((data + end) as *mut u8, 0, arena.bytes(needed) - end) };
+        unsafe { core::ptr::write_bytes((data + end) as *mut u8, 0, arena.bytes(cleared) - end) };
         // SAFETY: publish only the validated row and matching fixed-array
         // slots. No fallible operation remains after the allocation.
         unsafe {

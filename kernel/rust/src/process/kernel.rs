@@ -332,6 +332,23 @@ pub fn maps_file(start: u64, end: u64) -> bool {
     memory::is_borrowed(start, end)
 }
 
+/// The contents of a file have moved in physical memory, and the mappings of all
+/// processes follow.
+pub fn move_mappings(old: core::ops::Range<u64>, new: u64) {
+    let first = first_root();
+    let own = current_root(first);
+    // Threads and a `vfork` child share an address space, so go by the addresses of
+    // the roots. The running process comes first, as it has most likely mapped it.
+    let after = move |last: u64| {
+        (0..PROCESSES).filter_map(|place| table().entry(place)).filter(|process| process.alive())
+            .map(|process| if process.root == 0 { first } else { process.root })
+            .filter(|&root| root > last && root != own).min()
+    };
+    let others = core::iter::successors(after(0), move |&last| after(last));
+    let roots = core::iter::once(own).chain(others);
+    memory::move_borrowed(old, new, roots);
+}
+
 /// Whether any living process runs the program in this file or has private
 /// mappings of it, or shared ones of a file in memory.
 pub fn maps_file_of(node_index: u16) -> bool {

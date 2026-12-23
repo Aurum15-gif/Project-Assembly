@@ -14,7 +14,7 @@ use super::ext4_rows::{
     PRIVATE_MAPPING_PIN, SHARED_MAPPING_PIN, SHARED_MAPPING_WRITABLE, NAMESPACE_BLOCK_SIZE,
     NAMESPACE_COUNT, NAMESPACE_NODES, NODE_SIZE, KIND_DIRECTORY,
 };
-use crate::storage::ext4_namespace;
+use crate::storage::{ext4_namespace, ext4_snapshot_capacities};
 #[cfg(target_os = "none")]
 use crate::mm::user_memory::kernel::{current_root, set_root};
 #[cfg(not(target_os = "none"))]
@@ -152,6 +152,20 @@ fn maps_file(_start: u64, _end: u64) -> bool {
 #[cfg(target_os = "none")]
 use crate::process::kernel::maps_file;
 
+/// The contents of a file have moved, by the addresses at which the kernel sees them.
+/// Every process that has them mapped goes on seeing them.
+pub(super) fn follow(old: u64, new: u64, length: u64) {
+    #[cfg(target_os = "none")]
+    {
+        use crate::mm::user_memory::kernel::physical;
+        if let (Some(old), Some(new)) = (physical(old), physical(new)) {
+            crate::process::kernel::move_mappings(old..old + length, new);
+        }
+    }
+    #[cfg(not(target_os = "none"))]
+    let _ = (old, new, length);
+}
+
 /// The number of a file that exists only in memory, by its row. The system calls
 /// find its contents by this instead of in the row.
 ///
@@ -241,7 +255,7 @@ pub(crate) unsafe fn closed(row: u64) {
 ///
 /// # Safety
 /// The caller serializes the namespace, and the row is one of its table.
-unsafe fn is_mapped_shared(row: u64) -> bool {
+pub(super) unsafe fn is_mapped_shared(row: u64) -> bool {
     let nodes = address!(ext4_namespace, *const u8) as u64 + NAMESPACE_NODES;
     let Some(index) = row_index(nodes, row) else { return false };
     let pins = address!(EXT4_SHARED_MAPPING_PINS, *const u8);
@@ -252,7 +266,8 @@ unsafe fn is_mapped_shared(row: u64) -> bool {
         if pins.add(index).read_volatile() & SHARED_MAPPING_PIN == 0 {
             return false;
         }
-        let size = u64::from(r32(row + node::SIZE));
+        let reserved = address!(ext4_snapshot_capacities, *const u32).add(index).read();
+        let size = u64::from(r32(row + node::SIZE).max(reserved));
         crate::mm::user_memory::kernel::physical(r64(row + node::DATA))
             .map_or(true, |start| maps_file(start, start + size))
     }
@@ -483,9 +498,6 @@ pub unsafe extern "sysv64" fn ext4_user_resize_file(row: u64, size: usize) -> i6
     // SAFETY: the BSP serializes access to the validated row, its shared-map
     // pin table, and the snapshot's allocation metadata.
     unsafe {
-        if is_mapped_shared(row) {
-            return -16; // EBUSY: the mapping would lose its connection to the file.
-        }
         let status = ext4_user_materialize_row(row);
         if status != 0 {
             return status;
