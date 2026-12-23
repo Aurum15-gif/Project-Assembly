@@ -50,6 +50,19 @@ scratch buffer; cache memory is never exposed as an inode or data pointer.
 A miss invalidates the slot before I/O and publishes the tag only after
 success. The BSP serializes the cache with its NVMe queue.
 
+**While the disk works, others run.** `read`, `pread64`, `readv` and the first use
+of a mapped page do not wait for a missing block. The device puts it straight into
+its slot of the cache, together with up to 31 blocks that follow: all that the
+call wants, and 16 beyond. The program looks again for a quarter of a
+millisecond, which a fast disk needs at most. Then others have their turn until
+the block has arrived, which the kernel looks for at each timer interrupt and
+system call that ends a turn. Whoever waited for it goes next, but not twice in a
+row, so that programs that compute have their turns too. The system call or
+instruction is then repeated. Signals wait until such a call has ended, as on
+Linux. The block tag appears when the read ends, unless the block was written
+meanwhile. After 32 reads without progress, which happens if blocks displace each
+other, or if a read fails, the kernel waits for the disk as everywhere else.
+
 All NVM writes, including FUA and writes that subsequently fail, clear
 the cache tags of the blocks they change and the separate primary descriptor tag before submission.
 Writeback verification reads
@@ -1033,8 +1046,9 @@ the calls return `EOPNOTSUPP`.
 `tools/test_ext4_writeback.py` makes random system calls and compares the disk
 with a directory of the host through `debugfs` and `e2fsck`, also after power cuts
 between any two writes. `tools/qemu_ext4_test.py` starts the kernel again from
-the disk that it has written. `tools/qemu_save_test.py` saves a file to a disk that
-takes 5 writes a second, and measures how long another program stands still.
+the disk that it has written. `tools/qemu_save_test.py` reads, maps and saves files
+on a disk that does few transfers a second, and measures how long another program
+stands still.
 
 ## M457 setgid directory inheritance
 

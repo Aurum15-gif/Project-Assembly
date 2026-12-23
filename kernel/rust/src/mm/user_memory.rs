@@ -16,6 +16,8 @@
 //! page allocator before the first process starts. Frames of the loaded
 //! program image lie outside the pool and are never returned to it.
 
+use crate::fs::patience::Patience;
+
 pub const PAGE: u64 = 4096;
 /// Linux's `TASK_SIZE`: the last page of the lower half is never mapped.
 pub const USER_END: u64 = 0x0000_7FFF_FFFF_F000;
@@ -101,6 +103,8 @@ pub enum Outcome {
     Denied,
     /// There is no memory, or the file cannot be read.
     Failed,
+    /// The page is on its way from the disk. Use it again later.
+    Later,
 }
 
 /// Physical memory and the translation cache.
@@ -113,7 +117,8 @@ pub trait Memory {
     fn flush_all(&mut self);
     /// Read a page of a file into a zeroed frame. Beyond the end of the file it
     /// stays zero.
-    fn read_file(&mut self, file: u16, page: u64, frame: u64) -> Result<(), i64>;
+    /// `None` if the disk takes longer than `patience` allows.
+    fn read_file(&mut self, file: u16, page: u64, frame: u64, patience: Patience) -> Option<Result<(), i64>>;
 }
 
 /// The frames processes may use, one bit each; a set bit is in use.
@@ -369,6 +374,11 @@ impl<M: Memory, const WORDS: usize> AddressSpace<'_, M, WORDS> {
     /// Give a page its frame, or its own copy of one, for a use that the
     /// processor could not do.
     pub fn provide(&mut self, address: u64, write: bool, execute: bool) -> Outcome {
+        self.provide_within(address, write, execute, Patience::Wait)
+    }
+
+    /// As `provide`, but the disk may take too long.
+    pub fn provide_within(&mut self, address: u64, write: bool, execute: bool, patience: Patience) -> Outcome {
         let page = address & !(PAGE - 1);
         if page >= USER_END {
             return Outcome::Denied;
@@ -394,8 +404,10 @@ impl<M: Memory, const WORDS: usize> AddressSpace<'_, M, WORDS> {
             }
             return Outcome::Ready;
         }
-        if self.load(page, slot, entry).is_err() {
-            return Outcome::Failed;
+        match self.load(page, slot, entry, patience) {
+            Ok(true) => {}
+            Ok(false) => return Outcome::Later,
+            Err(_) => return Outcome::Failed,
         }
         if entry & IN_FILE != 0 {
             let first = page & !(GROUP * PAGE - 1);
@@ -403,7 +415,7 @@ impl<M: Memory, const WORDS: usize> AddressSpace<'_, M, WORDS> {
                 let Slot::Page(slot, other) = self.slot(near) else { break };
                 if other & (IN_FILE | USER) == IN_FILE | USER
                     && place_in_file(other).0 == place_in_file(entry).0
-                    && self.load(near, slot, other).is_err()
+                    && self.load(near, slot, other, Patience::Never).is_err()
                 {
                     break; // Whoever uses that page will hear of it.
                 }
@@ -412,19 +424,21 @@ impl<M: Memory, const WORDS: usize> AddressSpace<'_, M, WORDS> {
         Outcome::Ready
     }
 
-    /// Fill a page that has no frame yet.
-    fn load(&mut self, page: u64, slot: u64, entry: u64) -> Result<(), Error> {
+    /// Fill a page that has no frame yet. Returns whether the disk was fast
+    /// enough.
+    fn load(&mut self, page: u64, slot: u64, entry: u64, patience: Patience) -> Result<bool, Error> {
         let frame = self.new_frame()?;
         if entry & IN_FILE != 0 {
             let (file, place) = place_in_file(entry);
-            if let Err(error) = self.memory.read_file(file as u16, place, frame) {
+            let result = self.memory.read_file(file as u16, place, frame, patience);
+            if result != Some(Ok(())) {
                 self.pool.release(frame);
-                return Err(Error::Fill(error));
+                return result.map_or(Ok(false), |result| result.map(|()| true).map_err(Error::Fill));
             }
         }
         self.replace(page, slot, leaf(frame, rights(entry), marks(entry)));
         self.forget(entry & IN_FILE | entry & FRAME);
-        Ok(())
+        Ok(true)
     }
 
     /// Give back what a removed entry had.
@@ -1023,10 +1037,10 @@ pub mod kernel {
             // SAFETY: loads the same root again, which drops its translations.
             unsafe { asm!("mov {0}, cr3", "mov cr3, {0}", out(reg) _, options(nostack, preserves_flags)) }
         }
-        fn read_file(&mut self, file: u16, page: u64, frame: u64) -> Result<(), i64> {
+        fn read_file(&mut self, file: u16, page: u64, frame: u64, patience: Patience) -> Option<Result<(), i64>> {
             // SAFETY: the frame is a new one, seen through the direct map, and an
             // entry of a page table keeps the file known.
-            unsafe { crate::syscall::read_ext4::read_page(file, page, self.alias(frame)) }
+            unsafe { crate::syscall::read_ext4::read_page(file, page, self.alias(frame), patience) }
         }
     }
 
@@ -1084,7 +1098,7 @@ pub mod kernel {
     /// The running process used this address, but its page is not present or
     /// cannot be written to.
     pub fn provide(address: u64, write: bool, execute: bool) -> Outcome {
-        with_current(|space| space.provide(address, write, execute))
+        with_current(|space| space.provide_within(address, write, execute, Patience::Retry))
     }
 
     /// Whether a page that some process has not read yet belongs to this file.
@@ -1374,6 +1388,8 @@ pub(crate) mod tests {
         /// The pages that were read from files.
         pub reads: Vec<(u16, u64)>,
         pub read_error: Option<i64>,
+        /// Only the patient get what is in a file.
+        pub is_slow: bool,
     }
 
     impl Memory for Fake {
@@ -1399,13 +1415,16 @@ pub(crate) mod tests {
             self.flushed.push(virtual_address);
         }
         fn flush_all(&mut self) {}
-        fn read_file(&mut self, file: u16, page: u64, frame: u64) -> Result<(), i64> {
+        fn read_file(&mut self, file: u16, page: u64, frame: u64, patience: Patience) -> Option<Result<(), i64>> {
             if let Some(error) = self.read_error {
-                return Err(error);
+                return Some(Err(error));
+            }
+            if self.is_slow && patience != Patience::Wait {
+                return None;
             }
             self.reads.push((file, page));
             self.write(frame, page + 100);
-            Ok(())
+            Some(Ok(()))
         }
     }
 

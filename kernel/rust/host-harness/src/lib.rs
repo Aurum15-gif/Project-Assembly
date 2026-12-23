@@ -30,6 +30,10 @@ pub mod mm {
     pub use crate::user_memory;
 }
 
+pub mod fs {
+    pub use crate::patience;
+}
+
 #[path = "../../src/syscall/brk.rs"]
 pub mod brk;
 #[path = "../../src/syscall/mempolicy.rs"]
@@ -371,6 +375,8 @@ pub mod ext4_checksum;
 pub mod ext4_writeback;
 #[path = "../../src/fs/ext4_stream.rs"]
 pub mod ext4_stream;
+#[path = "../../src/fs/patience.rs"]
+pub mod patience;
 #[path = "../../src/fs/ext4_user.rs"]
 pub mod ext4_user;
 #[path = "../../src/fs/ext4_entries.rs"]

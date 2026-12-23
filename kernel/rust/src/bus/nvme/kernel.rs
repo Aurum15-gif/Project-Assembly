@@ -97,6 +97,13 @@ static mut DMA: Dma = Dma {
     identify: [0; 4096], data: [0; 4096],
 };
 
+/// Set while reads of blocks that the cache does not have fail, but begin.
+static mut IMPATIENT: bool = false;
+/// The block that made such a read fail last, or zero.
+static mut MISSED: u64 = 0;
+/// Whether its read began then, and was not on its way before.
+static mut BEGAN: bool = false;
+
 /// What the writes in flight put on the disk. Nothing else changes a page until
 /// its write has ended.
 #[repr(C, align(4096))]
@@ -170,6 +177,13 @@ impl Transport for Device {
     }
 
     fn pause(&mut self) { core::hint::spin_loop() }
+
+    fn arrived(&mut self, block: u64) {
+        let (_, count) = cache_memory();
+        // SAFETY: the serialized BSP reader owns the tags, and the slot is one of
+        // `count`.
+        unsafe { (address!(CACHE_TAGS) as *mut u64).add((block & (count - 1)) as usize).write(block) };
+    }
 
     fn consume(&mut self, head: u32) {
         // SAFETY: both CQ doorbells are within the mapped second page.
@@ -330,6 +344,48 @@ unsafe extern "sysv64" fn cached(page: *mut u8, block: u64, bar: u64) -> u32 {
     let tags = address!(CACHE_TAGS) as *mut u64;
     let (slots, count) = cache_memory();
     let size = field!(ext4_block_size, u32);
+    let slot = block & (count - 1);
+    // SAFETY: the slot is one of `count`.
+    let has_it = || unsafe { tags.add(slot as usize).read() == block };
+    if !has_it() {
+        let mut io = Device::io(bar);
+        queue().poll(&mut io);
+        // SAFETY: the BSP owns these records.
+        let impatient = unsafe { (address!(IMPATIENT) as *const bool).read() };
+        let Some((lba, nlb)) = block_range(block, field!(ext4_block_count, u64), size) else { return 1 };
+        // What is being written needs no transfer, and the ordinary way reports
+        // errors.
+        if !has_it() && impatient && queue().write_of(lba, nlb).is_none() && queue().unreadable != block {
+            let mut began = false;
+            if !queue().fills(slot, count) {
+                // SAFETY: as above. The slot is empty until the block arrives.
+                unsafe { tags.add(slot as usize).write(0) };
+                let page = slots + slot * 4096;
+                let page = crate::mm::user_memory::kernel::physical(page).unwrap_or(page);
+                began = queue().start_read(&mut io, block, Request { op: Operation::Read, page, lba, nlb });
+            }
+            // SAFETY: as above.
+            unsafe {
+                (address!(MISSED) as *mut u64).write(block);
+                (address!(BEGAN) as *mut bool).write(began);
+            }
+            return 1;
+        }
+        for _ in 0..POLL_LIMIT {
+            if !queue().is_reading(block) {
+                break;
+            }
+            core::hint::spin_loop();
+            queue().poll(&mut io);
+        }
+        if queue().unreadable == block {
+            queue().unreadable = 0;
+        }
+        if !has_it() && queue().fills(slot, count) {
+            // The slot belongs to the device just now.
+            return read_block(page as u64, block, bar);
+        }
+    }
     let raw: ReadFn;
     // SAFETY: the callback has the reader's exact ABI. Its trampoline
     // reinstalls the incoming BAR in RBX only when a cache miss needs I/O.
@@ -337,6 +393,54 @@ unsafe extern "sysv64" fn cached(page: *mut u8, block: u64, bar: u64) -> u32 {
         asm!("lea {}, [rip + {}]", out(reg) raw, sym ext4_read_block,
             options(nomem, nostack, preserves_flags));
         u32::from(!read_cached_block(page, block, (tags, slots as *mut u8, count), size, Some(raw), bar))
+    }
+}
+
+/// Why an operation failed that must not wait for the disk.
+#[derive(Clone, Copy)]
+pub struct Missed {
+    pub block: u64,
+    /// Whether this attempt began the read, and none before.
+    pub began: bool,
+}
+
+/// Do something that reads through the cache, but fail where that would have to
+/// wait. The missing block is then on its way, if there was room.
+pub fn without_waiting<T>(operation: impl FnOnce() -> T) -> (T, Option<Missed>) {
+    // SAFETY: the BSP owns these records, and operations do not nest.
+    unsafe {
+        (address!(MISSED) as *mut u64).write(0);
+        (address!(IMPATIENT) as *mut bool).write(true);
+        let result = operation();
+        (address!(IMPATIENT) as *mut bool).write(false);
+        let block = (address!(MISSED) as *const u64).read();
+        let began = (address!(BEGAN) as *const bool).read();
+        (result, (block != 0).then_some(Missed { block, began }))
+    }
+}
+
+/// Whether this block is on its way to the cache.
+pub fn is_reading(block: u64) -> bool {
+    queue().is_reading(block)
+}
+
+/// Note everything that the device has done. The kernel's page root is live.
+pub fn poll() {
+    queue().poll(&mut Device::io(ext4_device_registers()));
+}
+
+/// Wait until the read of this block has ended, or `is_late`.
+///
+/// # Safety
+/// The kernel's page root is live.
+pub unsafe fn wait_for(missed: Missed, is_late: impl Fn() -> bool) {
+    let mut io = Device::io(ext4_device_registers());
+    loop {
+        queue().poll(&mut io);
+        if !queue().is_reading(missed.block) || is_late() {
+            return;
+        }
+        core::hint::spin_loop();
     }
 }
 

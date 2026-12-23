@@ -27,6 +27,8 @@ pub(super) enum Request {
     None,
     /// Make the call again after something has changed, or at this time.
     Again(u64),
+    /// As `Again`, but once this block of the disk has arrived.
+    Disk(u64),
     Sleep(u64),
     /// Wait for a wake-up of this futex with one of these bits.
     Futex(u64, u32, u64),
@@ -40,6 +42,11 @@ static mut TURN_START: u64 = 0;
 /// When the wait of the call in progress ends; zero if it has not waited.
 #[link_section = ".bss.thread_state"]
 static mut WAIT_END: u64 = 0;
+/// The block that the running thread needs, unless it is zero.
+static mut NEEDED_BLOCK: u64 = 0;
+/// The reads that this thread began since it last got what it needed.
+#[link_section = ".bss.thread_state"]
+static mut DISK_ATTEMPTS: u32 = 0;
 
 macro_rules! address {
     ($symbol:path) => {{
@@ -435,6 +442,38 @@ pub fn call_again() {
     request(Request::Again(0));
 }
 
+/// Make this system call again when the disk may have answered. Others run
+/// meanwhile.
+pub fn wait_for_disk() {
+    request(Request::Disk(needed_block()));
+}
+
+/// Keep which block the running thread needs before it can go on.
+pub fn need_block(block: u64) {
+    // SAFETY: the BSP owns the word.
+    unsafe { (address!(NEEDED_BLOCK) as *mut u64).write(block) };
+}
+
+fn needed_block() -> u64 {
+    // SAFETY: as above.
+    unsafe { (address!(NEEDED_BLOCK) as *const u64).read() }
+}
+
+/// See which blocks have arrived. Returns whether a thread waits to use one.
+fn note_arrivals(table: &mut Table) -> bool {
+    if !table.waits_for_disk() {
+        return false;
+    }
+    crate::fs::ext4_user::poll_reads();
+    table.note_arrivals(crate::bus::nvme::kernel::is_reading) == Some(true)
+}
+
+/// How often the running thread has asked the disk for what it needs now.
+pub fn disk_attempts() -> &'static mut u32 {
+    // SAFETY: the running thread's own word, used by one read at a time.
+    unsafe { &mut *(address!(DISK_ATTEMPTS) as *mut u32) }
+}
+
 /// Make this system call again when something has changed, for at most this
 /// many ticks since it first waited. Returns false once they have passed.
 pub fn wait_for(ticks: Option<u64>) -> bool {
@@ -560,6 +599,10 @@ pub fn finish_call(frame: &mut IrqFrame, number: u64, ended: bool) -> Next {
                 frame.rax = number;
                 State::Retry(table.changes, until)
             }
+            Request::Disk(block) => {
+                frame.rax = number;
+                State::Disk(block, true)
+            }
             Request::Sleep(deadline) => State::Sleeping(deadline, match number {
                 nr::NANOSLEEP => frame.rsi,
                 nr::CLOCK_NANOSLEEP if frame.rsi == 0 => frame.r10,
@@ -574,7 +617,7 @@ pub fn finish_call(frame: &mut IrqFrame, number: u64, ended: bool) -> Next {
             Request::None | Request::Yield => State::Ready,
         })
     };
-    if !ended && !matches!(wanted, Request::Again(_)) {
+    if !ended && !matches!(wanted, Request::Again(_) | Request::Disk(_)) {
         // SAFETY: the running process's own word.
         unsafe { (address!(WAIT_END) as *mut u64).write(0) };
         signal_state::restore_mask();
@@ -587,12 +630,22 @@ pub fn finish_call(frame: &mut IrqFrame, number: u64, ended: bool) -> Next {
 }
 
 /// The timer interrupted the running thread between two instructions. Unless
-/// its turn has just begun, let others run and act on signals.
+/// its turn has just begun, let others run and act on signals. If the disk has
+/// answered another one, a short turn is enough.
 pub fn end_turn(frame: &mut IrqFrame) -> Next {
     rseq::leave_sequence(frame);
     // SAFETY: only `go_on` changes the word.
     let started = unsafe { (address!(TURN_START) as *const u64).read() };
-    go_on(table(), frame, Ok(State::Ready), time().wrapping_sub(started) < TURN / 2)
+    let table = table();
+    let least = if !table.is_ahead_of_turn() && note_arrivals(table) { TURN / 32 } else { TURN / 2 };
+    go_on(table, frame, Ok(State::Ready), time().wrapping_sub(started) < least)
+}
+
+/// The running thread needs a page that is on its way from the disk. Let others
+/// run before it tries again.
+pub fn wait_for_page(frame: &mut IrqFrame) -> Next {
+    rseq::leave_sequence(frame);
+    go_on(table(), frame, Ok(State::Disk(needed_block(), false)), false)
 }
 
 /// The running process used a page that has no frame yet, or one that it shares.
@@ -725,6 +778,7 @@ fn go_on(
                 table.changes = table.changes.wrapping_add(1);
             }
             send_kernel_signals(table);
+            note_arrivals(table);
             if let Some(before) = table.switch(time()) {
                 break before;
             }
@@ -743,7 +797,7 @@ fn go_on(
             }
             load(&next, frame);
         }
-        if matches!(before, State::Retry(..)) {
+        if matches!(before, State::Retry(..) | State::Arrived(true)) {
             return Next::Call;
         }
         fate = Ok(match before {
@@ -751,6 +805,7 @@ fn go_on(
                 frame.rax = 0;
                 State::Ready
             }
+            State::Arrived(_) => State::Ready,
             State::Futex(_, _, until) if time() >= until => {
                 frame.rax = ETIMEDOUT as u64;
                 State::Ready
@@ -786,10 +841,11 @@ fn send_kernel_signals(table: &mut Table) {
 /// Act on the signals that wait for the running process, which would go on in
 /// this state. Returns the signal that ends it, if one does.
 fn act_on_signals(table: &mut Table, frame: &mut IrqFrame, state: &mut State) -> Option<u32> {
-    if matches!(state, State::Lent(_)) {
-        return None; // It shares its memory until the child is done.
+    // It shares its memory until the child is done, or needs the disk. As on
+    // Linux, nothing interrupts that.
+    if matches!(state, State::Lent(_) | State::Disk(..)) {
+        return None;
     }
-    // As on Linux, nothing interrupts the wait for the disk.
     let saves = [nr::FSYNC, nr::FDATASYNC, nr::SYNC, nr::SYNCFS, nr::MSYNC, nr::SYNC_FILE_RANGE];
     if matches!(state, State::Retry(..)) && saves.iter().any(|&number| number == frame.rax) {
         return None;

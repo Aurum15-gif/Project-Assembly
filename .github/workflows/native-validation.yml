@@ -141,7 +141,7 @@ jobs:
         if: ${{ !cancelled() && steps.qemu-boot.outcome == 'success' }}
         run: python3 tools/qemu_power_test.py
 
-      - name: Save a file to a slow disk while another program runs
+      - name: Read and save files on a slow disk while another program runs
         if: ${{ !cancelled() && steps.qemu-boot.outcome == 'success' }}
         run: python3 tools/qemu_save_test.py
 

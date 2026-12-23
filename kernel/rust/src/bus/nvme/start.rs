@@ -15,8 +15,9 @@ const CC_SHUTDOWN: u32 = 1 << 14;
 const CSTS_SHUTDOWN: u32 = 3 << 2;
 const CSTS_SHUT_DOWN: u32 = 2 << 2;
 const CSTS_FATAL: u32 = 2;
-/// The size field of a queue, which is one less than its entries.
+/// The size fields of the queues, which are one less than their entries.
 const QUEUE_SIZE: u32 = super::ENTRIES - 1;
+const IO_QUEUE_SIZE: u32 = super::IO_ENTRIES - 1;
 
 const CREATE_IO_SQ: u8 = 0x01;
 const CREATE_IO_CQ: u8 = 0x05;
@@ -29,9 +30,10 @@ pub trait Registers {
     fn pause(&mut self);
 }
 
-/// A real controller reports version 1.0 or newer and at least two entries.
+/// A real controller reports version 1.0 or newer, and queues can be as long as
+/// this driver makes them.
 pub fn usable(capabilities: u64, version: u32) -> bool {
-    version >= 0x0001_0000 && capabilities & 0xFFFF != 0
+    version >= 0x0001_0000 && capabilities & 0xFFFF >= IO_QUEUE_SIZE as u64
 }
 
 /// Stop the controller, so that its queue pages can be cleared.
@@ -90,12 +92,12 @@ pub fn identify_namespace(cid: u16, page: u64) -> Command {
 
 /// Completion queue 1, physically contiguous and without interrupts.
 pub fn create_completion_queue(cid: u16, page: u64) -> Command {
-    admin(CREATE_IO_CQ, cid, 0, page, QUEUE_SIZE << 16 | 1, 1)
+    admin(CREATE_IO_CQ, cid, 0, page, IO_QUEUE_SIZE << 16 | 1, 1)
 }
 
 /// Submission queue 1, physically contiguous and paired with completion queue 1.
 pub fn create_submission_queue(cid: u16, page: u64) -> Command {
-    admin(CREATE_IO_SQ, cid, 0, page, QUEUE_SIZE << 16 | 1, 1 << 16 | 1)
+    admin(CREATE_IO_SQ, cid, 0, page, IO_QUEUE_SIZE << 16 | 1, 1 << 16 | 1)
 }
 
 /// Run the command for slot `index` in the first pass over a fresh queue.

@@ -50,6 +50,7 @@ unsafe extern "C" {
 #[cfg(not(test))]
 unsafe extern "sysv64" {
     fn ext4_user_read_range(row: u64, offset: u64, count: u64, destination: u64) -> i64;
+    fn ext4_user_read_for_call(row: u64, offset: u64, count: u64, destination: u64) -> i64;
     fn ext4_snapshot_touch_atime(row: *mut u8);
 }
 
@@ -217,7 +218,13 @@ fn readv_regular_file(index: usize, iov: u64, iovcnt: u64) -> i64 {
         }
         // SAFETY: the destination is checked for the exact clipped length and
         // the descriptor pins the namespace row while the ext4 helper runs.
-        let result = unsafe { ext4_user_read_range(node, offset, length, vector.base) };
+        let result = unsafe {
+            if transferred == 0 {
+                ext4_user_read_for_call(node, offset, length, vector.base)
+            } else {
+                ext4_user_read_range(node, offset, length, vector.base)
+            }
+        };
         if result < 0 {
             return if transferred == 0 { result } else { transferred as i64 };
         }

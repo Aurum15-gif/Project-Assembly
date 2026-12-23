@@ -99,6 +99,7 @@ pub unsafe extern "sysv64" fn kernel_user_exit_handler(frame: *mut IrqFrame) -> 
     }
 
     let vector = frame_ref.vector;
+    let mut is_later = false;
     let caused = if matches!(vector, SYSCALL | BSP_TIMER_VECTOR) {
         None
     } else {
@@ -106,14 +107,20 @@ pub unsafe extern "sysv64" fn kernel_user_exit_handler(frame: *mut IrqFrame) -> 
         if outcome == Outcome::Ready {
             return HANDLED;
         }
-        let Some(caused) = process::read_fault(frame_ref) else { return INVALID };
-        Some(if outcome == Outcome::Failed { caused.without_memory() } else { caused })
+        if outcome == Outcome::Later {
+            is_later = true;
+            None
+        } else {
+            let Some(caused) = process::read_fault(frame_ref) else { return INVALID };
+            Some(if outcome == Outcome::Failed { caused.without_memory() } else { caused })
+        }
     };
 
     // SAFETY: the frame pointer was checked above and the entry stub
     // exclusively owns this normalized interrupt frame.
     let registers = unsafe { &mut *frame };
     let mut next = match caused {
+        None if is_later => process::wait_for_page(registers),
         None if vector == BSP_TIMER_VECTOR => process::end_turn(registers),
         None => process::Next::Call,
         Some(caused) => match process::take_fault(registers, &caused) {

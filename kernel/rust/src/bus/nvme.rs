@@ -1,5 +1,5 @@
 //! BSP-owned, polled NVMe queues. Queue 1 has at most one transfer that the
-//! kernel waits for, one flush and `WRITES` writes in flight. Read completion DW3 once per poll and retain that
+//! kernel waits for, one flush, `WRITES` writes and `READS` reads in flight. Read completion DW3 once per poll and retain that
 //! snapshot until both phase and command ID have been checked.
 
 #[cfg(target_os = "none")]
@@ -9,9 +9,13 @@ pub mod start;
 mod tests;
 
 pub const POLL_LIMIT: u32 = 0x0400_0000;
+/// The entries of the admin queues, and of queue 1.
 pub const ENTRIES: u32 = 16;
+pub const IO_ENTRIES: u32 = 64;
 /// How many writes can go on while programs run.
 pub const WRITES: usize = 8;
+/// How many blocks can be on their way to the cache.
+pub const READS: usize = 32;
 /// Doorbell registers.
 pub const ADMIN_SQ: u32 = 0x1000;
 pub const ADMIN_CQ: u32 = 0x1004;
@@ -29,6 +33,8 @@ pub trait Transport {
     fn completion(&mut self, index: u32) -> u32;
     fn pause(&mut self);
     fn consume(&mut self, head: u32);
+    /// The cache has this block now.
+    fn arrived(&mut self, block: u64);
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -98,6 +104,17 @@ impl Write {
     }
 }
 
+/// A read that puts a block into its slot of the cache.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Read {
+    pub going: Option<u16>,
+    pub block: u64,
+    lba: u64,
+    nlb: u32,
+    /// Nothing has written to the block since the read began.
+    fresh: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Queue {
     pub tail: u32,
@@ -108,6 +125,9 @@ pub struct Queue {
     pub writes: [Write; WRITES],
     /// The status bits of all writes that have failed. They stay.
     pub failed: u32,
+    pub reads: [Read; READS],
+    /// The last block that could not be read in this way.
+    pub unreadable: u64,
 }
 
 impl Queue {
@@ -116,6 +136,7 @@ impl Queue {
         Self {
             tail: 4, head: 4, phase: 1, next_cid: 8, flush: Flush::Ended(0),
             writes: [Write { going: None, lba: 0, nlb: 0 }; WRITES], failed: 0,
+            reads: [Read { going: None, block: 0, lba: 0, nlb: 0, fresh: false }; READS], unreadable: 0,
         }
     }
 
@@ -127,27 +148,27 @@ impl Queue {
         let Some(command) = request.command(cid) else { return 1 };
         if request.op != Operation::Read {
             // A timed-out write may still have reached the media.
-            io.invalidate(request.lba, request.nlb);
+            self.forget(io, request.lba, request.nlb);
         }
         self.submit(io, command);
         for _ in 0..budget {
             match self.take(io) {
                 None => io.pause(),
                 Some(word) if word as u16 == cid => return word >> 17,
-                Some(word) => if !self.settle(word) { return 1 },
+                Some(word) => if !self.settle(io, word) { return 1 },
             }
         }
         1
     }
 
     fn is_usable(&self) -> bool {
-        self.head < ENTRIES && self.tail < ENTRIES && self.phase <= 1
+        self.head < IO_ENTRIES && self.tail < IO_ENTRIES && self.phase <= 1
     }
 
     fn submit(&mut self, io: &mut impl Transport, command: Command) {
         io.stage(self.tail, command);
         self.next_cid = self.next_cid.wrapping_add(1);
-        self.tail = (self.tail + 1) & (ENTRIES - 1);
+        self.tail = (self.tail + 1) & (IO_ENTRIES - 1);
         io.submit(IO_SQ, self.tail);
     }
 
@@ -157,7 +178,7 @@ impl Queue {
         if word >> 16 & 1 != self.phase {
             return None;
         }
-        self.head = (self.head + 1) & (ENTRIES - 1);
+        self.head = (self.head + 1) & (IO_ENTRIES - 1);
         if self.head == 0 {
             self.phase ^= 1;
         }
@@ -165,8 +186,18 @@ impl Queue {
         Some(word)
     }
 
-    /// Note the end of a flush or write that nothing waits for.
-    fn settle(&mut self, word: u32) -> bool {
+    /// These sectors change, so what was read from them is old.
+    fn forget(&mut self, io: &mut impl Transport, lba: u64, nlb: u32) {
+        for read in &mut self.reads {
+            if lba <= read.lba.saturating_add(u64::from(read.nlb)) && read.lba <= lba.saturating_add(u64::from(nlb)) {
+                read.fresh = false;
+            }
+        }
+        io.invalidate(lba, nlb);
+    }
+
+    /// Note the end of a command that nothing waits for.
+    fn settle(&mut self, io: &mut impl Transport, word: u32) -> bool {
         let (cid, status) = (word as u16, word >> 17);
         if self.flush == Flush::Going(cid) {
             self.flush = Flush::Ended(status);
@@ -178,6 +209,15 @@ impl Queue {
             self.failed |= status;
             return true;
         }
+        if let Some(read) = self.reads.iter_mut().find(|read| read.going == Some(cid)) {
+            read.going = None;
+            if status != 0 {
+                self.unreadable = read.block;
+            } else if read.fresh {
+                io.arrived(read.block);
+            }
+            return true;
+        }
         false
     }
 
@@ -186,13 +226,33 @@ impl Queue {
     }
 
     /// Note everything that has ended.
-    fn poll(&mut self, io: &mut impl Transport) {
-        while self.is_writing() || matches!(self.flush, Flush::Going(_)) {
+    pub fn poll(&mut self, io: &mut impl Transport) {
+        while self.is_writing() || matches!(self.flush, Flush::Going(_)) || self.reads.iter().any(|read| read.going.is_some()) {
             let Some(word) = self.take(io) else { return };
-            if !self.settle(word) {
-                self.failed |= 1;
-            }
+            // Another one is of a transfer that took too long.
+            self.settle(io, word);
         }
+    }
+
+    /// Whether this block is on its way to the cache.
+    pub fn is_reading(&self, block: u64) -> bool {
+        self.reads.iter().any(|read| read.going.is_some() && read.block == block)
+    }
+
+    /// Whether a block is on its way to this slot of a cache with `count` slots.
+    pub fn fills(&self, slot: u64, count: u64) -> bool {
+        self.reads.iter().any(|read| read.going.is_some() && read.block & count.wrapping_sub(1) == slot)
+    }
+
+    /// Begin to read a block into its slot of the cache, which belongs to the
+    /// device until the read ends. Says whether there was room.
+    pub fn start_read(&mut self, io: &mut impl Transport, block: u64, request: Request) -> bool {
+        let cid = self.next_cid as u16;
+        let (true, Some(command)) = (self.is_usable(), request.command(cid)) else { return false };
+        let Some(read) = self.reads.iter_mut().find(|read| read.going.is_none()) else { return false };
+        *read = Read { going: Some(cid), block, lba: request.lba, nlb: request.nlb, fresh: true };
+        self.submit(io, command);
+        true
     }
 
     /// The write that puts these sectors on the disk just now. The disk may
@@ -224,7 +284,7 @@ impl Queue {
         let (true, Some(command)) = (self.is_usable(), request.command(cid)) else { return 1 };
         let Some(write) = self.writes.get_mut(place).filter(|write| write.going.is_none()) else { return 1 };
         *write = Write { going: Some(cid), lba: request.lba, nlb: request.nlb };
-        io.invalidate(request.lba, request.nlb);
+        self.forget(io, request.lba, request.nlb);
         self.submit(io, command);
         0
     }

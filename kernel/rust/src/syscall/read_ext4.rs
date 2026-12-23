@@ -101,6 +101,7 @@ unsafe extern "C" {
 unsafe extern "sysv64" {
     fn ext4_user_regular_file_size(row: u64) -> i64;
     fn ext4_user_read_range(row: u64, offset: u64, count: u64, destination: u64) -> i64;
+    fn ext4_user_read_for_call(row: u64, offset: u64, count: u64, destination: u64) -> i64;
     fn ext4_user_materialize_row(row: u64) -> i64;
     fn ext4_user_shared_mapping(row: u64, offset: u64, length: u64) -> u64;
     fn ext4_user_mark_shared_mapping(row: u64, writable: u64) -> i64;
@@ -215,27 +216,31 @@ pub(super) unsafe fn read_exact(node: u64, offset: u64, count: u64, destination:
 }
 
 /// Read a page of the file in this row of the namespace. What lies beyond the end
-/// of the file is left alone.
+/// of the file is left alone. `None` says that it is not there yet, and that it
+/// was not worth the wait.
 ///
 /// # Safety
 /// Something keeps the row in use, and `destination` is a page that only the
 /// caller uses.
 #[cfg(target_os = "none")]
-pub(crate) unsafe fn read_page(row: u16, page: u64, destination: u64) -> Result<(), i64> {
+pub(crate) unsafe fn read_page(
+    row: u16, page: u64, destination: u64, patience: crate::syscall::ext4_user::Patience,
+) -> Option<Result<(), i64>> {
     const PAGE: u64 = 4096;
-    let node = crate::syscall::ext4_user::mapping_row(row).ok_or(ERRNO_EIO)?;
+    let Some(node) = crate::syscall::ext4_user::mapping_row(row) else { return Some(Err(ERRNO_EIO)) };
     // SAFETY: the row is in use.
     let size = unsafe { ext4_user_regular_file_size(node) };
     if size < 0 {
-        return Err(size);
+        return Some(Err(size));
     }
     let offset = page * PAGE;
     let count = (size as u64).saturating_sub(offset).min(PAGE);
     if count == 0 {
-        return Ok(());
+        return Some(Ok(()));
     }
     // SAFETY: forwarded caller contract.
-    unsafe { read_exact(node, offset, count, destination) }
+    let read = unsafe { crate::syscall::ext4_user::read_range(node, offset, count, destination, 0, patience) }.ok()?;
+    Some(if read == count as i64 { Ok(()) } else { Err(read.min(-1).max(ERRNO_EIO)) })
 }
 
 /// Resolve a pinned ext4 file to the physical frames used by its MAP_SHARED
@@ -350,7 +355,7 @@ fn read_regular_file_at(fd: u64, buffer: u64, count: u64, explicit_offset: Optio
 
     // SAFETY: destination is writable for the clipped length; the ext4 helper
     // validates the pinned namespace row and preserves the clean/dirty read view.
-    let bytes_read = unsafe { ext4_user_read_range(node, offset, length, buffer) };
+    let bytes_read = unsafe { ext4_user_read_for_call(node, offset, length, buffer) };
     if bytes_read < 0 {
         return bytes_read;
     }
