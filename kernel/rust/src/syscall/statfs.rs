@@ -57,6 +57,7 @@ fn kind_of(fd: u32) -> Result<u64, i64> {
     let is_device = event_files::input_device(state).is_some()
         || event_files::directory(state).is_some()
         || event_files::is_screen(state)
+        || event_files::sound(state).is_some()
         || event_files::named_device(state).is_some();
     Ok(if let Some((row, _)) = event_files::system_file(state) {
         system_kind(row)

@@ -741,12 +741,32 @@ mod kernel {
         }};
     }
 
-    /// If the descriptor of an `mmap` stands for the screen or a buffer, that
+    /// The memory of a device that a program can map.
+    #[derive(Clone, Copy)]
+    enum Device {
+        Pictures(crate::syscall::screen::Source),
+        Sound,
+    }
+
+    impl Device {
+        fn mapping(self, offset: u64, length: u64) -> Option<u64> {
+            use crate::syscall::{screen, sound};
+            match self {
+                Self::Pictures(source) => screen::kernel::mapping(source, offset, length),
+                Self::Sound => sound::mapping(sound::kernel::buffer(), offset, length),
+            }
+        }
+    }
+
+    /// If the descriptor of an `mmap` stands for a device with memory, that
     /// and what can be mapped of it: only shared, and the backing decides where.
-    fn screen_file(frame: &IrqFrame) -> Option<(crate::syscall::screen::Source, Result<File, i64>)> {
-        use crate::syscall::{event_files, fd_table};
+    fn device_file(frame: &IrqFrame) -> Option<(Device, Result<File, i64>)> {
+        use crate::syscall::{devices, event_files, fd_table};
         let state = fd_table::kernel_user_fd_state_impl(u64::from(frame.r8 as u32));
-        let source = event_files::pictures(state)?;
+        let source = match event_files::sound(state) {
+            Some(devices::SPEAKER) => Device::Sound,
+            _ => Device::Pictures(event_files::pictures(state)?),
+        };
         let file = File { node: 0, node_index: 0, size: u64::MAX & !PAGE_MASK, readable: true, writable: true };
         let shared = frame.r10 & MAP_TYPE == MAP_SHARED;
         Some((source, if shared { Ok(file) } else { Err(EINVAL) }))
@@ -760,8 +780,8 @@ mod kernel {
         with_current(|space| {
             match frame.rax {
                 nr::MMAP => {
-                    let screen = (frame.r10 & MAP_ANONYMOUS == 0).then(|| screen_file(frame)).flatten();
-                    let mut opened = (frame.r10 & MAP_ANONYMOUS == 0 && screen.is_none())
+                    let device = (frame.r10 & MAP_ANONYMOUS == 0).then(|| device_file(frame)).flatten();
+                    let mut opened = (frame.r10 & MAP_ANONYMOUS == 0 && device.is_none())
                         .then(|| read_ext4::mappable(frame.r8));
                     if let (Some(Ok((node, file))), MAP_SHARED) = (&mut opened, frame.r10 & MAP_TYPE) {
                         use crate::syscall::seals::{FUTURE_WRITE, WRITE};
@@ -782,12 +802,10 @@ mod kernel {
                     let result = mmap_tracked(
                         space, mappings, frame,
                         (word!(kernel_user_mmap_base), word!(kernel_user_mmap_limit)),
-                        screen.map(|(_, file)| file)
+                        device.map(|(_, file)| file)
                             .or(opened.map(|result| result.map(|(_, file)| file))),
-                        |node, from, length| match screen {
-                            Some((source, _)) => {
-                                crate::syscall::screen::kernel::mapping(source, from, length).ok_or(EINVAL)
-                            }
+                        |node, from, length| match device {
+                            Some((device, _)) => device.mapping(from, length).ok_or(EINVAL),
                             None => read_ext4::shared_mapping(node, from, length),
                         },
                     );

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 import math
+import sys
+from array import array
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -69,6 +71,23 @@ def picture_fault(ppm: bytes) -> str | None:
     return None
 
 
+def sound_fault(recording: bytes, frames: int = 48000) -> str | None:
+    """What is wrong with the sound, which follows the pattern of the program."""
+    # The volume that QEMU's sound card starts with.
+    volume = 240 / 255
+    samples = array("h", recording[44:len(recording) - len(recording) % 4])
+    if sys.byteorder == "big":
+        samples.byteswap()
+    heard = [pair for pair in zip(samples[::2], samples[1::2]) if pair != (0, 0)]
+    if len(heard) != frames:
+        return f"heard {len(heard)} frames instead of {frames}"
+    for number, (left, right) in enumerate(heard):
+        sample = (number * 25717 + 0x8000) % 0x10000 - 0x8000
+        if abs(left - sample * volume) > 1 or abs(right - (-1 - sample) * volume) > 1:
+            return f"frame {number} is {left}, {right} instead of {sample}"
+    return None
+
+
 def program_output(output: str, lines: int = 20) -> str:
     """The last lines that programs wrote, or the kernel wrote about init or
     the fault that stopped it."""
@@ -127,6 +146,8 @@ def run_busybox_test(
 
     screenshot = serial_log.with_suffix(".ppm")
     screenshot.unlink(missing_ok=True)
+    recording = serial_log.with_suffix(".wav")
+    recording.unlink(missing_ok=True)
     boot: BootTestResult = run_boot_test(
         qemu=qemu,
         ovmf_code=code,
@@ -140,6 +161,7 @@ def run_busybox_test(
         followup_timeout_seconds=10.0,
         key_press=BUSYBOX_KEY_PRESS,
         screenshot=screenshot,
+        recording=recording,
     )
     if not boot.success:
         return BusyBoxTestResult(
@@ -151,6 +173,9 @@ def run_busybox_test(
         fault = picture_fault(screenshot.read_bytes() if screenshot.is_file() else b"")
         if fault is not None:
             return BusyBoxTestResult(False, "WRONG_PICTURE", fault, boot.serial_log, boot.stderr_log)
+        fault = sound_fault(recording.read_bytes() if recording.is_file() else b"")
+        if fault is not None:
+            return BusyBoxTestResult(False, "WRONG_SOUND", fault, boot.serial_log, boot.stderr_log)
         return BusyBoxTestResult(
             True, "READY", detail, boot.serial_log, boot.stderr_log
         )

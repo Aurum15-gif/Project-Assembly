@@ -1,6 +1,7 @@
 //! Start-up of a USB controller (xHCI), its command and event rings, and the
 //! devices on its ports. The boot processor polls; no interrupts are used.
 
+pub mod audio;
 pub mod device;
 pub mod reports;
 pub mod setup;
@@ -17,6 +18,7 @@ pub type Trb = [u32; 4];
 
 const CYCLE: u32 = 1;
 const TOGGLE_CYCLE: u32 = 1 << 1;
+const GOES_ON: u32 = 1 << 4;
 const TYPE_LINK: u32 = 6;
 pub const TYPE_ENABLE_SLOT: u32 = 9;
 pub const TYPE_DISABLE_SLOT: u32 = 10;
@@ -211,12 +213,18 @@ impl Producer {
         let address = base + self.index as u64 * 16;
         self.index += 1;
         if self.index == RING_ENTRIES - 1 {
-            let link = TYPE_LINK << 10 | TOGGLE_CYCLE | self.cycle;
+            // A transfer of several entries goes on after the link.
+            let link = TYPE_LINK << 10 | TOGGLE_CYCLE | d & GOES_ON | self.cycle;
             ring.write(self.index, [base as u32, (base >> 32) as u32, 0, link]);
             self.index = 0;
             self.cycle ^= CYCLE;
         }
         address
+    }
+
+    /// The address of the next entry, with its cycle bit.
+    pub fn next(&self, base: u64) -> u64 {
+        base + self.index as u64 * 16 | u64::from(self.cycle)
     }
 }
 

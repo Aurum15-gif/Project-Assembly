@@ -140,6 +140,11 @@ pub(super) fn file_readiness(state: u32, events: u16) -> u16 {
     if state & fd_table::FD_SOCKET != 0 {
         return super::sockets::ready(state, events);
     }
+    if let Some([has_room, is_wrong]) = super::event_files::speaker_readiness(state) {
+        const POLLWRNORM: u16 = 0x100;
+        let ready = if has_room { events & (POLLOUT | POLLWRNORM) } else { 0 };
+        return ready | if is_wrong { POLLERR } else { 0 };
+    }
     if state & fd_table::FD_EVENT_FILE != 0 {
         return if super::event_files::is_ready(state) { events & POLLIN } else { 0 };
     }

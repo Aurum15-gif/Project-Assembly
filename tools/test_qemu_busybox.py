@@ -2,6 +2,7 @@
 """Host-side regression tests for the optional BusyBox QEMU runner."""
 from __future__ import annotations
 
+import struct
 import tempfile
 import unittest
 from pathlib import Path
@@ -16,6 +17,7 @@ from qemu_busybox_test import (
     picture_fault,
     program_output,
     run_busybox_test,
+    sound_fault,
     validate_busybox_output,
 )
 
@@ -49,6 +51,19 @@ class BusyBoxQemuTests(unittest.TestCase):
         self.assertIn("right", picture_fault(header + b"\xff\0\0" * 12))
         self.assertIsNotNone(picture_fault(header + row))
         self.assertIsNotNone(picture_fault(b""))
+
+    def test_the_sound_must_be_complete_and_in_order(self) -> None:
+        def record(numbers) -> bytes:
+            samples = ((number * 25717 + 0x8000) % 0x10000 - 0x8000 for number in numbers)
+            return bytes(44) + b"".join(
+                struct.pack("<hh", int(sample * 240 / 255), int((-1 - sample) * 240 / 255) - (sample == 0))
+                for sample in samples
+            )
+        self.assertIsNone(sound_fault(record(range(50)) + bytes(8), 50))
+        self.assertIn("49 frames", sound_fault(record(range(49)), 50))
+        self.assertIn("frame 7 ", sound_fault(record([*range(7), 8, 7, *range(9, 50)]), 50))
+        self.assertIn("frame 9 ", sound_fault(record([*range(9), *range(8, 49)]), 50))
+        self.assertIn("0 frames", sound_fault(b"", 50))
 
     def test_a_failure_shows_what_the_programs_said(self) -> None:
         output = (
@@ -119,13 +134,15 @@ class BusyBoxQemuTests(unittest.TestCase):
             )), encoding="utf-8")
             boot = BootTestResult(True, "READY", "kernel reached its idle loop", serial, stderr)
 
-            def boot_with_picture(**arguments: object) -> BootTestResult:
+            def boot_with_results(**arguments: object) -> BootTestResult:
                 arguments["screenshot"].write_bytes(b"P6\n2 1\n255\n\xff\0\0\0\0\xff")
+                arguments["recording"].write_bytes(b"recording")
                 return boot
 
             with mock.patch("qemu_busybox_test.resolve_ovmf_pair", return_value=(
                 root / "CODE.fd", root / "VARS.fd", "found test pair"
-            )), mock.patch("qemu_busybox_test.run_boot_test", side_effect=boot_with_picture):
+            )), mock.patch("qemu_busybox_test.run_boot_test", side_effect=boot_with_results), \
+                    mock.patch("qemu_busybox_test.sound_fault", return_value=None) as sound:
                 result = run_busybox_test(
                     nvme_image=image,
                     ovmf_code=root / "CODE.fd",
@@ -137,6 +154,7 @@ class BusyBoxQemuTests(unittest.TestCase):
                 )
             self.assertTrue(result.success)
             self.assertEqual(result.status, "READY")
+            sound.assert_called_once_with(b"recording")
 
     def test_wrong_image_size_is_rejected_before_qemu(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

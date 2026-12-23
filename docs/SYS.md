@@ -15,7 +15,7 @@ on the disk. Nothing in it can be changed; root can write to the `uevent` files.
 `input0/capabilities` and `properties` tell what a keyboard or mouse can send, in
 the format of Linux. `modalias`, `phys` and `uniq` are not shown.
 
-Not shown: the connectors of the screen, and all other hardware.
+Not shown: the connectors of the screen, the sound card, and all other hardware.
 
 ## News about devices
 
@@ -37,7 +37,7 @@ the message.
 checks. For the disk they read the free space from its superblock.
 
 A path like `sys/class` works from the root directory and from descriptors of it.
-The working directory can be in `/sys`, `/proc`, `/dev/input` or `/dev/dri`, and
+The working directory can be in `/sys`, `/proc`, `/dev/input`, `/dev/dri` or `/dev/snd`, and
 `..` leads back to the disk.
 A link on the disk may lead to a file or directory in `/sys`, `/dev` or `/proc`,
 if it is the last part of the path and holds an absolute path.

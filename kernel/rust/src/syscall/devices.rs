@@ -11,7 +11,7 @@ use super::ext4_permissions;
 
 const ENOSPC: i64 = -28;
 const EACCES: i64 = -13;
-const NAME_BYTES: usize = 12;
+const NAME_BYTES: usize = 13;
 /// The longest spelling of a path that is recognized, with its NUL.
 const LONGEST: usize = 64;
 const S_IFCHR: u32 = 0o020000;
@@ -42,6 +42,11 @@ const INPUT: u32 = fd_table::FD_EVENT_FILE;
 
 /// The first directory; the others follow. No device has these states.
 const DIRECTORY: u32 = screen::NODE + 1;
+const DIRECTORIES: u32 = 4;
+
+/// The sound card, and its sound.
+pub const SOUND_CARD: u32 = DIRECTORY + DIRECTORIES;
+pub const SPEAKER: u32 = SOUND_CARD + 1;
 
 const fn directory(short: &[u8], number: u32) -> Node {
     Node { name: name(short), state: DIRECTORY + number, major: 0, minor: 0, permissions: 0o755 }
@@ -60,12 +65,12 @@ const fn name(short: &[u8]) -> [u8; NAME_BYTES] {
 
 const fn input(number: u32) -> Node {
     let mut name = name(b"input/event0");
-    name[NAME_BYTES - 1] += number as u8;
+    name[b"input/event".len()] += number as u8;
     Node { name, state: INPUT | number, major: 13, minor: 64 + number, permissions: 0o660 }
 }
 
 /// The first `FD_DEVICE` rows are in the order of their descriptor index.
-static NODES: [Node; 12 + DEVICES] = [
+static NODES: [Node; 15 + DEVICES] = [
     Node { name: name(b"null"), state: FD_DEVICE | NULL, major: 1, minor: 3, permissions: 0o666 },
     Node { name: name(b"zero"), state: FD_DEVICE | ZERO, major: 1, minor: 5, permissions: 0o666 },
     Node { name: name(b"full"), state: FD_DEVICE | FULL, major: 1, minor: 7, permissions: 0o666 },
@@ -77,7 +82,9 @@ static NODES: [Node; 12 + DEVICES] = [
     Node { name: name(b"console"), state: TERMINAL, major: 5, minor: 1, permissions: 0o600 },
     input(0), input(1), input(2), input(3), input(4), input(5), input(6), input(7),
     Node { name: name(b"dri/card0"), state: screen::NODE, major: 226, minor: 0, permissions: 0o660 },
-    directory(b"", 0), directory(b"input", 1), directory(b"dri", 2),
+    directory(b"", 0), directory(b"input", 1), directory(b"dri", 2), directory(b"snd", 3),
+    Node { name: name(b"snd/controlC0"), state: SOUND_CARD, major: 116, minor: 0, permissions: 0o660 },
+    Node { name: name(b"snd/pcmC0D0p"), state: SPEAKER, major: 116, minor: 16, permissions: 0o660 },
 ];
 
 /// Who owns a device file, and its permission bits.
@@ -124,8 +131,13 @@ impl Node {
         if self.state & INPUT != 0 && number < DEVICES { Some(number) } else { None }
     }
 
+    /// Whether it belongs to the sound card.
+    pub const fn is_sound(&self) -> bool {
+        matches!(self.state, SOUND_CARD | SPEAKER)
+    }
+
     pub const fn is_directory(&self) -> bool {
-        self.state >= DIRECTORY && self.state < DIRECTORY + 3
+        self.state >= DIRECTORY && self.state < DIRECTORY + DIRECTORIES
     }
 
     pub fn inode(&self) -> u32 {
@@ -151,6 +163,7 @@ impl Node {
     fn is_there(&self) -> bool {
         self.input().is_none_or(|device| event_files::is_keyboard(device).is_some())
             && (!self.is_screen() || event_files::has_screen())
+            && (!self.is_sound() || event_files::has_sound())
     }
 
     /// The entry of a directory at this position, with its name.
@@ -311,6 +324,7 @@ pub fn of_descriptor(state: u32) -> Option<&'static Node> {
         Some(device) => INPUT | device as u32,
         None if event_files::directory(state).is_some() => event_files::directory(state)?,
         None if event_files::is_screen(state) => screen::NODE,
+        None if event_files::sound(state).is_some() => event_files::sound(state)?,
         None if fd_table::is_terminal(state) => TERMINAL,
         None => state & 0x7f,
     };
@@ -527,6 +541,8 @@ mod tests {
         };
         assert_eq!(names(b"/dev/dri"), [b"card0"]);
         assert_eq!(names(b"/dev/input").len(), DEVICES);
+        assert_eq!(names(b"/dev/snd"), [&b"controlC0"[..], b"pcmC0D0p"]);
+        assert_eq!(find(b"/dev/snd/pcmC0D0p", None).map(Node::number), Some(0x7410));
         let all = names(b"/dev");
         assert!(all.contains(&&b"input"[..]) && all.contains(&&b"null"[..]));
         assert!(!all.iter().any(|name| name.is_empty() || name.contains(&b'/')));

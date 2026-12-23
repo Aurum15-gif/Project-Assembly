@@ -645,6 +645,9 @@ pub fn ioctl(frame: &IrqFrame) -> i64 {
     if super::event_files::is_screen(state) && frame.rsi as u32 != FIONBIO as u32 {
         return super::event_files::control_screen(state, frame.rsi as u32, frame.rdx);
     }
+    if let (Some(node), true) = (super::event_files::sound(state), frame.rsi as u32 != FIONBIO as u32) {
+        return super::event_files::control_sound(frame.rdi, node, frame.rsi as u32, frame.rdx);
+    }
     if super::event_files::buffer(state).is_some() && frame.rsi as u32 != FIONBIO as u32 {
         return super::event_files::control_buffer(frame.rsi as u32, frame.rdx);
     }

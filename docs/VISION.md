@@ -76,7 +76,8 @@ Project Rust runs on exactly one PC. Support nothing else.
   rate enabled; no compositor-added frame of latency in fullscreen games.
 - Input: mouse and keyboard events reach the focused application within one
   USB poll interval; never batch or coalesce input for efficiency.
-- Audio: low-latency path for the ROG Pelta (target ≤ 10 ms buffer).
+- Audio: low-latency path for the ROG Pelta (target ≤ 10 ms buffer). The USB
+  controller reads programs' sound buffers directly (see [SOUND.md](SOUND.md)).
 
 ## 1.0 definition
 

@@ -141,7 +141,8 @@ BOOT_PROGRESS_MARKERS = (
     "Project Rust: USB controller started and answered a command",
     "Project Rust: USB keyboard is set up",
     "Project Rust: USB mouse is set up",
-    "Project Rust: USB devices found (hex): 0000000000000002",
+    "Project Rust: USB sound is set up",
+    "Project Rust: USB devices found (hex): 0000000000000003",
     ELF64_PLAN_READY_MARKER,
     ELF64_PAGE_PLAN_READY_MARKER,
     EXT4_NAMESPACE_PREFIX,
@@ -766,6 +767,8 @@ def build_qemu_command(
         "-device", "qemu-xhci,id=usb",
         "-device", "usb-kbd,bus=usb.0",
         "-device", "usb-mouse,bus=usb.0",
+        "-audiodev", "none,id=sound,out.frequency=48000",
+        "-device", "usb-audio,bus=usb.0,audiodev=sound",
         # QEMU's own small network. Nothing can reach the guest from outside.
         "-nic", f"user,model={network_card}",
         "-display", "none",
@@ -839,11 +842,13 @@ def run_boot_test(
     followup_timeout_seconds: float = 10.0,
     key_press: tuple[str, str] | None = None,
     screenshot: Path | None = None,
+    recording: Path | None = None,
 ) -> BootTestResult:
     """Run QEMU until kernel READY and any requested post-READY output appears.
 
     `key_press` names a line of output and the key to press once when it
-    appears. The picture on the screen goes to `screenshot` just before that.
+    appears. The picture on the screen goes to `screenshot` just before that. With
+    `recording`, what the guest plays goes there.
     """
     serial_log = serial_log.resolve()
     stderr_log = stderr_log.resolve()
@@ -892,6 +897,9 @@ def run_boot_test(
             serial_log.write_text("", encoding="utf-8")
             prepare_nvme_image(serial_log.parent, nvme_image)
             command = build_qemu_command(qemu_path, esp, ovmf_code, vars_copy, serial_log)
+            if recording is not None:
+                place = command.index("-audiodev") + 1
+                command[place] = command[place].replace("none", f"wav,path={recording.resolve()}", 1)
             if key_press is not None:
                 command[command.index("-monitor") + 1] = "stdio"
             with stderr_log.open("wb") as stderr_stream:
