@@ -20,8 +20,9 @@ runs `/etc/device-news` and starts a serial getty, and a disposable non-root acc
 provisioned. `device-news` lets `udevadm monitor` listen for news about the screen while
 `udevadm trigger` announces all devices. Then it starts Debian's udev service and lets
 it look at the screen, the keyboard and the mouse. `/etc/window` starts the Wayland
-compositor weston as root, with software drawing, and a program that draws in a window
-all the time. When the test names a page in `/tmp/page`, Firefox takes that program's
+compositor weston with software drawing, and a program that draws in a window all the
+time. They and Firefox run as the disposable account, which the groups `video` and
+`input` let use the screen and the input devices. When the test names a page in `/tmp/page`, Firefox takes that program's
 place. `/etc/resolv.conf` leads to `/proc/net/pnp`, where the kernel names the name
 servers. The image pins the package source and filesystem geometry/IDs, but password
 salt and host-tool-generated metadata are not byte-reproducible. Do not deploy this
@@ -51,8 +52,9 @@ new one in each test, and the middle of the screen must take exactly this color 
 five minutes (`--page-timeout`); if not, the test ends with NO_PAGE. By then some
 minutes have passed, and the guest's clock must still agree with QEMU's clock chip,
 where the kernel got the time, and may be at most 0.3 seconds behind it; if not, the
-test ends with WRONG_CLOCK. The programs of Firefox that show pages must have limited
-their own system calls with `seccomp`; if none has, the test ends with NOT_RESTRICTED.
+test ends with WRONG_CLOCK. `/etc/sandbox-check` looks for a program of Firefox that runs
+as the ordinary user, has limited its system calls with `seccomp`, and has its own users,
+network and root; if there is none, the test ends with NOT_RESTRICTED.
 Finally `curl` tries `https://example.com`. The harness prints whether that worked, and
 if not what `curl` said, but the result of the test does not depend on it, because the
 internet can fail. Kernel READY alone, a timeout, a failed login, or a missing fixture

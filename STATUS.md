@@ -373,7 +373,7 @@ them, so each is built with the first item that does:
 - **Signals and terminals:** stopping and continuing processes (job control),
   the timers of `setitimer` that count processor time, `int3` as `SIGTRAP`.
 - **`/dev`, `/proc`, `/sys`:** in `/proc` ([docs/SYS.md](docs/SYS.md)) used processor
-  time, `oom_score_adj`, `cgroup`, `ns` and `sys`; `/sys` beyond the screen and input
+  time, `oom_score_adj`, `cgroup` and `sys`; `/sys` beyond the screen and input
   devices; paths that go on behind links such as `/proc/self/cwd`; `mount` for all three; opening files with `O_PATH`
   that are not directories, except in `/sys` and `/proc`.
 - **Files:** extended attributes (no file has any).
@@ -409,7 +409,7 @@ filters. Debian's udev service runs and marks input devices as keyboards and mic
 for compositors (`make debian-test`). A device file can be opened with `O_PATH`,
 and `/proc/self/fd/N` leads to an open file; `O_PATH` for ordinary files is missing.
 
-The Wayland compositor weston runs with software drawing, as root, and shows the
+The Wayland compositor weston runs with software drawing, as an ordinary user, and shows the
 window of a program that keeps drawing (`make debian-test` looks at the screen).
 A keyboard or mouse can be taken away from a program (`EVIOCREVOKE`).
 
@@ -433,12 +433,11 @@ it has not been tried.
 
 ### 4. Firefox
 
-Firefox shows a page from the network in a weston window and runs its script. The
-kernel has what its sandbox needs: filters for system calls, `chroot`, and private
-users and networks. In the test it still runs as root, together with weston; both
-have to run as an ordinary user, and it has to be seen that the whole sandbox is on.
-It is not safe for browsing until then. Its settings and history are saved on the disk. It shows its first page after about a quarter of a minute on a real
-processor in GitHub Actions, and after minutes on an emulated one.
+Firefox shows a page from the network in a weston window and runs its script. Both
+run as an ordinary user. The programs that show pages are in Firefox's sandbox: they
+limit their system calls, and have their own users, network and an empty root. Its
+settings and history are saved on the disk. It shows its first page after about a
+quarter of a minute on a real processor in GitHub Actions, and after minutes on an emulated one.
 
 **Test:** Firefox loads a page in QEMU (virtio-gpu, software rendering).
 `make debian-test` does this.

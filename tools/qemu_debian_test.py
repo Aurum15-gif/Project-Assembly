@@ -36,11 +36,8 @@ SHELL = re.compile(rb"(?:^|\n)[^\r\n]*\$ *$", re.M)
 MARKER = b"PA_DEBIAN_LOGIN_OK"
 
 
-# Firefox limits the system calls of the programs that show pages. Name them.
-RESTRICTED = (
-    b"grep -ls '^Seccomp:.2$' /proc/[0-9]*/status > /tmp/restricted; xargs -r grep -hs '^Name:' < /tmp/restricted;"
-    b" test -s /tmp/restricted && printf 'PA_DEBIAN_%s\\n' RESTRICTED\n"
-)
+# Firefox hides the computer from the programs that show pages.
+RESTRICTED = b"sh /etc/sandbox-check && printf 'PA_DEBIAN_%s\\n' RESTRICTED\n"
 
 
 def reported_init_failure(output: str) -> int | None:
@@ -535,7 +532,7 @@ def run(args: argparse.Namespace) -> str:
                     restricted = answers(RESTRICTED, [b"PA_DEBIAN_RESTRICTED"], 20)
                     print(last_lines(args.serial_log, 12))
                     if not restricted:
-                        print("No program of Firefox has given up system calls")
+                        print("The sandbox of Firefox is not complete")
                         show_window_log()
                         return "NOT_RESTRICTED"
                     title = b"<title>Example Domain</title>"
