@@ -638,7 +638,9 @@ pub mod paging_smp_lock;
 
 #[panic_handler]
 fn panic(_info: &core::panic::PanicInfo) -> ! {
-    loop {}
+    // End the test process at once. A loop would hang the whole run.
+    // SAFETY: raises an illegal-instruction signal and does nothing else.
+    unsafe { core::arch::asm!("ud2", options(noreturn, nomem, nostack)) }
 }
 
 

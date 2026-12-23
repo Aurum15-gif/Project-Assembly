@@ -184,13 +184,32 @@ class System:
 
 
 class Host:
-    """The same calls on a directory of the host."""
+    """The same calls on a directory of the host. Modes and owners are only
+    noted, so that any user can run the tests."""
 
     def __init__(self, root):
-        self.root, self.files = root, {}
+        self.root, self.noted = root, {}
 
     def path(self, name):
         return os.path.join(self.root, name.lstrip("/"))
+
+    def attributes(self, path):
+        info = os.lstat(path)
+        return self.noted.get(info.st_ino, (info.st_mode, info.st_uid, info.st_gid))
+
+    def created(self, path, kind, mode):
+        self.noted[os.lstat(path).st_ino] = (kind | mode, 0, 0)
+
+    def tree(self):
+        return tree(self.root, self.attributes)
+
+    def loses_name(self, path):
+        """The host can use the number of a file without names for another one."""
+        if os.path.lexists(path):
+            info = os.lstat(path)
+            if stat.S_ISDIR(info.st_mode) or info.st_nlink == 1:
+                return info.st_ino
+        return None
 
     def call(self, name, *arguments):
         paths = {"open": 1, "truncate": 1, "rename": 2, "mkdir": 1, "rmdir": 1, "link": 2, "unlink": 1,
@@ -198,27 +217,54 @@ class Host:
         arguments = [self.path(value) if place < paths else value for place, value in enumerate(arguments)]
         if name in ("fsync", "sync"):
             return 0
-        if name == "symlink":
-            return os.symlink(arguments[0], self.path(arguments[1]))
         if name == "pwrite":
             return os.pwrite(arguments[0], arguments[1], arguments[3])
-        return getattr(os, name)(*arguments)
+        if name == "symlink":
+            path = self.path(arguments[1])
+            os.symlink(arguments[0], path)
+            return self.created(path, stat.S_IFLNK, 0o777)
+        path = arguments[0]
+        if name == "open":
+            new = not os.path.lexists(path)
+            fd = os.open(path, arguments[1], 0o600)
+            if new:
+                self.created(path, stat.S_IFREG, arguments[2])
+            return fd
+        if name == "mkdir":
+            os.mkdir(path, 0o700)
+            return self.created(path, stat.S_IFDIR, arguments[1])
+        if name in ("chmod", "lchown"):
+            mode, *owner = self.attributes(path)
+            if name == "chmod":
+                mode = stat.S_IFMT(mode) | arguments[1]
+            else:
+                owner = arguments[1:]
+            self.noted[os.lstat(path).st_ino] = (mode, *owner)
+            return 0
+        lost = None
+        if name in ("unlink", "rmdir", "rename") and not (name == "rename" and os.path.lexists(arguments[1])
+                                                          and os.path.samestat(*map(os.lstat, arguments))):
+            lost = self.loses_name(arguments[-1])
+        result = getattr(os, name)(*arguments)
+        self.noted.pop(lost, None)
+        return result
 
 
-def tree(root):
+def tree(root, attributes, unlock=False):
     """Everything in a directory: names, metadata and contents."""
     found = {}
     for directory, names, files in os.walk(root):
         for name in names + files:
             path = os.path.join(directory, name)
-            info = os.lstat(path)
-            kind = stat.S_IFMT(info.st_mode)
+            kind = stat.S_IFMT(os.lstat(path).st_mode)
             contents = None
             if kind == stat.S_IFLNK:
                 contents = os.readlink(path).encode()
-            elif kind == stat.S_IFREG:
+            elif unlock:
+                os.chmod(path, 0o700)
+            if kind == stat.S_IFREG:
                 contents = Path(path).read_bytes()
-            found[os.path.relpath(path, root)] = (info.st_mode, info.st_uid, info.st_gid, contents)
+            found[os.path.relpath(path, root)] = (*attributes(path), contents)
     found.pop("lost+found", None)
     return found
 
@@ -282,7 +328,20 @@ class SaveFixture(unittest.TestCase):
         shutil.rmtree(out, ignore_errors=True)
         out.mkdir()
         subprocess.run(["debugfs", "-R", f"rdump / {out}", str(path)], check=True, capture_output=True)
-        return tree(out)
+        # What a normal user extracts belongs to that user.
+        noted, commands = {}, self.work / "commands"
+        found = tree(out, lambda path: (), unlock=True)
+        directories = [out] + [out / name for name in found if not (out / name).is_symlink() and (out / name).is_dir()]
+        names = ["/" + str(path.relative_to(out)).strip(".") for path in directories]
+        commands.write_text("".join(f'ls -p "{name}"\n' for name in names))
+        result = subprocess.run(["debugfs", "-f", str(commands), str(path)], check=True, capture_output=True, text=True)
+        for name, part in zip(names, result.stdout.split("debugfs: ls -p ")[1:], strict=True):
+            for line in part.splitlines():
+                fields = line.split("/")
+                if len(fields) == 8 and fields[0] == "":
+                    _, _, mode, uid, gid, entry, _, _ = fields
+                    noted[os.path.join(name, entry)[1:]] = (int(mode, 8), int(uid), int(gid))
+        return {name: (*noted[name], value[0]) for name, value in found.items()}
 
     def both(self, name, *arguments):
         """Make a call in both places, which must agree."""
@@ -299,7 +358,7 @@ class SaveFixture(unittest.TestCase):
     def assert_saved(self, disk, message=""):
         self.maxDiff = 2000
         self.check(disk, message)
-        found, expected = self.contents(disk), tree(self.shadow)
+        found, expected = self.contents(disk), self.host.tree()
         self.assertEqual(sorted(found), sorted(expected), message)
         for name, value in expected.items():
             if stat.S_ISLNK(value[0]):
@@ -505,7 +564,7 @@ class PowerCutTests(SaveFixture):
         return "before"
 
     def state(self):
-        found = tree(self.shadow)
+        found = self.host.tree()
         numbers = {name: os.lstat(self.shadow / name).st_ino for name in found}
         return found, {numbers[name]: value[3] for name, value in found.items() if value[3]}, numbers
 

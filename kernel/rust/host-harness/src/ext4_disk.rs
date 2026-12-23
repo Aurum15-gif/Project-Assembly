@@ -106,8 +106,12 @@ static mut WRITER_MEMORY: WriterMemory = WriterMemory([0; super::ext4_writeback:
 #[no_mangle]
 pub extern "sysv64" fn ext4_host_prepare_writer(present: bool) {
     let memory = core::ptr::addr_of_mut!(WRITER_MEMORY) as u64;
-    // SAFETY: nothing else uses the memory.
-    unsafe { super::ext4_writeback::give_memory(if present { memory } else { 0 }) };
+    // SAFETY: nothing else uses the memory. A test that failed can have left a
+    // flush behind.
+    unsafe {
+        FLUSHING = false;
+        super::ext4_writeback::give_memory(if present { memory } else { 0 });
+    }
 }
 
 /// Look for deleted files whose last user is gone, as the kernel does now and
