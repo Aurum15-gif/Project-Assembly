@@ -32,6 +32,9 @@ millisecond of a USB packet. Sound can be changed in the buffer until shortly
 before it is played. A last packet that is not full waits for more sound until everything
 before it was played.
 
+After a stop, choosing the format and `PREPARE` wait until the controller no longer reads
+the buffer. Otherwise the first new sound could be heard too early.
+
 A waiting program is woken when there is room for as much as it asked for, not for
 each packet.
 

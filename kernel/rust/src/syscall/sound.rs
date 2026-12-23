@@ -37,6 +37,8 @@ pub trait Machine {
     /// packet that is not full can wait for it.
     fn play(&mut self, size: u64, until: u64, is_last: bool);
     fn silence(&mut self);
+    /// Whether the device may still read the buffer after `silence`.
+    fn is_stopping(&self) -> bool;
     /// Nanoseconds since the start, and the wall clock at the start.
     fn time(&self) -> [u64; 2];
 }
@@ -99,6 +101,9 @@ pub struct Stream {
 pub fn mapping(start: u64, offset: u64, bytes: u64) -> Option<u64> {
     (offset.checked_add(bytes)? <= BUFFER_BYTES as u64).then(|| start + offset)
 }
+
+/// Choosing the format, and getting ready to play.
+pub const WAITING: [u32; 2] = [0xC260_4111, 0x4140];
 
 /// `struct snd_pcm_hw_params` in words.
 type Parameters = [u32; 152];
@@ -294,11 +299,15 @@ impl Stream {
     }
 
     /// An ioctl of the program that has the stream, except for those that write
-    /// sound.
+    /// sound. `EAGAIN` for the requests in `WAITING`, which a program may follow with new
+    /// sound, until the device no longer reads the buffer: it would play that at once.
     pub fn control(&mut self, request: u32, argument: u64, machine: &mut impl Machine) -> Result<(), i64> {
         self.advance(machine);
         if self.state == State::Gone {
             return Err(ENODEV);
+        }
+        if WAITING.contains(&request) && machine.is_stopping() {
+            return Err(EAGAIN);
         }
         match request {
             0x8004_4100 => put(machine, argument, &0x0002_000Fu32.to_le_bytes()),
@@ -918,6 +927,10 @@ pub mod kernel {
 
         fn silence(&mut self) {
             usb::silence();
+        }
+
+        fn is_stopping(&self) -> bool {
+            usb::is_stopping()
         }
 
         fn time(&self) -> [u64; 2] {

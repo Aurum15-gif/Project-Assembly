@@ -11,6 +11,7 @@ struct Desk {
     played: u64,
     now: u64,
     there: bool,
+    stopping: bool,
 }
 
 const MEMORY: u64 = 0x1000;
@@ -19,7 +20,7 @@ impl Desk {
     fn new() -> Self {
         Self {
             memory: vec![0; 0x2_0000], buffer: vec![0; BUFFER_BYTES], heard: vec![], size: 1, until: 0, played: 0,
-            now: 5, there: true,
+            now: 5, there: true, stopping: false,
         }
     }
 
@@ -79,6 +80,9 @@ impl Machine for Desk {
     }
     fn silence(&mut self) {
         (self.until, self.played) = (0, 0);
+    }
+    fn is_stopping(&self) -> bool {
+        self.stopping
     }
     fn time(&self) -> [u64; 2] {
         [self.now, 100 * SECOND]
@@ -239,6 +243,21 @@ fn a_lost_last_packet_does_not_keep_the_program() {
     desk.now += SECOND + 1;
     assert!(stream.advance(&mut desk));
     assert_eq!(stream.control(DRAIN, 0, &mut desk), Ok(()));
+}
+
+#[test]
+fn new_sound_waits_until_the_device_has_stopped() {
+    let mut desk = Desk::new();
+    let mut stream = ready(&mut desk);
+    let before = stream.state;
+    desk.stopping = true;
+    for request in [HW_PARAMS, PREPARE] {
+        assert_eq!(stream.control(request, MEMORY, &mut desk), Err(EAGAIN));
+        assert_eq!(stream.state, before);
+    }
+    desk.stopping = false;
+    assert_eq!(stream.control(HW_PARAMS, MEMORY, &mut desk), Ok(()));
+    assert_eq!(stream.control(PREPARE, 0, &mut desk), Ok(()));
 }
 
 #[test]

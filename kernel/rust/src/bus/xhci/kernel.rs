@@ -853,6 +853,11 @@ pub fn play(buffer: u64, size: u64, until: u64, is_last: bool) {
     }
 }
 
+/// Whether the sound still has to stop.
+pub fn is_stopping() -> bool {
+    controller().and_then(|controller| controller.speaker.as_ref()).is_some_and(|speaker| speaker.stops)
+}
+
 /// Stop at once and forget what was not played.
 pub fn silence() {
     let Some(controller) = controller() else { return };
