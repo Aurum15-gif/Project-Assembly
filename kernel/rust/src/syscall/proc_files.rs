@@ -46,6 +46,11 @@ enum What {
     Status,
     Mounts,
     MountDetails,
+    Namespaces,
+    Namespace,
+    UserMap,
+    GroupMap,
+    GroupRule,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -73,11 +78,12 @@ const fn item(short: &[u8], above: Above, what: What) -> Item {
     Item { name, above, what }
 }
 
-static ITEMS: [Item; 27] = [
+static ITEMS: [Item; 32] = [
     item(b"", Above::Number, What::Top),
     item(b"", Above::Number, What::Process),
     item(b"", Above::Number, What::Descriptor),
     item(b"", Above::Number, What::Position),
+    item(b"", Above::Number, What::Namespace),
     item(b"self", Above::Top, What::Caller),
     item(b"thread-self", Above::Top, What::CallingThread),
     item(b"mounts", Above::Top, What::CallersMounts),
@@ -101,7 +107,21 @@ static ITEMS: [Item; 27] = [
     item(b"status", Above::Process, What::Status),
     item(b"mounts", Above::Process, What::Mounts),
     item(b"mountinfo", Above::Process, What::MountDetails),
+    item(b"ns", Above::Process, What::Namespaces),
+    item(b"uid_map", Above::Process, What::UserMap),
+    item(b"gid_map", Above::Process, What::GroupMap),
+    item(b"setgroups", Above::Process, What::GroupRule),
 ];
+
+/// The links in `ns`, by the number in the place of a descriptor.
+const NAMESPACES: [[u8; 4]; 6] = [*b"user", *b"net\0", *b"ipc\0", *b"pid\0", *b"mnt\0", *b"uts\0"];
+/// Added for what such a link leads to, which has no other name.
+const BEHIND: usize = 8;
+
+fn namespace_name(row: usize) -> Name {
+    let bytes = NAMESPACES.get(descriptor(row) as usize % BEHIND).copied().unwrap_or([0; 4]);
+    Name::new(bytes.split(|&byte| byte == 0).next().unwrap_or(&[]))
+}
 
 /// `/proc` itself.
 pub const TOP: usize = THIS;
@@ -149,11 +169,14 @@ fn name(place: usize) -> Name {
 
 pub(super) fn body(row: usize) -> Body {
     match what(row) {
-        What::Top | What::Process | What::Threads | What::Descriptors | What::Positions => Body::Directory,
+        What::Top | What::Process | What::Threads | What::Descriptors | What::Positions | What::Namespaces => {
+            Body::Directory
+        }
         What::Caller => Body::Link(of_thread(system::caller().0)),
         What::CallingThread => Body::Link(of_thread(system::caller().1) | ONE_THREAD),
         What::CallersMounts => Body::Link(sibling(of_thread(system::caller().0), What::Mounts)),
         What::Descriptor | What::Program | What::Directory | What::Root => Body::Opened,
+        What::Namespace if row & BEHIND == 0 => Body::Opened,
         _ => Body::File(Text::Process),
     }
 }
@@ -167,6 +190,7 @@ pub fn parent(row: usize) -> usize {
         }
         What::Descriptor => sibling(row, What::Descriptors),
         What::Position => sibling(row, What::Positions),
+        What::Namespace => sibling(row, What::Namespaces),
         _ if ITEMS.get(place(row)).is_some_and(|item| item.above == Above::Process) => sibling(row, What::Process),
         _ => TOP,
     }
@@ -194,6 +218,7 @@ pub fn child(directory: usize, part: &[u8]) -> Option<usize> {
         }
         What::Process => Above::Process,
         What::Threads | What::Descriptors | What::Positions => return numbered(directory, number(part)?),
+        What::Namespaces => return (0..).map_while(|place| namespace(directory, place)).find(|&row| namespace_name(row).as_ref() == part),
         _ => return None,
     };
     (0..ITEMS.len()).find(|&place| name(place).as_ref() == part && ITEMS.get(place).is_some_and(|item| item.above == above))
@@ -206,6 +231,11 @@ fn named(directory: usize, place: usize) -> Option<usize> {
     // A thread has no threads of its own.
     let is_there = what != What::Threads || directory & ONE_THREAD == 0;
     is_there.then(|| sibling(directory, what))
+}
+
+/// One of the links in `ns`.
+fn namespace(directory: usize, place: usize) -> Option<usize> {
+    (place < NAMESPACES.len()).then(|| sibling(directory, What::Namespace) | place)
 }
 
 /// The row with this number in a directory of processes, threads or descriptors,
@@ -242,6 +272,7 @@ pub fn entry(directory: usize, position: u64) -> Option<Option<(usize, Name)>> {
             let number = u32::try_from(place).ok().filter(|_| place < super::fd_table::NOFILE_LIMIT)?;
             return Some(numbered(directory, number).map(|row| (row, Name::number(number))));
         }
+        What::Namespaces => return Some(namespace(directory, place).map(|row| Some((row, namespace_name(row))))?),
         _ => return None,
     };
     if let Some(item) = ITEMS.get(place) {
@@ -285,6 +316,7 @@ pub(super) fn push_way(line: &mut Line, row: usize) {
     match what(row) {
         What::Process => line.push_number(thread(row).into(), 10),
         What::Descriptor | What::Position => line.push_number(descriptor(row).into(), 10),
+        What::Namespace => line.push(namespace_name(row).as_ref()),
         _ => line.push(name(place(row)).as_ref()),
     }
 }
@@ -295,6 +327,9 @@ pub fn mode(row: usize) -> u32 {
         What::Descriptor | What::Program | What::Directory | What::Root | What::Caller | What::CallingThread
         | What::CallersMounts => 0o120777,
         What::Environment => 0o100400,
+        What::Namespace if body(row) == Body::Opened => 0o120777,
+        What::Namespaces => 0o040511,
+        What::UserMap | What::GroupMap | What::GroupRule => 0o100644,
         _ if body(row) == Body::Directory => 0o040555,
         _ => 0o100444,
     }
@@ -306,7 +341,7 @@ fn is_private(row: usize) -> bool {
     matches!(
         what(row),
         What::Descriptors | What::Descriptor | What::Positions | What::Position | What::Program | What::Directory | What::Root | What::Environment
-            | What::Maps
+            | What::Maps | What::Namespace
     )
 }
 
@@ -356,7 +391,7 @@ fn push_abilities<const MOST: usize>(line: &mut Line<MOST>, bits: u32, names: &[
 #[cfg(target_os = "none")]
 use kernel as system;
 #[cfg(target_os = "none")]
-pub(super) use kernel::{link_target, owner, permission, push_opened, read};
+pub(super) use kernel::{inode, link_target, may_write, owner, permission, push_opened, read, write};
 
 #[cfg(target_os = "none")]
 mod kernel;
@@ -388,6 +423,18 @@ mod host {
         -3
     }
 
+    pub fn write(_: usize, _: &[u8]) -> i64 {
+        -3
+    }
+
+    pub fn may_write(_: usize) -> bool {
+        false
+    }
+
+    pub fn inode(row: usize) -> u32 {
+        row as u32
+    }
+
     pub fn permission(_: usize) -> i64 {
         0
     }
@@ -405,7 +452,7 @@ mod host {
     }
 }
 #[cfg(not(target_os = "none"))]
-pub(super) use host::{link_target, owner, permission, push_opened, read};
+pub(super) use host::{inode, link_target, may_write, owner, permission, push_opened, read, write};
 
 #[cfg(test)]
 mod tests {
@@ -443,7 +490,8 @@ mod tests {
             }
         }
         // The top, a process, its threads, what each has, and descriptors.
-        assert_eq!(seen, 9 + 15 + 2 + 2 * 14 + 2 * 3 * 4);
+        // Three of these have six namespaces.
+        assert_eq!(seen, 9 + 19 + 2 + 2 * 18 + 2 * 3 * 4 + 3 * 6);
     }
 
     #[test]

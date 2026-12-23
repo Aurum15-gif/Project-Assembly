@@ -111,10 +111,10 @@ impl World {
     }
 
     fn connect(&mut self) -> (usize, usize) {
-        let listener = self.tables[1].create().unwrap();
+        let listener = self.tables[1].create(0).unwrap();
         self.tables[1].bind(listener, End { address: 0, ..SERVER }, 0).unwrap();
         self.tables[1].listen(listener, 5, 0).unwrap();
-        let client = self.tables[0].create().unwrap();
+        let client = self.tables[0].create(0).unwrap();
         let mut result = self.tables[0].connect(client, CLIENT, SERVER, 0xFFFF_FF00_0000_0007, false);
         while result == Err(-11) {
             self.step();
@@ -238,7 +238,7 @@ fn a_small_piece_is_sent_and_confirmed_at_once() {
 #[test]
 fn a_closed_port_and_a_silent_computer_are_told_apart() {
     let mut world = World::new(0, 1);
-    let client = world.tables[0].create().unwrap();
+    let client = world.tables[0].create(0).unwrap();
     assert_eq!(world.tables[0].connect(client, CLIENT, SERVER, 7, true), Err(-115));
     assert_eq!(world.tables[0].connect(client, CLIENT, SERVER, 7, true), Err(-114));
     assert_eq!(world.tables[0].readiness(client), 0);
@@ -306,15 +306,19 @@ fn forged_segments_do_not_break_a_connection() {
 fn ports_are_taken_once_and_calls_wait_in_order() {
     let mut world = World::new(0, 1);
     let table = &mut world.tables[1];
-    let listener = table.create().unwrap();
+    let listener = table.create(0).unwrap();
     table.bind(listener, SERVER, 0).unwrap();
-    let other = table.create().unwrap();
+    let other = table.create(0).unwrap();
     assert_eq!(table.bind(other, End { address: 0, ..SERVER }, 0), Err(-98));
     assert_eq!(table.accept(listener), Err(-22));
+    // Another network has its own ports, and no call reaches it.
+    let elsewhere = table.create(1).unwrap();
+    table.bind(elsewhere, End { address: 0, ..SERVER }, 0).unwrap();
+    table.listen(elsewhere, 2, 0).unwrap();
     table.listen(listener, 2, 0).unwrap();
     assert_eq!(table.readiness(listener), 0);
     let clients: Vec<_> = (0..3).map(|_| {
-        let client = world.tables[0].create().unwrap();
+        let client = world.tables[0].create(0).unwrap();
         assert_eq!(world.tables[0].connect(client, CLIENT, SERVER, 5, false), Err(-11));
         world.step();
         client

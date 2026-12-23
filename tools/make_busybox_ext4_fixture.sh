@@ -127,8 +127,16 @@ event1' || exit 114
 /tests/thread draw
 code=$?
 test $code -eq 0 || { echo "screen check $code failed"; exit 73; }
-# Programs find the devices by listing directories.
 list() { set -- $(/bin/busybox ls "$1"); echo "$*"; }
+# An ordinary user hides the computer from a program.
+/tests/thread users
+code=$?
+test $code -eq 0 || { echo "namespace check $code failed"; exit 115; }
+test "$(/bin/busybox cat /proc/self/uid_map /proc/self/setgroups | /bin/busybox tr -s ' ')" = ' 0 0 4294967295
+allow' || exit 116
+test "$(list /proc/self/ns)" = 'ipc mnt net pid user uts' || exit 117
+test "$(/bin/busybox readlink /proc/self/ns/user)" = 'user:[4026531837]' || exit 118
+# Programs find the devices by listing directories.
 test "$(list /dev/input)" = 'event0 event1' || exit 74
 test "$(list /dev/dri/)" = card0 || exit 75
 test -d /dev/input && test ! -e /dev/input/event7 || exit 76

@@ -14,6 +14,7 @@ const ERRNO_EINVAL: i64 = -22;
 
 use crate::elf64::plan_query::kernel_user_range_writable;
 
+use crate::namespaces;
 use crate::storage::kernel_user_ids;
 
 #[inline]
@@ -23,6 +24,9 @@ fn kernel_ids_pointer() -> *const u32 {
 
 /// Route a normalized syscall frame to the existing UID/GID reader.
 pub fn read_from_frame(frame: &IrqFrame) -> i64 {
+    // SAFETY: six words that belong to the running process.
+    let ids = unsafe { kernel_ids_pointer().cast::<[u32; 6]>().read_volatile() };
+    let ids = namespaces::shown_ids(ids);
     // SAFETY: the fixed six-word identity table is kernel-owned; the reader
     // validates all three output ranges before copying the requested IDs.
     unsafe {
@@ -31,7 +35,7 @@ pub fn read_from_frame(frame: &IrqFrame) -> i64 {
             frame.rdi,
             frame.rsi,
             frame.rdx,
-            kernel_ids_pointer(),
+            ids.as_ptr(),
         )
     }
 }

@@ -11,6 +11,7 @@ const ERRNO_ENOMEM: i64 = -12;
 const ERRNO_EFAULT: i64 = -14;
 const ERRNO_EINVAL: i64 = -22;
 
+use crate::namespaces::{self, Kind};
 use crate::storage::{kernel_user_group_count, kernel_user_groups};
 
 #[inline]
@@ -62,7 +63,7 @@ fn setgroups_with_state(
 /// Route setgroups using the current task's group storage and
 /// effective capability set.
 pub fn set_from_frame(frame: &IrqFrame) -> i64 {
-    let effective = super::credentials::current_effective_capabilities();
+    let effective = if namespaces::may_set_groups() { super::credentials::own_effective_capabilities() } else { 0 };
     // SAFETY: the pointers refer to the complete, disjoint kernel-owned
     // supplementary-group array and count word.
     unsafe {
@@ -155,7 +156,7 @@ pub unsafe extern "sysv64" fn kernel_user_groups_copy(
         // writable user entries; syscall entry validates the user extent.
         let value = unsafe { core::ptr::read_unaligned(groups.add(index as usize)) };
         // SAFETY: the matching output element is inside the validated range.
-        unsafe { core::ptr::write_unaligned(output.add(index as usize), value) };
+        unsafe { core::ptr::write_unaligned(output.add(index as usize), namespaces::shown(Kind::Group, value)) };
         index += 1;
     }
     0
@@ -187,7 +188,7 @@ pub unsafe extern "sysv64" fn kernel_user_groups_replace(
     while index < count {
         // SAFETY: the syscall entry validated count readable input values.
         let gid = unsafe { core::ptr::read_unaligned(input.add(index as usize)) };
-        if gid == u32::MAX {
+        if namespaces::outside(Kind::Group, gid).is_none() {
             return ERRNO_EINVAL;
         }
         index += 1;

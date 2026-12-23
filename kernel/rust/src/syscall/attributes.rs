@@ -5,6 +5,7 @@ use super::{
     ext4_permissions::{change_attributes, AttributeChange, AttributeChange::{Mode, Owner}},
     nr, own_files::{self, Target}, plan_query::kernel_user_range_readable, IrqFrame,
 };
+use crate::namespaces::{self, Kind};
 
 const AT_SYMLINK_NOFOLLOW: u32 = 0x100;
 const AT_EMPTY_PATH: u32 = 0x1000;
@@ -73,6 +74,12 @@ fn apply(dirfd: i32, path: Option<u64>, flags: u32, change: AttributeChange) -> 
     }
 }
 
+/// The new user and group as the computer calls them.
+fn owner(user: u32, group: u32) -> Result<AttributeChange, i64> {
+    let named = |kind, id| if id == u32::MAX { Ok(id) } else { namespaces::outside(kind, id).ok_or(EINVAL) };
+    Ok(Owner(named(Kind::User, user)?, named(Kind::Group, group)?))
+}
+
 pub(super) fn read_from_frame(frame: &IrqFrame) -> i64 {
     let (a, b, c) = (frame.rdi, frame.rsi, frame.rdx as u32);
     let (fd, mode_or_uid) = (a as i32, b as u32);
@@ -81,10 +88,10 @@ pub(super) fn read_from_frame(frame: &IrqFrame) -> i64 {
         nr::FCHMOD => apply(fd, None, 0, Mode(mode_or_uid)),
         nr::FCHMODAT => apply(fd, Some(b), 0, Mode(c)),
         nr::FCHMODAT2 => apply(fd, Some(b), frame.r10 as u32, Mode(c)),
-        nr::CHOWN => apply(AT_FDCWD, Some(a), 0, Owner(mode_or_uid, c)),
-        nr::LCHOWN => apply(AT_FDCWD, Some(a), AT_SYMLINK_NOFOLLOW, Owner(mode_or_uid, c)),
-        nr::FCHOWN => apply(fd, None, 0, Owner(mode_or_uid, c)),
-        nr::FCHOWNAT => apply(fd, Some(b), frame.r8 as u32, Owner(c, frame.r10 as u32)),
+        nr::CHOWN => owner(mode_or_uid, c).and_then(|new| apply(AT_FDCWD, Some(a), 0, new)),
+        nr::LCHOWN => owner(mode_or_uid, c).and_then(|new| apply(AT_FDCWD, Some(a), AT_SYMLINK_NOFOLLOW, new)),
+        nr::FCHOWN => owner(mode_or_uid, c).and_then(|new| apply(fd, None, 0, new)),
+        nr::FCHOWNAT => owner(c, frame.r10 as u32).and_then(|new| apply(fd, Some(b), frame.r8 as u32, new)),
         _ => Err(EINVAL),
     };
     result.err().unwrap_or(0)

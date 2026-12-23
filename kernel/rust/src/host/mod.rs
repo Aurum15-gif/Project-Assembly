@@ -18,6 +18,10 @@ pub use crate::storage::*;
 pub use crate::syscall::*;
 pub use paging::*;
 
+pub mod namespaces {
+    pub use crate::namespaces::*;
+}
+
 pub mod user_capabilities {
     pub use crate::user_capabilities::*;
 }

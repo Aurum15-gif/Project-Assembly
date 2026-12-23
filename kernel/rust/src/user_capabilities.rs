@@ -13,7 +13,7 @@ pub struct CapabilitySets {
 /// The sets as the process state has them. A first process has zeros there and
 /// may do everything, so the first two sets are what it gave up.
 #[derive(Clone, Copy, Default)]
-struct Stored {
+pub struct Stored {
     not_effective: u64,
     not_permitted: u64,
     inheritable: u64,
@@ -28,7 +28,7 @@ impl Stored {
         }
     }
 
-    const fn sets(self) -> CapabilitySets {
+    pub const fn sets(self) -> CapabilitySets {
         CapabilitySets {
             effective: ALL_CAPABILITIES ^ self.not_effective,
             permitted: ALL_CAPABILITIES ^ self.not_permitted,
@@ -43,6 +43,11 @@ static mut STORED: Stored = Stored { not_effective: 0, not_permitted: 0, inherit
 pub fn current_sets() -> CapabilitySets {
     // SAFETY: system calls run one at a time.
     unsafe { (&raw const STORED).read_volatile() }.sets()
+}
+
+/// Where the running process has its `Stored`.
+pub fn address() -> u64 {
+    &raw const STORED as u64
 }
 
 pub fn publish_sets(sets: CapabilitySets) {

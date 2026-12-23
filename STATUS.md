@@ -78,9 +78,11 @@ self-copies and returns the shorter stream length. Flags, oversized iovec
 counts and aggregate lengths return `EINVAL`; non-current PIDs return
 `ESRCH`; transfers between processes are not supported yet.
 
-`rseq` registers and unregisters with its alignment and length checks. `unshare`
-and `setns` return EINVAL for namespaces, which do not exist, and EBADF for a
-closed descriptor.
+`rseq` registers and unregisters with its alignment and length checks.
+
+A program can leave the users, the network and the System V memory of the computer for
+its own, as an ordinary user too ([docs/PROGRAMS.md](docs/PROGRAMS.md)). `setns` cannot
+join such a namespace: it returns EINVAL, or EBADF for a closed descriptor.
 
 `set_robust_list` and `get_robust_list` work for the current task.
 
@@ -431,11 +433,11 @@ it has not been tried.
 
 ### 4. Firefox
 
-Firefox shows a page from the network in a weston window and runs its script. It
-runs as root, and only half of its sandbox works: the programs that show pages limit
-their system calls with `seccomp`, but the kernel has no user
-namespaces, which they need to hide files (with `chroot`, which works for root) and
-other programs from themselves. It is not safe for browsing yet. Its settings and history are saved on the disk. It shows its first page after about a quarter of a minute on a real
+Firefox shows a page from the network in a weston window and runs its script. The
+kernel has what its sandbox needs: filters for system calls, `chroot`, and private
+users and networks. In the test it still runs as root, together with weston; both
+have to run as an ordinary user, and it has to be seen that the whole sandbox is on.
+It is not safe for browsing until then. Its settings and history are saved on the disk. It shows its first page after about a quarter of a minute on a real
 processor in GitHub Actions, and after minutes on an emulated one.
 
 **Test:** Firefox loads a page in QEMU (virtio-gpu, software rendering).
@@ -447,6 +449,9 @@ USB Audio Class for the ROG Pelta dongle, PipeWire-compatible. **Test:** a
 test tone plays through virtio-sound, then on the Pelta.
 
 ### 6. Discord
+
+Its sandbox needs namespaces of processes (`CLONE_NEWPID`), which the kernel does not
+have yet.
 
 **Test:** Discord (Electron) reaches its login screen.
 

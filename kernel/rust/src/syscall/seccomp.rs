@@ -267,7 +267,7 @@ pub mod kernel {
             return Err(EINVAL);
         }
         let own = process::running();
-        if !own.no_new_privs && credentials::current_effective_capabilities() & (1 << CAP_SYS_ADMIN) == 0 {
+        if !own.no_new_privs && credentials::own_effective_capabilities() & (1 << CAP_SYS_ADMIN) == 0 {
             return Err(EACCES);
         }
         let bytes = count * core::mem::size_of::<Step>();

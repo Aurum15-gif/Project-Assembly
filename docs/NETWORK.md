@@ -65,6 +65,9 @@ this computer. Up to 256 sockets of all kinds and 256 connections exist at once.
 - `TCP_NODELAY` is always on. `SO_KEEPALIVE` and its times are accepted but do
   nothing.
 
+A program in its own network ([PROGRAMS.md](PROGRAMS.md)) reaches nothing, not even
+its own sockets.
+
 Not supported: selective confirmations, time stamps, urgent data, `MSG_WAITALL`,
 `TCP_INFO`, and `SO_LINGER` that waits. An `EADDRINUSE` comes only from a port
 that another open socket has, so `SO_REUSEADDR` is not needed.

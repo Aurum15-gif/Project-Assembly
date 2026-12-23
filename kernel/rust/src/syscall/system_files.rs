@@ -11,6 +11,7 @@ use super::input::{self, DEVICES};
 use super::proc_files;
 use super::places::{self, Place};
 use super::{event_files, plan_query};
+use crate::namespaces::{self, Network};
 
 const ENOENT: i64 = -2;
 const ENOTDIR: i64 = -20;
@@ -119,6 +120,7 @@ const CARD: usize = 15;
 const INPUTS: usize = 27;
 /// `/proc/net`, which `/sys` does not show.
 const PROC_NET: usize = 25;
+const NETWORK: usize = 26;
 const PER_INPUT: usize = 14 + ABILITIES.len();
 /// The kinds of events that Linux tells about, by their numbers.
 const ABILITIES: [(&[u8], u8); 9] = [
@@ -159,7 +161,7 @@ const fn table() -> [Item; ITEMS] {
 
     // No directory has itself for a parent, except these two tops.
     items[PROC_NET] = item(PROC_NET, b"net", Directory);
-    items[26] = item(PROC_NET, b"pnp", File(Text::Network));
+    items[NETWORK] = item(PROC_NET, b"pnp", File(Text::Network));
 
     let mut number = 0;
     while number < DEVICES {
@@ -659,6 +661,8 @@ fn is_there(row: usize) -> bool {
         return true;
     }
     match row.checked_sub(INPUTS) {
+        // Another network has nothing to tell.
+        None if row == NETWORK => namespaces::own().network == Network::FIRST,
         Some(place) => event_files::is_keyboard(place / PER_INPUT).is_some(),
         None => row < FRAME_BUFFER || row >= PROC_NET || event_files::has_screen(),
     }
@@ -750,7 +754,7 @@ pub fn open(row: usize, flags: u32) -> i64 {
     const EEXIST: i64 = -17;
     const ELOOP: i64 = -40;
     let only_path = flags & O_PATH != 0;
-    let changes = flags & (O_ACCMODE | O_TRUNC) != 0 && !(is_description(row) && is_root());
+    let changes = flags & (O_ACCMODE | O_TRUNC) != 0 && !(is_description(row) && is_root() || proc_files::may_write(row));
     match body(row) {
         _ if !only_path && flags & O_CREAT_EXCL == O_CREAT_EXCL => return EEXIST,
         Some(Body::Directory) if !only_path && flags & (O_ACCMODE | O_TRUNC) != 0 => return EISDIR,
@@ -824,9 +828,12 @@ fn current_text(text: Text) -> Line {
     file_text(text, keyboard)
 }
 
-/// `write`: announce the device again. Only files that describe one can be
-/// opened for writing.
+/// `write`: announce the device again, or set up a namespace. Only the files for
+/// that can be opened for writing.
 pub fn write(row: usize, asked: &[u8]) -> i64 {
+    if proc_files::owns(row) {
+        return proc_files::write(row, asked);
+    }
     let Some(Body::File(text)) = body(row) else { return EACCES };
     match tell(row, asked, true, current_text(text).text()) {
         Ok(()) => asked.len() as i64,
@@ -885,8 +892,8 @@ pub fn read_link(row: usize, buffer: u64, room: u64) -> i64 {
     }
 }
 
-/// Everyone can read everything. Only root can announce devices, and nothing
-/// else can be written.
+/// Everyone can read everything. Only root can announce devices, and few other
+/// files can be written.
 pub fn permission(row: usize, requested: u32) -> i64 {
     if proc_files::owns(row) {
         let denied = proc_files::permission(row);
@@ -894,7 +901,7 @@ pub fn permission(row: usize, requested: u32) -> i64 {
             return denied;
         }
         // The owner can use what only the owner can.
-        let allowed = mode(row) >> 6 & 7;
+        let allowed = mode(row) >> 6 & if proc_files::may_write(row) { 7 } else { 5 };
         return if requested & !allowed != 0 { EACCES } else { 0 };
     }
     let allowed = mode(row) & 7 | if is_description(row) && is_root() { 2 } else { 0 };
@@ -933,7 +940,7 @@ pub fn is_opened(row: usize) -> bool {
 }
 
 pub fn inode(row: usize) -> u32 {
-    if proc_files::owns(row) { row as u32 } else { FIRST_INODE + row as u32 }
+    if proc_files::owns(row) { proc_files::inode(row) } else { FIRST_INODE + row as u32 }
 }
 
 /// The entry of a directory at this position: its row and name, or nothing that

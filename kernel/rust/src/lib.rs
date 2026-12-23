@@ -36,6 +36,7 @@ mod mcfg_info;
 mod memory_info;
 mod memory_ownership;
 mod mm;
+mod namespaces;
 mod net;
 mod paging_flags;
 mod pci_info;

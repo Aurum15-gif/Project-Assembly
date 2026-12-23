@@ -4,15 +4,19 @@ use super::super::{
     access, brk, clock_entry, credentials, devices, event_files, fd_table, getcwd, own_files, places::{self, Place}, prctl, seccomp, signal_state, sysinfo,
     system_files::{Line, Output},
 };
-use super::{descriptor, is_private, push_abilities, thread, what, Mapping, What};
+use super::{descriptor, is_private, namespace_name, push_abilities, thread, what, Mapping, What, BEHIND};
 use crate::elf64::plan::PROCESS_STACK_TOP;
+use crate::fs::ext4_permissions::{capabilities_over, filesystem_ids, LINUX_CAP_DAC_OVERRIDE};
 use crate::mm::user_memory::{kernel as memory, Region, PAGE, USER_END};
+use crate::namespaces::{self, Kind, Namespaces, CAP_SYS_ADMIN};
 use crate::process::{kernel as processes, Process, State, PROCESSES};
 use crate::syscall::mapping::Records;
+use crate::user_capabilities::{self, Stored};
 
 const ENOENT: i64 = -2;
 const ESRCH: i64 = -3;
 const EACCES: i64 = -13;
+const EINVAL: i64 = -22;
 /// What programs expect a clock tick to be.
 const TICKS: u64 = 100;
 
@@ -79,6 +83,10 @@ impl Subject {
         self.variable(credentials::ids_address()).unwrap_or([user, user, user, 0, 0, 0])
     }
 
+    fn namespaces(&self) -> Namespaces {
+        if self.shown.pid == processes::running().pid { namespaces::own() } else { self.shown.namespaces }
+    }
+
     fn name(&self) -> [u8; 16] {
         // SAFETY: the name is plain bytes.
         let own = self.shown.alive().then(|| unsafe { processes::variable(&self.shown, prctl::name_address()) });
@@ -120,16 +128,76 @@ impl Subject {
     }
 }
 
-/// Like Linux, let only the same user, or root, look into a process.
+/// Like Linux, let only the same user look into a process, if it has no right
+/// that the caller has not, and who has the right to look into others.
 fn may_look(row: usize) -> Result<(), i64> {
+    const CAP_SYS_PTRACE: u32 = 19;
     let subject = Subject::of(row)?;
-    let own = processes::running();
-    let [user, _] = credentials::effective();
-    if user == 0 || subject.shown.pid == own.pid || subject.ids().iter().take(3).all(|&id| id == user) {
+    if subject.shown.pid == processes::running().pid {
+        return Ok(());
+    }
+    let caller = credentials::caller();
+    let users = subject.namespaces().users;
+    let [real, effective, saved, groups @ ..] = subject.ids();
+    let is_same = [real, effective, saved] == [caller.user; 3]
+        && (subject.living.is_none() || groups == [caller.group; 3]);
+    let has_more = subject.variable::<Stored>(user_capabilities::address())
+        .is_some_and(|stored| stored.sets().permitted & !caller.capabilities != 0);
+    if is_same && users == caller.users && !has_more || namespaces::has(&caller, users, CAP_SYS_PTRACE) {
         Ok(())
     } else {
         Err(EACCES)
     }
+}
+
+/// Whether the caller may set up the namespace of a process with this file.
+pub fn may_write(row: usize) -> bool {
+    if !matches!(what(row), What::UserMap | What::GroupMap | What::GroupRule) {
+        return false;
+    }
+    let (user, group) = owner(row);
+    let is_owner = filesystem_ids().0 == user || capabilities_over(user, group) & 1 << LINUX_CAP_DAC_OVERRIDE != 0;
+    // Linux checks this for the maps when they are written.
+    is_owner && (what(row) != What::GroupRule || Subject::of(row).is_ok_and(|subject| {
+        namespaces::has(&credentials::caller(), subject.namespaces().users, CAP_SYS_ADMIN)
+    }))
+}
+
+pub fn write(row: usize, text: &[u8]) -> i64 {
+    let users = match Subject::of(row) {
+        Ok(subject) => subject.namespaces().users,
+        Err(error) => return error,
+    };
+    let result = match what(row) {
+        What::UserMap => namespaces::set_map(users, Kind::User, text, &credentials::caller()),
+        What::GroupMap => namespaces::set_map(users, Kind::Group, text, &credentials::caller()),
+        What::GroupRule => namespaces::write_group_rule(users, text),
+        _ => Err(EACCES),
+    };
+    result.map_or_else(|error| error, |()| text.len() as i64)
+}
+
+/// The number of a namespace, as for a file. Those that exist from the start
+/// have the numbers that they have on Linux.
+fn namespace_number(row: usize) -> Option<u32> {
+    const NEW: u32 = 0xF000_0100;
+    let subject = Subject::of(row).ok()?;
+    subject.living?;
+    let own = subject.namespaces();
+    let (number, first) = match namespace_name(row).as_ref() {
+        b"user" => (own.users, 0xEFFF_FFFD),
+        b"net" => (own.network.number, 0xEFFF_FFF9),
+        b"ipc" => (own.ipc, 0xEFFF_FFFF),
+        b"pid" => (0, 0xEFFF_FFFC),
+        b"mnt" => (0, 0xEFFF_FFF8),
+        _ => (0, 0xEFFF_FFFE),
+    };
+    Some(if number == 0 { first } else { NEW.wrapping_add(number) })
+}
+
+pub fn inode(row: usize) -> u32 {
+    let namespace = if what(row) == What::Namespace && row & BEHIND != 0 { namespace_number(row) } else { None };
+    namespace.unwrap_or(row as u32)
 }
 
 pub fn permission(row: usize) -> i64 {
@@ -168,6 +236,7 @@ pub fn link_target(row: usize) -> Result<own_files::Target, i64> {
     may_look(row)?;
     match what(row) {
         What::Descriptor => own_files::open_file(state_of(thread(row), descriptor(row))),
+        What::Namespace => Ok(own_files::Target::System(row | BEHIND)),
         _ => place(row)?.target(),
     }
 }
@@ -177,6 +246,14 @@ pub(in crate::syscall) fn push_opened(row: usize, output: &mut Output) -> Result
     may_look(row)?;
     match what(row) {
         What::Descriptor => push_descriptor(state_of(thread(row), descriptor(row)), output),
+        What::Namespace => {
+            let mut line = <Line>::EMPTY;
+            line.push(namespace_name(row).as_ref());
+            line.push(b":[");
+            line.push_number(namespace_number(row).ok_or(ENOENT)?.into(), 10);
+            line.push(b"]");
+            output.push(line.text());
+        }
         _ => push_place(place(row)?, output),
     }
     Ok(())
@@ -257,6 +334,7 @@ pub fn read(row: usize, position: &mut u64, buffer: u64, room: u64) -> i64 {
             push_totals(&mut output);
             Ok(())
         }
+        What::Namespace => Err(EINVAL),
         What::Position => may_read(row).and_then(|()| push_position(state_of(thread(row), descriptor(row)), &mut output)),
         _ => may_read(row).and_then(|()| Subject::of(row)).map(|subject| push_process(row, &subject, &mut output)),
     };
@@ -309,6 +387,9 @@ fn push_process(row: usize, subject: &Subject, output: &mut Output) {
             output.push(line.text());
         }
         What::Status => push_status(subject, output),
+        What::UserMap => push_map(subject, Kind::User, output),
+        What::GroupMap => push_map(subject, Kind::Group, output),
+        What::GroupRule => output.push(namespaces::group_rule(subject.namespaces().users)),
         What::Mounts => output.push(
             b"/dev/root / ext4 rw,relatime 0 0\nsysfs /sys sysfs rw,relatime 0 0\nproc /proc proc rw,relatime 0 0\n",
         ),
@@ -317,6 +398,24 @@ fn push_process(row: usize, subject: &Subject, output: &mut Output) {
               3 1 0:2 / /proc rw,relatime - proc proc rw\n",
         ),
         _ => {}
+    }
+}
+
+/// The map of a namespace, in the columns that Linux has.
+fn push_map(subject: &Subject, kind: Kind, output: &mut Output) {
+    let users = subject.namespaces().users;
+    for range in (0..).map_while(|index| namespaces::shown_range(users, kind, index)) {
+        let mut line = <Line>::EMPTY;
+        for (number, end) in [(range.inside, b" "), (range.outside, b" "), (range.count, b"\n")] {
+            let mut digits = <Line>::EMPTY;
+            digits.push_number(number.into(), 10);
+            for _ in digits.text().len()..10 {
+                line.push(b" ");
+            }
+            line.push(digits.text());
+            line.push(end);
+        }
+        output.push(line.text());
     }
 }
 
@@ -492,7 +591,7 @@ fn push_status(subject: &Subject, output: &mut Output) {
     line.push(b"\nPPid:\t");
     line.push_number(shown.parent.into(), 10);
     line.push(b"\nTracerPid:\t0\nUid:");
-    let ids = subject.ids();
+    let ids = namespaces::shown_ids(subject.ids());
     let [user, effective_user, saved_user, group, effective_group, saved_group] = ids;
     for id in [user, effective_user, saved_user, effective_user] {
         line.push(b"\t");

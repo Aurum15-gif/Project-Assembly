@@ -15,9 +15,10 @@ use super::ext4_path::{
     copy_user_path, metadata_target, resolve, resolve_name, AT_FDCWD, PARENT, TRIM_TRAILING,
 };
 use super::ext4_permissions::{
-    effective_capability, ext4_mutation_permission, ext4_node_permission, filesystem_ids,
+    ext4_mutation_permission, ext4_node_permission, filesystem_ids,
     LINUX_CAP_DAC_READ_SEARCH,
 };
+use crate::syscall::credentials::current_effective_capabilities;
 use super::ext4_rows::{
     dirty, ext4_snapshot_reusable_row, mark_new_row, mark_row, namespace_find, node,
     published_index, r32, r64, w32, w64, KIND_DIRECTORY, KIND_SYMLINK, MAX_NODES,
@@ -581,7 +582,7 @@ unsafe fn link_source(path: u64, dirfd: i32, flags: u32) -> Result<u64, i64> {
         }
         // SAFETY: the check above covers this one byte.
         if unsafe { (path as *const u8).read_volatile() } == 0 {
-            if !effective_capability(LINUX_CAP_DAC_READ_SEARCH) {
+            if current_effective_capabilities() & 1 << LINUX_CAP_DAC_READ_SEARCH == 0 {
                 return Err(ENOENT);
             }
             // SAFETY: the descriptor table and its rows are pinned.

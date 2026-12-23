@@ -1,25 +1,75 @@
 //! `unshare` and `setns`.
 
-use super::fd_table;
+use super::{credentials, fd_table, places};
+use crate::namespaces::{self, Namespaces, NEW_IPC, NEW_NETWORK, NEW_PROCESSES, NEW_USERS};
+use crate::user_capabilities::{publish_sets, CapabilitySets, ALL_CAPABILITIES};
 
+const ERRNO_EPERM: i64 = -1;
 const ERRNO_EBADF: i64 = -9;
 const ERRNO_EINVAL: i64 = -22;
 
 /// The directories of the caller, which are shared with others after `clone`.
-#[cfg(target_os = "none")]
 const CLONE_FS: u64 = 0x200;
 
-// A process always has its own memory, descriptors and signal handlers, so the
-// flags for these change nothing.
+/// A process always has its own memory, descriptors and signal handlers, so the
+/// flags for these change nothing.
 const UNSHARE_NOOP_FLAGS: u64 = 0x0005_0f00;
+const NEW: u64 = NEW_USERS | NEW_NETWORK | NEW_IPC | NEW_PROCESSES;
 
-/// Validate unshare flags against the state that this single-task model supports.
-fn unshare_result(flags: u64) -> i64 {
-    if flags & !UNSHARE_NOOP_FLAGS == 0 {
-        0
-    } else {
-        ERRNO_EINVAL
+/// The namespaces of a process that the flags of `clone` or `unshare` ask for.
+pub(crate) fn new_namespaces(flags: u64) -> Result<Namespaces, i64> {
+    if flags & NEW == 0 {
+        return Ok(namespaces::own());
     }
+    // With every right in a new namespace, it could leave its root.
+    if flags & NEW_USERS != 0 && places::root() != places::Place::TOP {
+        return Err(ERRNO_EPERM);
+    }
+    let caller = credentials::caller();
+    // The entry of the running process may be older than what it did last.
+    namespaces::fresh(flags, &caller, |users| users == caller.users || is_used(users))
+}
+
+#[cfg(target_os = "none")]
+use crate::process::kernel::{has_other_threads, leave_view, uses_namespace as is_used};
+
+#[cfg(not(target_os = "none"))]
+use alone::{has_other_threads, is_used, leave_view};
+/// Outside the kernel there is one process with one thread.
+#[cfg(not(target_os = "none"))]
+mod alone {
+    pub fn is_used(_: u32) -> bool {
+        false
+    }
+
+    pub fn has_other_threads() -> bool {
+        false
+    }
+
+    pub fn leave_view() {}
+}
+
+/// Go into namespaces. Who comes into new users has every right there.
+pub(crate) fn enter(new: Namespaces) {
+    if new.users != namespaces::own().users {
+        publish_sets(CapabilitySets { effective: ALL_CAPABILITIES, permitted: ALL_CAPABILITIES, inheritable: 0 });
+    }
+    namespaces::set_own(new);
+}
+
+fn unshare(flags: u64) -> Result<(), i64> {
+    if flags & !(UNSHARE_NOOP_FLAGS | NEW) != 0 {
+        return Err(ERRNO_EINVAL);
+    }
+    // The threads of a process always share their namespaces.
+    if flags & NEW != 0 && has_other_threads() {
+        return Err(ERRNO_EINVAL);
+    }
+    enter(new_namespaces(flags)?);
+    if flags & (CLONE_FS | NEW_USERS) != 0 {
+        leave_view();
+    }
+    Ok(())
 }
 
 /// No descriptor refers to a namespace: an open descriptor gets EINVAL,
@@ -34,12 +84,7 @@ fn setns_result(descriptor_state: u32) -> i64 {
 
 /// Linux unshare(flags).
 pub extern "sysv64" fn kernel_user_unshare(flags: u64) -> i64 {
-    let result = unshare_result(flags);
-    #[cfg(target_os = "none")]
-    if result == 0 && flags & CLONE_FS != 0 {
-        crate::process::kernel::leave_view();
-    }
-    result
+    unshare(flags).err().unwrap_or(0)
 }
 
 /// Linux setns(fd, nstype). nstype cannot make a regular descriptor a namespace.
@@ -51,16 +96,6 @@ pub extern "sysv64" fn kernel_user_setns(fd: u64, _nstype: u64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn unshare_accepts_only_the_documented_single_task_noop_flags() {
-        assert_eq!(unshare_result(0), 0);
-        assert_eq!(unshare_result(UNSHARE_NOOP_FLAGS), 0);
-        assert_eq!(unshare_result(0x100), 0);
-        assert_eq!(unshare_result(1), ERRNO_EINVAL);
-        assert_eq!(unshare_result(UNSHARE_NOOP_FLAGS | (1 << 40)), ERRNO_EINVAL);
-        assert_eq!(unshare_result(u64::MAX), ERRNO_EINVAL);
-    }
 
     #[test]
     fn setns_distinguishes_closed_descriptors_from_open_non_namespace_objects() {

@@ -148,6 +148,7 @@ pub extern "sysv64" fn kernel_user_process_reset() {
     // Capability storage lives beyond the process-state
     // range; restore root credentials explicitly before the next image runs.
     crate::user_capabilities::reset();
+    crate::namespaces::set_own(crate::namespaces::Namespaces::FIRST);
 
     #[cfg(not(target_os = "none"))]
     {

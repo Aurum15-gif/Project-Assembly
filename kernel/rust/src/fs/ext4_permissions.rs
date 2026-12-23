@@ -1,5 +1,6 @@
 //! ext4 inode permission checks shared by path lookup and mutations.
 
+use crate::namespaces::{self, Kind};
 use crate::user_capabilities::current_sets;
 
 pub const GROUPS_CAPACITY: usize = 32;
@@ -120,7 +121,7 @@ pub unsafe extern "sysv64" fn ext4_node_permission(
         let uid = unsafe { ids.read_volatile() };
         // SAFETY: the six-word identity array contains the real GID at index 3.
         let gid = unsafe { ids.add(3).read_volatile() };
-        let caps = if uid == 0 {
+        let caps = if uid == crate::syscall::credentials::root_user() {
             capability_registers.permitted
         } else {
             0
@@ -163,7 +164,7 @@ pub unsafe extern "sysv64" fn ext4_node_permission(
         // SAFETY: this fixed-size BSS record is immutable during the lookup.
         unsafe { &*groups },
         group_count,
-        capabilities,
+        if has_numbers(node_uid, node_gid) { capabilities } else { 0 },
     )
 }
 
@@ -204,7 +205,8 @@ pub unsafe fn ext4_mutation_permission(
         return 0;
     }
 
-    let capabilities = current_sets().effective;
+    // SAFETY: as for the user of the victim.
+    let capabilities = capabilities_over(victim_uid, unsafe { read_node_word(victim, 12) });
     sticky_mutation_result(
         parent_mode,
         parent_uid,
@@ -221,8 +223,15 @@ pub(crate) fn filesystem_ids() -> (u32, u32) {
     unsafe { (ids.read_volatile(), ids.add(1).read_volatile()) }
 }
 
-pub(crate) fn effective_capability(bit: u32) -> bool {
-    current_sets().effective & (1 << bit) != 0
+/// Whether the program's namespace has numbers for both. Its rights do not reach
+/// the files of others.
+fn has_numbers(uid: u32, gid: u32) -> bool {
+    namespaces::inside(Kind::User, uid).is_some() && namespaces::inside(Kind::Group, gid).is_some()
+}
+
+/// The rights of the running process over a file with these owners.
+pub(crate) fn capabilities_over(uid: u32, gid: u32) -> u64 {
+    if has_numbers(uid, gid) { current_sets().effective } else { 0 }
 }
 
 /// Caller owns the inode or holds CAP_FOWNER for the current operation.
@@ -232,7 +241,8 @@ pub(crate) fn owner_or_fowner(uid: u32) -> bool {
     // effective capability set stable until the operation completes.
     unsafe {
         fsids.read_volatile() == uid
-            || current_sets().effective & (1 << LINUX_CAP_FOWNER) != 0
+            || namespaces::inside(Kind::User, uid).is_some()
+                && current_sets().effective & (1 << LINUX_CAP_FOWNER) != 0
     }
 }
 
@@ -281,13 +291,13 @@ pub(crate) unsafe fn change_attributes(row: u64, change: AttributeChange) -> Res
     };
     let ids = address!(kernel_user_fsids, *const u32);
     // SAFETY: filesystem IDs and capability registers belong to this caller.
-    let (fsuid, caps) = unsafe { (ids.read_volatile(), current_sets().effective) };
+    let (fsuid, caps) = unsafe { (ids.read_volatile(), capabilities_over(uid, gid)) };
     let (new_mode, new_uid, new_gid) = match change {
         AttributeChange::Mode(bits) => {
             if kind == KIND_SYMLINK {
                 return Err(-95);
             }
-            if uid != fsuid && caps & (1 << LINUX_CAP_FOWNER) == 0 {
+            if !owner_or_fowner(uid) {
                 return Err(-LINUX_EPERM);
             }
             let mut new = (mode & !0o7777) | (bits & 0o7777);

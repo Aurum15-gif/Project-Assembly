@@ -20,6 +20,7 @@ mod attributes;
 mod contents;
 mod directories;
 mod names;
+mod namespaces;
 mod page_aliases;
 mod paging_lock;
 mod paths;

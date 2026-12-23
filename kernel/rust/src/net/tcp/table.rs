@@ -42,12 +42,14 @@ struct Entry {
     most_waiting: usize,
     /// Counts up, so that the oldest call is accepted first.
     order: u64,
+    /// The namespace that it belongs to. Only the first one has a network.
+    network: u32,
     connection: Connection,
 }
 
 impl Entry {
     const FREE: Self = Self {
-        used: false, listening: false, calling: false, own: NOBODY, other: NOBODY, waits_at: 0, most_waiting: 0,
+        used: false, listening: false, calling: false, network: 0, own: NOBODY, other: NOBODY, waits_at: 0, most_waiting: 0,
         order: 0, connection: Connection::CLOSED,
     };
 }
@@ -81,8 +83,8 @@ impl Table {
         self.entries.iter().take(self.top)
     }
 
-    /// A new socket.
-    pub fn create(&mut self) -> Result<usize, i64> {
+    /// A new socket in a namespace.
+    pub fn create(&mut self, network: u32) -> Result<usize, i64> {
         let free = self.entries.iter().position(|entry| !entry.used).or_else(|| {
             // The oldest of those that only wait for repeated segments.
             let lingers = |entry: &Entry| entry.connection.is_left && entry.connection.state == State::Lingering;
@@ -96,7 +98,7 @@ impl Table {
         let entry = self.at(index);
         entry.connection.close(0);
         entry.connection.drop_input();
-        *entry = Entry { used: true, order, ..Entry::FREE };
+        *entry = Entry { used: true, network, order, ..Entry::FREE };
         Ok(index)
     }
 
@@ -118,9 +120,9 @@ impl Table {
     }
 
     /// Whether another program has taken this end.
-    fn is_taken(&self, own: End) -> bool {
+    fn is_taken(&self, network: u32, own: End) -> bool {
         self.used_ones().any(|entry| {
-            entry.used && !entry.connection.is_left && entry.waits_at == 0 && entry.own.port == own.port
+            entry.used && entry.network == network && !entry.connection.is_left && entry.waits_at == 0 && entry.own.port == own.port
                 // Accepted calls share the port of the program that listens.
                 && (entry.listening || entry.other == NOBODY)
                 && (entry.own.address == 0 || own.address == 0 || entry.own.address == own.address)
@@ -134,8 +136,9 @@ impl Table {
         if self.get(index).own.port != 0 {
             return Err(EINVAL);
         }
+        let network = self.get(index).network;
         let port = if own.port != 0 {
-            Some(own.port).filter(|_| !self.is_taken(own))
+            Some(own.port).filter(|_| !self.is_taken(network, own))
         } else {
             // No other entry has it, so no old connection is mistaken for this.
             (0..COUNT).map(|step| (FIRST + (random % COUNT + step) % COUNT) as u16)
@@ -146,7 +149,7 @@ impl Table {
     }
 
     pub fn listen(&mut self, index: usize, most: usize, random: u32) -> Result<(), i64> {
-        let Entry { own, other, listening, .. } = *self.get(index);
+        let Entry { own, other, listening, network, .. } = *self.get(index);
         if !listening && other != NOBODY {
             return Err(EINVAL);
         }
@@ -155,7 +158,7 @@ impl Table {
         } else if !listening {
             // Another one may have the same port, but not listen there too.
             let is_heard = self.used_ones().enumerate().any(|(place, entry)| {
-                place != index && entry.used && entry.listening && entry.own.port == own.port
+                place != index && entry.used && entry.network == network && entry.listening && entry.own.port == own.port
                     && (entry.own.address == 0 || own.address == 0 || entry.own.address == own.address)
             });
             if is_heard {
@@ -408,7 +411,7 @@ impl Table {
             *entry = Entry::FREE;
         }
         let listener = self.used_ones().position(|entry| {
-            entry.used && entry.listening && entry.own.port == to.port
+            entry.used && entry.network == 0 && entry.listening && entry.own.port == to.port
                 && (entry.own.address == 0 || entry.own.address == to.address)
         });
         match listener {
@@ -416,7 +419,7 @@ impl Table {
                 let waiting = self.used_ones().filter(|entry| entry.used && entry.waits_at == listener + 1).count();
                 // Who is not answered calls again.
                 if waiting < self.get(listener).most_waiting {
-                    if let Ok(index) = self.create() {
+                    if let Ok(index) = self.create(0) {
                         let entry = self.at(index);
                         (entry.own, entry.other, entry.waits_at) = (to, from, listener + 1);
                         entry.connection.answer(random, segment);
