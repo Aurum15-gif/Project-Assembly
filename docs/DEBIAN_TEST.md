@@ -53,7 +53,8 @@ of the harness. The page's script asks the harness for a color, a new one in eac
 test, and the middle of the screen must take exactly this color within five
 minutes (`--page-timeout`); if not, the test ends with NO_PAGE. By then some minutes have passed, and the
 guest's clock must still be right to about a second; if not, the test ends with
-WRONG_CLOCK. Finally `curl` tries
+WRONG_CLOCK. The programs of Firefox that show pages must have limited their own system
+calls with `seccomp`; if none has, the test ends with NOT_RESTRICTED. Finally `curl` tries
 `https://example.com`. The harness prints whether that worked, and if not what `curl` said, but the result of
 the test does not depend on it, because the internet can fail.
 Kernel READY alone, a timeout, a failed login, or a missing fixture fails.

@@ -34,6 +34,13 @@ SHELL = re.compile(rb"(?:^|\n)[^\r\n]*\$ *$", re.M)
 MARKER = b"PA_DEBIAN_LOGIN_OK"
 
 
+# Firefox limits the system calls of the programs that show pages. Name them.
+RESTRICTED = (
+    b"grep -ls '^Seccomp:.2$' /proc/[0-9]*/status > /tmp/restricted; xargs -r grep -hs '^Name:' < /tmp/restricted;"
+    b" test -s /tmp/restricted && printf 'PA_DEBIAN_%s\\n' RESTRICTED\n"
+)
+
+
 def reported_init_failure(output: str) -> int | None:
     match = re.search(
         re.escape(INIT_FAILED_MARKER) + r" ([0-9A-F]{16})\r?\n", output
@@ -501,6 +508,12 @@ def run(args: argparse.Namespace) -> str:
                         print(f"{'An' if late else 'No'} answer after {time.monotonic() - asked:.0f} s")
                         return "WRONG_CLOCK"
                     print(f"Firefox started and showed the page after {time.monotonic() - start:.1f} s")
+                    restricted = answers(RESTRICTED, [b"PA_DEBIAN_RESTRICTED"], 20)
+                    print(last_lines(args.serial_log, 12))
+                    if not restricted:
+                        print("No program of Firefox has given up system calls")
+                        show_window_log()
+                        return "NOT_RESTRICTED"
                     title = b"<title>Example Domain</title>"
                     reached = answers(INTERNET, [title, b"PA_DEBIAN_INTERNET"], 40)
                     print(f"https://example.com: {'reached' if reached else 'not reached'}")
