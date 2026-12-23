@@ -76,6 +76,10 @@ dynamic init, authentication or a shell can run.
 
 ## Interpreting CI
 
+If `/dev/kvm` can be used, the real processor runs the guest, which is much faster
+and closer to the target PC. The test says which way it runs. All other tests
+emulate the processor.
+
 The hosted native workflow runs this test in a job of its own, next to the other
 emulator tests, once the kernel is built. It
 builds the fixture once with `mmdebstrap` and caches the image; the repository

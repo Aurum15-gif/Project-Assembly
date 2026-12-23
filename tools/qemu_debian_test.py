@@ -21,7 +21,7 @@ import time
 from ovmf_firmware import resolve_ovmf_pair
 from qemu_boot_test import (
     INIT_EXITED_MARKER, INIT_FAILED_MARKER, NVME_IMAGE_SIGNATURE, build_qemu_command,
-    nvme_image_path, _stop_process, classify_serial_output,
+    fastest_accelerator, nvme_image_path, _stop_process, classify_serial_output,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -334,9 +334,12 @@ def run(args: argparse.Namespace) -> str:
             stream.write(NVME_IMAGE_SIGNATURE)
         vars_copy = directory / "OVMF_VARS.fd"
         shutil.copyfile(variables, vars_copy)
+        accelerator = fastest_accelerator()
+        print(f"The guest runs with {accelerator}", flush=True)
         command = build_qemu_command(
             # The predecessor of the target PC's card, which has the same rings.
             qemu, esp, code, vars_copy, directory / "serial.log", network_card="rtl8139",
+            accelerator=accelerator,
         )
         command[command.index("-serial") + 1] = "stdio"
         monitor = directory / "monitor"

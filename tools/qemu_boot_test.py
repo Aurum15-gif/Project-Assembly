@@ -733,6 +733,11 @@ def prepare_nvme_image(directory: Path, source_image: Path | None = None) -> Pat
     return image
 
 
+def fastest_accelerator(device: Path = Path("/dev/kvm")) -> str:
+    """Let the real processor run the guest if this computer allows it."""
+    return "kvm" if os.access(device, os.R_OK | os.W_OK) else "tcg"
+
+
 def build_qemu_command(
     qemu: str,
     esp: Path,
@@ -740,12 +745,13 @@ def build_qemu_command(
     ovmf_vars_copy: Path,
     serial_log: Path,
     network_card: str = "virtio-net-pci",
+    accelerator: str = "tcg",
 ) -> list[str]:
     """Build a headless QEMU command using only the generated ESP directory."""
     return [
         qemu,
         "-name", "project-rust-boot-test",
-        "-machine", "q35,accel=tcg",
+        "-machine", f"q35,accel={accelerator}",
         "-cpu", "max",
         "-m", "2048",
         "-smp", str(QEMU_VCPU_COUNT),
