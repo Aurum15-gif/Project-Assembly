@@ -26,18 +26,7 @@ static mut HOST_KERNEL_USER_IOPRIO: u32 = 0;
 
 #[cfg(target_os = "none")]
 fn current_priority_pointer() -> *mut u32 {
-    let address: u64;
-    // SAFETY: RIP-relative LEA obtains the per-process state address
-    // without introducing a GOT relocation into the flat kernel image.
-    unsafe {
-        core::arch::asm!(
-            "lea {}, [rip + {}]",
-            out(reg) address,
-            sym kernel_user_ioprio,
-            options(nomem, nostack, preserves_flags)
-        );
-    }
-    address as *mut u32
+    address!(kernel_user_ioprio, *mut u32)
 }
 
 #[cfg(not(target_os = "none"))]

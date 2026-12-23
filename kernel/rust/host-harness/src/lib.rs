@@ -1,6 +1,12 @@
 //! Host build of self-contained kernel modules for the tests in `tests/` and,
 //! as a shared library with the unchanged `#[no_mangle]` functions, in Python.
 
+// The kernel's modules have more than these tests use.
+#![allow(dead_code)]
+
+#[macro_use]
+#[path = "../../src/address.rs"]
+mod address;
 #[path = "../../src/elf64/script.rs"]
 pub mod script;
 
@@ -442,7 +448,6 @@ pub mod ext4_extents;
 #[no_mangle]
 pub static mut ext4_block_count: u64 = 1 << 48;
 
-#[no_mangle]
 pub unsafe extern "sysv64" fn ext4_cached_read_block(page: *mut u8, block: u64) -> i32 {
     // SAFETY: tests that supply an image read every block from it.
     unsafe {
@@ -469,42 +474,6 @@ pub static mut kernel_user_groups: [u32; ext4_permissions::GROUPS_CAPACITY] =
 #[allow(non_upper_case_globals)]
 #[no_mangle]
 pub static mut kernel_user_fsids: [u32; 2] = [0; 2];
-#[allow(non_upper_case_globals)]
-#[no_mangle]
-pub static mut kernel_user_test_effective_caps: u64 = 0;
-#[allow(non_upper_case_globals)]
-#[no_mangle]
-pub static mut kernel_user_test_permitted_caps: u64 = 0;
-
-#[no_mangle]
-pub extern "sysv64" fn kernel_user_caps_load() -> ext4_permissions::CapabilityRegisters {
-    // SAFETY: tests serialize access to these deterministic capability fixtures.
-    unsafe {
-        ext4_permissions::CapabilityRegisters {
-            effective: core::ptr::read_volatile(
-                core::ptr::addr_of!(kernel_user_test_effective_caps),
-            ),
-            permitted: core::ptr::read_volatile(
-                core::ptr::addr_of!(kernel_user_test_permitted_caps),
-            ),
-        }
-    }
-}
-
-#[no_mangle]
-pub extern "sysv64" fn kernel_user_caps_store(effective: u64, permitted: u64) {
-    // SAFETY: credential tests serialize updates to these host capability fixtures.
-    unsafe {
-        core::ptr::write_volatile(
-            core::ptr::addr_of_mut!(kernel_user_test_effective_caps),
-            effective,
-        );
-        core::ptr::write_volatile(
-            core::ptr::addr_of_mut!(kernel_user_test_permitted_caps),
-            permitted,
-        );
-    }
-}
 
 #[path = "../../src/fs/ext4_lookup.rs"]
 pub mod ext4_lookup;
@@ -1037,7 +1006,7 @@ pub extern "sysv64" fn paging_root_set_register_inactive(
     set_address:u64, descriptor_address:u64,
 )->u32 {
     // Root lifecycle updates serialize under the same mutation lock as paging.
-    if unsafe { paging_global_lock_try_acquire() } != 1 { return 3; }
+    if paging_global_lock_try_acquire() != 1 { return 3; }
     let result = (|| -> u32 {
         unsafe {
         let injected=core::ptr::read_volatile(core::ptr::addr_of!(page_allocator_host_root_register_status));
@@ -1069,7 +1038,7 @@ pub extern "sysv64" fn paging_root_set_register_inactive(
         0
         }
     })();
-    unsafe { paging_global_lock_release(); }
+    paging_global_lock_release();
     result
 }
 
@@ -1077,7 +1046,7 @@ pub extern "sysv64" fn paging_root_set_register_inactive(
 pub extern "sysv64" fn paging_root_set_unregister_inactive(
     set_address:u64, root_physical:u64,
 )->u32 {
-    if unsafe { paging_global_lock_try_acquire() } != 1 { return 3; }
+    if paging_global_lock_try_acquire() != 1 { return 3; }
     let result = (|| -> u32 {
         unsafe {
         let injected=core::ptr::read_volatile(core::ptr::addr_of!(page_allocator_host_root_unregister_status));
@@ -1109,7 +1078,7 @@ pub extern "sysv64" fn paging_root_set_unregister_inactive(
         6
         }
     })();
-    unsafe { paging_global_lock_release(); }
+    paging_global_lock_release();
     result
 }
 
@@ -1145,7 +1114,7 @@ pub extern "sysv64" fn page_allocator_host_validate_root_set(set_address: u64) -
 pub extern "sysv64" fn paging_space_init(
     info_address:u64, rows:u64, capacity:u32, context_address:u64,
 )->u32 {
-    if unsafe { paging_global_lock_try_acquire() } != 1 { return 30; }
+    if paging_global_lock_try_acquire() != 1 { return 30; }
     let result = (|| -> u32 {
         unsafe {
         if info_address==0 || info_address&7!=0 || rows==0 || rows&7!=0
@@ -1170,7 +1139,7 @@ pub extern "sysv64" fn paging_space_init(
         0
         }
     })();
-    unsafe { paging_global_lock_release(); }
+    paging_global_lock_release();
     result
 }
 
@@ -1450,7 +1419,6 @@ pub extern "sysv64" fn paging_space_register_verified(
         calls.write_volatile(calls.read_volatile().saturating_add(1));
         if paging_global_lock_try_acquire() != 1 { return 30; }
         let status = (|| -> u32 {
-            unsafe {
             if info_address == 0 || info_address & 7 != 0 || context_address == 0
                 || context_address & 7 != 0 || request_address == 0 || request_address & 7 != 0
             { return 26; }
@@ -1496,7 +1464,7 @@ pub extern "sysv64" fn paging_space_register_verified(
                 }
                 let mut walk = crate::records::PagingResult::default();
                 if paging_walk_virtual(context.target_paging_info, va,
-                    paging_space_checked_table_resolver as usize as u64, context_address,
+                    paging_space_checked_table_resolver as *const () as u64, context_address,
                     &mut walk) != 0 || walk.physical_address != pa || walk.page_size != 4096
                 { return 33; }
                 let flags = walk.effective_flags;
@@ -1524,7 +1492,6 @@ pub extern "sysv64" fn paging_space_register_verified(
             info.last_error = 0;
             let _ = (pa_end, offset);
             0
-            }
         })();
         paging_global_lock_release();
         status
@@ -1548,7 +1515,6 @@ pub extern "sysv64" fn paging_space_unmap_page(
         if injected != 0 { return injected; }
         if paging_global_lock_try_acquire() != 1 { return 30; }
         let status = (|| -> u32 {
-            unsafe {
             if info_address == 0 || info_address & 7 != 0 || unmap_address == 0 || unmap_address & 7 != 0
                 || virtual_address == 0 || virtual_address & 0xFFF != 0
             { return 26; }
@@ -1586,7 +1552,7 @@ pub extern "sysv64" fn paging_space_unmap_page(
             if target_validate(physical, owner, u64::from(row.map_flags), context.target_cookie) != 1 { return 32; }
             let mut walk = crate::records::PagingResult::default();
             if paging_walk_virtual(context.target_paging_info, virtual_address,
-                paging_space_checked_table_resolver as usize as u64, unmap.space_context,
+                paging_space_checked_table_resolver as *const () as u64, unmap.space_context,
                 &mut walk) != 0 || walk.physical_address != physical || walk.page_size != 4096
             { return 33; }
             let leaf_index = match host_mapping_leaf_find(virtual_address) {
@@ -1625,7 +1591,7 @@ pub extern "sysv64" fn paging_space_unmap_page(
             core::ptr::copy(
                 leaf_rows.add(leaf_index + 1),
                 leaf_rows.add(leaf_index),
-                (core::ptr::read_volatile(core::ptr::addr_of!(page_allocator_host_mapping_leaf_count)) as usize - leaf_index - 1),
+                core::ptr::read_volatile(core::ptr::addr_of!(page_allocator_host_mapping_leaf_count)) as usize - leaf_index - 1,
             );
             let leaf_count = core::ptr::read_volatile(
                 core::ptr::addr_of!(page_allocator_host_mapping_leaf_count)
@@ -1656,7 +1622,6 @@ pub extern "sysv64" fn paging_space_unmap_page(
                 }
             }
             0
-            }
         })();
         paging_global_lock_release();
         status

@@ -275,7 +275,7 @@ unsafe fn prepare(rec: u64, req: u64, platform: &mut impl Platform) -> Result<Pl
 
         let note = |status: u32| {
             // SAFETY: the record is live.
-            unsafe { w32(rec + record::LAST_ERROR, status) };
+            w32(rec + record::LAST_ERROR, status);
             status
         };
 
@@ -337,10 +337,8 @@ unsafe fn claim_both(rec: u64, plan: Plan, platform: &mut impl Platform) -> u32 
         fence();
         let abandon = |status: u32| {
             // SAFETY: the record is live.
-            unsafe {
-                w32(rec + record::LAST_ERROR, status);
-                publish(rec, STATE_EMPTY);
-            }
+            w32(rec + record::LAST_ERROR, status);
+            publish(rec, STATE_EMPTY);
             status
         };
 

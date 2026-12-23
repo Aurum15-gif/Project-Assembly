@@ -7,7 +7,6 @@ use crate::mm::allocator_mapping::{
 };
 use crate::mm::records::{PagingInfo, PagingSpaceContext};
 use crate::serial::hardware::{arch_serial_write, arch_serial_write_hex64};
-use core::arch::asm;
 use core::ffi::CStr;
 use core::mem::zeroed;
 use core::ptr::{addr_of, addr_of_mut};
@@ -37,19 +36,6 @@ extern "sysv64" {
     fn paging_resolve_uefi_identity(page: u64, context: u64) -> u64;
     fn paging_validate_uefi_table_owner(table: u64, owner: u32, map: u64) -> u32;
     fn paging_space_init(info: u64, rows: u64, capacity: u32, context: u64) -> u32;
-}
-
-/// The address of a kernel symbol, without a load from the GOT.
-macro_rules! address {
-    ($symbol:path) => {{
-        let value: u64;
-        // SAFETY: LEA only computes a resident symbol's address.
-        unsafe {
-            asm!("lea {}, [rip + {}]", out(reg) value, sym $symbol,
-                options(nomem, nostack, preserves_flags));
-        }
-        value
-    }};
 }
 
 fn print(text: &'static CStr) {

@@ -4,6 +4,8 @@
 //! pinned namespace builder. The NVMe BAR0 value is passed explicitly through
 //! the reader's RBX-preserving callback trampoline.
 
+#[cfg(target_os = "none")]
+use crate::bus::nvme::kernel::ext4_cached_read_block;
 use super::ext4_extents::{self, InodeReader, ReadFn};
 
 const INODE_PREFIX_BYTES: usize = 128;
@@ -36,13 +38,6 @@ unsafe extern "C" {
 }
 
 #[cfg(target_os = "none")]
-unsafe extern "sysv64" {
-    fn ext4_cached_read_block(page: *mut u8, block: u64) -> i32;
-    fn ext4_namespace_get_symbols(output: *mut NamespaceSymbols);
-}
-
-#[cfg(target_os = "none")]
-#[repr(C)]
 struct NamespaceSymbols {
     nvme_info_record: *const PciNvmeInfo,
     block_count: *const u64,
@@ -54,49 +49,18 @@ struct NamespaceSymbols {
     cached_read_block: ReadFn,
 }
 
-// Address data symbols with RIP-relative LEA instructions. Direct
-// references to external data symbols produce GOTPCREL relocations on this
-// target, which are not valid in the relocatable flat kernel image.
-#[cfg(target_os = "none")]
-core::arch::global_asm!(
-    ".global ext4_namespace_get_symbols",
-    "ext4_namespace_get_symbols:",
-    "lea rax, [rip + {nvme_info_record}]",
-    "mov [rdi + 0], rax",
-    "lea rax, [rip + {block_count}]",
-    "mov [rdi + 8], rax",
-    "lea rax, [rip + {block_size}]",
-    "mov [rdi + 16], rax",
-    "lea rax, [rip + {inode_reader}]",
-    "mov [rdi + 24], rax",
-    "lea rax, [rip + {gdt_block}]",
-    "mov [rdi + 32], rax",
-    "lea rax, [rip + {inode_block}]",
-    "mov [rdi + 40], rax",
-    "lea rax, [rip + {data_block}]",
-    "mov [rdi + 48], rax",
-    "lea rax, [rip + {cached_read_block}]",
-    "mov [rdi + 56], rax",
-    "ret",
-    nvme_info_record = sym nvme_info_record,
-    block_count = sym ext4_block_count,
-    block_size = sym ext4_block_size,
-    inode_reader = sym ext4_inode_reader,
-    gdt_block = sym ext4_gdt_block,
-    inode_block = sym ext4_inode_block,
-    data_block = sym ext4_data_block,
-    cached_read_block = sym ext4_cached_read_block,
-);
-
 #[cfg(target_os = "none")]
 #[inline]
 fn namespace_symbols() -> NamespaceSymbols {
-    let mut output = core::mem::MaybeUninit::<NamespaceSymbols>::uninit();
-    // SAFETY: the `global_asm!` helper writes every pointer-sized field in the
-    // repr(C) output object before returning.
-    unsafe {
-        ext4_namespace_get_symbols(output.as_mut_ptr());
-        output.assume_init()
+    NamespaceSymbols {
+        nvme_info_record: address!(nvme_info_record, *const PciNvmeInfo),
+        block_count: address!(ext4_block_count, *const u64),
+        block_size: address!(ext4_block_size, *const u32),
+        inode_reader: address!(ext4_inode_reader, *mut InodeReader),
+        gdt_block: address!(ext4_gdt_block, *mut u8),
+        inode_block: address!(ext4_inode_block, *mut u8),
+        data_block: address!(ext4_data_block, *mut u8),
+        cached_read_block: ext4_cached_read_block,
     }
 }
 

@@ -54,11 +54,10 @@ fn an_impossible_heap_end_changes_nothing() {
 
 #[test]
 fn programs_never_get_access_to_ports() {
-    const CAP_SYS_RAWIO: u64 = 1 << 17;
+    const CAP_SYS_RAWIO: u32 = 17;
     let machine = Machine::new();
-    for (allowed, error) in [(0, EPERM), (CAP_SYS_RAWIO, EOPNOTSUPP)] {
-        // SAFETY: the machine is ours alone.
-        unsafe { kernel::kernel_user_test_effective_caps = allowed };
+    for (allowed, error) in [(&[][..], EPERM), (&[CAP_SYS_RAWIO], EOPNOTSUPP)] {
+        machine.allow(allowed);
         assert_eq!(machine.call(nr::IOPL, &[0]), 0);
         assert_eq!(machine.call(nr::IOPL, &[3]), error);
         assert_eq!(machine.call(nr::IOPERM, &[0, 1, 0]), 0);

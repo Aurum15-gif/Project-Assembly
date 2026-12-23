@@ -14,7 +14,6 @@ use crate::mm::records::{
 };
 use crate::mm::walk::{paging_walk_virtual, ERROR_NOT_PRESENT};
 use crate::serial::hardware::{arch_serial_write, arch_serial_write_hex64, kernel_halt};
-use core::arch::asm;
 use core::ffi::CStr;
 use core::mem::{offset_of, size_of, zeroed};
 use core::ptr::{addr_of, addr_of_mut};
@@ -164,19 +163,6 @@ extern "sysv64" {
     fn paging_global_lock_release();
 }
 
-/// The address of a kernel symbol, without a load from the GOT.
-macro_rules! address {
-    ($symbol:path) => {{
-        let value: u64;
-        // SAFETY: LEA only computes a resident symbol's address.
-        unsafe {
-            asm!("lea {}, [rip + {}]", out(reg) value, sym $symbol,
-                options(nomem, nostack, preserves_flags));
-        }
-        value
-    }};
-}
-
 /// Read one field of a kernel record.
 macro_rules! field {
     ($record:expr, $field:ident) => {{
@@ -235,17 +221,17 @@ fn element<T>(base: u64, index: u32) -> u64 {
 }
 
 fn work() -> *mut Work {
-    address!(WORK) as *mut Work
+    address!(WORK, *mut Work)
 }
 
 fn space() -> *mut PagingSpaceContext {
-    address!(inactive_root_smoke_space_context) as *mut PagingSpaceContext
+    address!(inactive_root_smoke_space_context, *mut PagingSpaceContext)
 }
 
 /// Look for any present use of a page: the page tables, the guard pages and
 /// the list of mappings.
 fn inspect(page: u64) -> Use {
-    let target = address!(inactive_root_smoke_target_info) as *mut PagingInfo;
+    let target = address!(inactive_root_smoke_target_info, *mut PagingInfo);
     let resolver = address!(paging_resolve_uefi_identity);
     let cookie = address!(paging_uefi_resolver_context);
     let mut result = PagingResult::default();
@@ -260,7 +246,7 @@ fn inspect(page: u64) -> Use {
         ERROR_GUARD_RESERVED => return Use::Taken,
         _ => return Use::Unknown,
     }
-    let info = address!(inactive_root_smoke_space_info) as *const PagingSpaceInfo;
+    let info = address!(inactive_root_smoke_space_info, *const PagingSpaceInfo);
     let rows = field!(info, mappings_pointer);
     let ranges = (0..field!(info, mapping_count)).map(|index| {
         let row: PagingSpaceMapping = load(element::<PagingSpaceMapping>(rows, index));
@@ -274,10 +260,10 @@ fn place(slot: u32, resource: &ResourceRecord, request: &mut Request) -> Option<
     if resource.state != STATE_READY || resource.allocator_info != address!(page_allocator_info_record) {
         return None;
     }
-    let target = address!(inactive_root_smoke_target_info) as *const PagingInfo;
+    let target = address!(inactive_root_smoke_target_info, *const PagingInfo);
     request.stack_top = stack_top(slot)?;
     request.root_physical = field!(target, root_physical);
-    request.root_generation = field!(address!(paging_root_set_info_record) as *const PagingRootSetInfo, generation);
+    request.root_generation = field!(address!(paging_root_set_info_record, *const PagingRootSetInfo), generation);
     request.virtual_address_bits = field!(target, virtual_address_bits);
     // So far the record's address supplied only its offset in the page.
     request.cpu_local = choose_local_page(inspect)?.checked_add(request.cpu_local % PAGE)?;
@@ -381,7 +367,7 @@ fn initialize() -> u32 {
         paging_global_lock_release();
         status
     };
-    let word = address!(paging_global_mutation_lock) as *const AtomicU64;
+    let word = address!(paging_global_mutation_lock, *const AtomicU64);
     // SAFETY: the symbol names the resident lock word.
     if unsafe { &*word }.load(SeqCst) != 0 { STATUS_LOCK } else { status }
 }
@@ -451,7 +437,7 @@ fn report_initialization() {
             word!(ap_trampoline_resources_init_debug_leaf_entry, u64),
         ],
     );
-    let access = address!(page_access_info_record) as *const PageAccessInfo;
+    let access = address!(page_access_info_record, *const PageAccessInfo);
     let rows = field!(access, mappings_pointer);
     print_values(
         c"Project Rust: AP init registry count/capacity/generation/row VA/PA/pages/owner/flags/aliases/physical bases (hex): ",
@@ -558,7 +544,7 @@ fn prepare(slot: u32) {
 /// Only the boot processor runs, with interrupts off, once per boot, after
 /// the new page tables were built and before they are sealed.
 pub unsafe fn kernel_processors_memory_map() {
-    if field!(address!(apic_info_record) as *const ApicInfo, candidates) == 0 {
+    if field!(address!(apic_info_record, *const ApicInfo), candidates) == 0 {
         print(c"Project Rust: no enabled AP candidate; AP resource mapping and initialization skipped\r\n");
     } else {
         for slot in 0..load::<u32>(address!(ap_startup_resource_slot_count)) {
@@ -568,7 +554,7 @@ pub unsafe fn kernel_processors_memory_map() {
 
     // The mapping above borrowed the direct map's edit context and a
     // stricter owner check. Put back what the seal expects.
-    let edit = address!(direct_map_edit_context) as *mut PagingEditContext;
+    let edit = address!(direct_map_edit_context, *mut PagingEditContext);
     set!(edit, target_validator, address!(direct_map_install_target_validate));
     set!(edit, target_cookie, address!(direct_map_info_record));
     set!(edit, target_owner_id, OWNER_RAM);

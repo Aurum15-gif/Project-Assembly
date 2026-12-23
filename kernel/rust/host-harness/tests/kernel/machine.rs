@@ -1,6 +1,7 @@
 //! The kernel's tables, reset for one test at a time.
 
 use project_rust_host_harness as kernel;
+use kernel::user_capabilities::CapabilitySets;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use kernel::fd_table::{self, EVENTFD_SIZE, EXT4_FD_SIZE, PIPE_SIZE};
@@ -242,9 +243,6 @@ impl Machine {
             kernel::brk::kernel_user_current_break,
             kernel::kernel_user_write_count,
             kernel::kernel_user_host_serial_len,
-            kernel::kernel_user_test_effective_caps,
-            kernel::kernel_user_test_permitted_caps,
-            kernel::user_capabilities::kernel_user_cap_inheritable,
             kernel::kernel_user_ids,
             kernel::kernel_user_fsids,
             kernel::kernel_user_groups,
@@ -257,6 +255,7 @@ impl Machine {
         );
         // SAFETY: the lock is held. Two means that changed rows are listed.
         unsafe { kernel::kernel_user_snapshot_dirty = 2 };
+        kernel::user_capabilities::publish_sets(CapabilitySets::default());
         reset_paging();
         Self { _alone: alone }
     }
@@ -297,9 +296,8 @@ impl Machine {
 
     /// The capabilities that the program may use, by number.
     pub fn allow(&self, capabilities: &[u32]) {
-        let set = capabilities.iter().fold(0, |set, number| set | 1 << number);
-        // SAFETY: the lock is held.
-        unsafe { kernel::kernel_user_test_effective_caps = set };
+        let effective = capabilities.iter().fold(0, |set, number| set | 1 << number);
+        kernel::user_capabilities::publish_sets(CapabilitySets { effective, ..CapabilitySets::default() });
     }
 
     /// The clock: ticks in a second, and the time at which it was zero.

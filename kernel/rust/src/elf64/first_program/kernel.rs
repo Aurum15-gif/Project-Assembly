@@ -68,19 +68,6 @@ extern "sysv64" {
     fn kernel_enter_user_smoke() -> u32;
 }
 
-/// The address of a kernel symbol, without a load from the GOT.
-macro_rules! address {
-    ($symbol:path) => {{
-        let value: u64;
-        // SAFETY: LEA only computes a resident symbol's address.
-        unsafe {
-            core::arch::asm!("lea {}, [rip + {}]", out(reg) value, sym $symbol,
-                options(nomem, nostack, preserves_flags));
-        }
-        value
-    }};
-}
-
 /// Copy a fixed kernel record.
 macro_rules! read {
     ($symbol:path, $record:ty) => {{
@@ -146,9 +133,9 @@ fn publish_contexts() {
         stack_segment_index: BOOTSTRAP_STACK_SEGMENT_INDEX as u32,
         reserved2: 0,
     };
-    let direct_alias_record = address!(kernel_elf64_direct_alias_context) as *mut DirectAliasContext;
-    let backing_record = address!(kernel_elf64_backing_context) as *mut BackingContext;
-    let map_record = address!(kernel_elf64_process_map_context) as *mut ProcessMapContext;
+    let direct_alias_record = address!(kernel_elf64_direct_alias_context, *mut DirectAliasContext);
+    let backing_record = address!(kernel_elf64_backing_context, *mut BackingContext);
+    let map_record = address!(kernel_elf64_process_map_context, *mut ProcessMapContext);
     // SAFETY: each symbol names a record of the written type, and only the
     // boot processor runs.
     unsafe {
@@ -173,7 +160,7 @@ fn backing_correct() -> bool {
         })
     });
     let mut result = PagingResult::default();
-    let root = address!(inactive_root_smoke_target_info) as *mut PagingInfo;
+    let root = address!(inactive_root_smoke_target_info, *mut PagingInfo);
     let resolver = address!(direct_map_resolve_table);
     let cookie = address!(kernel_root_resolver_context);
     // SAFETY: the paging snapshot and resolver context describe the live root.
@@ -192,10 +179,10 @@ fn seal() -> Result<(), u32> {
 
 /// Plan, load, map and run the built-in program, mounting the disk on the way.
 fn run_built_in() -> Result<(), Failure> {
-    let plan = address!(kernel_elf64_test_plan) as *mut LoadPlan;
-    let pages = address!(kernel_elf64_test_page_plan) as *mut PagePlan;
-    let backing = address!(kernel_elf64_test_backing_plan) as *mut BackingPlan;
-    let context = address!(kernel_elf64_backing_context) as *const BackingContext;
+    let plan = address!(kernel_elf64_test_plan, *mut LoadPlan);
+    let pages = address!(kernel_elf64_test_page_plan, *mut PagePlan);
+    let backing = address!(kernel_elf64_test_backing_plan, *mut BackingPlan);
+    let context = address!(kernel_elf64_backing_context, *const BackingContext);
     let image = address!(kernel_elf64_test_image);
 
     // SAFETY: the image is constant, and nothing else uses the plans while
@@ -235,7 +222,7 @@ fn run_built_in() -> Result<(), Failure> {
     }
     print!("ELF64 initial user stack frame verified: argc=1 argv[0]=hello envp=empty auxv=AT_PAGESZ,AT_ENTRY,AT_NULL RSP aligned\r\n");
 
-    let map = address!(kernel_elf64_process_map_context) as *const ProcessMapContext;
+    let map = address!(kernel_elf64_process_map_context, *const ProcessMapContext);
     // SAFETY: as above; the mapper builds a separate, inactive root.
     let status = unsafe { kernel_elf64_map_backing_smoke(pages, backing, map) };
     let kernel_root = read!(inactive_root_smoke_target_info, PagingInfo).root_physical;

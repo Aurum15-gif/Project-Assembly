@@ -296,18 +296,6 @@ mod kernel {
         fn paging_smp_mutations_allowed() -> u32;
     }
 
-    macro_rules! address_of {
-        ($symbol:ident) => {{
-            let address: u64;
-            // SAFETY: computes a RIP-relative address; no memory access.
-            unsafe {
-                core::arch::asm!("lea {}, [rip + {}]", out(reg) address, sym $symbol,
-                    options(nomem, nostack, preserves_flags));
-            }
-            address
-        }};
-    }
-
     struct Kernel;
 
     impl LifecyclePlatform for Kernel {
@@ -354,7 +342,7 @@ mod kernel {
 
     impl ActivationPlatform for Kernel {
         fn uefi_owner_validator(&self) -> u64 {
-            address_of!(paging_validate_uefi_table_owner)
+            address!(paging_validate_uefi_table_owner)
         }
 
         fn load_cr3(&mut self, root: u64) {
@@ -382,13 +370,13 @@ mod kernel {
         }
 
         fn online_count(&self) -> u32 {
-            let info = address_of!(paging_smp_info_record) as *const u32;
+            let info = address!(paging_smp_info_record, *const u32);
             // SAFETY: PAGING_SMP_INFO.online_count is the fourth dword.
             unsafe { core::ptr::read_volatile(info.add(3)) }
         }
 
         fn bsp_root_handoff(&mut self, root: u64, generation: u64) -> u32 {
-            let info = address_of!(paging_smp_info_record);
+            let info = address!(paging_smp_info_record);
             // SAFETY: BSP-only coordinator calls with the lock held.
             unsafe { paging_smp_bsp_root_handoff(info, paging_smp_current_apic_id(), root, generation) }
         }

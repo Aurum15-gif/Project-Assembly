@@ -2,12 +2,13 @@
 
 use crate::machine::*;
 use project_rust_host_harness as kernel;
+use kernel::user_capabilities::CapabilitySets;
 
 const SAME: u64 = 0xFFFF_FFFF;
 const SETGID: u32 = 6;
 const SETUID: u32 = 7;
 const SYS_ADMIN: u32 = 21;
-const ALL: u64 = 0x1F_FFFF_FFFF;
+const ALL: u64 = kernel::user_capabilities::ALL_CAPABILITIES;
 
 /// Real, effective and saved user, the same for the group, and the two for
 /// files.
@@ -24,16 +25,12 @@ fn ids() -> Ids {
 }
 
 fn give_all_capabilities() {
-    // SAFETY: as for `set`.
-    unsafe {
-        kernel::kernel_user_test_effective_caps = ALL;
-        kernel::kernel_user_test_permitted_caps = ALL;
-    }
+    kernel::user_capabilities::reset();
 }
 
 fn capabilities() -> (u64, u64) {
-    // SAFETY: as for `set`.
-    unsafe { (kernel::kernel_user_test_effective_caps, kernel::kernel_user_test_permitted_caps) }
+    let sets = kernel::user_capabilities::current_sets();
+    (sets.effective, sets.permitted)
 }
 
 const MIXED: Ids = ([10, 11, 12, 20, 21, 22], [11, 21]);
@@ -191,8 +188,7 @@ fn files_are_open_to_their_owner_group_and_others() {
 fn a_real_user_is_checked_with_its_own_capabilities() {
     let _machine = Machine::new();
     set(([1000, 0, 0, 2000, 0, 0], [0, 0]));
-    // SAFETY: the machine is held.
-    unsafe { kernel::kernel_user_test_permitted_caps = ALL };
+    kernel::user_capabilities::publish_sets(CapabilitySets { permitted: ALL, ..CapabilitySets::default() });
     let node = node(0o100700, 1000, 2000);
     let as_real = |wanted| {
         // SAFETY: a complete row.

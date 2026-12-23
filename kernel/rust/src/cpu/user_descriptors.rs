@@ -81,18 +81,6 @@ mod kernel {
         static privilege_stack_top: u8;
     }
 
-    macro_rules! address {
-        ($symbol:path) => {{
-            let address: u64;
-            // SAFETY: LEA only computes a PC-relative symbol address.
-            unsafe {
-                core::arch::asm!("lea {}, [rip + {}]", out(reg) address, sym $symbol,
-                    options(nomem, nostack, preserves_flags));
-            }
-            address
-        }};
-    }
-
     /// Read a descriptor-table register image (limit, base).
     fn table_register(idt: bool) -> (u16, u64) {
         let mut image = [0u8; 10];

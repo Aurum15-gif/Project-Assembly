@@ -213,7 +213,6 @@ impl DirectMapRewalkPlatform for NativeTransitionRangePlatform {
 
 #[cfg(not(test))]
 core::arch::global_asm!(
-    ".intel_syntax noprefix",
     ".section .text,\"ax\",@progbits",
     "# Preserve the internal R10 cache-policy argument used by the callers.",
     ".global address_space_transition_verify_range",
@@ -3153,7 +3152,6 @@ struct FaultPathBounds {
 #[cfg(not(test))]
 core::arch::global_asm!(
     r#"
-    .intel_syntax noprefix
     .section .text,"ax",@progbits
     .global address_space_read_fault_path_bounds
     .type address_space_read_fault_path_bounds,@function
@@ -4755,7 +4753,7 @@ struct NativeLedgerChunkPlatform;
 #[cfg(not(test))]
 impl LedgerChunkPlatform for NativeLedgerChunkPlatform {
     fn expected_validator(&self) -> u64 {
-        address_space_build_validate_mapping_owner as usize as u64
+        address_space_build_validate_mapping_owner as *const () as u64
     }
 
     fn set_stage(&mut self, stage: u32) {
@@ -5113,7 +5111,7 @@ struct NativeLedgerOwnerProbePlatform;
 #[cfg(not(test))]
 impl LedgerOwnerProbePlatform for NativeLedgerOwnerProbePlatform {
     fn expected_validator(&self) -> u64 {
-        address_space_build_validate_mapping_owner as usize as u64
+        address_space_build_validate_mapping_owner as *const () as u64
     }
 
     fn validate_owner(&mut self, page: u64, owner: u32, flags: u32, context: u64) -> u32 {
@@ -7948,7 +7946,6 @@ mod tests {
 
     #[test]
     fn boot_ledger_range_registration_translates_all_ranges_and_records_indices() {
-        let allocator = PageAllocatorInfo::default();
         let owner = MappingOwnerContext {
             allocator_info: 0xD000,
             flags: ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_VALID,

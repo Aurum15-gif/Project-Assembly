@@ -48,45 +48,10 @@ unsafe extern "sysv64" {
     fn ext4_snapshot_touch_atime(row: *mut u8);
 }
 
-#[cfg(target_os = "none")]
+#[cfg(not(test))]
 #[inline]
 fn ext4_files_pointer() -> *mut u8 {
-    let address: u64;
-    // SAFETY: RIP-relative LEA obtains the fixed kernel descriptor table
-    // without introducing a GOT relocation into the flat kernel image.
-    unsafe {
-        core::arch::asm!(
-            "lea {}, [rip + {}]",
-            out(reg) address,
-            sym kernel_user_ext4_files,
-            options(nomem, nostack, preserves_flags)
-        );
-    }
-    address as *mut u8
-}
-
-#[cfg(all(not(target_os = "none"), not(test)))]
-#[inline]
-fn ext4_files_pointer() -> *mut u8 {
-    // SAFETY: the host harness exports the matching fixed descriptor table.
-    unsafe { core::ptr::addr_of_mut!(kernel_user_ext4_files).cast::<u8>() }
-}
-
-fn regular_file_index(state: u32) -> Result<usize, i64> {
-    if state == 0 {
-        return Err(ERRNO_EBADF);
-    }
-    let kind = state & FD_TYPE_MASK;
-    if kind & fd_table::FD_EXT4_READ == 0
-        || kind & (fd_table::FD_PIPE_READ | fd_table::FD_PIPE_WRITE | fd_table::FD_EVENTFD) != 0
-    {
-        return Err(ERRNO_EBADF);
-    }
-    let index = fd_table::object_index(kind);
-    if index < FILE_FD_BASE || index >= FILE_FD_END {
-        return Err(ERRNO_EBADF);
-    }
-    Ok(index)
+    address!(kernel_user_ext4_files, *mut u8)
 }
 
 const fn readable_open_flags(flags: u32) -> bool {
@@ -407,24 +372,6 @@ mod tests {
         assert_eq!(
             readv_target(u32::from(fd_table::FD_CONSOLE)),
             Ok(ReadvTarget::Console)
-        );
-    }
-
-
-    #[test]
-    fn regular_file_descriptors_are_limited_to_the_four_regular_file_rows() {
-        assert_eq!(regular_file_index(0), Err(ERRNO_EBADF));
-        assert_eq!(regular_file_index(fd_table::FD_EXT4_READ), Err(ERRNO_EBADF));
-        assert_eq!(regular_file_index(fd_table::FD_EXT4_READ | 3), Err(ERRNO_EBADF));
-        assert_eq!(regular_file_index(fd_table::FD_EXT4_READ | 4), Ok(4));
-        assert_eq!(regular_file_index(fd_table::FD_EXT4_READ | 7), Ok(7));
-        assert_eq!(
-            regular_file_index(fd_table::FD_EXT4_READ | fd_table::FD_PIPE_READ | 4),
-            Err(ERRNO_EBADF)
-        );
-        assert_eq!(
-            readv_target(fd_table::FD_EXT4_READ | 4),
-            Ok(ReadvTarget::Ext4(4))
         );
     }
 

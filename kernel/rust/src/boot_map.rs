@@ -32,10 +32,8 @@ const PAGING_TABLE_ALLOC_CONTEXT_VALID: u32 = 1 << 0;
 const PAGE_ALLOCATOR_FLAG_VALID: u32 = 1 << 0;
 const PAGE_OWNER_PAGE_TABLE: u32 = 2;
 const BOOT_MAP_ERROR_DIRECT_MAP: u32 = 12;
-const BOOT_MAP_ERROR_OWNER: u32 = 13;
 const BOOT_MAP_ERROR_LOCKED: u32 = 14;
 const BOOT_MAP_ERROR_IF_ENABLED: u32 = 15;
-const BOOT_MAP_ERROR_STALE: u32 = 16;
 const BOOT_MAP_ERROR_COMMIT: u32 = 18;
 const BOOT_MAP_ERROR_VERIFY: u32 = 19;
 const BOOT_MAP_ERROR_PARTIAL: u32 = 20;
@@ -1221,7 +1219,6 @@ static mut TEST_BOOT_MAP_DIAG_FLAGS: u32 = 0;
 #[cfg(not(test))]
 core::arch::global_asm!(
     r#"
-    .intel_syntax noprefix
     .section .text,"ax",@progbits
     .global boot_map_descriptor_diag_reset
     .type boot_map_descriptor_diag_reset,@function
@@ -1777,7 +1774,7 @@ unsafe fn boot_map_plan_validate_inputs(
     let cache_policy_length = size_of::<CachePolicyInfo>() as u64;
     let target_paging_length = size_of::<PagingInfo>() as u64;
 
-    let Some(plan_end) = plan_info.checked_add(plan_length) else {
+    let Some(_plan_end) = plan_info.checked_add(plan_length) else {
         return Err(BOOT_MAP_ERROR_CONTEXT);
     };
     let Some(_boot_info_end) = boot_info.checked_add(boot_info_length) else {
@@ -2511,9 +2508,9 @@ unsafe fn boot_map_install_inner<P: BootMapInstallPlatform>(
     else {
         return boot_map_install_early_error(context_address, BOOT_MAP_ERROR_OVERFLOW);
     };
-    let Some(ranges_end) = ranges_address.checked_add(ranges_bytes) else {
+    if ranges_address.checked_add(ranges_bytes).is_none() {
         return boot_map_install_early_error(context_address, BOOT_MAP_ERROR_CONTEXT);
-    };
+    }
     let context_length = size_of::<BootMapContext>() as u64;
 
     if boot_map_install_ranges_overlap(context_address, context_length, plan_address, size_of::<BootMapPlanInfo>() as u64)
@@ -2647,7 +2644,7 @@ unsafe fn boot_map_install_inner<P: BootMapInstallPlatform>(
     boot_map_install_test_mark(10);
 
         // The edit callback policy and lock must be restored on every outcome.
-    let mut install_info = unsafe { &mut *(install_address as *mut BootMapInstallInfo) };
+    let install_info = unsafe { &mut *(install_address as *mut BootMapInstallInfo) };
     *install_info = BootMapInstallInfo {
         flags: BOOT_MAP_INSTALL_INFO_VALID | BOOT_MAP_INSTALL_INFO_BUILDING,
         root_physical: paging.root_physical,

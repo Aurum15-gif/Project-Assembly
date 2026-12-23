@@ -613,16 +613,7 @@ static mut TERMINAL: Terminal = Terminal::EMPTY;
 
 /// The one terminal.
 fn terminal() -> &'static mut Terminal {
-    #[cfg(target_os = "none")]
-    let address: *mut Terminal;
-    #[cfg(target_os = "none")]
-    // SAFETY: LEA only computes a resident symbol's address.
-    unsafe {
-        core::arch::asm!("lea {}, [rip + {}]", out(reg) address, sym TERMINAL,
-            options(nomem, nostack, preserves_flags));
-    }
-    #[cfg(not(target_os = "none"))]
-    let address = core::ptr::addr_of_mut!(TERMINAL);
+    let address = address!(TERMINAL, *mut Terminal);
     // SAFETY: system calls run one at a time with interrupts off, and every
     // caller finishes with this reference before another one is taken.
     unsafe { &mut *address }
@@ -943,7 +934,8 @@ mod tests {
             }
             text
         };
-        assert_eq!(print(&mut Terminal::EMPTY), b"a\tb\n");
+        let mut empty = Terminal::EMPTY;
+        assert_eq!(print(&mut empty), b"a\tb\n");
         let mut terminal = terminal();
         assert_eq!(print(&mut terminal), b"a\tb\r\n");
         terminal.settings.output |= TABDLY;

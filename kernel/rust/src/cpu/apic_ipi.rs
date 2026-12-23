@@ -502,23 +502,11 @@ pub(super) mod kernel {
 
     const SMP_INFO_ONLINE_COUNT: u64 = 12;
 
-    macro_rules! address_of {
-        ($symbol:path) => {{
-            let address: u64;
-            // SAFETY: computes a RIP-relative address; no memory access.
-            unsafe {
-                core::arch::asm!("lea {}, [rip + {}]", out(reg) address, sym $symbol,
-                    options(nomem, nostack, preserves_flags));
-            }
-            address
-        }};
-    }
-
     pub(in crate::cpu) struct Kernel;
 
     impl Platform for Kernel {
         fn record_address(&mut self) -> u64 {
-            address_of!(apic_info_record)
+            address!(apic_info_record)
         }
         fn interrupts_enabled(&mut self) -> bool {
             let flags: u64;
@@ -531,12 +519,12 @@ pub(super) mod kernel {
             unsafe { paging_global_lock_is_owned() != 0 }
         }
         fn online_count(&mut self) -> u32 {
-            let address = address_of!(paging_smp_info_record) + SMP_INFO_ONLINE_COUNT;
+            let address = address!(paging_smp_info_record) + SMP_INFO_ONLINE_COUNT;
             // SAFETY: a field of the published SMP paging record.
             unsafe { core::ptr::read_volatile(address as *const u32) }
         }
         fn lapic_mapped(&mut self) -> bool {
-            let address = address_of!(lapic_mapping_status);
+            let address = address!(lapic_mapping_status);
             // SAFETY: a published 4-byte status word.
             unsafe { core::ptr::read_volatile(address as *const u32) == 1 }
         }

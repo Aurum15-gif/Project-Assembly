@@ -12,15 +12,10 @@ const EFAULT: i64 = -14;
 const ENODEV: i32 = -19;
 const EINVAL: i64 = -22;
 
-extern "sysv64" {
-    fn kernel_user_caps_load() -> u64;
-}
-
 /// Dispatcher entry preserving the current effective CAP_SYS_NICE set.
 #[no_mangle]
 pub extern "sysv64" fn kernel_user_move_pages_dispatch(frame: &IrqFrame) -> i64 {
-    // SAFETY: the capability helper reads only kernel-owned capability state.
-    let effective = unsafe { kernel_user_caps_load() };
+    let effective = super::credentials::current_effective_capabilities();
     kernel_user_move_pages(frame, effective)
 }
 

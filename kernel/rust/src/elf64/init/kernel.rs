@@ -101,20 +101,7 @@ extern "sysv64" {
     fn kernel_elf64_map_backing_smoke(pages:u64,backing:u64,context:u64)->u32;
     fn paging_root_set_unregister_inactive(root_set:u64,root_physical:u64)->u32;
     fn paging_space_seal_for_activation(info:u64,context:u64,generation:u64)->u32;
-    fn kernel_random_qword()->u64;
     fn kernel_enter_user_smoke()->u32;
-}
-
-macro_rules! address {
-    ($symbol:ident) => {{
-        let value:u64;
-        // SAFETY: LEA obtains a resident flat-image symbol without a GOT load.
-        unsafe {
-            core::arch::asm!("lea {}, [rip + {}]",out(reg)value,sym $symbol,
-                options(nomem,nostack,preserves_flags));
-        }
-        value
-    }};
 }
 
 fn row_at(address:u64)->Option<Ext4Node>{
@@ -146,7 +133,7 @@ fn materialize(row:u64)->Result<(),u32>{
 }
 fn copy_interpreter_name(name:u64)->Result<(),u32>{
     if name==0{return Err(ENOEXEC);}
-    let dst=address!(ext4_path_buffer) as *mut u8;
+    let dst=address!(ext4_path_buffer, *mut u8);
     for i in 0..PATH_MAX{
         let src=name.checked_add(i as u64).ok_or(ENOEXEC)?;
         // SAFETY: parser returns a pointer into the validated script backing.
@@ -165,8 +152,8 @@ fn reset_argv(interpreter:u64,argument:u64)->u32{
 }
 fn lookup_main()->Result<(u64,u32),u32>{
     // SAFETY: fixed, disjoint path buffers; copy includes the NUL byte.
-    unsafe{ptr::copy_nonoverlapping(address!(kernel_init_path) as *const u8,
-        address!(ext4_path_buffer) as *mut u8,6);}
+    unsafe{ptr::copy_nonoverlapping(address!(kernel_init_path, *const u8),
+        address!(ext4_path_buffer, *mut u8),6);}
     let row=lookup_path_buffer()?;
     Ok((row,reset_argv(0,0)))
 }
@@ -176,7 +163,7 @@ fn namespace_empty()->bool{
 }
 pub(in crate::elf64) fn process_state()->ProcessState{
     // SAFETY: BSP serializes this static process record.
-    unsafe{ptr::read_volatile(address!(kernel_elf64_process_state) as *const ProcessState)}
+    unsafe{ptr::read_volatile(address!(kernel_elf64_process_state, *const ProcessState))}
 }
 fn unregister_smoke_root()->Result<(),u32>{
     let s=process_state();
@@ -188,12 +175,12 @@ fn unregister_smoke_root()->Result<(),u32>{
 pub(in crate::elf64) fn set_process_globals(layout:&ProcessLayout){
     // SAFETY: single initial process owns these per-process BSS fields.
     unsafe{
-        ptr::write_volatile(address!(kernel_user_image_segments) as *mut u32,layout.image_segment_count);
-        ptr::write_volatile(address!(kernel_user_heap_base) as *mut u64,layout.heap_base);
-        ptr::write_volatile(address!(kernel_user_heap_limit) as *mut u64,layout.heap_limit);
-        ptr::write_volatile(address!(kernel_user_mmap_base) as *mut u64,layout.mmap_base);
-        ptr::write_volatile(address!(kernel_user_mmap_limit) as *mut u64,layout.mmap_limit);
-        ptr::write_volatile(address!(kernel_user_stack_bytes) as *mut u64,layout.stack_top-layout.stack_base);
+        ptr::write_volatile(address!(kernel_user_image_segments, *mut u32),layout.image_segment_count);
+        ptr::write_volatile(address!(kernel_user_heap_base, *mut u64),layout.heap_base);
+        ptr::write_volatile(address!(kernel_user_heap_limit, *mut u64),layout.heap_limit);
+        ptr::write_volatile(address!(kernel_user_mmap_base, *mut u64),layout.mmap_base);
+        ptr::write_volatile(address!(kernel_user_mmap_limit, *mut u64),layout.mmap_limit);
+        ptr::write_volatile(address!(kernel_user_stack_bytes, *mut u64),layout.stack_top-layout.stack_base);
     }
 }
 /// Take the frames for a new process's own mappings.
@@ -218,16 +205,16 @@ fn write_exec_args(argv_count:u32,stack_index:u32,main_entry:u64,phdr:u64,phnum:
     // SAFETY: BSP exclusively owns the startup argument records.
     unsafe{
         ptr::write(envp as *mut [u64;3],[address!(kernel_init_env_home),address!(kernel_init_env_term),0]);
-        let cpu=address!(cpu_info_record) as *const CpuInfo;
+        let cpu=address!(cpu_info_record, *const CpuInfo);
         let hwcap=ptr::read_volatile(core::ptr::addr_of!((*cpu).leaf1_edx)) as u64;
         let mut args=ExecArgs{
             stack_segment_index:stack_index,argc:argv_count,envc:2,reserved:0,argv,envp,
             execfn:address!(kernel_init_path),entry:main_entry,phdr,phnum,interp_base,hwcap,
             uid:0,euid:0,gid:0,egid:0,random:[0;16],
         };
-        args.random[..8].copy_from_slice(&kernel_random_qword().to_le_bytes());
-        args.random[8..].copy_from_slice(&kernel_random_qword().to_le_bytes());
-        ptr::write(address!(kernel_init_exec_args) as *mut ExecArgs,args);
+        args.random[..8].copy_from_slice(&crate::syscall::getrandom::kernel_word().to_le_bytes());
+        args.random[8..].copy_from_slice(&crate::syscall::getrandom::kernel_word().to_le_bytes());
+        ptr::write(address!(kernel_init_exec_args, *mut ExecArgs),args);
     }
 }
 /// Tell the running process's records about the program, before it starts.
@@ -235,9 +222,9 @@ fn note(program:u64,interpreter:Option<u64>,layout:&ProcessLayout){
     // SAFETY: the loader has finished with these records of its own, and the
     // rows are those of the files that it loaded.
     unsafe{
-        let plan=&*(address!(kernel_elf64_test_plan) as *const LoadPlan);
-        let library=&*(address!(kernel_elf64_interpreter_plan) as *const LoadPlan);
-        let args=ptr::read(address!(kernel_init_exec_args) as *const ExecArgs);
+        let plan=&*(address!(kernel_elf64_test_plan, *const LoadPlan));
+        let library=&*(address!(kernel_elf64_interpreter_plan, *const LoadPlan));
+        let args=ptr::read(address!(kernel_init_exec_args, *const ExecArgs));
         crate::syscall::exec::note_program(
             (program,plan.segments.get(..layout.image_segment_count as usize).unwrap_or(&[])),
             interpreter.map(|row|(row,library.segments.get(..library.segment_count as usize).unwrap_or(&[]))),
@@ -298,18 +285,17 @@ pub extern "sysv64" fn kernel_elf64_run_init_packed()->u64{
         Ok(v)=>v,Err(ENOENT)=>return packed_result(1,0),
         Err(rc)=>return packed_result(failure_status(0x100,rc),0),
     };
-    let mut main_node=match executable_regular_file(main_row){
-        Ok(n)=>n,Err(rc)=>return packed_result(failure_status(0x200,rc),0),
-    };
+    if let Err(rc)=executable_regular_file(main_row){
+        return packed_result(failure_status(0x200,rc),0);
+    }
     if let Err(rc)=materialize(main_row){return packed_result(failure_status(0xb00,rc),0);}
-    let Some(updated_main_node)=row_at(main_row) else{
+    let Some(mut main_node)=row_at(main_row) else{
         return packed_result(failure_status(0xb00,EACCES),0);
     };
-    main_node=updated_main_node;
 
     let parse_rc=unsafe{kernel_init_parse_script(main_row as *const u8)};
     if parse_rc!=0{return packed_result(failure_status(0xb00,parse_rc),0);}
-    let interpreter_name=unsafe{ptr::read_volatile(address!(kernel_init_interp_name) as *const u64)};
+    let interpreter_name=unsafe{ptr::read_volatile(address!(kernel_init_interp_name, *const u64))};
     let mut argc=argc;
     if interpreter_name!=0{
         if let Err(rc)=copy_interpreter_name(interpreter_name){
@@ -337,7 +323,7 @@ pub extern "sysv64" fn kernel_elf64_run_init_packed()->u64{
         // script path and optional shebang argument in the original order.
         main_node=interpreter;
         main_row=script_interpreter;
-        let argument=unsafe{ptr::read_volatile(address!(kernel_init_interp_arg) as *const u64)};
+        let argument=unsafe{ptr::read_volatile(address!(kernel_init_interp_arg, *const u64))};
         argc=reset_argv(interpreter_name,argument);
     }
 
@@ -394,17 +380,17 @@ pub extern "sysv64" fn kernel_elf64_run_init_packed()->u64{
             ],
         };
         // SAFETY: BSP owns the fixed aligned backing-source table.
-        unsafe{ptr::write(address!(kernel_elf64_backing_sources) as *mut BackingSourceTable,sources);}
+        unsafe{ptr::write(address!(kernel_elf64_backing_sources, *mut BackingSourceTable),sources);}
         let rc=unsafe{kernel_elf64_materialize_backing(
             main_node.data,address!(kernel_elf64_combined_page_plan),
             address!(kernel_elf64_combined_backing_plan),address!(kernel_elf64_backing_context),
             address!(kernel_elf64_backing_sources))};
         if rc!=0{return packed_result(failure_status(0x484,rc),0);}
 
-        let pages=unsafe{ptr::read(address!(kernel_elf64_combined_page_plan) as *const PagePlan)};
-        let backing=unsafe{ptr::read(address!(kernel_elf64_combined_backing_plan) as *const BackingPlan)};
-        let access=unsafe{ptr::read(address!(page_access_info_record) as *const PageAccessInfo)};
-        let allocator=unsafe{ptr::read(address!(page_allocator_info_record) as *const PageAllocatorInfo)};
+        let pages=unsafe{ptr::read(address!(kernel_elf64_combined_page_plan, *const PagePlan))};
+        let backing=unsafe{ptr::read(address!(kernel_elf64_combined_backing_plan, *const BackingPlan))};
+        let access=unsafe{ptr::read(address!(page_access_info_record, *const PageAccessInfo))};
+        let allocator=unsafe{ptr::read(address!(page_allocator_info_record, *const PageAllocatorInfo))};
         if backing.flags!=BACKING_PLAN_FLAG_VALID
             ||pages.segment_count!=backing.segment_count
             ||pages.total_page_count!=backing.total_page_count
@@ -418,7 +404,7 @@ pub extern "sysv64" fn kernel_elf64_run_init_packed()->u64{
         let phdr=unsafe{kernel_elf64_phdr_address(main_node.data,main_plan_addr,layout.image_segment_count)};
         let phnum=unsafe{ptr::read_unaligned((main_node.data+56) as *const u16) as u64};
         let interp_plan=unsafe{ptr::read(interp_plan_addr as *const LoadPlan)};
-        let interp_pages=unsafe{ptr::read(address!(kernel_elf64_interpreter_page_plan) as *const PagePlan)};
+        let interp_pages=unsafe{ptr::read(address!(kernel_elf64_interpreter_page_plan, *const PagePlan))};
         if phdr==0||interp_plan.load_bias==0||interp_plan.load_bias&(DYN_ALIGNMENT-1)!=0
             ||interp_pages.entry_point==0{
             return packed_result(failure_status(0x486,STATUS_INVALID),0);

@@ -58,16 +58,6 @@ fn timespec_at(
     )
 }
 
-fn timeval_at(
-    tsc_now: u64,
-    tsc_base: u64,
-    tsc_hz: u64,
-    epoch_seconds: u64,
-) -> (u64, u64) {
-    let (seconds, nanoseconds) = timespec_at(tsc_now, tsc_base, tsc_hz, epoch_seconds);
-    (seconds, nanoseconds / NSEC_PER_USEC)
-}
-
 /// Fill a timespec with the selected clock's epoch offset and TSC uptime.
 ///
 /// # Safety
@@ -163,13 +153,8 @@ mod tests {
     #[test]
     fn builds_monotonic_and_realtime_timespec_values() {
         assert_eq!(timespec_at(1_500_000_000, 500_000_000, 2_000_000_000, 7), (7, 500_000_000));
+        assert_eq!(timespec_at(9, 0, 0, 123), (123, 0));
         assert_eq!(timespec_at(2_500_000_000, 500_000_000, 1_000_000_000, 1_700_000_000), (1_700_000_002, 0));
-    }
-
-    #[test]
-    fn converts_timespec_remainder_to_microseconds() {
-        assert_eq!(timeval_at(1_250_000_000, 250_000_000, 2_000_000_000, 100), (100, 500_000));
-        assert_eq!(timeval_at(9, 0, 0, 123), (123, 0));
     }
 
     #[test]

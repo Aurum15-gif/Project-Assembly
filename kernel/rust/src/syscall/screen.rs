@@ -879,12 +879,7 @@ pub mod kernel {
 
     macro_rules! resident {
         ($symbol:ident, $kind:ty) => {{
-            let address: *mut $kind;
-            // SAFETY: LEA only computes a resident symbol's address.
-            unsafe {
-                asm!("lea {}, [rip + {}]", out(reg) address, sym $symbol,
-                    options(nomem, nostack, preserves_flags));
-            }
+            let address = address!($symbol, *mut $kind);
             // SAFETY: the start-up code and system calls run one at a time, and
             // no caller keeps the reference while it takes another one.
             unsafe { &mut *address }

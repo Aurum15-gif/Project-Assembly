@@ -70,24 +70,14 @@ static paging_alias_manifest_generation: AtomicU64 = AtomicU64::new(0);
 
 #[cfg(not(test))]
 fn ready_word() -> &'static AtomicU32 {
-    let ptr: *mut AtomicU32;
-    // SAFETY: compute the address of permanent kernel storage without a GOT entry.
-    unsafe {
-        core::arch::asm!("lea {}, [rip + {}]", out(reg) ptr, sym paging_alias_manifest_ready,
-            options(nomem, nostack, preserves_flags));
-    }
+    let ptr = address!(paging_alias_manifest_ready, *mut AtomicU32);
     // SAFETY: the static is initialized and accessed exclusively through atomics.
     unsafe { &*ptr }
 }
 
 #[cfg(not(test))]
 fn generation_word() -> &'static AtomicU64 {
-    let ptr: *mut AtomicU64;
-    // SAFETY: compute the address of permanent kernel storage without a GOT entry.
-    unsafe {
-        core::arch::asm!("lea {}, [rip + {}]", out(reg) ptr, sym paging_alias_manifest_generation,
-            options(nomem, nostack, preserves_flags));
-    }
+    let ptr = address!(paging_alias_manifest_generation, *mut AtomicU64);
     // SAFETY: the static is initialized and accessed exclusively through atomics.
     unsafe { &*ptr }
 }
@@ -115,17 +105,9 @@ pub(super) fn publish() {
 
 #[cfg(not(test))]
 fn storage() -> (*mut [u64; SLOTS], *mut u32) {
-    let slots: *mut [u64; SLOTS];
-    let count: *mut u32;
-    // SAFETY: HashStorage starts with its slot array. Neither address is dereferenced here.
-    unsafe {
-        core::arch::asm!(
-            "lea {}, [rip + {}]", "lea {}, [rip + {}]",
-            out(reg) slots, sym paging_alias_manifest_hash,
-            out(reg) count, sym paging_alias_manifest_count,
-            options(nomem, nostack, preserves_flags),
-        );
-    }
+    // The storage starts with its slots.
+    let slots = address!(paging_alias_manifest_hash, *mut [u64; SLOTS]);
+    let count = address!(paging_alias_manifest_count, *mut u32);
     (slots, count)
 }
 

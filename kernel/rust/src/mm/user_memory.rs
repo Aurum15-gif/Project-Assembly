@@ -1030,19 +1030,6 @@ pub mod kernel {
         fn paging_global_lock_release();
     }
 
-    /// The address of a kernel symbol, without a load from the GOT.
-    macro_rules! address {
-        ($symbol:path) => {{
-            let value: u64;
-            // SAFETY: LEA only computes a resident symbol's address.
-            unsafe {
-                asm!("lea {}, [rip + {}]", out(reg) value, sym $symbol,
-                    options(nomem, nostack, preserves_flags));
-            }
-            value
-        }};
-    }
-
     pub struct DirectMap {
         offset: u64,
     }
@@ -1051,11 +1038,6 @@ pub mod kernel {
         /// Where the kernel sees `physical`.
         pub fn alias(&self, physical: u64) -> u64 {
             physical.wrapping_add(self.offset)
-        }
-
-        /// Recover a physical address from a verified direct-map alias.
-        pub fn physical(&self, alias: u64) -> Option<u64> {
-            alias.checked_sub(self.offset)
         }
     }
 
@@ -1114,8 +1096,8 @@ pub mod kernel {
         }
         // SAFETY: resident statics; the caller has them to itself.
         let (offset, pool) = unsafe {
-            ((address!(DIRECT_OFFSET) as *const u64).read_volatile(),
-                &mut *(address!(POOL) as *mut FramePool))
+            ((address!(DIRECT_OFFSET, *const u64)).read_volatile(),
+                &mut *(address!(POOL, *mut FramePool)))
         };
         AddressSpace {
             memory: DirectMap { offset }, pool, root: cr3 & FRAME,
@@ -1167,7 +1149,7 @@ pub mod kernel {
     /// Convert a kernel direct-map alias to a physical address without
     /// borrowing the current process's frame pool.
     pub fn physical(alias: u64) -> Option<u64> {
-        let offset = unsafe { (address!(DIRECT_OFFSET) as *const u64).read_volatile() };
+        let offset = unsafe { (address!(DIRECT_OFFSET, *const u64)).read_volatile() };
         alias.checked_sub(offset)
     }
 
@@ -1398,7 +1380,7 @@ pub mod kernel {
     /// process is running, and no root of an earlier process is used again.
     pub unsafe fn prepare(allocator: u64, alias_context: u64) -> bool {
         // SAFETY: only the boot processor runs, outside any system call.
-        let pool = unsafe { &mut *(address!(POOL) as *mut FramePool) };
+        let pool = unsafe { &mut *(address!(POOL, *mut FramePool)) };
         if pool.is_assigned() {
             pool.release_all();
             return true;
@@ -1420,7 +1402,7 @@ pub mod kernel {
                     return false;
                 }
                 // SAFETY: as for `pool`.
-                unsafe { (address!(DIRECT_OFFSET) as *mut u64).write_volatile(alias.wrapping_sub(base)) };
+                unsafe { (address!(DIRECT_OFFSET, *mut u64)).write_volatile(alias.wrapping_sub(base)) };
                 // The first frames keep the records about the others.
                 let words = frames.div_ceil(64);
                 let records = (words * 8 + frames * 2).div_ceil(PAGE);

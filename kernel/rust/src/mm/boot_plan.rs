@@ -4,9 +4,7 @@
 //! handed out and no page table is changed.
 
 use core::ffi::CStr;
-
-/// `MEMORY_MAP_FLAG_PARTIAL`.
-const PARTIAL: u32 = 1 << 1;
+use crate::memory_info::MEMORY_MAP_FLAG_PARTIAL as PARTIAL;
 
 /// The report on the memory list, and whether the kernel may use the list.
 /// `flags` is `None` if the firmware's memory map is invalid.

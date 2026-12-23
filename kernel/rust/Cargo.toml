@@ -8,8 +8,9 @@ description = "The Project Rust kernel"
 [lib]
 name = "project_rust_kernel"
 path = "src/lib.rs"
-# staticlib is linked into the flat kernel image by build.sh; rlib lets the
-# host unit tests (cargo test) link against the same code.
+# The staticlib is linked into the flat kernel image by build.sh. Without the
+# rlib, rustc would optimize the kernel together with `core`, and fail, because
+# `core` was built for another code model.
 crate-type = ["staticlib", "rlib"]
 # The crate is no_std outside unit tests; doctests would build it for the
 # host with an unwinding panic strategy, which a no_std staticlib cannot use.

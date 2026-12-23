@@ -122,94 +122,23 @@ const _: () = {
     assert!(offset_of!(PagingApertureRow, reserved) == 92);
 };
 
-#[cfg(target_os = "none")]
 #[inline(always)]
 fn registry_storage() -> (*mut u32, *mut u32, *mut u64, *mut PagingApertureRows) {
-    let state: *mut u32;
-    let count: *mut u32;
-    let token: *mut u64;
-    let rows: *mut PagingApertureRows;
-    // SAFETY: LEA computes the four permanent symbol addresses without
-    // dereferencing them and emits supported image-relative PC32 relocations.
-    unsafe {
-        core::arch::asm!(
-            "lea {}, [rip + {}]",
-            "lea {}, [rip + {}]",
-            "lea {}, [rip + {}]",
-            "lea {}, [rip + {}]",
-            out(reg) state, sym paging_aperture_registry_state,
-            out(reg) count, sym paging_aperture_registry_count,
-            out(reg) token, sym paging_aperture_token_counter,
-            out(reg) rows, sym paging_aperture_registry_rows,
-            options(nomem, nostack, preserves_flags),
-        );
-    }
+    let state = address!(paging_aperture_registry_state, *mut u32);
+    let count = address!(paging_aperture_registry_count, *mut u32);
+    let token = address!(paging_aperture_token_counter, *mut u64);
+    let rows = address!(paging_aperture_registry_rows, *mut PagingApertureRows);
     (state, count, token, rows)
 }
 
-#[cfg(not(target_os = "none"))]
-#[inline(always)]
-fn registry_storage() -> (*mut u32, *mut u32, *mut u64, *mut PagingApertureRows) {
-    (
-        core::ptr::addr_of_mut!(paging_aperture_registry_state),
-        core::ptr::addr_of_mut!(paging_aperture_registry_count),
-        core::ptr::addr_of_mut!(paging_aperture_token_counter),
-        core::ptr::addr_of_mut!(paging_aperture_registry_rows),
-    )
-}
-
-#[cfg(target_os = "none")]
 #[inline(always)]
 fn manifest_metadata() -> (u64, u32) {
-    let generation: *const u64;
-    let count: *const u32;
-    // SAFETY: LEA obtains the fixed manifest metadata addresses as PC-relative
-    // references; volatile reads below observe their current published values.
+    let generation = address!(paging_alias_manifest_generation, *const u64);
+    let count = address!(paging_alias_manifest_count, *const u32);
+    // SAFETY: both statics are always there and only change under the paging lock.
     unsafe {
-        core::arch::asm!(
-            "lea {}, [rip + {}]",
-            "lea {}, [rip + {}]",
-            out(reg) generation, sym paging_alias_manifest_generation,
-            out(reg) count, sym paging_alias_manifest_count,
-            options(nomem, nostack, preserves_flags),
-        );
         (read_volatile(generation), read_volatile(count))
     }
-}
-
-#[cfg(not(target_os = "none"))]
-#[inline(always)]
-fn manifest_metadata() -> (u64, u32) {
-    // SAFETY: the host fixture exposes these ABI-compatible metadata symbols.
-    unsafe {
-        (
-            read_volatile(core::ptr::addr_of!(paging_alias_manifest_generation)),
-            read_volatile(core::ptr::addr_of!(paging_alias_manifest_count)),
-        )
-    }
-}
-
-#[cfg(target_os = "none")]
-#[inline(always)]
-fn checked_table_resolver_address() -> u64 {
-    let address: u64;
-    // SAFETY: LEA takes the address of the external resolver using a supported
-    // image-relative relocation and does not invoke the function.
-    unsafe {
-        core::arch::asm!(
-            "lea {}, [rip + {}]",
-            out(reg) address,
-            sym paging_space_checked_table_resolver,
-            options(nomem, nostack, preserves_flags),
-        );
-    }
-    address
-}
-
-#[cfg(not(target_os = "none"))]
-#[inline(always)]
-fn checked_table_resolver_address() -> u64 {
-    paging_space_checked_table_resolver as *const () as usize as u64
 }
 
 #[cfg(target_os = "none")]
@@ -235,28 +164,9 @@ fn interrupts_enabled() -> bool {
     unsafe { paging_aperture_host_interrupts_enabled() != 0 }
 }
 
-#[cfg(target_os = "none")]
 #[inline(always)]
 fn manifest_hash_address() -> u64 {
-    let address: u64;
-    // SAFETY: LEA obtains the manifest table address with a
-    // supported image-relative relocation. No table memory is dereferenced.
-    unsafe {
-        core::arch::asm!(
-            "lea {}, [rip + {}]",
-            out(reg) address,
-            sym paging_alias_manifest_hash,
-            options(nomem, nostack, preserves_flags),
-        );
-    }
-    address
-}
-
-#[cfg(not(target_os = "none"))]
-#[inline(always)]
-fn manifest_hash_address() -> u64 {
-    // SAFETY: the host harness supplies the same exported identity symbol.
-    unsafe { core::ptr::addr_of_mut!(paging_alias_manifest_hash) as u64 }
+    address!(paging_alias_manifest_hash)
 }
 
 /// Validate the aperture registry shared by sparse page-table reservation.
@@ -392,7 +302,6 @@ const ERROR_NOT_PRESENT: u32 = 7;
 const SPACE_VALID: u32 = 1;
 const SPACE_SEALED: u32 = 1 << 1;
 const SPACE_EVER_ACTIVATED: u32 = 1 << 2;
-const SPACE_TLB_FLUSH_REQUIRED: u32 = 1 << 3;
 const SPACE_RETIRING: u32 = 1 << 4;
 const SPACE_DESTROYED: u32 = 1 << 5;
 const SPACE_REJECTED: u32 = SPACE_EVER_ACTIVATED | SPACE_RETIRING | SPACE_DESTROYED;
@@ -555,7 +464,7 @@ unsafe fn reserve_locked(
 
     // Every one of the 65,536 4-KiB slots, including holes, must be absent
     // before the sparse 256-MiB aperture is published.
-    let resolver = checked_table_resolver_address();
+    let resolver = address!(fn paging_space_checked_table_resolver);
     for slot in 0..(APERTURE_SIZE / PAGE_SIZE) {
         let Some(offset) = slot.checked_mul(PAGE_SIZE) else {
             return reserve_result(51, 0);
@@ -774,7 +683,7 @@ unsafe fn release_locked(
     if paging_aperture_registry_validate_internal() == 0 {
         return 55;
     }
-    let (state_ptr, count_ptr, _, rows_ptr) = registry_storage();
+    let (_, count_ptr, _, rows_ptr) = registry_storage();
     let count = unsafe { read_volatile(count_ptr) };
     let rows = rows_ptr as *const PagingApertureRow;
     let mut found_index = None;
@@ -825,7 +734,7 @@ unsafe fn release_locked(
     }
 
     // Release only after all 65,536 leaves, including holes, are absent.
-    let resolver = checked_table_resolver_address();
+    let resolver = address!(fn paging_space_checked_table_resolver);
     for slot in 0..(APERTURE_SIZE / PAGE_SIZE) {
         let Some(offset) = slot.checked_mul(PAGE_SIZE) else {
             return 55;
@@ -1347,7 +1256,7 @@ unsafe fn verify_locked(
     }
 
     let manifest_slots = row.manifest_hash as *const u64;
-    let resolver = checked_table_resolver_address();
+    let resolver = address!(fn paging_space_checked_table_resolver);
     for slot in 0..MANIFEST_HASH_SLOTS {
         // SAFETY: manifest validation proved this is the live 65,536-entry
         // hash table, immutable while the mutation lock is held.

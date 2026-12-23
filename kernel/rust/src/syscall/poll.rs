@@ -37,48 +37,14 @@ static mut kernel_user_pipes: [u8; fd_table::PIPE_COUNT * fd_table::PIPE_SIZE] =
 static mut kernel_user_eventfds: [u8; fd_table::EVENTFD_COUNT * fd_table::EVENTFD_SIZE] =
     [0; fd_table::EVENTFD_COUNT * fd_table::EVENTFD_SIZE];
 
-#[cfg(target_os = "none")]
-macro_rules! kernel_symbol_pointer {
-    ($symbol:ident) => {{
-        let address: u64;
-        // SAFETY: RIP-relative LEA obtains a flat-image symbol address without
-        // introducing a GOT relocation into the kernel text section.
-        unsafe {
-            core::arch::asm!(
-                "lea {}, [rip + {}]",
-                out(reg) address,
-                sym $symbol,
-                options(nomem, nostack, preserves_flags)
-            );
-        }
-        address as *mut u8
-    }};
-}
-
-#[cfg(target_os = "none")]
 #[inline]
 fn pipes_pointer() -> *mut u8 {
-    kernel_symbol_pointer!(kernel_user_pipes)
+    address!(kernel_user_pipes, *mut u8)
 }
 
-#[cfg(not(target_os = "none"))]
-#[inline]
-fn pipes_pointer() -> *mut u8 {
-    // SAFETY: the test/harness storage is a fixed-size descriptor array.
-    unsafe { core::ptr::addr_of_mut!(kernel_user_pipes).cast::<u8>() }
-}
-
-#[cfg(target_os = "none")]
 #[inline]
 fn eventfds_pointer() -> *mut u8 {
-    kernel_symbol_pointer!(kernel_user_eventfds)
-}
-
-#[cfg(not(target_os = "none"))]
-#[inline]
-fn eventfds_pointer() -> *mut u8 {
-    // SAFETY: the test/harness storage is a fixed-size descriptor array.
-    unsafe { core::ptr::addr_of_mut!(kernel_user_eventfds).cast::<u8>() }
+    address!(kernel_user_eventfds, *mut u8)
 }
 
 #[cfg(test)]

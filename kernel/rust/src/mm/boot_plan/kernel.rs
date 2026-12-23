@@ -21,7 +21,6 @@ use crate::mm::device_claim::kernel_device_registers_claim;
 use crate::mm::direct_map_build::MemoryUsableInfo;
 use crate::mm::direct_map_resolver::DirectMapInfo;
 use crate::serial::hardware::{arch_serial_write, arch_serial_write_hex64};
-use core::arch::asm;
 use core::ptr::addr_of;
 
 /// Capacities of the resident arrays.
@@ -62,19 +61,6 @@ extern "sysv64" {
     fn direct_map_validate_cache(info: u64, policy: u64) -> u32;
 }
 
-/// The address of a kernel symbol, without a load from the GOT.
-macro_rules! address {
-    ($symbol:path) => {{
-        let value: u64;
-        // SAFETY: LEA only computes a resident symbol's address.
-        unsafe {
-            asm!("lea {}, [rip + {}]", out(reg) value, sym $symbol,
-                options(nomem, nostack, preserves_flags));
-        }
-        value
-    }};
-}
-
 macro_rules! word {
     ($symbol:path, $kind:ty) => {{
         let word = address!($symbol) as *const $kind;
@@ -96,9 +82,9 @@ fn print_value(text: &'static CStr, value: u64) {
 
 /// List every memory range, then the ranges that the kernel may hand out.
 fn list_memory(boot: *const BootInfo) -> bool {
-    let info = address!(memory_map_info_record) as *mut MemoryMapInfo;
-    let ranges = address!(memory_map_ranges) as *mut _;
-    let reservations = address!(memory_reservations) as *mut _;
+    let info = address!(memory_map_info_record, *mut MemoryMapInfo);
+    let ranges = address!(memory_map_ranges, *mut _);
+    let reservations = address!(memory_reservations, *mut _);
     // SAFETY: the records are resident, and the arrays have these capacities.
     let flags = unsafe {
         let listed = memory_map_inventory(boot, info, ranges, MAX_RANGES, reservations, MAX_RESERVATIONS);
@@ -110,8 +96,8 @@ fn list_memory(boot: *const BootInfo) -> bool {
         return false;
     }
 
-    let usable = address!(memory_usable_info_record) as *mut _;
-    let output = address!(memory_usable_ranges) as *mut _;
+    let usable = address!(memory_usable_info_record, *mut _);
+    let output = address!(memory_usable_ranges, *mut _);
     // SAFETY: as above, and the list is complete.
     let planned = unsafe { memory_map_plan_usable(info, usable, output, MAX_USABLE_RANGES) } != 0;
     print(if planned {
@@ -174,7 +160,7 @@ fn plan_direct_map() -> bool {
 /// Find the firmware tables, the processors, and the PCI and NVMe devices.
 fn list_devices(boot: *const BootInfo) {
     print(c"Project Rust: ACPI discovery starting\r\n");
-    let acpi = address!(acpi_info_record) as *mut AcpiInfo;
+    let acpi = address!(acpi_info_record, *mut AcpiInfo);
     // SAFETY: both records are resident, and every table is checked against
     // the firmware's memory map before it is read.
     let (flags, madt) = unsafe {
@@ -184,7 +170,7 @@ fn list_devices(boot: *const BootInfo) {
     if flags & ROOT_VALID != 0 {
         print(c"Project Rust: ACPI root tables validated\r\n");
     }
-    let processors = address!(madt_info_record) as *mut _;
+    let processors = address!(madt_info_record, *mut _);
     print(if madt == 0 {
         c"Project Rust: MADT not present\r\n"
     // SAFETY: the table's address was checked, and the record is resident.
@@ -194,11 +180,11 @@ fn list_devices(boot: *const BootInfo) {
         c"Project Rust: MADT parse failed validation\r\n"
     });
 
-    let pci = address!(pci_info_record) as *mut _;
+    let pci = address!(pci_info_record, *mut _);
     // SAFETY: the record is resident, and the scan only reads.
     unsafe { pci_enumerate(pci) };
     print(c"Project Rust: PCI configuration scan complete\r\n");
-    let nvme = address!(nvme_info_record) as *mut _;
+    let nvme = address!(nvme_info_record, *mut _);
     // SAFETY: both records are resident.
     if unsafe { pci_find_nvme(pci, nvme) } as u32 != 0 {
         print(c"Project Rust: NVMe controller found with a 64-bit memory BAR0\r\n");
@@ -208,7 +194,7 @@ fn list_devices(boot: *const BootInfo) {
         print(c"Project Rust: no NVMe controller with a 64-bit memory BAR0 was found\r\n");
     }
     // SAFETY: both records are resident. No driver uses the controller yet.
-    if unsafe { pci_find_xhci(pci, address!(xhci_info_record) as *mut _) } {
+    if unsafe { pci_find_xhci(pci, address!(xhci_info_record, *mut _)) } {
         print(c"Project Rust: USB controller found\r\n");
     }
 }

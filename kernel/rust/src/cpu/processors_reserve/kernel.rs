@@ -6,7 +6,6 @@ use crate::cpu::ap_resources_runtime_smoke::ap_trampoline_resources_runtime_smok
 use crate::cpu::apic::ApicInfo;
 use crate::madt_info::MadtInfo;
 use crate::serial::hardware::{arch_serial_write, arch_serial_write_hex64, kernel_halt};
-use core::arch::asm;
 use core::ffi::CStr;
 use core::mem::zeroed;
 use core::ptr::{addr_of, addr_of_mut};
@@ -39,19 +38,6 @@ extern "sysv64" {
     fn ap_trampoline_resources_allocate(record: u64, request: u64) -> u64;
     fn paging_global_lock_try_acquire() -> u32;
     fn paging_global_lock_release();
-}
-
-/// The address of a kernel symbol, without a load from the GOT.
-macro_rules! address {
-    ($symbol:path) => {{
-        let value: u64;
-        // SAFETY: LEA only computes a resident symbol's address.
-        unsafe {
-            asm!("lea {}, [rip + {}]", out(reg) value, sym $symbol,
-                options(nomem, nostack, preserves_flags));
-        }
-        value
-    }};
 }
 
 macro_rules! word {
@@ -129,7 +115,7 @@ pub(crate) unsafe fn check_reservation(allocator_works: bool, address_bits: u32)
 /// Only the boot processor runs, with the page allocator ready and the
 /// processor list complete.
 pub(crate) unsafe fn reserve(address_bits: u32) {
-    let apic = address!(apic_info_record) as *const ApicInfo;
+    let apic = address!(apic_info_record, *const ApicInfo);
     // SAFETY: the record is resident and complete.
     let expected = unsafe { addr_of!((*apic).candidates).read() };
     let count = if expected == 0 {
@@ -150,17 +136,17 @@ pub(crate) unsafe fn reserve(address_bits: u32) {
 /// # Safety
 /// As for [`reserve`].
 unsafe fn reserve_all(expected: u32, address_bits: u32) -> Result<(), u32> {
-    let apic = address!(apic_info_record) as *const ApicInfo;
+    let apic = address!(apic_info_record, *const ApicInfo);
     // SAFETY: the record is resident, and the processor list that it names
     // is either absent or resident.
     let (own, list) = unsafe {
         (addr_of!((*apic).bsp).read(), (addr_of!((*apic).madt).read() as *const MadtInfo).as_ref())
     };
     let list = list.ok_or(STATUS_INVALID)?;
-    let record = address!(ap_startup_resource_record) as *mut ResourceRecord;
-    let request = address!(ap_startup_resource_request) as *mut Request;
-    let records = address!(ap_startup_resource_records) as *mut ResourceRecord;
-    let requests = address!(ap_startup_resource_requests) as *mut Request;
+    let record = address!(ap_startup_resource_record, *mut ResourceRecord);
+    let request = address!(ap_startup_resource_request, *mut Request);
+    let records = address!(ap_startup_resource_records, *mut ResourceRecord);
+    let requests = address!(ap_startup_resource_requests, *mut Request);
 
     let mut slot = 0;
     let rows = list.processors.iter().take(list.processor_count as usize);
@@ -197,9 +183,9 @@ unsafe fn reserve_all(expected: u32, address_bits: u32) -> Result<(), u32> {
 /// # Safety
 /// As for [`reserve`].
 unsafe fn reserve_one(id: u32, slot: u32, address_bits: u32) -> Result<(), u32> {
-    let record = address!(ap_startup_resource_record) as *mut ResourceRecord;
-    let request = address!(ap_startup_resource_request) as *mut Request;
-    let allocator = address!(page_allocator_info_record) as *const PageAllocatorInfo;
+    let record = address!(ap_startup_resource_record, *mut ResourceRecord);
+    let request = address!(ap_startup_resource_request, *mut Request);
+    let allocator = address!(page_allocator_info_record, *const PageAllocatorInfo);
     let generation = u64::from(slot) + 1;
     publish!(apic_init_target_id, id);
     // SAFETY: the records are resident, and nothing borrows them.
@@ -263,8 +249,8 @@ unsafe fn reserve_one(id: u32, slot: u32, address_bits: u32) -> Result<(), u32> 
 /// Report the failed reservation, and halt.
 fn fail(status: u32) -> ! {
     print_value(c"Project Rust: AP startup resource reservation failed; stage (hex): ", status.into());
-    let record = address!(ap_startup_resource_record) as *const ResourceRecord;
-    let allocator = address!(page_allocator_info_record) as *const PageAllocatorInfo;
+    let record = address!(ap_startup_resource_record, *const ResourceRecord);
+    let allocator = address!(page_allocator_info_record, *const PageAllocatorInfo);
     // SAFETY: both records are resident.
     let (record, allocator) = unsafe { (record.read(), allocator.read()) };
     print(c"AP resource state/error/stack-bytes/local-bytes/stack-pages/local-pages/allocator-error/free-pages/free-ranges: ");

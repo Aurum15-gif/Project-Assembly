@@ -37,51 +37,17 @@ extern "sysv64" {
 #[no_mangle]
 pub static mut kernel_user_timezone: u64 = 0;
 
-#[cfg(target_os = "none")]
-macro_rules! clock_global_pointer {
-    ($symbol:ident) => {{
-        let address: u64;
-        // SAFETY: RIP-relative LEA forms the flat-image symbol address without
-        // introducing a GOT relocation into kernel text.
-        unsafe {
-            core::arch::asm!(
-                "lea {}, [rip + {}]",
-                out(reg) address,
-                sym $symbol,
-                options(nomem, nostack, preserves_flags)
-            );
-        }
-        address as *mut u64
-    }};
-}
+#[inline]
+fn tsc_base_pointer() -> *mut u64 { address!(kernel_tsc_base, *mut u64) }
 
-#[cfg(target_os = "none")]
 #[inline]
-fn tsc_base_pointer() -> *mut u64 { clock_global_pointer!(kernel_tsc_base) }
-#[cfg(not(target_os = "none"))]
-#[inline]
-fn tsc_base_pointer() -> *mut u64 { unsafe { core::ptr::addr_of_mut!(kernel_tsc_base) } }
+fn tsc_hz_pointer() -> *mut u64 { address!(kernel_tsc_hz, *mut u64) }
 
-#[cfg(target_os = "none")]
 #[inline]
-fn tsc_hz_pointer() -> *mut u64 { clock_global_pointer!(kernel_tsc_hz) }
-#[cfg(not(target_os = "none"))]
-#[inline]
-fn tsc_hz_pointer() -> *mut u64 { unsafe { core::ptr::addr_of_mut!(kernel_tsc_hz) } }
+fn boot_epoch_pointer() -> *mut u64 { address!(kernel_boot_epoch_seconds, *mut u64) }
 
-#[cfg(target_os = "none")]
 #[inline]
-fn boot_epoch_pointer() -> *mut u64 { clock_global_pointer!(kernel_boot_epoch_seconds) }
-#[cfg(not(target_os = "none"))]
-#[inline]
-fn boot_epoch_pointer() -> *mut u64 { unsafe { core::ptr::addr_of_mut!(kernel_boot_epoch_seconds) } }
-
-#[cfg(target_os = "none")]
-#[inline]
-fn timezone_pointer() -> *mut u64 { clock_global_pointer!(kernel_user_timezone) }
-#[cfg(not(target_os = "none"))]
-#[inline]
-fn timezone_pointer() -> *mut u64 { core::ptr::addr_of_mut!(kernel_user_timezone) }
+fn timezone_pointer() -> *mut u64 { address!(kernel_user_timezone, *mut u64) }
 
 /// Read the shared TSC calibration and wall-clock state for clock syscalls.
 pub fn clock_snapshot() -> (u64, u64, u64) {

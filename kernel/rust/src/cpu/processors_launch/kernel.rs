@@ -176,19 +176,6 @@ global_asm!(
     continue_entry = sym kernel_ap_entry_rust,
 );
 
-/// The address of a kernel symbol, without a load from the GOT.
-macro_rules! address {
-    ($symbol:path) => {{
-        let value: u64;
-        // SAFETY: LEA only computes a resident symbol's address.
-        unsafe {
-            asm!("lea {}, [rip + {}]", out(reg) value, sym $symbol,
-                options(nomem, nostack, preserves_flags));
-        }
-        value
-    }};
-}
-
 /// Read one field that another processor may write.
 macro_rules! field {
     ($record:expr, $field:ident) => {{
@@ -237,17 +224,17 @@ fn lock() -> bool {
 fn unlock() -> bool {
     // SAFETY: only this processor can own the lock during the launch.
     unsafe { paging_global_lock_release() };
-    let word = address!(paging_global_mutation_lock) as *const AtomicU64;
+    let word = address!(paging_global_mutation_lock, *const AtomicU64);
     // SAFETY: the symbol names the resident lock word.
     unsafe { &*word }.load(SeqCst) == 0
 }
 
 fn apic() -> *const ApicInfo {
-    address!(apic_info_record) as *const ApicInfo
+    address!(apic_info_record, *const ApicInfo)
 }
 
 fn online_count() -> u32 {
-    field!(address!(paging_smp_info_record) as *const Info, online_count)
+    field!(address!(paging_smp_info_record, *const Info), online_count)
 }
 
 /// The start-up page and the mailbox in it.
@@ -325,9 +312,9 @@ fn send_init(target: u32) {
 /// Fill in the request and the record that its checks use. `None` if the
 /// processor has no stack or no per-processor record.
 fn bind_request(page: StartPage, resource: &ResourceRecord, request: &mut Request) -> Option<*mut ApCpuLocal> {
-    let target = address!(inactive_root_smoke_target_info) as *const PagingInfo;
-    let roots = address!(paging_root_set_info_record) as *const PagingRootSetInfo;
-    let allocator = address!(page_allocator_info_record) as *const PageAllocatorInfo;
+    let target = address!(inactive_root_smoke_target_info, *const PagingInfo);
+    let roots = address!(paging_root_set_info_record, *const PagingRootSetInfo);
+    let allocator = address!(page_allocator_info_record, *const PageAllocatorInfo);
     let root_generation = field!(roots, generation);
     let entry = address!(ap_entry);
     let context = address!(VALIDATE);
@@ -494,12 +481,12 @@ fn read_msr(msr: u32) -> u64 {
 /// and it must install the same values before it turns its caches on.
 fn share_cache_state() -> bool {
     clear(address!(ap_startup_local_cache_stage));
-    let policy = address!(cache_policy_info_record) as *const CachePolicyInfo;
+    let policy = address!(cache_policy_info_record, *const CachePolicyInfo);
     let count = field!(policy, variable_count);
     if count > MAX_VARIABLE_MTRRS {
         return false;
     }
-    let raw = address!(ap_startup_mtrr_raw) as *mut u64;
+    let raw = address!(ap_startup_mtrr_raw, *mut u64);
     for index in 0..count.wrapping_mul(2) {
         let value = read_msr(FIRST_VARIABLE_MTRR.wrapping_add(index));
         // SAFETY: the table has a base and a mask for each of 32 ranges.
@@ -517,7 +504,7 @@ fn share_cache_state() -> bool {
         flags: CONTEXT_VALID,
         reserved: 0,
     };
-    let shared = address!(ap_startup_local_cache_context) as *mut LocalCacheContext;
+    let shared = address!(ap_startup_local_cache_context, *mut LocalCacheContext);
     // SAFETY: the 56-byte record is resident, and no processor reads it now.
     unsafe { shared.write_volatile(context) };
     fence(SeqCst);
@@ -555,7 +542,7 @@ fn arrival_failed(stage: u32, page: StartPage, cpu: *const ApCpuLocal) -> ! {
     print_hex(seen.idle_entry);
     print_hex(field!(cpu, scheduler_thread_a_frame));
     print_hex(field!(cpu, scheduler_thread_b_frame));
-    let captured = address!(CAPTURED) as *const Captured;
+    let captured = address!(CAPTURED, *const Captured);
     let policy = field!(captured, policy);
     print_hex(policy.last_error.into());
     print_hex(policy.flags.into());
@@ -637,12 +624,12 @@ fn start(page: StartPage, cpu: *const ApCpuLocal, launch: &Launch) {
 /// Launch the processor in one slot. The working copies of its records stay
 /// at fixed addresses, because the new processor reads them too.
 fn launch(page: StartPage, slot: usize) {
-    let resources = address!(ap_startup_resource_records) as *mut ResourceRecord;
-    let requests = address!(ap_startup_resource_requests) as *mut Request;
+    let resources = address!(ap_startup_resource_records, *mut ResourceRecord);
+    let requests = address!(ap_startup_resource_requests, *mut Request);
     let resource_slot = resources.wrapping_add(slot);
     let request_slot = requests.wrapping_add(slot);
-    let current_resource = address!(ap_startup_resource_record) as *mut ResourceRecord;
-    let current_request = address!(ap_startup_resource_request) as *mut Request;
+    let current_resource = address!(ap_startup_resource_record, *mut ResourceRecord);
+    let current_request = address!(ap_startup_resource_request, *mut Request);
     // SAFETY: start-up filled this slot, and the caller checked its index.
     let (resource, mut request) = unsafe { (resource_slot.read(), request_slot.read()) };
     // SAFETY: no processor uses the working copies between launches.
@@ -695,7 +682,7 @@ pub unsafe extern "sysv64" fn kernel_processors_launch(boot_info: u64) {
         let base = (boot_info as *const u8).wrapping_add(BOOT_TRAMPOLINE_BASE) as *const u64;
         // SAFETY: the caller passes the validated, resident boot record.
         let page = StartPage { boot_info, base: unsafe { base.read() } };
-        let count = address!(ap_startup_resource_slot_count) as *const u32;
+        let count = address!(ap_startup_resource_slot_count, *const u32);
         // SAFETY: the symbol names a resident word. Start-up fills at most 64
         // slots, the size of both tables.
         let count = unsafe { count.read_volatile() };

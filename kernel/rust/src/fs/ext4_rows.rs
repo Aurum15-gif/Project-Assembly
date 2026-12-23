@@ -17,7 +17,6 @@ pub const KIND_SYMLINK: u32 = 7;
 /// some hundred libraries in use.
 pub const MAX_NODES: u32 = 512;
 pub const NODE_SIZE: u64 = 64;
-const SYMLINK_MAX: u32 = 4096;
 
 pub mod node {
     pub const INODE: u64 = 0;
@@ -383,9 +382,9 @@ unsafe fn reclaim_metadata_rows_inner(
     let Some(namespace_end) = namespace.checked_add(NAMESPACE_BYTES) else {
         return 0;
     };
-    let Some(protected_end) = protected.checked_add(u64::from(MAX_NODES)) else {
+    if protected.checked_add(u64::from(MAX_NODES)).is_none() {
         return 0;
-    };
+    }
     if !extents_disjoint(namespace, NAMESPACE_BYTES, protected, u64::from(MAX_NODES)) {
         return 0;
     }
@@ -559,39 +558,13 @@ pub unsafe extern "sysv64" fn ext4_reclaim_metadata_rows(
     #[cfg(target_os = "none")]
     unsafe {
         reclaim_metadata_rows_inner(namespace, protected, desired,
-            |row| unsafe { super::ext4_user::is_mapped(row) })
+            |row| super::ext4_user::is_mapped(row))
     }
     #[cfg(not(target_os = "none"))]
     unsafe { reclaim_metadata_rows_inner(namespace, protected, desired, |_| false) }
 }
 
-#[cfg(target_os = "none")]
-macro_rules! kernel_symbol_pointer {
-    ($symbol:ident, $pointer:ty) => {{
-        let address: u64;
-        // SAFETY: RIP-relative LEA forms a flat-image symbol address without a GOT relocation.
-        unsafe {
-            core::arch::asm!(
-                "lea {}, [rip + {}]",
-                out(reg) address,
-                sym $symbol,
-                options(nomem, nostack, preserves_flags)
-            );
-        }
-        address as $pointer
-    }};
-}
-
-#[cfg(not(target_os = "none"))]
-macro_rules! kernel_symbol_pointer {
-    ($symbol:ident, $pointer:ty) => {{
-        // SAFETY: the host harness exports the matching fixed-size test record.
-        unsafe { core::ptr::addr_of_mut!($symbol) as $pointer }
-    }};
-}
-
 #[cfg(not(test))]
-pub(super) use kernel_symbol_pointer;
 #[cfg(not(test))]
 use super::ext4_user::EXT4_SHARED_MAPPING_PINS;
 
@@ -615,7 +588,7 @@ pub static mut EXT4_FREE_ROWS: u32 = 0;
 pub(super) fn row_taken() {
     // SAFETY: only system calls use the namespace, one at a time.
     unsafe {
-        let free = kernel_symbol_pointer!(EXT4_FREE_ROWS, *mut u32);
+        let free = address!(EXT4_FREE_ROWS, *mut u32);
         free.write(free.read().saturating_sub(1));
     }
 }
@@ -641,12 +614,12 @@ extern "C" {
 /// The caller serializes the namespace.
 #[cfg(not(test))]
 pub(super) unsafe fn mark_row(row: u64, bits: u8) {
-    let nodes = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64 + NAMESPACE_NODES;
+    let nodes = address!(ext4_namespace, *const u8) as u64 + NAMESPACE_NODES;
     let Some(index) = row_index(nodes, row) else { return };
-    let state = kernel_symbol_pointer!(kernel_user_snapshot_dirty, *mut u8);
+    let state = address!(kernel_user_snapshot_dirty, *mut u8);
     // SAFETY: row_index bounds the index of the table. Both are resident.
     unsafe {
-        let marks = kernel_symbol_pointer!(ext4_snapshot_dirty_rows, *mut u8).add(index);
+        let marks = address!(ext4_snapshot_dirty_rows, *mut u8).add(index);
         marks.write_volatile(marks.read_volatile() | bits);
         // On a filesystem that cannot be written, it stays that way.
         if state.read_volatile() != 1 {
@@ -661,13 +634,13 @@ pub(super) unsafe fn mark_row(row: u64, bits: u8) {
 /// As for `mark_row`.
 #[cfg(not(test))]
 pub(super) unsafe fn mark_new_row(row: u64) {
-    let nodes = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64 + NAMESPACE_NODES;
+    let nodes = address!(ext4_namespace, *const u8) as u64 + NAMESPACE_NODES;
     let Some(index) = row_index(nodes, row) else { return };
     // SAFETY: row_index bounds the index of both tables. Nobody has mapped the
     // new file yet.
     unsafe {
-        kernel_symbol_pointer!(ext4_snapshot_dirty_rows, *mut u8).add(index).write_volatile(0);
-        kernel_symbol_pointer!(EXT4_SHARED_MAPPING_PINS, *mut u8).add(index).write_volatile(0);
+        address!(ext4_snapshot_dirty_rows, *mut u8).add(index).write_volatile(0);
+        address!(EXT4_SHARED_MAPPING_PINS, *mut u8).add(index).write_volatile(0);
         super::ext4_writeback::forget_size(index);
         mark_row(row, dirty::DATA | dirty::METADATA | dirty::WHOLE | dirty::FRESH);
     }
@@ -716,7 +689,7 @@ pub(crate) struct InodeMetadata {
 /// The caller serializes the mounted namespace and pins the selected row.
 #[cfg(not(test))]
 pub(crate) unsafe fn metadata(row: u64) -> Option<InodeMetadata> {
-    let ns = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64;
+    let ns = address!(ext4_namespace, *const u8) as u64;
     // SAFETY: the serialized lookup pins the namespace throughout this read.
     let index = unsafe { published_index(ns, row) }? as u64;
     let times = ns + NAMESPACE_TIMES + index * NODE_TIMES_BYTES;
@@ -756,7 +729,7 @@ unsafe fn pin_reclamation_pointer(nodes: u64, protected: *mut u8, pointer: u64) 
 /// The caller must serialize access to the descriptor table during iteration.
 #[cfg(not(test))]
 unsafe fn open_ext4_rows() -> impl Iterator<Item = u64> {
-    let descriptors = kernel_symbol_pointer!(kernel_user_ext4_files, *const u8) as u64;
+    let descriptors = address!(kernel_user_ext4_files, *const u8) as u64;
     (0..fd_table::EXT4_FD_COUNT).filter_map(move |slot| {
         let descriptor = descriptors + (slot * fd_table::EXT4_FD_SIZE) as u64;
         // SAFETY: slot lies in the fixed table. Both pointer
@@ -803,7 +776,7 @@ fn parked_directories() -> impl Iterator<Item = u64> {
 #[cfg(not(test))]
 #[no_mangle]
 pub unsafe extern "sysv64" fn ext4_snapshot_reusable_row() -> u64 {
-    let namespace = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64;
+    let namespace = address!(ext4_namespace, *const u8) as u64;
     // SAFETY: count and cwd are fixed BSS fields. Reject an invalid high-water
     // mark before inspecting even the first candidate in the namespace.
     let count = unsafe { r32(namespace + NAMESPACE_COUNT) };
@@ -812,7 +785,7 @@ pub unsafe extern "sysv64" fn ext4_snapshot_reusable_row() -> u64 {
     }
     let nodes = namespace + NAMESPACE_NODES;
     // SAFETY: the cwd record is a kernel-owned, aligned pointer.
-    let cwd = unsafe { kernel_symbol_pointer!(kernel_user_cwd_node, *const u64).read_volatile() };
+    let cwd = unsafe { address!(kernel_user_cwd_node, *const u64).read_volatile() };
     let mut rows = (0..u64::from(count)).map(|index| nodes + index * NODE_SIZE);
     // SAFETY: every address comes from the checked prefix of the row table.
     rows.find(|&row| unsafe { r32(row + node::INODE) == 0 || is_unused(nodes, count, cwd, row) })
@@ -852,11 +825,11 @@ unsafe fn is_unused(nodes: u64, count: u32, cwd: u64, row: u64) -> bool {
 /// and the processes, on a process's page tables.
 #[cfg(not(test))]
 pub(super) unsafe fn is_forgotten(row: u64) -> bool {
-    let namespace = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64;
+    let namespace = address!(ext4_namespace, *const u8) as u64;
     // SAFETY: resident words, and the caller's contract.
     unsafe {
         let count = r32(namespace + NAMESPACE_COUNT).min(MAX_NODES);
-        let cwd = kernel_symbol_pointer!(kernel_user_cwd_node, *const u64).read_volatile();
+        let cwd = address!(kernel_user_cwd_node, *const u64).read_volatile();
         is_unused(namespace + NAMESPACE_NODES, count, cwd, row)
     }
 }
@@ -870,7 +843,7 @@ unsafe fn release_contents(namespace: u64, index: usize) {
     let row = namespace + NAMESPACE_NODES + index as u64 * NODE_SIZE;
     // SAFETY: the caller bounds the index of both tables.
     unsafe {
-        let saved = kernel_symbol_pointer!(ext4_snapshot_capacities, *mut u32).add(index);
+        let saved = address!(ext4_snapshot_capacities, *mut u32).add(index);
         let block = r32(namespace + NAMESPACE_BLOCK_SIZE).max(1);
         let bytes = match saved.read() {
             0 => r32(row + node::SIZE).div_ceil(block) * block,
@@ -896,18 +869,18 @@ pub(super) unsafe fn release_saved(kept: u64, everything: bool) {
     if super::ext4_writeback::is_busy() {
         return; // The save has rows that are not on the disk yet.
     }
-    let namespace = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64;
+    let namespace = address!(ext4_namespace, *const u8) as u64;
     // SAFETY: as above; count bounds the tables of rows.
     unsafe {
         let count = r32(namespace + NAMESPACE_COUNT).min(MAX_NODES) as usize;
-        let cwd = kernel_symbol_pointer!(kernel_user_cwd_node, *const u64).read_volatile();
+        let cwd = address!(kernel_user_cwd_node, *const u64).read_volatile();
         for index in 0..count {
             let row = namespace + NAMESPACE_NODES + index as u64 * NODE_SIZE;
-            let pins = kernel_symbol_pointer!(EXT4_SHARED_MAPPING_PINS, *mut u8).add(index);
+            let pins = address!(EXT4_SHARED_MAPPING_PINS, *mut u8).add(index);
             let (inode, kind) = (r32(row + node::INODE), r32(row + node::KIND));
             let known = matches!(kind, 1 | KIND_DIRECTORY | KIND_SYMLINK);
             if inode == 0 || !known || row == kept || (kind != 1 && !everything)
-                || kernel_symbol_pointer!(ext4_snapshot_dirty_rows, *const u8).add(index).read_volatile() != 0
+                || address!(ext4_snapshot_dirty_rows, *const u8).add(index).read_volatile() != 0
                 || super::ext4_writeback::is_listed(index)
                 || pins.read_volatile() & SHARED_MAPPING_WRITABLE != 0
             {
@@ -948,7 +921,7 @@ pub(super) unsafe fn release_saved(kept: u64, everything: bool) {
 /// live.
 #[cfg(not(test))]
 pub(super) unsafe fn release_unused_files() {
-    let namespace = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64;
+    let namespace = address!(ext4_namespace, *const u8) as u64;
     // SAFETY: count is checked before any row is read, and each row is
     // published. An unused row has no other pointer to its data.
     unsafe {
@@ -978,11 +951,11 @@ pub(super) unsafe fn release_unused_files() {
 #[cfg(not(test))]
 #[no_mangle]
 pub unsafe extern "sysv64" fn ext4_reclaim_at_syscall_boundary() {
-    let namespace = kernel_symbol_pointer!(ext4_namespace, *const u8) as u64;
-    let free = kernel_symbol_pointer!(EXT4_FREE_ROWS, *mut u32);
+    let namespace = address!(ext4_namespace, *const u8) as u64;
+    let free = address!(EXT4_FREE_ROWS, *mut u32);
     // SAFETY: fixed, kernel-owned records, and system calls run one at a time.
     unsafe {
-        let failed = kernel_symbol_pointer!(ext4_writeback_failed, *const u8).read_volatile();
+        let failed = address!(ext4_writeback_failed, *const u8).read_volatile();
         if failed != 0 || r32(namespace + NAMESPACE_COUNT) <= MAX_NODES - ROWS_PER_CALL
             || free.read() >= ROWS_PER_CALL
         {
@@ -996,7 +969,7 @@ pub unsafe extern "sysv64" fn ext4_reclaim_at_syscall_boundary() {
         }
         // All that is left is in use if this does not help, so do not try it
         // again for every call.
-        let pause = kernel_symbol_pointer!(EXT4_RECLAIM_PAUSE, *mut u32);
+        let pause = address!(EXT4_RECLAIM_PAUSE, *mut u32);
         if pause.read() != 0 {
             pause.write(pause.read() - 1);
             return;
@@ -1027,9 +1000,9 @@ static mut EXT4_RECLAIM_PAUSE: u32 = 0;
 #[cfg(not(test))]
 unsafe fn reclaim_unprotected_rows(namespace: u64) -> u32 {
     let nodes = namespace + NAMESPACE_NODES;
-    let protected = kernel_symbol_pointer!(ext4_reclaim_protected, *mut u8);
-    let dirty_rows = kernel_symbol_pointer!(ext4_snapshot_dirty_rows, *const u8);
-    let capacities = kernel_symbol_pointer!(ext4_snapshot_capacities, *const u32);
+    let protected = address!(ext4_reclaim_protected, *mut u8);
+    let dirty_rows = address!(ext4_snapshot_dirty_rows, *const u8);
+    let capacities = address!(ext4_snapshot_capacities, *const u32);
     // SAFETY: the tables have MAX_NODES entries each. Pointers from
     // descriptors and processes only mark rows of the table.
     unsafe {
@@ -1039,7 +1012,7 @@ unsafe fn reclaim_unprotected_rows(namespace: u64) -> u32 {
                 || super::ext4_writeback::is_listed(index);
             protected.add(index).write_volatile(u8::from(changed));
         }
-        let cwd = kernel_symbol_pointer!(kernel_user_cwd_node, *const u64).read_volatile();
+        let cwd = address!(kernel_user_cwd_node, *const u64).read_volatile();
         pin_reclamation_pointer(nodes, protected, cwd);
         for directory in parked_directories() {
             pin_reclamation_pointer(nodes, protected, directory);
@@ -1767,7 +1740,7 @@ unsafe fn discover_row_impl(namespace: u64, requested_parent: u64, inode: u32, k
     // SAFETY: the slot is one of the complete table and now holds the row,
     // which nobody has mapped yet.
     unsafe {
-        kernel_symbol_pointer!(EXT4_SHARED_MAPPING_PINS, *mut u8).add(slot as usize).write_volatile(0);
+        address!(EXT4_SHARED_MAPPING_PINS, *mut u8).add(slot as usize).write_volatile(0);
         super::ext4_writeback::forget_size(slot as usize);
     }
     new_row
@@ -1860,34 +1833,6 @@ unsafe fn canonical_checked(row: u64) -> Option<u64> {
         (record_length >= 8 && record_length & 3 == 0 && record_length <= available).then_some(())?;
         let name_length = u64::from(r8(record + 6));
         (name_length != 0 && name_length <= record_length - 8).then_some(record)
-    }
-}
-
-/// A symlink target read from disk is usable when it has no NUL within the
-/// row's size and matches the row's cached copy, if there is one.
-///
-/// # Safety
-/// A nonzero `row` is a live row; a nonzero `target` has `size` readable
-/// bytes, as does the row's nonzero data pointer.
-pub unsafe fn symlink_target_valid(row: u64, target: u64) -> bool {
-    if row == 0 || target == 0 {
-        return false;
-    }
-    // SAFETY: forwarded caller contract.
-    unsafe {
-        if r32(row + node::KIND) != KIND_SYMLINK {
-            return false;
-        }
-        let size = r32(row + node::SIZE);
-        if size == 0 || size >= SYMLINK_MAX {
-            return false;
-        }
-        let length = u64::from(size);
-        if (0..length).any(|offset| r8(target + offset) == 0) {
-            return false;
-        }
-        let cached = r64(row + node::DATA);
-        cached == 0 || (0..length).all(|offset| r8(cached + offset) == r8(target + offset))
     }
 }
 
@@ -2220,27 +2165,5 @@ mod tests {
         assert_eq!(check(12, 13, &file), 0);
         bytes[18] = 5;
         assert_eq!(check(12, 13, &parent), 0, "name longer than the record");
-    }
-
-    #[test]
-    fn symlink_target_must_be_nul_free_and_match_the_cache() {
-        let target: Vec<u8> = b"/bin/sh".to_vec();
-        let cached: Vec<u8> = b"/bin/sh".to_vec();
-        let other: Vec<u8> = b"/bin/ls".to_vec();
-        let t = target.as_ptr() as u64;
-        let link = |data: u64, size: u32, kind: u32| row(5, kind, size, data, 0, 0);
-        // SAFETY: live test rows and buffers.
-        unsafe {
-            assert!(symlink_target_valid(addr(&link(0, 7, KIND_SYMLINK)), t));
-            assert!(symlink_target_valid(addr(&link(cached.as_ptr() as u64, 7, KIND_SYMLINK)), t));
-            assert!(!symlink_target_valid(addr(&link(other.as_ptr() as u64, 7, KIND_SYMLINK)), t));
-            assert!(!symlink_target_valid(addr(&link(0, 0, KIND_SYMLINK)), t));
-            assert!(!symlink_target_valid(addr(&link(0, 4096, KIND_SYMLINK)), t));
-            assert!(!symlink_target_valid(addr(&link(0, 7, 1)), t));
-            assert!(!symlink_target_valid(addr(&link(0, 7, KIND_SYMLINK)), 0));
-        }
-        let nul: Vec<u8> = b"/bin\0sh".to_vec();
-        // SAFETY: live test row and buffer.
-        assert!(!unsafe { symlink_target_valid(addr(&link(0, 7, KIND_SYMLINK)), nul.as_ptr() as u64) });
     }
 }

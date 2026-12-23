@@ -47,57 +47,19 @@ static mut ext4_inode_count: u32 = 42;
 #[allow(non_upper_case_globals)]
 static mut ext4_dirent_has_filetype: u32 = 1;
 
-#[cfg(target_os = "none")]
-macro_rules! ext4_global_pointer {
-    ($symbol:ident, $ty:ty) => {{
-        let address: u64;
-        // SAFETY: RIP-relative LEA forms a flat-image address without a GOT relocation.
-        unsafe {
-            core::arch::asm!(
-                "lea {}, [rip + {}]",
-                out(reg) address,
-                sym $symbol,
-                options(nomem, nostack, preserves_flags)
-            );
-        }
-        address as *const $ty
-    }};
-}
-
-#[cfg(target_os = "none")]
 #[inline]
 fn ext4_block_size_pointer() -> *const u32 {
-    ext4_global_pointer!(ext4_block_size, u32)
-}
-#[cfg(not(target_os = "none"))]
-#[inline]
-fn ext4_block_size_pointer() -> *const u32 {
-    // SAFETY: the host harness or the test module provides this geometry word.
-    unsafe { core::ptr::addr_of!(ext4_block_size) }
+    address!(ext4_block_size, *const u32)
 }
 
-#[cfg(target_os = "none")]
 #[inline]
 fn ext4_inode_count_pointer() -> *const u32 {
-    ext4_global_pointer!(ext4_inode_count, u32)
-}
-#[cfg(not(target_os = "none"))]
-#[inline]
-fn ext4_inode_count_pointer() -> *const u32 {
-    // SAFETY: the host harness or the test module provides this geometry word.
-    unsafe { core::ptr::addr_of!(ext4_inode_count) }
+    address!(ext4_inode_count, *const u32)
 }
 
-#[cfg(target_os = "none")]
 #[inline]
 fn ext4_dirent_filetype_pointer() -> *const u8 {
-    ext4_global_pointer!(ext4_dirent_has_filetype, u8)
-}
-#[cfg(not(target_os = "none"))]
-#[inline]
-fn ext4_dirent_filetype_pointer() -> *const u8 {
-    // SAFETY: the host harness or test module provides this geometry word.
-    unsafe { core::ptr::addr_of!(ext4_dirent_has_filetype).cast::<u8>() }
+    address!(ext4_dirent_has_filetype, *const u8)
 }
 
 /// Whether the mounted ext4 directory format stores an explicit file type.
@@ -158,10 +120,8 @@ const S_IFDIR: u16 = 0x4000;
 /// name_len 0, file-type byte 0xDE.
 const CHECKSUM_TAIL_WORD: u32 = 0xDE00_000C;
 
-/// Directory-entry validation result codes shared with the ext4 snapshot layer.
+/// Directory-entry validation result; every other value is an error.
 pub const DIRECTORY_VALID: u32 = 0;
-pub const DIRECTORY_MALFORMED: u32 = 1;
-pub const DIRECTORY_BAD_COOKIE: u32 = 2;
 
 
 fn u16_at(bytes: &[u8], offset: usize) -> u16 {

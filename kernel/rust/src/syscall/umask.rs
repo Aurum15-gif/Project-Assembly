@@ -8,27 +8,9 @@ const PERMISSION_MASK: u32 = 0o777;
 #[cfg_attr(target_os = "none", link_section = ".bss.process_state")]
 pub static mut kernel_user_umask_xor: u32 = 0;
 
-#[cfg(target_os = "none")]
 #[inline]
 fn stored_xor_pointer() -> *mut u32 {
-    let address: u64;
-    // SAFETY: RIP-relative LEA obtains the BSS symbol address
-    // without producing a GOT relocation in the flat kernel image.
-    unsafe {
-        core::arch::asm!(
-            "lea {}, [rip + {}]",
-            out(reg) address,
-            sym kernel_user_umask_xor,
-            options(nomem, nostack, preserves_flags)
-        );
-    }
-    address as *mut u32
-}
-
-#[cfg(not(target_os = "none"))]
-#[inline]
-fn stored_xor_pointer() -> *mut u32 {
-    core::ptr::addr_of_mut!(kernel_user_umask_xor)
+    address!(kernel_user_umask_xor, *mut u32)
 }
 
 /// The mask applied to the mode of a newly created inode.

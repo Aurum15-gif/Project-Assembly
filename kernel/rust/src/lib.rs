@@ -6,36 +6,43 @@
 
 #![cfg_attr(not(test), no_std)]
 #![deny(unsafe_op_in_unsafe_fn)]
+// Tests leave out the parts that need the machine, and with them the only
+// users of some code. They also change records that are read by address.
+#![cfg_attr(test, allow(dead_code, unused_assignments, unused_imports, unused_macros))]
 
-pub mod acpi_info;
-pub mod address_space;
-pub mod address_space_build;
-pub mod bus;
-pub mod boot_map;
-pub mod boot_info;
+#[macro_use]
+mod address;
+mod acpi_info;
+mod address_space;
+mod address_space_build;
+mod bus;
+mod boot_map;
+// The boot loader uses the rest of it.
+#[allow(dead_code)]
+mod boot_info;
 mod boot_screen;
-pub mod cache_policy;
-pub mod cpu;
-pub mod cpu_info;
-pub mod elf64;
-pub mod fadt_info;
-pub mod firmware;
-pub mod fs;
-pub mod irq_frame;
-pub mod madt_info;
-pub mod mcfg_info;
-pub mod memory_info;
-pub mod memory_ownership;
-pub mod mm;
+mod cache_policy;
+mod cpu;
+mod cpu_info;
+mod elf64;
+mod fadt_info;
+mod firmware;
+mod fs;
+mod irq_frame;
+mod madt_info;
+mod mcfg_info;
+mod memory_info;
+mod memory_ownership;
+mod mm;
 mod direct_call;
-pub mod net;
-pub mod paging_flags;
-pub mod pci_info;
-pub mod process;
-pub mod scheduler;
-pub mod syscall;
-pub mod user_capabilities;
-pub mod serial;
+mod net;
+mod paging_flags;
+mod pci_info;
+mod process;
+mod scheduler;
+mod syscall;
+mod user_capabilities;
+mod serial;
 mod startup;
 #[cfg(target_os = "none")]
 mod storage;

@@ -62,11 +62,6 @@ pub static mut paging_guard_registry_rows: [PagingGuardRange; MAX_RANGES as usiz
 /// Compute permanent registry addresses with RIP-relative LEA instructions.
 /// Direct references to these exported globals can emit GOTPCREL
 /// relocations, which are not valid in the flat kernel image.
-// The freestanding kernel is PIE with a deliberately strict relocation
-// audit: exported registry globals must be addressed with RIP-relative LEA.
-// The Linux host harness is a shared library, where those same PC32 references
-// are not linkable against preemptible exported symbols, so it uses PIC globals.
-#[cfg(target_os = "none")]
 #[inline(always)]
 fn registry_storage() -> (
     *mut u32,
@@ -74,42 +69,11 @@ fn registry_storage() -> (
     *mut u64,
     *mut PagingGuardRange,
 ) {
-    let state: *mut u32;
-    let count: *mut u32;
-    let generation: *mut u64;
-    let rows: *mut PagingGuardRange;
-    // SAFETY: LEA computes symbol addresses without dereferencing memory.
-    // These operands produce supported image-relative PC32 relocations.
-    unsafe {
-        core::arch::asm!(
-            "lea {}, [rip + {}]",
-            "lea {}, [rip + {}]",
-            "lea {}, [rip + {}]",
-            "lea {}, [rip + {}]",
-            out(reg) state, sym paging_guard_registry_state,
-            out(reg) count, sym paging_guard_registry_count,
-            out(reg) generation, sym paging_guard_registry_generation,
-            out(reg) rows, sym paging_guard_registry_rows,
-            options(nomem, nostack, preserves_flags),
-        );
-    }
+    let state = address!(paging_guard_registry_state, *mut u32);
+    let count = address!(paging_guard_registry_count, *mut u32);
+    let generation = address!(paging_guard_registry_generation, *mut u64);
+    let rows = address!(paging_guard_registry_rows, *mut PagingGuardRange);
     (state, count, generation, rows)
-}
-
-#[cfg(not(target_os = "none"))]
-#[inline(always)]
-fn registry_storage() -> (
-    *mut u32,
-    *mut u32,
-    *mut u64,
-    *mut PagingGuardRange,
-) {
-    (
-        core::ptr::addr_of_mut!(paging_guard_registry_state),
-        core::ptr::addr_of_mut!(paging_guard_registry_count),
-        core::ptr::addr_of_mut!(paging_guard_registry_generation),
-        core::ptr::addr_of_mut!(paging_guard_registry_rows) as *mut PagingGuardRange,
-    )
 }
 
 extern "sysv64" {
@@ -488,32 +452,9 @@ unsafe fn space_is_inactive(space_info: u64) -> bool {
     space.flags & SPACE_FLAGS_REJECTED == 0
 }
 
-#[cfg(target_os = "none")]
-#[inline(always)]
-fn checked_table_resolver_address() -> u64 {
-    let address: u64;
-    // SAFETY: LEA takes the address of the kernel's resolver using
-    // a supported image-relative relocation, without invoking or dereferencing it.
-    unsafe {
-        core::arch::asm!(
-            "lea {}, [rip + {}]",
-            out(reg) address,
-            sym paging_space_checked_table_resolver,
-            options(nomem, nostack, preserves_flags),
-        );
-    }
-    address
-}
-
-#[cfg(not(target_os = "none"))]
-#[inline(always)]
-fn checked_table_resolver_address() -> u64 {
-    paging_space_checked_table_resolver as *const () as usize as u64
-}
-
 unsafe fn leaf_is_absent(target_info: u64, context: u64, virtual_address: u64) -> bool {
     let mut result = PagingResult::default();
-    let resolver = checked_table_resolver_address();
+    let resolver = address!(fn paging_space_checked_table_resolver);
     // SAFETY: the target record, context, resolver, and result are live for
     // this synchronous read-only page-table walk.
     unsafe {

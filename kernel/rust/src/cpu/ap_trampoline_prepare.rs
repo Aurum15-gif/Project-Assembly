@@ -415,18 +415,6 @@ mod kernel {
         static mut ap_startup_mailbox_state_second: u32;
     }
 
-    macro_rules! address_of {
-        ($symbol:path) => {{
-            let address: u64;
-            // SAFETY: computes a RIP-relative address; no memory access.
-            unsafe {
-                core::arch::asm!("lea {}, [rip + {}]", out(reg) address, sym $symbol,
-                    options(nomem, nostack, preserves_flags));
-            }
-            address
-        }};
-    }
-
     struct Kernel;
 
     impl Platform for Kernel {
@@ -434,12 +422,12 @@ mod kernel {
             crate::mm::paging_smp_lock::paging_global_lock_is_owned_inner() != 0
         }
         fn record_first_state(&mut self, state: u32) {
-            let address = address_of!(ap_startup_mailbox_state_first);
+            let address = address!(ap_startup_mailbox_state_first);
             // SAFETY: a 4-byte diagnostic slot exported by the startup code.
             unsafe { core::ptr::write_volatile(address as *mut u32, state) }
         }
         fn record_second_state(&mut self, state: u32) {
-            let address = address_of!(ap_startup_mailbox_state_second);
+            let address = address!(ap_startup_mailbox_state_second);
             // SAFETY: a 4-byte diagnostic slot exported by the startup code.
             unsafe { core::ptr::write_volatile(address as *mut u32, state) }
         }
@@ -550,8 +538,8 @@ mod tests {
             put64(r, request::CPU_LOCAL, 0x7000_0002_0000);
             put64(r, request::LAUNCH_GENERATION, 3);
             put64(r, request::ROOT_GENERATION, 4);
-            put64(r, request::VALIDATE_PAGE, accept as usize as u64);
-            put64(r, request::VALIDATE_ROOT, accept as usize as u64);
+            put64(r, request::VALIDATE_PAGE, accept as *const () as u64);
+            put64(r, request::VALIDATE_ROOT, accept as *const () as u64);
             put32(r, request::VIRTUAL_ADDRESS_BITS, 48);
 
             let a = &mut fixture.records.apic;
@@ -772,7 +760,7 @@ mod tests {
         let status = status_after(|f| put64(&mut f.records.request, request::VALIDATE_ROOT, 0));
         assert_eq!(status, STATUS_CALLBACK);
         let status =
-            status_after(|f| put64(&mut f.records.request, request::VALIDATE_PAGE, reject as usize as u64));
+            status_after(|f| put64(&mut f.records.request, request::VALIDATE_PAGE, reject as *const () as u64));
         assert_eq!(status, STATUS_CALLBACK);
     }
 

@@ -158,10 +158,10 @@ pub extern "sysv64" fn kernel_user_sigaltstack(new_stack: u64, old_stack: u64) -
                 // SAFETY: the kernel range check validates the complete range.
                 if writable {
                     // SAFETY: the kernel checker validates the requested write range.
-                    unsafe { kernel_user_range_writable(address, length) != 0 }
+                    kernel_user_range_writable(address, length) != 0
                 } else {
                     // SAFETY: the kernel checker validates the requested read range.
-                    unsafe { kernel_user_range_readable(address, length) != 0 }
+                    kernel_user_range_readable(address, length) != 0
                 }
             },
         )

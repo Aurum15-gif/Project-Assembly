@@ -413,23 +413,11 @@ mod kernel {
         static mut ap_startup_mtrr_raw: u8;
     }
 
-    macro_rules! address_of {
-        ($symbol:path) => {{
-            let address: u64;
-            // SAFETY: computes a RIP-relative address; no memory access.
-            unsafe {
-                core::arch::asm!("lea {}, [rip + {}]", out(reg) address, sym $symbol,
-                    options(nomem, nostack, preserves_flags));
-            }
-            address
-        }};
-    }
-
     struct Kernel;
 
     impl Platform for Kernel {
         fn stage(&mut self, stage: u32) {
-            let address = address_of!(ap_startup_local_cache_stage);
+            let address = address!(ap_startup_local_cache_stage);
             // SAFETY: a 4-byte diagnostic global exported by the startup code.
             unsafe { core::ptr::write_volatile(address as *mut u32, stage) }
         }
@@ -501,7 +489,7 @@ mod kernel {
             unsafe { ap_trampoline_validate_root(request) == 1 }
         }
         fn mtrr_raw(&mut self) -> u64 {
-            address_of!(ap_startup_mtrr_raw)
+            address!(ap_startup_mtrr_raw)
         }
     }
 

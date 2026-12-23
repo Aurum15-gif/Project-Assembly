@@ -124,21 +124,6 @@ mod kernel {
         ) -> u32;
     }
 
-    // The flat kernel image resolves all of these symbols relative to RIP.
-    macro_rules! address {
-        ($symbol:ident) => {{
-            let value: u64;
-            // SAFETY: LEA takes the fixed symbol address without accessing its contents.
-            unsafe {
-                core::arch::asm!(
-                    "lea {}, [rip + {}]", out(reg) value, sym $symbol,
-                    options(nomem, nostack, preserves_flags)
-                );
-            }
-            value
-        }};
-    }
-
     struct Startup;
 
     impl Backend for Startup {
@@ -152,14 +137,14 @@ mod kernel {
 
         fn records(&self) -> (ResourceRecord, Request) {
             let record = self.resource() as *const ResourceRecord;
-            let request = address!(ap_startup_resource_request) as *const Request;
+            let request = address!(ap_startup_resource_request, *const Request);
             // SAFETY: the BSP owns the aligned current AP records for the entire operation.
             unsafe { (record.read(), request.read()) }
         }
 
         fn plan(&mut self, page: Page, owner: u32) -> Result<u32, u32> {
             let edit = address!(direct_map_edit_context);
-            let scratch = address!(direct_map_install_plan_scratch) as *mut PagingEditPlan;
+            let scratch = address!(direct_map_install_plan_scratch, *mut PagingEditPlan);
             let context = PagingEditContext {
                 paging_info: page.target,
                 table_resolver: address!(paging_resolve_uefi_identity),
@@ -205,7 +190,7 @@ mod kernel {
         }
 
         fn write_back(&mut self, physical: u64) -> bool {
-            let policy = address!(cache_policy_info_record) as *const CachePolicyInfo;
+            let policy = address!(cache_policy_info_record, *const CachePolicyInfo);
             // SAFETY: the BSP's cache policy and its range table are stable at CPL0.
             unsafe { cache_policy_range_is_wb(policy, physical, PAGE) == 0 }
         }

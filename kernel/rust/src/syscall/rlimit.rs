@@ -28,17 +28,7 @@ static mut HOST_STACK_BYTES: u64 = 0x8000;
 
 #[cfg(target_os = "none")]
 fn current_stack_bytes() -> u64 {
-    let address: u64;
-    // SAFETY: RIP-relative LEA obtains the stack-size word address
-    // without introducing a GOT relocation into the flat kernel image.
-    unsafe {
-        core::arch::asm!(
-            "lea {}, [rip + {}]",
-            out(reg) address,
-            sym kernel_user_stack_bytes,
-            options(nomem, nostack, preserves_flags)
-        );
-    }
+    let address = address!(kernel_user_stack_bytes);
     // SAFETY: the process stack-size word is kernel-owned and remains resident.
     unsafe { core::ptr::read_volatile(address as *const u64) }
 }
@@ -175,7 +165,7 @@ pub extern "sysv64" fn kernel_user_getrlimit(
         getrlimit_with_validator(syscall_number, resource, old_limit, stack_bytes,
             |address, length| {
                 // SAFETY: the kernel checker validates this complete write range.
-                unsafe { kernel_user_range_writable(address, length) != 0 }
+                kernel_user_range_writable(address, length) != 0
             })
     }
 }
@@ -194,7 +184,7 @@ pub extern "sysv64" fn kernel_user_prlimit64(
         prlimit64_with_validator(pid, resource, new_limit, old_limit, stack_bytes,
             |address, length| {
                 // SAFETY: the kernel checker validates this complete write range.
-                unsafe { kernel_user_range_writable(address, length) != 0 }
+                kernel_user_range_writable(address, length) != 0
             })
     }
 }

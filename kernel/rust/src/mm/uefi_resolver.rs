@@ -227,12 +227,7 @@ mod kernel {
         // image does not allow.
         macro_rules! store {
             ($symbol:ident, $kind:ty, $value:expr) => {{
-                let address: *mut $kind;
-                // SAFETY: computes a RIP-relative address; no memory access.
-                unsafe {
-                    core::arch::asm!("lea {}, [rip + {}]", out(reg) address, sym $symbol,
-                        options(nomem, nostack, preserves_flags));
-                }
+                let address = address!($symbol, *mut $kind);
                 // SAFETY: BSP-only boot diagnostics, read only by the failure path.
                 unsafe { ptr::write_volatile(address, $value) };
             }};

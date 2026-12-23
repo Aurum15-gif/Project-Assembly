@@ -1,6 +1,5 @@
 //! Linux wait4(2) and waitid(2) argument validation, then the search for a child.
 
-const ECHILD: i64 = -10;
 const EINVAL: i64 = -22;
 const WAIT4_VALID_OPTIONS: u32 = 0xe000_000b;
 const WAITID_VALID_OPTIONS: u32 = 0xe100_000f;
@@ -14,11 +13,13 @@ use crate::process::kernel as children;
 /// Tests outside the kernel have no children.
 #[cfg(not(target_os = "none"))]
 mod children {
+    pub const ECHILD: i64 = -10;
+
     pub fn wait4(_pid: i32, _status: u64, _options: u32, _usage: u64) -> i64 {
-        super::ECHILD
+        ECHILD
     }
     pub fn waitid(_kind: u32, _id: u32, _info: u64, _options: u32, _usage: u64) -> i64 {
-        super::ECHILD
+        ECHILD
     }
 }
 
@@ -53,6 +54,7 @@ pub fn waitid(id_type: u64, id: u64, info: u64, options: u64, usage: u64) -> i64
 
 #[cfg(test)]
 mod tests {
+    use super::children::ECHILD;
     use super::*;
 
     fn wait4(options: u64) -> i64 {

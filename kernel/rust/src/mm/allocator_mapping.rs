@@ -1,38 +1,11 @@
 //! ABI adapters and verified resolvers for allocator-backed mapping callbacks.
 
-
-// The flat kernel has no GOT. Resolve addresses with a RIP-relative LEA,
-// leaving the host shared library to use its normal dynamic relocations.
-#[cfg(target_os = "none")]
-macro_rules! callback_address {
-    ($symbol:ident) => {{
-        let address: u64;
-        // SAFETY: LEA only computes the address of the named symbol.
-        unsafe {
-            core::arch::asm!("lea {}, [rip + {}]", out(reg) address, sym $symbol,
-                options(nomem, nostack, preserves_flags));
-        }
-        address
-    }};
-}
-
-#[cfg(not(target_os = "none"))]
-macro_rules! callback_address {
-    ($symbol:ident) => { $symbol as *const () as u64 };
-}
-
 fn mapping_data_slot() -> *mut u64 {
-    #[cfg(target_os = "none")]
-    { callback_address!(page_allocator_inactive_mapping_data_base) as *mut u64 }
-    #[cfg(not(target_os = "none"))]
-    { core::ptr::addr_of_mut!(page_allocator_inactive_mapping_data_base) }
+    address!(page_allocator_inactive_mapping_data_base, *mut u64)
 }
 
 fn lock_address() -> u64 {
-    #[cfg(target_os = "none")]
-    { callback_address!(paging_global_mutation_lock) }
-    #[cfg(not(target_os = "none"))]
-    { core::ptr::addr_of_mut!(paging_global_mutation_lock) as u64 }
+    address!(paging_global_mutation_lock)
 }
 
 const PAGE_SIZE: u64 = 4096;
@@ -524,7 +497,7 @@ pub unsafe extern "sysv64" fn page_allocator_mapping_resolve_writable_alias(
         paging_walk_virtual(
             alias.active_paging_info,
             physical,
-            callback_address!(paging_resolve_uefi_identity),
+            address!(fn paging_resolve_uefi_identity),
             alias.resolver_cookie,
             &mut result,
         )
@@ -709,7 +682,7 @@ pub unsafe extern "sysv64" fn page_allocator_mapping_resolve_direct_alias(
         paging_walk_virtual(
             alias_context.active_paging_info,
             direct_alias,
-            callback_address!(direct_map_resolve_table),
+            address!(fn direct_map_resolve_table),
             alias_context.direct_map_context,
             &mut result,
         )
@@ -1224,7 +1197,7 @@ pub unsafe extern "sysv64" fn page_allocator_inactive_root_smoke(
             paging_walk_virtual(
                 root.active_paging_info,
                 root_page,
-                callback_address!(paging_resolve_uefi_identity),
+                address!(fn paging_resolve_uefi_identity),
                 root.resolver_cookie,
                 &mut walk,
             )
@@ -1331,9 +1304,9 @@ pub unsafe extern "sysv64" fn page_allocator_inactive_root_smoke(
 
         let descriptor = RootDescriptor {
             paging_info: target,
-            table_resolver: callback_address!(paging_resolve_uefi_identity),
+            table_resolver: address!(fn paging_resolve_uefi_identity),
             resolver_cookie: root.resolver_cookie,
-            table_owner_validator: callback_address!(page_allocator_validate_table_owner),
+            table_owner_validator: page_allocator_validate_table_owner as *const () as u64,
             owner_cookie: root.allocator_info,
             flags: ROOT_DESCRIPTOR_INACTIVE,
             reserved: 0,
@@ -1389,11 +1362,11 @@ pub unsafe extern "sysv64" fn page_allocator_inactive_root_smoke(
         let space_context = SpaceContext {
             target_paging_info: target,
             active_paging_info: root.active_paging_info,
-            table_resolver: callback_address!(paging_resolve_uefi_identity),
+            table_resolver: address!(fn paging_resolve_uefi_identity),
             resolver_cookie: root.resolver_cookie,
-            table_owner_validator: callback_address!(page_allocator_validate_table_owner),
+            table_owner_validator: page_allocator_validate_table_owner as *const () as u64,
             table_owner_cookie: root.allocator_info,
-            target_validator: callback_address!(page_allocator_validate_mapping_owner),
+            target_validator: page_allocator_validate_mapping_owner as *const () as u64,
             target_cookie: root.allocator_info,
             serialization_lock: lock_address(),
             flags: SPACE_CONTEXT_VALID,
@@ -1657,7 +1630,7 @@ unsafe fn mapping_smoke_leaf_matches(
         paging_walk_virtual(
             target_paging_info,
             virtual_address,
-            callback_address!(paging_space_checked_table_resolver),
+            address!(fn paging_space_checked_table_resolver),
             space_context,
             &mut walk,
         )
@@ -1695,7 +1668,7 @@ unsafe fn mapping_smoke_absent(
         paging_walk_virtual(
             target_paging_info,
             virtual_address,
-            callback_address!(paging_space_checked_table_resolver),
+            address!(fn paging_space_checked_table_resolver),
             space_context,
             &mut walk,
         )
@@ -1974,9 +1947,9 @@ pub unsafe extern "sysv64" fn page_allocator_inactive_mapping_smoke(
 
         let edit_context = MappingEditContext {
             paging_info: root.target_paging_info,
-            table_resolver: callback_address!(paging_resolve_uefi_identity),
+            table_resolver: address!(fn paging_resolve_uefi_identity),
             resolver_cookie: root.resolver_cookie,
-            target_validator: callback_address!(page_allocator_validate_mapping_owner),
+            target_validator: page_allocator_validate_mapping_owner as *const () as u64,
             target_cookie: root.allocator_info,
             target_owner_id: PAGE_OWNER_GENERIC,
             flags: MAPPING_SMOKE_EDIT_VALID,
@@ -1985,9 +1958,9 @@ pub unsafe extern "sysv64" fn page_allocator_inactive_mapping_smoke(
         let commit_context = MappingCommitContext {
             edit_context: &edit_context as *const MappingEditContext as u64,
             active_paging_info: root.active_paging_info,
-            table_owner_validator: callback_address!(page_allocator_validate_table_owner),
+            table_owner_validator: page_allocator_validate_table_owner as *const () as u64,
             table_owner_cookie: root.allocator_info,
-            writable_alias_resolver: callback_address!(page_allocator_mapping_resolve_writable_alias),
+            writable_alias_resolver: page_allocator_mapping_resolve_writable_alias as *const () as u64,
             writable_cookie: &alias_context as *const AliasContext as u64,
             serialization_lock: lock_address(),
             flags: MAPPING_SMOKE_COMMIT_VALID,
@@ -1999,9 +1972,9 @@ pub unsafe extern "sysv64" fn page_allocator_inactive_mapping_smoke(
             reserved2: 0,
         };
         let allocation_context = MappingTableAllocContext {
-            allocate_page: callback_address!(page_allocator_mapping_table_allocate),
+            allocate_page: page_allocator_mapping_table_allocate as *const () as u64,
             allocate_cookie: &mut table_cookie as *mut PageAllocatorTableCookie as u64,
-            release_page: callback_address!(page_allocator_mapping_table_release),
+            release_page: page_allocator_mapping_table_release as *const () as u64,
             release_cookie: &mut table_cookie as *mut PageAllocatorTableCookie as u64,
             flags: MAPPING_SMOKE_TABLE_ALLOC_VALID,
             reserved: 0,
@@ -2282,9 +2255,9 @@ pub unsafe extern "sysv64" fn page_allocator_inactive_mapping_smoke(
 
         let mut unmap_context = MappingUnmapContext {
             space_context: root.space_context,
-            writable_alias_resolver: callback_address!(page_allocator_mapping_resolve_writable_alias),
+            writable_alias_resolver: page_allocator_mapping_resolve_writable_alias as *const () as u64,
             writable_cookie: &alias_context as *const AliasContext as u64,
-            release_table_page: callback_address!(page_allocator_mapping_table_release),
+            release_table_page: page_allocator_mapping_table_release as *const () as u64,
             release_cookie: &mut table_cookie as *mut PageAllocatorTableCookie as u64,
             reclaimed_count: 0,
             leaked_count: 0,

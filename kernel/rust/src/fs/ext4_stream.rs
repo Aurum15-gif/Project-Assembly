@@ -9,7 +9,7 @@ use super::ext4_original::{
     ext4_original_directory_validate, ext4_original_symlink_target,
 };
 use super::ext4_rows::{
-    canonical_entry, ext4_namespace, kernel_symbol_pointer,
+    canonical_entry, ext4_namespace, 
     node, r32, r64, NAMESPACE_BLOCK_SIZE,
 };
 use super::ext4_user::{with_kernel_root, BouncePage, PAGE_BYTES};
@@ -24,15 +24,15 @@ static mut WALK: Walk = Walk { row: 0, disk: false, logical: 0 };
 static mut DIRECTORY_BOUNCE: BouncePage = BouncePage([0; PAGE_BYTES]);
 
 fn walk() -> *mut Walk {
-    kernel_symbol_pointer!(WALK, *mut Walk)
+    address!(WALK, *mut Walk)
 }
 
 fn page() -> u64 {
-    kernel_symbol_pointer!(DIRECTORY_BOUNCE, *mut u8) as u64
+    address!(DIRECTORY_BOUNCE, *mut u8) as u64
 }
 
 fn namespace() -> u64 {
-    kernel_symbol_pointer!(ext4_namespace, *const u8) as u64
+    address!(ext4_namespace, *const u8) as u64
 }
 
 /// Whether the names of a directory are only on the disk.

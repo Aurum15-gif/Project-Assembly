@@ -101,11 +101,6 @@ fn all_disjoint(spans: &[(u64, u64)]) -> bool {
     true
 }
 
-fn canonical(address: u64, bits: u32) -> bool {
-    let shift = match bits { 48 => 16, 57 => 7, _ => return false };
-    (((address << shift) as i64) >> shift) as u64 == address
-}
-
 unsafe fn read<T: Copy>(address: u64) -> T {
     // SAFETY: each caller validates the complete extent before the read.
     unsafe { core::ptr::read_volatile(address as *const T) }
@@ -541,6 +536,8 @@ mod tests {
 
     #[test]
     fn runtime_smoke_uses_the_same_canonical_and_offset_page_rules() {
+        use crate::cpu::ap_trampoline_validate::canonical;
+
         assert!(!canonical(BAD_VA, 48));
         assert!(canonical(LOCAL_VA, 48));
         let offset = LOCAL_VA & (PAGE - 1);

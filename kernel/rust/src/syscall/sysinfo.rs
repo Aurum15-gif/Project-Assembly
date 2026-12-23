@@ -12,9 +12,8 @@ use super::IrqFrame;
 
 const PAGE_ALLOCATOR_INFO_SIZE: usize = 72;
 const TOTAL_PAGES_OFFSET: usize = 24;
+#[cfg(not(target_os = "none"))]
 const FREE_PAGES_OFFSET: usize = 32;
-const SYSINFO_TOTALRAM_OFFSET: usize = 32;
-const SYSINFO_FREERAM_OFFSET: usize = 40;
 
 extern "sysv64" {
     fn kernel_user_range_writable(address: u64, length: u64) -> u32;
@@ -34,52 +33,20 @@ extern "C" {
 static mut HOST_PAGE_ALLOCATOR_INFO: [u8; PAGE_ALLOCATOR_INFO_SIZE] =
     [0; PAGE_ALLOCATOR_INFO_SIZE];
 
-#[cfg(target_os = "none")]
-macro_rules! sysinfo_symbol_pointer {
-    ($symbol:ident) => {{
-        let address: u64;
-        // SAFETY: RIP-relative LEA obtains the flat-image symbol address
-        // without introducing an unsupported GOT relocation.
-        unsafe {
-            core::arch::asm!(
-                "lea {}, [rip + {}]",
-                out(reg) address,
-                sym $symbol,
-                options(nomem, nostack, preserves_flags)
-            );
-        }
-        address
-    }};
-}
-
-#[cfg(target_os = "none")]
 #[inline]
 fn tsc_base_pointer() -> *const u64 {
-    sysinfo_symbol_pointer!(kernel_tsc_base) as *const u64
+    address!(kernel_tsc_base, *const u64)
 }
 
-#[cfg(not(target_os = "none"))]
-#[inline]
-fn tsc_base_pointer() -> *const u64 {
-    core::ptr::addr_of!(kernel_tsc_base)
-}
-
-#[cfg(target_os = "none")]
 #[inline]
 fn tsc_hz_pointer() -> *const u64 {
-    sysinfo_symbol_pointer!(kernel_tsc_hz) as *const u64
-}
-
-#[cfg(not(target_os = "none"))]
-#[inline]
-fn tsc_hz_pointer() -> *const u64 {
-    core::ptr::addr_of!(kernel_tsc_hz)
+    address!(kernel_tsc_hz, *const u64)
 }
 
 #[cfg(target_os = "none")]
 #[inline]
 fn allocator_info_pointer() -> *const u8 {
-    sysinfo_symbol_pointer!(page_allocator_info_record) as *const u8
+    address!(page_allocator_info_record, *const u8)
 }
 
 #[cfg(not(target_os = "none"))]
@@ -161,6 +128,9 @@ pub fn read_from_frame(frame: &IrqFrame) -> i64 {
 #[cfg(test)]
 mod syscall_adapter_tests {
     use super::*;
+
+    const SYSINFO_TOTALRAM_OFFSET: usize = 32;
+    const SYSINFO_FREERAM_OFFSET: usize = 40;
 
     #[test]
     fn rejects_invalid_output_before_reading_kernel_state() {

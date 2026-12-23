@@ -78,19 +78,6 @@ extern "sysv64" {
     fn cache_policy_range_is_uc(info: u64, base: u64, length: u64) -> u32;
 }
 
-/// The address of a kernel symbol, without a load from the GOT.
-macro_rules! address {
-    ($symbol:path) => {{
-        let value: u64;
-        // SAFETY: LEA only computes a resident symbol's address.
-        unsafe {
-            asm!("lea {}, [rip + {}]", out(reg) value, sym $symbol,
-                options(nomem, nostack, preserves_flags));
-        }
-        value
-    }};
-}
-
 macro_rules! word {
     ($symbol:path, $kind:ty) => {{
         let word = address!($symbol) as *const $kind;
@@ -152,7 +139,7 @@ fn record_page_tables() -> bool {
         flags: CONTEXT_VALID,
         ..Default::default()
     };
-    let record = address!(paging_alias_guard_context_record) as *mut GuardContext;
+    let record = address!(paging_alias_guard_context_record, *mut GuardContext);
     // SAFETY: the record is resident, and nothing borrows it.
     unsafe { record.write_volatile(guard_context) };
     print(c"Project Rust: validating inherited page-table root inventory\r\n");
@@ -268,7 +255,7 @@ fn claim_or_halt(registers: &mut Registers) -> Option<bool> {
 }
 
 fn claim_interrupt_controller() {
-    let apic = address!(apic_info_record) as *const ApicInfo;
+    let apic = address!(apic_info_record, *const ApicInfo);
     // SAFETY: the record is resident, and only this processor runs.
     let (mode, base) = unsafe { (addr_of!((*apic).mode).read(), addr_of!((*apic).base).read()) };
     if mode != XAPIC {
@@ -325,7 +312,7 @@ fn claim_nvme() {
 
 fn claim_xhci() {
     // SAFETY: the record is resident and complete.
-    let info = unsafe { (address!(xhci_info_record) as *const PciXhciInfo).read() };
+    let info = unsafe { (address!(xhci_info_record, *const PciXhciInfo)).read() };
     if word!(mmio_registry_info_record, u32) & REGISTRY_READY == 0 || info.base == 0 {
         return;
     }

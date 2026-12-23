@@ -51,45 +51,19 @@ extern "C" {
         [u8; fd_table::EXT4_FD_COUNT * fd_table::EXT4_FD_SIZE];
 }
 
-#[cfg(target_os = "none")]
-macro_rules! kernel_symbol_pointer {
-    ($symbol:ident, $pointer:ty) => {{
-        let address: u64;
-        // SAFETY: RIP-relative LEA forms a flat-image symbol address without
-        // introducing a GOT relocation into kernel text.
-        unsafe {
-            core::arch::asm!(
-                "lea {}, [rip + {}]",
-                out(reg) address,
-                sym $symbol,
-                options(nomem, nostack, preserves_flags)
-            );
-        }
-        address as $pointer
-    }};
-}
-
-#[cfg(not(target_os = "none"))]
-macro_rules! kernel_symbol_pointer {
-    ($symbol:ident, $pointer:ty) => {{
-        // SAFETY: the native harness exports the same fixed kernel records.
-        unsafe { core::ptr::addr_of!($symbol) as $pointer }
-    }};
-}
-
 #[inline]
 fn namespace_pointer() -> *const u8 {
-    kernel_symbol_pointer!(ext4_namespace, *const u8)
+    address!(ext4_namespace, *const u8)
 }
 
 #[inline]
 fn cwd_pointer() -> *const u64 {
-    kernel_symbol_pointer!(kernel_user_cwd_node, *const u64)
+    address!(kernel_user_cwd_node, *const u64)
 }
 
 #[inline]
 fn ext4_files_pointer() -> *const u8 {
-    kernel_symbol_pointer!(kernel_user_ext4_files, *const u8)
+    address!(kernel_user_ext4_files, *const u8)
 }
 
 #[inline]

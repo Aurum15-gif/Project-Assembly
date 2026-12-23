@@ -40,29 +40,10 @@ unsafe extern "sysv64" {
     fn ext4_user_validate_directory(cookie: u64, row: u64) -> u32;
 }
 
-#[cfg(all(not(test), target_os = "none"))]
+#[cfg(not(test))]
 #[inline]
 fn ext4_files_pointer() -> *mut u8 {
-    let address: u64;
-    // SAFETY: RIP-relative LEA obtains the fixed descriptor table address
-    // without introducing a GOT relocation into the flat kernel image.
-    unsafe {
-        core::arch::asm!(
-            "lea {}, [rip + {}]",
-            out(reg) address,
-            sym kernel_user_ext4_files,
-            options(nomem, nostack, preserves_flags)
-        );
-    }
-    address as *mut u8
-}
-
-#[cfg(all(not(test), not(target_os = "none")))]
-#[inline]
-fn ext4_files_pointer() -> *mut u8 {
-    // SAFETY: the host harness exports the same fixed descriptor table;
-    // unit tests use this module's matching local table.
-    unsafe { core::ptr::addr_of_mut!(kernel_user_ext4_files).cast::<u8>() }
+    address!(kernel_user_ext4_files, *mut u8)
 }
 
 #[inline]
@@ -281,7 +262,7 @@ mod tests {
             Err(ERRNO_EOVERFLOW)
         );
         assert_eq!(
-            seek_position(SEEK_CUR, (-1i64) as u64, (i64::MIN as u64), 0),
+            seek_position(SEEK_CUR, (-1i64) as u64, i64::MIN as u64, 0),
             Err(ERRNO_EOVERFLOW)
         );
     }

@@ -6,11 +6,9 @@ use core::sync::atomic::{AtomicU32, Ordering};
 
 const POLYNOMIAL: u32 = 0x82f6_3b78;
 const INODE_BYTES: usize = 256;
-const GROUP_BYTES: usize = 64;
 const GENERATION: usize = 0x64;
 const INODE_LOW: usize = 0x7c;
 const INODE_HIGH: usize = 0x82;
-const GROUP_CHECKSUM: usize = 0x1e;
 
 const fn byte_table() -> [u32; 256] {
     let mut entries = [0; 256];
@@ -32,14 +30,7 @@ static TABLE: [u32; 256] = byte_table();
 
 #[inline]
 pub fn crc32c(mut state: u32, bytes: &[u8]) -> u32 {
-    let table: *const [u32; 256];
-    // SAFETY: LEA resolves the immutable table from the relocated image.
-    // A compiler-generated GOT load would be invalid in the flat kernel.
-    let entries = unsafe {
-        core::arch::asm!("lea {}, [rip + {}]", out(reg) table, sym TABLE,
-            options(nostack, nomem, preserves_flags));
-        &*table
-    };
+    let entries = &TABLE;
     for &byte in bytes {
         let index = (state as u8 ^ byte) as usize;
         state = (state >> 8) ^ entries.get(index).copied().unwrap_or(0);
@@ -65,13 +56,6 @@ pub fn inode(seed: u32, number: u32, bytes: &[u8; INODE_BYTES]) -> u32 {
     crc32c(state, &bytes[INODE_HIGH + 2..])
 }
 
-pub fn group_zero(seed: u32, bytes: &[u8; GROUP_BYTES]) -> u32 {
-    let state = crc32c(seed, &0u32.to_le_bytes());
-    let state = crc32c(state, &bytes[..GROUP_CHECKSUM]);
-    let state = crc32c(state, &[0; 2]);
-    crc32c(state, &bytes[GROUP_CHECKSUM + 2..])
-}
-
 /// Published once the superblock's explicit or UUID-derived seed is known.
 #[no_mangle]
 pub static ext4_checksum_seed: AtomicU32 = AtomicU32::new(0);
@@ -79,11 +63,9 @@ pub static ext4_checksum_seed: AtomicU32 = AtomicU32::new(0);
 fn seed_word() -> &'static AtomicU32 {
     #[cfg(target_os = "none")]
     {
-        let ptr: *const AtomicU32;
+        let ptr = address!(ext4_checksum_seed, *const AtomicU32);
         // SAFETY: RIP-relative address of the resident aligned seed word.
         unsafe {
-            core::arch::asm!("lea {}, [rip + {}]", out(reg) ptr, sym ext4_checksum_seed,
-                options(nostack, nomem, preserves_flags));
             &*ptr
         }
     }
@@ -144,20 +126,5 @@ mod tests {
         assert_ne!(inode(seed, number + 1, &bytes), expected);
         bytes[128] ^= 1;
         assert_ne!(inode(seed, number, &bytes), expected);
-    }
-
-    #[test]
-    fn group_zero_covers_all_sixty_four_bytes_with_zeroed_checksum_word() {
-        let mut bytes = [0xa5; 64];
-        let mut input = [0xa5; 68];
-        input[..4].fill(0);
-        input[34..36].fill(0);
-        let expected = reference(0x9182_c31e, &input);
-        assert_eq!(group_zero(0x9182_c31e, &bytes), expected);
-        assert_eq!(bytes, [0xa5; 64]);
-        bytes[30..32].fill(0);
-        assert_eq!(group_zero(0x9182_c31e, &bytes), expected);
-        bytes[63] ^= 1;
-        assert_ne!(group_zero(0x9182_c31e, &bytes), expected);
     }
 }

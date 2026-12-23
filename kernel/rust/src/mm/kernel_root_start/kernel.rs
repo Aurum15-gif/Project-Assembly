@@ -30,19 +30,6 @@ extern "sysv64" {
     fn paging_global_lock_release();
 }
 
-/// The address of a kernel symbol, without a load from the GOT.
-macro_rules! address {
-    ($symbol:path) => {{
-        let value: u64;
-        // SAFETY: LEA only computes a resident symbol's address.
-        unsafe {
-            asm!("lea {}, [rip + {}]", out(reg) value, sym $symbol,
-                options(nomem, nostack, preserves_flags));
-        }
-        value
-    }};
-}
-
 /// Read one field of a kernel record.
 macro_rules! field {
     ($symbol:path, $record:ty, $field:ident) => {{
@@ -107,14 +94,14 @@ fn activate(root: u64) {
         paging_global_lock_release();
         status
     };
-    let word = address!(paging_global_mutation_lock) as *const AtomicU64;
+    let word = address!(paging_global_mutation_lock, *const AtomicU64);
     // SAFETY: the symbol names the resident lock word.
     if status != 0 || unsafe { &*word }.load(SeqCst) != 0 {
         activation_failed(status);
     }
 
     // The page-access registry described the firmware's page tables.
-    let access = address!(page_access_info_record) as *mut PageAccessInfo;
+    let access = address!(page_access_info_record, *mut PageAccessInfo);
     // SAFETY: the record is resident, and only this processor uses it.
     unsafe {
         addr_of_mut!((*access).flags).write_volatile(0);
@@ -125,7 +112,7 @@ fn activate(root: u64) {
 
 /// Look one page up in the live page tables, or halt.
 fn check(stage: u64, address: u64, expected: Expected) {
-    let info = address!(inactive_root_smoke_target_info) as *mut PagingInfo;
+    let info = address!(inactive_root_smoke_target_info, *mut PagingInfo);
     let resolver = address!(direct_map_resolve_table);
     let context = address!(kernel_root_resolver_context);
     let mut page = PagingResult::default();

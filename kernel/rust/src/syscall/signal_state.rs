@@ -195,10 +195,10 @@ pub extern "sysv64" fn kernel_user_rt_sigaction(
             |address, length, writable| {
                 if writable {
                     // SAFETY: kernel checker validates the requested write range.
-                    unsafe { kernel_user_range_writable(address, length) != 0 }
+                    kernel_user_range_writable(address, length) != 0
                 } else {
                     // SAFETY: kernel checker validates the requested read range.
-                    unsafe { kernel_user_range_readable(address, length) != 0 }
+                    kernel_user_range_readable(address, length) != 0
                 }
             })
     }
@@ -219,10 +219,10 @@ pub extern "sysv64" fn kernel_user_rt_sigprocmask(
             |address, length, writable| {
                 if writable {
                     // SAFETY: kernel checker validates the requested write range.
-                    unsafe { kernel_user_range_writable(address, length) != 0 }
+                    kernel_user_range_writable(address, length) != 0
                 } else {
                     // SAFETY: kernel checker validates the requested read range.
-                    unsafe { kernel_user_range_readable(address, length) != 0 }
+                    kernel_user_range_readable(address, length) != 0
                 }
             })
     }

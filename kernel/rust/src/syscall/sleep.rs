@@ -228,7 +228,7 @@ pub unsafe extern "sysv64" fn kernel_user_nanosleep(
             tsc_hz,
             |address, length| {
                 // SAFETY: kernel_user_range_readable validates this user range.
-                unsafe { kernel_user_range_readable(address, length) != 0 }
+                kernel_user_range_readable(address, length) != 0
             },
             read_tsc,
             pause_cpu,
@@ -259,7 +259,7 @@ pub unsafe extern "sysv64" fn kernel_user_clock_nanosleep(
             boot_epoch_seconds,
             |address, length| {
                 // SAFETY: kernel_user_range_readable validates this user range.
-                unsafe { kernel_user_range_readable(address, length) != 0 }
+                kernel_user_range_readable(address, length) != 0
             },
             read_tsc,
             pause_cpu,

@@ -679,13 +679,7 @@ mod kernel {
         }
 
         fn target_validator(&self) -> u64 {
-            let address: u64;
-            // SAFETY: computes a RIP-relative address; no memory access.
-            unsafe {
-                core::arch::asm!("lea {}, [rip + {}]", out(reg) address, sym direct_map_install_target_validate,
-                    options(nomem, nostack, preserves_flags));
-            }
-            address
+            address!(direct_map_install_target_validate)
         }
 
         fn plan_map_4k(&mut self, edit: u64, virtual_address: u64, physical: u64, flags: u32, plan: u64) -> u32 {

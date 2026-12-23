@@ -14,7 +14,6 @@ const CAP_SETUID: u32 = 7;
 const INVALID_ID: u32 = u32::MAX;
 const ERRNO_EPERM: i64 = -1;
 const ERRNO_EINVAL: i64 = -22;
-const ALL_CAPABILITIES: u64 = (0x1ffu64 << 32) | 0xffff_ffff;
 
 use super::IrqFrame;
 
@@ -49,13 +48,6 @@ pub fn read_from_frame(frame: &IrqFrame) -> i64 {
         Some(CredentialCall::FilesystemId) => kernel_user_setfsid(frame.rax, frame.rdi),
         None => ERRNO_EINVAL,
     }
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct CapabilityRegisters {
-    effective: u64,
-    permitted: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -226,16 +218,9 @@ extern "C" {
     static mut kernel_user_fsids: [u32; 2];
 }
 
-extern "sysv64" {
-    fn kernel_user_caps_load() -> CapabilityRegisters;
-    fn kernel_user_caps_store(effective: u64, permitted: u64);
-}
-
 #[cfg(not(test))]
 pub fn current_effective_capabilities() -> u64 {
-    // SAFETY: the capability ABI returns the current effective set and
-    // does not access caller-controlled pointers.
-    unsafe { kernel_user_caps_load().effective }
+    crate::user_capabilities::current_sets().effective
 }
 
 #[cfg(test)]
@@ -251,27 +236,10 @@ pub fn overrides_file_permissions() -> bool {
     current_effective_capabilities() & (1 << CAP_DAC_OVERRIDE) != 0
 }
 
-#[cfg(target_os = "none")]
-macro_rules! kernel_symbol_pointer {
-    ($symbol:ident, $pointer:ty) => {{
-        let address: u64;
-        // SAFETY: RIP-relative LEA forms a flat-image symbol address without a GOT relocation.
-        unsafe {
-            core::arch::asm!(
-                "lea {}, [rip + {}]",
-                out(reg) address,
-                sym $symbol,
-                options(nomem, nostack, preserves_flags)
-            );
-        }
-        address as $pointer
-    }};
-}
-
 /// The effective user and group of the running process.
 #[cfg(target_os = "none")]
 pub(super) fn effective() -> [u32; 2] {
-    let ids = kernel_symbol_pointer!(kernel_user_ids, *const [u32; 6]);
+    let ids = address!(kernel_user_ids, *const [u32; 6]);
     // SAFETY: six words that belong to the running process.
     let [_, user, _, _, group, _] = unsafe { ids.read() };
     [user, group]
@@ -281,30 +249,22 @@ pub(super) fn effective() -> [u32; 2] {
 /// process, and then the same groups.
 #[cfg(target_os = "none")]
 pub(super) fn ids_address() -> u64 {
-    kernel_symbol_pointer!(kernel_user_ids, u64)
+    address!(kernel_user_ids, u64)
 }
 
 /// The real, effective and saved user of the running process.
 #[cfg(target_os = "none")]
 pub(crate) fn users() -> [u32; 3] {
-    let ids = kernel_symbol_pointer!(kernel_user_ids, *const [u32; 6]);
+    let ids = address!(kernel_user_ids, *const [u32; 6]);
     // SAFETY: six words that belong to the running process.
     let [real, effective, saved, ..] = unsafe { ids.read() };
     [real, effective, saved]
 }
 
-#[cfg(all(not(target_os = "none"), not(test)))]
-macro_rules! kernel_symbol_pointer {
-    ($symbol:ident, $pointer:ty) => {{
-        // SAFETY: the host harness defines the matching fixed state record.
-        unsafe { core::ptr::addr_of_mut!($symbol) as $pointer }
-    }};
-}
-
 #[cfg(not(test))]
 unsafe fn load_current_state() -> CredentialState {
-    let ids = kernel_symbol_pointer!(kernel_user_ids, *const u32);
-    let fsids = kernel_symbol_pointer!(kernel_user_fsids, *const u32);
+    let ids = address!(kernel_user_ids, *const u32);
+    let fsids = address!(kernel_user_fsids, *const u32);
     // SAFETY: the serialized one-task syscall path owns these aligned BSS records.
     let identity = unsafe {
         [
@@ -323,7 +283,7 @@ unsafe fn load_current_state() -> CredentialState {
             core::ptr::read_volatile(fsids.add(1)),
         ]
     };
-    let capabilities = unsafe { kernel_user_caps_load() };
+    let capabilities = crate::user_capabilities::current_sets();
     let keep_capabilities = super::prctl::keep_caps();
 
     CredentialState {
@@ -337,8 +297,13 @@ unsafe fn load_current_state() -> CredentialState {
 
 #[cfg(not(test))]
 unsafe fn store_current_state(state: &CredentialState) {
-    let ids = kernel_symbol_pointer!(kernel_user_ids, *mut u32);
-    let fsids = kernel_symbol_pointer!(kernel_user_fsids, *mut u32);
+    crate::user_capabilities::publish_sets(crate::user_capabilities::CapabilitySets {
+        effective: state.effective_capabilities,
+        permitted: state.permitted_capabilities,
+        ..crate::user_capabilities::current_sets()
+    });
+    let ids = address!(kernel_user_ids, *mut u32);
+    let fsids = address!(kernel_user_fsids, *mut u32);
     // SAFETY: the serialized one-task syscall path owns these aligned BSS records.
     unsafe {
         for index in 0..6 {
@@ -346,10 +311,6 @@ unsafe fn store_current_state(state: &CredentialState) {
         }
         core::ptr::write_volatile(fsids, state.fsids[0]);
         core::ptr::write_volatile(fsids.add(1), state.fsids[1]);
-    }
-    // SAFETY: this helper updates the kernel's dropped-capability masks.
-    unsafe {
-        kernel_user_caps_store(state.effective_capabilities, state.permitted_capabilities);
     }
 }
 
@@ -437,6 +398,7 @@ pub extern "sysv64" fn kernel_user_setid(operation: u64, id: u64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::user_capabilities::ALL_CAPABILITIES;
 
     #[test]
     fn credential_dispatch_classifies_all_uid_and_gid_update_syscalls() {

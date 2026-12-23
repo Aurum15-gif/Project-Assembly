@@ -1,6 +1,6 @@
 //! The controller's memory and registers, and its start during boot.
 
-use super::device::{self, Kind, Request, MAX_INPUTS};
+use super::device::{self, Kind, MAX_INPUTS};
 use super::reports::{Event, Keyboard, Mouse};
 use super::setup::{Action, Contexts, Outcome, Rings, Setup};
 use super::*;
@@ -68,19 +68,6 @@ static mut DMA: Dma = Dma {
     input: [0; PAGE / 4],
     devices: [DevicePages::ZERO; MAX_DEVICES],
 };
-
-/// The address of a kernel symbol, without a load from the GOT.
-macro_rules! address {
-    ($symbol:path) => {{
-        let value: u64;
-        // SAFETY: LEA only computes a resident symbol's address.
-        unsafe {
-            asm!("lea {}, [rip + {}]", out(reg) value, sym $symbol,
-                options(nomem, nostack, preserves_flags));
-        }
-        value
-    }};
-}
 
 fn print(text: &CStr) {
     // SAFETY: startup has initialized the port.
@@ -557,7 +544,7 @@ impl Controller {
         // SAFETY: the page belongs to the driver, and the controller reads it
         // only during such a command. There is one at a time.
         let input = unsafe {
-            let dma = address!(DMA) as *mut Dma;
+            let dma = address!(DMA, *mut Dma);
             &mut *addr_of_mut!((*dma).input)
         };
         input.fill(0);
@@ -584,7 +571,7 @@ const BUFFER: usize = core::mem::offset_of!(DevicePages, buffer);
 /// The pages of the device in a slot. Slots without pages are never set up.
 fn pages_of(slot: u8) -> *mut DevicePages {
     let index = usize::from(slot).saturating_sub(1).min(MAX_DEVICES - 1);
-    let dma = address!(DMA) as *mut Dma;
+    let dma = address!(DMA, *mut Dma);
     // SAFETY: only the address of a resident page; the index is in range.
     unsafe { addr_of_mut!((*dma).devices).cast::<DevicePages>().add(index) }
 }
@@ -600,7 +587,7 @@ unsafe fn prepare_pages(slot: u8) -> Rings {
     // in its page.
     unsafe {
         core::ptr::write_bytes(pages, 0, 1);
-        let dma = address!(DMA) as *mut Dma;
+        let dma = address!(DMA, *mut Dma);
         addr_of_mut!((*dma).contexts).cast::<u64>().add(usize::from(slot)).write_volatile(start);
     }
     let mut reports = [start + REPORT_RINGS as u64; MAX_INPUTS];
@@ -621,7 +608,7 @@ fn prepare_memory(layout: &Layout) -> Option<Memory> {
     if count > MAX_SCRATCHPADS {
         return None;
     }
-    let dma = address!(DMA) as *mut Dma;
+    let dma = address!(DMA, *mut Dma);
     // SAFETY: the reset controller does not use these pages yet, and nothing
     // else refers to them.
     unsafe {
@@ -718,8 +705,8 @@ fn set_up_devices(controller: &mut Controller) -> u32 {
 pub unsafe fn kernel_usb_start() {
     // SAFETY: a resident word and record that startup has filled in.
     let (mapped, info) = unsafe {
-        ((address!(xhci_mapping_status) as *const u32).read(),
-         &*(address!(xhci_info_record) as *const PciXhciInfo))
+        ((address!(xhci_mapping_status, *const u32)).read(),
+         &*(address!(xhci_info_record, *const PciXhciInfo)))
     };
     if mapped != 1 {
         return;

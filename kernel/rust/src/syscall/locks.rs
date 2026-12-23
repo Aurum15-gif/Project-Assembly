@@ -200,13 +200,10 @@ mod kernel {
     static mut TABLE: Locks = Locks::NEW;
 
     fn locks() -> &'static mut Locks {
-        let table: *mut Locks;
-        // SAFETY: LEA only computes a resident symbol's address. System calls
-        // run one at a time, and every caller finishes with this reference
+        let table = address!(TABLE, *mut Locks);
+        // SAFETY: system calls run one at a time, and every caller finishes with this reference
         // before another one is taken.
         unsafe {
-            core::arch::asm!("lea {}, [rip + {}]", out(reg) table, sym TABLE,
-                options(nomem, nostack, preserves_flags));
             &mut *table
         }
     }

@@ -241,31 +241,17 @@ pub(super) mod kernel {
         fn paging_global_lock_release();
     }
 
-    /// The address of an exported static, kept PC-relative for the
-    /// flat image.
-    macro_rules! static_address {
-        ($symbol:path) => {{
-            let address: u64;
-            // SAFETY: LEA only computes the address of a resident static.
-            unsafe {
-                core::arch::asm!("lea {}, [rip + {}]", out(reg) address, sym $symbol,
-                    options(nomem, nostack, preserves_flags));
-            }
-            address
-        }};
-    }
-
     pub struct Kernel;
 
     impl StackPlatform for Kernel {
         fn set_stage(&mut self, stage: u32) {
-            let address = static_address!(kernel_elf64_initial_stack_diag_stage);
+            let address = address!(kernel_elf64_initial_stack_diag_stage);
             // SAFETY: the exported, aligned diagnostic word.
             unsafe { &*(address as *const AtomicU32) }.store(stage, Ordering::Relaxed);
         }
         fn publish(&mut self, rsp: u64, argv0: u64) {
-            let rsp_address = static_address!(kernel_elf64_initial_stack_rsp);
-            let argv_address = static_address!(kernel_elf64_initial_stack_argv0);
+            let rsp_address = address!(kernel_elf64_initial_stack_rsp);
+            let argv_address = address!(kernel_elf64_initial_stack_argv0);
             // SAFETY: the exported, aligned publication words.
             unsafe {
                 (&*(rsp_address as *const AtomicU64)).store(rsp, Ordering::Release);

@@ -153,28 +153,10 @@ unsafe extern "sysv64" {
     fn kernel_user_signal_handler(signum: u64) -> u64;
 }
 
-#[cfg(target_os = "none")]
+#[cfg(not(test))]
 #[inline]
 fn pipes_pointer() -> *mut u8 {
-    let address: u64;
-    // SAFETY: RIP-relative LEA obtains the kernel-owned pipe array address
-    // without introducing a GOT relocation into the flat kernel image.
-    unsafe {
-        core::arch::asm!(
-            "lea {}, [rip + {}]",
-            out(reg) address,
-            sym kernel_user_pipes,
-            options(nomem, nostack, preserves_flags)
-        );
-    }
-    address as *mut u8
-}
-
-#[cfg(all(not(target_os = "none"), not(test)))]
-#[inline]
-fn pipes_pointer() -> *mut u8 {
-    // SAFETY: the native harness exports the same fixed pipe array.
-    unsafe { core::ptr::addr_of_mut!(kernel_user_pipes).cast::<u8>() }
+    address!(kernel_user_pipes, *mut u8)
 }
 
 /// Where the kernel keeps the contents of the pipes: the address of the first
@@ -185,12 +167,7 @@ static mut RINGS: [u64; 2] = [0; 2];
 #[cfg(target_os = "none")]
 #[inline]
 fn rings_pointer() -> *mut [u64; 2] {
-    let address: u64;
-    // SAFETY: as in `pipes_pointer`.
-    unsafe {
-        core::arch::asm!("lea {}, [rip + {}]", out(reg) address, sym RINGS,
-            options(nomem, nostack, preserves_flags));
-    }
+    let address = address!(RINGS);
     address as *mut [u64; 2]
 }
 

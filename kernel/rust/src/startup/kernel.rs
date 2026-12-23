@@ -96,19 +96,6 @@ extern "sysv64" {
     fn kernel_scheduler_init() -> u32;
 }
 
-/// The address of a kernel symbol, without a load from the GOT.
-macro_rules! address {
-    ($symbol:path) => {{
-        let value: u64;
-        // SAFETY: LEA only computes a resident symbol's address.
-        unsafe {
-            asm!("lea {}, [rip + {}]", out(reg) value, sym $symbol,
-                options(nomem, nostack, preserves_flags));
-        }
-        value
-    }};
-}
-
 macro_rules! word {
     ($symbol:path, $kind:ty) => {{
         let word = address!($symbol) as *const $kind;
@@ -154,7 +141,7 @@ unsafe fn start_processor() {
     // SAFETY: the descriptor tables hold the segments this entry uses.
     unsafe { arch_init_syscall() };
     print(c"Project Rust: SYSCALL entry enabled (EFER.SCE, STAR, LSTAR, SFMASK)\r\n");
-    let cpu = address!(cpu_info_record) as *mut CpuInfo;
+    let cpu = address!(cpu_info_record, *mut CpuInfo);
     // SAFETY: only this processor runs, so nothing else uses the clock ports
     // or the record.
     let detected = unsafe {
@@ -166,7 +153,7 @@ unsafe fn start_processor() {
         halt();
     }
     print(c"Project Rust: CPU capability discovery complete\r\n");
-    let paging = address!(paging_info_record) as *mut PagingInfo;
+    let paging = address!(paging_info_record, *mut PagingInfo);
     // SAFETY: both records are resident, and the processor's is complete.
     let captured = unsafe { paging_capture_context(paging, cpu) };
     print(if captured == 0 {

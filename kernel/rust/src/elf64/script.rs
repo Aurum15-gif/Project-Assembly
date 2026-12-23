@@ -168,57 +168,19 @@ static mut kernel_init_interp_arg: u64 = 0;
 #[allow(non_upper_case_globals)]
 static mut kernel_init_script: [u8; BINPRM_BUF_SIZE] = [0; BINPRM_BUF_SIZE];
 
-#[cfg(target_os = "none")]
-macro_rules! kernel_symbol_pointer {
-    ($symbol:ident) => {{
-        let address: u64;
-        // SAFETY: RIP-relative LEA forms a flat-image address without a GOT relocation.
-        unsafe {
-            core::arch::asm!(
-                "lea {}, [rip + {}]",
-                out(reg) address,
-                sym $symbol,
-                options(nomem, nostack, preserves_flags)
-            );
-        }
-        address
-    }};
-}
-
-#[cfg(target_os = "none")]
 #[inline]
 fn interpreter_name_pointer() -> *mut u64 {
-    kernel_symbol_pointer!(kernel_init_interp_name) as *mut u64
-}
-#[cfg(not(target_os = "none"))]
-#[inline]
-fn interpreter_name_pointer() -> *mut u64 {
-    // SAFETY: the host harness supplies the matching exported BSS word.
-    unsafe { core::ptr::addr_of_mut!(kernel_init_interp_name) }
+    address!(kernel_init_interp_name, *mut u64)
 }
 
-#[cfg(target_os = "none")]
 #[inline]
 fn interpreter_argument_pointer() -> *mut u64 {
-    kernel_symbol_pointer!(kernel_init_interp_arg) as *mut u64
-}
-#[cfg(not(target_os = "none"))]
-#[inline]
-fn interpreter_argument_pointer() -> *mut u64 {
-    // SAFETY: the host harness supplies the matching exported BSS word.
-    unsafe { core::ptr::addr_of_mut!(kernel_init_interp_arg) }
+    address!(kernel_init_interp_arg, *mut u64)
 }
 
-#[cfg(target_os = "none")]
 #[inline]
 fn script_buffer_pointer() -> *mut u8 {
-    kernel_symbol_pointer!(kernel_init_script) as *mut u8
-}
-#[cfg(not(target_os = "none"))]
-#[inline]
-fn script_buffer_pointer() -> *mut u8 {
-    // SAFETY: the host harness supplies the matching exported 256-byte buffer.
-    unsafe { core::ptr::addr_of_mut!(kernel_init_script).cast::<u8>() }
+    address!(kernel_init_script, *mut u8)
 }
 
 /// ABI: RDI points to an EXT4_NODE snapshot row;

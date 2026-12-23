@@ -403,13 +403,7 @@ fn transaction(req: &Request, cache: u64, context: u64, root_set: u64, set: &Pag
 
 #[cfg(not(test))]
 fn transaction_ptr() -> *mut Transaction {
-    let ptr: *mut Transaction;
-    // SAFETY: compute the address of permanent kernel storage without a GOT entry.
-    unsafe {
-        core::arch::asm!("lea {}, [rip + {}]", out(reg) ptr, sym paging_alias_guard_active,
-            options(nomem, nostack, preserves_flags));
-    }
-    ptr
+    address!(paging_alias_guard_active, *mut Transaction)
 }
 
 #[cfg(not(test))]
