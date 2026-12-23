@@ -1,7 +1,4 @@
-//! Live page-table root handoffs (ported from
-//! `paging_root_set_prepare_kernel_activation`,
-//! `paging_root_set_activate_kernel_root` and
-//! `paging_root_set_switch_active_root` in `kernel/mm/paging_root_set.asm`).
+//! Live page-table root handoffs.
 //!
 //! These are BSP-only: CR3 is reloaded only between registered, sealed,
 //! kernel-covered roots, with a single online CPU, interrupts disabled and the

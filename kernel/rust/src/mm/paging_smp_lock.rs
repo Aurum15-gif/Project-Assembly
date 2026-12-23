@@ -209,9 +209,8 @@ pub extern "sysv64" fn paging_global_lock_release_inner() {
 
 
 
-// Preserve the legacy internal calling convention. These helpers were called
-// by handwritten NASM that expects all GPRs except EAX to survive; release
-// also preserves RAX. The Rust inner functions implement the policy.
+// Callers expect all GPRs except EAX to survive; release also preserves
+// RAX. The inner functions implement the policy.
 #[cfg(target_os = "none")]
 core::arch::global_asm!(
     ".text",

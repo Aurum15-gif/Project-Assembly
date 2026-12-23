@@ -578,11 +578,11 @@ class QemuBootHarnessTests(unittest.TestCase):
                     case "$1" in
                         if=pflash,format=raw,file=*)
                             VARS_PATH="${1##*file=}"
-                            if [ -n "${ASSEMBLY_FAKE_QEMU_CAPTURE_PATH:-}" ]; then
-                                printf '%s\\n' "$VARS_PATH" > "$ASSEMBLY_FAKE_QEMU_CAPTURE_PATH"
+                            if [ -n "${FAKE_QEMU_CAPTURE_PATH:-}" ]; then
+                                printf '%s\\n' "$VARS_PATH" > "$FAKE_QEMU_CAPTURE_PATH"
                             fi
-                            if [ -n "${ASSEMBLY_FAKE_QEMU_CAPTURE_BYTES:-}" ]; then
-                                cp "$VARS_PATH" "$ASSEMBLY_FAKE_QEMU_CAPTURE_BYTES"
+                            if [ -n "${FAKE_QEMU_CAPTURE_BYTES:-}" ]; then
+                                cp "$VARS_PATH" "$FAKE_QEMU_CAPTURE_BYTES"
                             fi
                             ;;
                     esac
@@ -592,7 +592,7 @@ class QemuBootHarnessTests(unittest.TestCase):
                 fi
                 shift
             done
-            case "${ASSEMBLY_FAKE_QEMU_BEHAVIOR:-ready}" in
+            case "${FAKE_QEMU_BEHAVIOR:-ready}" in
                 ready)
                     READY_PRINTF_PLACEHOLDER
                     sleep 20
@@ -648,9 +648,9 @@ class QemuBootHarnessTests(unittest.TestCase):
             timeout_seconds=timeout,
             process_env={
                 **os.environ,
-                "ASSEMBLY_FAKE_QEMU_BEHAVIOR": behavior,
-                "ASSEMBLY_FAKE_QEMU_CAPTURE_PATH": str(capture_path),
-                "ASSEMBLY_FAKE_QEMU_CAPTURE_BYTES": str(capture_bytes),
+                "FAKE_QEMU_BEHAVIOR": behavior,
+                "FAKE_QEMU_CAPTURE_PATH": str(capture_path),
+                "FAKE_QEMU_CAPTURE_BYTES": str(capture_bytes),
             },
         )
         self.assertTrue(capture_path.is_file(), "fake QEMU did not receive a writable VARS overlay")
@@ -682,7 +682,7 @@ class QemuBootHarnessTests(unittest.TestCase):
                 timeout_seconds=1.0,
                 process_env={
                     **os.environ,
-                    "ASSEMBLY_FAKE_QEMU_BEHAVIOR": "ready-followup",
+                    "FAKE_QEMU_BEHAVIOR": "ready-followup",
                 },
                 required_followup_markers=("PA_FAKE_FOLLOWUP_OK",),
                 followup_timeout_seconds=0.5,
@@ -705,7 +705,7 @@ class QemuBootHarnessTests(unittest.TestCase):
                 timeout_seconds=1.0,
                 process_env={
                     **os.environ,
-                    "ASSEMBLY_FAKE_QEMU_BEHAVIOR": "ready",
+                    "FAKE_QEMU_BEHAVIOR": "ready",
                 },
                 required_followup_markers=("PA_FAKE_MISSING_OK",),
                 followup_timeout_seconds=0.1,
@@ -748,7 +748,7 @@ class QemuBootHarnessTests(unittest.TestCase):
                     qemu=str(qemu), ovmf_code=code, ovmf_vars=vars_template,
                     esp=esp, serial_log=root / "serial.log",
                     stderr_log=root / "stderr.log", timeout_seconds=0.25,
-                    process_env={**os.environ, "ASSEMBLY_FAKE_QEMU_BEHAVIOR": "timeout"},
+                    process_env={**os.environ, "FAKE_QEMU_BEHAVIOR": "timeout"},
                 )
             self.assertEqual(result.status, "TIMEOUT")
             self.assertEqual(len(launched), 1)

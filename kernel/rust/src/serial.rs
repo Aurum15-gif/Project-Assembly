@@ -146,11 +146,11 @@ pub(crate) mod hardware {
         }
     }
 
-    /// Terminal startup failure entry used by NASM call and jump sites.
+    /// Terminal startup failure entry for `global_asm!` call and jump sites.
     ///
     /// A few failure paths jump here with different stack alignment. The naked
     /// entry discards that alignment (the path never returns), then makes a
-    /// normal ABI call into Rust after aligning the stack for the callee.
+    /// normal ABI call after aligning the stack for the callee.
     #[no_mangle]
     #[unsafe(naked)]
     pub unsafe extern "sysv64" fn kernel_halt() -> ! {

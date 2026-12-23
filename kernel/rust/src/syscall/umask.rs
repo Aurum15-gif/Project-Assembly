@@ -12,7 +12,7 @@ pub static mut kernel_user_umask_xor: u32 = 0;
 #[inline]
 fn stored_xor_pointer() -> *mut u32 {
     let address: u64;
-    // SAFETY: RIP-relative LEA obtains the Rust-owned BSS symbol address
+    // SAFETY: RIP-relative LEA obtains the BSS symbol address
     // without producing a GOT relocation in the flat kernel image.
     unsafe {
         core::arch::asm!(

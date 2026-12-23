@@ -1,6 +1,4 @@
-//! Paging-space ledger operations (ported from
-//! `paging_space_register_verified`, `paging_space_unregister_unmapped` and
-//! `paging_space_seal_for_activation` in `kernel/mm/paging_space.asm`).
+//! Paging-space ledger operations.
 //!
 //! A ledger row is added only after every page of the request passes the
 //! context's target validator and an independent walk of the inactive root

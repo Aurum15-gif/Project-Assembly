@@ -120,7 +120,7 @@ pub static kernel_elf64_process_map_diag_va: AtomicU64 = AtomicU64::new(0);
 #[no_mangle]
 pub static kernel_elf64_process_map_diag_pa: AtomicU64 = AtomicU64::new(0);
 
-// A direct Rust reference to a globally visible static can go through the
+// A direct reference to a globally visible static can go through the
 // GOT. Use the same RIP-relative address as the stack publisher.
 macro_rules! word {
     ($name:path, $ty:ty) => {{
@@ -700,7 +700,7 @@ pub unsafe extern "sysv64" fn kernel_elf64_build_process_kernel_mappings(
     // SAFETY: this routine is serialized by the BSP process loader.
     let _interrupts = unsafe { InterruptFlagsGuard::disable() };
     // SAFETY: keep the x86 string-operation direction flag clear throughout the
-    // Rust transaction, matching the original assembly entry contract.
+    // transaction.
     unsafe { asm!("cld", options(nomem, nostack)) };
     error(0);
 

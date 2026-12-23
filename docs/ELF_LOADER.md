@@ -8,7 +8,7 @@ validated `PT_LOAD` extents and the executable entry point. It does not
 allocate physical pages, modify page tables, create a process, enable user
 segments, or enter CPL3.
 
-A boot-time smoke invokes the real assembly validator twice: it first passes a
+A boot-time smoke invokes the real validator twice: it first passes a
 truncated image and requires a bounds error with an invalid plan, then passes a
 well-formed static executable fixture and checks each returned plan field.
 This keeps the first loader step independent of process address-space state.
@@ -70,8 +70,7 @@ retained first-page offset. It compares the copied file bytes against the
 source image, checks the `p_memsz - p_filesz` BSS suffix is zero, and checks
 the unused page prefix and tail padding are also zero. Allocation, access
 registration, zeroing, and failure publication are bounded by the existing
-allocator, page-access, and direct-map contracts. The QEMU boot smoke executes
-this assembly routine on a three-segment static ELF fixture (RX file-backed,
+allocator, page-access, and direct-map contracts. The QEMU boot smoke executes this routine on a three-segment static ELF fixture (RX file-backed,
 RW BSS-only, and a 16-KiB zero-fill stack reservation), verifies every
 owner-ledger extent and the access-registry generation, and requires the
 explicit success marker before READY.
@@ -149,7 +148,7 @@ A partial failure leaves the process unpublished and requires the BSP to halt.
 Cargo builds the user program in `kernel/rust/fixtures/bootstrap.rs`
 separately for the freestanding x86-64 target. Its linker script pins the
 write and exit instructions that the negative QEMU tests patch, and keeps
-the text and messages within 4,095 bytes. The Rust loader fixture adds an
+the text and messages within 4,095 bytes. The loader fixture adds an
 ELF header page with five load segments and a TLS template at compile time.
 The kernel links this complete image as read-only data.
 
@@ -173,7 +172,7 @@ the active kernel-root identity and persistent mapping-build proof. This
 completes the M210 process-root foundation; M211 adds a restricted transition
 smoke without turning the retained record into a general process object.
 
-## M211 controlled CPL3 entry and exit (in progress)
+## M211 controlled CPL3 entry and exit
 
 M211 replaces the old one-byte `RET` fixture with a nine-byte sequence:
 `mov eax,42; int 0x80; ud2`. The IDT keeps every other gate at DPL0 and marks
@@ -183,7 +182,7 @@ user CS/SS, saved RIP, saved RSP, exit value, and live process-root CR3.
 
 The interrupt handler does not acquire the shared page-table lock. It rewrites
 the frame to a CPL0 continuation; IRETQ first leaves interrupt context and
-returns to that continuation on the TSS RSP0 stack. Rust restores a saved
+returns to that continuation on the TSS RSP0 stack. The kernel restores a saved
 IA32_FS_BASE, truncates the exit status to Linux's low eight bits, and prepares
 the CPL0 CS/SS/RSP/RIP/RFLAGS frame. The continuation then switches back to the kernel root through
 `paging_root_set_switch_active_root`. That operation is restricted to one
@@ -409,9 +408,8 @@ with the whole pool free. Frames of the loaded image are not part of it.
 After the entry checks on the saved user context and retained kernel root,
 the Linux dispatcher reads the full number in `rax` from the normalized
 interrupt frame. Arguments come from `rdi`, `rsi`, `rdx`, `r10`, `r8` and `r9`.
-A completed Rust call replaces only saved `rax` with its result and returns
-one to the entry code. Zero leaves the frame intact for the remaining
-assembly handlers. A return of two selects the common process exit path
+A completed call replaces only saved `rax` with its result and returns
+one to the entry code. Zero leaves the frame intact for the handlers in the entry code. A return of two selects the common process exit path
 with a status in `rdi`. Explicit exits supply the caller's argument. A
 terminating signal supplies 128 plus its number. The exit path takes the
 low eight status bits, restores the kernel FS base if necessary and sets
@@ -505,7 +503,7 @@ relocation table.
 `{interpreter, [argument], "/init"}`, while `AT_EXECFN` remains
 `"/init"`. `tools/qemu_init_test.py` (`make qemu-init-test`,
 also run by CI's boot step) stores the probe executable built from
-`tools/fixtures/init_probe.asm` as `/init`. The probe checks its entry stack,
+`tools/fixtures/init_probe.rs` as `/init`. The probe checks its entry stack,
 `brk`, `mmap` with and without a file, `mprotect`, `munmap`, `/dev/zero`,
 `/dev/null`, `arch_prctl(ARCH_SET_FS)`, `RLIMIT_STACK`,
 `getpid`, `fork`, `vfork`, `wait4` and a pipe between processes from CPL3 and exits with status 6 + argc, 7 as `/init`. A second boot
@@ -520,26 +518,6 @@ startup continues to the ready state; nothing reaps it or starts it again.
 The smoke's root is unregistered, but its frames and page tables are not
 reclaimed, a bounded one-time leak. Nested `#!` interpreters, the vDSO (`AT_SYSINFO_EHDR`) and `AT_MINSIGSTKSZ`
 are not supported yet.
-
-## Remaining Stage 4 acceptance and later loader work
-
-The M212/M213 fixture contains the fixed user-mode hello write, validates the
-returned seven-byte count in CPL3, and exits with status 42 through vector
-`0x80`. M214 and M215 verify the bad-write fallback and CPL3 exception
-provenance; M216 verifies rejection of status 43. The normal boot and both
-negative QEMU boots must pass on the native validation runner; source and
-reference-model checks alone do not complete Stage 4.
-
-Beyond that acceptance test, add a general process object and lifecycle,
-reusable user-stack allocation, controlled syscall/exception policy, and an
-SMP-safe address-space activation protocol before running arbitrary user
-binaries. The retained process state is not yet scheduler-ready.
-
-The parser runs once per image load, not in the interrupt, scheduler, or input
-hot path. Its bounded header/segment scans add process-startup work only; no
-steady-state click-to-photon or audio latency is added by this validation
-milestone.
-
 
 ## Dynamic interpreter placement and process entry
 

@@ -1,8 +1,7 @@
 //! Sparse firmware page-table aperture registry storage and validation.
 //!
-//! Reservation, release, verification, and resolver operations remain in the
-//! NASM paging module and share these Rust-owned statics. Symbol names and row
-//! layout preserve the existing assembly ABI.
+//! Reservation, release, verification, and resolver operations share
+//! these statics.
 
 use core::mem::{offset_of, size_of};
 use core::ptr::read_volatile;
@@ -240,7 +239,7 @@ fn interrupts_enabled() -> bool {
 #[inline(always)]
 fn manifest_hash_address() -> u64 {
     let address: u64;
-    // SAFETY: LEA obtains the existing Rust manifest table address with a
+    // SAFETY: LEA obtains the manifest table address with a
     // supported image-relative relocation. No table memory is dereferenced.
     unsafe {
         core::arch::asm!(
@@ -359,8 +358,7 @@ pub extern "sysv64" fn paging_aperture_check_range(
 
     let (state_ptr, count_ptr, _, rows_ptr) = registry_storage();
     // SAFETY: registry addresses refer to permanent, aligned statics. The
-    // state marker and count are read with volatile semantics like the NASM
-    // reader this function replaces.
+    // state marker and count are read with volatile semantics.
     let state = unsafe { read_volatile(state_ptr) };
     if state == 0 {
         return if unsafe { read_volatile(count_ptr) } == 0 {
@@ -627,8 +625,7 @@ unsafe fn reserve_locked(
         reserved: 0,
     };
     let rows = rows_ptr as *mut PagingApertureRow;
-    // Publish the token before the busy marker as the original NASM writer
-    // did; no reader can accept new rows until the final valid-state store.
+    // Publish the token before the busy marker; no reader can accept new rows until the final valid-state store.
     unsafe {
         core::ptr::write_volatile(token_ptr, capability);
         core::ptr::write_volatile(state_ptr, 2);
@@ -1200,7 +1197,7 @@ const ERROR_VERIFY: u32 = 57;
 /// atomically transition BUILDING to VERIFIED.
 ///
 /// RDI=root-set info, RSI=space info, RDX=space context, RCX=capability.
-/// Returns the PAGING_APERTURE_ERROR_* status used by the existing NASM ABI.
+/// Returns the PAGING_APERTURE_ERROR_* status.
 ///
 /// # Safety
 /// All three pointers must refer to live, aligned records and remain stable

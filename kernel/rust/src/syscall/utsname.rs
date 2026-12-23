@@ -41,7 +41,7 @@ const UTSNAME_TEMPLATE: [[u8; UTSNAME_FIELD_SIZE]; UTSNAME_FIELD_COUNT] = [
 /// System-wide struct utsname storage, initialized to the platform defaults.
 ///
 /// Keep this symbol private to the Rust crate: an exported global in the flat
-/// kernel image would require an unsupported GOTPCREL relocation when Rust
+/// kernel image would require an unsupported GOTPCREL relocation when code
 /// takes its address.
 static mut KERNEL_USER_UTSNAME: [[u8; UTSNAME_FIELD_SIZE]; UTSNAME_FIELD_COUNT] =
     UTSNAME_TEMPLATE;
@@ -103,7 +103,7 @@ pub extern "sysv64" fn kernel_user_set_utsname(frame: &IrqFrame, effective: u64)
     unsafe { kernel_user_utsname_set(field, name as *const u8, length) }
 }
 
-/// Rust-dispatch boundary for sethostname(2) and setdomainname(2).
+/// Dispatch boundary for sethostname(2) and setdomainname(2).
 pub fn set_utsname_dispatch(frame: &IrqFrame) -> i64 {
     kernel_user_set_utsname(
         frame,

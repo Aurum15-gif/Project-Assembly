@@ -1,6 +1,5 @@
 //! Active-root alias-page evidence checks for AP resource initialization.
 //!
-//! The assembly initializer still performs the paging walk and WB cache query.
 //! This module owns the policy applied to each returned PTE/page-walk record.
 
 use crate::cache_policy::CachePolicyInfo;
@@ -89,7 +88,7 @@ pub trait ActiveAliasExtentPlatform {
 /// Walk and validate every 4-KiB alias page before the initializer publishes
 /// either access-registry row or zeroes any resource bytes.
 ///
-/// The debug-stage offsets match the former NASM loop: base, base+1 (PTE
+/// The debug-stage offsets are base, base+1 (PTE
 /// available), base+5 (checking WB), and base+6 (page done).
 pub fn verify_active_alias_extent(
     platform: &mut impl ActiveAliasExtentPlatform,
@@ -248,7 +247,7 @@ impl ActiveAliasExtentPlatform for NativeActiveAliasExtentPlatform {
     }
 
     fn set_debug_stage(&mut self, stage: u32) {
-        // Keep the NASM-owned diagnostic cell RIP-relative to avoid a
+        // Keep the diagnostic cell RIP-relative to avoid a
         // writable-data GOT relocation in the kernel image.
         unsafe {
             core::arch::asm!(
@@ -264,7 +263,7 @@ impl ActiveAliasExtentPlatform for NativeActiveAliasExtentPlatform {
         let effective_flags = result.effective_flags as u32;
         let page_size = result.page_size;
         let leaf_entry = result.leaf_entry;
-        // SAFETY: the initializer serializes these NASM-owned debug cells.
+        // SAFETY: the initializer serializes these debug cells.
         // Explicit RIP-relative stores avoid GOTPCREL references to writable data.
         unsafe {
             core::arch::asm!(
@@ -372,7 +371,7 @@ struct ActiveRootSnapshotValidation {
 /// Preserve the initializer's historical failure classes while validating
 /// the fresh active-root snapshot against its original identity and target.
 ///
-/// Return values map to the existing NASM status labels: alias (1),
+/// Return values map to these status codes: alias (1),
 /// generation changed (2), target-space state (3), malformed context (4).
 fn validate_active_root_snapshot(input: &ActiveRootSnapshotValidation) -> u32 {
     if input.active_info_address == 0
@@ -546,7 +545,7 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_active_root(
         access_virtual_address_bits,
     });
     if status == ACTIVE_ROOT_STATUS_OK {
-        // Keep the NASM-owned diagnostic stage store RIP-relative.
+        // Keep the diagnostic stage store RIP-relative.
         unsafe {
             core::arch::asm!(
                 "mov dword ptr [rip + {cell}], {value:e}",
@@ -1442,8 +1441,8 @@ pub extern "sysv64" fn ap_trampoline_resources_init_validate_caller_stack(
         frame_bytes,
         virtual_address_bits,
     );
-    // Preserve the assembly initializer's stage-specific failure diagnostics
-    // without creating a writable-data GOT relocation for NASM-owned storage.
+    // Keep the initializer's stage-specific failure diagnostics
+    // without creating a writable-data GOT relocation.
     unsafe {
         core::arch::asm!(
             "mov dword ptr [rip + {cell}], {value:e}",
@@ -1854,8 +1853,7 @@ struct AllocatorArraySpans {
     owner_bytes: u64,
 }
 
-/// Validate both allocator ledger arrays before the assembly disjointness
-/// macros or any ledger reader dereference their rows.
+/// Validate both allocator ledger arrays before the disjointness checks or any ledger reader dereferences their rows.
 fn allocator_array_spans(
     free_count: u32,
     free_capacity: u32,
@@ -2133,7 +2131,7 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_backing_arra
         return 0;
     };
 
-    // The existing Rust range validator includes every control/metadata object,
+    // The existing range validator includes every control/metadata object,
     // allocator ledger, paging-space mapping table, caller stack and scratch frame.
     if cache_bytes != 0
         && unsafe {
@@ -2414,8 +2412,7 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_buffer_disjo
 /// # Safety
 /// frame must point to the live initializer scratch frame. All pointer values
 /// and lengths stored there must remain stable for this synchronous check.
-/// Validate both candidate aliases as one operation. The debug stages retain
-/// the former assembly distinction: 71 before stack admission, 72 after the
+/// Validate both candidate aliases as one operation. The debug stages are 71 before stack admission, 72 after the
 /// stack alias passes, and 73 after the CPU-local alias also passes.
 ///
 /// # Safety
@@ -2436,7 +2433,7 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_alias_pair(
     }
 
     // SAFETY: the complete writable frame was validated above; fixed fields
-    // below are filled by the Rust input, extent and paging-space gates.
+    // below are filled by the input, extent and paging-space gates.
     let (stack_alias, local_alias, stack_pages, local_pages) = unsafe {
         (
             read_u64(frame + registry_frame::STACK_ALIAS),
@@ -2762,7 +2759,7 @@ unsafe extern "sysv64" {
     static mut ap_trampoline_resources_init_debug_row_flags: u32;
 }
 
-/// Publish a bounded initializer diagnostic stage using the NASM-owned cell.
+/// Publish a bounded initializer diagnostic stage in its cell.
 ///
 /// # Safety
 /// The global initializer diagnostics are only written while the BSP holds
@@ -3251,7 +3248,7 @@ impl AliasRegistryPlatform for NativeAliasRegistryPlatform {
     }
 
     fn record_owner_check(&mut self, result: u32) {
-        // The diagnostic cell is NASM-owned; use a RIP-relative store so the
+        // Use a RIP-relative store so the
         // flat kernel image does not acquire a writable-data GOT relocation.
         unsafe {
             core::arch::asm!(
@@ -3343,9 +3340,9 @@ fn registry_capacity_preflight(
     }
 }
 
-/// Perform the existing-row scan and capacity admission as one bounded Rust
+/// Perform the existing-row scan and capacity admission as one bounded
 /// operation. A stale allocator epoch rebuilds the registry from two fresh
-/// rows; a current epoch reuses only exact rows found by the Rust scan.
+/// rows; a current epoch reuses only exact rows found by the scan.
 ///
 /// # Safety
 /// The initializer frame, access registry, resource record and allocator remain
@@ -3439,9 +3436,9 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_init_validate_registry_cap
 
 
 
-// AP resource initializer orchestration is Rust-owned. These operation codes
+// These operation codes
 // let the same fail-closed sequence run against deterministic unit-test
-// adapters while the native adapter calls the already-audited Rust helpers.
+// adapters while the native adapter calls the real helpers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(usize)]
 enum InitializerOperation {
@@ -3575,7 +3572,7 @@ unsafe fn initialize_with_platform(
     }
 
     // The local extent byte count is retained in the scratch-frame slot used
-    // by Rust's pairwise alias/backing-storage preflight.
+    // by the pairwise alias/backing-storage preflight.
     let local_pages = unsafe { read_u64(frame + registry_frame::LOCAL_COUNT) };
     let Some(local_extent_bytes) = local_pages.checked_mul(PAGE_SIZE) else {
         return AP_INIT_STATUS_INVALID;
@@ -3866,7 +3863,7 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_initialize(
     let frame = scratch.0.as_mut_ptr() as u64;
     let mut platform = NativeInitializerPlatform;
     // SAFETY: the caller owns the BSP mutation lock and provides the control
-    // pointers; the staged Rust helpers validate each complete record first.
+    // pointers; the staged helpers validate each complete record first.
     unsafe {
         initialize_with_platform(
             &mut platform,
@@ -5301,7 +5298,7 @@ mod tests {
     }
 
     #[test]
-    fn map_transaction_offsets_match_the_136_byte_assembly_abi() {
+    fn map_transaction_offsets_match_the_136_byte_abi() {
         assert_eq!(extent_transaction::STACK_VIRTUAL_BASE, 40);
         assert_eq!(extent_transaction::CPU_LOCAL_VIRTUAL_BASE, 48);
         assert_eq!(extent_transaction::STACK_PAGE_COUNT, 56);

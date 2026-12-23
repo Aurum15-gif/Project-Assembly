@@ -139,7 +139,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn descriptor_classification_preserves_the_assembly_order() {
+    fn descriptor_classification_order() {
         assert_eq!(classify_descriptor(0), Err(ERRNO_EBADF));
         assert_eq!(classify_descriptor(u32::from(fd_table::FD_CONSOLE)), Ok(ReadKind::Console));
         assert_eq!(

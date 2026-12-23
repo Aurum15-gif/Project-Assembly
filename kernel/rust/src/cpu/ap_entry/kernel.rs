@@ -80,7 +80,7 @@ pub unsafe extern "sysv64" fn kernel_ap_entry_rust(
 
     let record = cpu_local as *mut ApCpuLocal;
     // SAFETY: the entry contract guarantees a mapped, aligned ApCpuLocal
-    // record; compile-time layout assertions bind its Rust fields to the
+    // record; compile-time layout assertions bind its fields to the
     // shared trampoline ABI. Volatile writes publish AP-owned identity.
     unsafe {
         ptr::write_volatile(ptr::addr_of_mut!((*record).apic_id), apic_id);

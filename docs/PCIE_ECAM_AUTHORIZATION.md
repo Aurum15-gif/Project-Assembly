@@ -75,7 +75,7 @@ leaves the claim active as a conservative recovery state.
 
 ## Validation
 
-The Rust implementation is tested by `cargo test` in `make check-boot`,
+The implementation is tested by `cargo test` in `make check-boot`,
 and startup behavior by the QEMU boot test (`make boot-test`).
 
 ## Verified read-only ECAM access boundary

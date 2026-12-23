@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the Rust futex_waitv and futex2_wait syscall helpers."""
+"""Exercise the futex_waitv and futex2_wait syscall helpers."""
 from __future__ import annotations
 
 import ctypes as c

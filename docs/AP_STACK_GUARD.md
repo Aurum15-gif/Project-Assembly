@@ -71,8 +71,7 @@ planner and ledger enforcement, registry corruption, safe release, rollback
 retry, and root retirement. The canonical-range, lifecycle-ledger overlap, registry-integrity, and
 guard-conflict predicates, together with the public validator,
 root-retirement cleanup, and reserve/release transaction entry points, are
-called through the native host harness. This exercises the same Rust ABI
-functions and registry storage used by the kernel.
-Native assembly/link, QEMU/OVMF boot, and hardware validation remain required.
+called through the native host harness. This exercises the same functions and registry storage used by the kernel.
+Hardware validation remains required.
 The feature is not called by startup and does not activate an AP or a target
 root.

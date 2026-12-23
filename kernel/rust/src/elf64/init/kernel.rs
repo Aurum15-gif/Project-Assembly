@@ -289,7 +289,7 @@ pub extern "sysv64" fn kernel_elf64_run_init_packed()->u64{
     let fixture_status=unsafe{kernel_elf64_test_dynamic_plan()};
     if fixture_status!=0{return packed_result(failure_status(0x3f0,fixture_status),0);}
     if namespace_empty(){return packed_result(1,0);}
-    // SAFETY: the former CPL3 smoke has exited; BSP owns process state.
+    // SAFETY: the CPL3 smoke has exited; BSP owns process state.
     unsafe{kernel_user_process_reset();}
     crate::syscall::terminal::reset();
 

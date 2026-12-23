@@ -97,16 +97,15 @@ invalidation. A mapping plan may become stale immediately after it is returned.
 
 ## Implementation and validation boundary
 
-The assembly planner walks the existing four- or five-level hierarchy using
+The planner walks the existing four- or five-level hierarchy using
 the trusted read-only resolver. It validates canonicality, leaf-size alignment (4 KiB or 2 MiB),
 MAXPHYADDR, NXE, reserved entry bits, page-table aliases covering an entire
 canonical 4-KiB page, parent permissions, and non-present-slot cleanliness.
 It accepts only absent paths or empty leaf slots. It does not modify the page
 tables, allocator, page-access registry, control registers, or TLB state.
 
-The Rust implementation is tested by `cargo test` in `make check-boot`,
+The implementation is tested by `cargo test` in `make check-boot`,
 and startup behavior by the QEMU boot test (`make boot-test`).
-
 
 ## Follow-on commit stage
 

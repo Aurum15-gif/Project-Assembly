@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install the packages needed for native assembly and UEFI/QEMU validation.
+# Install the packages needed for native builds and UEFI/QEMU validation.
 # Safe by default: package installation only occurs with the explicit --apply flag.
 set -euo pipefail
 
@@ -36,11 +36,11 @@ if [[ "${BOOTSTRAP_IGNORE_INSTALLED:-0}" != 1 ]] \
 fi
 
 if [[ ! -r /etc/debian_version ]] || ! command -v apt-get >/dev/null 2>&1; then
-    printf 'Unsupported package environment. Install NASM, QEMU, OVMF, and LLVM lld using your distribution package manager.\n' >&2
+    printf 'Unsupported package environment. Install QEMU, OVMF, and LLVM lld using your distribution package manager.\n' >&2
     exit 2
 fi
 
-PACKAGES=(make nasm qemu-system-x86 ovmf python3 e2fsprogs)
+PACKAGES=(make qemu-system-x86 ovmf python3 e2fsprogs)
 if [[ "$INCLUDE_DEBIAN_FIXTURE" == 1 ]]; then
     PACKAGES+=(mmdebstrap debian-archive-keyring)
 fi

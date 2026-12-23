@@ -30,7 +30,7 @@ const fn positional_flags_supported(flags: u64) -> bool {
     flags & !RWF_SUPPORTED_MASK == 0
 }
 
-/// Route preadv/pwritev and their v2 forms through Rust.
+/// Route preadv/pwritev and their v2 forms.
 ///
 /// The existing kernel supports the position=-1 preadv2/pwritev2 aliases by
 /// reusing readv/writev. Other positional-vector requests preserve the current
@@ -118,7 +118,7 @@ mod tests {
     }
 
     #[test]
-    fn v2_flag_mask_matches_the_existing_assembly_check() {
+    fn v2_flag_mask_accepts_only_known_flags() {
         assert!(positional_flags_supported(0));
         assert!(positional_flags_supported(RWF_SUPPORTED_MASK));
         assert!(!positional_flags_supported(0x80));

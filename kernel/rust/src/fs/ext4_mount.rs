@@ -1,6 +1,6 @@
 //! Mount builders for the bounded ext4 snapshot (`EXT4_NAMESPACE`).
 //!
-//! Replaced the last of the NASM ext4 namespace. Every entry point
+//! Every entry point
 //! takes `RDI=namespace` and returns `EAX=status`: 0 built, 1 bad geometry,
 //! 2 unreadable or malformed inode, 3 arena capacity, 4 block copy or symlink
 //! read failure, 5 malformed directory or link counts, 6 malformed symlink.

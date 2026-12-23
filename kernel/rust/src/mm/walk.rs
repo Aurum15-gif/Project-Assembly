@@ -1,6 +1,5 @@
 //! Read-only paging inspection: capture of the live paging mode and the
-//! linear-address walker (ported from `paging_capture_context` and
-//! `paging_walk_virtual` in `kernel/mm/paging.asm`).
+//! linear-address walker.
 //!
 //! The walker resolves each physical table page through a trusted resolver
 //! (RDI = table, RSI = cookie -> canonical, page-aligned alias or zero) and

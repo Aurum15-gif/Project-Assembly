@@ -75,7 +75,7 @@ fn inventory(
             return Err(ROOT_SET);
         }
     }
-    // The assembly ABI checks the entire table capacity for storage aliases,
+    // The ABI checks the entire table capacity for storage aliases,
     // but only the populated prefix when validating each PAGING_INFO.
     let used = Region::array::<PagingRootDescriptor>(set.roots_pointer, set.count).ok_or(ROOT_SET)?;
     Ok([header, ctx, cache, used])

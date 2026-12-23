@@ -27,7 +27,7 @@ static mut HOST_KERNEL_USER_IOPRIO: u32 = 0;
 #[cfg(target_os = "none")]
 fn current_priority_pointer() -> *mut u32 {
     let address: u64;
-    // SAFETY: RIP-relative LEA obtains the NASM-owned per-process state address
+    // SAFETY: RIP-relative LEA obtains the per-process state address
     // without introducing a GOT relocation into the flat kernel image.
     unsafe {
         core::arch::asm!(

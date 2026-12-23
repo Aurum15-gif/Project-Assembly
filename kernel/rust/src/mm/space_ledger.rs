@@ -1,11 +1,9 @@
-//! Paging-space initialization and mapping-ledger validation (ported from
-//! `paging_space_init` and `paging_space_validate_ledger` in
-//! `kernel/mm/paging_space.asm`).
+//! Paging-space initialization and mapping-ledger validation.
 //!
 //! A paging space describes one inactive, kernel-owned root and a bounded
 //! ledger of verified 4-KiB mappings in it: sorted, non-overlapping, canonical,
 //! page-aligned and inside the physical width. Both exports are naked shims
-//! that preserve every register except RAX, as the NASM did for its callers.
+//! that preserve every register except RAX.
 
 use core::mem::size_of;
 
@@ -126,7 +124,7 @@ pub trait InitPlatform {
     fn interrupts_enabled(&self) -> bool;
     fn owner_valid(&mut self, validator: u64, physical: u64, owner: u32, cookie: u64) -> bool;
     fn lock_try_acquire(&mut self) -> bool;
-    /// Store zero to the global mutation lock word (the NASM released it so).
+    /// Store zero to the global mutation lock word.
     fn lock_clear(&mut self);
 }
 

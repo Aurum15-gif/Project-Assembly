@@ -1,5 +1,4 @@
-//! The UEFI identity-map table resolver (ported from
-//! `paging_resolve_uefi_identity` in `kernel/mm/paging.asm`).
+//! The UEFI identity-map table resolver.
 //!
 //! Resolves a physical page-table page to its virtual alias through the
 //! inherited UEFI x64 boot-time identity map. The page must lie entirely in

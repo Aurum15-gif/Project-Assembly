@@ -1,5 +1,4 @@
-//! The direct-map page-table resolver (ported from `direct_map_resolve_table`
-//! in `kernel/mm/direct_map.asm`).
+//! The direct-map page-table resolver.
 //!
 //! Same ABI as the UEFI identity resolver, for walking the kernel root after
 //! the CR3 handoff. It refuses unless the context is valid, the install

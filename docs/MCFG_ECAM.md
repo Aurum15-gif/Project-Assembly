@@ -36,9 +36,7 @@ existing legacy CF8/CFC scan remains the only active PCI configuration-space
 scan. Before ECAM access can be enabled, a separate backend must prove an
 appropriate UC MMIO mapping, address-width constraints, and resource ownership.
 
-Native assembly/link, QEMU /
-OVMF boot, and target-hardware validation are still required.
-
+Target-hardware validation is still required.
 
 ## ECAM address calculation — Milestone 61
 
@@ -61,7 +59,6 @@ physical address and is not called by startup.
 The next ECAM milestone must establish a verified uncached mapping, check the
 CPU physical-address width, provide a safe MMIO access backend, and coordinate
 resource ownership before this calculation can be used for hardware access.
-
 
 ## CPU physical-address-width validation — Milestone 62
 
@@ -129,6 +126,3 @@ still combine this result with the MAXPHYADDR/PAT[3]=UC preflight, serialize
 resource claims, install the mapping in a controlled inactive root, and verify
 the final translations before any ECAM read is permitted. The function is not
 called during startup.
-
-Native assembly/link and QEMU/OVMF boot
-remain required before treating the assembly behavior as verified.

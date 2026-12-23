@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the Rust lseek syscall implementation through the native harness."""
+"""Exercise the lseek syscall implementation through the native harness."""
 from __future__ import annotations
 
 import ctypes as c

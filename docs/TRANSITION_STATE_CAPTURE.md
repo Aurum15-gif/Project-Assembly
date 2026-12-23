@@ -72,7 +72,6 @@ captured paging mode, PCID semantics, segment bases, descriptor state, TSS
 pointers, and remaining post-switch references against the candidate page
 tables before any CR3 activation work is considered.
 
-
 ## M147 candidate-root continuity check
 
 `address_space_build_verify_transition_state(RDI=ADDRESS_SPACE_BUILD_CONTEXT *,
@@ -103,7 +102,6 @@ bases, or validate fresh CR3/CR4/EFER state. It is not called by startup and is
 not folded into the activation READY report. Passing it is not permission to
 load CR3.
 
-
 ## M148 descriptor-content and handler verification
 
 `address_space_build_verify_descriptor_state(RDI=ADDRESS_SPACE_BUILD_CONTEXT *,
@@ -128,10 +126,7 @@ checks the concrete descriptor contents and their candidate-root reachability.
   read-only/executable code.
 
 This remains a software audit. It is not called by startup or the activation
-READY path, does not alter GDT/IDT/TR/TSS state, and does not switch CR3. The
-native build validates assembly/linking; hosted source tests validate the
-contract. The QEMU startup path does not invoke this audit routine.
-
+READY path, does not alter GDT/IDT/TR/TSS state, and does not switch CR3. The QEMU startup path does not invoke this audit routine.
 
 ## M150 paging-mode and segment-base consistency verification
 
@@ -163,7 +158,6 @@ range check. Both routines remain standalone: startup and the activation READY
 path do not call them. This is a software consistency check, not a transition
 execution test or permission to load CR3. NMI/MCE behavior and a closed-world
 inventory of every segment-relative reference remain separate requirements.
-
 
 ## M151 live PAT/MTRR and effective-WB continuity check
 

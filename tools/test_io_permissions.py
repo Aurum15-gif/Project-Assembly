@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the Rust iopl/ioperm syscall adapters through the native harness."""
+"""Exercise the iopl/ioperm syscall adapters through the native harness."""
 from __future__ import annotations
 
 import ctypes as c

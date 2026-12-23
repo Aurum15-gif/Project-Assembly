@@ -99,16 +99,5 @@ activated.
 
 ## Validation limits
 
-The Rust implementation is tested by `cargo test` in `make check-boot`,
+The implementation is tested by `cargo test` in `make check-boot`,
 and startup behavior by the QEMU boot test (`make boot-test`).
-
-M175 passed GitHub Actions PR run
-[#48930577909](https://github.com/Aurum15-gif/Project-Rust/actions/runs/48930577909)
-and push run
-[#48930394877](https://github.com/Aurum15-gif/Project-Rust/actions/runs/48930394877)
-on head `ef8588c4b39fb5bf349741074125947d6edabec9`. Both runs passed all 17
-native-validation steps, including NASM assembly/link, QEMU/OVMF boot with the
-complete inactive address-space build/seal marker, NMI, machine-check, and
-double-fault/IST1 delivery. M175 was merged to `main` at
-`c53b4a5bf49bb0b4bef2d50f31b8769cd385866b`. This is virtual-machine
-validation; physical-hardware qualification and activation remain outstanding.

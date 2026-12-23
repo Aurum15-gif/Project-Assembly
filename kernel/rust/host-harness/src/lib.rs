@@ -1,7 +1,6 @@
 //! Host build of self-contained kernel modules for the Python tests.
-//! The `#[no_mangle]` kernel ABI functions are exported unchanged, from a
-//! shared library (cdylib) and from a static archive that native tests link
-//! with NASM objects that still call them.
+//! The `#[no_mangle]` kernel ABI functions are exported unchanged
+//! from a shared library (cdylib).
 
 #![no_std]
 
@@ -475,7 +474,7 @@ pub unsafe extern "sysv64" fn ext4_inode_map_block(inode: *const u8, logical: u6
             core::ptr::read_volatile(core::ptr::addr_of!(ext4_block_size)),
         )
     };
-    // SAFETY: forwarded to the same Rust mapper used by the kernel shim.
+    // SAFETY: forwarded to the same mapper used by the kernel shim.
     unsafe {
         ext4_extents::ext4_map_extent_block(
             inode,
@@ -540,8 +539,7 @@ pub extern "sysv64" fn kernel_user_caps_store(effective: u64, permitted: u64) {
     }
 }
 
-// Check the two caller-saved registers still used by NASM after permission
-// checks. Keep the probes out of the kernel and export them from the cdylib.
+// Check the two caller-saved registers that the callers use after permission checks. Keep the probes out of the kernel and export them from the cdylib.
 macro_rules! permission_probe {
     ($name:ident, $target:ident, $($arg:ident: $ty:ty),+) => {
         /// # Safety
@@ -667,7 +665,7 @@ pub extern "sysv64" fn paging_global_lock_is_owned() -> u32 {
 }
 
 
-// Deterministic host substitutes for the assembly/platform calls used by the
+// Deterministic host substitutes for the platform calls used by the
 // AP guard reservation and release entry points. These symbols exist only in
 // this harness; the kernel resolves them from the paging and aperture modules.
 #[no_mangle]
@@ -708,7 +706,7 @@ pub static mut page_allocator_host_cache_policy_length: u64 = 0;
 #[no_mangle]
 pub extern "sysv64" fn paging_global_lock_try_acquire() -> u32 {
     // SAFETY: host tests serialize these compatibility controls. The actual
-    // ownership decision and publication still use the Rust AtomicU64 lock.
+    // ownership decision and publication still use the AtomicU64 lock.
     unsafe {
         let available = core::ptr::read_volatile(core::ptr::addr_of!(paging_guard_host_lock_available));
         let owned = core::ptr::read_volatile(core::ptr::addr_of!(paging_guard_host_lock_owned));
@@ -925,7 +923,7 @@ pub extern "sysv64" fn paging_space_checked_table_resolver(_table: u64, _context
 
 
 // The aperture-registry host fixture supplies the manifest-hash identity
-// symbol that production receives from the Rust mm::manifest module.
+// symbol that production receives from the mm::manifest module.
 #[repr(C, align(64))]
 pub struct HostApertureManifestHash(pub [u64; 65_536]);
 
@@ -937,7 +935,7 @@ pub static mut paging_alias_manifest_hash: HostApertureManifestHash =
 pub mod aperture_registry;
 
 
-// Host controls for the Rust sparse-aperture reservation transaction.
+// Host controls for the sparse-aperture reservation transaction.
 #[no_mangle]
 pub static mut paging_aperture_host_if_enabled: u32 = 0;
 #[no_mangle]
@@ -1005,7 +1003,7 @@ pub extern "sysv64" fn paging_alias_manifest_find(_page: u64) -> HostApertureMan
 }
 
 
-// Host fixtures for the Rust direct-map plan and resolver calls.
+// Host fixtures for the direct-map plan and resolver calls.
 #[no_mangle]
 pub static mut page_allocator_host_direct_plan_status: u32 = 0;
 #[no_mangle]
@@ -1059,8 +1057,8 @@ pub extern "sysv64" fn paging_smp_reclamation_allowed() -> u32 {
 }
 
 
-// Host fixtures for the Rust inactive-root bootstrap. The actual page-access
-// registry, allocator and zeroing code remain Rust; only privileged root-set
+// Host fixtures for the inactive-root bootstrap. The actual page-access
+// registry, allocator and zeroing code are the real ones; only privileged root-set
 // and current-CPU paging services are replaced by deterministic host shims.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -1252,9 +1250,9 @@ pub extern "sysv64" fn paging_space_init(
 }
 
 
-// Deterministic host paging-space services used by the Rust inactive-mapping
+// Deterministic host paging-space services used by the inactive-mapping
 // smoke. The allocator, owner ledger, table callbacks, access registry and
-// alias verification are real Rust; only page-table planning/publication and
+// alias verification are real; only page-table planning/publication and
 // target-root PTE walks are represented by the bounded HostMappingLeaf array.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -1389,7 +1387,7 @@ pub extern "sysv64" fn paging_commit_map_full(
     plan_address: u64,
     allocation_address: u64,
 ) -> u32 {
-    // SAFETY: the Rust smoke provides validated stack contexts and a fresh
+    // SAFETY: the smoke provides validated stack contexts and a fresh
     // planner snapshot. The host model serializes all simulated PTE writes.
     unsafe {
         let calls = core::ptr::addr_of_mut!(page_allocator_host_mapping_commit_calls);

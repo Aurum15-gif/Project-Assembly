@@ -10,7 +10,7 @@ or device-MMIO access.
 
 The current planner has a credible **immediate BSP identity-map footprint** for
 the resources enumerated below. That finding is not sufficient to authorize a
-switch: there is no transition trampoline/assembly boundary, no runtime
+switch: there is no transition trampoline, no runtime
 pre-switch translation walk of the actual live RIP/RSP and descriptor state,
 and no post-switch recovery path if the new root is incomplete.
 
@@ -49,7 +49,6 @@ This remains capture only. It does not interpret PCID/no-flush semantics,
 validate the captured paging mode, prove FS/GS base mappings, or participate
 in startup. It is not sufficient to authorize a switch.
 
-
 ## M147 candidate-root range verification
 
 M147 adds the standalone
@@ -65,7 +64,6 @@ not inspect the descriptor bytes, TSS contents or IST stack extents, verify the
 256 IDT gate targets, validate FS/GS MSR bases, or close every external
 pointer. The routine is not called from startup or the activation READY path.
 
-
 ## M148 GDT/IDT/TSS content audit
 
 M148 adds `address_space_build_verify_descriptor_state`, which composes the
@@ -77,9 +75,7 @@ kernel selectors, the fixed 40-byte GDT and 4096-byte IDT layout, TSS reserved
 fields and I/O-map base, full 16-KiB RSP0/IST1/2/3 stacks, and the exact IST
 assignment of the three catastrophic exception vectors.
 
-This routine is not invoked by startup or the activation READY path. Native
-assembly and source-contract tests validate its build and structural policy;
-the existing QEMU boot still runs the prior startup path and does not execute
+This routine is not invoked by startup or the activation READY path. The existing QEMU boot still runs the prior startup path and does not execute
 the verifier. This is not a CR3 activation proof.
 
 ## M150 CPU-mode and segment-base verifier
@@ -97,8 +93,6 @@ The M148 descriptor audit composes M150 after the M147 live-range verifier.
 These remain standalone software audits, not startup or READY-path calls.
 They do not close every offset-based segment reference, nor do they provide
 runtime proof across a CR3 transition.
-
-
 
 ## M150 CPU-mode and segment-base verifier
 
@@ -148,8 +142,6 @@ inventory remain outstanding gates.
   pointer that may be dereferenced after a future switch is within the planned
   ranges. A closed-world live-reference inventory is still required.
 
-
-
 ## M151 live PAT/MTRR and effective-WB continuity check
 
 Before each candidate-root range walk, the shared range verifier requires
@@ -176,7 +168,7 @@ unchanged.
 
 ## Required gates before any CR3 write
 
-1. Define a single assembly transition stub with a fixed ABI and a documented
+1. Define a single transition stub with a fixed ABI and a documented
    no-return/failure strategy. It must execute from a page mapped identically
    in both roots and switch to a stack mapped by the candidate before any
    candidate-only reference is used.
@@ -208,7 +200,6 @@ UEFI root remains in use. The existing READY report is only a software
 precondition seal for an inactive root; it is not a certificate that the live
 machine state and all future references are continuous across a CR3 change.
 
-
 ## M152 NMI/double-fault/machine-check fault-path audit
 
 M152 adds `address_space_build_verify_fault_path`. It composes the M148
@@ -230,7 +221,6 @@ check banks, implement nested-NMI/recoverable-MCE behavior, or set up AP-local
 TSS/IST resources. The API is not invoked by startup or activation READY; no
 CR3 switch or hardware fault injection was performed.
 
-
 ## M153 QEMU NMI delivery smoke test
 
 M153 adds a vector-2-specific diagnostic message in the fatal dispatcher and
@@ -246,7 +236,6 @@ double-fault or machine-check injection test and is not physical-hardware
 validation. The candidate-root fault-path verifier remains opt-in and is not
 called during startup or by the normal QEMU NMI run; no CR3 transition occurs.
 
-
 ## M154 QEMU machine-check delivery smoke test
 
 M154 adds a vector-18 fatal diagnostic and extends the candidate fault-path
@@ -261,7 +250,6 @@ path, not a physical hardware event. It does not decode machine-check banks or
 recover. The test does not enable MCE or write CR4/MSRs during normal startup;
 the emulator's supported CPU/firmware state must accept the injection.
 Candidate-root verification remains opt-in and no CR3 switch occurs.
-
 
 ## M155 generation-sealed transition precondition snapshot
 
@@ -287,17 +275,6 @@ call it. It does not change CR0/CR3/CR4, MSRs, paging structures, TLB state,
 descriptor registers, or interrupt state; IF must already be clear. It does not
 load CR3.
 
-
-M155 integration validation passed in GitHub Actions run 401 (run ID
-48887127067), including the generation-snapshot structural audit, native
-assembly/link, normal QEMU/OVMF boot, and separate QEMU NMI/MCE delivery checks.
-The exception-delivery harnesses accept either the completed identity-map plan
-marker or the kernel's explicit identity-map-plan-unavailable marker, because
-that inactive plan is not a prerequisite for exercising the installed exception
-handlers after READY. The normal boot gate remains stricter and still requires
-the completed identity-map plan marker.
-
-
 ## M156 vector-8 diagnostic continuity
 
 M156 adds a double-fault-only serial marker to the fatal dispatcher and extends
@@ -310,8 +287,6 @@ The marker is intended to identify vector-8 delivery in a future isolated
 QEMU test. M156 does not itself inject a double fault; normal startup and
 activation remain unchanged. The verifier remains opt-in and no CR3 transition
 occurs.
-
-
 
 ## M157 QEMU double-fault / IST1 delivery test
 
@@ -331,16 +306,7 @@ trigger, CR3 transition, or paging-structure mutation is added. The GDB socket
 is private to the test run. Physical-hardware delivery and recovery remain
 outside the scope.
 
-
 ## M159 activation-readiness integration
-
-CI validation: run #510, attempt 2 (run ID 48894077805) passed all 18
-workflow steps on branch-head commit 71b0032fec98e42c1a98722b29c618764165adc9.
-Native NASM assembly/link and all source/ABI/host suites passed. Ordinary
-OVMF/QEMU boot and separate NMI/MCE/#DF delivery tests also passed. The
-activation-readiness function itself is not called by normal startup, so this
-does not claim a live candidate-root invocation or CR3 transition.
-
 
 The aggregate transition-precondition verifier is now called from
 `address_space_build_prepare_activation` after the independent boot-mapping
@@ -359,7 +325,6 @@ continues to mean that software preconditions passed and that PCID 0 requires a
 future flushing CR3 load; it is not evidence of an executed address-space
 transition.
 
-
 ## M160 fatal exception-path dependency composition
 
 M160 makes the generation-sealed transition-precondition gate call
@@ -375,14 +340,6 @@ This makes the exception-delivery dependency chain part of activation READY,
 rather than leaving M152 as an unrelated standalone audit. Errors fail closed
 before `paging_space_seal_for_activation`; startup remains disconnected and
 there is still no CR3 write, page-table mutation, or TLB operation.
-
-M160 CI validation: run #539 (run ID 48895441477) passed all 18 workflow
-steps, including native assembly/link, ordinary OVMF/QEMU boot, and separate
-NMI/MCE/double-fault delivery tests. The new aggregate fault-path call is
-assembled and source-contract tested. The activation-readiness API is not
-invoked by startup, so no live candidate-root gate invocation or CR3 switch is
-claimed.
-
 
 ## M176 startup activation-readiness integration
 
@@ -402,16 +359,11 @@ private GDT is loaded; code/data descriptor accessed bits are set in the GDT
 images in advance; and the range walker reloads effective PTE flags after
 leaf-size inspection before testing writable/NX properties.
 
-GitHub Actions run #1096 (run ID `48997775468`) passed native assembly/link,
-OVMF/QEMU readiness boot, NMI/vector-2, machine-check/vector-18,
-double-fault/vector-8 through IST1, and final required-outcome enforcement.
-
 The result is still only a software readiness proof. No candidate-root CR3
 load, TLB invalidation, PCID transition, AP startup, SMP transition, or
 physical-hardware activation is performed. PCID 0 and a flushing CR3 load are
 required for a future activation; the actual transition trampoline and
 post-switch recovery design remain separate work.
-
 
 ## M179–M181 BSP root handoff and post-switch checks
 

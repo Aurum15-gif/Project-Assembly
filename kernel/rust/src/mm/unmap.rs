@@ -1,5 +1,4 @@
-//! One-page unmap for a private, never-activated address space (ported from
-//! `kernel/mm/paging_unmap.asm`).
+//! One-page unmap for a private, never-activated address space.
 //!
 //! The target root must be inactive, exclusive, unsealed and never activated.
 //! The routine clears one verified 4-KiB PTE, prunes only empty intermediate

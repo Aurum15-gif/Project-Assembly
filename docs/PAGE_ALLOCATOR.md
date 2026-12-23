@@ -7,11 +7,10 @@ usable-memory plan. It copies free extents into kernel-owned BSS tables and
 starts with an empty owner ledger. It uses extent records rather than a bitmap:
 each free or owned row describes a contiguous run of pages.
 
-The implementation is Rust in `kernel/rust/src/mm/allocator_init.rs`,
+The implementation is in `kernel/rust/src/mm/allocator_init.rs`,
 `allocator_claim.rs`, `allocator_owner_validation.rs`,
 `allocator_mapping.rs` and `allocator_tables.rs`. The shared record and
-constant ABI remains in `kernel/rust/src/mm/allocator_claim.rs`. The retired
-`kernel/mm/page_allocator.asm` module is no longer assembled or linked.
+constant ABI remains in `kernel/rust/src/mm/allocator_claim.rs`.
 
 ## Bounded ABI
 
@@ -91,7 +90,7 @@ alone never grants permission to dereference the physical address.
 
 ## Allocator runtime smoke
 
-Startup calls the Rust `page_allocator_runtime_smoke` after allocator
+Startup calls the `page_allocator_runtime_smoke` after allocator
 initialization with interrupts disabled. It takes the shared mutation lock and
 exercises the real allocator APIs against the initialized free list:
 
@@ -124,7 +123,7 @@ registry to the allocator's current generation.
 
 ## Four-page inactive mapping and unmap smoke
 
-The Rust `page_allocator_inactive_mapping_smoke` exercises the existing
+The `page_allocator_inactive_mapping_smoke` exercises the existing
 planner, full commit, address-space ledger and checked unmap APIs against that
 empty inactive root. It claims one contiguous four-page
 `PAGE_OWNER_GENERIC` data extent. It maps the first two pages as user

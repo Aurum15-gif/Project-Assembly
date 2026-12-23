@@ -89,14 +89,8 @@ Read this file at the start of every task. Follow the owner's decisions in
 - `STATUS.md` is the only work list: what exists, what is being built now
   and what still needs to be built, in order, each with the test that
   decides it. There are no milestone numbers.
-- **Current priority: the Rust port** (owner decision, December 2026). All
-  NASM code is rewritten in Rust, in the order of the "Still assembly" table
-  in `STATUS.md`, before other new work. See also the Languages section of
-  `docs/VISION.md`.
-- Do not write new kernel features in NASM. New code is Rust.
-- After the port, work on the first unfinished item under "Still to build"
-  in `STATUS.md` (next: a Debian userland booting to a login shell,
-  `make debian-test`).
+- All code is Rust (see the Languages section of `docs/VISION.md`).
+- Work on the first unfinished item under "Still to build" in `STATUS.md`.
 - **Do not add more error-only syscall stubs.** Implement the real filesystem,
   process, signal, and thread behavior needed by the Debian login test.
 - Do not treat an open PR or a source-level stub as finished work. An item
@@ -116,7 +110,7 @@ Read this file at the start of every task. Follow the owner's decisions in
   Test the real code through Rust `cargo test`, the native harness
   (`tools/rust_harness.py`), executable fixtures, or QEMU.
 - Do not build or test locally before pushing, and do not install
-  toolchains (NASM, Rust, QEMU, OVMF) to reproduce CI. GitHub Actions selects affected
+  toolchains (Rust, QEMU, OVMF) to reproduce CI. GitHub Actions selects affected
   checks for each PR head; pre-checking the same thing is redundant. Push and
   let Actions validate. Reproduce a failure locally only when the Actions logs
   do not explain it.
@@ -131,7 +125,7 @@ Read this file at the start of every task. Follow the owner's decisions in
 
 - `boot/` — UEFI bootloader and boot information block.
 - `kernel/` — kernel entry, memory management, firmware discovery, bus,
-  processor, syscall, and other kernel subsystems (Rust, in `kernel/rust/`).
+  processor, syscall, and other kernel subsystems (in `kernel/rust/`).
 - `kernel/rust/` — the Rust kernel crate.
 - `tools/` — build and source audits, native harness tests, test images, and
   QEMU tests.
@@ -149,8 +143,7 @@ Read this file at the start of every task. Follow the owner's decisions in
 - A subsystem contract or externally visible behavior → update its relevant
   document in `docs/`.
 - Something added, finished or found missing → update `STATUS.md` in the
-  same PR (for a port, remove the file's row from the "Still assembly"
-  table and add it to "Already Rust"). Keep it a list of facts, not a
+  same PR. Keep it a list of facts, not a
   history: no dates, PR numbers or per-change notes.
 - Do not use milestone numbers (`M123`) anywhere: not in branch names, PR
   titles, commit messages, docs or code comments. When you edit text that
@@ -162,7 +155,7 @@ Read this file at the start of every task. Follow the owner's decisions in
   return it from an allocator, even if firmware reports it as usable.
 - UEFI/QEMU memory maps vary. Treat firmware data as untrusted; do not assume a
   fixed memory layout.
-- Assembly in Rust files must live in an executable section (`.text`).
+- `global_asm!` code must live in an executable section (`.text`).
 - Preserve the SysV ABI, including callee-saved registers and 16-byte stack
   alignment before every `call`.
 - When a QEMU test fails, inspect its serial log and distinguish expected
@@ -211,13 +204,14 @@ Read this file at the start of every task. Follow the owner's decisions in
   only when the change is knowingly incomplete or temporarily broken.
 - Fill in the PR template. Describe the behavior change, tests actually run,
   and any validation limitations. Title PRs with a plain description of
-  the change (for example, `Port paging_commit to Rust`).
+  the change (for example, `Send IPv6 packets`).
 - Use GitHub's native auto-merge; do not install a custom PR-merge workflow.
   Enable squash auto-merge on each ready, non-draft PR and let GitHub enforce
   the required exact-head checks and approvals before merging.
+
 ### Finish open PRs before starting new ones (mandatory)
 
-Almost every port edits the same shared files (`syscall/dispatch.rs`,
+Almost every change edits the same shared files (`syscall/dispatch.rs`,
 `syscall/nr.rs`, `syscall/mod.rs`, `host-harness/src/lib.rs`,
 `Makefile`, `STATUS.md`). Parallel
 PRs therefore always conflict: as soon as one merges, the others become
@@ -271,7 +265,7 @@ The kernel is built once; the source checks and the emulator tests
 job, which `main` requires, fails unless every selected step passed. The jobs
 select affected steps from the full PR diff or
 pre-push tree. Report skipped steps as skipped, even if the enclosing job
-succeeds. When selected, the jobs install missing NASM, Rust, QEMU, OVMF, and
+succeeds. When selected, the jobs install missing Rust, QEMU, OVMF, and
 filesystem tools with the guarded `tools/bootstrap_toolchain.sh` script. Never
 report the build or QEMU tests as passing unless the exact PR-head checks
 passed. If a hosted job remains queued, inspect its Actions status and

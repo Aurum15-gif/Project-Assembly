@@ -2,7 +2,7 @@
 """Reference and source-contract tests for AP stack guard reservations.
 
 These tests do not alter real page tables. They specify virtual-range policy
-and exercise the Rust ABI implementations through the native host harness.
+and exercise the ABI implementations through the native host harness.
 """
 from __future__ import annotations
 

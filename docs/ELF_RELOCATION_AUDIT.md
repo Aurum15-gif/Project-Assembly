@@ -39,8 +39,7 @@ used by LLD for this project; unsupported metadata fails closed.
 ## Validation boundary
 
 Synthetic ELF fixtures exercise accepted relocation records and malformed
-metadata rejection. These tests validate the Python parser, not the NASM source
-or the actual linked project image. A successful audit is not a runtime
+metadata rejection. These tests validate the Python parser, not the actual linked project image. A successful audit is not a runtime
 relocator and does not replace a native build, a QEMU/OVMF boot, or hardware
 validation at multiple load addresses.
 
@@ -64,8 +63,7 @@ extended symbol indices, missing section-name tables, and truncated program
 header tables. The focused relocation suite now contains 22 tests.
 
 These checks harden the parser against malformed ELF metadata; they do not
-replace native assembly, linker output inspection, or UEFI/QEMU execution.
-
+replace a native build, linker output inspection, or UEFI/QEMU execution.
 
 ## Milestone 54 — ELF symbol binding boundary validation
 

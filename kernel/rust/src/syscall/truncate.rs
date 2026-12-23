@@ -155,8 +155,7 @@ unsafe fn resize(row: u64, size: usize) -> i64 {
     }
 }
 
-/// Linux truncate(path, length). The lookup follows the final symlink just
-/// as the former syscall path did, and permissions are checked before resize.
+/// Linux truncate(path, length). The lookup follows the final symlink, and permissions are checked before resize.
 #[no_mangle]
 pub extern "sysv64" fn kernel_user_truncate(path: u64, length: u64) -> i64 {
     let size = match checked_size(length) {

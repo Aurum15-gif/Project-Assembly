@@ -96,7 +96,7 @@ pub fn clock_snapshot() -> (u64, u64, u64) {
     }
 }
 
-/// Rust syscall-dispatch entry for the Linux clock/time family.
+/// Syscall-dispatch entry for the Linux clock/time family.
 #[no_mangle]
 pub extern "sysv64" fn kernel_user_clock_dispatch(frame: &IrqFrame) -> i64 {
     let (base, hz, _) = clock_snapshot();

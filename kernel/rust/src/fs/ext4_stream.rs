@@ -104,7 +104,7 @@ pub(crate) unsafe fn directory_metadata(row: u64) -> Option<(u32, u64)> {
 }
 
 /// # Safety
-/// Same as ext4_user_directory_record. Rust callers use the body directly
+/// Same as ext4_user_directory_record. Callers use the body directly
 /// because the compiler already tracks the SysV caller-saved registers.
 pub(crate) unsafe extern "sysv64" fn record(row: u64, cookie: u64) -> u64 {
     let state = walk();

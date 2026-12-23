@@ -1,5 +1,5 @@
 //! Publishes one already-planned 4-KiB leaf into an existing page-table path
-//! of an inactive root (ported from `kernel/mm/paging_commit.asm`).
+//! of an inactive root.
 //!
 //! The caller passes a commit context and its own snapshot of the plan. The
 //! commit refuses the active root and IF=1, takes the global mutation lock

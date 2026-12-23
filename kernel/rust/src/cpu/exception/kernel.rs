@@ -54,7 +54,7 @@ impl Events for Kernel {
     #[inline(always)]
     fn user_call(&mut self) -> u32 {
         // SAFETY: the handler validates the interrupted state before editing
-        // the live frame. No Rust reference to the frame spans this call.
+        // the live frame. No reference to the frame spans this call.
         unsafe { kernel_user_exit_handler(self.frame) }
     }
     #[inline(always)]

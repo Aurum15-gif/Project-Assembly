@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise positional vectored syscall routing through the Rust host dispatcher."""
+"""Exercise positional vectored syscall routing through the host dispatcher."""
 from __future__ import annotations
 
 import ctypes as c
@@ -141,7 +141,7 @@ class PositionalVectorSyscallTests(unittest.TestCase):
             EOPNOTSUPP,
         )
 
-    def test_positional_offset_and_descriptor_error_precedence_matches_assembly(self) -> None:
+    def test_positional_offset_and_descriptor_error_precedence(self) -> None:
         self.assertEqual(self.call(PREADV, 90, offset_low=U64_MAX), EINVAL)
         self.assertEqual(self.call(PWRITEV, 90, offset_low=U64_MAX), EINVAL)
         self.assertEqual(self.call(PREADV, 90, offset_low=0), EBADF)

@@ -537,7 +537,7 @@ pub extern "sysv64" fn kernel_user_pipe_create_compat(fds_address: u64, flags: u
     create_pipe(fds_address, flags)
 }
 
-/// SysV adapter for the assembly read syscall handler.
+/// SysV adapter for the read syscall handler.
 #[cfg(not(test))]
 #[no_mangle]
 pub unsafe extern "sysv64" fn kernel_user_pipe_read_compat(frame: *mut IrqFrame) -> u32 {
@@ -551,7 +551,7 @@ pub unsafe extern "sysv64" fn kernel_user_pipe_read_compat(frame: *mut IrqFrame)
     0
 }
 
-/// SysV adapter for the assembly write syscall handler.
+/// SysV adapter for the write syscall handler.
 #[cfg(not(test))]
 #[no_mangle]
 pub unsafe extern "sysv64" fn kernel_user_pipe_write_compat(frame: *mut IrqFrame) -> u32 {

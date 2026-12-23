@@ -1,5 +1,5 @@
 ## Summary
-<!-- What changed and why. Title it with a plain description, e.g. "Port paging_commit to Rust". -->
+<!-- What changed and why. Title it with a plain description, e.g. "Send IPv6 packets". -->
 
 ## Validation
 <!-- Agents do not run checks locally; GitHub Actions validates every PR head.

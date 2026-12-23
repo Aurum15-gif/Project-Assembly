@@ -8,7 +8,7 @@ pub const PAGING_COMMIT_CONTEXT_VALID: u32 = 1 << 0;
 pub const PAGING_ERROR_COMMIT_CONTEXT: u32 = 22;
 pub const PAGING_ERROR_COMMIT_POLICY: u32 = 26;
 pub const PAGING_ROOT_FLAG_RETIRING: u32 = 1 << 4;
-/// Sizes of NASM records that Rust only bounds-checks.
+/// Sizes of records that are only bounds-checked here.
 pub const MMIO_REGISTRY_INFO_SIZE: usize = 40;
 pub const MMIO_REGISTRY_HANDLE_SIZE: usize = 24;
 

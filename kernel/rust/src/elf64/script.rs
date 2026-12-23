@@ -221,7 +221,7 @@ fn script_buffer_pointer() -> *mut u8 {
     unsafe { core::ptr::addr_of_mut!(kernel_init_script).cast::<u8>() }
 }
 
-/// Preserve the NASM entry ABI: RDI points to an EXT4_NODE snapshot row;
+/// ABI: RDI points to an EXT4_NODE snapshot row;
 /// EAX is zero for a non-script or valid script, and ENOEXEC for an invalid
 /// or truncated interpreter path.
 ///
@@ -292,7 +292,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ext4_node_prefix_matches_the_nasm_row_layout() {
+    fn ext4_node_prefix_matches_the_row_layout() {
         assert_eq!(core::mem::size_of::<Ext4NodePrefix>(), 40);
         assert_eq!(core::mem::offset_of!(Ext4NodePrefix, size), 20);
         assert_eq!(core::mem::offset_of!(Ext4NodePrefix, data), 32);

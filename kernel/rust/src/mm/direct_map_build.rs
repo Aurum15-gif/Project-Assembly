@@ -1,5 +1,4 @@
-//! Prospective direct-map layout planning (ported from
-//! `direct_map_plan_build` in `kernel/mm/direct_map.asm`).
+//! Prospective direct-map layout planning.
 //!
 //! The plan covers allocator-managed write-back-eligible RAM only. It never
 //! maps, dereferences or zeroes physical memory: the returned virtual

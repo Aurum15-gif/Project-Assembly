@@ -26,7 +26,7 @@ static mut kernel_user_group_count: u32 = 0;
 macro_rules! group_global_pointer {
     ($symbol:ident) => {{
         let address: u64;
-        // SAFETY: RIP-relative LEA obtains the NASM-owned group storage address
+        // SAFETY: RIP-relative LEA obtains the group storage address
         // without introducing a GOT relocation into the flat kernel image.
         unsafe {
             core::arch::asm!(
@@ -64,7 +64,7 @@ fn group_count_pointer() -> *const u32 {
     unsafe { core::ptr::addr_of!(kernel_user_group_count) }
 }
 
-/// Route getgroups through the Rust reader using the current task's list.
+/// Route getgroups through the reader using the current task's list.
 pub fn read_from_frame(frame: &IrqFrame) -> i64 {
     // SAFETY: the group count and fixed array are kernel-owned. The existing
     // reader validates the complete user output range before copying any IDs.
@@ -127,7 +127,7 @@ fn setgroups_with_state(
     unsafe { kernel_user_setgroups(frame, groups.as_mut_ptr(), group_count, effective) }
 }
 
-/// Route setgroups through Rust using the current task's group storage and
+/// Route setgroups using the current task's group storage and
 /// effective capability set.
 #[cfg(not(test))]
 pub fn set_from_frame(frame: &IrqFrame) -> i64 {

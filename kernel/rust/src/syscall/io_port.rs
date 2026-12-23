@@ -120,7 +120,7 @@ mod tests {
         assert_eq!(iopl_result(1, || 0), EPERM);
         assert_eq!(iopl_result(3, || CAP_SYS_RAWIO), EOPNOTSUPP);
         assert_eq!(iopl_result(1, || u64::MAX), EOPNOTSUPP);
-        // The assembly handler compares EAX, so high bits of RDI are ignored.
+        // Only EAX counts, so high bits of RDI are ignored.
         assert_eq!(iopl_result(1u64 << 32, || 0), 0);
         assert_eq!(iopl_result((1u64 << 32) | 2, || 0), EPERM);
     }

@@ -15,7 +15,7 @@ For each present function, it records a fixed 16-byte `PCI_DEVICE_RECORD`:
   records segment zero; PCIe discovery can retain the MCFG segment identifier.
 - An explicit `PCI_DEVICE_FLAG_PRESENT` bit in the 16-bit record flags word.
 
-The assembly and tests use named record fields with compile-time size, segment-offset, and
+The code and tests use named record fields with compile-time size, segment-offset, and
 flags-offset assertions instead of relying on anonymous byte offsets.
 
 The inventory is fixed at 65,536 functions, the maximum BDF population of one
@@ -42,13 +42,11 @@ safely, and assign resource ownership before individual drivers are enabled.
 
 ## Validation still required
 
-- Assemble and link with NASM.
 - Run under QEMU and compare the inventory with QEMU's configured PCI devices.
 - Verify all devices and bridges on the target motherboard against a trusted
   hardware inventory.
 - Validate behavior on systems where legacy mechanism #1 is unavailable or
   restricted before treating the scan as a universal PCI implementation.
-
 
 ## PCIe ECAM metadata discovery
 
@@ -65,7 +63,6 @@ future ECAM backend must first establish a verified UC mapping and coordinate
 resource ownership before using these windows. Legacy CF8/CFC enumeration
 remains the only active PCI scan in this milestone.
 
-
 ## PCIe ECAM address calculation
 
 The kernel now includes a non-I/O helper that converts a BDF/register request
@@ -78,7 +75,6 @@ source allocation represented in the retained allocation array. The helper
 is linked into both kernel outputs but is not called during startup. It does
 not establish a virtual mapping or access configuration registers. Legacy
 CF8/CFC enumeration remains the only active PCI configuration scan.
-
 
 ## ECAM physical-address-width guard
 
@@ -108,13 +104,11 @@ check that no conflicting WB normal-RAM alias exists), install the mapping
 only in a controlled inactive address space, then independently verify every
 resulting translation and cache selector before any ECAM read.
 
-
 ## PCIe single-function header probe
 
 The read backend exposes a bounded pcie_ecam_read_function_header helper for one caller-selected BDF. It reads vendor/device (0x00), class/revision (0x08), and header/BIST (0x0C) through the verified dword accessor. It returns the three raw dwords in registers, reports NOT_PRESENT for vendor ID 0xFFFF, and propagates authorization or mapping failures without partial results. It does not scan buses, write an inventory record, or acquire the global lock; the caller must already hold that lock with interrupts disabled.
 
 The helper validates the context, fixed input records, registry entry-array extent, and resolver-cookie pointer against its own 40-byte callee-save area before the first push. This prevents caller-provided storage from being overwritten by the probe's register saves.
-
 
 ## PCIe per-device function-presence scan
 

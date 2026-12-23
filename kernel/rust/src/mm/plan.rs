@@ -1,5 +1,4 @@
-//! Read-only preflight for mapping one 4-KiB or 2-MiB page (ported from
-//! `paging_plan_map` / `paging_plan_map_4k` in `kernel/mm/paging.asm`).
+//! Read-only preflight for mapping one 4-KiB or 2-MiB page.
 //!
 //! The planner validates the edit context and request, checks the guard and
 //! aperture registries, asks the target validator about the exact page, then

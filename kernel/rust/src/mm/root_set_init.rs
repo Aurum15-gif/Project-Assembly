@@ -1,6 +1,4 @@
-//! Firmware page-table ownership and the initial sealed root inventory
-//! (ported from `paging_validate_uefi_table_owner` and
-//! `paging_root_set_init_active` in `kernel/mm/paging_root_set.asm`).
+//! Firmware page-table ownership and the initial sealed root inventory.
 //!
 //! The initial set contains exactly the live firmware CR3 root, described by
 //! the validated UEFI identity resolver and the firmware memory-map owner

@@ -1,6 +1,5 @@
 //! Bounded ext4 logical-to-physical block lookup, the inode record reader and
-//! the four-slot block read cache for the bootstrap reader (ported from
-//! `kernel/fs/ext4_extents.asm`).
+//! the four-slot block read cache for the bootstrap reader.
 //!
 //! The module is self-contained (no `crate::` paths) so the host test harness
 //! can build the same source.
@@ -79,7 +78,7 @@ fn u32_at(bytes: &[u8], offset: usize) -> Option<u32> {
     Some(u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]))
 }
 
-/// Call `read` with the caller's RBX restored, as the NASM callers expect.
+/// Call `read` with the caller's RBX restored, as the callers expect.
 ///
 /// # Safety
 /// `read` must honor the read callback contract for `page` and `block`.

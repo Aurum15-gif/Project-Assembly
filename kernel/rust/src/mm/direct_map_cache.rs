@@ -1,5 +1,4 @@
-//! Write-back cache validation of a prospective direct-map plan (ported from
-//! `direct_map_validate_cache` in `kernel/mm/direct_map.asm`).
+//! Write-back cache validation of a prospective direct-map plan.
 //!
 //! The plan, its extent ledger, the cache-policy snapshot and its variable
 //! MTRR table must be four pairwise-disjoint records. Every planned range is

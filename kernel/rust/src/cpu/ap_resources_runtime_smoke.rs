@@ -220,7 +220,7 @@ unsafe fn release_and_reconcile(
     let _ = unsafe { ap_trampoline_resources_runtime_smoke_release_lock(lock_owned) };
 }
 
-/// Rust implementation of the BSP AP resource runtime smoke.
+/// The BSP AP resource runtime smoke.
 ///
 /// SysV64: RDI allocator, RSI resource record, RDX request, RCX access info,
 /// R8 access mapping storage, R9D virtual-address width.
@@ -286,7 +286,7 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_runtime_smoke(
     ];
     if !all_disjoint(&spans) { return BAD_INPUT; }
 
-    // Seed the exact test scenario used by the old assembly smoke.
+    // Seed the test scenario.
     let mut rec = ResourceRecord {
         state: RESOURCE_EMPTY, flags: RESOURCE_VALID, apic_id: 0x7e,
         last_error: 0, launch_generation: LAUNCH_GENERATION,

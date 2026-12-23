@@ -5,7 +5,7 @@
 //! here in 16-bit mode, checks the mailbox, switches to 64-bit mode on the
 //! kernel's page tables and jumps to the entry point the mailbox names.
 //!
-//! This has to be assembly: Rust cannot run before 64-bit mode and a stack.
+//! This is one `global_asm!` block, because ordinary code cannot run before 64-bit mode and a stack.
 //! The image is linked at address zero, so every label is an offset into it.
 #![no_std]
 
@@ -445,7 +445,7 @@ global_asm!(
         ".long 0",
         ".word {sel_code64}",
 
-        // Fill the page. This fails to assemble if the code is too long.
+        // Fill the page. The build fails if the code is too long.
         ".org .Lstart + {image_size}",
     ".code64",
     ".popsection",

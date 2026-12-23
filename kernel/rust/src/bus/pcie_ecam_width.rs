@@ -1,6 +1,6 @@
 //! Validate a PCIe ECAM physical address against the CPU's MAXPHYADDR.
 //!
-//! Replaces kernel/bus/pcie_ecam_width.asm. This only checks the
+//! This only checks the
 //! numeric range: it creates no mapping, reads no page tables and never
 //! touches ECAM MMIO or PCI configuration space.
 
@@ -27,7 +27,7 @@ pub fn address_fits_physical_width(cpu: Option<&CpuInfo>, address: u64) -> bool 
     address < (1u64 << width)
 }
 
-/// Kernel ABI (unchanged from the NASM routine):
+/// Kernel ABI:
 /// RDI = read-only `CPU_INFO` pointer populated by `cpu_detect` (may be null),
 /// RSI = candidate physical address; returns RAX = 1 when representable,
 /// otherwise 0.
@@ -43,7 +43,7 @@ pub unsafe extern "sysv64" fn pcie_ecam_validate_physical_address(
         return 0;
     }
     // SAFETY: the caller guarantees a non-null `cpu` is a readable CPU_INFO
-    // record. NASM does not promise 4-byte alignment, so copy it unaligned.
+    // record. It may not be 4-byte aligned, so copy it unaligned.
     let cpu = unsafe { cpu.read_unaligned() };
     u64::from(address_fits_physical_width(Some(&cpu), address))
 }

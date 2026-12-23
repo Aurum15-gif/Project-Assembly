@@ -14,7 +14,7 @@ pub static mut kernel_user_mempolicy: u8 = 0;
 #[inline]
 fn current_policy_pointer() -> *mut u8 {
     let address: u64;
-    // SAFETY: RIP-relative LEA obtains the Rust-owned policy word without
+    // SAFETY: RIP-relative LEA obtains the policy word without
     // introducing a GOT relocation into the flat kernel image.
     unsafe {
         core::arch::asm!(
@@ -33,7 +33,7 @@ fn current_policy_pointer() -> *mut u8 {
     core::ptr::addr_of_mut!(kernel_user_mempolicy)
 }
 
-/// Rust syscall dispatcher entry for the current task's NUMA policy.
+/// Syscall dispatcher entry for the current task's NUMA policy.
 #[no_mangle]
 pub extern "sysv64" fn kernel_user_memory_policy_dispatch(frame: &IrqFrame) -> i64 {
     // SAFETY: the policy word is private current-task state; syscall entry

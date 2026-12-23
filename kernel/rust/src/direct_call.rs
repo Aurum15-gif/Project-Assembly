@@ -1,18 +1,18 @@
-//! Calls from Rust into routines that are still NASM.
+//! Calls to functions that are reached by symbol name.
 //!
 //! rustc calls undeclared-local functions through the GOT
 //! (`call [rip + f@GOTPCREL]`), but the flat kernel image allows only
-//! PC-relative relocations (tools/check_relocations.py). `nasm_call!` emits
+//! PC-relative relocations (tools/check_relocations.py). `direct_call!` emits
 //! a direct `call f` through an `asm!` `sym` operand instead, and realigns
 //! the stack to 16 bytes as the System V ABI requires at the call.
 
-/// Call a System V AMD64 NASM routine with up to six integer arguments and
+/// Call a System V AMD64 function with up to six integer arguments and
 /// return its RAX. The routine must be declared in an `extern "sysv64"`
 /// block. Must be used inside `unsafe`; the caller upholds the routine's
 /// contract.
-macro_rules! nasm_call {
+macro_rules! direct_call {
     ($f:path $(, $arg:expr)* $(,)?) => {{
-        let args: [u64; 6] = $crate::nasm::pad_args(&[$(($arg) as u64),*]);
+        let args: [u64; 6] = $crate::direct_call::pad_args(&[$(($arg) as u64),*]);
         let result: u64;
         core::arch::asm!(
             "push rbp",
@@ -35,7 +35,7 @@ macro_rules! nasm_call {
     }};
 }
 
-pub(crate) use nasm_call;
+pub(crate) use direct_call;
 
 /// Zero-extend an argument list to the six System V integer registers.
 #[inline(always)]

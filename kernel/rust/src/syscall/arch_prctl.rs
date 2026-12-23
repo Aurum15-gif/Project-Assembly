@@ -12,7 +12,7 @@ const ERRNO_EPERM: i64 = -1;
 
 /// Execute arch_prctl using injected range and MSR operations.
 ///
-/// The assembly exit path owns the two persistence words so it can restore
+/// The exit path owns the two persistence words so it can restore
 /// the kernel FS base even after the syscall returns to user mode.
 unsafe fn arch_prctl_with_ops<F, R, W>(
     operation: u64,
@@ -97,7 +97,7 @@ unsafe fn write_fs_base(value: u64) {
 
 /// Linux arch_prctl(operation, argument) implementation.
 ///
-/// The state pointers are NASM-owned words also consumed by the exit-time
+/// The state pointers are words also consumed by the exit-time
 /// FS-base restore path.
 ///
 /// # Safety
@@ -114,7 +114,7 @@ pub unsafe extern "sysv64" fn kernel_user_arch_prctl(
     if fs_saved.is_null() || saved_fs_base.is_null() {
         return ERRNO_EINVAL;
     }
-    // SAFETY: NASM passes addresses of the current task's kernel-owned BSS words.
+    // SAFETY: the caller passes addresses of the current task's kernel-owned BSS words.
     unsafe {
         arch_prctl_with_ops(
             operation,

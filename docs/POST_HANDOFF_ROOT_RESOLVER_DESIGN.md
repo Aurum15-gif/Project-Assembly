@@ -141,7 +141,7 @@ The enforcement path must be complete at all three boundaries:
 The capability must be represented explicitly in both the edit-planner context
 and the lifecycle operation context; it must not be smuggled through the
 physical-page owner cookie. Zero capability means an ordinary mapping request.
-The public structures and assembly ABI sizes must be updated deliberately,
+The public structures and ABI sizes must be updated deliberately,
 with compile-time size assertions and source-contract tests for every caller.
 The commit backend must not trust a capability copied only into a mutable plan:
 it must compare the plan's root, VA, PA, and capability against the live
@@ -252,7 +252,6 @@ root, remove the firmware descriptor, or enable general mapping mutation.
 Those operations require a separate ownership/lifecycle proof after the
 full-tree resolver scan has passed.
 
-
 ## M182 aperture mapping capability gate
 
 The aperture reservation token is carried in the existing
@@ -285,7 +284,6 @@ This gate does not itself install all manifest slots, verify the completed
 post-handoff mutation remain disabled until a separate complete-aperture
 verification and lifecycle transition succeeds.
 
-
 ## M182 complete-aperture verification
 
 `paging_aperture_verify(root_set_info, space_info, space_context, token)`
@@ -302,7 +300,6 @@ reservation unverified and fails closed.
 A `VERIFIED` reservation is terminal for further aperture mapping. This
 verifier does not itself rebind the resolver or enable post-handoff mutation;
 those remain separately gated.
-
 
 ## M182 sealed-manifest alias-guard verification mode
 

@@ -364,7 +364,6 @@ parent subset as the complete alias count, and validates the target before
 publication.
 Existing symlink alias semantics and backed mount variants are preserved.
 
-
 ## Bounded demand-directory verification (M497)
 
 The namespace test enumerates all 16 rooted trees on four fixed directory
@@ -591,7 +590,7 @@ other nonzero resolve constraints and `O_TMPFILE` are reported as unsupported.
 
 ## File metadata queries
 
-The Rust dispatcher handles stat, lstat, fstat, newfstatat and statx.
+The dispatcher handles stat, lstat, fstat, newfstatat and statx.
 Path lookup follows the final symlink except for lstat and requests with
 `AT_SYMLINK_NOFOLLOW`. An empty path with `AT_EMPTY_PATH` selects the open
 description or the pinned cwd for `AT_FDCWD`. Only newfstatat also accepts
@@ -903,7 +902,7 @@ Direct fchmod uses an unsigned fd and also works on pinned unlinked rows.
 Non-ext4 descriptors retain the existing EPERM behavior. Invalid flags,
 paths and unauthorized changes leave metadata unchanged. Changes are visible
 through every hard link and open description, including stat and access
-queries. An unchanged mode leaves ctime and dirty state intact. Rust checks
+queries. An unchanged mode leaves ctime and dirty state intact. The kernel checks
 the published row before writing it or its dirty byte. Ordinary file modes
 and directory sticky/setgid changes can be written back as described below.
 ACL mutation remains unsupported.
@@ -923,7 +922,7 @@ lchown and AT_SYMLINK_NOFOLLOW target the link itself. AT_EMPTY_PATH
 accepts an empty string for a pinned ext4 descriptor or cwd. Non-ext4
 fd ownership changes retain their prior behavior. Successful changes
 are visible through aliases, existing open descriptions and stat/access
-queries. Denied requests leave metadata and dirty state intact. Rust marks
+queries. Denied requests leave metadata and dirty state intact. The kernel marks
 ownership changes for writeback on supported regular files, directories and
 symlinks. An explicit request that clears set-id bits marks the mode too.
 ACLs and file capabilities are unsupported.
@@ -1145,7 +1144,7 @@ still define boundaries. Zero is the sole valid cookie for an empty directory.
 
 ## Conservative inode-reference checks
 
-The namespace inode-liveness query is Rust-owned. It scans every cached
+The namespace inode-liveness query scans every cached
 RAM-backed directory and re-reads every block of each unbacked directory,
 validating complete ext4 record chains before trusting a negative result. A
 malformed block or I/O failure is treated as referenced. If no cached directory
@@ -1156,7 +1155,7 @@ directory I/O.
 
 ## Snapshot-row metadata decoding
 
-The ext4 inode-to-row decoder is Rust-owned. It checks the inode type against
+The ext4 inode-to-row decoder checks the inode type against
 the requested row kind, link-count requirements, high UID/GID words, the
 optional huge-file block-count encoding, and the 32-bit snapshot size limit.
 It also decodes signed epoch-extended atime/mtime/ctime seconds and nanoseconds
@@ -1165,7 +1164,7 @@ nanoseconds or unsupported huge-file metadata fail without publishing the row.
 
 ## Snapshot metadata-row reclamation
 
-The high-water metadata-row reclaimer is Rust-owned. It first clears unbacked
+The high-water metadata-row reclaimer first clears unbacked
 regular-file and symlink rows whose global link count agrees with the observed
 reference count, respecting the caller's per-slot protection map. It then
 walks leaf directories in reverse slot order and repeats while progress is
@@ -1175,8 +1174,7 @@ namespace high-water count remain stable.
 
 ## Demand metadata-row discovery
 
-Discovery of absent regular files, directories and symlinks is Rust-owned. It
-scans each pinned RAM-backed or original directory, validates the complete
+Discovery of absent regular files, directories and symlinks scans each pinned RAM-backed or original directory, validates the complete
 record stream, retains the first canonical parent/cookie, checks the requested
 parent and inode type, and rejects mismatched or excessive observed references.
 Regular-file and symlink rows store the inode's global link count so evicted
@@ -1188,7 +1186,7 @@ advances only when a new tail slot is committed.
 
 ## Directory validation and child-row queueing
 
-Directory validation and child-row queueing are Rust-owned. The queue checks
+The queue for directory validation and child rows checks
 every directory block, the leading dot/dotdot entries and all ordinary record
 boundaries. It rejects invalid self-links, duplicate directory aliases and
 conflicting file types. Normal mounting publishes each previously unseen child
@@ -1199,7 +1197,7 @@ publishing child rows or changing reference counts.
 
 ## Sparse metadata reconciliation
 
-The sparse/deferred-row reconciliation pass is Rust-owned. It walks every
+The sparse/deferred-row reconciliation pass walks every
 published directory and validates each backed block or re-reads each original
 block. A nonzero entry with an unknown inode is allowed only for a regular-file
 dirent (which may have been omitted by lazy materialization); directories,
@@ -1208,7 +1206,7 @@ types must match that row. Malformed blocks and I/O errors fail closed.
 
 ## Row data materialization
 
-The shared row-data materializer is Rust-owned. Regular files use the existing
+The shared row-data materializer handles every row kind. Regular files use the existing
 byte-range reader and receive deterministic zero padding through the end of
 the final allocated block. Inline symlinks are copied from the inode's inline
 block field; block-backed symlinks and directories use the mount's validated
@@ -1219,8 +1217,7 @@ status.
 
 ## Transactional row materialization
 
-The regular-file, directory and unified snapshot-row materialization entry points
-are Rust-owned. Regular-file fills use the existing bounded original-range reader,
+There are regular-file, directory and unified snapshot-row materialization entry points. Regular-file fills use the existing bounded original-range reader,
 require a complete read and zero the full unused reservation before publishing
 the backing pointer. Directory fills re-read and type/size-check the inode, copy
 every block through the trusted namespace callback, validate every ext4 dirent
@@ -1230,8 +1227,7 @@ and I/O or metadata failures.
 
 ## Regular-file range reads
 
-The bounded regular-file and original-inode range readers are Rust-owned.
-They validate inode type, block geometry, logical block-space bounds and output
+The bounded regular-file and original-inode range readers validate inode type, block geometry, logical block-space bounds and output
 pointer arithmetic; read only intersecting blocks through the trusted copy
 callback; zero sparse holes; and return short progress when a later block read
 fails. Original-row reads additionally re-read the inode and require its type
@@ -1239,8 +1235,7 @@ and complete 32-bit size to match the stable row before exposing bytes.
 
 ## Namespace mount builders
 
-The namespace mount builders are Rust (`kernel/rust/src/fs/ext4_mount.rs`).
-They keep the public eager, lazy-regular, sparse-regular, deferred-directory,
+The namespace mount builders (`kernel/rust/src/fs/ext4_mount.rs`) have the public eager, lazy-regular, sparse-regular, deferred-directory,
 metadata-only and root-only demand entry points, each a mode over one walk:
 validate the namespace geometry, clear the row and timestamp tables, publish
 the root row, then decode each queued row and back, validate or queue it.
@@ -1250,6 +1245,5 @@ failure leaves the namespace empty.
 ## Shared original-data scratch page
 
 The page used by serialized BSP original-directory, symlink and path-lookup
-reads is allocated as a 4-KiB-aligned Rust BSS object. Kernel code obtains its
-address with a RIP-relative LEA; host tests use a separate aligned page in the
-Rust adapter. The namespace no longer needs an assembly-only BSS object.
+reads is allocated as a 4-KiB-aligned BSS object. Kernel code obtains its
+address with a RIP-relative LEA; host tests use a separate aligned page in the host adapter.

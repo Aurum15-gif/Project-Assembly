@@ -100,12 +100,10 @@ claim that every address space can yet be destroyed automatically.
 
 The next engineering stage must add a separately validated path for the
 remaining large-page and untracked direct-map mappings, plus complete ownership
-accounting for all reachable and detached table pages. Native NASM assembly,
-linking, relocation inspection, and QEMU/OVMF boot remain mandatory before
-using any teardown path on hardware. No CR3 activation, PCIe access, USB write,
+accounting for all reachable and detached table pages.  No CR3 activation, PCIe access, USB write,
 or target-SSD write is performed here.
 
 ## Validation
 
-The Rust implementation is tested by `cargo test` in `make check-boot`,
+The implementation is tested by `cargo test` in `make check-boot`,
 and startup behavior by the QEMU boot test (`make boot-test`).

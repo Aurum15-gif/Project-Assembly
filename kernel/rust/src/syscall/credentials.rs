@@ -37,7 +37,7 @@ fn credential_call(operation: u64) -> Option<CredentialCall> {
     }
 }
 
-/// Route UID/GID mutation calls to the existing Rust credential transactions.
+/// Route UID/GID mutation calls to the existing credential transactions.
 #[cfg(not(test))]
 pub fn read_from_frame(frame: &IrqFrame) -> i64 {
     match credential_call(frame.rax) {

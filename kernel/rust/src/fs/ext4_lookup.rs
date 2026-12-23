@@ -1,7 +1,6 @@
 //! SysV64 pathname lookup over the bounded ext4 snapshot.
 //!
-//! Replaced the NASM namespace path walker. The lookup keeps
-//! the existing flag, callback and errno ABI used by the syscall path. A caller
+//! The lookup has the flag, callback and errno ABI used by the syscall path. A caller
 //! supplies two PATH_MAX scratch halves for symlink expansion; original
 //! directory and symlink reads use the serialized ext4 scratch page.
 

@@ -15,7 +15,7 @@ from pathlib import Path
 
 class CiScopeTests(unittest.TestCase):
     def test_kernel_change_runs_host_and_boot(self):
-        self.assertEqual(classify(["kernel/mm/boot_map.asm"]), {"host": True, "boot": True})
+        self.assertEqual(classify(["kernel/mm/boot_map.rs"]), {"host": True, "boot": True})
 
     def test_rust_kernel_change_runs_host_and_boot(self):
         self.assertEqual(classify(["kernel/rust/src/lib.rs"]), {"host": True, "boot": True})
@@ -53,8 +53,9 @@ class CiScopeTests(unittest.TestCase):
     def test_init_boot_inputs_select_qemu(self):
         for path in ("tools/elf_images.py",
                      "tools/fixtures/fault_probe.rs", "tools/fixtures/thread_probe.rs",
-                     "tools/fixtures/init_probe.asm",
-                     "tools/fixtures/dynamic_interpreter_entry.asm"):
+                     "tools/fixtures/init_probe.rs",
+                     "tools/fixtures/interpreter_probe.rs",
+                     "tools/fixtures/interpreter_probe.ld"):
             self.assertTrue(classify([path])["boot"], path)
 
 
@@ -69,16 +70,16 @@ class ChangeRangeTests(unittest.TestCase):
 
             git("init", "-q")
             Path("kernel").mkdir()
-            Path("kernel/old.asm").write_text("ret")
+            Path("kernel/old.rs").write_text("ret")
             git("add", ".")
             git("commit", "-qm", "base")
             before = git("rev-parse", "HEAD")
-            git("mv", "kernel/old.asm", "notes.md")
+            git("mv", "kernel/old.rs", "notes.md")
             git("commit", "-qm", "move")
             Path("notes.md").write_text("ret\n")
             git("commit", "-qam", "docs")
             with patch.dict(os.environ, GITHUB_EVENT_NAME="push", PUSH_BEFORE=before):
-                self.assertCountEqual(changed_paths(), ["kernel/old.asm", "notes.md"])
+                self.assertCountEqual(changed_paths(), ["kernel/old.rs", "notes.md"])
                 self.assertTrue(classify(changed_paths())["boot"])
             with patch.dict(os.environ, GITHUB_EVENT_NAME="pull_request"):
                 self.assertEqual(changed_paths(), ["notes.md"])

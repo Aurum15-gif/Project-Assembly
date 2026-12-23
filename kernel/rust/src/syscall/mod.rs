@@ -1,4 +1,4 @@
-//! Linux syscall support shared by the NASM entry path and Rust kernel code.
+//! Linux system calls.
 
 pub(crate) use crate::elf64::{plan, plan_query};
 #[cfg(not(test))]

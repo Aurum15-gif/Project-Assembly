@@ -1,6 +1,6 @@
 //! Read-only UC mapping-policy preflight for one MCFG ECAM window.
 //!
-//! Replaces kernel/bus/pcie_ecam_uc.asm. It installs no mapping,
+//! It installs no mapping,
 //! walks or changes no page tables, reserves no resource and never touches
 //! ECAM or PCI configuration space. A mapping transaction still needs
 //! resource-ownership validation and a verified resulting page-table entry.
@@ -56,13 +56,13 @@ pub fn validate_uc_aperture(
 }
 
 /// Whether `pointer` is non-null, 8-byte aligned and `size` bytes past it
-/// do not wrap; the NASM routine rejected anything else before reading.
+/// do not wrap.
 fn usable_record<T>(pointer: *const T) -> bool {
     let address = pointer as usize;
     address != 0 && address % 8 == 0 && address.checked_add(core::mem::size_of::<T>()).is_some()
 }
 
-/// Kernel ABI (unchanged from the NASM routine):
+/// Kernel ABI:
 /// RDI = validated `MCFG_INFO*`, RSI = `CPU_INFO*` from `cpu_detect`,
 /// RDX = `CACHE_POLICY_INFO*` from `cache_policy_capture`,
 /// ECX = zero-based MCFG allocation index;

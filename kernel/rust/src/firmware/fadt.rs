@@ -1,6 +1,6 @@
 //! Bounded, read-only FADT metadata parser.
 //!
-//! Replaces kernel/firmware/fadt.asm. Records selected legacy fixed
+//! Records selected legacy fixed
 //! register metadata and the extended PM timer Generic Address Structure,
 //! validates the complete FADT checksum and, when present, the referenced
 //! DSDT's range, signature, length and checksum. The FACS pointer is kept as

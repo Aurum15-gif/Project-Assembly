@@ -1,10 +1,7 @@
 //! Paging-space record checks shared by the space, guard, aperture and root
-//! modules (ported from `paging_space_ranges_disjoint`,
-//! `paging_space_check_active_snapshot`, `paging_space_validate_pair` and
-//! `paging_space_checked_table_resolver` in `kernel/mm/paging_space.asm`).
+//! modules.
 //!
-//! The NASM originals clobbered few registers and many NASM callers keep
-//! values in caller-saved registers across these calls, so each export is a
+//! Many callers keep values in caller-saved registers across these calls, so each export is a
 //! naked shim that preserves every register except RAX around the Rust body.
 
 use core::mem::size_of;

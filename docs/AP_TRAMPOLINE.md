@@ -223,7 +223,6 @@ not allocate resources, add mappings, activate CR3, change cache configuration,
 write APIC registers, send INIT/SIPI, or admit a CPU online. Function-code and
 resolver provenance remain trusted kernel inputs.
 
-
 ## Transactional AP stack and CPU-local resource allocation (Milestone 80)
 
 `AP_TRAMPOLINE_RESOURCE_RECORD` is a fixed 96-byte, caller-owned record.
@@ -307,7 +306,6 @@ yet. Callers must retain the owner record and all associated metadata while any
 root can reference those pages. The allocator, binder, and validator are not
 called by startup; no AP is admitted and no INIT/SIPI or APIC ICR write occurs.
 
-
 ## AP resource mapping transaction contract (Milestone 81 work in progress)
 
 The mapping transaction is specified independently of the v80 physical
@@ -356,9 +354,7 @@ not create a stack guard page.
 
 The host reference suite models these transitions, including committed-but-
 unledgered outcomes, ledger-only recovery, and the writable-WB initialization
-gate. It does not constitute an implementation of the NASM adapter. Milestones
-81–87 add NASM resource allocation, mapping/recovery, binding, and zeroing
-routines; those routines are still disconnected from the BSP startup path.
+gate.
 
 ## Deliberate limits
 
@@ -388,18 +384,15 @@ validates synthetic trampoline header/mailbox fixtures. `make check-audit`
 checks the build manifest, ABI, linker layout, position-independence, and
 UEFI handoff.
 
-The required native validation workflow assembles and links the kernel,
+The required native validation workflow builds the kernel,
 validates the flat trampoline artifact, boots under OVMF/QEMU, and checks the
-AP INIT, READY mailbox, SIPI launch, and AP-side ARRIVED markers. The M196
-progress note records the exact workflow run and each gate result. This QEMU
+AP INIT, READY mailbox, SIPI launch, and AP-side ARRIVED markers.  This QEMU
 evidence does not claim validation on the physical target PC. No USB device or
 target SSD is accessed or modified.
 
-
 ### Milestone 81 pagewise adapter refinement
 
-The concrete adapter must call `paging_plan_map_4k` and `paging_commit_map_full` for each 4-KiB page, in virtual-address order, because the commit backend consumes one immutable `PAGING_EDIT_PLAN` per leaf. It must persist which leaves were newly committed versus independently verified exact-existing mappings. Rollback may remove only leaves newly committed by the same transaction; exact-existing leaves are never transaction-owned. A commit whose post-store proof is uncertain stops the extent immediately and requires a fresh target-root walk before continuing. The current unmap API requires a ledger entry, so the adapter must register each newly committed page before advancing. AP-owned destination VAs must be empty; exact-existing mappings cannot be adopted because the ledger has no borrowed-mapping ownership bit. Per-page records consume the ledger capacity (hard maximum 256; configured capacity may be lower). This is a reference-contract refinement only; the NASM adapter is not yet implemented.
-
+The concrete adapter must call `paging_plan_map_4k` and `paging_commit_map_full` for each 4-KiB page, in virtual-address order, because the commit backend consumes one immutable `PAGING_EDIT_PLAN` per leaf. It must persist which leaves were newly committed versus independently verified exact-existing mappings. Rollback may remove only leaves newly committed by the same transaction; exact-existing leaves are never transaction-owned. A commit whose post-store proof is uncertain stops the extent immediately and requires a fresh target-root walk before continuing. The current unmap API requires a ledger entry, so the adapter must register each newly committed page before advancing. AP-owned destination VAs must be empty; exact-existing mappings cannot be adopted because the ledger has no borrowed-mapping ownership bit. Per-page records consume the ledger capacity (hard maximum 256; configured capacity may be lower).
 
 ## Milestone 191 — retain the first AP's physical execution resources
 
@@ -428,7 +421,6 @@ The AP remains PRESENT/OFFLINE. The QEMU gate requires the resource reservation
 APIC ID to match the subsequent INIT target and checks the live serial marker;
 it does not claim AP execution.
 
-
 ## Milestone 192 — startup mapping and initialization
 
 The first enabled non-BSP processor's four-page stack and CPU-local page are
@@ -441,7 +433,6 @@ Startup checks the mapped APIC ID against the reservation and later INIT
 target. The AP remains offline; mailbox preparation, SIPI launch, and AP entry
 execution remain future work.
 
-
 ## Milestone 193 — bind resources to a real AP entry
 
 The BSP now supplies the kernel-owned `ap_entry` as the long-mode destination in the validated launch request. Its complete executable byte interval is included in the root-validation context and must be backed by supervisor read-only, executable, effectively-WB pages owned by the kernel. The existing resource binder independently rechecks the full AP stack and CPU-local translations and allocator owner extents before accepting the request.
@@ -450,7 +441,6 @@ After the bounded INIT assert/deassert delivery, startup fills the trampoline re
 
 The `AP_TRAMPOLINE_CPU_LOCAL` record is now 336 bytes, including a seven-slot
 private GDT with accessed DPL3 user-data and user-code descriptors. BSP startup stores the validated stack top there before SIPI. `ap_entry` constructs a private GDT and TSS in that CPU-local extent, assigns RSP0 and three distinct 4-KiB IST slices from the AP's 16-KiB stack, loads the shared immutable IDT on the AP, and verifies GDTR, TR (including the hardware-set busy bit), and IDTR. It publishes the descriptor-ready state before ARRIVED; BSP accepts arrival only when both states and the original launch tuple match. The IDT gate table is shared because its entries are immutable and handlers are common; each CPU executes LIDT locally, while its TSS supplies CPU-local IST targets. The AP remains offline with IF clear. AP-local cache revalidation, scheduler state, online admission, and remote TLB shootdown remain future work.
-
 
 ## Milestone 194 — SIPI launch and AP-side ARRIVED confirmation
 
@@ -475,11 +465,9 @@ before publishing ARRIVED. It still does not enable interrupts, qualify
 AP-local cache policy, join the online CPU inventory, or run scheduler
 threads. It parks with IF clear; those remain Stage 3 work.
 
-
 ## Milestone 195 — install permanent AP-local descriptors
 
 The first SIPI-launched AP now installs a private seven-slot GDT and 104-byte TSS in its 336-byte CPU-local allocation. The GDT includes accessed DPL3 user-data and user-code entries before the two-slot TSS descriptor. RSP0 uses the top of its retained 16-KiB stack; IST1, IST2, and IST3 use three separate 4-KiB slices below it. The AP reloads its code/data selectors, loads TR, and locally loads the shared immutable 256-entry IDT. It then reads back GDTR, TR, the TSS busy bit, and IDTR before publishing descriptor-ready and ARRIVED. BSP requires descriptor-ready as well as the matching APIC/launch/root tuple. IF remains clear and the AP remains offline; cache qualification, scheduler initialization, admission, and remote TLB shootdown are not implemented by this milestone.
-
 
 ## Milestone 196 — AP-local cache qualification before ARRIVED
 
@@ -495,11 +483,9 @@ owner-verified mutation lock throughout. CACHE_READY and ARRIVED are published
 only after the complete local proof succeeds. The AP remains offline with IF
 clear.
 
-
 ## Milestone 199 — AP online admission
 
 After the BSP has installed the write-once TLB-IPI sender and passed its real self-delivery smoke, it publishes an admission request in the AP's CPU-local scheduler record. The AP idle thread is still running with IF clear. It calls `paging_smp_cpu_online` locally, passing its own APIC ID, live CR3 physical root, and startup root-set generation. The SMP layer requires the installed IPI callback, a registered ACTIVE and firmware-covered/kernel-covered root, a valid PRESENT/OFFLINE CPU record, no pending shootdown, and the owner-aware mutation lock. It initializes the AP's active-root metadata, publishes the CPU ONLINE flag, increments `PAGING_SMP_INFO.online_count`, and releases the lock. The AP then publishes its local ONLINE state, executes STI, records interrupt readiness, and waits in HLT. BSP accepts admission only after the AP's ONLINE and INTERRUPTS_ENABLED flags are visible and online_count is exactly two. The AP remains an idle CPU: no local timer, preemptive scheduler dispatch, or remote shootdown exercise is added by M199.
-
 
 ## Milestone 200 — service a remote TLB IPI on the admitted AP
 

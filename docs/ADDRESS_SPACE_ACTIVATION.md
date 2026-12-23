@@ -31,12 +31,6 @@ or launch APs. The candidate root remains inactive. A future activation must
 perform a flushing CR3 load with PCID 0 and implement the separate transition
 protocol.
 
-M176 validation: GitHub Actions run #1096 (run ID `48997775468`) passed all
-required native workflow outcomes on commit
-`c96886836922f4a317d43e54ca0eb538d0ee32ec`, including native assembly/link,
-OVMF/QEMU boot through the readiness marker, NMI, machine-check,
-double-fault/IST1 delivery, and final outcome enforcement.
-
 ## CR3 activation backend — M179
 
 `paging_root_set_activate_kernel_root(RDI=root set, RSI=kernel root PA,
@@ -137,14 +131,7 @@ ready; it must not be activated and should be discarded with its metadata.
 
 Source/ABI regression checks cover the 144-byte transition-state ABI,
 activation-call ordering, stack-frame alignment, fail-closed error propagation,
-and the absence of CR3/TLB/descriptor mutations. M175 branch head
-`ef8588c4b39fb5bf349741074125947d6edabec9` passed PR run
-[#48930577909](https://github.com/Aurum15-gif/Project-Rust/actions/runs/48930577909)
-and push run
-[#48930394877](https://github.com/Aurum15-gif/Project-Rust/actions/runs/48930394877),
-including native assembly/link, QEMU/OVMF build and seal, and NMI/MCE/double
-fault delivery. M175 was merged to `main` at
-`c53b4a5bf49bb0b4bef2d50f31b8769cd385866b`. The separate
+and the absence of CR3/TLB/descriptor mutations. The separate
 `address_space_build_prepare_activation` gate itself remains uncalled by
 startup; no candidate-root CR3 transition or physical-hardware activation has
 been performed.
@@ -153,9 +140,7 @@ been performed.
 
 Milestone 146 introduced the standalone read-only BSP continuation-state capture API. Milestone 149 extends its ABI to 144 bytes, adding CR0/CR3/CR4, IA32_EFER, IA32_FS_BASE, IA32_GS_BASE, and IA32_KERNEL_GS_BASE captures. M159 consumes it from `address_space_build_prepare_activation` when that opt-in API is explicitly called; startup still does not call the activation gate. Capture remains read-only and does not activate a candidate root. ABI details are in `docs/TRANSITION_STATE_CAPTURE.md`.
 
-
 Milestone 147 adds a read-only candidate-root verifier for the captured RIP, return-address slot, and full GDTR/IDTR storage extents. It checks identity translations, supervisor/W^X policy, 4-KiB leaves, WB/PAT0 state, and active-root separation. M159's aggregate activation precondition gate now invokes it transitively through the descriptor-state audit when an explicit caller invokes `address_space_build_prepare_activation`; startup still does not call the READY gate, and no CR3 switch is authorized.
-
 
 Milestone 148 adds a standalone descriptor-content auditor for the active GDT,
 TSS, exception stacks, all 256 IDT gates, and handler code targets. It expects
@@ -165,7 +150,6 @@ M159 aggregate gate inside `address_space_build_prepare_activation`; it is not
 called by startup or exercised by the ordinary QEMU boot path.
 
 Milestone 145 adds the bounded source audit in `docs/ADDRESS_SPACE_TRANSITION_AUDIT.md`. It inventories the immediate BSP identity-map footprint and explicitly lists resources that are not included. Passing that audit does not authorize a CR3 transition; the runtime gates below remain mandatory.
-
 
 M175 changes the startup build path: the current kernel entry invokes
 `address_space_build_inactive`, installs both allocator-RAM direct-map and
@@ -179,7 +163,6 @@ The separate transition audit must still prove continuity for the live
 instruction pointer, stack, descriptors, interrupt state, and all memory/device
 accesses before any root switch can be considered.
 
-
 Milestone 150 adds a read-only CPU-mode and segment-base verifier that revalidates
 the captured CR0/CR3/CR4/EFER against the active paging context, enforces the
 current four/five-level, NXE, PAE, WP, PCID-0 and no-flush policies, and checks
@@ -189,7 +172,6 @@ invokes the composed audit as part of activation READY when an explicit caller
 runs `address_space_build_prepare_activation`. Startup and the normal QEMU boot
 do not call that gate.
 
-
 Milestone 150 adds a read-only CPU mode and segment-base verifier. It compares
 the 144-byte snapshot with the fresh active paging context, enforces the current
 long-mode/NXE/PCID-0 policy and candidate-root separation, and verifies nonzero
@@ -198,7 +180,6 @@ FS/GS/KERNEL_GS bases as supervisor NX data anchors. The base check accepts
 auditor composes M150, and M159's activation precondition gate invokes the
 composed audit when explicitly called. Neither is called during startup or the
 ordinary QEMU boot.
-
 
 ## M151 live PAT/MTRR and effective-WB continuity check
 
@@ -225,7 +206,6 @@ precondition gate immediately before the paging-space seal when activation
 readiness is explicitly requested. Startup does not call the gate and no CR3
 switch occurs. Cache/PAT/MTRR, CR, page-table, and TLB state remain unchanged.
 
-
 Milestone 152 adds an opt-in `address_space_build_verify_fault_path` audit.
 It composes M148's full descriptor/IST checks and verifies the common exception
 entry, fatal dispatcher, bounded COM1 serial writer, fatal message, diagnostic
@@ -237,7 +217,6 @@ fatal and non-returning; IF=0 does not mask NMI or machine check, and MCG_STATUS
 or machine-check banks are not decoded. The verifier is not called by startup
 or activation READY, and the ordinary QEMU boot does not inject NMI/DF/MCE.
 
-
 Milestone 153 adds a separate QEMU NMI delivery test after the normal OVMF boot
 reaches READY. The test injects an NMI through QEMU's HMP monitor and requires
 the vector-2-specific serial marker followed by the common fatal halt marker,
@@ -247,7 +226,6 @@ emulated NMI delivery only; double fault, machine check, NMI nesting, and
 physical-hardware behavior remain untested. Normal startup and activation
 readiness remain unchanged.
 
-
 Milestone 154 adds a separate QEMU machine-check delivery run after the ordinary
 OVMF boot reaches READY. The HMP mce command injects a synthetic uncorrected
 event into the bootstrap CPU. The serial test requires the vector-18 marker,
@@ -256,7 +234,6 @@ HLT loop. The candidate-root fault-path verifier includes the new diagnostic
 string mapping. This tests QEMU-emulated MCE delivery through IST3 only; it
 does not test physical machine-check behavior, bank decoding, recovery, APs,
 or CR3 activation. Normal startup does not enable MCE or write CR4/MSRs.
-
 
 Milestone 155 integrates the generation-sealed aggregate transition
 precondition verifier with the current M153/M154 branch. The standalone routine
@@ -272,13 +249,10 @@ IF clear but makes no CR/MSR, page-table, TLB, descriptor-register, or CR3
 changes. It is a BSP software metadata-consistency check, not an SMP lock/epoch
 protocol and not a physical transition test.
 
-
 The NMI/MCE and double-fault delivery tests now run after the M175
 inactive address-space build/seal success marker and normal kernel readiness.
 They validate QEMU-emulated exception delivery only; they do not execute the
 separate transition-readiness gate or switch the candidate root into CR3.
-
-
 
 Milestone 157 adds an isolated QEMU/GDB double-fault test. After ordinary OVMF
 boot reaches READY, a private QMP socket pauses the single-vCPU test VM and GDB
@@ -294,8 +268,6 @@ The one-shot return exists only for the private test and only while its flag is
 armed; the default zero-initialized flag leaves ordinary NMI handling fatal.
 The test changes no production startup behavior and no CR3/page-table state.
 This is emulator validation, not physical-hardware qualification or recovery.
-
-
 
 ## M159 aggregate transition-precondition gate at activation readiness
 
@@ -323,7 +295,6 @@ change descriptor registers, modify page tables, invalidate TLB entries, or
 activate the candidate root. The final report still describes software
 preconditions only; a later CR3 backend must perform its own transition protocol.
 
-
 ## M160 fatal exception-path continuity at activation readiness
 
 M160 changes the aggregate transition-precondition verifier to call
@@ -342,14 +313,6 @@ load CR3. It proves only that emergency dependencies are present in the
 candidate when the opt-in readiness function is called; it is not a live root
 switch or a recoverable exception design.
 
-M160 integration validation: GitHub Actions run #539 (run ID 48895441477)
-passed all 18 workflow steps. The aggregate precondition path now calls
-`address_space_build_verify_fault_path`, which includes the descriptor/IST
-audit and the fatal exception dependency mappings. The function remains
-opt-in and is not executed by normal startup; no candidate-root transition
-or CR3 activation is claimed.
-
-
 ## M177 final direct-map verification
 
 M177 closes the gap between install-time direct-map verification and the
@@ -364,7 +327,6 @@ This is a read-only verification of the candidate's existing page tables. It
 does not register the large direct-map leaves in the 4-KiB-only lifecycle
 ledger, issue a CR3 load, invalidate TLBs, or authorize activation.
 
-
 ## M178 kernel-active root inventory preflight
 
 After the M176 readiness report has been checked, startup performs a second,
@@ -378,7 +340,6 @@ future handoff.
 This is only an inventory compatibility and eligibility check. The serial
 marker explicitly states that the firmware root remains active. M178 does not
 write CR3, toggle CR4.PGE, flush TLB entries, or mark the candidate active.
-
 
 ## M179 BSP kernel-root CR3 handoff
 

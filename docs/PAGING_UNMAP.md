@@ -2,7 +2,7 @@
 
 ## Scope and TLB policy
 
-`kernel/mm/paging_unmap.asm` implements `paging_space_unmap_page` for one
+`kernel/rust/src/mm/unmap.rs` implements `paging_space_unmap_page` for one
 4-KiB virtual page in an exclusive, private address space that has **never been
 activated** and is not the currently active CR3 root. It does not support an
 active address space, a previously activated address space, a sealed root,
@@ -100,7 +100,7 @@ first page-table store and leaves both the tree and the mapping ledger intact.
 
 ## Validation boundary
 
-The Rust implementation is tested by `cargo test` in `make check-boot`,
+The implementation is tested by `cargo test` in `make check-boot`,
 and startup behavior by the QEMU boot test (`make boot-test`).
 
 The module is linked into the kernel and is exercised by M171-M173 startup
@@ -112,10 +112,6 @@ then removes the second mapping and verifies that every now-empty child table
 is reclaimed, the ledger is empty, the root and data pages remain owned, and
 the page-access registry matches the final allocator generation.
 
-The M171 OVMF/QEMU
-runtime path and exception-delivery gates passed in GitHub Actions run #719;
-final documentation-inclusive validation passed in GitHub Actions run #737
-(run ID `48914977303`) on commit
-`93621c730670e124dfbd52bc29f21f1e6ed93417`. This startup smoke remains BSP-only and leaves the root
+The startup smoke remains BSP-only and leaves the root
 inactive; physical hardware, SMP, activation, and TLB lifecycle validation are
 still required before production use.

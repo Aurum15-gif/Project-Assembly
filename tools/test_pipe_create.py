@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the Rust pipe/pipe2 creation syscall through the native kernel harness."""
+"""Exercise the pipe/pipe2 creation syscall through the native kernel harness."""
 from __future__ import annotations
 
 import ctypes as c

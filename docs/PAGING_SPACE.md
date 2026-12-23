@@ -2,7 +2,7 @@
 
 ## Scope
 
-The paging-space lifecycle is implemented in Rust under
+The paging-space lifecycle is in
 `kernel/rust/src/mm/space_checks.rs`, `space_ledger.rs`, and `space_ops.rs`,
 with root inventory and retirement in `root_set_lifecycle.rs` and
 `root_set_finalize.rs`. Guard and sparse-aperture reservations live in
@@ -51,7 +51,6 @@ to CR0/CR3/CR4/EFER and page-table publication.
 `PAGING_SPACE_MAP_REQUEST` is a 32-byte immutable input snapshot containing one
 contiguous virtual range, physical range, page count, owner ID, and policy
 flags.
-
 
 ## User-accessible mapping policy smoke — Milestone 207
 
@@ -145,10 +144,6 @@ The page-access registry is refreshed to the final allocator generation. The
 root is not sealed or activated; no CR3 switch, TLB invalidation, data-page
 release, or AP startup occurs. This is a lifecycle test, not activation proof.
 
-
-
-The M173 implementation passed GitHub Actions run #789 (run ID `48918647297`) on commit `1279d88b2c473d99d8e306f0cf5466ea5615f583`. The run passed source/ABI/build-manifest audits, boot and artifact regressions, transactional build tests, ACPI/PCIe/AML/UEFI inventory tests, allocator/paging/address-space reference tests, native NASM assembly/link, OVMF/QEMU startup with the disjoint-range markers, NMI vector 2, machine-check vector 18, double-fault vector 8 via IST1, and final validation-outcome enforcement.
-
 ## Three-page interior unmap, ledger split, and reclamation — Milestone 172
 
 M172 extends the inactive-root startup smoke to a three-page contiguous 4-KiB
@@ -171,10 +166,6 @@ The page-access registry is refreshed to the final allocator generation. No
 CR3 change, TLB invalidation, data-page release, root activation, or AP startup
 is performed. The smoke exercises ledger split/trim/reclaim behavior only; it
 does not make the partially populated root activation-ready.
-
-
-
-The M172 implementation passed GitHub Actions run #773 (run ID `48917302435`) on commit `e88e3d9b9f59cd3d24f38d52cc9773f1a433630d`. The run passed source/ABI audits, host reference tests, native NASM assembly/link, OVMF/QEMU startup with the required three-page marker, NMI and machine-check delivery, double-fault/IST1 delivery, and final validation-outcome enforcement.
 
 ## Two-page unmap and child-table reclamation — Milestone 171
 
@@ -209,11 +200,7 @@ checked as an exact 4-KiB non-global leaf.
 
 The smoke does not activate the target root, change CR3, invalidate a TLB,
 release either data page, or start APs. It is not a complete kernel/boot/direct
-map build or activation pipeline. The runtime path passed OVMF/QEMU and the
-exception-delivery gates in GitHub Actions run #719 on implementation commit
-`81435b8c8ad29326d11a9f00d4c7e0897dac113c`; the final documentation-inclusive
-validation passed in GitHub Actions run #737 (run ID `48914977303`) on commit
-`93621c730670e124dfbd52bc29f21f1e6ed93417`.
+map build or activation pipeline.
 
 ## Allocator-RAM direct-map installation in an inactive root — Milestone 174
 
@@ -270,7 +257,7 @@ boot-continuity translation is independently re-walked for its identity
 physical address, 4-KiB leaf size, supervisor permissions, W^X policy, cache
 selector, and Global=0.
 
-The Rust callback `address_space_build_validate_mapping_owner` routes ordinary
+The callback `address_space_build_validate_mapping_owner` routes ordinary
 RAM to allocator ownership checks and user-image pages to the exclusive
 claim validator. LAPIC and NVMe permit only supervisor writable NX mappings
 inside the configured one-page LAPIC or two-page NVMe window. Commit still
@@ -303,15 +290,6 @@ direct-map leaf extents, and startup does not call
 `paging_space_seal_for_activation`. The candidate root remains inactive.
 No CR3 switch, TLB invalidation, AP startup, or hardware activation occurs.
 
-M175 passed PR run
-[#48930577909](https://github.com/Aurum15-gif/Project-Rust/actions/runs/48930577909)
-and push run
-[#48930394877](https://github.com/Aurum15-gif/Project-Rust/actions/runs/48930394877)
-on head `ef8588c4b39fb5bf349741074125947d6edabec9`; both passed all 17
-native-validation gates, including NASM/link, QEMU/OVMF boot with the
-build/seal marker, NMI, machine-check, and double-fault/IST1. M175 was merged
-to `main` at `c53b4a5bf49bb0b4bef2d50f31b8769cd385866b`.
-
 ## Two-page verified mapping in an inactive root — Milestone 170
 
 The M170 startup smoke allocates one contiguous two-page `PAGE_OWNER_GENERIC`
@@ -340,10 +318,7 @@ inactive and never becomes activation-ready through this smoke.
 This does not populate kernel/boot/direct-map regions, perform the complete
 post-registration alias-guard scan, run the full build/seal pipeline, or
 activate the address space. No CR3/TLB operation, AP startup, or AP mapping is
-performed. GitHub Actions run #674 (run ID `48912240051`) passed on
-implementation commit `19321e219884a49f338a16aad416d2b7bcc932d9`, including
-native NASM assembly/link, ordered OVMF/QEMU boot, NMI, machine-check,
-double-fault/IST1 delivery, and final outcome enforcement.
+performed.
 
 ## Previous verified single-page inactive-root mapping — Milestone 169
 
@@ -405,12 +380,6 @@ the build/seal pipeline, or perform a second full alias-guard scan after root
 registration. Consequently the new root is not activation-ready. No CR3 or
 TLB change, AP resource mapping, INIT/SIPI, or AP execution is involved.
 
-GitHub Actions run #645 (run ID 48906668501) passed on commit
-`aa97e6fcd127e1220229fbd1dd274abc96497b0d`. The native build and OVMF/QEMU
-boot passed, with the root-registration serial marker preceding the idle-loop
-marker. All host-validation groups and NMI/MCE/double-fault/IST1 delivery
-tests passed, as did final CI outcome enforcement.
-
 ## Runtime active-root rejection guard — Milestone 167
 
 Startup now invokes paging_space_init once with two distinct PAGING_INFO
@@ -426,13 +395,6 @@ copy of the active paging snapshot. The API therefore reaches its explicit
 active-root rejection before acquiring the global mutation lock or clearing
 the mapping array. No map callback, page-table writer, table allocator,
 address-space seal, CR3 change, or AP launch is involved.
-
-GitHub Actions run #630 (run ID 48905013014) passed on commit
-cea05364bc68b7a9d29bdda9f4685538d888483c. Native NASM assembly/link and
-OVMF/QEMU boot passed; the serial log records the active-root rejection
-before the idle-loop marker. All five host-validation groups, NMI/vector-2,
-machine-check/vector-18, and double-fault/vector-8 via IST1 tests passed, as
-did final CI outcome enforcement.
 
 The result is limited to a live rejection test. It does not construct or
 register a private inactive root, commit an AP mapping, or exercise the
@@ -473,8 +435,7 @@ Once sealed, mapping registration and ledger unregistration are rejected.
 
 ## Validation status
 
-Native assembly/link and QEMU/OVMF tests remain mandatory once NASM and
-UEFI firmware tooling are available. The module is linked into the kernel but
+The module is linked into the kernel but
 is not called by startup; the active firmware page tables remain untouched.
 
 ## Retired-space finalization
@@ -488,7 +449,6 @@ remove its descriptor from the root inventory. It then marks the info record
 DESTROYED; caller-owned metadata may be freed only after successful return.
 The finalizer does not perform the unmaps or recursively drain a populated
 root. See `docs/PAGING_ROOT_DESTROY.md` for the full contract.
-
 
 ## Final allocator-RAM direct-map revalidation — Milestone 177
 
@@ -504,7 +464,6 @@ The generic lifecycle ledger remains limited to verified 4-KiB leaves and
 continues to omit the 2-MiB direct-map leaves. M177 does not claim those large
 leaves are generically unmap-able or lifecycle-registered. The candidate root
 remains inactive and no CR3/TLB operation is performed.
-
 
 ## Guard reservations and the activation-flush flag
 

@@ -19,7 +19,7 @@ pub struct CapabilityRegisters {
 /// Evaluate the inode mode and Linux DAC capability rules.
 ///
 /// A malformed supplementary-group count is an I/O error only when the
-/// supplementary list must actually be searched, matching the NASM entry.
+/// supplementary list must actually be searched.
 fn permission_result(
     requested: u32,
     node_mode: u32,
@@ -214,7 +214,7 @@ unsafe extern "sysv64" fn ext4_mutation_permission_impl(
     parent: *const u8,
     victim: *const u8,
 ) -> i64 {
-    // SAFETY: the NASM callers pass live namespace rows and the inode checker
+    // SAFETY: the callers pass live namespace rows and the inode checker
     // performs the same parent write/search check as the original wrapper.
     let parent_permission = unsafe { ext4_node_permission_impl(parent, 3, 0) };
     if parent_permission != 0 {
@@ -383,7 +383,7 @@ pub(crate) unsafe fn change_attributes(row: u64, change: AttributeChange) -> Res
     Ok(())
 }
 
-// Some NASM paths keep the row pointers in RDI and RSI across these calls.
+// Some callers keep the row pointers in RDI and RSI across these calls.
 // Three pushes preserve both registers and align RSP for the Rust body.
 /// # Safety
 /// A non-null node must point to a live EXT4_NODE for the duration of the call.

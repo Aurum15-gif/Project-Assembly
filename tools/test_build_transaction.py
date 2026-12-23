@@ -2,7 +2,7 @@
 """Exercise build-directory promotion with deterministic fake native tools.
 
 These tests validate output preservation and rollback behavior only. They do
-not assemble Project Rust source or validate produced machine code.
+not compile Project Rust source or validate produced machine code.
 """
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class TransactionalBuildTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.temporary = tempfile.TemporaryDirectory(prefix="assembly-build-transaction-")
+        self.temporary = tempfile.TemporaryDirectory(prefix="project-rust-build-transaction-")
         self.addCleanup(self.temporary.cleanup)
         self.temp_root = Path(self.temporary.name)
         self.project = self.temp_root / "project"

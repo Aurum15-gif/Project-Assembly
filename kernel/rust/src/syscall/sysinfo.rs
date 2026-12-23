@@ -126,7 +126,7 @@ where
     }
 }
 
-/// Route Linux sysinfo(2) through the existing Rust record writer.
+/// Route Linux sysinfo(2) through the existing record writer.
 pub fn read_from_frame(frame: &IrqFrame) -> i64 {
     sysinfo_with_hooks(
         frame.rdi,

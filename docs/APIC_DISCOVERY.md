@@ -66,7 +66,7 @@ The QEMU boot gate still tests INIT delivery, not AP trampoline execution.
 The BSP timer uses 100 PIT channel-2 intervals of 11,932 input-clock cycles.
 Each interval allows at most 0x01000000 reads of OUT2. If the counter never
 fires, startup disables maskable interrupts and takes the fatal timer path.
-The same Rust one-shot routine times INIT and SIPI delays. Those callers
+The same one-shot routine times INIT and SIPI delays. Those callers
 restore port B's saved speaker and gate bits after each delay, including a
 timeout. The timer measurement keeps the speaker muted.
 
@@ -283,10 +283,9 @@ before READY.
 
 ## Validation boundary
 
-The Rust implementation is tested by `cargo test` in `make check-boot`.
+The implementation is tested by `cargo test` in `make check-boot`.
 `tools/qemu_boot_test.py` requires both the nonzero serial tick-count marker
 and the BSP self-IPI delivery marker before READY.
-
 
 ### Allocator generation and final address-space seal
 
@@ -302,12 +301,10 @@ the current allocator generation. This preserves detection of post-seal
 mutation without rejecting legitimate, explicitly audited allocations made
 before the seal.
 
-
 ### LAPIC lifecycle-ledger owner validation
 
 The composite address-space mapping-owner context includes the probed LAPIC physical base. Its dedicated `0x4C415049` owner case accepts only that exact nonzero page and the ledger permission subset `WRITE|NX` (supervisor because USER is absent). It does not replace the mapping-commit policy: `paging_mapping_policy_validate` must still validate the live MMIO registry handle and independently recheck the complete leaf's effective UC type before publishing a PTE. The new branch therefore permits a future verified LAPIC mapping to be represented in the lifecycle ledger without allowing arbitrary pages to claim the LAPIC owner tag. Startup invokes this path exactly once, inside the second exact alias-guard
 transaction, after PTE publication and manifest refresh preflights.
-
 
 ### Guarded xAPIC mapping integration
 
@@ -334,9 +331,7 @@ guard-END failure halts rather than exposing an inconsistent inactive root.
 
 After the kernel-root handoff, startup dereferences the xAPIC page only to
 program the BSP timer and send EOI; x2APIC uses MSRs. This does not enable IPI
-transport, I/O APIC routing, or AP startup. Native assembly/link and OVMF/QEMU
-execution are still required.
-
+transport, I/O APIC routing, or AP startup.
 
 ## Milestone 194 — bounded SIPI launch and AP arrival
 
@@ -354,17 +349,15 @@ proves AP instruction execution but deliberately does not admit the AP. The
 per-CPU descriptor/IST, local-cache qualification, scheduler, and remote TLB
 shootdown paths remain separate future milestones.
 
-
 ## Milestones 195–196 — AP descriptors and local cache qualification
 
 M195 installs the AP's private GDT/TSS/IST state and loads the shared immutable IDT locally. M196 synchronizes the BSP's validated PAT and fixed/variable MTRRs to the AP with caching disabled, enables normal caching, captures AP-local CPU/paging/PAT/MTRR state, and rechecks the complete resource root before ARRIVED. BSP retains the global mutation lock until it accepts the cache-qualified ARRIVED tuple. The AP remains offline and IF remains clear.
-
 
 ## Milestone 199 — AP online admission after TLB transport setup
 
 The BSP first installs the write-once TLB-IPI sender and verifies real self-delivery. It then requests admission from the already-running AP idle thread. The AP performs `paging_smp_cpu_online` with IF clear and its current CR3/root generation; the routine validates the active root and publishes the AP's CPU record ONLINE under the global mutation lock. The AP enables interrupts only after the online publication, so a TLB IPI arriving in that short window remains pending until STI and is then serviced by the AP-local IDT. BSP waits for the explicit interrupt-ready flag and online_count == 2. M200 performs a real GLOBAL TLB invalidation through vector 0xF1 and requires the AP's matching acknowledgement generation before BSP scheduler startup. M201 programs a periodic AP-local timer on vector 33 and requires a nonzero tick from the same admitted AP before BSP scheduler startup. Vector 33 has a dedicated restore path that does not consume the BSP scheduler switch frame.
 
-The Rust startup planner checks the complete half-open storage intervals of
+The startup planner checks the complete half-open storage intervals of
 the APIC summary, MADT inventory and 24-byte sequence before publishing any
 command. A sequence that overlaps the MADT returns the state error and leaves
 the output untouched. Adjacent records are permitted.

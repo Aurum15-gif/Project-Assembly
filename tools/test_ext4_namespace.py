@@ -1,4 +1,4 @@
-"""Exercise the ext4 namespace model and its mixed Rust/NASM implementation."""
+"""Exercise the ext4 namespace and compare it with a model."""
 
 import ctypes as c
 from dataclasses import replace
@@ -70,8 +70,8 @@ def full_root(*children, size=4096):
 class NamespaceTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        # The whole namespace, mount builders included, is Rust: drive the
-        # exact host harness the kernel modules compile into.
+        # The whole namespace, mount builders included, is tested through the
+        # host harness the kernel modules compile into.
         cls.library = rust_harness.load()
         cls.native = cls.library.ext4_namespace_build
         cls.native.argtypes = [c.c_void_p]

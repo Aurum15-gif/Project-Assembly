@@ -36,7 +36,7 @@ extern "C" {
 #[cfg(target_os = "none")]
 fn cad_state_pointer() -> *mut u8 {
     let address: u64;
-    // SAFETY: RIP-relative LEA obtains the exported NASM policy byte address
+    // SAFETY: RIP-relative LEA obtains the exported policy byte address
     // without introducing a GOT relocation into the flat kernel image.
     unsafe {
         core::arch::asm!(

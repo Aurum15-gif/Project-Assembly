@@ -296,7 +296,7 @@ pub(crate) fn directory_description(fd: u32) -> Result<*mut u8, i64> {
 
 #[inline]
 unsafe fn read_encoded(fd: usize) -> u8 {
-    // SAFETY: callers prove fd is below NOFILE_LIMIT and the assembly-owned
+    // SAFETY: callers prove fd is below NOFILE_LIMIT and the descriptor
     // table has exactly NOFILE_LIMIT bytes.
     unsafe {
         core::ptr::read_volatile(
@@ -307,7 +307,7 @@ unsafe fn read_encoded(fd: usize) -> u8 {
 
 #[inline]
 unsafe fn write_encoded(fd: usize, value: u8) {
-    // SAFETY: callers prove fd is below NOFILE_LIMIT and the assembly-owned
+    // SAFETY: callers prove fd is below NOFILE_LIMIT and the descriptor
     // table has exactly NOFILE_LIMIT bytes.
     unsafe {
         core::ptr::write_volatile(
@@ -414,8 +414,8 @@ unsafe fn write_u8(base: *mut u8, offset: usize, value: u8) {
 
 /// Take a reference on the resource described by a descriptor state.
 ///
-/// The first argument is retained for the original assembly call ABI; resource
-/// selection is encoded in the second argument, just as in the old helper.
+/// The first argument is not used; resource selection is encoded in the
+/// second argument.
 #[no_mangle]
 pub extern "sysv64" fn kernel_user_fd_acquire_impl(_fd: u64, state: u32) {
     if device_index(state).is_some() || is_terminal(state) {
@@ -815,10 +815,8 @@ pub extern "sysv64" fn kernel_user_fd_lowest_free_impl(first: u64) -> u64 {
 }
 
 
-// Kernel wrappers preserve the exact assembly helper clobber sets. The old
-// NASM functions intentionally kept several SysV caller-saved argument
-// registers live for their caller, so a normal Rust ABI function is not a
-// drop-in replacement without these save/restore shims.
+// These wrappers keep several SysV caller-saved argument registers, which
+// their callers rely on.
 #[cfg(target_os = "none")]
 core::arch::global_asm!(
     ".global kernel_user_fd_state",

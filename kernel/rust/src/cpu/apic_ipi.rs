@@ -621,7 +621,7 @@ pub(super) mod kernel {
         unsafe { send_startup_sequence(record, sequence, request, frame, &mut Kernel) }
     }
 
-    /// Keep every caller register except RAX, like the NASM originals.
+    /// Keep every caller register except RAX.
     /// `$frame` names the argument register that receives the caller's stack
     /// pointer at the call (the top of this sender's frame).
     macro_rules! preserving_shim {

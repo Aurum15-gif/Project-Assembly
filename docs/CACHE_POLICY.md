@@ -115,13 +115,8 @@ conflicting cache types. MMIO and non-WB RAM remain outside this normal-RAM map.
 
 ## Build and validation status
 
-The Rust implementation is tested by `cargo test` in `make check-boot`,
+The implementation is tested by `cargo test` in `make check-boot`,
 and startup behavior by the QEMU boot test (`make boot-test`).
-
-These tests do not execute the assembly or validate actual CPU MSR contents.
-NASM is not installed in the current environment and package-repository DNS
-resolution failed; assembly/link validation is outstanding. QEMU/OVMF boot
-testing and physical-hardware validation are also outstanding.
 
 ## References
 
@@ -155,7 +150,6 @@ notes that a UC type selected by a page-table entry may require cache checks
 when the same physical data was cached through another alias. A future ECAM
 resource registry must therefore prove the aperture is MMIO and is not exposed
 through a conflicting normal-RAM/WB mapping.
-
 
 ## Live raw cache-state revalidation — Milestone 151
 

@@ -1,6 +1,4 @@
-//! Direct-map installation budget and target validation (ported from
-//! `direct_map_install_estimate` and `direct_map_install_target_validate` in
-//! `kernel/mm/direct_map_install.asm`).
+//! Direct-map installation budget and target validation.
 //!
 //! The estimate splits every planned extent into 4-KiB prefix and suffix
 //! leaves around 2-MiB interiors, and counts the translation-table pages an

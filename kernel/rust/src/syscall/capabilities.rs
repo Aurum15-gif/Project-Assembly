@@ -189,7 +189,7 @@ pub fn read_from_frame(frame: &IrqFrame) -> i64 {
     }
 }
 
-/// Native adapter that exercises the production Rust syscall dispatcher.
+/// Native adapter that exercises the production syscall dispatcher.
 #[cfg(all(not(test), not(target_os = "none")))]
 #[no_mangle]
 pub extern "sysv64" fn kernel_user_capability_host(

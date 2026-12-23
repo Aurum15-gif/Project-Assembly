@@ -15,7 +15,7 @@ not send SIPI or change the online inventory.
 
 ## Owner-aware global mutation lock
 
-`paging_smp_current_apic_id` in Rust reads the executing CPU on each call.
+`paging_smp_current_apic_id` reads the executing CPU on each call.
 It prefers EDX from a populated topology leaf (1Fh, then 0Bh), then EAX
 from extended leaf 8000001Eh, then the legacy leaf-1 EBX high byte.
 
@@ -35,8 +35,7 @@ published.
   APIC-ID+1 owner sidecar. It is intended for a BSP-held lock surrounding a
   remote AP's bounded read-only validation; it never transfers ownership.
 - `paging_global_lock_release` clears the owner sidecar before publishing the
-  unlocked word, and only the owning CPU can release it. Its small Rust-file
-  assembly wrapper preserves RAX and the legacy caller-saved register contract.
+  unlocked word, and only the owning CPU can release it. Its naked wrapper preserves RAX and the other caller-saved registers.
 
 Protected mapping, unmapping, root-inventory, MMIO-registry, and page-allocator
 mutations use these helpers. A set lock word alone is not proof of ownership.
@@ -57,19 +56,19 @@ interrupts disabled and must not call back into a lock-taking path.
 
 ## CPU inventory and root membership
 
-Rust module `mm::smp_lookup` checks the ready inventory and its bounded,
+Module `mm::smp_lookup` checks the ready inventory and its bounded,
 128-byte-aligned array before matching the full APIC ID. Lookup includes
 offline processors and leaves admission checks to callers. The same module
 checks shootdown addresses using the AP guard canonical-range predicate.
 
-Rust entry point `paging_smp_init` consumes the already validated MADT processor inventory and
+`paging_smp_init` consumes the already validated MADT processor inventory and
 requires the executing APIC ID to appear exactly once. It rejects duplicate
 APIC IDs, truncated or malformed processor records, capacity overflow, and
 caller-storage overlap before publishing the SMP record. The BSP starts ONLINE on the current firmware root. The initializer checks
 the sealed inventory again under the mutation lock before clearing the CPU
 slots and publishing the singleton. The failure stage and status remain
 available to startup diagnostics. Other included MADT processors remain PRESENT/OFFLINE with zero active-
-root and mailbox fields. Rust module `mm::smp_membership` admits the first SIPI-launched AP only after the
+root and mailbox fields. Module `mm::smp_membership` admits the first SIPI-launched AP only after the
 IPI callback is immutable and the AP proves its own current CR3/root generation
 under the mutation lock.
 
@@ -78,11 +77,11 @@ The online API accepts only a registered `ACTIVE | FIRMWARE_COVERED` or
 still registered and protected by the alias guard, but the kernel has no CR3
 activation/context-switch path yet. `paging_smp_cpu_set_root` is a
 serialized membership primitive for a future CR3-switch transaction; it does
-not itself write CR3. The Rust offline transaction requires the caller to have stopped
+not itself write CR3. The offline transaction requires the caller to have stopped
 scheduling work on the AP and requires that AP already to be running the
 permanent firmware root.
 
-Rust module `mm::smp_gate` checks the locked root inventory once and compares
+Module `mm::smp_gate` checks the locked root inventory once and compares
 each online CPU against the unique active physical root. It validates
 CPU count/capacity bounds, array alignment and
 non-wrapping extent, unique APIC IDs, exactly one online BSP, online-count
@@ -90,7 +89,7 @@ agreement, request/acknowledgement equality while idle, root membership, and
 zeroed unused CPU slots. It also checks callback/flag consistency and refuses
 all changes while a shootdown is pending or poisoned.
 
-The Rust root-set validator retains the active record during validation.
+The root-set validator retains the active record during validation.
 `paging_smp_find_root_info_locked` returns it only after the full inventory,
 current CR3, mutation-lock ownership, physical root and generation agree.
 
@@ -112,13 +111,13 @@ that gate correctly rejects the stale firmware-root record until this
 one-time transition completes. The ordinary root-change API retains its
 stronger post-handoff checks.
 
-Before root finalization, Rust rejects a zero physical root, requires the
+Before root finalization, the kernel rejects a zero physical root, requires the
 locked reclamation check to succeed and then checks every online CPU for
 the target root. An offline CPU cannot hold the root in use.
 
 ## IPI transport callback
 
-Rust entry point `paging_smp_set_ipi_sender` installs one write-once callback while exactly one
+`paging_smp_set_ipi_sender` installs one write-once callback while exactly one
 CPU is online, and verifies that the caller is that online BSP. The callback
 ABI is documented in `kernel/rust/src/mm/smp_lookup.rs`:
 
@@ -139,16 +138,16 @@ is not part of this fixed-vector transport.
 
 ## Shootdown protocol
 
-The Rust TLB IPI handler checks the target CPU, pending generation and
+The TLB IPI handler checks the target CPU, pending generation and
 root-set epoch without taking the sender's mutation lock. It publishes an
 acknowledgement only after successful local invalidation.
 
-Rust module `mm::smp_invalidate` executes the local flush after the handler
+Module `mm::smp_invalidate` executes the local flush after the handler
 validates the request. Successful flushes finish with MFENCE before the
 handler publishes its acknowledgement. Unsupported global flushes fail
 without substituting a single-context reload.
 
-The Rust shootdown initiator shares its target scan, IPI callback and
+The shootdown initiator shares its target scan, IPI callback and
 completion logic with the retry path. The caller holds the owner-verified
 global lock with IF=0 and has already made
 the PTE changes under that same lock. A monotonic 64-bit generation is written
@@ -177,7 +176,7 @@ the initiating CPU retains that lock while collecting acknowledgements.
 
 Completion requires every target generation to match its acknowledgement.
 A transport failure or timeout leaves the exact generation and target mask
-pending. Rust entry point `paging_smp_tlb_shootdown_poll` collects late
+pending. `paging_smp_tlb_shootdown_poll` collects late
 acknowledgements before retrying remote targets. Only matching request and
 acknowledgement generations on valid, present, online CPUs count. A timeout
 or failed resend retains the barrier and partial acknowledgement mask. A malformed mailbox, ownership/root mismatch, or invalidation
@@ -247,9 +246,9 @@ skipped and allocator claims/releases remain disabled by the SMP gate.
 
 ## Validation boundary
 
-`tools/test_paging_smp.py` runs the Rust shootdown code through the native
+`tools/test_paging_smp.py` runs the shootdown code through the native
 harness, and `tools/test_qemu_boot.py` covers vector installation, the
-self-IPI marker and the AP INIT target ID. Rust fixtures exercise MADT
+self-IPI marker and the AP INIT target ID. Fixtures exercise MADT
 admission, overlap rejection, lock failure, generation revalidation and
 BSP-only publication. Native linking and QEMU/OVMF tests cover boot, SIPI,
 AP descriptor setup, cache qualification and admission. The first AP must
@@ -260,7 +259,6 @@ triggered reclamation and admission of processors beyond the two-vCPU QEMU
 test remain future work.
 CR3 activation for user address spaces, ECAM/device MMIO, USB writes, and
 target-SSD writes remain disabled.
-
 
 ## Milestone 200 — remote global TLB invalidation
 

@@ -1,6 +1,6 @@
 //! Linux access(2), faccessat(2) and faccessat2(2).
 //!
-//! Path traversal and inode permissions are provided by the existing Rust
+//! Path traversal and inode permissions are provided by the existing
 //! ext4 path and permission modules. This module owns syscall ABI validation,
 //! descriptor-backed AT_EMPTY_PATH handling and flag selection.
 
