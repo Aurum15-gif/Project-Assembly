@@ -1,5 +1,5 @@
-//! BSP-owned, polled NVMe queues. Queue 1 has one transfer in flight, and at
-//! most one flush besides it. Read completion DW3 once per poll and retain that
+//! BSP-owned, polled NVMe queues. Queue 1 has at most one transfer that the
+//! kernel waits for, one flush and `WRITES` writes in flight. Read completion DW3 once per poll and retain that
 //! snapshot until both phase and command ID have been checked.
 
 #[cfg(target_os = "none")]
@@ -10,6 +10,8 @@ mod tests;
 
 pub const POLL_LIMIT: u32 = 0x0400_0000;
 pub const ENTRIES: u32 = 16;
+/// How many writes can go on while programs run.
+pub const WRITES: usize = 8;
 /// Doorbell registers.
 pub const ADMIN_SQ: u32 = 0x1000;
 pub const ADMIN_CQ: u32 = 0x1004;
@@ -80,6 +82,22 @@ pub enum Flush {
     Going(u16),
 }
 
+/// A write that nothing waits for, and the sectors that it changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Write {
+    /// Its command identifier until it has ended.
+    pub going: Option<u16>,
+    pub lba: u64,
+    pub nlb: u32,
+}
+
+impl Write {
+    fn overlaps(&self, lba: u64, nlb: u32) -> bool {
+        self.going.is_some() && lba <= self.lba.saturating_add(u64::from(self.nlb))
+            && self.lba <= lba.saturating_add(u64::from(nlb))
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Queue {
     pub tail: u32,
@@ -87,12 +105,18 @@ pub struct Queue {
     pub phase: u32,
     pub next_cid: u32,
     pub flush: Flush,
+    pub writes: [Write; WRITES],
+    /// The status bits of all writes that have failed. They stay.
+    pub failed: u32,
 }
 
 impl Queue {
     /// Four initial queue-1 submissions precede the ext4 reader.
     pub const fn after_superblock() -> Self {
-        Self { tail: 4, head: 4, phase: 1, next_cid: 8, flush: Flush::Ended(0) }
+        Self {
+            tail: 4, head: 4, phase: 1, next_cid: 8, flush: Flush::Ended(0),
+            writes: [Write { going: None, lba: 0, nlb: 0 }; WRITES], failed: 0,
+        }
     }
 
     pub fn transfer(&mut self, io: &mut impl Transport, request: Request, budget: u32) -> u32 {
@@ -109,8 +133,8 @@ impl Queue {
         for _ in 0..budget {
             match self.take(io) {
                 None => io.pause(),
-                Some(word) if Flush::Going(word as u16) == self.flush => self.flush = Flush::Ended(word >> 17),
-                Some(word) => return if word as u16 == cid { word >> 17 } else { 1 },
+                Some(word) if word as u16 == cid => return word >> 17,
+                Some(word) => if !self.settle(word) { return 1 },
             }
         }
         1
@@ -141,10 +165,92 @@ impl Queue {
         Some(word)
     }
 
+    /// Note the end of a flush or write that nothing waits for.
+    fn settle(&mut self, word: u32) -> bool {
+        let (cid, status) = (word as u16, word >> 17);
+        if self.flush == Flush::Going(cid) {
+            self.flush = Flush::Ended(status);
+            return true;
+        }
+        let write = self.writes.iter_mut().find(|write| write.going == Some(cid));
+        if let Some(write) = write {
+            write.going = None;
+            self.failed |= status;
+            return true;
+        }
+        false
+    }
+
+    fn is_writing(&self) -> bool {
+        self.writes.iter().any(|write| write.going.is_some())
+    }
+
+    /// Note everything that has ended.
+    fn poll(&mut self, io: &mut impl Transport) {
+        while self.is_writing() || matches!(self.flush, Flush::Going(_)) {
+            let Some(word) = self.take(io) else { return };
+            if !self.settle(word) {
+                self.failed |= 1;
+            }
+        }
+    }
+
+    /// The write that puts these sectors on the disk just now. The disk may
+    /// still have their old contents.
+    pub fn write_of(&self, lba: u64, nlb: u32) -> Option<usize> {
+        self.writes.iter().position(|write| write.overlaps(lba, nlb))
+    }
+
+    /// A free place for a write of these sectors. Writes in flight can end in
+    /// any order, so this waits for one of the same sectors, and before an
+    /// `ordered` write for all.
+    pub fn place(&mut self, io: &mut impl Transport, lba: u64, nlb: u32, ordered: bool, budget: u32) -> Option<usize> {
+        for _ in 0..budget {
+            self.poll(io);
+            if self.write_of(lba, nlb).is_none() && !(ordered && self.is_writing()) {
+                if let Some(place) = self.writes.iter().position(|write| write.going.is_none()) {
+                    return Some(place);
+                }
+            }
+            io.pause();
+        }
+        None
+    }
+
+    /// Begin a write in a free place. Its page belongs to the device until the
+    /// write ends. Returns zero if it began.
+    pub fn start_write(&mut self, io: &mut impl Transport, place: usize, request: Request) -> u32 {
+        let cid = self.next_cid as u16;
+        let (true, Some(command)) = (self.is_usable(), request.command(cid)) else { return 1 };
+        let Some(write) = self.writes.get_mut(place).filter(|write| write.going.is_none()) else { return 1 };
+        *write = Write { going: Some(cid), lba: request.lba, nlb: request.nlb };
+        io.invalidate(request.lba, request.nlb);
+        self.submit(io, command);
+        0
+    }
+
+    /// Zero if every write so far has succeeded, or `None` while some go on.
+    pub fn written(&mut self, io: &mut impl Transport) -> Option<u32> {
+        self.poll(io);
+        (!self.is_writing()).then_some(self.failed)
+    }
+
+    /// Wait for the end of all writes. Returns zero if they have succeeded.
+    pub fn finish_writes(&mut self, io: &mut impl Transport, budget: u32) -> u32 {
+        for _ in 0..budget {
+            if let Some(status) = self.written(io) {
+                return status;
+            }
+            io.pause();
+        }
+        1
+    }
+
     /// Make the device store every write that has completed so far, without
     /// waiting for it. Returns zero if it began.
     pub fn start_flush(&mut self, io: &mut impl Transport) -> u32 {
-        if !self.is_usable() || matches!(self.flush, Flush::Going(_)) {
+        // The flush would not cover a write that goes on.
+        if !self.is_usable() || self.is_writing() || matches!(self.flush, Flush::Going(_)) {
             return 1;
         }
         let cid = self.next_cid as u16;
@@ -156,15 +262,11 @@ impl Queue {
         0
     }
 
-    /// The status of the last flush, or `None` while it goes on. Between
-    /// transfers only its completion can arrive.
+    /// The status of the last flush, or `None` while it goes on.
     pub fn flushed(&mut self, io: &mut impl Transport) -> Option<u32> {
-        if let Flush::Going(cid) = self.flush {
-            let word = self.take(io)?;
-            self.flush = Flush::Ended(if word as u16 == cid { word >> 17 } else { 1 });
-        }
+        self.poll(io);
         match self.flush {
-            Flush::Ended(status) => Some(status),
+            Flush::Ended(status) => Some(status | self.failed),
             Flush::Going(_) => None,
         }
     }

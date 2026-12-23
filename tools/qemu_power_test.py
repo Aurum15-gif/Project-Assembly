@@ -45,13 +45,14 @@ def debugfs(image: Path, *arguments: str) -> bytes:
     return subprocess.run(["debugfs", *arguments, str(image)], check=True, capture_output=True).stdout
 
 
-def run(args: argparse.Namespace, directory: Path) -> str | None:
-    """What went wrong, or None."""
+def start(args: argparse.Namespace, directory: Path, source: str, disk_options: str = "") -> tuple[str, str]:
+    """Run this /init until it turns the computer off. Returns what went wrong,
+    if anything, and the serial output."""
     code, variables, detail = resolve_ovmf_pair()
     if code is None or variables is None:
-        return detail
+        return detail, ""
     probe = directory / "init"
-    compile_probe("power_probe.rs", probe, "--image-base=0x400000")
+    compile_probe(source, probe, "--image-base=0x400000")
     prepare_nvme_image(directory, None)
     image = nvme_image_path(directory)
     for command in (f"write {probe} init", "set_inode_field /init mode 0100755"):
@@ -62,7 +63,9 @@ def run(args: argparse.Namespace, directory: Path) -> str | None:
     command = build_qemu_command(args.qemu, args.esp.resolve(), code, vars_copy, serial_log)
     for option in ("-no-reboot", "-no-shutdown"):
         command.remove(option)
-    with (BUILD / "power-test.qemu.stderr.log").open("wb") as stderr:
+    drive = next(at for at, word in enumerate(command) if "id=pa-nvme0" in word)
+    command[drive] += disk_options
+    with args.serial_log.with_name(args.serial_log.name.replace(".serial.log", "") + ".qemu.stderr.log").open("wb") as stderr:
         process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                    stderr=stderr, start_new_session=True)
         try:
@@ -73,27 +76,31 @@ def run(args: argparse.Namespace, directory: Path) -> str | None:
             _stop_process(process)
     output = _read_log(serial_log)
     shutil.copyfile(serial_log, args.serial_log)
-    fault = output_fault(output)
-    if fault is not None:
-        return fault
     if ended != 0:
-        return "the computer stayed on" if ended is None else f"QEMU ended with {ended}"
-    if debugfs(image, "-R", "cat /restarted") != CONTENTS:
-        return "the file is not on the disk"
+        return "the computer stayed on" if ended is None else f"QEMU ended with {ended}", output
     check = subprocess.run(["e2fsck", "-fn", str(image)], capture_output=True, text=True)
-    return None if check.returncode == 0 else f"the disk has errors: {check.stdout}"
+    return "" if check.returncode == 0 else f"the disk has errors: {check.stdout}", output
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+def run(args: argparse.Namespace, directory: Path) -> str | None:
+    """What went wrong, or None."""
+    fault, output = start(args, directory, "power_probe.rs")
+    fault = output_fault(output) or fault
+    if not fault and debugfs(nvme_image_path(directory), "-R", "cat /restarted") != CONTENTS:
+        fault = "the file is not on the disk"
+    return fault or None
+
+
+def main(name: str = "Power", run=run, description: str | None = __doc__) -> int:
+    parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     parser.add_argument("--timeout", type=float, default=120.0)
     parser.add_argument("--esp", type=Path, default=BUILD / "esp")
-    parser.add_argument("--serial-log", type=Path, default=BUILD / "power-test.serial.log")
+    parser.add_argument("--serial-log", type=Path, default=BUILD / f"{name.lower()}-test.serial.log")
     args = parser.parse_args()
-    with tempfile.TemporaryDirectory(prefix="project-rust-power-") as work:
+    with tempfile.TemporaryDirectory(prefix=f"project-rust-{name.lower()}-") as work:
         fault = run(args, Path(work))
-    print(f"Power test: {'PASS' if fault is None else 'FAIL — ' + fault}")
+    print(f"{name} test: {'PASS' if fault is None else 'FAIL — ' + fault}")
     print(f"Serial log: {args.serial_log}")
     return 0 if fault is None else 1
 

@@ -983,7 +983,8 @@ memory. A save copies what has changed since the last one to the disk:
 
 1. **Contents.** Changed pages of files go to their blocks. New blocks come from
    the free ones; a block that is freed in this save is not used again in it.
-   Up to 8 blocks are written at a time, and programs run in between.
+   Up to 8 blocks are written at a time, and programs run meanwhile: the driver
+   writes copies of the blocks, and nothing waits for them until the next ones.
 2. **Metadata.** Inodes, extent trees, directories, bitmaps, group descriptors
    and the superblock are collected in memory in one go, so that they belong
    together, with their checksums.
@@ -1002,8 +1003,8 @@ reads anything else (a failure is stage `0xE40A`); `e2fsck` can do the same. The
 **When.** `fsync`, `fdatasync`, `sync`, `syncfs`, `msync(MS_SYNC)` and
 `sync_file_range` with flags wait until everything that was changed before the
 call is on the disk, not only the one file. Other programs run meanwhile: the
-caller does up to 0.25 ms of the work, then the others get their turn, and a
-flush of the disk blocks nobody else. Without such a call, a save begins 5
+caller does up to 0.25 ms of the work, then the others get their turn. Writes and
+flushes of the disk block nobody else. Without such a call, a save begins 5
 seconds after a change if the computer is idle, and 30 seconds after it
 otherwise. It then takes one small step in at most 500 system calls a second.
 
@@ -1032,7 +1033,8 @@ the calls return `EOPNOTSUPP`.
 `tools/test_ext4_writeback.py` makes random system calls and compares the disk
 with a directory of the host through `debugfs` and `e2fsck`, also after power cuts
 between any two writes. `tools/qemu_ext4_test.py` starts the kernel again from
-the disk that it has written.
+the disk that it has written. `tools/qemu_save_test.py` saves a file to a disk that
+takes 5 writes a second, and measures how long another program stands still.
 
 ## M457 setgid directory inheritance
 

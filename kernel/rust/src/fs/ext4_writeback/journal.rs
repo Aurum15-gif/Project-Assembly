@@ -278,6 +278,7 @@ pub(crate) unsafe fn replay(volume: &Volume) -> Result<u32> {
     }
     format.pass(volume, work, start, Pass::Revoke(end))?;
     format.pass(volume, work, start, Pass::Write(end))?;
+    volume.finish_writes()?;
     volume.start_flush()?;
     while !volume.flushed()? {
         core::hint::spin_loop();
@@ -287,6 +288,7 @@ pub(crate) unsafe fn replay(volume: &Volume) -> Result<u32> {
     let next = Journal { sequence: end.wrapping_add(1), first: 0, ..journal };
     // SAFETY: the start of the system owns the device and the page.
     unsafe { next.write_superblock(volume, &mut work.page)? };
+    volume.finish_writes()?;
     Ok(end.wrapping_sub(journal.sequence))
 }
 

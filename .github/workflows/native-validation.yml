@@ -141,6 +141,10 @@ jobs:
         if: ${{ !cancelled() && steps.qemu-boot.outcome == 'success' }}
         run: python3 tools/qemu_power_test.py
 
+      - name: Save a file to a slow disk while another program runs
+        if: ${{ !cancelled() && steps.qemu-boot.outcome == 'success' }}
+        run: python3 tools/qemu_save_test.py
+
       - name: Verify a bad CPL3 write return traps before process exit
         if: ${{ !cancelled() && steps.qemu-boot.outcome == 'success' }}
         run: python3 tools/qemu_user_write_return_test.py --timeout 90

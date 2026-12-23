@@ -69,7 +69,8 @@ pub unsafe extern "sysv64" fn ext4_device_read(page: *mut u8, block: u64, _regis
 #[derive(Clone, Copy)]
 pub struct Logged {
     block: u64,
-    /// 0 for a write that needs a flush, 1 for a durable one, 2 for a flush.
+    /// 0 for a write that needs a flush, 1 for a durable one, 2 for the end of
+    /// a flush, 3 when all writes so far have ended.
     kind: u64,
     data: [u8; 4096],
 }
@@ -80,6 +81,11 @@ pub static mut ext4_host_disk_log: [Logged; MOST_LOGGED] =
 #[no_mangle]
 pub static mut ext4_host_disk_logged: u64 = 0;
 static mut FLUSHING: bool = false;
+static mut WRITING: Writing = Writing::Ended;
+static mut WRITE_FAILED: bool = false;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Writing { Ended, Begun, Seen }
 
 /// # Safety
 /// `data` is null or holds one block.
@@ -110,6 +116,8 @@ pub extern "sysv64" fn ext4_host_prepare_writer(present: bool) {
     // flush behind.
     unsafe {
         FLUSHING = false;
+        WRITING = Writing::Ended;
+        WRITE_FAILED = false;
         super::ext4_writeback::give_memory(if present { memory } else { 0 });
     }
 }
@@ -136,6 +144,7 @@ pub extern "sysv64" fn ext4_device_flush_start(_registers: u64) -> u32 {
     // SAFETY: host tests run one call at a time.
     unsafe {
         assert!(!FLUSHING);
+        assert!(WRITING == Writing::Ended, "the flush would not cover all writes");
         FLUSHING = true;
     }
     0
@@ -151,25 +160,55 @@ pub extern "sysv64" fn ext4_device_flush_poll(_registers: u64) -> u32 {
     0
 }
 
+/// Writes end only when somebody has asked for them twice.
+#[no_mangle]
+pub extern "sysv64" fn ext4_device_written(registers: u64) -> u32 {
+    // SAFETY: host tests run one call at a time.
+    unsafe {
+        if WRITING == Writing::Begun {
+            WRITING = Writing::Seen;
+            return 2;
+        }
+    }
+    ext4_device_finish_writes(registers)
+}
+
+#[no_mangle]
+pub extern "sysv64" fn ext4_device_finish_writes(_registers: u64) -> u32 {
+    // SAFETY: as above.
+    unsafe {
+        if WRITING != Writing::Ended {
+            WRITING = Writing::Ended;
+            log(0, 3, core::ptr::null());
+        }
+        u32::from(WRITE_FAILED)
+    }
+}
+
 /// # Safety
 /// `page` holds one block.
 #[no_mangle]
 pub unsafe extern "sysv64" fn ext4_device_write_verified(page: *const u8, block: u64, registers: u64) -> u32 {
     // SAFETY: forwarded caller contract.
-    unsafe { ext4_device_write(page, block, registers, 1) }
+    unsafe { ext4_device_write(page, block, registers, 1) | ext4_device_finish_writes(registers) }
 }
 
 /// # Safety
 /// `page` holds one block.
 #[no_mangle]
 pub unsafe extern "sysv64" fn ext4_device_write(
-    page: *const u8, block: u64, _registers: u64, durable: u32,
+    page: *const u8, block: u64, registers: u64, durable: u32,
 ) -> u32 {
     // SAFETY: the image and the page are separate.
     unsafe {
         let Some((target, size)) = block_bytes(block) else { return 1 };
-        if ext4_host_disk_budget == 0 {
+        if durable != 0 && ext4_device_finish_writes(registers) != 0 {
             return 1;
+        }
+        WRITING = Writing::Begun;
+        if ext4_host_disk_budget == 0 {
+            WRITE_FAILED = true;
+            return 0;
         }
         ext4_host_disk_budget -= 1;
         let writes = &mut *core::ptr::addr_of_mut!(ext4_host_disk_writes);
