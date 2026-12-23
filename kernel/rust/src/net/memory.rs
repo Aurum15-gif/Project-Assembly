@@ -1,4 +1,4 @@
-//! Pages of memory for data that waits. The host harness has none, and no data.
+//! Pages of memory for data that waits. The tests have none, and no data.
 
 /// A page of memory, or zero.
 pub fn new_page() -> u64 {

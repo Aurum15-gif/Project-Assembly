@@ -215,7 +215,7 @@ pub unsafe fn validate(platform: &mut impl PolicyPlatform, context: u64, plan: u
     0
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub(crate) mod kernel {
     use super::*;
 

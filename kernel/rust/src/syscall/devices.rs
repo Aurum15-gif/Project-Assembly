@@ -311,7 +311,7 @@ pub fn disk_file(path: &[u8]) -> Option<u64> {
     #[cfg(not(target_os = "none"))]
     {
         let _ = path;
-        // The host harness has no devices but those with a full path.
+        // The tests have no devices but those with a full path.
         Some(0)
     }
 }

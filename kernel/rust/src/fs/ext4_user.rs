@@ -15,9 +15,10 @@ use super::ext4_rows::{
     NAMESPACE_BLOCK_SIZE, NAMESPACE_COUNT, NAMESPACE_NODES, NODE_SIZE, KIND_DIRECTORY,
 };
 #[cfg(target_os = "none")]
-use crate::{elf64::process_map::ProcessState, mm::user_memory::kernel::{current_root, set_root}};
+use crate::mm::user_memory::kernel::{current_root, set_root};
 #[cfg(not(target_os = "none"))]
-use super::{ext4_roots::{current_root, set_root}, process_map::ProcessState};
+use crate::host::ext4_roots::{current_root, set_root};
+use crate::elf64::process_map::ProcessState;
 
 extern "sysv64" {
     static mut kernel_elf64_process_state: ProcessState;

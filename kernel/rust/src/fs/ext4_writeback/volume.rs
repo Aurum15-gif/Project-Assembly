@@ -10,7 +10,7 @@ pub(crate) const RO_COMPAT_METADATA_CSUM: u32 = 0x400;
 #[cfg(target_os = "none")]
 use crate::bus::nvme::kernel::ext4_cached_read_block;
 #[cfg(not(target_os = "none"))]
-use crate::ext4_cached_read_block;
+use crate::host::ext4_cached_read_block;
 
 extern "sysv64" {
     static mut ext4_inode_reader: InodeReader;

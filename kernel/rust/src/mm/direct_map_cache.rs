@@ -198,7 +198,7 @@ unsafe fn check(
     Ok(())
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub(crate) mod kernel {
     use core::ptr;
 

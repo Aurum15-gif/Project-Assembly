@@ -632,7 +632,7 @@ unsafe fn build(p: &mut impl InstallPlatform, c: &InstallContext, info: &Record)
     }
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 mod kernel {
     use super::{InstallPlatform, PagingEditPlan, PagingResult};
 

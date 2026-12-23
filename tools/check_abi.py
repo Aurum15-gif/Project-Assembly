@@ -144,8 +144,11 @@ def _first_call_site(source: Path, lines: list[str], start: int, routine: str) -
 def audit() -> tuple[list[str], int, int]:
     errors: list[str] = []
     all_globals: dict[str, list[Path]] = defaultdict(list)
+    # `host` stands in for the hardware in the tests; the kernel does not have it.
+    host = RUST_SOURCES / "host"
     for symbol, owners in sorted(rust_exports().items()):
-        all_globals[symbol].extend(owners)
+        if kernel := [owner for owner in owners if host not in owner.parents]:
+            all_globals[symbol] = kernel
 
     for symbol, owners in sorted(all_globals.items()):
         if len(owners) > 1:

@@ -134,7 +134,7 @@ fn valid(entries: &[Entry], active: u32, next: u64) -> bool {
     count == active
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 mod paging {
     extern "sysv64" {
         fn paging_global_lock_is_owned() -> u32;

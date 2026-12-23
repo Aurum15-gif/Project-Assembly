@@ -189,7 +189,7 @@ pub unsafe fn discover(rsdp: u64, info: &mut AcpiInfo, range_valid: impl Fn(u64,
     }
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 use super::uefi::uefi_acpi_range_valid;
 
 /// Kernel ABI (unchanged): RDI = RSDP, RSI = `ACPI_INFO*`, RDX = UEFI memory
@@ -200,7 +200,7 @@ use super::uefi::uefi_acpi_range_valid;
 /// The saved map must be resident and stable with initialized descriptor fields.
 /// A non-null `info` must be writable, and memory that uefi_acpi_range_valid
 /// accepts must be readable.
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub unsafe extern "sysv64" fn acpi_discover(
     rsdp: u64,
     info: *mut AcpiInfo,

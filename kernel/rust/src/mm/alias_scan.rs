@@ -116,7 +116,7 @@ fn canonical_page(address: u64, width: u32) -> bool {
     address != 0 && address & 4095 == 0 && (address < span || address >= span.wrapping_neg())
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 struct KernelTables {
     resolver: unsafe extern "sysv64" fn(u64, u64) -> u64,
     resolver_cookie: u64,
@@ -125,7 +125,7 @@ struct KernelTables {
     width: u32,
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 impl Tables for KernelTables {
     fn record(&self, mode: u64, page: u64) -> bool {
         use super::manifest::{paging_alias_manifest_add, paging_alias_manifest_find};
@@ -161,7 +161,7 @@ impl Tables for KernelTables {
 /// The caller owns the scan frame, holds the mutation lock and supplies a
 /// validated immutable paging record and matching owner and resolver functions.
 /// Resolved tables must remain readable for the duration of the scan.
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub unsafe extern "sysv64" fn paging_alias_scan_table(addr: u64, page: u64, level: u32) -> u32 {
     if addr == 0 || addr & 7 != 0 {
         return BAD;
@@ -187,7 +187,7 @@ pub unsafe extern "sysv64" fn paging_alias_scan_table(addr: u64, page: u64, leve
 
 /// # Safety
 /// Caller owns the global lock and a checked descriptor with live callbacks.
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub(super) unsafe fn walk_root(
     info: &PagingInfo, row: &super::records::PagingRootDescriptor,
     base: u64, end: u64, limit: u32, manifest: u64, tolerate: bool,

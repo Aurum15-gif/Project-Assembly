@@ -373,7 +373,7 @@ mod system {
 
 #[cfg(all(not(target_os = "none"), not(test)))]
 mod host {
-    //! The harness reads none of these files.
+    //! The tests in `tests/` read none of these files.
     pub fn read(_: usize, _: &mut u64, _: u64, _: u64) -> i64 {
         -3
     }

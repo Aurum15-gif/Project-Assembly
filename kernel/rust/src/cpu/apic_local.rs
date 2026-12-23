@@ -294,7 +294,7 @@ unsafe fn probe_checked(cpu: u64, madt: u64, out: u64, platform: &mut impl Platf
     Ok(())
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub(crate) mod kernel {
     use super::{enable_local, probe_bsp, start_local_timer, Platform};
 

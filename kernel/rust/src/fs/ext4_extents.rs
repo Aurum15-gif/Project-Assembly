@@ -1,9 +1,6 @@
 //! Bounded ext4 logical-to-physical block lookup, the inode record reader and
 //! the four-slot block read cache for the bootstrap reader.
 //!
-//! The module is self-contained (no `crate::` paths) so the host test harness
-//! can build the same source.
-//!
 //! Every read callback keeps the original register contract: RDI = 4-KiB
 //! aligned destination, RSI = physical block, EAX = 0 on success. The kernel's
 //! NVMe reader also expects the caller's RBX (NVMe BAR0) unchanged, so the

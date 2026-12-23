@@ -1,9 +1,5 @@
 //! ext4 directory block validation and streaming name lookup.
 //!
-//! Self-contained (no `crate::`
-//! paths) so tools/rust_harness.py can also build it into the host library
-//! that the Python tests drive.
-//!
 //! The kernel's stream callback (in `ext4_boot.rs`) expects the
 //! caller's RBX (NVMe BAR0) unchanged, so the export is a naked shim that
 //! hands RBX to the inner function and [`call_read_block`] restores it.

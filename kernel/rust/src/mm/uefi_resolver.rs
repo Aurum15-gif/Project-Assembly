@@ -191,7 +191,7 @@ unsafe fn lookup(page: u64, boot: u64, paging: &PagingInfo, diag: &mut Diagnosti
     }
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 #[allow(non_upper_case_globals)]
 pub(crate) mod kernel {
     use super::*;

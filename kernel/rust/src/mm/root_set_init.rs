@@ -248,7 +248,7 @@ unsafe fn init(p: &mut impl InitPlatform, context: u64) -> Result<(), u32> {
     Ok(())
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub(crate) mod kernel {
     use super::InitPlatform;
 

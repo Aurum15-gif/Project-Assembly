@@ -176,7 +176,7 @@ pub unsafe fn target_valid(
     }
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub(crate) mod kernel {
     /// Kernel target-validator callback (unchanged): RDI = physical base,
     /// ESI = owner, EDX = map flags, RCX = `DIRECT_MAP_INFO*` cookie; RAX =

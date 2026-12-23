@@ -11,7 +11,7 @@ import tempfile
 import unittest
 
 from test_ext4_writeback import BLOCK, SUPER, Image, crc32c
-import rust_harness
+import kernel_library
 
 OLD = b"Hello from the Project Rust ext4 test image."
 NEW = b"Overwritten in place by the Project Rust OS."
@@ -29,7 +29,7 @@ RECORDS = {
 class BootTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.lib = rust_harness.load()
+        cls.lib = kernel_library.load()
         for call in (cls.lib.ext4_boot_read, cls.lib.ext4_boot_rewrite):
             call.argtypes, call.restype = [c.c_void_p, c.c_uint64, c.c_void_p], c.c_uint32
 

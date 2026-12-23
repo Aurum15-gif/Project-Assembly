@@ -142,19 +142,19 @@ unsafe fn access_matches(address: u64, mappings: u64, generation: u64) -> bool {
         && info.allocator_generation == generation
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 use crate::cpu::ap_resources_allocate::kernel::ap_trampoline_resources_allocate;
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 use crate::serial::hardware::arch_serial_write;
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 extern "sysv64" {
     fn paging_global_lock_try_acquire() -> u32;
     fn paging_global_lock_release();
 }
 
 /// Take the paging lock, if interrupts are off.
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 fn lock() -> bool {
     let rflags: u64;
     // SAFETY: pushfq/pop read RFLAGS and balance the stack.
@@ -163,13 +163,13 @@ fn lock() -> bool {
     rflags & (1 << 9) == 0 && unsafe { paging_global_lock_try_acquire() } != 0
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 fn serial(message: &'static [u8]) {
     // SAFETY: all call sites pass static NUL-terminated diagnostic strings.
     unsafe { arch_serial_write(message.as_ptr()) }
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 unsafe fn release_and_reconcile(
     allocator: u64, record_address: u64, access_address: u64, mappings: u64,
     width: u32, ownership: &mut u32, result: &mut u32,
@@ -237,7 +237,7 @@ unsafe fn release_and_reconcile(
 /// Each pointer must reference resident writable storage of the ABI size.
 /// The caller must be the BSP before the production page-access registry is
 /// initialized; this routine obtains the global mutation lock itself.
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub unsafe extern "sysv64" fn ap_trampoline_resources_runtime_smoke(
     allocator: u64, record_address: u64, request_address: u64,
     access_address: u64, mappings: u64, width: u32,
@@ -511,7 +511,7 @@ pub unsafe extern "sysv64" fn ap_trampoline_resources_runtime_smoke(
     }
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 unsafe fn finish(
     allocator: u64, record: u64, access: u64, mappings: u64, width: u32, ownership: &mut u32, result: &mut u32,
 ) -> u32 {

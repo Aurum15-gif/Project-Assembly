@@ -129,7 +129,7 @@ unsafe fn clear_bytes(start: *mut u8, length: usize) {
 
 #[cfg(all(not(target_os = "none"), not(test)))]
 unsafe fn clear_host_descriptor_tables() {
-    // The host harness stores descriptor arrays as separate statics, whereas
+    // The tests have the descriptor arrays as separate statics, whereas
     // the kernel stores them inside the process-state BSS range.
     unsafe {
         core::ptr::write_bytes(
@@ -256,7 +256,7 @@ unsafe fn write_fs_base(value: u64) {
 #[cfg(all(not(target_os = "none"), not(test)))]
 #[inline]
 unsafe fn write_fs_base(_value: u64) {
-    // The native harness has no architectural FS-base MSR to restore.
+    // The tests have no architectural FS-base MSR to restore.
 }
 
 /// Restore per-process FS-base state and prepare the CPL0 exit IRET frame.
@@ -277,7 +277,7 @@ pub unsafe extern "sysv64" fn kernel_user_process_exit_prepare(
         address!(kernel_user_saved_fs_base, usize) as *const u64,
         address!(kernel_user_fs_saved, usize) as *mut u8,
     );
-    // The host harness keeps both at the start of its state block.
+    // The tests keep both at the start of its state block.
     #[cfg(not(target_os = "none"))]
     let (base, fs_saved_ptr) = {
         let Some((start, _)) = process_state_range() else {

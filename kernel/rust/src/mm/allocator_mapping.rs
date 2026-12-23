@@ -891,7 +891,7 @@ unsafe fn root_smoke_interrupt_save_disable() -> u64 {
     extern "sysv64" {
         static mut paging_smp_host_interrupts_enabled: u32;
     }
-    // SAFETY: the host harness serializes this deterministic IF-state fixture.
+    // SAFETY: the tests serialize this deterministic IF-state fixture.
     unsafe {
         let was_enabled = core::ptr::read_volatile(
             core::ptr::addr_of!(paging_smp_host_interrupts_enabled),
@@ -921,7 +921,7 @@ unsafe fn root_smoke_interrupt_restore(flags: u64) {
     extern "sysv64" {
         static mut paging_smp_host_interrupts_enabled: u32;
     }
-    // SAFETY: the host harness serializes this deterministic IF-state fixture.
+    // SAFETY: the tests serialize this deterministic IF-state fixture.
     unsafe {
         core::ptr::write_volatile(
             core::ptr::addr_of_mut!(paging_smp_host_interrupts_enabled),

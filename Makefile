@@ -12,7 +12,6 @@ check-audit:
 
 check-boot:
 	cd kernel/rust && cargo test --locked --quiet
-	cd kernel/rust/host-harness && cargo test --locked --quiet
 	python3 tools/test_abi.py
 	python3 tools/test_relocations.py
 	python3 tools/test_artifact_verifier.py

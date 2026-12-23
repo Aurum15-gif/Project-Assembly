@@ -109,8 +109,8 @@ Read this file at the start of every task. Follow the owner's decisions in
   (owner decision, December 2026): such tests never run the kernel code.
   Test the real code with `cargo test`, executable fixtures, or QEMU: one
   function beside it in `kernel/rust/src`, several parts of the kernel
-  together in `kernel/rust/host-harness/tests`. Python calls the kernel
-  (`tools/rust_harness.py`) only where it needs another program, such as
+  together in `kernel/rust/tests`. Python calls the kernel
+  (`tools/kernel_library.py`) only where it needs another program, such as
   e2fsprogs, to check the result.
 - Do not build or test locally before pushing, and do not install
   toolchains (Rust, QEMU, OVMF) to reproduce CI. GitHub Actions selects affected
@@ -129,8 +129,8 @@ Read this file at the start of every task. Follow the owner's decisions in
 - `boot/` — UEFI bootloader and boot information block.
 - `kernel/` — kernel entry, memory management, firmware discovery, bus,
   processor, syscall, and other kernel subsystems (in `kernel/rust/`).
-- `kernel/rust/` — the Rust kernel crate, and in `host-harness/` the parts of it
-  that tests run as a normal program.
+- `kernel/rust/` — the Rust kernel crate. The tests in `tests/` run it as a
+  normal program, with `src/host/` in place of the hardware.
 - `tools/` — build and source audits, test images, and QEMU tests.
 - `docs/` — how each part works and the rules for changing it.
 - `STATUS.md` — what exists, what is being built, what still needs building.
@@ -215,9 +215,7 @@ Read this file at the start of every task. Follow the owner's decisions in
 ### Finish open PRs before starting new ones (mandatory)
 
 Almost every change edits the same shared files (`syscall/dispatch.rs`,
-`syscall/nr.rs`, `syscall/mod.rs`, `host-harness/src/lib.rs`,
-`Makefile`, `STATUS.md`). Parallel
-PRs therefore always conflict: as soon as one merges, the others become
+`syscall/nr.rs`, `syscall/mod.rs`, `Makefile`, `STATUS.md`). Parallel PRs therefore always conflict: as soon as one merges, the others become
 "behind" or conflicted, and auto-merge cannot merge them. Opening one PR
 after another without finishing them is what left dozens of stranded PRs
 and branches in this repository. So:

@@ -263,7 +263,7 @@ unsafe fn run<P: CommitPlatform>(p: &mut P, state: &mut State, context: u64, pla
     }
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub(super) mod kernel {
     use super::*;
 

@@ -35,7 +35,7 @@ fn current_stack_bytes() -> u64 {
 
 #[cfg(not(target_os = "none"))]
 fn current_stack_bytes() -> u64 {
-    // SAFETY: host harness tests serialize access to this local process fixture.
+    // SAFETY: the tests serialize access to this local process fixture.
     unsafe { core::ptr::read_volatile(core::ptr::addr_of!(HOST_STACK_BYTES)) }
 }
 

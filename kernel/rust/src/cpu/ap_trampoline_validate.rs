@@ -603,7 +603,7 @@ unsafe fn check_kernel_reservation(ctx: u64, physical: u64, platform: &mut impl 
     Some(())
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub(crate) mod kernel {
     use super::{validate_page, validate_root, Note, Platform, PAGING_ERROR_INPUT, PAGING_INFO_SIZE};
     use crate::mm::records::PagingResult;

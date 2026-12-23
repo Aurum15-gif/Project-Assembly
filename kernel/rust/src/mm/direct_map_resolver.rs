@@ -148,7 +148,7 @@ unsafe fn lookup(page: u64, context: u64, cr3: u64) -> Option<u64> {
 #[cfg(target_os = "none")]
 pub(crate) use kernel::direct_map_resolve_table;
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub(crate) mod kernel {
     /// Kernel ABI (unchanged): RDI = physical table page, RSI =
     /// `DIRECT_MAP_RESOLVER_CONTEXT*`; RAX = direct-map alias or zero.

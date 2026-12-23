@@ -202,10 +202,10 @@ pub fn enable_dma(config: &mut impl ConfigSpace, bus: u8, device: u8, function: 
 }
 
 /// Mechanism #1 through I/O ports 0xCF8 (address) and 0xCFC (data).
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 struct Mechanism1;
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 impl ConfigSpace for Mechanism1 {
     fn read(&mut self, address: u32) -> u32 {
         let value: u32;
@@ -231,7 +231,7 @@ impl ConfigSpace for Mechanism1 {
 ///
 /// # Safety
 /// A non-null, 8-byte-aligned, non-wrapping `info` must be writable.
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub unsafe extern "sysv64" fn pci_enumerate(info: *mut PciInfo) -> u64 {
     let address = info as usize;
     if address == 0 || address % 8 != 0 || address.checked_add(core::mem::size_of::<PciInfo>()).is_none() {
@@ -252,7 +252,7 @@ pub unsafe extern "sysv64" fn pci_enumerate(info: *mut PciInfo) -> u64 {
 ///
 /// # Safety
 /// A non-null `info` must be a readable PCI_INFO; a non-null `nvme` writable.
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub unsafe extern "sysv64" fn pci_find_nvme(info: *const PciInfo, nvme: *mut PciNvmeInfo) -> u64 {
     // SAFETY: caller contract.
     let Some(nvme) = (unsafe { nvme.as_mut() }) else { return 0 };
@@ -267,7 +267,7 @@ pub unsafe extern "sysv64" fn pci_find_nvme(info: *const PciInfo, nvme: *mut Pci
 /// # Safety
 /// `info` is a complete inventory, `xhci` is writable, and nothing uses the
 /// controller.
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub unsafe fn pci_find_xhci(info: *const PciInfo, xhci: *mut PciXhciInfo) -> bool {
     // SAFETY: caller contract.
     let found = unsafe { info.as_ref() }.and_then(|info| find_xhci(&mut Mechanism1, info));
@@ -282,7 +282,7 @@ pub unsafe fn pci_find_xhci(info: *const PciInfo, xhci: *mut PciXhciInfo) -> boo
 ///
 /// # Safety
 /// `info` is a complete inventory, and nothing uses the card.
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub unsafe fn pci_start_network(info: &PciInfo) -> Option<(NetworkCard, u16)> {
     start_network(&mut Mechanism1, info)
 }
@@ -292,7 +292,7 @@ pub unsafe fn pci_start_network(info: &PciInfo) -> Option<(NetworkCard, u16)> {
 ///
 /// # Safety
 /// `xhci` came from `pci_find_xhci`.
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub unsafe fn pci_xhci_enable_dma(xhci: &PciXhciInfo) -> u32 {
     enable_dma(&mut Mechanism1, xhci.bus, xhci.device, xhci.function)
 }
@@ -324,7 +324,7 @@ pub unsafe extern "sysv64" fn nvme_mapping_target_validate(
 ///
 /// # Safety
 /// `nvme` must point to a readable PCI_NVME_INFO from `pci_find_nvme`.
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub unsafe extern "sysv64" fn pci_nvme_enable_dma(nvme: *const PciNvmeInfo) -> u64 {
     // SAFETY: caller contract.
     match unsafe { nvme.as_ref() } {

@@ -248,7 +248,7 @@ unsafe fn walk_inner(info: &PagingInfo, address: u64, resolve: &mut impl FnMut(u
     }
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub(crate) mod kernel {
     use super::*;
 
@@ -323,7 +323,7 @@ pub(crate) mod kernel {
     }
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub use kernel::paging_walk_virtual;
 
 #[cfg(test)]

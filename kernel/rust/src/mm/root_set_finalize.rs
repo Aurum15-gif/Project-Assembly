@@ -255,7 +255,7 @@ unsafe fn locked(p: &mut impl FinalizePlatform, c: &PagingRootSetFinalizeContext
     Ok(())
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub(crate) mod kernel {
     use super::FinalizePlatform;
     use crate::mm::root_set_lifecycle::LifecyclePlatform;

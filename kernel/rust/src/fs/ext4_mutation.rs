@@ -12,10 +12,7 @@ use super::ext4_times::{ext4_snapshot_touch_ctime, ext4_snapshot_touch_data_time
 use super::ext4_user::{ext4_user_materialize_row, with_kernel_root};
 use super::ext4_lookup::ext4_namespace_lookup;
 
-#[cfg(target_os = "none")]
 use crate::syscall::inotify;
-#[cfg(not(target_os = "none"))]
-use crate::inotify;
 
 const ENOENT: i64 = -2;
 const EIO: i64 = -5;

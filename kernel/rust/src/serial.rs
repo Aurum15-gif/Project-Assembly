@@ -65,7 +65,7 @@ fn hex_line(io: &mut impl Uart, mut value: u64) {
     send(io, b'\n');
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub(crate) mod hardware {
     use super::*;
     use core::arch::naked_asm;

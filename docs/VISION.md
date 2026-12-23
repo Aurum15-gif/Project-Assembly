@@ -106,8 +106,8 @@ and their OS-interface layer). The host tools and tests are Python and shell
 scripts.
 
 **Formal verification is not required** (owner decision, December 2026).
-Correctness rests on Rust's type and memory-safety guarantees, Rust unit tests
-and native harness tests that run the real kernel code, and the QEMU tests.
+Correctness rests on Rust's type and memory-safety guarantees, Rust tests
+that run the real kernel code, and the QEMU tests.
 
 ## Installation
 

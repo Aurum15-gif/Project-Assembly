@@ -6,10 +6,7 @@
 //! * `ext4_decode_row_metadata` fills a row from an inode on the disk.
 //! * `ext4_discover_*_row` give an inode that a directory names a row.
 
-#[cfg(target_os = "none")]
 use crate::syscall::fd_table;
-#[cfg(all(not(target_os = "none"), not(test)))]
-use crate::fd_table;
 
 pub const KIND_DIRECTORY: u32 = 2;
 pub const KIND_SYMLINK: u32 = 7;

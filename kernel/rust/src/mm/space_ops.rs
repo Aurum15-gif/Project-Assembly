@@ -355,7 +355,7 @@ unsafe fn seal_locked(p: &mut impl OpsPlatform, info: u64, context: u64, generat
     Ok(())
 }
 
-#[cfg(not(test))]
+#[cfg(target_os = "none")]
 pub(crate) mod kernel {
     use core::arch::naked_asm;
 
