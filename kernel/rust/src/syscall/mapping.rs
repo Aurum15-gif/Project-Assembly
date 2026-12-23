@@ -320,6 +320,8 @@ pub(crate) struct Records {
     /// Where the arguments and the environment were on the stack at the start.
     pub arguments: (u64, u64),
     pub environment: (u64, u64),
+    /// What the kernel has told the program at its start.
+    pub vector: (u64, u64),
 }
 
 const _: () = assert!(core::mem::size_of::<Records>() <= PAGE as usize);
@@ -335,7 +337,7 @@ impl Records {
     #[cfg(target_os = "none")]
     pub fn start_program(&mut self, file: u16) {
         *self = Self {
-            files: FileMappings::EMPTY, program: file + 1, arguments: (0, 0), environment: (0, 0),
+            files: FileMappings::EMPTY, program: file + 1, arguments: (0, 0), environment: (0, 0), vector: (0, 0),
         };
     }
 

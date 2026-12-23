@@ -131,8 +131,9 @@ pub(super) fn replace_numbers(frame: &mut IrqFrame, known: impl Fn(u32) -> u32) 
     };
     match frame.rax {
         nr::KILL | nr::WAIT4 => frame.rdi = one_or_group(frame.rdi),
-        nr::TGKILL | nr::SETPGID | nr::KCMP => [frame.rdi, frame.rsi] = old.map(one),
-        nr::TKILL | nr::GETPGID | nr::GETSID | nr::PIDFD_OPEN | nr::PRLIMIT64 | nr::GET_ROBUST_LIST
+        nr::TGKILL | nr::RT_TGSIGQUEUEINFO | nr::SETPGID | nr::KCMP => [frame.rdi, frame.rsi] = old.map(one),
+        nr::PTRACE => frame.rsi = one(frame.rsi),
+        nr::TKILL | nr::RT_SIGQUEUEINFO | nr::GETPGID | nr::GETSID | nr::PIDFD_OPEN | nr::PRLIMIT64 | nr::GET_ROBUST_LIST
         | nr::SCHED_SETSCHEDULER | nr::SCHED_GETSCHEDULER | nr::SCHED_SETPARAM | nr::SCHED_GETPARAM
         | nr::SCHED_SETAFFINITY | nr::SCHED_GETAFFINITY | nr::SCHED_RR_GET_INTERVAL | nr::MIGRATE_PAGES
         | nr::MOVE_PAGES | nr::PROCESS_VM_READV | nr::PROCESS_VM_WRITEV => frame.rdi = one(frame.rdi),
@@ -255,6 +256,9 @@ mod tests {
         assert_eq!(replaced(nr::WAIT4, -5, 9), (-1005, 9));
         assert_eq!(replaced(nr::KILL, i32::MIN.into(), 9), (i32::MIN.into(), 9));
         assert_eq!(replaced(nr::TGKILL, 5, 6), (1005, 1006));
+        assert_eq!(replaced(nr::RT_TGSIGQUEUEINFO, 5, 6), (1005, 1006));
+        assert_eq!(replaced(nr::RT_SIGQUEUEINFO, 5, 6), (1005, 6));
+        assert_eq!(replaced(nr::PTRACE, 5, 6), (5, 1006));
         assert_eq!(replaced(nr::GETPGID, -5, 6), (-5, 6));
         assert_eq!(replaced(nr::SCHED_GETPARAM, 0, 6), (0, 6));
         assert_eq!(replaced(nr::SETPRIORITY, 0, 6), (0, 1006));

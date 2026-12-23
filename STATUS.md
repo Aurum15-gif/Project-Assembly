@@ -296,8 +296,8 @@ bit sets, also across processes that share the memory. `futex_wait` and
 arguments: nobody waits, so matching values time out. The thread probe on the
 BusyBox disk checks all of this from user mode.
 
-The kernel routes signal calls and exit requests. It validates kill, tkill and
-tgkill targets and permissions and sends signals to processes and groups. A
+The kernel routes signal calls and exit requests. It validates the targets and permissions of kill, tkill,
+tgkill, rt_sigqueueinfo and rt_tgsigqueueinfo, whose value reaches the receiver, and sends signals to processes and groups. A
 signal is acted on when its receiver leaves a system call or waits in one: it
 is ignored, ends the process or runs a handler on the normal or alternate stack
 (`process/signal_frame.rs`), which `rt_sigreturn` leaves with all registers
@@ -478,8 +478,9 @@ debian-test` does this with Debian's Chromium.
 
 Discord's own program for Linux updates itself, opens its window and shows the login
 screen, drawn by the processor. `make debian-test` does this if Discord's servers answer
-([docs/DEBIAN_TEST.md](docs/DEBIAN_TEST.md)). Missing on the way there, without stopping it: `ptrace` for its crash reports
-and the system's D-Bus. Its
+([docs/DEBIAN_TEST.md](docs/DEBIAN_TEST.md)). Missing on the way there, without stopping it: the system's D-Bus. When one
+of its pages crashes, its crash reporter writes a report ([docs/PROGRAMS.md](docs/PROGRAMS.md)); debuggers cannot control
+programs yet. Its
 microphone, sound and calls have not been tried.
 
 **Test:** Discord (Electron) reaches its login screen (`make debian-test`).

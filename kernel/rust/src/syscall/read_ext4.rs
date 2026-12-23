@@ -366,6 +366,11 @@ pub unsafe extern "sysv64" fn kernel_user_read_ext4_compat(frame: *mut IrqFrame)
 pub fn kernel_user_pread64(frame: &mut IrqFrame) -> i64 {
     let fd = u64::from(frame.rdi as u32);
     let state = fd_table::kernel_user_fd_state_impl(fd);
+    if i64::try_from(frame.r10).is_ok() {
+        if let Some(result) = super::event_files::read_system_file_at(state, frame.r10, frame.rsi, frame.rdx) {
+            return result;
+        }
+    }
     if let Err(error) = pread64_target_result(state, frame.r10) {
         return error;
     }

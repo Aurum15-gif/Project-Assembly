@@ -23,7 +23,7 @@ const LAST_PID: u32 = 32767;
 const HEAD_START: u64 = 1 << 24;
 
 const EPERM: i64 = -1;
-const ESRCH: i64 = -3;
+pub const ESRCH: i64 = -3;
 const ECHILD: i64 = -10;
 const EINVAL: i64 = -22;
 
@@ -52,6 +52,15 @@ pub enum State {
     Ended(u32),
     /// Ended with this `wait4` status and not yet collected by its parent.
     Zombie(u32),
+}
+
+/// Whether another process has stopped a thread to look into it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Held {
+    No,
+    /// `wait4` has not told that process so far.
+    News,
+    Told,
 }
 
 /// See `Table::order`.
@@ -160,6 +169,10 @@ pub struct Process {
     /// the least that it can set without a special right. The same for all threads.
     /// Nothing uses it, because the kernel ends no process for memory.
     pub expendable: [i16; 2],
+    /// The process that looks into this thread with `ptrace`, or zero.
+    pub tracer: u32,
+    /// While it is held, the thread does not run, whatever its state is.
+    pub held: Held,
 }
 
 /// Where a signal came from, as in `siginfo_t`.
@@ -168,7 +181,8 @@ pub struct Sender {
     pub code: i32,
     pub pid: u32,
     pub uid: u32,
-    pub status: u32,
+    /// How a child ended, or the value that a program sends along.
+    pub status: u64,
 }
 
 impl Sender {
@@ -176,11 +190,15 @@ impl Sender {
     /// The kernel itself.
     pub const KERNEL: Self = Self { code: 0x80, ..Self::NONE };
 
-    /// A child that ended with this `wait4` status.
+    /// A child that ended, or was stopped, with this `wait4` status.
     fn child(process: &Process, status: u32) -> Self {
         let signal = status & 0x7f;
-        let (code, status) = if signal == 0 { (1, status >> 8) } else { (2, signal) };
-        Self { code, pid: process.pid, uid: process.real_user, status }
+        let (code, status) = match signal {
+            0 => (1, status >> 8),
+            0x7f => (4, status >> 8),
+            _ => (2, signal),
+        };
+        Self { code, pid: process.pid, uid: process.real_user, status: status.into() }
     }
 
     /// The same with the numbers that the receiver knows, of the user and of the
@@ -194,6 +212,8 @@ impl Sender {
 }
 
 pub const SIGCHLD: u32 = 17;
+/// The `wait4` status of a thread that was stopped with `SIGSTOP`.
+const STOPPED: u32 = 19 << 8 | 0x7f;
 
 /// Signals that were sent and not yet acted on.
 #[derive(Clone, Copy, Debug)]
@@ -238,7 +258,7 @@ impl Process {
         variables: 0, descriptors: 0, records: 0, started: 0, directory: 0, top: 0, view: 0, own: Signals::NONE, shared: Signals::NONE,
         exit_signal: 0, blocked: 0, real_user: 0, saved_user: 0, forgets_children: false,
         namespaces: Namespaces::FIRST,
-        serial: 0, filter: 0, no_new_privs: false, parent_signal: 0, takes_orphans: false, expendable: [0; 2],
+        serial: 0, filter: 0, no_new_privs: false, parent_signal: 0, takes_orphans: false, expendable: [0; 2], tracer: 0, held: Held::No,
     };
     const FIRST: Self = Self {
         state: State::Ready, pid: INIT, thread: INIT, group: INIT, session: INIT, ..Self::NONE
@@ -511,9 +531,67 @@ impl Table {
         self.used().iter().any(|process| process.alive() && process.filter != 0 && holds(process.filter))
     }
 
+    /// Stop a thread of another process, so that the running one can look into it. That
+    /// finds out with `wait4`, as on Linux.
+    pub fn attach(&mut self, thread: u32) -> Result<(), i64> {
+        let own = self.current();
+        let place = self.used().iter().position(|process| process.alive() && process.thread == thread).ok_or(ESRCH)?;
+        let (spaces, Some(process)) = (&self.spaces, self.processes.get_mut(place)) else { return Err(ESRCH) };
+        if process.pid == own.pid || process.pid == INIT || process.tracer != 0 {
+            return Err(EPERM);
+        }
+        (process.tracer, process.held) = (own.pid, Held::News);
+        let sender = Sender { pid: thread, ..Sender::child(process, STOPPED) }.shown_to(&own, process.space, spaces);
+        if let Some(leader) = self.leader(&own).and_then(|place| self.processes.get_mut(place)) {
+            leader.shared.post(SIGCHLD, sender);
+        }
+        self.sent = self.sent.wrapping_add(1);
+        self.changes = self.changes.wrapping_add(1);
+        Ok(())
+    }
+
+    /// The thread, if the running process has stopped it.
+    pub fn stopped(&self, thread: u32) -> Result<Process, i64> {
+        let own = self.current().pid;
+        self.find_thread(thread).filter(|process| process.tracer == own && process.held != Held::No).ok_or(ESRCH)
+    }
+
+    /// Let a stopped thread go on, with this signal unless it is zero.
+    pub fn detach(&mut self, thread: u32, signal: u32) -> Result<(), i64> {
+        self.stopped(thread)?;
+        for process in self.used_mut().iter_mut().filter(|process| process.alive() && process.thread == thread) {
+            (process.tracer, process.held) = (0, Held::No);
+            process.own.post(signal, Sender::KERNEL);
+        }
+        self.sent = self.sent.wrapping_add(1);
+        self.changes = self.changes.wrapping_add(1);
+        Ok(())
+    }
+
+    /// Whether this thread has to stay where it is. Only `SIGKILL` changes that.
+    fn is_held(&self, thread: &Process) -> bool {
+        thread.held != Held::No && self.signals_for(thread) & 1 << (spaces::SIGKILL - 1) == 0
+    }
+
+    /// The first of the threads that the running process has stopped and that `wait4`
+    /// is about, whose stop it has not told yet, and whether there are any at all.
+    fn stopped_for(&self, pid: u32, wanted: Selection) -> (Option<usize>, bool) {
+        let mut any = false;
+        let place = self.used().iter().position(|thread| {
+            let is_wanted = match wanted {
+                // Here a number is that of a thread.
+                Selection::Pid(number) => thread.thread == number,
+                _ => wanted.include(thread),
+            };
+            let is_mine = thread.alive() && thread.tracer == pid && is_wanted;
+            any |= is_mine;
+            is_mine && thread.held == Held::News
+        });
+        (place, any)
+    }
+
     /// Set `expendable` of a process. Only `may_lower` allows less than before.
     pub fn set_expendable(&mut self, pid: u32, wanted: i16, may_lower: bool) -> Result<(), i64> {
-        const ESRCH: i64 = -3;
         const EACCES: i64 = -13;
         let of_process = |process: &&mut Process| process.exists() && process.pid == pid;
         let [_, least] = self.used_mut().iter_mut().find(of_process).ok_or(ESRCH)?.expendable;
@@ -625,6 +703,10 @@ impl Table {
         self.leave_zombie(status);
         self.end_space(&own);
         let parent = self.new_parent(&own);
+        // Nobody looks into those that it has stopped any more.
+        for thread in self.used_mut().iter_mut().filter(|thread| thread.tracer == ended) {
+            (thread.tracer, thread.held) = (0, Held::No);
+        }
         for index in 0..self.used {
             let Some(process) = self.processes.get_mut(index) else { continue };
             if process.exists() && process.parent == ended {
@@ -827,8 +909,12 @@ impl Table {
     /// to wait for.
     pub fn has_news_of_children(&self, place: usize) -> bool {
         let pid = self.used().get(place).map_or(0, |thread| thread.pid);
+        let (stopped, any) = self.stopped_for(pid, Selection::Any);
+        if stopped.is_some() {
+            return true;
+        }
         let mut children = self.used().iter().filter(|child| child.leads() && child.parent == pid).peekable();
-        children.peek().is_none() || children.any(|child| self.has_ended(child))
+        !any && children.peek().is_none() || children.any(|child| self.has_ended(child))
     }
 
     /// Nothing that the thread at this place waits for has happened so far.
@@ -845,6 +931,9 @@ impl Table {
 
     /// The state in which this thread would go on now, or `None` if it waits.
     fn next_state(&self, thread: &Process, now: u64) -> Option<State> {
+        if self.is_held(thread) {
+            return None;
+        }
         match thread.state {
             State::Ready | State::Woken | State::Arrived(_) => Some(thread.state),
             State::Retry(seen, until) if seen != self.changes || now >= until => Some(thread.state),
@@ -942,11 +1031,18 @@ impl Table {
         Some(state)
     }
 
-    /// Find an ended child: its pid and status, or `None` if there are only
-    /// living ones. `collect` removes it from the table.
+    /// Find an ended child, or a thread that the process has stopped: its number and
+    /// status, or `None` if there are only others. `collect` removes the child from
+    /// the table, or does not tell of the stop again.
     pub fn wait(&mut self, children: Selection, collect: bool) -> Result<Option<(u32, u32)>, i64> {
         let parent = self.current().pid;
-        let mut any = false;
+        let (stopped, mut any) = self.stopped_for(parent, children);
+        if let Some(thread) = stopped.and_then(|place| self.processes.get_mut(place)) {
+            if collect {
+                thread.held = Held::Told;
+            }
+            return Ok(Some((thread.thread, STOPPED)));
+        }
         for index in 0..self.used {
             let Some(process) = self.processes.get(index) else { break };
             if !process.leads() || process.parent != parent || !children.include(process) {
@@ -1461,6 +1557,42 @@ mod tests {
         table.set_expendable(2, -500, false).unwrap();
         assert_eq!(table.set_expendable(2, -501, false), Err(EACCES));
         assert_eq!(table.set_expendable(99, 0, true), Err(-3));
+    }
+
+    #[test]
+    fn a_thread_can_be_stopped_by_another_process() {
+        // Process 2 with threads 2 and 3, and process 4, which looks into it.
+        let mut table = threads();
+        table.processes.iter_mut().filter(|process| process.pid == 2).for_each(|process| process.parent = 1);
+        run(&mut table, 1);
+        let tracer = table.add_child(Process::NONE).unwrap();
+        run(&mut table, tracer);
+        assert_eq!(table.wait(Selection::Any, true), Err(ECHILD));
+        assert_eq!((table.attach(99), table.attach(tracer), table.attach(1)), (Err(ESRCH), Err(EPERM), Err(EPERM)));
+        assert_eq!(table.stopped(3).err(), Some(ESRCH));
+        table.attach(3).unwrap();
+        assert_eq!(table.attach(3), Err(EPERM));
+        assert!(table.pending_signals() & 1 << (SIGCHLD - 1) != 0);
+        // Its stop is told once, under its own number.
+        assert_eq!(table.wait(Selection::Pid(2), true), Err(ECHILD));
+        for collect in [false, true] {
+            assert_eq!(table.wait(Selection::Pid(3), collect), Ok(Some((3, STOPPED))));
+        }
+        assert_eq!(table.wait(Selection::Any, true), Ok(None));
+        let state = |table: &Table, thread| table.next_state(&table.find_thread(thread).unwrap(), 0);
+        assert_eq!((state(&table, 2), state(&table, 3)), (Some(State::Ready), None));
+        // Signals wait, except the one that nothing stops.
+        table.send(Selection::Thread(3), 10, Sender::KERNEL, |_| true);
+        assert_eq!(state(&table, 3), None);
+        table.detach(3, 12).unwrap();
+        assert_eq!((state(&table, 3), table.stopped(3).err()), (Some(State::Ready), Some(ESRCH)));
+        assert_eq!(table.find_thread(3).unwrap().own.pending, 1 << 9 | 1 << 11);
+        table.attach(2).unwrap();
+        table.send(Selection::Pid(2), 9, Sender::KERNEL, |_| true);
+        assert_eq!(state(&table, 2), Some(State::Ready));
+        // Who looks into others and ends lets them go on.
+        table.end_current(0);
+        assert_eq!(table.find_thread(2).map(|thread| (thread.tracer, thread.held)), Some((0, Held::No)));
     }
 
     #[test]

@@ -53,6 +53,10 @@ enum What {
     GroupRule,
     /// How soon the process should end when memory runs out.
     Expendable,
+    /// What the kernel has told the program at its start.
+    Vector,
+    /// The memory of the process, by address.
+    Contents,
 }
 
 struct Item {
@@ -84,7 +88,7 @@ static COMMON: [Item; 9] = [
     item(b"stat", What::Totals),
 ];
 /// What rows with a thread can be.
-static OF_PROCESS: [Item; 24] = [
+static OF_PROCESS: [Item; 26] = [
     item(b"", What::Process),
     item(b"", What::Descriptor),
     item(b"", What::Position),
@@ -109,6 +113,8 @@ static OF_PROCESS: [Item; 24] = [
     item(b"gid_map", What::GroupMap),
     item(b"setgroups", What::GroupRule),
     item(b"oom_score_adj", What::Expendable),
+    item(b"auxv", What::Vector),
+    item(b"mem", What::Contents),
 ];
 
 /// The table that has the place of a row.
@@ -343,7 +349,7 @@ pub fn mode(row: usize) -> u32 {
         What::Descriptors => 0o040500,
         What::Descriptor | What::Program | What::Directory | What::Root | What::Caller | What::CallingThread
         | What::CallersMounts => 0o120777,
-        What::Environment => 0o100400,
+        What::Environment | What::Vector | What::Contents => 0o100400,
         What::Namespace if body(row) == Body::Opened => 0o120777,
         What::Namespaces => 0o040511,
         What::UserMap | What::GroupMap | What::GroupRule | What::Expendable => 0o100644,
@@ -358,7 +364,7 @@ fn is_private(row: usize) -> bool {
     matches!(
         what(row),
         What::Descriptors | What::Descriptor | What::Positions | What::Position | What::Program | What::Directory | What::Root | What::Environment
-            | What::Maps | What::Namespace
+            | What::Maps | What::Namespace | What::Vector | What::Contents
     )
 }
 
@@ -422,7 +428,7 @@ fn push_abilities<const MOST: usize>(line: &mut Line<MOST>, bits: u32, names: &[
 #[cfg(target_os = "none")]
 use kernel as system;
 #[cfg(target_os = "none")]
-pub(super) use kernel::{inode, link_target, may_write, owner, permission, push_opened, read, write};
+pub(super) use kernel::{inode, link_target, may_look_into, may_write, owner, permission, push_opened, read, write};
 
 #[cfg(target_os = "none")]
 mod kernel;
@@ -522,7 +528,7 @@ mod tests {
         }
         // The top, a process, its threads, what each has, and descriptors.
         // Three of these have six namespaces.
-        assert_eq!(seen, 9 + 20 + 2 + 2 * 19 + 2 * 3 * 4 + 3 * 6);
+        assert_eq!(seen, 9 + 22 + 2 + 2 * 21 + 2 * 3 * 4 + 3 * 6);
     }
 
     #[test]

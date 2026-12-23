@@ -222,6 +222,19 @@ mappings are shared too, so the kernel runs on any process's page tables. Only t
 process's are registered with the paging code, so disk access passes through them. When
 the first process ends, all others end with it.
 
+## Looking into another program
+
+Crash reporters stop the threads of a program with `ptrace`, read their registers and
+memory and let them go on (`kernel/rust/src/syscall/ptrace.rs`). The right to do so is
+that of `/proc/PID/mem` ([SYS.md](SYS.md)), and nobody can look into the first process.
+Only one thread runs at a time, so a thread is stopped as soon as it is not chosen any
+more. It stays in its system call and does not notice. `wait4` and `waitid` tell of the
+stop once. `SIGKILL` ends a stopped thread, and all go on when the one who looks ends.
+
+There are `PTRACE_ATTACH`, `DETACH`, `PEEKTEXT`, `PEEKDATA`, `PEEKUSER` for registers,
+`GETREGS`, `GETFPREGS` and `GETREGSET` for both kinds. Everything with which a debugger
+controls a program is missing: changes, single steps, and stops at signals or calls.
+
 ## Tests
 
 `make qemu-init-test` starts `tools/fixtures/init_probe.rs` as `/init`, directly,

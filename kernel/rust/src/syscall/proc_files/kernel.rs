@@ -1,7 +1,7 @@
 //! What the running system puts into `/proc`.
 
 use super::super::{
-    access, brk, clock_entry, credentials, devices, event_files, fd_table, getcwd, own_files, places::{self, Place}, prctl, seccomp, signal_state, sysinfo,
+    access, brk, clock_entry, credentials, devices, event_files, fd_table, getcwd, groups, own_files, places::{self, Place}, prctl, seccomp, signal_state, sysinfo,
     system_files::{Line, Output},
 };
 use super::{descriptor, expendable, is_private, namespace_name, push_abilities, thread, what, Mapping, What, BEHIND};
@@ -9,7 +9,7 @@ use crate::elf64::plan::PROCESS_STACK_TOP;
 use crate::fs::ext4_permissions::{capabilities_over, filesystem_ids, LINUX_CAP_DAC_OVERRIDE};
 use crate::mm::user_memory::{kernel as memory, Region, PAGE, USER_END};
 use crate::namespaces::{self, Kind, Namespaces, CAP_SYS_ADMIN};
-use crate::process::{kernel as processes, Process, State, PROCESSES};
+use crate::process::{kernel as processes, Held, Process, State, PROCESSES};
 use crate::syscall::mapping::Records;
 use crate::user_capabilities::{self, Stored};
 
@@ -52,7 +52,11 @@ struct Subject {
 
 impl Subject {
     fn of(row: usize) -> Result<Self, i64> {
-        let shown = processes::listed(thread(row)).ok_or(ESRCH)?;
+        Self::of_thread(thread(row))
+    }
+
+    fn of_thread(thread: u32) -> Result<Self, i64> {
+        let shown = processes::listed(thread).ok_or(ESRCH)?;
         let living = if shown.alive() {
             Some(shown)
         } else {
@@ -96,6 +100,7 @@ impl Subject {
 
     fn state(&self) -> u8 {
         match self.shown.state {
+            _ if self.shown.alive() && self.shown.held != Held::No => b't',
             State::Zombie(_) | State::Ended(_) | State::Free => b'Z',
             State::Ready | State::Arrived(_) => b'R',
             State::Disk(..) => b'D',
@@ -129,9 +134,9 @@ impl Subject {
 
 /// Like Linux, let only the same user look into a process, if it has no right
 /// that the caller has not, and who has the right to look into others.
-fn may_look(row: usize) -> Result<(), i64> {
+pub fn may_look_into(thread: u32) -> Result<(), i64> {
     const CAP_SYS_PTRACE: u32 = 19;
-    let subject = Subject::of(row)?;
+    let subject = Subject::of_thread(thread)?;
     if subject.shown.pid == processes::running().pid {
         return Ok(());
     }
@@ -147,6 +152,10 @@ fn may_look(row: usize) -> Result<(), i64> {
     } else {
         Err(EACCES)
     }
+}
+
+fn may_look(row: usize) -> Result<(), i64> {
+    may_look_into(thread(row))
 }
 
 /// Whether the caller may write to this file of a process.
@@ -339,6 +348,7 @@ pub fn read(row: usize, position: &mut u64, buffer: u64, room: u64) -> i64 {
             Ok(())
         }
         What::Namespace => Err(EINVAL),
+        What::Contents => may_read(row).and_then(|()| push_contents(&Subject::of(row)?, &mut output)),
         What::Position => may_read(row).and_then(|()| push_position(state_of(thread(row), descriptor(row)), &mut output)),
         _ => may_read(row).and_then(|()| Subject::of(row)).map(|subject| push_process(row, &subject, &mut output)),
     };
@@ -374,6 +384,7 @@ fn push_process(row: usize, subject: &Subject, output: &mut Output) {
     match what(row) {
         What::Arguments => push_text(subject, subject.records().map(|records| records.arguments), output),
         What::Environment => push_text(subject, subject.records().map(|records| records.environment), output),
+        What::Vector => push_text(subject, subject.records().map(|records| records.vector), output),
         What::Name => {
             output.push(word(&subject.name()));
             output.push(b"\n");
@@ -434,6 +445,25 @@ fn push_map(subject: &Subject, kind: Kind, output: &mut Output) {
 /// The text before the first NUL.
 fn word(text: &[u8]) -> &[u8] {
     text.split(|&byte| byte == 0).next().unwrap_or(&[])
+}
+
+/// `mem`: the memory from the address that is the position in the file.
+fn push_contents(subject: &Subject, output: &mut Output) -> Result<(), i64> {
+    const EIO: i64 = -5;
+    let Some(root) = subject.root() else { return Ok(()) };
+    let mut from = output.pass(u64::MAX);
+    let mut bytes = [0; 256];
+    let mut any = output.is_full();
+    while !output.is_full() {
+        let count = memory::read(root, from, &mut bytes);
+        output.push(bytes.get(..count).unwrap_or(&[]));
+        any |= count != 0;
+        from += count as u64;
+        if count < bytes.len() {
+            break;
+        }
+    }
+    if any { Ok(()) } else { Err(EIO) }
 }
 
 /// A part of the process's own memory.
@@ -607,6 +637,7 @@ fn push_status(subject: &Subject, output: &mut Output) {
     match subject.state() {
         b'R' => line.push(b"R (running)"),
         b'S' => line.push(b"S (sleeping)"),
+        b't' => line.push(b"t (tracing stop)"),
         _ => line.push(b"Z (zombie)"),
     }
     line.push(b"\nTgid:\t");
@@ -615,7 +646,9 @@ fn push_status(subject: &Subject, output: &mut Output) {
     line.push_number(shown.thread.into(), 10);
     line.push(b"\nPPid:\t");
     line.push_number(shown.parent.into(), 10);
-    line.push(b"\nTracerPid:\t0\nUid:");
+    line.push(b"\nTracerPid:\t");
+    line.push_number(shown.tracer.into(), 10);
+    line.push(b"\nUid:");
     let ids = namespaces::shown_ids(subject.ids());
     let [user, effective_user, saved_user, group, effective_group, saved_group] = ids;
     for id in [user, effective_user, saved_user, effective_user] {
@@ -629,6 +662,22 @@ fn push_status(subject: &Subject, output: &mut Output) {
     }
     line.push(b"\nFDSize:\t");
     line.push_number(fd_table::NOFILE_LIMIT as u64, 10);
+    // As on Linux, there is a space behind each group, and one if there is none.
+    output.push(line.text());
+    line = <Line>::EMPTY;
+    line.push(b"\nGroups:\t");
+    let [count, list] = groups::addresses();
+    let count = subject.variable::<u32>(count).unwrap_or(0) as usize;
+    let list = subject.variable::<groups::List>(list).unwrap_or([0; _]);
+    for &group in list.iter().take(count) {
+        line.push_number(namespaces::shown(Kind::Group, group).into(), 10);
+        line.push(b" ");
+    }
+    if count == 0 {
+        line.push(b" ");
+    }
+    output.push(line.text());
+    line = <Line>::EMPTY;
     if subject.living.is_some() {
         let (all, present) = subject.pages();
         for (label, pages) in [(b"\nVmSize:\t", all), (b"\nVmRSS: \t", present)] {

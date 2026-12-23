@@ -103,6 +103,8 @@ fn dispatch(frame: &mut IrqFrame) -> u32 {
         nr::CHDIR => super::places::chdir(a),
         nr::FCHDIR => super::places::fchdir(a),
         nr::UNAME => utsname::kernel_user_uname(a),
+        #[cfg(target_os = "none")]
+        nr::PTRACE => super::ptrace::ptrace(a, b, c, frame.r10),
         nr::WAIT4 => wait::wait4(a, b, c, frame.r10),
         nr::BRK => super::brk::kernel_user_brk_syscall(a),
         nr::WAITID => wait::waitid(a, b, c, frame.r10, frame.r8),
@@ -266,7 +268,7 @@ fn dispatch(frame: &mut IrqFrame) -> u32 {
         nr::PIDFD_OPEN => super::pidfd::open(a, b),
         nr::PIDFD_GETFD => super::pidfd::get_descriptor(a, b, c),
         nr::PROCESS_MRELEASE => super::pidfd::release_memory(a, b),
-        nr::KILL | nr::TKILL | nr::TGKILL => match super::signal_state::send(frame) {
+        nr::KILL | nr::TKILL | nr::TGKILL | nr::RT_SIGQUEUEINFO | nr::RT_TGSIGQUEUEINFO => match super::signal_state::send(frame) {
             super::signal_state::Delivery::Return(result) => result,
             super::signal_state::Delivery::Terminate(status) => {
                 frame.rdi = status;
