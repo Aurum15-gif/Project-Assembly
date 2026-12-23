@@ -78,6 +78,13 @@ one calls `unshare`. A process that shares them is told in the system call that 
 them, so paths cost nothing more. The number of an ended process is not given to a new
 one as long as its directory in `/proc` is somebody's working directory or root.
 
+## When a parent ends
+
+The children of a process that ends go to the closest process above it that asked for them
+with `prctl(PR_SET_CHILD_SUBREAPER)`, or else to the first one. A thread that asked with
+`PR_SET_PDEATHSIG` gets its signal then. Unlike on Linux, this happens when the parent's
+whole process ends, not already when the thread ends that started the child.
+
 ## Private users and networks
 
 With `clone` or `unshare`, a process can leave the users, the processes, the network and the

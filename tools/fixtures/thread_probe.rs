@@ -74,6 +74,8 @@ const GETPPID: u64 = 110;
 const TIMES: u64 = 100;
 const SETUID: u64 = 105;
 const PRCTL: u64 = 157;
+const PARENT_SIGNAL: u64 = 1;
+const TAKE_ORPHANS: u64 = 36;
 const SECCOMP: u64 = 317;
 const MPROTECT: u64 = 10;
 const FCNTL: u64 = 72;
@@ -1434,6 +1436,44 @@ fn check_processes() {
     require(status == 9, 240);
 }
 
+/// A process that takes orphans, and one that ends with its parent. The first is started
+/// for this, so that it has no other children.
+fn check_orphans() {
+    with_process(0, &|| {
+        require(call(PRCTL, [TAKE_ORPHANS, 1, 0, 0, 0, 0]) == 0, 230);
+        let own = number(GETPID);
+        let mut ends = [0u32; 2];
+        require(call(PIPE, [ends.as_mut_ptr() as u64, 0, 0, 0, 0, 0]) == 0, 231);
+        let [read, write] = ends.map(u64::from);
+        let mut byte = 0u8;
+        let between = call(FORK, [0; 6]);
+        if between == 0 {
+            let parent = number(GETPID);
+            let last = call(FORK, [0; 6]);
+            if last == 0 {
+                require(call(PRCTL, [PARENT_SIGNAL, 9, 0, 0, 0, 0]) == 0 && number(GETPPID) == parent, 232);
+                call(WRITE, [write, &raw const byte as u64, 1, 0, 0, 0]);
+                loop {
+                    call(PAUSE, [0; 6]);
+                }
+            }
+            // It ends when the other one is ready.
+            require(call(READ, [read, &raw mut byte as u64, 1, 0, 0, 0]) == 1 && own == number(GETPPID), 233);
+            exit(0);
+        }
+        let mut statuses = [1u32; 2];
+        let mut others = 0;
+        for _ in 0..2 {
+            let mut status = 1u32;
+            let ended = call(WAIT4, [u64::MAX, &raw mut status as u64, 0, 0, 0, 0]);
+            require(ended > 0, 234);
+            if ended == between { statuses[0] = status } else { (statuses[1], others) = (status, others + 1) }
+        }
+        require(statuses == [0, 9] && others == 1, 235);
+        require(call(WAIT4, [u64::MAX, 0, 0, 0, 0, 0]) == -10, 236);
+    });
+}
+
 /// An ordinary user hides the users, the network and the files of the computer
 /// from a program, in the same steps as Firefox.
 fn check_namespaces() -> ! {
@@ -1449,6 +1489,7 @@ fn check_namespaces() -> ! {
         require(call(FORK, [0; 6]) == -12, 237);
     });
     check_processes();
+    check_orphans();
 
     let name = *b"\x01\0\0probe";
     let server = call(SOCKET, [1, 1, 0, 0, 0, 0]) as u64;

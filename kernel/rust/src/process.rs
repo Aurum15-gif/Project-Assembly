@@ -148,6 +148,10 @@ pub struct Process {
     /// and processes.
     pub filter: u8,
     pub no_new_privs: bool,
+    /// The signal that this thread wants when its parent ends, or zero.
+    pub parent_signal: u8,
+    /// Whether the process takes the orphans among its descendants.
+    pub takes_orphans: bool,
 }
 
 /// Where a signal came from, as in `siginfo_t`.
@@ -226,7 +230,7 @@ impl Process {
         variables: 0, descriptors: 0, records: 0, started: 0, directory: 0, top: 0, view: 0, own: Signals::NONE, shared: Signals::NONE,
         exit_signal: 0, blocked: 0, real_user: 0, saved_user: 0, forgets_children: false,
         namespaces: Namespaces::FIRST,
-        serial: 0, filter: 0, no_new_privs: false,
+        serial: 0, filter: 0, no_new_privs: false, parent_signal: 0, takes_orphans: false,
     };
     const FIRST: Self = Self {
         state: State::Ready, pid: INIT, thread: INIT, group: INIT, session: INIT, ..Self::NONE
@@ -417,7 +421,8 @@ impl Table {
             state: State::Ready, time: parent.time, schedule: parent.schedule.for_child(), limits: parent.limits,
             thread: pid, leader: if is_thread { leader } else { place }, group: parent.group, session: parent.session, serial,
             space, group_space: parent.group_space, session_space: parent.session_space,
-            filter: parent.filter, no_new_privs: parent.no_new_privs, view: if is_thread { parent.view } else { serial },
+            filter: parent.filter, no_new_privs: parent.no_new_privs,
+            takes_orphans: is_thread && parent.takes_orphans, view: if is_thread { parent.view } else { serial },
             ..if is_thread {
                 Process { parent: parent.parent, ..child }
             } else {
@@ -589,7 +594,7 @@ impl Table {
     }
 
     /// End the running process, whose other threads are gone. Its children go
-    /// to the first process, and a parent that lent it memory continues.
+    /// to another one, see `new_parent`, and a parent that lent it memory continues.
     pub fn end_current(&mut self, status: u32) {
         let own = self.current();
         let ended = own.pid;
@@ -602,6 +607,8 @@ impl Table {
             if process.exists() && process.parent == ended {
                 process.parent = parent;
                 process.exit_signal = SIGCHLD;
+                let orphan = *process;
+                self.tell_orphan(&orphan, &own);
                 self.tell_parent(index);
             }
         }
@@ -610,6 +617,25 @@ impl Table {
         }
         self.finish_spaces(&own);
         self.changes = self.changes.wrapping_add(1);
+    }
+
+    /// Send the signal that this thread wanted for the end of its parent.
+    fn tell_orphan(&mut self, orphan: &Process, ended: &Process) {
+        if orphan.parent_signal == 0 || !orphan.alive() {
+            return;
+        }
+        let sender = Sender { code: 0, pid: ended.pid, uid: ended.real_user, status: 0 };
+        let sender = sender.shown_to(orphan, ended.space, &self.spaces);
+        if let Some(leader) = self.leader(orphan).and_then(|place| self.processes.get_mut(place)) {
+            leader.shared.post(orphan.parent_signal.into(), sender);
+        }
+        self.sent = self.sent.wrapping_add(1);
+    }
+
+    /// Whether the running process takes the orphans among its descendants.
+    pub fn take_orphans(&mut self, takes: bool) {
+        let own = self.current().pid;
+        self.used_mut().iter_mut().filter(|process| process.pid == own).for_each(|process| process.takes_orphans = takes);
     }
 
     /// Only the leader's entry of the running process remains, as a zombie.

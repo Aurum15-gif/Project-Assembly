@@ -3,6 +3,7 @@
 use core::sync::atomic::{AtomicU8, Ordering};
 
 use super::prctl_name::{kernel_user_prctl_name_get, kernel_user_prctl_name_set, TASK_COMM_LEN};
+use super::scheduling::table;
 use super::IrqFrame;
 
 const SET_PDEATHSIG: u64 = 1;
@@ -39,9 +40,7 @@ struct Controls {
     timer_slack: u64,
     name: [u8; TASK_COMM_LEN],
     name_set: u8,
-    parent_signal: u8,
     dumpable: bool,
-    subreaper: bool,
     thp_disabled: bool,
 }
 
@@ -54,9 +53,7 @@ impl Controls {
         timer_slack: TIMER_SLACK_NS,
         name: [0; TASK_COMM_LEN],
         name_set: 0,
-        parent_signal: 0,
         dumpable: true,
-        subreaper: false,
         thp_disabled: false,
     };
 
@@ -87,8 +84,8 @@ impl Controls {
         let arg = frame.rsi;
         let rest_zero = frame.rdx | frame.r10 | frame.r8 == 0;
         match frame.rdi {
-            SET_PDEATHSIG if arg <= SIGNAL_MAX => self.parent_signal = arg as u8,
-            GET_PDEATHSIG => return put_int(arg, u32::from(self.parent_signal)),
+            SET_PDEATHSIG if arg <= SIGNAL_MAX => set_parent_signal(arg as u8),
+            GET_PDEATHSIG => return put_int(arg, table().current().parent_signal.into()),
             SET_DUMPABLE if arg <= 1 => self.dumpable = arg != 0,
             GET_DUMPABLE => return self.dumpable as i64,
             SET_KEEPCAPS if arg <= 1 => KEEP_CAPS.store(arg as u8, Ordering::Relaxed),
@@ -106,8 +103,8 @@ impl Controls {
             CAPBSET_READ if arg <= CAP_LAST_CAP => return 1,
             SET_TIMERSLACK => self.timer_slack = if arg == 0 { TIMER_SLACK_NS } else { arg },
             GET_TIMERSLACK => return self.timer_slack as i64,
-            SET_CHILD_SUBREAPER => self.subreaper = arg != 0,
-            GET_CHILD_SUBREAPER => return put_int(arg, u32::from(self.subreaper)),
+            SET_CHILD_SUBREAPER => table().take_orphans(arg != 0),
+            GET_CHILD_SUBREAPER => return put_int(arg, table().current().takes_orphans.into()),
             SET_NO_NEW_PRIVS if arg == 1 && rest_zero => set_no_new_privs(),
             GET_NO_NEW_PRIVS if arg == 0 && rest_zero => return has_no_new_privs() as i64,
             SET_THP_DISABLE if rest_zero => self.thp_disabled = arg != 0,
@@ -115,6 +112,13 @@ impl Controls {
             _ => return EINVAL,
         }
         0
+    }
+}
+
+/// The signal for the end of the parent. A thread that becomes another user has none.
+pub(super) fn set_parent_signal(signal: u8) {
+    if let Some(thread) = table().current_mut() {
+        thread.parent_signal = signal;
     }
 }
 
@@ -167,7 +171,10 @@ pub(super) fn reset() {
     unsafe { core::ptr::write(core::ptr::addr_of_mut!(CONTROLS), Controls::INITIAL) };
     KEEP_CAPS.store(0, Ordering::Relaxed);
     #[cfg(not(target_os = "none"))]
-    NO_NEW_PRIVS.store(0, Ordering::Relaxed);
+    {
+        NO_NEW_PRIVS.store(0, Ordering::Relaxed);
+        table().reset();
+    }
 }
 
 /// Take the name of a new program and drop what does not survive `execve`.

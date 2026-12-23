@@ -317,6 +317,12 @@ unsafe fn load_current_state() -> CredentialState {
 }
 
 unsafe fn store_current_state(state: &CredentialState) {
+    let [_, user, _, _, group, _] = state.ids;
+    // SAFETY: as below.
+    let filesystem_ids = unsafe { (address!(kernel_user_fsids, *const [u32; 2])).read_volatile() };
+    if effective() != [user, group] || filesystem_ids != state.fsids {
+        super::prctl::set_parent_signal(0);
+    }
     crate::user_capabilities::publish_sets(crate::user_capabilities::CapabilitySets {
         effective: state.effective_capabilities,
         permitted: state.permitted_capabilities,

@@ -121,10 +121,21 @@ impl Table {
             .then_some(first)
     }
 
-    /// Who gets the children of a process that ends: the first one in its namespace.
-    /// Without one it is nobody, and then they leave no trace.
+    /// Who gets the children of a process that ends: the closest one above it that
+    /// asked for orphans, or else the first one, in the same namespace. Without that it
+    /// is nobody, and then they leave no trace.
     pub(super) fn new_parent(&self, ended: &Process) -> u32 {
-        self.first_of(ended.space).unwrap_or(0)
+        let Some(first) = self.first_of(ended.space) else { return 0 };
+        let mut above = ended.parent;
+        // Nobody has more ancestors than there are processes.
+        for _ in 0..self.used {
+            let Some(process) = self.find(above).filter(|process| above != 0 && process.space == ended.space) else { break };
+            if process.takes_orphans && process.leads_living() {
+                return above;
+            }
+            above = process.parent;
+        }
+        first
     }
 
     /// Whether a process has ended and its parent may know. The end of the first
@@ -323,6 +334,59 @@ mod tests {
         assert_eq!(start(&mut table, 7), 5);
         end(&mut table, 4);
         assert_eq!(table.find(5).unwrap().parent, 3);
+    }
+
+    #[test]
+    fn orphans_go_to_the_closest_ancestor_that_wants_them() {
+        let mut table = with_space();
+        table.take_orphans(true);
+        run(&mut table, 4);
+        table.take_orphans(true);
+        for pid in 5..=7 {
+            assert_eq!(start(&mut table, 7), pid);
+            assert!(!table.find(pid).unwrap().takes_orphans);
+            run(&mut table, pid);
+        }
+        end(&mut table, 6);
+        assert_eq!(table.find(7).unwrap().parent, 4);
+        run(&mut table, 4);
+        table.take_orphans(false);
+        end(&mut table, 5);
+        assert_eq!(table.find(6).unwrap().parent, 3);
+        // One outside the namespace gets nobody from it.
+        run(&mut table, 1);
+        table.take_orphans(true);
+        end(&mut table, 3);
+        assert_eq!(table.find(4).unwrap().parent, 0);
+    }
+
+    #[test]
+    fn a_process_hears_of_the_end_of_its_parent_if_it_wants() {
+        let mut table = table();
+        for pid in 2..=4 {
+            assert_eq!(start(&mut table, FIRST), pid);
+            run(&mut table, pid);
+            table.current_mut().unwrap().parent_signal = if pid == 3 { 0 } else { 10 };
+        }
+        run(&mut table, 2);
+        table.current_mut().unwrap().real_user = 7;
+        run(&mut table, 3);
+        assert_eq!(start(&mut table, FIRST), 5);
+        run(&mut table, 2);
+        assert_eq!(start(&mut table, FIRST), 6);
+        run(&mut table, 6);
+        table.current_mut().unwrap().parent_signal = 12;
+        end(&mut table, 2);
+        run(&mut table, 6);
+        assert_eq!(table.take_signal(u64::MAX), Some((12, Sender { code: 0, pid: 2, uid: 7, status: 0 })));
+        run(&mut table, 3);
+        assert_eq!(table.pending_signals(), 0);
+        end(&mut table, 3);
+        run(&mut table, 5);
+        // A new process does not inherit the wish.
+        assert_eq!(table.pending_signals(), 0);
+        run(&mut table, 4);
+        assert_eq!(table.pending_signals(), 1 << 9);
     }
 
     #[test]

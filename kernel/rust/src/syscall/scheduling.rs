@@ -18,11 +18,11 @@ const RLIMIT_NICE: u64 = 13;
 const RLIMIT_RTPRIO: u64 = 14;
 
 #[cfg(target_os = "none")]
-use crate::process::kernel::table;
+pub(super) use crate::process::kernel::table;
 
 /// The tests have only the first process.
 #[cfg(not(target_os = "none"))]
-fn table() -> &'static mut Table {
+pub(super) fn table() -> &'static mut Table {
     static mut TABLE: Table = Table::EMPTY;
     // SAFETY: the tests make one system call at a time.
     let table = unsafe { &mut *address!(TABLE, *mut Table) };
