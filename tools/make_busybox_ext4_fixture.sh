@@ -138,6 +138,10 @@ code=$?
 test $code -eq 0 || { echo "namespace check $code failed"; exit 115; }
 test "$(/bin/busybox cat /proc/self/uid_map /proc/self/setgroups | /bin/busybox tr -s ' ')" = ' 0 0 4294967295
 allow' || exit 116
+# Programs start themselves again, and look at each of their descriptors.
+test "$(/bin/busybox sh -c 'exec -a busybox /proc/self/exe echo again')" = again || exit 119
+test "$(echo | /bin/busybox stat -L -c %F /proc/self/fd/0)" = fifo || exit 120
+test "$(ulimit -n 20; /bin/busybox sh -c 'ulimit -n; ulimit -n 3; true < /init && echo open' 2> /dev/null)" = 20 || exit 121
 test "$(list /proc/self/ns)" = 'ipc mnt net pid user uts' || exit 117
 test "$(/bin/busybox readlink /proc/self/ns/user)" = 'user:[4026531837]' || exit 118
 # Programs find the devices by listing directories.

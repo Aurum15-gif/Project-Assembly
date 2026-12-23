@@ -25,7 +25,7 @@ trap 'rm -rf "$WORK"' EXIT
 CONTENT="$WORK/root"
 export SOURCE_DATE_EPOCH=1736899200
 mmdebstrap --mode=root --architectures=amd64 --variant=minbase \
-    --include=sysvinit-core,login,passwd,util-linux,libpam-modules,udev,weston,firefox-esr,alsa-utils,dbus-daemon,pipewire,pipewire-pulse,wireplumber,libpulse0,curl,ca-certificates,openssl \
+    --include=sysvinit-core,login,passwd,util-linux,libpam-modules,udev,weston,firefox-esr,chromium,alsa-utils,dbus-daemon,pipewire,pipewire-pulse,wireplumber,libpulse0,curl,ca-certificates,openssl \
     --aptopt='Acquire::Check-Valid-Until "false"' \
     bookworm "$CONTENT" "deb [check-valid-until=no signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] $SNAPSHOT bookworm main"
 # Configure stock init/getty/login; do not replace or patch Debian executables.
@@ -155,6 +155,23 @@ done
 test "$(unshare --user --pid --fork sh -c 'echo $$ $PPID')" = '1 0' || { echo "processes are not hidden"; hidden=1; }
 exit $hidden
 SANDBOX
+# Chromium loads a page without a window, and prints what its script made of it. Its
+# programs share memory through files here, where other systems mount a memory disk.
+install -d -m 1777 "$CONTENT/dev/shm"
+cat > "$CONTENT/etc/chromium.html" <<'PAGE'
+<!DOCTYPE html><title>Test page</title><p id="sum">nothing</p>
+<script>let sum = 0; for (let i = 0; i < 100000; i++) sum += i; document.getElementById("sum").textContent = "the script counted to " + sum;</script>
+PAGE
+cat > "$CONTENT/etc/chromium-check" <<'CHROMIUM'
+cd
+timeout 80 chromium --headless --dump-dom file:///etc/chromium.html > /tmp/page-text 2> /tmp/chromium-log
+code=$?
+grep -q '<p id="sum">the script counted to 4999950000</p>' /tmp/page-text && exit
+echo "Chromium ended with $code"
+cat /tmp/page-text
+tail -n 40 /tmp/chromium-log
+exit 1
+CHROMIUM
 # A Wayland compositor shows the window of a program that keeps drawing. There
 # is no login manager and there are no virtual terminals, so it takes the devices
 # itself. Debian's service for devices lets these two groups use them.

@@ -1,218 +1,144 @@
-//! Linux getrlimit/prlimit64 fixed resource limits for the current task.
+//! What a process may use: `getrlimit`, `setrlimit` and `prlimit64`.
+//!
+//! The limits for descriptors and for the stack of the next program count, as
+//! do those for priorities, which `scheduling` has. The others are only kept.
 
-use super::IrqFrame;
+use super::fd_table::NOFILE_LIMIT;
+use super::{nr, scheduling, IrqFrame};
+use crate::elf64::plan_query::{kernel_user_range_readable, kernel_user_range_writable};
 
-const RLIMIT_COUNT: u64 = 16;
-const RLIMIT_STACK: u64 = 3;
-const RLIMIT_NOFILE: u64 = 7;
-const NOFILE_LIMIT: u64 = 1024;
+const RESOURCES: usize = 16;
+const STACK: u64 = 3;
+const DESCRIPTORS: u64 = 7;
 const INIT_PID: u64 = 1;
-const SYS_GETRLIMIT: u64 = 97;
-const SYS_SETRLIMIT: u64 = 160;
-const RLIMIT_RECORD_SIZE: u64 = 16;
+const RECORD_BYTES: u64 = 16;
+const CAP_SYS_RESOURCE: u32 = 24;
+/// The most that a stack can have, and what it has without a limit.
+const STACK_BYTES: u64 = 8 << 20;
+/// A stack has room for its first arguments, whatever the limit says.
+#[cfg(any(test, target_os = "none"))]
+const LEAST_STACK: u64 = 1 << 20;
 
-const ERRNO_ESRCH: i64 = -3;
-const ERRNO_EFAULT: i64 = -14;
-const ERRNO_EINVAL: i64 = -22;
-const ERRNO_EPERM: i64 = -1;
+const EPERM: i64 = -1;
+const ESRCH: i64 = -3;
+const EFAULT: i64 = -14;
+const EINVAL: i64 = -22;
 
-const SYS_PRLIMIT64: u64 = 302;
+/// What counts now, and how far the process may raise that again.
+type Limit = [u64; 2];
+
+/// Inverted, so that a process begins without limits. A child has those of
+/// its parent, and a new program keeps them.
+#[allow(non_upper_case_globals)]
+#[cfg_attr(target_os = "none", link_section = ".bss.process_state")]
+pub static mut kernel_user_limits: [Limit; RESOURCES] = [[0; 2]; RESOURCES];
 
 #[cfg(target_os = "none")]
 use crate::storage::kernel_user_stack_bytes;
 
 #[cfg(not(target_os = "none"))]
-static mut HOST_STACK_BYTES: u64 = 0x8000;
+#[allow(non_upper_case_globals)]
+static mut kernel_user_stack_bytes: u64 = 0x8000;
 
+fn row(resource: u64) -> Option<*mut Limit> {
+    let index = usize::try_from(resource).ok().filter(|&index| index < RESOURCES)?;
+    Some(address!(kernel_user_limits, *mut Limit).wrapping_add(index))
+}
+
+/// The most that anyone can have of it.
+fn most(resource: u64) -> u64 {
+    match resource {
+        STACK => STACK_BYTES,
+        DESCRIPTORS => NOFILE_LIMIT as u64,
+        _ => u64::MAX,
+    }
+}
+
+fn limit(resource: u64) -> Option<Limit> {
+    if let Some(limit) = scheduling::limit(resource) {
+        return Some(limit);
+    }
+    // SAFETY: a row of the running process, whose system calls run one at a time.
+    let stored = unsafe { row(resource)?.read() };
+    let mut limit = stored.map(|word| most(resource).min(!word));
+    if let (STACK, [0, _]) = (resource, stored) {
+        // SAFETY: a word of the running process.
+        limit[0] = unsafe { address!(kernel_user_stack_bytes, *const u64).read() };
+    }
+    Some(limit)
+}
+
+fn set(resource: u64, new: Limit) -> Result<(), i64> {
+    let old = limit(resource).ok_or(EINVAL)?;
+    if new[0] > new[1] {
+        return Err(EINVAL);
+    }
+    if new[1] > most(resource) || new[1] > old[1] && !scheduling::has(CAP_SYS_RESOURCE) {
+        return Err(EPERM);
+    }
+    if scheduling::limit(resource).is_some() {
+        scheduling::set_limit(resource, new);
+    } else if let Some(row) = row(resource) {
+        // SAFETY: as in `limit`.
+        unsafe { row.write(new.map(|word| !word)) };
+    }
+    Ok(())
+}
+
+/// One more than the highest descriptor that the process may open.
+pub(super) fn descriptors() -> u64 {
+    // SAFETY: as in `limit`.
+    let stored = unsafe { address!(kernel_user_limits, *const Limit).add(DESCRIPTORS as usize).read() };
+    (NOFILE_LIMIT as u64).min(!stored[0])
+}
+
+/// The bytes of the stack of a program that starts now. It gets memory only
+/// where it is used.
 #[cfg(target_os = "none")]
-fn current_stack_bytes() -> u64 {
-    let address = address!(kernel_user_stack_bytes);
-    // SAFETY: the process stack-size word is kernel-owned and remains resident.
-    unsafe { core::ptr::read_volatile(address as *const u64) }
+pub(super) fn new_stack() -> u64 {
+    // SAFETY: as in `limit`.
+    let stored = unsafe { address!(kernel_user_limits, *const Limit).add(STACK as usize).read() };
+    stack_within(!stored[0])
 }
 
-#[cfg(not(target_os = "none"))]
-fn current_stack_bytes() -> u64 {
-    // SAFETY: the tests serialize access to this local process fixture.
-    unsafe { core::ptr::read_volatile(core::ptr::addr_of!(HOST_STACK_BYTES)) }
+#[cfg(any(test, target_os = "none"))]
+fn stack_within(limit: u64) -> u64 {
+    const PAGE: u64 = 4096;
+    limit.clamp(LEAST_STACK, STACK_BYTES) & !(PAGE - 1)
 }
 
-/// Dispatch the limits syscalls through the existing behavior routines.
-fn dispatch_with_stack_bytes(frame: &IrqFrame, stack_bytes: u64) -> i64 {
-    match frame.rax {
-        SYS_GETRLIMIT | SYS_SETRLIMIT => {
-            kernel_user_getrlimit(frame.rax, frame.rdi, frame.rsi, stack_bytes)
-        }
-        SYS_PRLIMIT64 => kernel_user_prlimit64(frame.rdi, frame.rsi, frame.rdx, frame.r10, stack_bytes),
-        _ => ERRNO_EINVAL,
+/// `prlimit64` may leave out either record, which is then at zero.
+fn change(pid: u64, resource: u64, new: Option<u64>, old: Option<u64>) -> Result<(), i64> {
+    if pid > INIT_PID {
+        return Err(ESRCH);
     }
-}
-
-/// Read the current stack-size state and route the limits syscall.
-pub fn read_from_frame(frame: &IrqFrame) -> i64 {
-    let (pid, resource, new, old) = match frame.rax {
-        SYS_GETRLIMIT => (0, frame.rdi, 0, frame.rsi),
-        SYS_SETRLIMIT => (0, frame.rdi, frame.rsi, 0),
-        _ => (frame.rdi, frame.rsi, frame.rdx, frame.r10),
-    };
-    if let (Some(present), true) = (super::scheduling::limit(resource), pid <= INIT_PID) {
-        return change_limit(resource, present, new, old, frame.rax);
-    }
-    dispatch_with_stack_bytes(frame, current_stack_bytes())
-}
-
-use crate::elf64::plan_query::{kernel_user_range_readable, kernel_user_range_writable};
-
-/// Read a limit that programs may change, and set it. `prlimit64` may leave out either
-/// record, which is then at zero.
-fn change_limit(resource: u64, present: [u64; 2], new: u64, old: u64, number: u64) -> i64 {
-    if new != 0 || number == SYS_SETRLIMIT {
-        if kernel_user_range_readable(new, RLIMIT_RECORD_SIZE) == 0 {
-            return ERRNO_EFAULT;
+    let before = limit(resource).ok_or(EINVAL)?;
+    if let Some(new) = new {
+        if kernel_user_range_readable(new, RECORD_BYTES) == 0 {
+            return Err(EFAULT);
         }
         // SAFETY: the whole record can be read; programs need not align it.
-        let result = super::scheduling::set_limit(resource, unsafe { (new as *const [u64; 2]).read_unaligned() });
-        if result != 0 {
-            return result;
+        set(resource, unsafe { (new as *const Limit).read_unaligned() })?;
+    }
+    if let Some(old) = old {
+        if kernel_user_range_writable(old, RECORD_BYTES) == 0 {
+            return Err(EFAULT);
         }
+        // SAFETY: the whole record can be written.
+        unsafe { (old as *mut Limit).write_unaligned(before) };
     }
-    if old == 0 && number != SYS_GETRLIMIT {
-        return 0;
-    }
-    if kernel_user_range_writable(old, RLIMIT_RECORD_SIZE) == 0 {
-        return ERRNO_EFAULT;
-    }
-    // SAFETY: the whole record can be written.
-    unsafe { (old as *mut [u64; 2]).write_unaligned(present) };
-    0
+    Ok(())
 }
 
-#[inline]
-fn limit_value(resource: u64, stack_bytes: u64) -> u64 {
-    if resource == RLIMIT_STACK {
-        stack_bytes
-    } else if resource == RLIMIT_NOFILE {
-        NOFILE_LIMIT
-    } else {
-        u64::MAX
+pub fn read_from_frame(frame: &IrqFrame) -> i64 {
+    let given = |address: u64| (address != 0).then_some(address);
+    match frame.rax {
+        nr::GETRLIMIT => change(0, frame.rdi, None, Some(frame.rsi)),
+        nr::SETRLIMIT => change(0, frame.rdi, Some(frame.rsi), None),
+        _ => change(frame.rdi, frame.rsi, given(frame.rdx), given(frame.r10)),
     }
-}
-
-/// Validate and copy out the fixed limit selected by getrlimit.
-///
-/// setrlimit is routed through this handler as well; as in the current kernel
-/// behavior, resource validation precedes the -EPERM result for updates.
-///
-/// # Safety
-/// The supplied validator must accept only a complete writable rlimit record.
-unsafe fn getrlimit_with_validator<F>(
-    syscall_number: u64,
-    resource: u64,
-    old_limit: u64,
-    stack_bytes: u64,
-    mut is_writable: F,
-) -> i64
-where
-    F: FnMut(u64, u64) -> bool,
-{
-    if resource >= RLIMIT_COUNT {
-        return ERRNO_EINVAL;
-    }
-    if syscall_number == SYS_SETRLIMIT {
-        return ERRNO_EPERM;
-    }
-    if syscall_number != SYS_GETRLIMIT {
-        return ERRNO_EINVAL;
-    }
-    if !is_writable(old_limit, RLIMIT_RECORD_SIZE) {
-        return ERRNO_EFAULT;
-    }
-
-    let value = limit_value(resource, stack_bytes);
-    // SAFETY: the validator accepted the complete 16-byte output record.
-    unsafe {
-        core::ptr::write_unaligned(old_limit as *mut u64, value);
-        core::ptr::write_unaligned(old_limit.wrapping_add(8) as *mut u64, value);
-    }
-    0
-}
-
-/// Validate and copy out the fixed limits selected by prlimit64.
-///
-/// The one-task model accepts PID zero (current) and PID one (init). Changing
-/// limits remains unsupported and returns -EPERM before validating old_limit.
-///
-/// # Safety
-/// The supplied validator must accept only a complete writable rlimit record.
-unsafe fn prlimit64_with_validator<F>(
-    pid: u64,
-    resource: u64,
-    new_limit: u64,
-    old_limit: u64,
-    stack_bytes: u64,
-    mut is_writable: F,
-) -> i64
-where
-    F: FnMut(u64, u64) -> bool,
-{
-    if pid != 0 && pid != INIT_PID {
-        return ERRNO_ESRCH;
-    }
-    if resource >= RLIMIT_COUNT {
-        return ERRNO_EINVAL;
-    }
-    if new_limit != 0 {
-        return ERRNO_EPERM;
-    }
-    if old_limit == 0 {
-        return 0;
-    }
-    if !is_writable(old_limit, RLIMIT_RECORD_SIZE) {
-        return ERRNO_EFAULT;
-    }
-
-    let value = limit_value(resource, stack_bytes);
-    // SAFETY: the validator accepted the complete 16-byte output record.
-    unsafe {
-        core::ptr::write_unaligned(old_limit as *mut u64, value);
-        core::ptr::write_unaligned(old_limit.wrapping_add(8) as *mut u64, value);
-    }
-    0
-}
-
-/// Linux getrlimit/setrlimit syscall implementation.
-pub extern "sysv64" fn kernel_user_getrlimit(
-    syscall_number: u64,
-    resource: u64,
-    old_limit: u64,
-    stack_bytes: u64,
-) -> i64 {
-    // SAFETY: kernel_user_range_writable validates the full user record.
-    unsafe {
-        getrlimit_with_validator(syscall_number, resource, old_limit, stack_bytes,
-            |address, length| {
-                // SAFETY: the kernel checker validates this complete write range.
-                kernel_user_range_writable(address, length) != 0
-            })
-    }
-}
-
-/// Linux prlimit64 syscall implementation.
-pub extern "sysv64" fn kernel_user_prlimit64(
-    pid: u64,
-    resource: u64,
-    new_limit: u64,
-    old_limit: u64,
-    stack_bytes: u64,
-) -> i64 {
-    // SAFETY: kernel_user_range_writable validates the full user record.
-    unsafe {
-        prlimit64_with_validator(pid, resource, new_limit, old_limit, stack_bytes,
-            |address, length| {
-                // SAFETY: the kernel checker validates this complete write range.
-                kernel_user_range_writable(address, length) != 0
-            })
-    }
+    .err()
+    .unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -220,111 +146,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn returns_stack_nofile_and_infinite_resource_values() {
-        assert_eq!(limit_value(RLIMIT_STACK, 0x9000), 0x9000);
-        assert_eq!(limit_value(RLIMIT_NOFILE, 0x9000), NOFILE_LIMIT);
-        assert_eq!(limit_value(0, 0x9000), u64::MAX);
-        assert_eq!(limit_value(15, 0x9000), u64::MAX);
-    }
-
-    #[test]
-    fn getrlimit_validates_resource_then_set_permission() {
-        let mut calls = 0;
-        // SAFETY: invalid resource and setrlimit exit before touching old_limit.
-        assert_eq!(
-            unsafe { getrlimit_with_validator(SYS_SETRLIMIT, RLIMIT_COUNT, 0, 0, |_, _| {
-                calls += 1;
-                false
-            }) },
-            ERRNO_EINVAL
-        );
-        assert_eq!(
-            unsafe { getrlimit_with_validator(SYS_SETRLIMIT, RLIMIT_STACK, 0, 0, |_, _| {
-                calls += 1;
-                false
-            }) },
-            ERRNO_EPERM
-        );
-        assert_eq!(calls, 0);
-    }
-
-    #[test]
-    fn getrlimit_copies_both_values_to_unaligned_output() {
-        let mut bytes = [0xA5u8; 18];
-        let output = bytes.as_mut_ptr().wrapping_add(1) as u64;
-        // SAFETY: the buffer contains the complete unaligned 16-byte record.
-        let result = unsafe {
-            getrlimit_with_validator(SYS_GETRLIMIT, RLIMIT_STACK, output, 0x8000,
-                |address, length| address == output && length == RLIMIT_RECORD_SIZE)
-        };
-        assert_eq!(result, 0);
-        assert_eq!(bytes[0], 0xA5);
-        assert_eq!(&bytes[1..9], &0x8000u64.to_ne_bytes());
-        assert_eq!(&bytes[9..17], &0x8000u64.to_ne_bytes());
-        assert_eq!(bytes[17], 0xA5);
-    }
-
-    #[test]
-    fn getrlimit_reports_efault_without_writing() {
-        let mut bytes = [0xA5u8; 16];
-        let output = bytes.as_mut_ptr() as u64;
-        // SAFETY: the validator rejects before any write occurs.
-        let result = unsafe {
-            getrlimit_with_validator(SYS_GETRLIMIT, RLIMIT_NOFILE, output, 0x8000, |_, _| false)
-        };
-        assert_eq!(result, ERRNO_EFAULT);
-        assert_eq!(bytes, [0xA5; 16]);
-    }
-
-    #[test]
-    fn prlimit64_checks_pid_resource_and_update_before_output_validation() {
-        let mut calls = 0;
-        // SAFETY: the invalid requests return without touching any output pointer.
-        assert_eq!(
-            unsafe { prlimit64_with_validator(2, RLIMIT_STACK, 1, 0, 0, |_, _| {
-                calls += 1;
-                false
-            }) },
-            ERRNO_ESRCH
-        );
-        assert_eq!(
-            unsafe { prlimit64_with_validator(1, RLIMIT_COUNT, 0, 0, 0, |_, _| {
-                calls += 1;
-                false
-            }) },
-            ERRNO_EINVAL
-        );
-        assert_eq!(
-            unsafe { prlimit64_with_validator(1, RLIMIT_STACK, 1, 0, 0, |_, _| {
-                calls += 1;
-                false
-            }) },
-            ERRNO_EPERM
-        );
-        assert_eq!(calls, 0);
-    }
-
-    #[test]
-    fn prlimit64_allows_null_old_limit_and_copies_complete_record() {
-        let mut calls = 0;
-        // SAFETY: null old_limit returns success without pointer validation.
-        assert_eq!(
-            unsafe { prlimit64_with_validator(0, RLIMIT_STACK, 0, 0, 0x7000, |_, _| {
-                calls += 1;
-                false
-            }) },
-            0
-        );
-        assert_eq!(calls, 0);
-
-        let mut output = [0u64; 2];
-        // SAFETY: output is a valid 16-byte record.
-        assert_eq!(
-            unsafe { prlimit64_with_validator(1, RLIMIT_NOFILE, 0, output.as_mut_ptr() as u64, 0x7000, |_, length| {
-                length == RLIMIT_RECORD_SIZE
-            }) },
-            0
-        );
-        assert_eq!(output, [NOFILE_LIMIT, NOFILE_LIMIT]);
+    fn a_new_stack_follows_the_limit_within_bounds() {
+        for (limit, bytes) in [
+            (u64::MAX, STACK_BYTES), (STACK_BYTES, STACK_BYTES), (0x20_0fff, 0x20_0000), (0, LEAST_STACK),
+        ] {
+            assert_eq!(stack_within(limit), bytes);
+        }
     }
 }

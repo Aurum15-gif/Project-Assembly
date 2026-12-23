@@ -526,7 +526,9 @@ fn munmap_tracked<M: Memory>(
         None | Some(0) => EINVAL,
         Some(size) => {
             let end = address + size;
-            space.unmap(address, end);
+            if let Err(error) = space.unmap(address, end) {
+                return errno(error);
+            }
             mappings.remove_range(address, end);
             0
         }
@@ -619,7 +621,9 @@ fn mremap_tracked<M: Memory>(
     let kept = old_size.min(new_size);
 
     if !fixed && new_size <= old_size {
-        space.unmap(old + new_size, old_end);
+        if let Err(error) = space.unmap(old + new_size, old_end) {
+            return errno(error);
+        }
         mappings.remove_range(old + new_size, old_end);
         return old as i64;
     }
@@ -665,6 +669,9 @@ fn mremap_tracked<M: Memory>(
     };
     // Everything that can fail comes before the old mapping changes. The pages
     // at the target go first, whether or not the call succeeds.
+    if let Err(error) = space.split(old + kept).and_then(|()| space.split(old_end)) {
+        return errno(error);
+    }
     mappings.remove_range(start + kept, end);
     if let Some(access) = grown {
         if let Err(error) = map_contents(space, start + kept, end, access, backing, kept) {
@@ -673,11 +680,12 @@ fn mremap_tracked<M: Memory>(
     }
     if let Err(error) = space.relocate(old, start, kept) {
         if grown.is_some() {
-            space.unmap(start + kept, end);
+            let _ = space.unmap(start + kept, end);
         }
         return errno(error);
     }
-    space.unmap(old + kept, old_end);
+    // These are whole areas since the split.
+    let _ = space.unmap(old + kept, old_end);
     mappings.remove_range(old, old_end);
     mappings.replace(start, end, backing.and_then(|backing| backing.with_range(start, end)));
     start as i64
@@ -825,7 +833,8 @@ mod kernel {
                             let status = read_ext4::mark_shared_mapping(node, writable);
                             if status != 0 {
                                 if let Some(size) = round_up(frame.rsi) {
-                                    space.unmap(result as u64, result as u64 + size);
+                                    // Its pages have tables.
+                                    let _ = space.unmap(result as u64, result as u64 + size);
                                 }
                                 return status;
                             }

@@ -32,7 +32,7 @@ fn put_two(memory: &mut [u8; 210], seconds: i64, fraction: i64) {
 fn clocks_and_their_resolution() {
     let machine = Machine::new();
     let (memory, address) = program(&machine);
-    for clock in [0, 1, 4, 5, 6, 7] {
+    for clock in 0..=7 {
         calls! { machine; 0 => CLOCK_GETRES(clock, 0); 0 => CLOCK_GETRES(clock, address); }
         assert_eq!(two(&memory), [0, 1]);
         calls! { machine; 0 => CLOCK_GETTIME(clock, address); }
@@ -41,7 +41,7 @@ fn clocks_and_their_resolution() {
         assert!(nanoseconds < 1_000_000_000);
     }
     // The clock comes before the address.
-    for clock in [2, 3, 8, 1u64 << 32] {
+    for clock in [8, 1u64 << 32] {
         calls! { machine; EINVAL => CLOCK_GETRES(clock, 1); EINVAL => CLOCK_GETTIME(clock, 1); }
     }
     calls! { machine; EFAULT => CLOCK_GETTIME(MONOTONIC, 1); }

@@ -19,6 +19,8 @@ trait DescriptorOps {
     fn acquire(&mut self, fd: u64, state: u32);
     fn release(&mut self, fd: u64);
     fn lowest_free(&self, first: u64) -> u64;
+    /// One more than the highest number that a new descriptor can have.
+    fn end(&self) -> u64;
 }
 
 struct KernelDescriptorOps;
@@ -43,6 +45,10 @@ impl DescriptorOps for KernelDescriptorOps {
     fn lowest_free(&self, first: u64) -> u64 {
         fd_table::kernel_user_fd_lowest_free_impl(first)
     }
+
+    fn end(&self) -> u64 {
+        super::rlimit::descriptors()
+    }
 }
 
 #[inline]
@@ -62,7 +68,7 @@ fn duplicate_minimum<O: DescriptorOps>(
     if old_state == 0 {
         return EBADF;
     }
-    if minimum >= NOFILE_LIMIT {
+    if minimum >= ops.end() {
         return EINVAL;
     }
 
@@ -102,7 +108,7 @@ fn duplicate_to<O: DescriptorOps>(
     if old_state == 0 {
         return EBADF;
     }
-    if new_fd >= NOFILE_LIMIT {
+    if new_fd >= ops.end() {
         return EBADF;
     }
     if old_fd == new_fd {
@@ -217,6 +223,10 @@ mod tests {
                 fd += 1;
             }
             u64::MAX
+        }
+
+        fn end(&self) -> u64 {
+            NOFILE_LIMIT
         }
     }
 

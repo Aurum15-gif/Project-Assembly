@@ -22,6 +22,11 @@ pub(super) fn read_tsc() -> u64 {
     (u64::from(high) << 32) | u64::from(low)
 }
 
+/// Processor time in nanoseconds.
+pub(super) fn nanoseconds(ticks: u64, hz: u64) -> u64 {
+    elapsed_nanoseconds_at(ticks, 0, hz)
+}
+
 fn elapsed_nanoseconds_at(tsc_now: u64, tsc_base: u64, tsc_hz: u64) -> u64 {
     if tsc_hz == 0 {
         return 0;

@@ -1,7 +1,7 @@
 //! Linux clock selection, user-memory checks and whole-second clock updates.
 
 use super::plan_query::{kernel_user_range_readable, kernel_user_range_writable};
-use super::{adjtimex, clock, time, IrqFrame};
+use super::{adjtimex, clock, scheduling, time, IrqFrame};
 
 const GETTIMEOFDAY: u64 = 96;
 const TIMES: u64 = 100;
@@ -15,6 +15,9 @@ const CLOCK_ADJTIME: u64 = 305;
 
 const REALTIME: u64 = 0;
 const MONOTONIC: u64 = 1;
+/// The processor time of the process and of the thread.
+const PROCESS_TIME: u64 = 2;
+const THREAD_TIME: u64 = 3;
 const MONOTONIC_RAW: u64 = 4;
 /// These may be behind the others, but here they are not.
 const REALTIME_COARSE: u64 = 5;
@@ -184,7 +187,7 @@ pub extern "sysv64" fn kernel_user_clock_syscall(
         CLOCK_GETTIME | CLOCK_GETRES => {
             let offset = match first {
                 REALTIME | REALTIME_COARSE => *epoch,
-                MONOTONIC | MONOTONIC_RAW | MONOTONIC_COARSE | BOOTTIME => 0,
+                MONOTONIC | MONOTONIC_RAW | MONOTONIC_COARSE | BOOTTIME | PROCESS_TIME | THREAD_TIME => 0,
                 _ => return EINVAL,
             };
             if frame.rax == CLOCK_GETRES {
@@ -199,6 +202,14 @@ pub extern "sysv64" fn kernel_user_clock_syscall(
             }
             if kernel_user_range_writable(second, 16) == 0 {
                 return EFAULT;
+            }
+            if matches!(first, PROCESS_TIME | THREAD_TIME) {
+                const SECOND: u64 = 1_000_000_000;
+                let (thread, process) = scheduling::used_time();
+                let used = clock::nanoseconds(if first == THREAD_TIME { thread } else { process }, hz);
+                // SAFETY: as below.
+                unsafe { (second as *mut [u64; 2]).write_unaligned([used / SECOND, used % SECOND]) };
+                return 0;
             }
             // SAFETY: all 16 bytes of the timespec are writable.
             unsafe { clock::kernel_user_clock_gettime(second as *mut u8, base, hz, offset) }

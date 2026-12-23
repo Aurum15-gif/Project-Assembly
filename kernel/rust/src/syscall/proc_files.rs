@@ -291,6 +291,17 @@ fn listed_thread(directory: usize, place: usize) -> Option<Option<(usize, Name)>
     Some(thread.and_then(|thread| Some((numbered(directory, thread)?, Name::number(thread)))))
 }
 
+/// How many links a file has. Programs count threads by that of their directory, as
+/// each directory in one links to it.
+pub fn links(row: usize) -> u64 {
+    if what(row) != What::Threads {
+        return 1;
+    }
+    let threads = (0..).map_while(system::thread_at).flatten()
+        .filter(|&number| system::process_of(number) == Some(thread(row)));
+    2 + threads.count() as u64
+}
+
 /// The text of the links inside `/proc`.
 pub(super) fn push_link(row: usize, line: &mut Line) {
     let (process, thread) = system::caller();
@@ -492,6 +503,11 @@ mod tests {
         // The top, a process, its threads, what each has, and descriptors.
         // Three of these have six namespaces.
         assert_eq!(seen, 9 + 19 + 2 + 2 * 18 + 2 * 3 * 4 + 3 * 6);
+    }
+
+    #[test]
+    fn the_links_of_a_directory_count_its_threads() {
+        assert_eq!([&b"/1/task"[..], b"/1/fd", b"/1/stat"].map(|path| links(walk(path).unwrap())), [4, 1, 1]);
     }
 
     #[test]

@@ -78,6 +78,7 @@ const PARENT_SIGNAL: u64 = 1;
 const TAKE_ORPHANS: u64 = 36;
 const SECCOMP: u64 = 317;
 const MPROTECT: u64 = 10;
+const CLOCK_GETTIME: u64 = 228;
 const FCNTL: u64 = 72;
 const FCHMOD: u64 = 91;
 const CHMOD: u64 = 90;
@@ -546,9 +547,20 @@ fn check_alarm() -> ! {
     require(call(ALARM, [0; 6]) == 0, 186);
     let again = [0, 20 * MILLISECONDS, 0, 20 * MILLISECONDS];
     require(call(SETITIMER, [0, again.as_ptr() as u64, 0, 0, 0, 0]) == 0, 187);
+    // Unlike waiting, this takes processor time.
+    let used = |clock| {
+        let mut time = [0u64; 2];
+        require(call(CLOCK_GETTIME, [clock, time.as_mut_ptr() as u64, 0, 0, 0, 0]) == 0, 191);
+        // SAFETY: the kernel wrote behind the compiler's back.
+        let [seconds, nanoseconds] = unsafe { (&raw const time).read_volatile() };
+        seconds * 1_000_000_000 + nanoseconds
+    };
+    let before = used(3);
+    require(before < used(1) && before <= used(2), 192);
     while ALARMS.load(SeqCst) < 4 {
         core::hint::spin_loop();
     }
+    require(used(3) - before > 20_000 * MILLISECONDS, 193);
     // A write that has to wait tells how far it got.
     let mut pipe = [0u32; 2];
     require(call(PIPE, [pipe.as_mut_ptr() as u64, 0, 0, 0, 0, 0]) == 0, 189);
@@ -1303,10 +1315,27 @@ fn check_names() {
     require(call(OPEN, [c"/hello.txt".as_ptr() as u64, O_PATH | 0o20_0000, 0, 0, 0, 0]) == -20, 251);
 }
 
+/// Browsers reserve far more addresses than there is memory, and use parts of them.
+fn check_reservation() {
+    const SIZE: u64 = 1 << 40;
+    const NO_RESERVE: u64 = 0x4022;
+    let start = call(MMAP, [0, SIZE, 0, NO_RESERVE, u64::MAX, 0]);
+    require(start > 0, 252);
+    let part = start as u64 + SIZE / 3 & !0xfff;
+    require(call(MPROTECT, [part, 8192, 3, 0, 0, 0]) == 0, 253);
+    let word = (part + 4096) as *mut u64;
+    // SAFETY: this part of the program's own mapping can be written.
+    require(unsafe { word.read_volatile() } == 0, 254);
+    // SAFETY: as above.
+    unsafe { word.write_volatile(7) };
+    require(call(MUNMAP, [start as u64, SIZE, 0, 0, 0, 0]) == 0, 255);
+}
+
 /// What one process does to the directories that it shares holds for the others,
 /// also after it has ended.
 fn check_directories() -> ! {
     check_names();
+    check_reservation();
     let with_child = |act: &dyn Fn()| {
         let child = call(CLONE, [CLONE_FS | 17, 0, 0, 0, 0, 0]);
         if child == 0 {

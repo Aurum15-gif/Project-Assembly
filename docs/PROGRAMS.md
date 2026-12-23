@@ -62,6 +62,7 @@ loaded into stays registered with the paging code, so only its user pages are fr
 Descriptors marked close-on-exec are closed and caught signals return to their default
 action. Identity, working directory, ignored signals, the signal mask and the other
 descriptors stay. Set-user-ID bits are ignored.
+`/proc/self/exe` starts the running program again.
 
 ## Working directory and root
 
@@ -132,7 +133,8 @@ and a map has at most 5 lines.
 | below `0x7FFFFFFFF000` | the stack, with an unmapped page below it |
 
 The first program has 256 KiB for its stack, and programs started by `execve` have 8
-MiB, as on Linux. Only used pages take up memory.
+MiB, as on Linux, or less if `RLIMIT_STACK` says so, but never less than 1 MiB. Only used
+pages take up memory.
 
 ## What a program finds on its stack
 
@@ -156,6 +158,12 @@ Pages of the same file next to it, up to 16 in an aligned group, are read at the
 time. The first and last page of a segment, which hold file bytes and zeros, are filled
 at once, as is the first process's program. A count for each file of its unread pages
 keeps the file's row.
+
+An untouched zero mapping needs no page table for the 2 MiB or 1 GiB blocks that it
+covers completely: one entry a level or two higher holds the rights of all their pages. The
+table is made when a part of the block is used or changed. So a browser can reserve a
+terabyte of addresses at once, and mapping a large range takes less time. The price is that
+the first use of each 2 MiB also fills a table.
 
 The kernel never causes such a fault: `accessible`, which every system call asks before
 it touches user memory, gives all pages of the range their frames first, and for writing

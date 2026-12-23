@@ -7,12 +7,10 @@ use super::{credentials, IrqFrame};
 use crate::process::schedule::{Caller, Schedule, BATCH, FIFO, IDLE, OTHER, ROUND_ROBIN};
 use crate::process::{Process, Table};
 
-const EPERM: i64 = -1;
 const ESRCH: i64 = -3;
 const EFAULT: i64 = -14;
 const EINVAL: i64 = -22;
 const CAP_SYS_NICE: u32 = 23;
-const CAP_SYS_RESOURCE: u32 = 24;
 const RESET_ON_FORK: u32 = 0x4000_0000;
 const RLIMIT_NICE: u64 = 13;
 const RLIMIT_RTPRIO: u64 = 14;
@@ -32,7 +30,15 @@ pub(super) fn table() -> &'static mut Table {
     table
 }
 
-fn has(capability: u32) -> bool {
+/// The processor time that the running thread and its process have used.
+pub(super) fn used_time() -> (u64, u64) {
+    #[cfg(target_os = "none")]
+    return crate::process::kernel::used_time();
+    #[cfg(not(target_os = "none"))]
+    table().used_time()
+}
+
+pub(super) fn has(capability: u32) -> bool {
     credentials::current_effective_capabilities() & 1 << capability != 0
 }
 
@@ -125,17 +131,10 @@ pub(super) fn limit(resource: u64) -> Option<[u64; 2]> {
 }
 
 /// Set such a limit for the running process.
-pub(super) fn set_limit(resource: u64, new: [u64; 2]) -> i64 {
+pub(super) fn set_limit(resource: u64, new: [u64; 2]) {
     let table = table();
     let mut limits = table.current().limits;
     let old = if resource == RLIMIT_NICE { &mut limits.nice } else { &mut limits.priority };
-    if new[0] > new[1] {
-        return EINVAL;
-    }
-    if new[1] > old[1] && !has(CAP_SYS_RESOURCE) {
-        return EPERM;
-    }
     *old = new;
     table.set_limits(limits);
-    0
 }
