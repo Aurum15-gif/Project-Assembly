@@ -138,6 +138,8 @@ enum Kind {
     Screen,
     /// The graphics card, which draws for programs.
     Render,
+    /// A device file of the graphics card's driver, by the driver's name for it.
+    Driver(u64),
     /// The sound card, its speaker or its microphone, by its state among the devices.
     Sound(u32),
     /// The buffer for a picture with this number.
@@ -374,6 +376,17 @@ pub(super) fn is_screen(state: u32) -> bool {
 pub(super) fn is_render(state: u32) -> bool {
     state & super::fd_table::FD_EVENT_FILE != 0
         && file(state).is_some_and(|file| matches!(file.kind, Kind::Render))
+}
+
+/// What the graphics card's driver calls its open file behind a descriptor.
+pub(crate) fn driver_file(state: u32) -> Option<u64> {
+    if state & super::fd_table::FD_EVENT_FILE == 0 {
+        return None;
+    }
+    match file(state)?.kind {
+        Kind::Driver(file) => Some(file),
+        _ => None,
+    }
 }
 
 /// The sound card, its speaker or its microphone, if a descriptor stands for one.
@@ -657,6 +670,46 @@ pub(super) fn control_render(state: u32, request: u32, argument: u64) -> i64 {
     }
 }
 
+/// Whether the driver of an NVIDIA card is loaded.
+pub(super) fn has_driver() -> bool {
+    #[cfg(target_os = "none")]
+    return crate::driver::kernel::is_loaded();
+    #[cfg(not(target_os = "none"))]
+    false
+}
+
+/// Open the driver's device file with this number.
+pub(super) fn open_driver(number: u32, flags: u32) -> i64 {
+    #[cfg(target_os = "none")]
+    {
+        let file = match crate::driver::kernel::open(number) {
+            Ok(file) => file,
+            Err(error) => return error,
+        };
+        let fd = create(Kind::Driver(file), flags);
+        if fd < 0 {
+            crate::driver::kernel::close(file);
+        }
+        return fd;
+    }
+    #[cfg(not(target_os = "none"))]
+    {
+        let _ = (number, flags);
+        ENODEV
+    }
+}
+
+/// An ioctl on such a file.
+pub(super) fn control_driver(file: u64, request: u32, argument: u64) -> i64 {
+    #[cfg(target_os = "none")]
+    return crate::driver::kernel::control(file, request, argument);
+    #[cfg(not(target_os = "none"))]
+    {
+        let _ = (file, request, argument);
+        ENODEV
+    }
+}
+
 /// The memory of the graphics card that a program wants to map.
 /// `None` if the descriptor does not stand for the card or one of its buffers.
 #[cfg(target_os = "none")]
@@ -923,7 +976,7 @@ pub(super) fn activity(state: u32) -> u32 {
         Kind::Sound(node) if way(node).is_some() => {
             way(node).map_or(0, |way| super::sound::kernel::stream(way).activity())
         }
-        Kind::Input(_) | Kind::Screen | Kind::Render | Kind::Sound(_) | Kind::Buffer(_) | Kind::Directory(..) | Kind::System(_) => {
+        Kind::Input(_) | Kind::Screen | Kind::Render | Kind::Driver(_) | Kind::Sound(_) | Kind::Buffer(_) | Kind::Directory(..) | Kind::System(_) => {
             file.changes
         }
         Kind::Watcher(index) => super::inotify::changes(index),
@@ -998,6 +1051,10 @@ pub(super) fn release(state: u32) {
         if matches!(file.kind, Kind::Render) {
             use crate::gpu::kernel::{render, Hardware};
             render().close(super::fd_table::object_index(state), &mut Hardware);
+        }
+        #[cfg(target_os = "none")]
+        if let Kind::Driver(file) = file.kind {
+            crate::driver::kernel::close(file);
         }
         #[cfg(target_os = "none")]
         if let Kind::Sound(node) = file.kind {
@@ -1235,7 +1292,7 @@ pub(super) fn read(fd: u64, buffer: u64, length: u64) -> i64 {
         // News about the card. There are none.
         Kind::Render | Kind::Sound(super::devices::SOUND_CARD) => EAGAIN,
         Kind::Sound(_) => EINVAL,
-        Kind::Buffer(_) | Kind::Drawing(_) | Kind::Fence(_) | Kind::Process(_) => return EINVAL,
+        Kind::Driver(_) | Kind::Buffer(_) | Kind::Drawing(_) | Kind::Fence(_) | Kind::Process(_) => return EINVAL,
         Kind::System(file) if file.only_path || file.access == 1 => EBADF,
         Kind::System(file) => super::system_files::read(file.row, &mut file.position, buffer, length),
         Kind::Watcher(index) => super::inotify::read(*index, buffer, length),

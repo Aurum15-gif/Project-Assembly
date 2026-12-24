@@ -1165,6 +1165,74 @@ fn paint_with(red: u32, blue: u32, expected: u32) {
     }
 }
 
+/// An ioctl on a file of NVIDIA's driver, whose argument holds these words.
+fn ask_driver<const WORDS: usize>(file: u64, number: u64, words: &mut [u32; WORDS]) -> i64 {
+    let request = 3 << 30 | (WORDS as u64 * 4) << 16 | (b'F' as u64) << 8 | number;
+    let result = call(IOCTL, [file, request, words.as_mut_ptr() as u64, 0, 0, 0]);
+    // The kernel wrote behind the compiler's back.
+    // SAFETY: the caller's array.
+    *words = unsafe { (&raw const *words).read_volatile() };
+    result
+}
+
+/// Do what NVIDIA's libraries do first: compare the version, become a client and ask
+/// for the cards, of which the emulator has none.
+fn check_driver() -> ! {
+    const VERSION: u64 = 210;
+    const CARDS: u64 = 200;
+    const CONTROL: u64 = 0x2A;
+    const ALLOCATE: u64 = 0x2B;
+    const NO_CARD: u32 = u32::MAX;
+    let path = c"/dev/nvidiactl".as_ptr() as u64;
+    let file = call(OPEN, [path, 2, 0, 0, 0, 0]);
+    require(file > 2, 1);
+    let file = file as u64;
+    let mut version = [0u32; 18];
+    for (index, letter) in b"595.112.07".iter().enumerate() {
+        version[2 + index / 4] |= u32::from(*letter) << (index % 4 * 8);
+    }
+    let mut other = version;
+    other[2] += 1;
+    require(ask_driver(file, VERSION, &mut version) == 0 && version[1] == 1, 2);
+    require(ask_driver(file, VERSION, &mut other) == -22, 3);
+    // One card, whose record has 18 words.
+    let mut card = [7u32; 18];
+    require(ask_driver(file, CARDS, &mut card) == 0 && card == [0; 18], 4);
+    require(ask_driver(file, CARDS, &mut [0u32; 5]) == -22, 5);
+
+    // The driver chooses the client's number.
+    let mut client = [0u32; 8];
+    require(ask_driver(file, ALLOCATE, &mut client) == 0 && client[7] == 0 && client[2] != 0, 6);
+    let client = client[2];
+    // The list is where the request says, on two pages.
+    let area = call(MMAP, [0, 8192, 3, 0x22, u64::MAX, 0]);
+    require(area > 0, 7);
+    let list = (area as u64 + 4096 - 64) as *mut [u32; 32];
+    let ask = |place: u64| {
+        let mut request = [client, client, 0x201, 0, place as u32, (place >> 32) as u32, 128, 0];
+        require(ask_driver(file, CONTROL, &mut request) == 0, 8);
+        request[7]
+    };
+    require(ask(list as u64) == 0, 9);
+    // SAFETY: a part of the pages that were just mapped.
+    require(unsafe { list.read_volatile() } == [NO_CARD; 32], 10);
+    // The driver finds out that a program may not write somewhere.
+    require(ask(8) != 0, 11);
+    require(call(IOCTL, [file, 3 << 30 | 32 << 16 | (b'F' as u64) << 8 | CONTROL, 8, 0, 0, 0]) == -14, 12);
+    // A client belongs to its file. Another one cannot use it, and it ends with its file.
+    let second = call(OPEN, [path, 2, 0, 0, 0, 0]);
+    require(second > 2, 13);
+    let mut request = [client, client, 0x201, 0, area as u32, (area as u64 >> 32) as u32, 128, 0];
+    require(call(CLOSE, [file, 0, 0, 0, 0, 0]) == 0, 14);
+    require(ask_driver(second as u64, CONTROL, &mut request) == 0 && request[7] != 0, 15);
+    // What stays open is closed with the program, again and again.
+    for _ in 0..50 {
+        let more = call(OPEN, [path, 2, 0, 0, 0, 0]);
+        require(more > 2 && ask_driver(more as u64, ALLOCATE, &mut [0u32; 8]) == 0, 16);
+    }
+    exit(0)
+}
+
 /// Show a green picture, then flip to one with a red left and a blue right
 /// half, which a child keeps on the screen.
 fn draw() -> ! {
@@ -1830,6 +1898,7 @@ extern "sysv64" fn run(stack: *const u64) -> ! {
         b'd' => draw(),
         b'b' => look_into_another(),
         b'q' => paint(),
+        b'j' => check_driver(),
         b'f' => loop {
             core::hint::spin_loop();
         },

@@ -7,13 +7,15 @@ use crate::mm::user_memory::kernel::{alias, with_current};
 use crate::serial::hardware::arch_serial_write_bytes;
 use core::arch::naked_asm;
 
+const EFAULT: i64 = -14;
+const ENODEV: i64 = -19;
 const EIO: i64 = -5;
 const ENOEXEC: i64 = -8;
 const ENOMEM: i64 = -12;
 const EEXIST: i64 = -17;
 
 /// Goes up with every change of `Services`.
-const VERSION: u64 = 1;
+const VERSION: u64 = 2;
 const CAP_SYS_ADMIN: u32 = 21;
 
 /// What a driver gets from the kernel: addresses of functions. drivers/kernel.h has the
@@ -28,7 +30,24 @@ struct Services {
     return_pages: u64,
     random: u64,
     caller: u64,
+    read_program: u64,
+    write_program: u64,
+    find_file: u64,
 }
+
+/// What the kernel wants from the driver; also in drivers/kernel.h.
+#[repr(C)]
+struct Call {
+    what: u32,
+    number: u32,
+    file: u64,
+    argument: u64,
+}
+
+const START: u32 = 0;
+const OPEN: u32 = 1;
+const CLOSE: u32 = 2;
+const CONTROL: u32 = 3;
 
 #[repr(C)]
 struct Caller {
@@ -40,9 +59,18 @@ struct Caller {
 
 /// The page tables of the driver, or zero. There is only one driver.
 static mut ROOT: u64 = 0;
+/// Where its code starts.
+static mut ENTRY: u64 = 0;
+/// A page through which the driver and programs pass bytes, because no page tables have
+/// the memory of both.
+static mut BRIDGE: u64 = 0;
+/// The stack and the page tables that were in use before the driver was called.
+static mut OUTSIDE: [u64; 2] = [0; 2];
+static mut CALL: Call = Call { what: 0, number: 0, file: 0, argument: 0 };
 /// The driver keeps this address.
 static mut SERVICES: Services = Services {
     version: VERSION, print: 0, stop: 0, now: 0, take_pages: 0, return_pages: 0, random: 0, caller: 0,
+    read_program: 0, write_program: 0, find_file: 0,
 };
 
 unsafe extern "C" fn print(text: *const u8, length: u64) {
@@ -100,6 +128,96 @@ unsafe extern "C" fn caller(answer: *mut Caller) {
     unsafe { answer.write(caller) }
 }
 
+/// Copy from the running program to the bridge. Runs outside of the driver.
+unsafe extern "C" fn fetch(from: u64, bridge: u64, count: u64) -> i64 {
+    if crate::syscall::plan_query::kernel_user_range_readable(from, count) == 0 {
+        return EFAULT;
+    }
+    // SAFETY: the range was just checked, and the bridge has a page.
+    unsafe { core::ptr::copy_nonoverlapping(from as *const u8, bridge as *mut u8, count as usize) };
+    0
+}
+
+/// The way back.
+unsafe extern "C" fn deliver(to: u64, bridge: u64, count: u64) -> i64 {
+    if crate::syscall::plan_query::kernel_user_range_writable(to, count) == 0 {
+        return EFAULT;
+    }
+    // SAFETY: as above.
+    unsafe { core::ptr::copy_nonoverlapping(bridge as *const u8, to as *mut u8, count as usize) };
+    0
+}
+
+/// Call `fetch` or `deliver` for each part of a range that fits in the bridge. `each` runs
+/// before or after it, with the bridge, the place in the range and the bytes.
+fn cross(program: u64, count: u64, function: u64, before: impl Fn(u64, u64, u64), after: impl Fn(u64, u64, u64)) -> i64 {
+    // SAFETY: only the boot processor calls the driver, one call at a time.
+    let bridge = unsafe { address!(BRIDGE, *const u64).read() };
+    let mut place = 0;
+    while place < count {
+        let part = (count - place).min(PAGE);
+        before(bridge, place, part);
+        // SAFETY: the driver runs, so the stack and page tables of its caller are known.
+        let result = unsafe { leave(function, program.wrapping_add(place), bridge, part) };
+        if result != 0 {
+            return result;
+        }
+        after(bridge, place, part);
+        place += part;
+    }
+    0
+}
+
+unsafe extern "C" fn read_program(to: u64, from: u64, count: u64) -> i64 {
+    cross(from, count, address!(fn fetch), |_, _, _| {}, |bridge, place, part| {
+        // SAFETY: the driver passes memory of its own of this size.
+        unsafe { core::ptr::copy_nonoverlapping(bridge as *const u8, (to + place) as *mut u8, part as usize) }
+    })
+}
+
+unsafe extern "C" fn write_program(to: u64, from: u64, count: u64) -> i64 {
+    cross(to, count, address!(fn deliver), |bridge, place, part| {
+        // SAFETY: as above.
+        unsafe { core::ptr::copy_nonoverlapping((from + place) as *const u8, bridge as *mut u8, part as usize) }
+    }, |_, _, _| {})
+}
+
+extern "C" fn find_file(descriptor: u32) -> u64 {
+    let state = crate::syscall::fd_table::kernel_user_fd_state_impl(u64::from(descriptor));
+    crate::syscall::event_files::driver_file(state).unwrap_or(0)
+}
+
+/// Call a function outside of the driver while it runs: on the stack and the page tables
+/// that were in use before.
+///
+/// # Safety
+/// The driver runs, and the function takes these arguments.
+#[unsafe(naked)]
+unsafe extern "sysv64" fn leave(function: u64, first: u64, second: u64, third: u64) -> i64 {
+    naked_asm!(
+        "push rbx",
+        "push r12",
+        "push r13",
+        "mov rbx, rsp",
+        "mov r12, cr3",
+        "mov rax, rdi",
+        "mov rdi, rsi",
+        "mov rsi, rdx",
+        "mov rdx, rcx",
+        "mov rsp, [rip + {outside}]",
+        "mov rcx, [rip + {outside} + 8]",
+        "mov cr3, rcx",
+        "call rax",
+        "mov cr3, r12",
+        "mov rsp, rbx",
+        "pop r13",
+        "pop r12",
+        "pop rbx",
+        "ret",
+        outside = sym OUTSIDE,
+    )
+}
+
 /// Call a function of the driver with one argument, on its page tables and its stack.
 ///
 /// # Safety
@@ -113,6 +231,8 @@ unsafe extern "sysv64" fn enter(function: u64, argument: u64, root: u64, stack: 
         "push r13",
         "mov rbx, rsp",
         "mov r12, cr3",
+        "mov [rip + {outside}], rsp",
+        "mov [rip + {outside} + 8], r12",
         "mov rax, rdi",
         "mov rdi, rsi",
         "mov cr3, rdx",
@@ -125,7 +245,59 @@ unsafe extern "sysv64" fn enter(function: u64, argument: u64, root: u64, stack: 
         "pop r12",
         "pop rbx",
         "ret",
+        outside = sym OUTSIDE,
     )
+}
+
+/// Call the driver at `entry`, and return its result and what it stored as the file.
+///
+/// # Safety
+/// The driver is there with these page tables, and does not run.
+unsafe fn call(entry: u64, root: u64, call: Call) -> Result<u64, i64> {
+    let place = address!(CALL, *mut Call);
+    // SAFETY: only the boot processor calls the driver, one call at a time. All page
+    // tables have the record.
+    let result = unsafe {
+        place.write(call);
+        enter(entry, place as u64, root, STACK + STACK_PAGES * PAGE)
+    };
+    match result {
+        // SAFETY: as above.
+        0 => Ok(unsafe { (*place).file }),
+        error => Err(error.clamp(-4095, -1)),
+    }
+}
+
+/// Call the driver that is loaded.
+fn request(what: u32, number: u32, file: u64, argument: u64) -> Result<u64, i64> {
+    // SAFETY: only the boot processor runs system calls, one at a time. The driver stays
+    // after its start.
+    unsafe {
+        match address!(ROOT, *const u64).read() {
+            0 => Err(ENODEV),
+            root => call(address!(ENTRY, *const u64).read(), root, Call { what, number, file, argument }),
+        }
+    }
+}
+
+pub fn is_loaded() -> bool {
+    // SAFETY: as above.
+    unsafe { address!(ROOT, *const u64).read() != 0 }
+}
+
+/// Open the driver's device file with this number. Returns the driver's name for it.
+pub fn open(number: u32) -> Result<u64, i64> {
+    request(OPEN, number, 0, 0)
+}
+
+pub fn close(file: u64) {
+    // It has nothing to say to that.
+    let _ = request(CLOSE, 0, file, 0);
+}
+
+/// An ioctl.
+pub fn control(file: u64, number: u32, argument: u64) -> i64 {
+    request(CONTROL, number, file, argument).err().unwrap_or(0)
 }
 
 /// Where the driver's file is.
@@ -190,11 +362,19 @@ fn load_all(root: u64, source: Source, program: &Program) -> Result<(), i64> {
 
 /// Load a driver whose file has this size, and start it.
 pub fn load(source: Source, size: u64) -> Result<(), i64> {
-    // SAFETY: only the boot processor runs system calls, one at a time.
-    if unsafe { address!(ROOT, *const u64).read() } != 0 {
+    if is_loaded() {
         return Err(EEXIST);
     }
-    let program = read_program(source, size)?;
+    let program = read_header(source, size)?;
+    let bridge = with_current(|space| space.new_page()).ok_or(ENOMEM)?;
+    let loaded = load_program(source, &program, alias(bridge));
+    if loaded.is_err() {
+        crate::mm::user_memory::kernel::free_frame(bridge);
+    }
+    loaded
+}
+
+fn load_program(source: Source, program: &Program, bridge: u64) -> Result<(), i64> {
     let root = with_current(|space| {
         // The tables behind this place must belong to the driver alone.
         if space.levels != 4 || !space.is_unused(BASE) {
@@ -202,32 +382,35 @@ pub fn load(source: Source, size: u64) -> Result<(), i64> {
         }
         space.without_user_pages().map_err(|_| ENOMEM)
     })?;
-    let loaded = load_all(root, source, &program).and_then(|()| {
-        // SAFETY: as above. The addresses are those of the functions that the record names.
+    let loaded = load_all(root, source, program).and_then(|()| {
+        // SAFETY: only the boot processor runs system calls, one at a time. The addresses are those of the functions that the record names.
         let services = unsafe {
             let services = address!(SERVICES, *mut Services);
             services.write(Services {
                 version: VERSION, print: address!(fn print), stop: address!(fn stop), now: address!(fn now),
                 take_pages: address!(fn take_pages), return_pages: address!(fn return_pages),
                 random: address!(fn random), caller: address!(fn caller),
+                read_program: address!(fn read_program), write_program: address!(fn write_program),
+                find_file: address!(fn find_file),
             });
+            address!(BRIDGE, *mut u64).write(bridge);
             services as u64
         };
         // SAFETY: the driver was loaded just now. An administrator chose it.
-        match unsafe { enter(program.entry, services, root, STACK + STACK_PAGES * PAGE) } {
-            0 => Ok(()),
-            error => Err(error.clamp(-4095, -1)),
-        }
+        unsafe { call(program.entry, root, Call { what: START, number: 0, file: 0, argument: services }) }
     });
     match loaded {
         // SAFETY: as above.
-        Ok(()) => unsafe { address!(ROOT, *mut u64).write(root) },
+        Ok(_) => unsafe {
+            address!(ENTRY, *mut u64).write(program.entry);
+            address!(ROOT, *mut u64).write(root);
+        },
         Err(_) => with_current(|space| space.free_driver(root, BASE)),
     }
-    loaded
+    loaded.map(|_| ())
 }
 
-fn read_program(source: Source, size: u64) -> Result<Program, i64> {
+fn read_header(source: Source, size: u64) -> Result<Program, i64> {
     let frame = with_current(|space| space.new_page()).ok_or(ENOMEM)?;
     let bytes = size.min(PAGE);
     // SAFETY: the page is new.

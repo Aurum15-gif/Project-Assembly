@@ -2,7 +2,7 @@
 
 use super::{failure_status, packed_result, script_argv};
 use crate::elf64::plan::{
-    BackingContext, BackingPlan, LoadPlan, ProcessLayout, ET_DYN, ET_EXEC,
+    BackingContext, BackingPlan, LoadPlan, ProcessLayout, ET_EXEC,
     BACKING_PLAN_FLAG_VALID, STATUS_INVALID, STATUS_UNSUPPORTED,
 };
 use crate::elf64::materialize::{BackingSource, BackingSourceTable, SOURCE_TABLE_VALID};
@@ -320,7 +320,7 @@ pub extern "sysv64" fn kernel_elf64_run_init_packed()->u64{
     if rc!=0{return packed_result(failure_status(0x400,rc),0);}
     let main_plan=unsafe{ptr::read(main_plan_addr)};
 
-    if main_plan.image_type==ET_DYN&&main_plan.interpreter_size!=0{
+    if main_plan.interpreter_size!=0{
         let rc=unsafe{kernel_elf64_copy_interpreter_path(
             main_node.data as *const u8,main_plan_addr,address!(ext4_path_buffer, *mut _),PATH_MAX as u64)};
         if rc!=0{return packed_result(failure_status(0x420,rc),0);}

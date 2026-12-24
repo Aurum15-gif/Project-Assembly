@@ -2,16 +2,8 @@
  * What NVIDIA's code expects from an operating system, for Project Rust. Its core is the
  * same on every system; the names here come from its os-interface.h and nv.h.
  */
-#include <stdint.h>
-#include "nv_stdarg.h"
-/* The layer's half of nv.h, with the names of the core. On Linux, the system has this. */
-#define __aligned(bytes) __attribute__((aligned(bytes)))
-#define NVRM
-#define NV_KERNEL_INTERFACE_LAYER
-#include "nv.h"
-#include "os-interface.h"
+#include "system.h"
 #include "nvUnixVersion.h"
-#include "layer.h"
 
 const struct kernel *kernel;
 
@@ -170,6 +162,11 @@ void *NV_API_CALL os_mem_copy(void *to, const void *from, NvU32 count)
 void *NV_API_CALL os_mem_set(void *to, NvU8 value, NvU32 count)
 {
     return memset(to, value, count);
+}
+
+char *NV_API_CALL os_string_copy(char *to, const char *from)
+{
+    return memcpy(to, from, length_of(from) + 1);
 }
 
 NvS32 NV_API_CALL os_mem_cmp(const NvU8 *one, const NvU8 *other, NvU32 count)
@@ -475,6 +472,21 @@ void NV_API_CALL os_get_current_process_name(char *name, NvU32 room)
     os_snprintf(name, room, "process %u", running().process);
 }
 
+/* Which process owns an object of the core. */
+void *NV_API_CALL os_get_pid_info(void)
+{
+    struct caller *owner = take_memory(sizeof(*owner));
+
+    if (owner)
+        *owner = running();
+    return owner;
+}
+
+void NV_API_CALL os_put_pid_info(void *owner)
+{
+    return_memory(owner);
+}
+
 NvU32 NV_API_CALL os_get_current_process_flags(void)
 {
     return OS_CURRENT_PROCESS_FLAG_NONE;
@@ -549,15 +561,20 @@ void nvlink_assert(int expression)
         nv_printf(NV_DBG_ERRORS, "NVRM: a check of a connection between cards failed\n");
 }
 
-long driver_start(const struct kernel *given)
+static long start(const struct kernel *given)
 {
     if (given->version != KERNEL_VERSION)
         return -8; /* ENOEXEC */
     kernel = given;
-    if (!rm_init_rm(NULL)) {
+    if (!rm_init_rm(NULL) || !rm_init_event_locks(NULL, &control)) {
         nv_printf(NV_DBG_ERRORS, "NVRM: the start failed\n");
         return -5; /* EIO */
     }
     nv_printf(NV_DBG_ERRORS, "NVRM: version " NV_VERSION_STRING " has started\n");
     return 0;
+}
+
+long driver(struct call *call)
+{
+    return call->what == CALL_START ? start((const struct kernel *)call->argument) : serve_program(call);
 }

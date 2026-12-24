@@ -28,19 +28,18 @@ fn page_end(segment: &PageSegment) -> Option<u64> {
 /// Check the load plan's type-specific metadata (`ET_EXEC` or `ET_DYN`).
 fn image_metadata_valid(plan: &LoadPlan) -> bool {
     match plan.image_type {
-        ET_EXEC => {
+        ET_EXEC if plan.dynamic_size == 0 => {
             plan.load_bias == 0
                 && plan.interpreter_offset == 0
                 && plan.interpreter_size == 0
                 && plan.dynamic_offset == 0
-                && plan.dynamic_size == 0
                 && plan.dynamic_virtual_address == 0
         }
-        ET_DYN => {
+        ET_EXEC | ET_DYN => {
             let within_image = |offset: u64, size: u64| {
                 offset.checked_add(size).is_some_and(|end| end <= plan.image_size)
             };
-            plan.load_bias != 0
+            (plan.load_bias != 0) == (plan.image_type == ET_DYN)
                 && plan.load_bias & PAGE_MASK == 0
                 && plan.dynamic_size != 0
                 && within_image(plan.dynamic_offset, plan.dynamic_size)
@@ -480,6 +479,9 @@ mod tests {
         assert_eq!(build(&plan).0, STATUS_INVALID, "offset without interpreter");
         plan.interpreter_size = 0x1C;
         assert_eq!(build(&plan).0, STATUS_OK);
+        let fixed = LoadPlan { image_type: ET_EXEC, ..plan };
+        assert_eq!(build(&fixed).0, STATUS_INVALID, "moved from its fixed address");
+        assert_eq!(build(&LoadPlan { load_bias: 0, ..fixed }).0, STATUS_OK);
         plan.interpreter_size = 0x4000;
         assert_eq!(build(&plan).0, STATUS_INVALID);
         plan.interpreter_size = 0x1C;

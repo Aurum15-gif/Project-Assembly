@@ -7,9 +7,9 @@
 //! readable, not both writable and executable, `p_align`-congruent, inside
 //! the image and lower-half user space, and must not overlap; the entry must
 //! lie in an executable one. `ET_DYN` images get a deterministic load bias at
-//! or above `DYN_LOAD_BASE` that keeps every `p_align`. They need a
-//! `PT_DYNAMIC` (and may have one `PT_INTERP` with a clean absolute path)
-//! whose bytes one `PT_LOAD` maps. `PT_TLS` and other headers are ignored.
+//! or above `DYN_LOAD_BASE` that keeps every `p_align`. They and images with a
+//! `PT_INTERP`, which needs a clean absolute path, need a `PT_DYNAMIC`. One
+//! `PT_LOAD` maps its bytes. `PT_TLS` and other headers are ignored.
 //!
 //! The plan is published (`flags` = valid) only on success. On a parse
 //! failure the fields written so far stay, but `segment_count` and `flags`
@@ -180,9 +180,6 @@ fn interpreter_path_valid(image: &[u8], offset: u64, size: u64) -> Result<bool, 
 }
 
 fn interpreter(image: &[u8], image_size: u64, plan: &mut LoadPlan, header: &Phdr) -> Status {
-    if plan.image_type != ET_DYN {
-        return Err(STATUS_UNSUPPORTED);
-    }
     let size = header.filesz;
     if plan.interpreter_size != 0 || !(2..=MAX_INTERPRETER_BYTES).contains(&size) || size != header.memsz {
         return Err(STATUS_INVALID);
@@ -200,9 +197,6 @@ fn interpreter(image: &[u8], image_size: u64, plan: &mut LoadPlan, header: &Phdr
 }
 
 fn dynamic(plan: &mut LoadPlan, header: &Phdr, image_size: u64) -> Status {
-    if plan.image_type != ET_DYN {
-        return Err(STATUS_UNSUPPORTED);
-    }
     let size = header.filesz;
     if plan.dynamic_size != 0 || size == 0 || size != header.memsz || size & 15 != 0 {
         return Err(STATUS_INVALID);
@@ -371,7 +365,7 @@ fn parse(image: &[u8], image_size: u64, plan: &mut LoadPlan) -> Status {
     if accepted == 0 || !entry_covered {
         return Err(STATUS_INVALID);
     }
-    if image_type == ET_DYN {
+    if image_type == ET_DYN || plan.interpreter_size != 0 || plan.dynamic_size != 0 {
         if plan.dynamic_size == 0 {
             return Err(STATUS_UNSUPPORTED);
         }
@@ -607,13 +601,22 @@ mod tests {
         check(&|b| { b[64 + 2 * 56] = PT_INTERP as u8; }, STATUS_INVALID);
         // Interpreter bytes outside every PT_LOAD's file bytes.
         check(&|b| { b[interp + 8..interp + 10].copy_from_slice(&0x500u16.to_le_bytes()); b[0x500] = b'/'; }, STATUS_INVALID);
-        // PT_INTERP in a static executable.
+        // PT_INTERP at a fixed address, first without a PT_DYNAMIC.
         let mut exec = image(2, 0x40_0080, &[
             load_header(PF_R | PF_X, 0, 0x40_0000, 0x400, 0x400),
             Header { kind: PT_INTERP, flags: PF_R, offset: 0x300, vaddr: 0x40_0300, filesz: INTERP.len() as u64, memsz: INTERP.len() as u64, align: 1 },
         ], 0x400);
         exec[0x300..0x300 + INTERP.len()].copy_from_slice(INTERP);
         assert_eq!(parse_into(&exec).0, STATUS_UNSUPPORTED);
+        let mut exec = image(2, 0x40_0080, &[
+            load_header(PF_R | PF_X, 0, 0x40_0000, 0x400, 0x400),
+            Header { kind: PT_INTERP, flags: PF_R, offset: 0x300, vaddr: 0x40_0300, filesz: INTERP.len() as u64, memsz: INTERP.len() as u64, align: 1 },
+            Header { kind: PT_DYNAMIC, flags: PF_R, offset: 0x380, vaddr: 0x40_0380, filesz: 0x20, memsz: 0x20, align: 8 },
+        ], 0x400);
+        exec[0x300..0x300 + INTERP.len()].copy_from_slice(INTERP);
+        let (status, plan) = parse_into(&exec);
+        assert_eq!((status, plan.load_bias, plan.entry_point), (STATUS_OK, 0, 0x40_0080));
+        assert_eq!((plan.interpreter_offset, plan.dynamic_virtual_address), (0x300, 0x40_0380));
     }
 
     #[test]
