@@ -248,12 +248,13 @@ MOZ_ENABLE_WAYLAND=1 firefox-esr "$(cat /tmp/page)"
 echo "the browser ended with $?"
 WINDOW
 # A second desktop without a screen draws with the graphics card, through Mesa. A program
-# shows its frames there, and is told after each one when to draw the next.
+# shows its frames there, and is told after each one when to draw the next. The shell of
+# the first desktop shows nothing when there is no keyboard.
 cat > "$CONTENT/etc/graphics-check" <<'GRAPHICS'
 export XDG_RUNTIME_DIR=/tmp/graphics
 mkdir -m 700 $XDG_RUNTIME_DIR
 cd $XDG_RUNTIME_DIR
-weston --backend=headless-backend.so --use-gl --shell=kiosk-shell.so --socket=card > desktop-log 2>&1 &
+weston --backend=headless-backend.so --use-gl --shell=fullscreen-shell.so --socket=card > desktop-log 2>&1 &
 for second in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
     test -S card && break
     sleep 1
@@ -265,7 +266,7 @@ echo "$frames frames"
 grep 'GL renderer: virgl' desktop-log && test $frames -ge 30 && exit
 ls -l /dev/dri
 id
-cat desktop-log
+grep -v '^ .*GL_' desktop-log
 tail -n 20 program-log
 exit 1
 GRAPHICS
