@@ -36,6 +36,14 @@ impl<M: Memory> AddressSpace<'_, M> {
         Ok(frame)
     }
 
+    /// Show the driver a page of a device's registers or memory. `bits` say how the
+    /// processor keeps copies of it.
+    pub fn add_device_page(&mut self, page: u64, physical: u64, bits: u64) -> Result<(), Error> {
+        let at = self.driver_entry(page)?;
+        self.memory.write(at, physical & FRAME | PRESENT | WRITE | NO_EXECUTE | BORROWED | bits);
+        Ok(())
+    }
+
     /// Take the pages from `start` on back. Their tables stay for the next ones.
     pub fn remove_driver_pages(&mut self, start: u64, count: u64) {
         for page in (0..count).map(|number| start + number * PAGE) {
@@ -43,9 +51,16 @@ impl<M: Memory> AddressSpace<'_, M> {
                 if entry & PRESENT != 0 {
                     self.memory.write(at, 0);
                     self.memory.flush(page);
-                    self.pool.release(entry & FRAME);
+                    self.release_driver_page(entry);
                 }
             }
+        }
+    }
+
+    /// Give a page back, unless it belongs to a device.
+    fn release_driver_page(&mut self, entry: u64) {
+        if entry & BORROWED == 0 {
+            self.pool.release(entry & FRAME);
         }
     }
 
@@ -91,7 +106,7 @@ impl<M: Memory> AddressSpace<'_, M> {
             if level > 1 {
                 self.free_driver_table(entry & FRAME, level - 1);
             } else {
-                self.pool.release(entry & FRAME);
+                self.release_driver_page(entry);
             }
         }
         self.pool.release(table);
@@ -135,6 +150,15 @@ mod tests {
         assert!(behind_code > code && behind_code < code + 3 * PAGE);
         assert_eq!(space.find_driver_pages(START, END, 1 << 16), None);
         assert_eq!(space.find_driver_pages(START, END, u64::MAX), None);
+
+        // Pages of a device are not the pool's.
+        let free = space.pool.free_count();
+        for page in [first, first + PAGE] {
+            assert!(space.add_device_page(page, 0xA300_0000, 1 << 4).is_ok());
+        }
+        assert_eq!(space.entry(first), 0xA300_0000 | PRESENT | WRITE | NO_EXECUTE | BORROWED | 1 << 4);
+        space.remove_driver_pages(first, 1);
+        assert_eq!((space.entry(first), space.pool.free_count()), (0, free));
 
         space.root = super::super::tests::ROOT;
         space.free_driver(root, START);

@@ -571,6 +571,7 @@ static long start(const struct kernel *given)
         return -5; /* EIO */
     }
     nv_printf(NV_DBG_ERRORS, "NVRM: version " NV_VERSION_STRING " has started\n");
+    find_card();
     return 0;
 }
 

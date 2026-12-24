@@ -226,6 +226,59 @@ pub fn find_graphics(config: &mut impl ConfigSpace, info: &PciInfo) -> Option<Pc
         .then_some(PciGraphics { registers, common, own, notice, notice_step: step, memory, memory_bytes, identity })
 }
 
+/// A graphics card of this vendor, for its driver. drivers/kernel.h has the same record.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DisplayCard {
+    /// Its bus, device and function, as in `config_address`.
+    pub place: u32,
+    pub vendor_device: u32,
+    pub class_revision: u32,
+    pub subsystem: u32,
+    /// Start and size of the memory behind each of its registers from 0x10 on, or zero.
+    pub windows: [[u64; 2]; 6],
+}
+
+/// Find such a card. Nobody may use it meanwhile, not even its picture: reading the
+/// sizes moves its windows for a moment.
+pub fn find_display(config: &mut impl ConfigSpace, info: &PciInfo, vendor: u32) -> Option<DisplayCard> {
+    const DISPLAY: u32 = 3;
+    const PORTS: u32 = 1;
+    const WIDE: u32 = 4;
+    let records = info.records.get(..info.device_count as usize)?;
+    let record = records.iter().find(|record| {
+        record.vendor_device & 0xFFFF == vendor && record.class_revision >> 24 == DISPLAY && record.header_type & 0x7F == 0
+    })?;
+    let place = config_address(record.bus.into(), record.device.into(), record.function.into(), 0)?;
+    let mut card = DisplayCard {
+        place: place & 0xFF_FF00, vendor_device: record.vendor_device, class_revision: record.class_revision,
+        subsystem: config.read(place | 0x2C), windows: [[0; 2]; 6],
+    };
+    let command = config.read(place | COMMAND_STATUS) & 0xFFFF;
+    config.write(place | COMMAND_STATUS, 0);
+    let mut number = 0;
+    while let Some(window) = card.windows.get_mut(number as usize) {
+        let mut half = |number: u32| {
+            let register = place | (0x10 + number * 4);
+            let value = config.read(register);
+            config.write(register, !0);
+            let mask = config.read(register);
+            config.write(register, value);
+            [value, mask].map(u64::from)
+        };
+        let [low, low_mask] = half(number);
+        let is_wide = low as u32 & (PORTS | WIDE) == WIDE && number < 5;
+        let [high, high_mask] = if is_wide { half(number + 1) } else { [0, 0xFFFF_FFFF] };
+        let start = high << 32 | low & 0xFFFF_FFF0;
+        if low as u32 & PORTS == 0 && start != 0 {
+            *window = [start, (!(high_mask << 32 | low_mask & 0xFFFF_FFF0)).wrapping_add(1)];
+        }
+        number += 1 + u32::from(is_wide);
+    }
+    config.write(place | COMMAND_STATUS, command);
+    Some(card)
+}
+
 /// The first network card: let it use memory, without interrupts, and return
 /// where its ports start.
 pub fn start_network(config: &mut impl ConfigSpace, info: &PciInfo) -> Option<(NetworkCard, u16)> {
@@ -243,6 +296,32 @@ pub fn start_network(config: &mut impl ConfigSpace, info: &PciInfo) -> Option<(N
     let address = config_address(bus, device, function, COMMAND_STATUS)?;
     config.write(address, command | PORTS | BUS_MASTER | NO_INTERRUPTS);
     Some((kind, ports))
+}
+
+/// See `find_display`.
+///
+/// # Safety
+/// Nobody uses the card.
+#[cfg(target_os = "none")]
+pub unsafe fn pci_find_display(info: &PciInfo, vendor: u32) -> Option<DisplayCard> {
+    find_display(&mut Mechanism1, info, vendor)
+}
+
+/// Read a register of a device: the place as in `DisplayCard`, and the offset. Those from
+/// 256 on cannot be reached this way.
+#[cfg(target_os = "none")]
+pub fn pci_read(place: u32, offset: u32) -> Option<u32> {
+    let address = config_address(place >> 16, place >> 11 & 31, place >> 8 & 7, offset)?;
+    Some(Mechanism1.read(address))
+}
+
+/// # Safety
+/// The caller drives the device.
+#[cfg(target_os = "none")]
+pub unsafe fn pci_write(place: u32, offset: u32, value: u32) -> Option<()> {
+    let address = config_address(place >> 16, place >> 11 & 31, place >> 8 & 7, offset)?;
+    Mechanism1.write(address, value);
+    Some(())
 }
 
 /// Whether the planner may map `physical` for `owner` with `flags`: a page
@@ -609,6 +688,55 @@ mod tests {
         for (number, bar) in [(2, 2), (1, 4), (1, 6)] {
             assert_eq!(share(number, bar, 0x2000), Some(found));
         }
+    }
+
+    /// The windows of a GTX 1660 SUPER: registers, memory, more registers, and ports.
+    struct Card(Fake);
+
+    impl ConfigSpace for Card {
+        fn read(&mut self, address: u32) -> u32 {
+            self.0.read(address)
+        }
+        fn write(&mut self, address: u32, value: u32) {
+            let (fixed, kind) = match address & 0xFF {
+                0x10 => (0x00FF_FFFF, 0),
+                0x14 => (0x0FFF_FFFF, 0xC),
+                0x1C => (0x01FF_FFFF, 0xC),
+                0x24 => (0x7F, 1),
+                _ => (0, 0),
+            };
+            // The windows must not move while the card answers.
+            assert!(!(0x10..0x28).contains(&(address & 0xFF)) || self.0.registers[&(address & !0xFF | 4)] & 0xFFFF == 0);
+            self.0.write(address, value & !fixed | kind);
+        }
+    }
+
+    #[test]
+    fn a_card_is_found_for_its_driver_with_all_windows() {
+        let mut fake = Fake::default();
+        fake.function(0, 2, 0, 0x3E98_8086, 0x0300_0002, 0x00);
+        fake.function(1, 0, 0, 0x21C4_10DE, 0x0300_00A1, 0x80);
+        fake.function(1, 0, 1, 0x1AEB_10DE, 0x0403_00A1, 0x80);
+        let registers = [0xA300_0000, 0x9000_000C, 0x7F, 0xA000_000C, 0x7F, 0x3001];
+        for (offset, value) in (0x10..).step_by(4).zip(registers) {
+            fake.set(1, 0, 0, offset, value);
+        }
+        fake.set(1, 0, 0, 0x2C, 0x8C22_103C);
+        fake.set(1, 0, 0, 4, 0x0010_0407);
+        let before = fake.registers.clone();
+        let mut fake = Card(fake);
+        let mut info = zeroed_info();
+        enumerate(&mut fake, &mut info);
+        assert_eq!(find_display(&mut fake, &info, 0x1002), None);
+        let card = find_display(&mut fake, &info, 0x10DE).unwrap();
+        assert_eq!(card, DisplayCard {
+            place: 0x1_0000, vendor_device: 0x21C4_10DE, class_revision: 0x0300_00A1, subsystem: 0x8C22_103C,
+            windows: [[0xA300_0000, 16 << 20], [0x7F_9000_0000, 256 << 20], [0; 2], [0x7F_A000_0000, 32 << 20], [0; 2], [0; 2]],
+        });
+        // Everything is as before; zeroes leave the bits of the status alone.
+        let mut after = fake.0.registers;
+        *after.get_mut(&config_address(1, 0, 0, 4).unwrap()).unwrap() |= 0x0010_0000;
+        assert_eq!(after, before);
     }
 
     #[test]

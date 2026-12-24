@@ -4,3 +4,7 @@
 --undefined=rm_cleanup_file_private
 --undefined=rm_validate_ioctls
 --undefined=rm_init_event_locks
+--undefined=rm_is_supported_pci_device
+--undefined=rm_is_supported_device
+--undefined=rm_init_private_state
+--undefined=rm_set_rm_firmware_requested

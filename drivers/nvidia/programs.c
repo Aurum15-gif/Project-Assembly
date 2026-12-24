@@ -51,7 +51,7 @@ static long open_file(unsigned int number, struct file **answer)
 {
     struct file *file;
 
-    /* No cards yet. */
+    /* The card cannot start yet. */
     if (number != CONTROL_FILE)
         return -ENODEV;
     file = take_memory(sizeof(*file));
@@ -87,12 +87,6 @@ int NV_API_CALL nv_get_event(nv_file_private_t *file, nv_event_t *event, NvU32 *
     return NV_ERR_GENERIC;
 }
 
-/* The card at a place on the bus. */
-nv_state_t *NV_API_CALL nv_get_adapter_state(NvU32 domain, NvU8 bus, NvU8 slot)
-{
-    return NULL;
-}
-
 NV_STATUS NV_API_CALL os_memcpy_from_user(void *to, const void *from, NvU32 count)
 {
     return kernel->read_program(to, (unsigned long)from, count) ? NV_ERR_INVALID_ADDRESS : NV_OK;
@@ -126,6 +120,22 @@ static int has_right_size(unsigned int number, unsigned int size)
     }
 }
 
+static void describe(nv_ioctl_card_info_t *answer)
+{
+    const nv_state_t *card = the_card();
+
+    if (!card)
+        return;
+    answer->valid = NV_TRUE;
+    answer->pci_info = card->pci_info;
+    answer->gpu_id = card->gpu_id;
+    answer->interrupt_line = card->interrupt_line;
+    answer->reg_address = card->regs->cpu_address;
+    answer->reg_size = card->regs->size;
+    answer->fb_address = card->fb->cpu_address;
+    answer->fb_size = card->fb->size;
+}
+
 static long answer(struct file *file, unsigned int number, void *data, unsigned int size)
 {
     /* The size that Linux adds memory of a card in, which the target PC never does. */
@@ -135,6 +145,7 @@ static long answer(struct file *file, unsigned int number, void *data, unsigned 
     switch (number) {
     case NV_ESC_CARD_INFO:
         memset(data, 0, size);
+        describe(data);
         return 0;
     case NV_ESC_ATTACH_GPUS_TO_FD:
         for (unsigned int place = 0; place < size / sizeof(*cards); place++) {
