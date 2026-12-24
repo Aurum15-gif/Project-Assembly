@@ -12,6 +12,7 @@ driver for the GTX 1660 SUPER, which no emulator has.
 
 - `virtio.rs`: how the card is started, and the requests that it knows.
 - `requests.rs`: the requests that the card is working on.
+- `fence.rs`: descriptors for finished work.
 - `render.rs`: the device file, with the ioctls of Linux's `virtio_gpu` driver.
 - `kernel.rs`: its registers and memory, its start, and the connection to the rest of
   the kernel.
@@ -48,8 +49,12 @@ program's graphics library writes. The descriptions of the languages are read at
   this way without copying them. The buffer stays until no file and no descriptor has it. A
   descriptor can be mapped too, and is ready when the card has finished all work on the buffer.
   The screen's buffers and those of the card do not mix.
+- A program can ask for a descriptor that tells when its work is finished (`fence.rs`, a sync file).
+  Others can wait for it with `poll`, and two can be joined into one, which stands for at most 8
+  pieces of unfinished work. The card does everything in the order in which it was sent, so work that
+  should come after such a descriptor goes to the card at once and does not wait in the kernel.
 
-Not there yet: descriptors for finished work, showing a buffer on the screen, memory of the card
+Not there yet: showing a buffer on the screen, memory of the card
 that programs map, and several queues in a context.
 
 `/sys` shows the card at its place on the PCI bus, with its vendor and device numbers
@@ -58,7 +63,7 @@ OpenGL into pictures of their own.
 
 ## Tests
 
-`cargo test` runs `render.rs` and `requests.rs` against a model of the card's side of the
+`cargo test` runs `fence.rs`, `render.rs` and `requests.rs` against a model of the card's side of the
 queue. `make busybox-test` has such a card, which also shows the picture of the firmware.
 QEMU draws with OpenGL in a window on a virtual screen (`tools/virtual_screen.py`), where
 the processor does the work, so it needs no graphics card itself. It needs the

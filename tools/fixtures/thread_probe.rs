@@ -62,6 +62,7 @@ const TGKILL: u64 = 234;
 const SET_ROBUST_LIST: u64 = 273;
 const EPOLL_CREATE1: u64 = 291;
 const OPEN: u64 = 2;
+const POLL: u64 = 7;
 const IOCTL: u64 = 16;
 const CLOSE: u64 = 3;
 const LSEEK: u64 = 8;
@@ -1134,7 +1135,15 @@ fn paint_with(red: u32, blue: u32, expected: u32) {
     let mut request = [0u32; 16];
     [request[1], request[2], request[3]] = [commands.len() as u32 * 4, work as u32, (work >> 32) as u32];
     [request[4], request[5], request[6]] = [buffers as u32, (buffers >> 32) as u32, 1];
+    // A descriptor tells when the card has finished.
+    request[0] = 2;
     card(file, 0x42, &mut request, 10);
+    let done = request[7];
+    let mut wanted = [done, 1];
+    require(call(POLL, [wanted.as_mut_ptr() as u64, 1, 5000, 0, 0, 0]) == 1, 19);
+    // SAFETY: a live array of this function.
+    require(unsafe { (&raw const wanted).read_volatile() } == [done, 1 | 1 << 16], 20);
+    require(call(CLOSE, [u64::from(done), 0, 0, 0, 0, 0]) == 0, 22);
     card(file, 0x46, &mut [handle, 0, 0, 0, WIDTH, HEIGHT, 1, 0, 0, 0, 0], 11);
     card(file, 0x48, &mut [handle, 0], 12);
     for index in 0..(WIDTH * HEIGHT) as usize {

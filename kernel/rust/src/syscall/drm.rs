@@ -1,5 +1,6 @@
 //! The form that requests to graphics devices have on Linux: an `ioctl` of the group
-//! `d` with a number and a record, which often has pointers to more.
+//! `d` with a number and a record, which often has pointers to more. The requests of `>` for
+//! finished work are like them.
 
 pub const EFAULT: i64 = -14;
 pub const ENOTTY: i64 = -25;
@@ -90,12 +91,12 @@ impl Arguments {
 /// Read the record of a request, give it to `call` with the request's number, and
 /// write it back.
 pub fn control<M: User>(
-    request: u32, argument: u64, machine: &mut M,
+    group: u8, request: u32, argument: u64, machine: &mut M,
     call: impl FnOnce(u8, &mut Arguments, &mut M) -> Result<(), i64>,
 ) -> Result<(), i64> {
     const READ: u32 = 2 << 30;
-    let [number, group, ..] = request.to_le_bytes();
-    if group != b'd' {
+    let [number, asked, ..] = request.to_le_bytes();
+    if asked != group {
         return Err(ENOTTY);
     }
     // As on Linux, a program may know a shorter or longer record.

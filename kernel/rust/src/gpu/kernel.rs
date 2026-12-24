@@ -1,6 +1,7 @@
 //! The graphics card of the running kernel: its registers, its memory, its start, and
 //! what `render` needs from the rest of the kernel.
 
+use super::fence::{Fence, Machine as _};
 use super::render::{Machine, Render, DESCRIPTIONS, EAGAIN, LONGEST_DESCRIPTION, PAGE};
 use super::requests::{Letter, Letters};
 use super::virtio::{self, Message, Offer, Registers, HEADER, LONGEST, MOST_OFFERS};
@@ -242,6 +243,29 @@ impl Machine for Hardware {
     fn shared(&self, fd: u32) -> Option<usize> {
         let state = crate::syscall::fd_table::kernel_user_fd_state_impl(u64::from(fd));
         crate::syscall::event_files::drawing(state)
+    }
+
+    fn make_fence(&mut self, request: u64) -> i64 {
+        self.make(Fence::new(request), crate::syscall::drm::CLOSE_ON_EXEC)
+    }
+
+    fn is_fence(&self, fd: u32) -> bool {
+        self.find(fd).is_some()
+    }
+}
+
+impl super::fence::Machine for Hardware {
+    fn is_pending(&self, request: u64) -> bool {
+        render().is_pending(request)
+    }
+
+    fn find(&self, fd: u32) -> Option<Fence> {
+        let state = crate::syscall::fd_table::kernel_user_fd_state_impl(u64::from(fd));
+        crate::syscall::event_files::fence(state)
+    }
+
+    fn make(&mut self, fence: Fence, flags: u32) -> i64 {
+        crate::syscall::event_files::open_fence(fence, flags)
     }
 }
 

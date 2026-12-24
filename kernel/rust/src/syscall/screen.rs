@@ -565,7 +565,7 @@ impl Card {
     pub fn control(
         &mut self, file: usize, request: u32, argument: u64, machine: &mut impl Machine,
     ) -> Result<(), i64> {
-        drm::control(request, argument, machine, |number, args, machine| {
+        drm::control(b'd', request, argument, machine, |number, args, machine| {
             // Only one program at a time changes the screen.
             if matches!(number, 0xA2 | 0xAB | 0xB0 | 0xB1 | 0xB7 | 0xBA | 0x11) && self.master != Some(file) {
                 return Err(EACCES);

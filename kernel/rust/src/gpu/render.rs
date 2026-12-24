@@ -55,6 +55,9 @@ pub trait Machine: User {
     fn share(&mut self, buffer: usize, flags: u32) -> i64;
     /// The buffer that a descriptor stands for.
     fn shared(&self, fd: u32) -> Option<usize>;
+    /// A new descriptor that is ready when the request with this number is finished.
+    fn make_fence(&mut self, request: u64) -> i64;
+    fn is_fence(&self, fd: u32) -> bool;
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -245,6 +248,11 @@ impl Render {
         self.buffers.get(index).map_or(0, |buffer| buffer.bytes)
     }
 
+    /// Whether the card still works on a request.
+    pub fn is_pending(&self, request: u64) -> bool {
+        self.requests.is_pending(request)
+    }
+
     /// Whether the card still works on a buffer.
     pub fn is_busy(&self, index: usize) -> bool {
         self.buffers.get(index).is_some_and(|buffer| self.requests.is_pending(buffer.last))
@@ -299,7 +307,7 @@ impl Render {
         &mut self, file: usize, request: u32, argument: u64, machine: &mut impl Machine,
     ) -> Result<(), i64> {
         self.poll(machine);
-        let result = drm::control(request, argument, machine, |number, args, machine| {
+        let result = drm::control(b'd', request, argument, machine, |number, args, machine| {
             self.call(file, number, args, machine)
         });
         self.announce(machine);
@@ -310,9 +318,9 @@ impl Render {
         &mut self, file: usize, number: u8, args: &mut Arguments, machine: &mut impl Machine,
     ) -> Result<(), i64> {
         match number {
-            // Version 0.0 of the driver: without descriptors to wait for work.
+            // Since version 0.1 the driver has descriptors for finished work.
             0x00 => {
-                args.put_words(0, &[0, 0, 0]);
+                args.put_words(0, &[0, 1, 0]);
                 args.texts([b"virtio_gpu", b"0", b"virtio GPU"], machine)?;
             }
             0x09 => {
@@ -476,18 +484,25 @@ impl Render {
     }
 
     /// Pass on work, in the language of the context.
-    fn draw(&mut self, file: usize, args: &Arguments, machine: &mut impl Machine) -> Result<(), i64> {
+    fn draw(&mut self, file: usize, args: &mut Arguments, machine: &mut impl Machine) -> Result<(), i64> {
         let [flags, bytes, count] = [0, 4, 24].map(|at| args.word(at) as usize);
+        const AFTER: usize = 1;
+        const TELL: usize = 2;
         let has_others = args.word(40) != 0 || args.word(44) != 0;
-        if flags != 0 || has_others || count > BUFFERS {
+        if flags & !(AFTER | TELL) != 0 || has_others || count > BUFFERS {
+            return Err(EINVAL);
+        }
+        // The card does its work in order, so this always comes after what was sent before.
+        if flags & AFTER != 0 && !machine.is_fence(args.word(28)) {
             return Err(EINVAL);
         }
         if bytes > MOST_PAGES * PAGE as usize {
             return Err(ENOMEM);
         }
+        let list = args.long(16);
         let handle = |machine: &mut _, index: usize| {
             let mut handle = [0; 4];
-            User::load(machine, args.long(16).wrapping_add(index as u64 * 4), &mut handle).ok_or(EFAULT)?;
+            User::load(machine, list.wrapping_add(index as u64 * 4), &mut handle).ok_or(EFAULT)?;
             Ok::<_, i64>(u32::from_le_bytes(handle))
         };
         for index in 0..count {
@@ -507,6 +522,11 @@ impl Render {
                 work.last().and_then(|page| machine.load_page(page, from, part)).ok_or(EFAULT)
             };
             done += part;
+        }
+        if result.is_ok() && flags & TELL != 0 {
+            let fd = machine.make_fence(self.requests.last() + 1);
+            args.put_words(28, &[fd as u32]);
+            result = if fd < 0 { Err(fd) } else { Ok(()) };
         }
         if result.is_err() {
             work.free(machine);
@@ -593,6 +613,7 @@ mod tests {
         left: Option<usize>,
         announced: u32,
         shared: Vec<usize>,
+        fences: Vec<u64>,
         is_impatient: bool,
     }
 
@@ -658,6 +679,13 @@ mod tests {
         }
         fn shared(&self, fd: u32) -> Option<usize> {
             self.shared.get((fd as usize).checked_sub(10)?).copied()
+        }
+        fn make_fence(&mut self, request: u64) -> i64 {
+            self.fences.push(request);
+            99 + self.fences.len() as i64
+        }
+        fn is_fence(&self, fd: u32) -> bool {
+            (100..100 + self.fences.len() as u32).contains(&fd)
         }
     }
 
@@ -739,7 +767,7 @@ mod tests {
     fn a_program_learns_what_the_card_can_do() {
         let mut scene = Scene::new();
         let version = scene.call(FILE, VERSION, &[9, 9, 9, 0, 64, 0, 1024]).unwrap();
-        assert_eq!((&version[..3], version[4]), (&[0, 0, 0][..], 10));
+        assert_eq!((&version[..3], version[4]), (&[0, 1, 0][..], 10));
         assert_eq!(&scene.fake.user[1024..1034], b"virtio_gpu");
         let mut ask = |what| scene.call(FILE, ASK, &[what, 0, 2048, 0]).map(|_| scene.words(2048, 1)[0]);
         assert_eq!([1, 2, 3, 6, 7, 99].map(&mut ask), [Ok(1), Ok(1), Ok(0), Ok(1), Ok(6), Err(EINVAL)]);
@@ -829,10 +857,27 @@ mod tests {
             words
         };
         scene.put(1024, &[first]);
-        for (at, value, error) in [(0, 1, EINVAL), (1, 1 << 20, ENOMEM), (2, 65_000, EFAULT), (4, 1 << 20, EFAULT)] {
+        for (at, value, error) in [(0, 1, EINVAL), (0, 4, EINVAL), (1, 1 << 20, ENOMEM), (2, 65_000, EFAULT), (4, 1 << 20, EFAULT)] {
             assert_eq!(scene.call(FILE, DRAW, &wrong(at, value)), Err(error));
         }
         assert!(scene.fake.pages.is_empty() && scene.seen().is_empty());
+    }
+
+    #[test]
+    fn a_descriptor_tells_when_work_is_finished() {
+        let mut scene = Scene::new();
+        scene.buffer(4096).unwrap();
+        scene.work();
+        let work = |flags, fd| [flags, 8, 8192, 0, 0, 0, 0, fd];
+        assert_eq!(scene.call(FILE, DRAW, &work(1, 100)), Err(EINVAL));
+        assert_eq!(scene.call(FILE, DRAW, &work(2, 0)).unwrap()[7], 100);
+        assert_eq!(scene.call(FILE, DRAW, &work(3, 100)).unwrap()[7], 101);
+        let [first, second] = scene.fake.fences[..] else { panic!() };
+        let seen = scene.seen();
+        assert_eq!([seen[0].words[2], seen[1].words[2]].map(u64::from), [first, second]);
+        scene.card.finish(seen[0].first, seen[0].answer);
+        scene.render.poll(&mut scene.fake);
+        assert_eq!([first, second].map(|number| scene.render.is_pending(number)), [false, true]);
     }
 
     #[test]
