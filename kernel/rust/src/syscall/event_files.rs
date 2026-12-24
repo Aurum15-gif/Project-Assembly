@@ -138,8 +138,9 @@ enum Kind {
     Screen,
     /// The graphics card, which draws for programs.
     Render,
-    /// A device file of the graphics card's driver, by the driver's name for it.
-    Driver(u64),
+    /// A device file of the graphics card's driver, by the driver's name for it, and the
+    /// number of the device.
+    Driver(u64, u32),
     /// The sound card, its speaker or its microphone, by its state among the devices.
     Sound(u32),
     /// The buffer for a picture with this number.
@@ -380,11 +381,20 @@ pub(super) fn is_render(state: u32) -> bool {
 
 /// What the graphics card's driver calls its open file behind a descriptor.
 pub(crate) fn driver_file(state: u32) -> Option<u64> {
+    driver_device(state).map(|(file, _)| file)
+}
+
+/// The number of the driver's device behind a descriptor.
+pub(super) fn driver_number(state: u32) -> Option<u32> {
+    driver_device(state).map(|(_, number)| number)
+}
+
+fn driver_device(state: u32) -> Option<(u64, u32)> {
     if state & super::fd_table::FD_EVENT_FILE == 0 {
         return None;
     }
     match file(state)?.kind {
-        Kind::Driver(file) => Some(file),
+        Kind::Driver(file, number) => Some((file, number)),
         _ => None,
     }
 }
@@ -670,10 +680,10 @@ pub(super) fn control_render(state: u32, request: u32, argument: u64) -> i64 {
     }
 }
 
-/// Whether the driver of an NVIDIA card is loaded.
-pub(super) fn has_driver() -> bool {
+/// Whether the driver of an NVIDIA card is loaded and has the device file with this number.
+pub(super) fn has_driver(number: u32) -> bool {
     #[cfg(target_os = "none")]
-    return crate::driver::kernel::is_loaded();
+    return crate::driver::kernel::has(number);
     #[cfg(not(target_os = "none"))]
     false
 }
@@ -686,7 +696,7 @@ pub(super) fn open_driver(number: u32, flags: u32) -> i64 {
             Ok(file) => file,
             Err(error) => return error,
         };
-        let fd = create(Kind::Driver(file), flags);
+        let fd = create(Kind::Driver(file, number), flags);
         if fd < 0 {
             crate::driver::kernel::close(file);
         }
@@ -976,7 +986,7 @@ pub(super) fn activity(state: u32) -> u32 {
         Kind::Sound(node) if way(node).is_some() => {
             way(node).map_or(0, |way| super::sound::kernel::stream(way).activity())
         }
-        Kind::Input(_) | Kind::Screen | Kind::Render | Kind::Driver(_) | Kind::Sound(_) | Kind::Buffer(_) | Kind::Directory(..) | Kind::System(_) => {
+        Kind::Input(_) | Kind::Screen | Kind::Render | Kind::Driver(..) | Kind::Sound(_) | Kind::Buffer(_) | Kind::Directory(..) | Kind::System(_) => {
             file.changes
         }
         Kind::Watcher(index) => super::inotify::changes(index),
@@ -1054,7 +1064,7 @@ pub(super) fn release(state: u32) {
             render().close(super::fd_table::object_index(state), &mut Hardware);
         }
         #[cfg(target_os = "none")]
-        if let Kind::Driver(file) = file.kind {
+        if let Kind::Driver(file, _) = file.kind {
             crate::driver::kernel::close(file);
         }
         #[cfg(target_os = "none")]
@@ -1293,7 +1303,7 @@ pub(super) fn read(fd: u64, buffer: u64, length: u64) -> i64 {
         // News about the card. There are none.
         Kind::Render | Kind::Sound(super::devices::SOUND_CARD) => EAGAIN,
         Kind::Sound(_) => EINVAL,
-        Kind::Driver(_) | Kind::Buffer(_) | Kind::Drawing(_) | Kind::Fence(_) | Kind::Process(_) => return EINVAL,
+        Kind::Driver(..) | Kind::Buffer(_) | Kind::Drawing(_) | Kind::Fence(_) | Kind::Process(_) => return EINVAL,
         Kind::System(file) if file.only_path || file.access == 1 => EBADF,
         Kind::System(file) => super::system_files::read(file.row, &mut file.position, buffer, length),
         Kind::Watcher(index) => super::inotify::read(*index, buffer, length),

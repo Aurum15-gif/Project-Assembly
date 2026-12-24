@@ -3,7 +3,7 @@
 #define PROJECT_RUST_KERNEL_H
 
 /* Goes up with every change of the record. */
-#define KERNEL_VERSION 5
+#define KERNEL_VERSION 6
 
 struct caller {
     unsigned int process;
@@ -25,6 +25,14 @@ struct card {
         unsigned long start;
         unsigned long bytes;
     } windows[6];
+};
+
+/* The picture on the screen: where it is, and its bytes in a row of pixels. */
+struct picture {
+    unsigned long start;
+    unsigned int width;
+    unsigned int height;
+    unsigned int pitch;
 };
 
 /* How the processor keeps copies of memory that a device has or uses. */
@@ -85,10 +93,20 @@ struct kernel {
     /* The real address of memory that the driver has, or 0. */
     unsigned long (*find_physical)(const void *address);
     struct schedule *schedule;
+    /* The file with this path on the disk, and its size, or an error number below 0. It is
+     * known only until the call of the driver ends. */
+    long (*find_path)(const char *path, unsigned long *bytes);
+    /* Read its first bytes. Returns 0, or an error number below 0. */
+    long (*read_file)(long file, void *to, unsigned long count);
+    /* The start is 0 if there is none. */
+    void (*find_picture)(struct picture *picture);
 };
 
 enum {
-    /* The first call. The argument is the address of struct kernel, which stays there. */
+    /*
+     * The first call. The argument is the address of struct kernel, which stays there. The
+     * driver stores in file whether it has a card.
+     */
     CALL_START,
     /* A program opens the device file with this number. The driver stores file. */
     CALL_OPEN,

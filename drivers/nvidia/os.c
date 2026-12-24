@@ -561,7 +561,7 @@ void nvlink_assert(int expression)
         nv_printf(NV_DBG_ERRORS, "NVRM: a check of a connection between cards failed\n");
 }
 
-static long start(const struct kernel *given)
+static long start(const struct kernel *given, void **has_card)
 {
     if (given->version != KERNEL_VERSION)
         return -8; /* ENOEXEC */
@@ -572,6 +572,7 @@ static long start(const struct kernel *given)
     }
     nv_printf(NV_DBG_ERRORS, "NVRM: version " NV_VERSION_STRING " has started\n");
     find_card();
+    *has_card = the_card();
     return 0;
 }
 
@@ -579,7 +580,7 @@ long driver(struct call *call)
 {
     switch (call->what) {
     case CALL_START:
-        return start((const struct kernel *)call->argument);
+        return start((const struct kernel *)call->argument, &call->file);
     case CALL_WORK:
         do_work();
         return 0;

@@ -10,6 +10,9 @@
 #define ENODEV 19
 #define EINVAL 22
 
+/* The most descriptors that a program can have. */
+#define MOST_DESCRIPTORS 1024
+
 #define NUMBER_OF(request) ((request) & 0xFF)
 #define SIZE_OF(request) ((request) >> 16 & 0x3FFF)
 
@@ -51,15 +54,21 @@ static long open_file(unsigned int number, struct file **answer)
 {
     struct file *file;
 
-    /* The card cannot start yet. */
-    if (number != CONTROL_FILE)
-        return -ENODEV;
+    if (number != CONTROL_FILE) {
+        long result = number == 0 && the_card() ? start_card() : -ENODEV;
+
+        if (result)
+            return result;
+    }
     file = take_memory(sizeof(*file));
     if (!file)
         return -ENOMEM;
     memset(file, 0, sizeof(*file));
-    file->device = nv_get_ctl_state();
-    file->device->flags |= NV_FLAG_INITIALIZED | NV_FLAG_CONTROL;
+    file->device = the_card();
+    if (number == CONTROL_FILE) {
+        file->device = nv_get_ctl_state();
+        file->device->flags |= NV_FLAG_INITIALIZED | NV_FLAG_CONTROL;
+    }
     file->users = 1;
     *answer = file;
     return 0;
@@ -80,6 +89,31 @@ void NV_API_CALL nv_put_file_private(void *owner)
 {
     leave(owner);
 }
+
+/* Whether what the core knows as an open file belongs to a card. */
+NvBool NV_API_CALL nv_match_gpu_os_info(nv_state_t *nv, void *file)
+{
+    return file && ((struct file *)file)->device == nv;
+}
+
+/* Whether the running program has opened the file of a card. */
+NvBool NV_API_CALL nv_is_gpu_accessible(nv_state_t *nv)
+{
+    for (int descriptor = 0; descriptor < MOST_DESCRIPTORS; descriptor++) {
+        struct file *file = kernel->find_file(descriptor);
+
+        if (file && file->device == nv)
+            return NV_TRUE;
+    }
+    return NV_FALSE;
+}
+
+/* The core stops programs from using a card's memory while it is off, which it never is. */
+void NV_API_CALL nv_acquire_mmap_lock(nv_state_t *nv) { }
+void NV_API_CALL nv_release_mmap_lock(nv_state_t *nv) { }
+void NV_API_CALL nv_set_safe_to_mmap_locked(nv_state_t *nv, NvBool is_safe) { }
+NvBool NV_API_CALL nv_get_all_mappings_revoked_locked(nv_state_t *nv) { return NV_FALSE; }
+NV_STATUS NV_API_CALL nv_revoke_gpu_mappings(nv_state_t *nv) { return NV_ERR_NOT_SUPPORTED; }
 
 /* The next piece of news for a program. There are none yet. */
 int NV_API_CALL nv_get_event(nv_file_private_t *file, nv_event_t *event, NvU32 *has_more)
@@ -115,6 +149,10 @@ static int has_right_size(unsigned int number, unsigned int size)
         return size && size % sizeof(nv_ioctl_card_info_t) == 0;
     case NV_ESC_SYS_PARAMS:
         return size == sizeof(nv_ioctl_sys_params_t);
+    case NV_ESC_WAIT_OPEN_COMPLETE:
+        return size == sizeof(nv_ioctl_wait_open_complete_t);
+    case NV_ESC_NUMA_INFO:
+        return size == sizeof(nv_ioctl_numa_info_t);
     default:
         return 0;
     }
@@ -141,7 +179,21 @@ static long answer(struct file *file, unsigned int number, void *data, unsigned 
     /* The size that Linux adds memory of a card in, which the target PC never does. */
     static NvU64 memory_block;
     NvU32 *cards = data;
+    int is_card = file->device == the_card();
 
+    switch (number) {
+    /* These are for the control file only, and one only for a card. */
+    case NV_ESC_CARD_INFO:
+    case NV_ESC_ATTACH_GPUS_TO_FD:
+    case NV_ESC_CHECK_VERSION_STR:
+    case NV_ESC_SYS_PARAMS:
+        if (is_card)
+            return -EINVAL;
+        break;
+    case NV_ESC_NUMA_INFO:
+        if (!is_card)
+            return -EINVAL;
+    }
     switch (number) {
     case NV_ESC_CARD_INFO:
         memset(data, 0, size);
@@ -149,7 +201,7 @@ static long answer(struct file *file, unsigned int number, void *data, unsigned 
         return 0;
     case NV_ESC_ATTACH_GPUS_TO_FD:
         for (unsigned int place = 0; place < size / sizeof(*cards); place++) {
-            if (cards[place])
+            if (cards[place] && (!the_card() || cards[place] != the_card()->gpu_id || start_card()))
                 return -EINVAL;
         }
         return 0;
@@ -161,6 +213,20 @@ static long answer(struct file *file, unsigned int number, void *data, unsigned 
         if (memory_block && memory_block != given->memblock_size)
             return -16; /* EBUSY */
         memory_block = given->memblock_size;
+        return 0;
+    }
+    case NV_ESC_WAIT_OPEN_COMPLETE:
+        /* Whoever has the file has waited already. */
+        memset(data, 0, size);
+        return 0;
+    case NV_ESC_NUMA_INFO: {
+        nv_ioctl_numa_info_t *info = data;
+
+        if (rm_get_gpu_numa_info(NULL, file->device, info) != NV_OK)
+            return -16; /* EBUSY */
+        info->status = NV_IOCTL_NUMA_STATUS_DISABLED;
+        info->use_auto_online = 0;
+        info->memblock_size = memory_block;
         return 0;
     }
     default:

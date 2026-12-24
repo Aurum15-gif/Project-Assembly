@@ -98,7 +98,7 @@ class BusyBoxQemuTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             image = root / "nvme-ext4-busybox.img"
-            image.write_bytes(b"\0" * (16 * 1024 * 1024))
+            image.write_bytes(b"\0" * (24 * 1024 * 1024))
             serial = root / "serial.log"
             stderr = root / "stderr.log"
             serial.write_text("kernel reached READY\r\n", encoding="utf-8")
@@ -128,7 +128,7 @@ class BusyBoxQemuTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             image = root / "nvme-ext4-busybox.img"
-            image.write_bytes(b"\0" * (16 * 1024 * 1024))
+            image.write_bytes(b"\0" * (24 * 1024 * 1024))
             serial = root / "serial.log"
             stderr = root / "stderr.log"
             serial.write_text("\n".join((

@@ -6,6 +6,7 @@ use super::{BASE, PAGE, POOL, POOL_END, SHARED, SHARED_END, Schedule, STACK, STA
 use crate::bus::pci::{self, DisplayCard};
 use crate::pci_info::PciInfo;
 use crate::storage::pci_info_record;
+use crate::syscall::screen::Picture;
 use crate::mm::user_memory::kernel::{alias, with_current};
 use crate::serial::hardware::arch_serial_write_bytes;
 use core::arch::naked_asm;
@@ -19,7 +20,10 @@ const ENOMEM: i64 = -12;
 const EEXIST: i64 = -17;
 
 /// Goes up with every change of `Services`.
-const VERSION: u64 = 5;
+const VERSION: u64 = 6;
+/// The size of the bridge.
+const BRIDGE_PAGES: u64 = 16;
+const BRIDGE_BYTES: u64 = BRIDGE_PAGES * PAGE;
 const CAP_SYS_ADMIN: u32 = 21;
 
 /// What a driver gets from the kernel: addresses of functions. drivers/kernel.h has the
@@ -44,6 +48,9 @@ struct Services {
     take_card_pages: u64,
     find_physical: u64,
     schedule: u64,
+    find_path: u64,
+    read_file: u64,
+    find_picture: u64,
 }
 
 /// What the kernel wants from the driver; also in drivers/kernel.h.
@@ -73,7 +80,9 @@ struct Caller {
 static mut ROOT: u64 = 0;
 /// Where its code starts.
 static mut ENTRY: u64 = 0;
-/// A page through which the driver and programs pass bytes, because no page tables have
+/// Whether it has a card.
+static mut HAS_CARD: bool = false;
+/// Pages in a row through which the driver and programs pass bytes, because no page tables have
 /// the memory of both.
 static mut BRIDGE: u64 = 0;
 /// The stack and the page tables that were in use before the driver was called.
@@ -86,6 +95,7 @@ static mut SERVICES: Services = Services {
     version: VERSION, print: 0, stop: 0, now: 0, take_pages: 0, return_pages: 0, random: 0, caller: 0,
     read_program: 0, write_program: 0, find_file: 0,
     find_card: 0, read_config: 0, write_config: 0, show_device: 0, take_card_pages: 0, find_physical: 0, schedule: 0,
+    find_path: 0, read_file: 0, find_picture: 0,
 };
 
 unsafe extern "C" fn print(text: *const u8, length: u64) {
@@ -153,7 +163,7 @@ unsafe extern "C" fn fetch(from: u64, bridge: u64, count: u64) -> i64 {
     if crate::syscall::plan_query::kernel_user_range_readable(from, count) == 0 {
         return EFAULT;
     }
-    // SAFETY: the range was just checked, and the bridge has a page.
+    // SAFETY: the range was just checked, and the bridge has room.
     unsafe { core::ptr::copy_nonoverlapping(from as *const u8, bridge as *mut u8, count as usize) };
     0
 }
@@ -175,7 +185,7 @@ fn cross(program: u64, count: u64, function: u64, before: impl Fn(u64, u64, u64)
     let bridge = unsafe { address!(BRIDGE, *const u64).read() };
     let mut place = 0;
     while place < count {
-        let part = (count - place).min(PAGE);
+        let part = (count - place).min(BRIDGE_BYTES);
         before(bridge, place, part);
         // SAFETY: the driver runs, so the stack and page tables of its caller are known.
         let result = unsafe { leave(function, program.wrapping_add(place), bridge, part) };
@@ -205,6 +215,77 @@ unsafe extern "C" fn write_program(to: u64, from: u64, count: u64) -> i64 {
 extern "C" fn find_file(descriptor: u32) -> u64 {
     let state = crate::syscall::fd_table::kernel_user_fd_state_impl(u64::from(descriptor));
     crate::syscall::event_files::driver_file(state).unwrap_or(0)
+}
+
+/// Find the file with the path in the bridge, and leave its size there. Runs outside of the
+/// driver.
+unsafe extern "C" fn resolve_outside(bridge: u64, length: u64) -> i64 {
+    // SAFETY: the bridge has the path. Only the boot processor runs system calls, one at a
+    // time, and it copies the path before it uses the disk.
+    unsafe {
+        let path = core::slice::from_raw_parts(bridge as *const u8, length as usize);
+        match crate::fs::ext4_path::resolve_from_top(path) {
+            Ok(node) => match crate::fs::ext4_user::ext4_user_regular_file_size(node) {
+                size if size < 0 => size,
+                size => {
+                    (bridge as *mut i64).write(size);
+                    node as i64
+                }
+            },
+            Err(error) => error,
+        }
+    }
+}
+
+unsafe extern "C" fn find_path(path: *const u8, bytes: *mut u64) -> i64 {
+    // SAFETY: the driver passes a text that ends with a zero, and a word of its own. The
+    // bridge is longer than any path of the driver.
+    unsafe {
+        let bridge = address!(BRIDGE, *const u64).read();
+        let length = core::ffi::CStr::from_ptr(path.cast()).count_bytes() as u64;
+        if length > PAGE {
+            return EINVAL;
+        }
+        core::ptr::copy_nonoverlapping(path, bridge as *mut u8, length as usize);
+        let node = leave(address!(fn resolve_outside), bridge, length, 0);
+        if node >= 0 {
+            bytes.write((bridge as *const u64).read());
+        }
+        node
+    }
+}
+
+/// Read a part of a file to the bridge. Runs outside of the driver.
+unsafe extern "C" fn read_outside(place: u64, node: u64, count: u64) -> i64 {
+    // SAFETY: the bridge has room for the part. The call in progress has found the file and
+    // looks for no other one, so it is still at its row.
+    unsafe {
+        let bridge = address!(BRIDGE, *const u64).read();
+        crate::syscall::read_ext4::read_exact(node, place, count, bridge).err().unwrap_or(0)
+    }
+}
+
+unsafe extern "C" fn read_file(node: u64, to: u64, count: u64) -> i64 {
+    // SAFETY: only the boot processor calls the driver, one call at a time.
+    let bridge = unsafe { address!(BRIDGE, *const u64).read() };
+    let mut place = 0;
+    while place < count {
+        let part = (count - place).min(BRIDGE_BYTES);
+        // SAFETY: the driver runs, and it passes memory of its own of this size.
+        let result = unsafe { leave(address!(fn read_outside), place, node, part) };
+        if result != 0 {
+            return result;
+        }
+        // SAFETY: as above.
+        unsafe { core::ptr::copy_nonoverlapping(bridge as *const u8, (to + place) as *mut u8, part as usize) };
+        place += part;
+    }
+    0
+}
+
+unsafe extern "C" fn find_picture(answer: *mut Picture) {
+    // SAFETY: the driver passes a record of its own.
+    unsafe { answer.write(crate::syscall::screen::kernel::picture()) }
 }
 
 unsafe extern "C" fn find_card(vendor: u32, answer: *mut DisplayCard) -> i64 {
@@ -403,6 +484,12 @@ pub fn is_loaded() -> bool {
     unsafe { address!(ROOT, *const u64).read() != 0 }
 }
 
+/// Whether the device file with this number is there.
+pub fn has(number: u32) -> bool {
+    // SAFETY: as above.
+    is_loaded() && (number != 0 || unsafe { address!(HAS_CARD, *const bool).read() })
+}
+
 /// Open the driver's device file with this number. Returns the driver's name for it.
 pub fn open(number: u32) -> Result<u64, i64> {
     request(OPEN, number, 0, 0)
@@ -496,10 +583,12 @@ pub fn load(source: Source, size: u64) -> Result<(), i64> {
         return Err(EEXIST);
     }
     let program = read_header(source, size)?;
-    let bridge = with_current(|space| space.new_page()).ok_or(ENOMEM)?;
+    let bridge = with_current(|space| space.new_row(BRIDGE_PAGES)).ok_or(ENOMEM)?;
     let loaded = load_program(source, &program, alias(bridge));
     if loaded.is_err() {
-        crate::mm::user_memory::kernel::free_frame(bridge);
+        for page in 0..BRIDGE_PAGES {
+            crate::mm::user_memory::kernel::free_frame(bridge + page * PAGE);
+        }
     }
     loaded
 }
@@ -525,6 +614,8 @@ fn load_program(source: Source, program: &Program, bridge: u64) -> Result<(), i6
                 read_config: address!(fn read_config), write_config: address!(fn write_config),
                 show_device: address!(fn show_device), take_card_pages: address!(fn take_card_pages),
                 find_physical: address!(fn find_physical), schedule: address!(SCHEDULE),
+                find_path: address!(fn find_path), read_file: address!(fn read_file),
+                find_picture: address!(fn find_picture),
             });
             address!(BRIDGE, *mut u64).write(bridge);
             services as u64
@@ -534,7 +625,8 @@ fn load_program(source: Source, program: &Program, bridge: u64) -> Result<(), i6
     });
     match loaded {
         // SAFETY: as above.
-        Ok(_) => unsafe {
+        Ok(card) => unsafe {
+            address!(HAS_CARD, *mut bool).write(card != 0);
             address!(ENTRY, *mut u64).write(program.entry);
             address!(ROOT, *mut u64).write(root);
         },

@@ -731,8 +731,9 @@ def prepare_nvme_image(directory: Path, source_image: Path | None = None) -> Pat
         raise ValueError(f"NVMe source image is unavailable: {exc}") from exc
     if not source.is_file():
         raise ValueError("NVMe source image is not a regular file")
-    if source_stat.st_size != 16 * 1024 * 1024:
-        raise ValueError("NVMe source image must be exactly 16 MiB")
+    # The disk with BusyBox is larger, because it also has the graphics card's driver.
+    if source_stat.st_size not in (16 * 1024 * 1024, 24 * 1024 * 1024):
+        raise ValueError("NVMe source image must be exactly 16 or 24 MiB")
     if source == image.resolve():
         raise ValueError("NVMe source and prepared image must be different files")
     if image.exists() and os.path.samefile(source, image):

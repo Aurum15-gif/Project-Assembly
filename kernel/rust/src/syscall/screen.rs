@@ -760,6 +760,15 @@ impl Card {
     }
 }
 
+/// The picture that the firmware has set up; also in drivers/kernel.h.
+#[repr(C)]
+pub struct Picture {
+    pub start: u64,
+    pub width: u32,
+    pub height: u32,
+    pub pitch: u32,
+}
+
 #[cfg(target_os = "none")]
 pub mod kernel {
     //! The one card, its memory and the frame buffer of the firmware.
@@ -802,6 +811,12 @@ pub mod kernel {
 
     pub fn card() -> &'static mut Card {
         resident!(CARD, Card)
+    }
+
+    /// The frame buffer, for the driver of the card that shows it.
+    pub fn picture() -> Picture {
+        let screen = resident!(SCREEN, Screen);
+        Picture { start: screen.address, width: screen.width, height: screen.height, pitch: screen.pitch as u32 }
     }
 
     /// Remember the frame buffer that the boot screen was drawn in, which

@@ -14,7 +14,7 @@ from qemu_boot_test import BootTestResult, _read_log, run_boot_test
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_BUILD_DIR = ROOT / "build"
-NVME_IMAGE_SIZE = 16 * 1024 * 1024
+NVME_IMAGE_SIZE = 24 * 1024 * 1024
 
 # The graphics card draws with both kinds of OpenGL.
 GRAPHICS_STARTED = "Project Rust: graphics card started and draws in languages (hex): 0000000000000006"
@@ -144,7 +144,7 @@ def run_busybox_test(
         return BusyBoxTestResult(False, "MISSING_FIXTURE", str(exc), serial_log, stderr_log)
     if not image.is_file() or image_size != NVME_IMAGE_SIZE:
         return BusyBoxTestResult(
-            False, "INVALID", "BusyBox NVMe image must be a regular 16 MiB file",
+            False, "INVALID", "BusyBox NVMe image must be a regular 24 MiB file",
             serial_log, stderr_log,
         )
 
