@@ -513,8 +513,8 @@ Still missing: showing pictures with it, and NVIDIA's libraries for programs.
 ### 9. Target PC and installer
 
 Project Rust can start from a USB stick with its disk in memory, and then does not touch the
-computer's own ([docs/STARTUP.md](docs/STARTUP.md)). That has only run in QEMU. Missing: an image for such a stick, and
-the installer.
+computer's own ([docs/STARTUP.md](docs/STARTUP.md)). That has only run in QEMU. The screen then
+shows the messages, and `make usb-stick` makes the files for a stick that tries the graphics card. Missing: the installer.
 
 **Test:** Project Rust installs from USB and boots to the desktop on the
 HP Pavilion TG01-2260xt.

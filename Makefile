@@ -1,4 +1,4 @@
-.PHONY: check check-audit check-boot check-build-transaction doctor preflight bootstrap-toolchain build native-build test boot-test qemu-user-write-return-test qemu-user-exit-status-test qemu-init-test qemu-power-test qemu-save-test qemu-ext4-test busybox-fixture busybox-test debian-fixture debian-test debian-vulkan-test clean
+.PHONY: check check-audit check-boot check-build-transaction doctor preflight bootstrap-toolchain build native-build test boot-test qemu-user-write-return-test qemu-user-exit-status-test qemu-init-test qemu-power-test qemu-save-test qemu-ext4-test busybox-fixture busybox-test usb-stick debian-fixture debian-test debian-vulkan-test clean
 
 # Keep the complete host-side gate, but expose bounded groups so failures can
 # be reproduced without rerunning every source/reference suite.
@@ -8,7 +8,7 @@ check-audit:
 	python3 tools/check_abi.py
 	python3 -m py_compile tools/*.py
 	python3 tools/test_check_groups.py
-	bash -n build.sh tools/run_qemu.sh tools/bootstrap_toolchain.sh tools/install_rust_toolchain.sh tools/build_busybox_fixture.sh tools/make_busybox_ext4_fixture.sh tools/build_nvidia_driver.sh
+	bash -n build.sh tools/run_qemu.sh tools/bootstrap_toolchain.sh tools/install_rust_toolchain.sh tools/build_busybox_fixture.sh tools/make_busybox_ext4_fixture.sh tools/build_nvidia_driver.sh tools/make_usb_stick.sh
 
 check-boot:
 	tools/test_nvidia_layer.sh
@@ -94,6 +94,11 @@ boot-test: build
 
 preflight:
 	python3 tools/check_environment.py --require-build
+
+# The files for a USB stick that tries the target PC's graphics card.
+usb-stick: native-build
+	$(MAKE) busybox-fixture
+	tools/make_usb_stick.sh
 
 # Stage 7 acceptance gate; the fixture is built separately with root privileges.
 debian-fixture:

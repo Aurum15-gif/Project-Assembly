@@ -1,6 +1,8 @@
 //! Fixed startup banner in the borrowed UEFI GOP framebuffer, before the
 //! root handoff. The framebuffer's stride includes any per-row padding.
 
+pub mod log;
+
 /// The contiguous BootInfo fields at bytes 56..88.
 #[repr(C)]
 #[derive(Clone, Copy)]

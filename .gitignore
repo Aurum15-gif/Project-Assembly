@@ -12,3 +12,4 @@ __pycache__/
 .debian-fixture/
 .lake/
 .nvidia-driver/
+.nvidia-programs/

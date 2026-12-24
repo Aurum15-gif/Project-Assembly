@@ -37,6 +37,15 @@ other, and the page allocator gives it to the disk before anything else. The
 driver of the disk then works as always, but `bus/nvme/memory.rs` carries out its commands, and the
 controller is never started.
 
+The PC has no serial port, so such a start also shows the kernel's messages, and the output of programs that
+have no other, on the screen (`boot_screen/log.rs`) instead of the boot screen. At the end of the
+screen the text goes on at the top. Drawing waits for the screen's memory with each message, which an
+installed system does not do. It ends when a program shows a picture.
+
+`make usb-stick` makes `build/usb-stick.zip`: the kernel with a disk that loads the driver of the
+graphics card and asks the card for its state with NVIDIA's `nvidia-smi`. Its contents go on an empty
+FAT32 stick. Secure Boot has to be off, because the loader is not signed.
+
 Without the file the kernel uses the computer's disk. It writes to it only after it has found an ext4 file
 system that fills the whole disk, so a disk of another system stays as it is. `tools/qemu_ext4_test.py` compares such a
 disk after both kinds of start.

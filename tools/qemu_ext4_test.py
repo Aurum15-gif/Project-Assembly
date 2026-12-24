@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import hashlib
 import shutil
 from pathlib import Path
@@ -155,6 +156,14 @@ def saved_payload(name: str, contents: bytes, split: int, expected: bytes) -> No
     print(f"{name}: contents, allocation and a second start passed")
 
 
+def shows_text(ppm: Path) -> bool:
+    """Whether the kernel's messages are on the screen: text in one color on another."""
+    pixels = ppm.read_bytes().split(maxsplit=4)[-1] if ppm.is_file() else b""
+    colors = Counter(pixels[place:place + 3] for place in range(0, len(pixels) - 2, 3))
+    paper, ink = b"\x1f\x14\x0c", b"\xf0\xe8\xd0"
+    return set(colors) in ({paper, ink}, {paper[::-1], ink[::-1]}) and min(colors.values()) * 50 > len(pixels) // 3
+
+
 def disk_in_memory(work: Path) -> None:
     """Start with the disk next to the kernel. The computer's own disk, which belongs to
     another system, must stay as it is, also when the file has been forgotten."""
@@ -179,6 +188,7 @@ def disk_in_memory(work: Path) -> None:
             qemu="qemu-system-x86_64", ovmf_code=code, ovmf_vars=variables, esp=esp,
             serial_log=logs / "serial.log", stderr_log=logs / "qemu.log",
             nvme_image=foreign, timeout_seconds=90,
+            key_press=("two kernel threads alternated", "a"), screenshot=logs / "screen.ppm",
         )
         output = _read_log(result.serial_log)
         used = [EXT4_FILE_MARKER, EXT4_WRITE_MARKER, f"{EXT4_NAMESPACE_PREFIX}{2:016X}",
@@ -186,7 +196,8 @@ def disk_in_memory(work: Path) -> None:
         if has_file:
             passed = (all(marker in output for marker in used)
                       and "the disk is in memory, and no other is used; bytes (hex): 0000000001000000" in output
-                      and "NVMe controller enabled" not in output)
+                      and "NVMe controller enabled" not in output
+                      and shows_text(logs / "screen.ppm"))
         else:
             passed = "NVMe namespace 1 has no valid ext4 superblock" in output and not any(
                 marker in output for marker in used)
