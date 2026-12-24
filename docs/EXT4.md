@@ -91,12 +91,12 @@ What is different or missing:
 - A file with contents in memory can have at most the 256 MiB that all files share.
   Files of `memfd_create` and in `/dev/shm` do not have this limit: their contents
   are not here ([PROGRAMS.md](PROGRAMS.md)).
-- `/dev/shm` must be a directory of the disk. Regular files that are made directly in it
-  exist only in memory and are gone after a restart; the save leaves out their names, as
-  it does those of sockets. The directory itself cannot be moved or removed (`EBUSY`),
-  and nothing can be linked or moved into or out of it (`EXDEV`), as if it were a file
-  system of its own. `statfs` and `st_dev` still show that of the disk, and directories
-  in it are ordinary ones (`ext4_memory.rs`).
+- `/dev/shm` must be a directory of the disk. Files, directories and links that are made
+  in it, also further below, exist only in memory and are gone after a restart; the save
+  leaves out their names, as it does those of sockets. Each takes one of the 2048 rows
+  until it is deleted. The directory itself cannot be moved or removed (`EBUSY`), and
+  nothing can be linked or moved into or out of it (`EXDEV`), as if it were a file system
+  of its own. `statfs` and `st_dev` still show that of the disk (`ext4_memory.rs`).
 
 The rows and contents belong to the first processor, and system calls run one at a time,
 so nothing here needs locks. The disk's registers are only mapped in the kernel's page
@@ -175,8 +175,8 @@ damage it. With any other layout changes stay in memory, and the calls return
 directory of the host through `debugfs` and `e2fsck`, also after power cuts between any
 two writes. `tools/qemu_ext4_test.py` starts the kernel again from the disk that it has
 written. `tools/qemu_save_test.py` reads, maps and saves files on a disk that does few
-transfers a second, and measures how long another program stands still. It also makes a
-file in `/dev/shm` and looks that the disk does not have it, and changes the
+transfers a second, and measures how long another program stands still. It also makes
+files and directories in `/dev/shm` and looks that the disk does not have them, and changes the
 size of a file that two processes have mapped.
 
 Without the requirements, everything still works until the computer is turned off.

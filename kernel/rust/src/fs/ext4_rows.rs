@@ -362,6 +362,7 @@ unsafe fn clear_reclaim_slot(namespace: u64, row: u64, index: u64) -> bool {
     unsafe {
         core::ptr::write_bytes(row as *mut u8, 0, NODE_SIZE as usize);
         core::ptr::write_bytes(times as *mut u8, 0, NODE_TIMES_BYTES as usize);
+        super::ext4_memory::forget(index as usize);
     }
     true
 }
@@ -623,6 +624,7 @@ pub(super) unsafe fn mark_new_row(row: u64) {
         address!(EXT4_SHARED_MAPPING_PINS, *mut u8).add(index).write_volatile(0);
         super::ext4_writeback::forget_size(index);
         super::ext4_user::forget_memory_file(index);
+        super::ext4_memory::forget(index);
         mark_row(row, dirty::DATA | dirty::METADATA | dirty::WHOLE | dirty::FRESH);
     }
 }
@@ -892,7 +894,7 @@ pub(super) unsafe fn release_saved(kept: u64, everything: bool) {
                 || address!(ext4_snapshot_dirty_rows, *const u8).add(index).read_volatile() != 0
                 || super::ext4_writeback::is_listed(index)
                 || pins.read_volatile() & SHARED_MAPPING_WRITABLE != 0
-                || (r32(row + node::NLINK) != 0 && super::ext4_user::is_in_memory(row))
+                || (r32(row + node::NLINK) != 0 && super::ext4_memory::is_in_memory(row))
             {
                 continue;
             }
@@ -907,7 +909,7 @@ pub(super) unsafe fn release_saved(kept: u64, everything: bool) {
                 continue;
             }
             if kind == KIND_DIRECTORY {
-                // The disk does not have the names of sockets and of files in memory.
+                // The disk does not have the names of sockets and of what is only in memory.
                 if super::ext4_memory::is_directory(row) {
                     continue;
                 }

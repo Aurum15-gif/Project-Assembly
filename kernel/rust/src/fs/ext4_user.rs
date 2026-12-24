@@ -181,17 +181,23 @@ pub(crate) unsafe fn memory_file(row: u64) -> Option<u16> {
 #[cfg(target_os = "none")]
 use crate::mm::user_memory::memory_files::{kernel as memory_files, LARGEST};
 
-/// Make the empty file of a new row one that exists only in memory.
+/// Make the new, empty file or directory of a row one that exists only in memory.
 ///
 /// # Safety
 /// As for `memory_file`.
 pub(super) unsafe fn keep_in_memory(row: u64) {
-    let nodes = address!(ext4_namespace, *const u8) as u64 + NAMESPACE_NODES;
-    let Some(index) = row_index(nodes, row) else { return };
+    // SAFETY: guaranteed by the caller.
+    unsafe { super::ext4_memory::keep(row) };
     #[cfg(target_os = "none")]
-    crate::mm::user_memory::kernel::with_current(|space| space.pool.open_memory_file(index as u16));
-    #[cfg(not(target_os = "none"))]
-    let _ = index;
+    {
+        const REGULAR: u32 = 1;
+        let nodes = address!(ext4_namespace, *const u8) as u64 + NAMESPACE_NODES;
+        let Some(index) = row_index(nodes, row) else { return };
+        // SAFETY: a published row. Only files have pages of their own.
+        if unsafe { r32(row + node::KIND) } == REGULAR {
+            crate::mm::user_memory::kernel::with_current(|space| space.pool.open_memory_file(index as u16));
+        }
+    }
 }
 
 /// Free what a file in memory has, as nobody can use this row's file any more.
@@ -203,21 +209,6 @@ pub(super) fn forget_memory_file(index: usize) {
     }
     #[cfg(not(target_os = "none"))]
     let _ = index;
-}
-
-/// Whether this row's file exists only in memory.
-///
-/// # Safety
-/// The caller serializes the namespace.
-pub(super) unsafe fn is_in_memory(row: u64) -> bool {
-    // SAFETY: guaranteed by the caller.
-    #[cfg(target_os = "none")]
-    return unsafe { memory_file(row) }.is_some();
-    #[cfg(not(target_os = "none"))]
-    {
-        let _ = row;
-        false
-    }
 }
 
 /// This row's file has lost a name.
