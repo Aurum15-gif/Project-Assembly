@@ -128,14 +128,18 @@ impl Stat {
         if let Some(node) = devices::of_descriptor(state) {
             return Self::device(node);
         }
-        let (mode, rdev, block_size) = if state & fd_table::FD_SOCKET != 0 {
-            (0o140777, 0, 4096)
+        // Sockets and pipes can have the same number, but not on the same device.
+        const SOCKETS: u64 = 3;
+        const PIPES: u64 = 4;
+        let number = u64::from(fd_table::object_number(state));
+        let (mode, dev, inode) = if state & fd_table::FD_SOCKET != 0 {
+            (0o140777, SOCKETS, number)
         } else if state & fd_table::FD_EVENTFD != 0 {
-            (0o600, 0, 4096)
+            (0o600, 0, 0)
         } else {
-            (0o010600, 0, 4096)
+            (0o010600, PIPES, number)
         };
-        Self { mode, rdev, block_size, nlink: 1, ..Self::default() }
+        Self { mode, dev, inode, block_size: 4096, nlink: 1, ..Self::default() }
     }
 
     /// With the numbers that the program has for the user and group.

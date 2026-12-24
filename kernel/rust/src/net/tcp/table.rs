@@ -54,6 +54,25 @@ impl Entry {
     };
 }
 
+/// Whether the call waits for the program that listens at this place.
+fn is_waiting(entry: &Entry, listener: usize) -> bool {
+    entry.used && entry.waits_at == listener + 1 && entry.connection.state != State::Answering
+}
+
+/// A connection as a list shows it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shown {
+    pub network: u32,
+    pub own: End,
+    pub other: End,
+    /// The number that Linux has for the state.
+    pub state: u8,
+    /// The bytes that were not confirmed yet, and those that can be read. A server has
+    /// the calls that wait.
+    pub out: u32,
+    pub ready: u32,
+}
+
 pub struct Table {
     entries: [Entry; CONNECTIONS],
     /// Entries from here on were never used, so nobody has to look at them.
@@ -109,6 +128,21 @@ impl Table {
     pub fn other(&self, index: usize) -> Option<End> {
         let entry = self.get(index);
         matches!(entry.connection.state, State::Open | State::Lingering).then_some(entry.other)
+    }
+
+    /// What a list of all connections tells about this one. `None` if it does not
+    /// listen and has no other side.
+    pub fn shown(&self, index: usize) -> Option<Shown> {
+        const LISTENS: u8 = 10;
+        let entry = self.entries.get(index).filter(|entry| entry.used)?;
+        let Entry { network, own, other, connection, .. } = entry;
+        let state = if entry.listening { LISTENS } else { connection.number()? };
+        let (out, ready) = if entry.listening {
+            (0, self.used_ones().filter(|entry| is_waiting(entry, index)).count() as u32)
+        } else {
+            (connection.outgoing_length, connection.ready)
+        };
+        Some(Shown { network: *network, own: *own, other: *other, state, out, ready })
     }
 
     pub fn is_listening(&self, index: usize) -> bool {
@@ -233,7 +267,7 @@ impl Table {
     fn oldest(&self, index: usize) -> Option<usize> {
         let is_ready = |&place: &usize| {
             let entry = self.get(place);
-            entry.used && entry.waits_at == index + 1 && entry.connection.state != State::Answering
+            is_waiting(entry, index)
         };
         (0..self.top).filter(is_ready).min_by_key(|&place| self.get(place).order)
     }
@@ -325,6 +359,7 @@ impl Table {
         if entry.connection.state == State::Calling {
             entry.connection.close(0);
         }
+        entry.listening = false;
         entry.connection.leave(now);
         self.has_work = true;
     }

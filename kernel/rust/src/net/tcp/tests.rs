@@ -339,3 +339,42 @@ fn ports_are_taken_once_and_calls_wait_in_order() {
     world.steps(50);
     assert_eq!(world.tables[0].readiness(clients[0]), 4);
 }
+
+#[test]
+fn a_list_shows_the_state_of_every_connection() {
+    let mut world = World::new(0, 5);
+    let (client, server) = world.connect();
+    let states = |world: &World| [(0, client), (1, server)].map(|(side, index)| world.tables[side].shown(index).map(|shown| shown.state));
+    let shown = world.tables[0].shown(client).unwrap();
+    assert_eq!((shown.own.port, shown.other, shown.state), (world.tables[0].own(client).port, SERVER, 1));
+    world.send(0, client, b"four").unwrap();
+    assert_eq!(world.tables[0].shown(client).unwrap().out, 4);
+    world.steps(50);
+    assert_eq!((world.tables[0].shown(client).unwrap().out, world.tables[1].shown(server).unwrap().ready), (0, 4));
+    world.tables[0].shut_down(client, false, true).unwrap();
+    assert_eq!(states(&world), [Some(4), Some(1)]);
+    world.steps(50);
+    assert_eq!(states(&world), [Some(5), Some(8)]);
+    world.tables[1].shut_down(server, false, true).unwrap();
+    assert_eq!(states(&world), [Some(5), Some(9)]);
+    world.steps(50);
+    assert_eq!(states(&world)[0], Some(6));
+    // A new socket is not in any list, and the server listens.
+    let new = world.tables[0].create(0).unwrap();
+    assert_eq!(world.tables[0].shown(new), None);
+    let listener = |world: &World| (0..crate::net::tcp::table::CONNECTIONS)
+        .find(|&index| world.tables[1].shown(index).is_some_and(|shown| shown.state == 10));
+    let index = listener(&world).unwrap();
+    let used = world.tables[1].used();
+    world.leave(1, index, false);
+    assert_eq!(listener(&world), None);
+    // Its place is free again, and nobody answers any more.
+    world.step();
+    assert_eq!(world.tables[1].used(), used - 1);
+    let mut result = Err(-11);
+    while result == Err(-11) {
+        result = world.tables[0].connect(new, CLIENT, SERVER, 3, false);
+        world.step();
+    }
+    assert_eq!(result, Err(-111));
+}

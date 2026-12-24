@@ -213,6 +213,20 @@ pub struct Connection {
 }
 
 impl Connection {
+    /// The number of its state on Linux, or `None` if there is no connection.
+    fn number(&self) -> Option<u8> {
+        Some(match (self.state, self.ended_out, self.ended_in) {
+            (State::Closed, ..) => return None,
+            (State::Calling, ..) => 2,
+            (State::Answering, ..) => 3,
+            (State::Lingering, ..) => 6,
+            (State::Open, false, false) => 1,
+            (State::Open, false, true) => 8,
+            (State::Open, true, false) => if self.end_confirmed { 5 } else { 4 },
+            (State::Open, true, true) => if self.was_first { 11 } else { 9 },
+        })
+    }
+
     pub const CLOSED: Self = Self {
         state: State::Closed, error: 0, changes: 0, outgoing: Bytes::EMPTY, outgoing_length: 0, confirmed: 0,
         next: 0, furthest: 0, opens: true, ended_out: false, end_confirmed: false, was_first: false, window: 0,

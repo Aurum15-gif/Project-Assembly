@@ -35,6 +35,11 @@ pub const fn object_index(state: u32) -> usize {
     (state & FD_PIPE_INDEX_MASK | (state & HIGH_INDEX_MASK) >> 5 | (state & TOP_INDEX_MASK) >> 8) as usize
 }
 
+/// The number that programs see for a pipe or socket. Zero stands for none.
+pub const fn object_number(state: u32) -> u32 {
+    object_index(state) as u32 + 1
+}
+
 /// The bits of a descriptor state that hold this number.
 pub const fn object_bits(index: usize) -> u32 {
     let index = index as u32;

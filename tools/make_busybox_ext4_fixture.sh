@@ -226,6 +226,24 @@ for second in 1 2 3 4 5 6 7 8 9 10; do
     /bin/busybox sleep 1
 done
 /bin/busybox grep -qx 'nameserver 10.0.2.3' /proc/net/pnp || exit 105
+# A list tells who listens, and the number of the socket leads to the process.
+/bin/busybox nc -l -p 4711 -s 127.0.0.1 -e /bin/busybox true &
+server=$!
+for try in 1 2 3 4 5 6 7 8 9 10; do
+    socket=$(/bin/busybox awk '$2 == "0100007F:1267" && $4 == "0A" { print $10 }' /proc/net/tcp)
+    test -n "$socket" && break
+    /bin/busybox usleep 100000
+done
+test -n "$socket" || { echo "no server: $(/bin/busybox cat /proc/net/tcp)"; exit 151; }
+/bin/busybox netstat -lnt 2>/dev/null | /bin/busybox grep -q '^tcp .* 127.0.0.1:4711  *0.0.0.0:\*  *LISTEN' || { echo "wrong list: $(/bin/busybox netstat -lnt)"; exit 151; }
+found=
+for file in /proc/$server/fd/*; do
+    test "$(/bin/busybox readlink $file)" = "socket:[$socket]" && found=$(/bin/busybox stat -L -c %i $file)
+done
+test "$found" = "$socket" || { echo "socket $socket is not $found: $(/bin/busybox ls -l /proc/$server/fd)"; exit 151; }
+/bin/busybox nc 127.0.0.1 4711 < /dev/null
+wait $server
+/bin/busybox grep -q ':1267 .* 0A ' /proc/net/tcp && { echo "the server is still there: $(/bin/busybox cat /proc/net/tcp)"; exit 151; }
 # Programs learn about the card over a netlink socket and with ioctl.
 card=$(echo $(/bin/busybox ip addr show dev eth0))
 case "$card" in

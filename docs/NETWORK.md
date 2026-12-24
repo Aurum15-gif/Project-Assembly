@@ -34,8 +34,14 @@ firmware has agreed on with the other end of the cable.
 
 The kernel gets its address, router and name servers with DHCP. Programs find the
 name servers in `/proc/net/pnp`, in the format of Linux; `/etc/resolv.conf` can
-be a link to that file. It is empty until there is an address. Nothing else in
-`/proc/net` exists yet; [SYS.md](SYS.md) has the rest of `/proc`.
+be a link to that file. It is empty until there is an address.
+
+`/proc/net/tcp`, `udp` and `unix` list the sockets of the caller's network in the columns
+of Linux (`kernel/rust/src/syscall/sockets/lists.rs`), so `netstat` and `lsof` work. The
+number of a socket is also its inode for `fstat`, and in the links of `/proc/PID/fd`. The
+timers of connections and the addresses in the kernel are zero. Each read looks through
+all sockets, and nothing else gets slower. Nothing else in `/proc/net` exists yet;
+[SYS.md](SYS.md) has the rest of `/proc`.
 
 ## What programs can learn
 

@@ -12,6 +12,7 @@ use super::input::{self, DEVICES};
 use super::inotify;
 use super::proc_files;
 use super::places::{self, Place};
+use super::sockets::lists::{self, List};
 use super::sound::Way;
 use super::{event_files, own_files, plan_query, utsname};
 use crate::namespaces::{self, Network, NOBODY};
@@ -68,6 +69,7 @@ pub(super) enum Text {
     Limit(u32),
     /// One of the names that `uname` tells.
     KernelName(u8),
+    Sockets(List),
     /// A file of `proc_files`.
     Process,
 }
@@ -177,7 +179,9 @@ const GRAPHICS: usize = BUS_PCI + 3;
 const RENDER: usize = BUS_PCI + 5;
 /// The link to the card that is named like it.
 const GRAPHICS_LINK: usize = BUS_PCI + 6;
-const ITEMS: usize = BUS_PCI + 21;
+/// What `/proc/net` tells about sockets.
+const SOCKETS: usize = BUS_PCI + 21;
+const ITEMS: usize = SOCKETS + 3;
 
 const fn table() -> [Item; ITEMS] {
     use Body::{Directory, File};
@@ -314,6 +318,10 @@ const fn table() -> [Item; ITEMS] {
     items[next + 11] = item(RENDER, b"device", link(GRAPHICS));
     items[next + 12] = item(CLASS_DRM, b"renderD128", link(RENDER));
     items[next + 13] = item(DEV_CHAR, b"226:128", link(RENDER));
+
+    items[SOCKETS] = item(PROC_NET, b"tcp", File(Text::Sockets(List::Tcp)));
+    items[SOCKETS + 1] = item(PROC_NET, b"udp", File(Text::Sockets(List::Udp)));
+    items[SOCKETS + 2] = item(PROC_NET, b"unix", File(Text::Sockets(List::Unix)));
     items
 }
 
@@ -529,7 +537,7 @@ fn file_text(text: Text, keyboard: bool) -> Line {
     let name = name.strip_suffix(b"\0").unwrap_or(name);
     match text {
         Text::Network => push_network(&mut line),
-        Text::Process => {}
+        Text::Process | Text::Sockets(_) => {}
         Text::FrameBuffer => {
             line.push(b"DRIVER=simple-framebuffer\nMODALIAS=platform:simple-framebuffer\n");
         }
@@ -915,6 +923,7 @@ fn is_there(row: usize) -> bool {
     match row.checked_sub(INPUTS) {
         // Another network has nothing to tell.
         None if row == NETWORK => namespaces::own().network == Network::FIRST,
+        Some(_) if row >= SOCKETS => true,
         Some(_) if row >= BUS_PCI => event_files::has_render(),
         Some(_) if row >= PROC_SYS => true,
         Some(place) if row < CLASS_SOUND => event_files::is_keyboard(place / PER_INPUT).is_some(),
@@ -1082,6 +1091,14 @@ pub fn read(row: usize, position: &mut u64, buffer: u64, room: u64) -> i64 {
     const EBADF: i64 = -9;
     let text = match body(row) {
         Some(Body::File(Text::Process)) => return proc_files::read(row, position, buffer, room),
+        Some(Body::File(Text::Sockets(list))) => {
+            let mut output = Output::new(*position, buffer, room);
+            lists::push(list, &mut output);
+            return output.finish().map_or_else(|error| error, |count| {
+                *position += count;
+                count as i64
+            });
+        }
         Some(Body::File(text)) => text,
         Some(Body::Directory) => return EISDIR,
         _ => return EBADF,
@@ -1386,6 +1403,11 @@ mod tests {
             let (top, rest) = start(path).unwrap();
             let row = walk(top, rest, true, |_| true).unwrap().unwrap();
             assert_eq!(body(row), Some(Body::File(Text::Network)));
+        }
+        for (path, list) in [(&b"/proc/net/tcp"[..], List::Tcp), (b"/proc/net/udp", List::Udp), (b"/proc/net/unix", List::Unix)] {
+            let (top, rest) = start(path).unwrap();
+            let row = walk(top, rest, true, |_| true).unwrap().unwrap();
+            assert_eq!(body(row), Some(Body::File(Text::Sockets(list))));
         }
         for path in [&b"/net/pnp"[..], b"/procs", b"/", b"/process/net"] {
             assert_eq!(start(path), None);

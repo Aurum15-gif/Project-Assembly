@@ -511,11 +511,12 @@ Still missing: showing pictures with it, and NVIDIA's libraries for programs.
 Steam and Proton start programs in a container (`bwrap`), which sees other files than the rest
 of the system. That works ([docs/PROGRAMS.md](docs/PROGRAMS.md)), also with the container that
 Steam brings for its own window ("Steam Runtime 3c"). Its parts for 32-bit programs do not
-start, as the system has none. In it Steam checks its files and starts its built-in browser.
-Missing: the sign-in window, for which Steam looks with `lsof` who has connected to it, and
-`/proc/net/tcp` does not exist; `mknod` of named pipes, through which a second Steam talks to
-the first; and Proton. The browser also makes a new 25 MB buffer in `/dev/shm` again and again
-until it holds 1.7 GB, where two are enough on Linux; the reason is not known yet.
+start, as the system has none. In it Steam checks its files and shows its sign-in window; it
+was tried by hand in QEMU, and is not part of a test yet. Missing: signing in, which was not
+tried; `mknod` of named pipes, through which a second Steam talks to the first; and Proton.
+Until its browser answers, Steam asks it for the same window again and again, and each time
+the browser makes a new 25 MB buffer in `/dev/shm`: 1.6 GB in QEMU, where 56 MB are enough on
+Linux.
 
 **Test:** Steam starts and a Proton test game reaches its menu.
 
