@@ -34,7 +34,7 @@ use super::ext4_writeback::{find_free_inode, names_are_checked};
 use super::ext4_user::{find_row, keep_in_memory, lost_name, set_seals, with_kernel_root};
 use crate::{elf64::plan_query::user_readable_span, syscall::umask::current_umask};
 
-use crate::syscall::inotify;
+use crate::syscall::{inotify, places, view};
 
 const EPERM: i64 = -1;
 const ENOENT: i64 = -2;
@@ -363,20 +363,11 @@ unsafe fn create(parent: u64, mode: u32, kind: u32, target: &[u8]) -> Result<u64
         w32(row + node::KIND, kind);
         w32(row + node::REFERENCES, 1);
 
-        if backing != 0 {
-            core::ptr::write_bytes(data as *mut u8, 0, backing);
-        }
         if kind == KIND_DIRECTORY {
-            w16(data + 4, 12);
-            write_record(row, 0, inode, KIND_DIRECTORY, b".");
-            if checksum_bytes() != 0 {
-                clear_names(core::slice::from_raw_parts_mut(data as *mut u8, block), 12);
-            } else {
-                w16(data + 16, (block - 12) as u16);
-            }
-            write_record(row, 12, r32(parent + node::INODE), KIND_DIRECTORY, b"..");
+            write_dots(row, r32(parent + node::INODE));
             add32(parent + node::NLINK, 1);
         } else {
+            core::ptr::write_bytes(data as *mut u8, 0, backing);
             core::ptr::copy_nonoverlapping(target.as_ptr(), data as *mut u8, target.len());
         }
         mark_row(parent, dirty::DATA | dirty::METADATA);
@@ -412,6 +403,60 @@ unsafe fn keep(data: u64, reserved: usize, most: usize) -> usize {
 /// # Safety
 /// The serialized syscall owns the mounted snapshot.
 pub(crate) unsafe fn create_unnamed(seals: u8, executable: bool) -> Result<u64, i64> {
+    // SAFETY: forwarded caller contract; the row is new.
+    unsafe {
+        let row = create_alone(KIND_REGULAR, S_IFREG | if executable { 0o777 } else { 0o666 })?;
+        set_seals(row, seals);
+        Ok(row)
+    }
+}
+
+/// Create the root directory of a file system in memory.
+///
+/// # Safety
+/// As for `create_unnamed`.
+pub(crate) unsafe fn create_tree(permissions: u32) -> Result<u64, i64> {
+    // SAFETY: forwarded caller contract; the row is new.
+    unsafe {
+        let row = create_alone(KIND_DIRECTORY, S_IFDIR | permissions)?;
+        w32(row + node::NLINK, 2);
+        w32(row + node::REFERENCES, 1);
+        Ok(row)
+    }
+}
+
+/// Delete the file systems in memory whose root `is_needed` does not want.
+///
+/// # Safety
+/// The serialized syscall owns the mounted snapshot, and nothing holds a borrow of
+/// the contents of a directory.
+pub(crate) unsafe fn remove_trees(is_needed: impl Fn(u64) -> bool) {
+    let ns = namespace();
+    // SAFETY: the count bounds the published rows.
+    unsafe {
+        let rows = (0..u64::from(r32(ns + NAMESPACE_COUNT))).map(|index| ns + NAMESPACE_NODES + index * NODE_SIZE);
+        for root in rows.clone() {
+            if r32(root + node::INODE) == 0 || r32(root + node::NLINK) == 0 || r64(root + node::PARENT) != root
+                || !ext4_memory::is_in_memory(root) || is_needed(root)
+            {
+                continue;
+            }
+            for row in rows.clone().filter(|&row| ext4_memory::top(row) == root) {
+                w32(row + node::NLINK, 0);
+                w32(row + node::REFERENCES, 0);
+                mark_row(row, dirty::METADATA);
+                lost_name(row);
+            }
+        }
+    }
+}
+
+/// Create something without a name that exists only in memory. A directory is its own
+/// parent.
+///
+/// # Safety
+/// As for `create_unnamed`.
+unsafe fn create_alone(kind: u32, mode: u32) -> Result<u64, i64> {
     let ns = namespace();
     let capacities = address!(ext4_snapshot_capacities, *mut u32);
     // SAFETY: the row is a free one of the fixed table, and nothing visible
@@ -423,6 +468,7 @@ pub(crate) unsafe fn create_unnamed(seals: u8, executable: bool) -> Result<u64, 
             return Err(ENOENT);
         }
         let block = r32(ns + NAMESPACE_BLOCK_SIZE) as usize;
+        let backing = if kind == KIND_DIRECTORY { block } else { 0 };
         let reused = ext4_snapshot_reusable_row();
         let row = if reused != 0 {
             reused
@@ -434,7 +480,7 @@ pub(crate) unsafe fn create_unnamed(seals: u8, executable: bool) -> Result<u64, 
         let index = ((row - ns - NAMESPACE_NODES) / NODE_SIZE) as usize;
         let previous = if reused != 0 { r32(row + node::INODE) } else { 0 };
         let inode = if previous != 0 { previous } else { free_inode(ROOT_INODE)? };
-        let (data, retained) = if reused == 0 {
+        let (mut data, mut retained) = if reused == 0 {
             (r64(ns), 0)
         } else {
             let data = r64(row + node::DATA);
@@ -443,6 +489,16 @@ pub(crate) unsafe fn create_unnamed(seals: u8, executable: bool) -> Result<u64, 
             let kept = if saved == 0 && data != 0 { (size + block - 1) & !(block - 1) } else { saved };
             (if kept == 0 { r64(ns) } else { data }, kept)
         };
+        if retained < backing {
+            let address = ext4_snapshot_allocate_growth(backing as u32) as u64;
+            if address == 0 {
+                return Err(ENOSPC);
+            }
+            if retained != 0 {
+                release_backing(data, retained);
+            }
+            (data, retained) = (address, backing);
+        }
 
         // Nothing below can fail.
         let retained = keep(data, retained, block);
@@ -456,22 +512,46 @@ pub(crate) unsafe fn create_unnamed(seals: u8, executable: bool) -> Result<u64, 
         core::ptr::write_bytes(times as *mut u8, 0, NODE_TIMES_BYTES as usize);
         let (uid, gid) = filesystem_ids();
         w32(row + node::INODE, inode);
-        w32(row + node::MODE, S_IFREG | if executable { 0o777 } else { 0o666 });
+        w32(row + node::MODE, mode);
         w32(row + node::UID, uid);
         w32(row + node::GID, gid);
         w32(row + node::NLINK, 0);
-        w32(row + node::SIZE, 0);
-        w64(row + node::BLOCKS, 0);
+        w32(row + node::SIZE, backing as u32);
+        w64(row + node::BLOCKS, (backing >> 9) as u64);
         w64(row + node::DATA, data);
-        w64(row + node::PARENT, ns + NAMESPACE_NODES);
+        w64(row + node::PARENT, if kind == KIND_DIRECTORY { row } else { ns + NAMESPACE_NODES });
         w64(row + node::ENTRY_COOKIE, 0);
-        w32(row + node::KIND, KIND_REGULAR);
+        w32(row + node::KIND, kind);
         w32(row + node::REFERENCES, 0);
+        if kind == KIND_DIRECTORY {
+            write_dots(row, inode);
+        }
         mark_new_row(row);
         ext4_snapshot_touch_new_times(row as *mut u8);
-        set_seals(row, seals);
+        set_seals(row, 0);
         keep_in_memory(row);
         Ok(row)
+    }
+}
+
+/// Fill the block of a new directory.
+///
+/// # Safety
+/// The row has its inode number and one block of contents that nothing else uses.
+unsafe fn write_dots(row: u64, parent: u32) {
+    // SAFETY: guaranteed by the caller.
+    unsafe {
+        let block = r32(namespace() + NAMESPACE_BLOCK_SIZE) as usize;
+        let data = r64(row + node::DATA);
+        core::ptr::write_bytes(data as *mut u8, 0, block);
+        w16(data + 4, 12);
+        write_record(row, 0, r32(row + node::INODE), KIND_DIRECTORY, b".");
+        if checksum_bytes() != 0 {
+            clear_names(core::slice::from_raw_parts_mut(data as *mut u8, block), 12);
+        } else {
+            w16(data + 16, (block - 12) as u16);
+        }
+        write_record(row, 12, parent, KIND_DIRECTORY, b"..");
     }
 }
 
@@ -559,11 +639,18 @@ pub(crate) unsafe fn unlink(path: u64, dirfd: i32) -> Result<(), i64> {
     // SAFETY: both rows stay pinned. Several links can share one inode, so
     // the second walk finds the parent of this name, not a canonical one.
     unsafe {
+        if view::is_private() && !matches!(view::lookup(dirfd, path, 0)?, places::Place::Disk(_)) {
+            return Err(EBUSY);
+        }
         let target = resolve(path, dirfd, 0)?;
         if r32(target + node::KIND) == KIND_DIRECTORY {
             return Err(EISDIR);
         }
         let parent = resolve(path, dirfd, FLAG_FOLLOW_FINAL | PARENT)?;
+        // The path leads to what is mounted there, but the name belongs to another file.
+        if view::is_private() && find_record(parent)?.map(|offset| record_row(parent, offset)) != Some(Ok(target)) {
+            return Err(EBUSY);
+        }
         check(ext4_snapshot_unlink(parent, target, 0))
     }
 }
@@ -634,7 +721,9 @@ pub(crate) unsafe fn link(
         if trailing_slash() {
             return Err(ENOENT);
         }
-        if ext4_memory::keeps_in_memory(parent)? != ext4_memory::is_in_memory(source) {
+        if ext4_memory::keeps_in_memory(parent)? != ext4_memory::is_in_memory(source)
+            || ext4_memory::top(parent) != ext4_memory::top(source)
+        {
             return Err(EXDEV);
         }
         check(ext4_mutation_permission(parent as *const u8, core::ptr::null()))?;
@@ -767,7 +856,9 @@ pub(crate) unsafe fn rename(
         if from != to {
             let in_memory = ext4_memory::keeps_in_memory(to)?;
             // `/dev/shm` can also have directories that the disk had there before.
-            if ext4_memory::keeps_in_memory(from)? != in_memory || ext4_memory::is_in_memory(source) != in_memory {
+            if ext4_memory::keeps_in_memory(from)? != in_memory || ext4_memory::is_in_memory(source) != in_memory
+                || ext4_memory::top(from) != ext4_memory::top(to)
+            {
                 return Err(EXDEV);
             }
         }

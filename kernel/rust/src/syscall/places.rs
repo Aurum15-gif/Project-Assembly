@@ -80,7 +80,7 @@ impl Place {
         })
     }
 
-    fn of_target(target: own_files::Target) -> Result<Self, i64> {
+    pub(super) fn of_target(target: own_files::Target) -> Result<Self, i64> {
         Ok(match target {
             own_files::Target::Disk(row) => Self::Disk(row),
             own_files::Target::System(row) => Self::System(row),
@@ -170,7 +170,7 @@ fn find(path: u64) -> Result<Place, i64> {
     }
 }
 
-fn change(word: *mut u64, place: Place) {
+pub(super) fn change(word: *mut u64, place: Place) {
     // SAFETY: both callers name one of the running process's own words.
     unsafe { word.write_volatile(place.word()) };
     #[cfg(target_os = "none")]
@@ -220,7 +220,7 @@ pub fn chroot(path: u64) -> i64 {
 }
 
 /// Add the absolute path of a place that is not on the disk.
-fn push_whole(line: &mut Line, place: Place) {
+pub(super) fn push_whole(line: &mut Line, place: Place) {
     match place {
         Place::Disk(_) => {}
         Place::System(row) => system_files::push_path(line, row),
@@ -237,6 +237,12 @@ fn push_whole(line: &mut Line, place: Place) {
 /// Add the path from the caller's root to a place that is not on the disk, or the
 /// whole path if it is outside. Returns whether it is inside.
 pub(super) fn push(line: &mut Line, place: Place) -> bool {
+    if super::view::is_private() {
+        let mut path = [0; ext4_path::PATH_MAX];
+        let Some((path, is_inside)) = super::view::path_of(place, &mut path) else { return false };
+        line.push(path);
+        return is_inside;
+    }
     let root = root();
     let mut whole = <Line>::EMPTY;
     push_whole(&mut whole, place);

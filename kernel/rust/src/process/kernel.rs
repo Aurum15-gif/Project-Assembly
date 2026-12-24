@@ -10,8 +10,8 @@ use crate::syscall::seccomp::{self, Verdict};
 use crate::fs::ext4_user::save_in_background;
 use crate::irq_frame::IrqFrame;
 use crate::mm::user_memory::{kernel as memory, FileSet, Outcome, PAGE};
-use crate::namespaces::{NEW_IPC, NEW_NETWORK, NEW_PROCESSES, NEW_USERS};
-use crate::syscall::{credentials, event_files, fd_table, itimer, namespace, nr, robust_list, rseq, sigaltstack, signal_state, terminal, umask, plan_query::{kernel_user_range_readable, kernel_user_range_writable}, set_tid_address};
+use crate::namespaces::{Network, NEW_IPC, NEW_MOUNTS, NEW_NETWORK, NEW_PROCESSES, NEW_USERS};
+use crate::syscall::{credentials, event_files, fd_table, itimer, namespace, nr, robust_list, rseq, sigaltstack, signal_state, terminal, umask, view, plan_query::{kernel_user_range_readable, kernel_user_range_writable}, set_tid_address};
 use core::arch::asm;
 use core::mem::size_of;
 
@@ -432,6 +432,11 @@ pub fn uses_namespace(users: u32) -> bool {
     table().uses_namespace(users)
 }
 
+/// See `Table::uses_view`.
+pub fn uses_view(mounts: u32) -> bool {
+    table().uses_view(mounts)
+}
+
 /// The namespace of processes that the running one is in.
 pub fn own_space() -> u32 {
     table().current().space
@@ -479,20 +484,40 @@ pub fn tell_sharers() {
     let mask = umask::address();
     let start = address!(kernel_user_thread_state_end);
     for process in table().sharers() {
-        (process.directory, process.top) = (directory, top);
+        put_directories(process, directory, top);
         if process.variables == 0 {
             continue;
         }
-        let copy = memory::alias(process.variables);
-        for (address, length) in words.into_iter().map(|word| (word, 8)).chain([(mask, 4)]) {
-            // SAFETY: the variables of a process that does not run are in this
-            // frame, in the same order.
-            unsafe {
-                core::ptr::copy_nonoverlapping(
-                    address as *const u8, (copy + (address - start)) as *mut u8, length,
-                );
-            }
+        // SAFETY: the variables of a process that does not run are in this
+        // frame, in the same order.
+        unsafe {
+            let copy = memory::alias(process.variables) + (mask - start);
+            core::ptr::copy_nonoverlapping(mask as *const u8, copy as *mut u8, 4);
         }
+    }
+}
+
+/// Set the working and the root directory of a process that does not run.
+fn put_directories(process: &mut Process, directory: u64, top: u64) {
+    (process.directory, process.top) = (directory, top);
+    if process.variables == 0 {
+        return;
+    }
+    let copy = memory::alias(process.variables);
+    let start = address!(kernel_user_thread_state_end);
+    for (address, value) in [(address!(kernel_user_cwd_node), directory), (address!(kernel_user_root_node), top)] {
+        // SAFETY: the variables of a process that does not run are in this frame, in
+        // the same order.
+        unsafe { ((copy + (address - start)) as *mut u64).write(value) };
+    }
+}
+
+/// Change the working and root directories of the other processes with the running
+/// one's view of the files.
+pub fn move_viewers(moved: impl Fn(u64) -> u64) {
+    for process in table().viewers() {
+        let (directory, top) = (moved(process.directory), moved(process.top));
+        put_directories(process, directory, top);
     }
 }
 
@@ -1323,6 +1348,9 @@ fn end(table: &mut Table, running: &Process, status: u32) {
         [process.real_user, _, process.saved_user] = credentials::users();
     }
     table.end_current(status);
+    if running.namespaces.mounts != Network::FIRST {
+        view::forget_unused(uses_view);
+    }
     crate::mm::user_memory::memory_files::kernel::free_closed();
 }
 
@@ -1343,7 +1371,8 @@ const CLONE_CHILD_SETTID: u64 = 0x100_0000;
 /// The low byte is the signal for the parent; the others change nothing for
 /// a new process or are hints.
 const CLONE_ACCEPTED: u64 = CLONE_SIGNAL | CLONE_VM | CLONE_FS | CLONE_VFORK | CLONE_SETTLS | CLONE_PARENT_SETTID
-    | CLONE_CHILD_CLEARTID | CLONE_CHILD_SETTID | NEW_USERS | NEW_NETWORK | NEW_IPC | NEW_PROCESSES;
+    | CLONE_CHILD_CLEARTID | CLONE_CHILD_SETTID | NEW_USERS | NEW_NETWORK | NEW_IPC | NEW_PROCESSES
+    | NEW_MOUNTS;
 
 /// `fork`, `vfork` and `clone`.
 pub fn create(frame: &IrqFrame) -> i64 {
@@ -1355,12 +1384,12 @@ pub fn create(frame: &IrqFrame) -> i64 {
     let thread = flags & CLONE_THREAD != 0;
     // Processes can share memory only while the parent waits for the child.
     let possible = if thread {
-        flags & !(CLONE_ACCEPTED | CLONE_THREAD_ACCEPTED) == 0 && flags & (NEW_USERS | NEW_NETWORK | NEW_IPC | NEW_PROCESSES) == 0
+        flags & !(CLONE_ACCEPTED | CLONE_THREAD_ACCEPTED) == 0 && flags & (NEW_USERS | NEW_NETWORK | NEW_IPC | NEW_PROCESSES | NEW_MOUNTS) == 0
             && flags & (CLONE_THREAD_SHARES | CLONE_VFORK) == CLONE_THREAD_SHARES
     } else {
         flags & !CLONE_ACCEPTED == 0 && flags & (CLONE_VM | CLONE_VFORK) != CLONE_VM
             // With its new rights the child could change the root of its parent.
-            && flags & (NEW_USERS | CLONE_FS) != NEW_USERS | CLONE_FS
+            && (flags & CLONE_FS == 0 || flags & (NEW_USERS | NEW_MOUNTS) == 0)
     };
     if !possible {
         return EAGAIN;

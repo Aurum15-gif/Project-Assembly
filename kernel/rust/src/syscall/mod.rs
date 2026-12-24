@@ -89,6 +89,7 @@ mod route;
 mod sockets;
 pub(crate) mod inotify;
 mod own_files;
+pub mod view;
 pub mod places;
 pub mod readv;
 pub mod positional_io;

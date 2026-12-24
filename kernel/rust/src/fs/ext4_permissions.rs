@@ -1,6 +1,7 @@
 //! ext4 inode permission checks shared by path lookup and mutations.
 
 use crate::namespaces::{self, Kind};
+use crate::syscall::view;
 use crate::user_capabilities::current_sets;
 
 pub const GROUPS_CAPACITY: usize = 32;
@@ -112,6 +113,9 @@ pub unsafe extern "sysv64" fn ext4_node_permission(
     if requested == 0 {
         return 0;
     }
+    if let Some(error) = view::refuses(node as u64, requested) {
+        return error;
+    }
 
     let capability_registers = current_sets();
     let (current_uid, current_gid, capabilities) = if real_ids != 0 {
@@ -185,6 +189,10 @@ pub unsafe fn ext4_mutation_permission(
     }
     if victim.is_null() {
         return 0;
+    }
+    if view::is_covered(victim as u64) {
+        const EBUSY: i64 = -16;
+        return EBUSY;
     }
 
     // SAFETY: successful parent permission establishes a readable parent row.
@@ -289,6 +297,9 @@ pub(crate) unsafe fn change_attributes(row: u64, change: AttributeChange) -> Res
         (r32(row + node::KIND), r32(row + node::MODE),
          r32(row + node::UID), r32(row + node::GID))
     };
+    if let Some(error) = view::refuses(row, 2) {
+        return Err(error);
+    }
     let ids = address!(kernel_user_fsids, *const u32);
     // SAFETY: filesystem IDs and capability registers belong to this caller.
     let (fsuid, caps) = unsafe { (ids.read_volatile(), capabilities_over(uid, gid)) };

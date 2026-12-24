@@ -190,6 +190,9 @@ pub unsafe fn set_user_times(row: u64, times: [RequestedTime; 2]) -> i64 {
     let Some((slot, index)) = timestamp_slot(row as *mut u8) else {
         return -5;
     };
+    if let Some(error) = crate::syscall::view::refuses(row, 2) {
+        return error;
+    }
     // SAFETY: timestamp_slot requires an aligned and complete namespace row.
     let uid = unsafe { r32(row + node::UID) };
     if !owner_or_fowner(uid) {

@@ -34,6 +34,7 @@ pub extern "sysv64" fn kernel_user_dispatch(frame: &mut IrqFrame) -> u32 {
 fn dispatch(frame: &mut IrqFrame) -> u32 {
     let (a, b, c) = (frame.rdi, frame.rsi, frame.rdx);
     const EBADF: i64 = -9;
+    super::view::forget_path();
     let result = match frame.rax {
         _ if super::open::needs_open_file(frame) => EBADF,
         nr::READ | nr::WRITE | nr::READV | nr::WRITEV if super::sockets::is_socket(a) => {
@@ -46,6 +47,7 @@ fn dispatch(frame: &mut IrqFrame) -> u32 {
         | nr::GETSOCKOPT => super::sockets::call(frame).unwrap_or_else(|error| error),
         nr::CHROOT => super::places::chroot(a),
         nr::PIVOT_ROOT => system_admin::kernel_user_pivot_root(a, b),
+        nr::MOUNT => super::view::mount_call(a, b, c, frame.r10, frame.r8),
         nr::UMOUNT2 => system_admin::kernel_user_umount2(a, b),
         nr::SWAPON => system_admin::kernel_user_swapon(a),
         nr::SWAPOFF => system_admin::kernel_user_swapoff(a),

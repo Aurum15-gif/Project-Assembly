@@ -8,6 +8,7 @@ use super::fd_table::{FD_CONSOLE, FD_DEVICE};
 use super::fd_table;
 use super::{event_files, input::DEVICES, places::{self, Place}, screen};
 use super::ext4_permissions;
+use crate::fs::ext4_lookup::FLAG_FOLLOW_FINAL;
 
 const ENOSPC: i64 = -28;
 const EACCES: i64 = -13;
@@ -43,6 +44,8 @@ const INPUT: u32 = fd_table::FD_EVENT_FILE;
 /// The first directory; the others follow. No device has these states.
 const DIRECTORY: u32 = screen::NODE + 1;
 const DIRECTORIES: u32 = 4;
+/// The number of `/dev` itself.
+pub const ROOT: usize = 9 + DEVICES;
 
 /// The sound card, and the two ways of its sound.
 pub const SOUND_CARD: u32 = DIRECTORY + DIRECTORIES;
@@ -75,8 +78,10 @@ const fn input(number: u32) -> Node {
     Node { name, state: INPUT | number, major: 13, minor: 64 + number, permissions: 0o660 }
 }
 
+const COUNT: usize = 19 + DEVICES;
+
 /// The first `FD_DEVICE` rows are in the order of their descriptor index.
-static NODES: [Node; 19 + DEVICES] = [
+static NODES: [Node; COUNT] = [
     Node { name: name(b"null"), state: FD_DEVICE | NULL, major: 1, minor: 3, permissions: 0o666 },
     Node { name: name(b"zero"), state: FD_DEVICE | ZERO, major: 1, minor: 5, permissions: 0o666 },
     Node { name: name(b"full"), state: FD_DEVICE | FULL, major: 1, minor: 7, permissions: 0o666 },
@@ -97,6 +102,11 @@ static NODES: [Node; 19 + DEVICES] = [
     Node { name: name(b"nvidia0"), state: DRIVER_CARD, major: 195, minor: 0, permissions: 0o660 },
 ];
 
+fn nodes() -> &'static [Node; COUNT] {
+    // SAFETY: nothing changes this table.
+    unsafe { &*address!(NODES, *const [Node; COUNT]) }
+}
+
 /// Who owns a device file, and its permission bits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Attributes {
@@ -106,17 +116,17 @@ pub struct Attributes {
 }
 
 /// Changes made since the start; the files themselves are not on the disk.
-static mut CHANGED: [Option<Attributes>; NODES.len()] = [None; NODES.len()];
+static mut CHANGED: [Option<Attributes>; COUNT] = [None; COUNT];
 
 impl Node {
     /// The number of this file, as for `numbered`.
     pub fn index(&self) -> Option<usize> {
-        NODES.iter().position(|node| node == self)
+        nodes().iter().position(|node| node == self)
     }
 
     fn changed(&self) -> Option<&'static mut Option<Attributes>> {
         let index = self.index()?;
-        let table = address!(CHANGED, *mut [Option<Attributes>; NODES.len()]);
+        let table = address!(CHANGED, *mut [Option<Attributes>; COUNT]);
         // SAFETY: system calls run one at a time, and each use of the entry
         // ends before the next one starts.
         unsafe { (*table).get_mut(index) }
@@ -193,7 +203,7 @@ impl Node {
             0 => Some(Entry::Here(self, b".")),
             1 => Some(Entry::Here(root()?, b"..")),
             _ => {
-                let node = NODES.get(position - 2)?;
+                let node = nodes().get(position - 2)?;
                 let name = self.child(node).filter(|_| node.is_there());
                 Some(name.map_or(Entry::Skip, |name| Entry::Here(node, name)))
             }
@@ -275,7 +285,7 @@ pub enum Entry {
 
 /// `/dev` itself.
 pub fn root() -> Option<&'static Node> {
-    NODES.iter().find(|node| node.state == DIRECTORY)
+    nodes().iter().find(|node| node.state == DIRECTORY)
 }
 
 /// Whether this byte is in a name. `contains` would call a function of the
@@ -285,7 +295,19 @@ fn has(name: &[u8], wanted: u8) -> bool {
 }
 
 pub fn numbered(number: usize) -> Option<&'static Node> {
-    NODES.get(number)
+    nodes().get(number)
+}
+
+/// What has this name in a directory, for `view`.
+pub fn step(directory: usize, name: &[u8]) -> Option<usize> {
+    let directory = numbered(directory)?;
+    nodes().iter().position(|node| directory.child(node) == Some(name) && node.is_there())
+}
+
+/// The directory that a device or directory is in, unless it is `/dev`.
+pub fn above(number: usize) -> Option<usize> {
+    let node = numbered(number)?;
+    nodes().iter().position(|directory| directory.is_directory() && directory.child(node).is_some())
 }
 
 /// The device or directory that a path names, relative to `base`. An absolute path
@@ -309,7 +331,7 @@ fn find(path: &[u8], base: Option<&Node>) -> Option<&'static Node> {
     }
     for part in parts {
         if part == b".." {
-            NODES.iter().find(|node| node.is_directory() && node.name == name).filter(|_| length != 0)?;
+            nodes().iter().find(|node| node.is_directory() && node.name == name).filter(|_| length != 0)?;
             while length != 0 && top != Some(name) {
                 length -= 1;
                 let letter = name.get_mut(length)?;
@@ -332,14 +354,14 @@ fn find(path: &[u8], base: Option<&Node>) -> Option<&'static Node> {
     }
     // Only a directory can have a slash after its name.
     let slash = matches!(path, [.., b'/'] | [.., b'/', b'.']);
-    NODES.iter().find(|node| node.name == name && (node.is_directory() || !slash))
+    nodes().iter().find(|node| node.name == name && (node.is_directory() || !slash))
 }
 
 /// The device an open descriptor stands for. A descriptor of the terminal
 /// does not record the name it was opened by.
 pub fn of_descriptor(state: u32) -> Option<&'static Node> {
     if let Some(number) = event_files::named_device(state) {
-        return NODES.get(number);
+        return nodes().get(number);
     }
     let kind = match event_files::input_device(state) {
         Some(device) => INPUT | device as u32,
@@ -353,7 +375,7 @@ pub fn of_descriptor(state: u32) -> Option<&'static Node> {
         None if fd_table::is_terminal(state) => TERMINAL,
         None => state & 0x7f,
     };
-    NODES.iter().find(|node| node.state == kind)
+    nodes().iter().find(|node| node.state == kind)
 }
 
 /// The row of a file of the disk, whatever the caller's root is.
@@ -420,6 +442,12 @@ pub fn way_out(number: usize, path: &[u8]) -> Option<(u64, usize)> {
 /// open directory. Any other path, an unreadable one included, is left to the
 /// file system.
 pub fn lookup(dirfd: i32, path: u64) -> Option<&'static Node> {
+    if super::view::is_private() {
+        return match super::view::lookup(dirfd, path, FLAG_FOLLOW_FINAL) {
+            Ok(Place::Devices(number)) => numbered(number),
+            _ => None,
+        };
+    }
     let mut bytes = [0u8; LONGEST];
     let mut readable = 0;
     let mut base = None;
@@ -541,6 +569,10 @@ mod tests {
 
     #[test]
     fn directories_have_names_and_entries() {
+        assert_eq!(numbered(ROOT), root());
+        let input = step(ROOT, b"input").unwrap();
+        assert_eq!((above(input), above(ROOT)), (Some(ROOT), None));
+        assert_eq!((step(ROOT, b"null"), step(ROOT, b"input/event0"), step(input, b"null")), (Some(0), None, None));
         let state = |path: &[u8], base| find(path, base).map(|node| node.state);
         let input = find(b"/dev/input", None);
         assert_eq!(input.map(Node::mode), Some(0o040755));
@@ -562,7 +594,7 @@ mod tests {
 
         let names = |path: &[u8]| -> Vec<&'static [u8]> {
             let directory = find(path, None).unwrap();
-            NODES.iter().filter_map(|node| directory.child(node)).collect()
+            nodes().iter().filter_map(|node| directory.child(node)).collect()
         };
         assert_eq!(names(b"/dev/dri"), [&b"card0"[..], b"renderD128"]);
         assert_eq!(names(b"/dev/input").len(), DEVICES);
@@ -575,7 +607,7 @@ mod tests {
 
     #[test]
     fn descriptors_lead_back_to_their_device() {
-        for (index, node) in NODES.iter().take(5).enumerate() {
+        for (index, node) in nodes().iter().take(5).enumerate() {
             assert_eq!(fd_table::device_index(node.state | 0x80), Some(index as u32));
             assert_eq!(of_descriptor(node.state | 0x80), Some(node));
         }

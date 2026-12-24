@@ -54,7 +54,7 @@ The kernel handles utime, utimes, futimesat and utimensat. It validates both
 timestamps before updating a snapshot row, samples the clock once for
 current times and ctime, and marks changes for the next save.
 
-`chroot` gives a process another root ([docs/PROGRAMS.md](docs/PROGRAMS.md)). The kernel validates capability-gated pivot_root, umount2, swapon, swapoff and acct requests, plus syslog action/buffer arguments. The capability-gated vhangup syscall revokes the caller's controlling terminal and signals its foreground group. There is no mount backend or kernel log content yet.
+`chroot` gives a process another root ([docs/PROGRAMS.md](docs/PROGRAMS.md)). A process can have its own view of the files, which it changes with `mount`, `umount2` and `pivot_root`. The kernel validates capability-gated swapon, swapoff and acct requests, plus syslog action/buffer arguments. The capability-gated vhangup syscall revokes the caller's controlling terminal and signals its foreground group. There is no kernel log content yet.
 
 `capget(2)` and `capset(2)` handle the effective, permitted and inheritable sets
 with the v3 header: the version-only probe, the mask of capabilities 0–40 and the
@@ -509,9 +509,8 @@ Still missing: showing pictures with it, and NVIDIA's libraries for programs.
 ### 8. Steam and Proton
 
 Steam and Proton start programs in a container (`bwrap`), which sees other files than the rest
-of the system. Everything in `/dev/shm` exists only in memory, as a container's own root has to.
-Missing: a list of mounts for each group of processes, with `mount`, `umount2` and `pivot_root`;
-then Steam and Proton themselves.
+of the system. That works ([docs/PROGRAMS.md](docs/PROGRAMS.md)). Missing: Steam and Proton
+themselves.
 
 **Test:** Steam starts and a Proton test game reaches its menu.
 

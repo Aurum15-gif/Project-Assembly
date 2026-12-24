@@ -47,6 +47,9 @@ pub fn behind_link(dirfd: i32, path: u64) -> Option<Result<Target, i64>> {
     const KIND: u64 = 56;
     const LINK: u32 = 7;
     const MOST_LINKS: usize = 40;
+    if super::view::is_private() {
+        return None; // Such links are followed at once there.
+    }
     // SAFETY: the disk's paths check the caller's memory.
     let mut row = unsafe { ext4_path::metadata_target(dirfd, path, false, false) }.ok()??;
     for _ in 0..MOST_LINKS {

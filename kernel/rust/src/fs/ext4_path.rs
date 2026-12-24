@@ -2,18 +2,20 @@
 //! the process root before any I/O. Only private storage crosses roots.
 
 use super::ext4_lookup::{
-    ext4_namespace_lookup, FLAG_FOLLOW_FINAL, FLAG_REAL_IDS, FLAG_SEARCH_PERMISSION, NAME_MAX, PATH_MAX,
+    ext4_lookup_until, ext4_namespace_lookup, Stops, FLAG_FOLLOW_FINAL, FLAG_REAL_IDS, FLAG_SEARCH_PERMISSION, NAME_MAX,
 };
+pub(crate) use super::ext4_lookup::PATH_MAX;
 use super::ext4_mutation::{
     check_directory, ext4_create_name, ext4_create_name_length, ext4_create_trailing,
     ext4_path_scratch,
 };
 use super::ext4_permissions::ext4_node_permission;
-use super::ext4_rows::{r32, r64, NAMESPACE_COUNT, NAMESPACE_NODES};
+use super::ext4_rows::{node, r32, r64, row_index, KIND_DIRECTORY, NAMESPACE_COUNT, NAMESPACE_NODES};
+use crate::mm::user_memory::FileSet;
 use crate::storage::{ext4_namespace, kernel_user_ext4_files};
 use super::ext4_user::with_kernel_root;
 use crate::elf64::plan_query::user_readable_span;
-use crate::syscall::{fd_table, places::{self, Place}};
+use crate::syscall::{fd_table, places::{self, Place}, view};
 
 pub(crate) const AT_FDCWD: i32 = -100;
 pub(super) const PARENT: u32 = 2;
@@ -64,6 +66,75 @@ pub(super) unsafe fn copy_user_path(address: u64, dest: &mut [u8; PATH_MAX]) -> 
 /// The row of the disk's root directory.
 pub(crate) fn top() -> u64 {
     address!(ext4_namespace, *const u8) as u64 + NAMESPACE_NODES
+}
+
+/// The directory that a row is in, unless it is the highest one.
+pub(crate) fn parent(row: u64) -> Option<u64> {
+    if row == 0 || row == top() {
+        return None;
+    }
+    // SAFETY: only system calls ask, about a row that something holds.
+    Some(unsafe { r64(row + node::PARENT) }).filter(|&parent| parent != row && parent != 0)
+}
+
+pub(crate) fn is_directory(row: u64) -> bool {
+    // SAFETY: as above.
+    unsafe { r32(row + node::KIND) == KIND_DIRECTORY }
+}
+
+pub(crate) fn is_socket(row: u64) -> bool {
+    const SOCKET: u32 = 6;
+    // SAFETY: as above.
+    unsafe { r32(row + node::KIND) == SOCKET }
+}
+
+pub(crate) fn is_in(rows: &FileSet, row: u64) -> bool {
+    row_index(top(), row).is_some_and(|index| rows.has(index))
+}
+
+pub(crate) fn put_in(rows: &mut FileSet, row: u64) {
+    if let Some(index) = row_index(top(), row) {
+        rows.add(index);
+    }
+}
+
+/// Copy a path of the caller to the kernel's buffer.
+///
+/// # Safety
+/// As for `resolve`. Nothing else uses the buffer while this borrow lives.
+pub(crate) unsafe fn copy_path(address: u64) -> Result<&'static mut [u8; PATH_MAX], i64> {
+    // SAFETY: guaranteed by the caller.
+    unsafe {
+        let path = &mut *address!(ext4_path_buffer, *mut [u8; PATH_MAX]);
+        copy_user_path(address, path)?;
+        Ok(path)
+    }
+}
+
+/// Follow the rest of a path on the disk from a directory, to its end or a stop. What
+/// is left is put at the start of `path`.
+///
+/// # Safety
+/// As for `resolve`. The path ends with a NUL after `begin`.
+pub(crate) unsafe fn walk_disk(
+    path: &mut [u8; PATH_MAX], begin: usize, from: u64, flags: u32, stops: &mut Stops,
+) -> Result<u64, i64> {
+    let ns = address!(ext4_namespace, *const u8) as u64;
+    let scratch = address!(ext4_path_scratch, *mut u8) as u64;
+    #[cfg(target_os = "none")]
+    let callback = address!(search_permission, u64);
+    #[cfg(not(target_os = "none"))]
+    let callback = search_permission as *const () as u64;
+    let walk = flags & (FLAG_FOLLOW_FINAL | FLAG_REAL_IDS) | FLAG_SEARCH_PERMISSION;
+    let mut row = 0u64;
+    let path = path.as_mut_ptr() as u64;
+    // SAFETY: as in `resolve_with`.
+    let status = unsafe {
+        with_kernel_root(|| {
+            ext4_lookup_until(stops, ns, from, path + begin as u64, walk, scratch, &raw mut row as u64, callback, path)
+        })
+    };
+    if status == 0 { Ok(row) } else { Err(-i64::from(status)) }
 }
 
 /// The row of the caller's root directory, if that is on the disk.
@@ -191,7 +262,16 @@ unsafe extern "sysv64" fn search_permission(row: u64, requested: u32, real_ids: 
 /// descriptor table, pinned snapshot and private path buffers.
 pub(crate) unsafe fn resolve(address: u64, dirfd: i32, flags: u32) -> Result<u64, i64> {
     // SAFETY: forwarded caller contract.
-    unsafe { resolve_with(dirfd, flags, None, |path| copy_user_path(address, path)) }
+    unsafe {
+        if flags & PARENT == 0 && view::is_private() {
+            return match view::lookup(dirfd, address, flags & (FLAG_FOLLOW_FINAL | FLAG_REAL_IDS))? {
+                Place::Disk(0) => Ok(top()),
+                Place::Disk(row) => Ok(row),
+                _ => Err(ENOENT),
+            };
+        }
+        resolve_with(dirfd, flags, None, |path| copy_user_path(address, path))
+    }
 }
 
 /// Resolve a path in kernel memory.
@@ -208,7 +288,6 @@ pub(crate) unsafe fn resolve_kernel(name: &[u8], dirfd: i32, follow: bool) -> Re
 ///
 /// # Safety
 /// As for `resolve`.
-#[cfg(target_os = "none")]
 pub(crate) unsafe fn resolve_from_top(name: &[u8]) -> Result<u64, i64> {
     // SAFETY: forwarded caller contract.
     unsafe { resolve_with(AT_FDCWD, FLAG_FOLLOW_FINAL, Some(top()), |path| store_name(name, path)) }
@@ -269,14 +348,16 @@ unsafe fn resolve_with(
 
     // SAFETY: the serialized syscall is the only writer of these private
     // buffers. Access to user bytes ends here, before any root handoff.
-    let (start, root) = unsafe {
+    let on_disk = unsafe {
         let path = &mut *buffer;
         let length = copy(path)?;
         if mode.read_volatile() == 0 || r32(ns + NAMESPACE_COUNT) == 0 {
             return Err(ENOENT);
         }
+        let is_private = from.is_none() && view::is_private();
         let (start, skipped) = match from {
             Some(row) => (row, 0),
+            None if is_private => (0, 0),
             None => start_directory(path.get(..length).ok_or(ENAMETOOLONG)?, dirfd)?,
         };
         let length = shorten(path, length, skipped);
@@ -286,7 +367,7 @@ unsafe fn resolve_with(
         }
         // A path that comes here although the caller's root is in `/proc` began
         // outside of it.
-        (start, from.or_else(own_top).unwrap_or(0))
+        if is_private { None } else { Some((start, from.or_else(own_top).unwrap_or(0))) }
     };
 
     #[cfg(target_os = "none")]
@@ -296,10 +377,14 @@ unsafe fn resolve_with(
     let mut row = 0u64;
     // SAFETY: arguments now name distinct kernel buffers, a pinned start
     // row and the search callback. The walker checks row bounds and type.
-    let status = unsafe {
+    let status = if let Some((start, root)) = on_disk { unsafe {
         with_kernel_root(|| ext4_namespace_lookup(
             ns, start, buffer as u64, walk, scratch, core::ptr::addr_of_mut!(row) as u64, callback, root,
         ))
+    } } else {
+        // SAFETY: nothing else uses the buffer.
+        row = view::follow(unsafe { &mut *buffer }, dirfd, walk & (FLAG_FOLLOW_FINAL | FLAG_REAL_IDS))?;
+        0
     };
     if status != 0 {
         return Err(-i64::from(status));
