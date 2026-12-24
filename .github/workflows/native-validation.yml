@@ -289,7 +289,11 @@ jobs:
         run: |
           image="$(realpath "${PA_DEBIAN_IMAGE:-.debian-fixture/nvme-ext4-debian.img}")"
           devices=()
-          if [[ -e /dev/kvm ]]; then devices=(--device /dev/kvm); fi
+          sudo modprobe udmabuf || true
+          ls -l /dev/udmabuf || true
+          for device in /dev/kvm /dev/udmabuf; do
+            if [[ -e "$device" ]]; then devices+=(--device "$device"); fi
+          done
           docker run --rm "${devices[@]}" -v "$PWD:$PWD" -v "$image:$image:ro" -w "$PWD" ubuntu:26.04 bash -ec '
             apt-get update -q
             DEBIAN_FRONTEND=noninteractive apt-get install -qy --no-install-recommends python3 openssl qemu-system-x86 \

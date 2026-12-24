@@ -294,7 +294,7 @@ done
 for way in '' sw; do
     MESA_VK_WSI_DEBUG=$way WAYLAND_DISPLAY=card WAYLAND_DEBUG=1 timeout 20 vkcube-wayland --c 100 > program-log 2>&1
     echo "$way: result $?, $(grep -c 'wl_surface.*commit' program-log) frames"
-    grep -v 'wl_registry\|wl_callback\|damage\|commit\|attach\|delete_id\|modifier(' program-log | tail -n 50
+    grep -v 'wl_drm\|wl_registry\|wl_callback\|damage\|commit\|attach\|delete_id\|modifier(' program-log | tail -n 50
     grep -m 5 'attach' program-log
 done
 kill $!
