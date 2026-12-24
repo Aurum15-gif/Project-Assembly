@@ -248,26 +248,27 @@ MOZ_ENABLE_WAYLAND=1 firefox-esr "$(cat /tmp/page)"
 echo "the browser ended with $?"
 WINDOW
 # A second desktop without a screen draws with the graphics card, through Mesa. A program
-# shows its frames there, and is told after each one when to draw the next. The shell of
-# the first desktop shows nothing when there is no keyboard.
+# does too, and hands its frames over as buffers of the card (dma-buf). It is told after
+# each frame when to draw the next.
 cat > "$CONTENT/etc/graphics-check" <<'GRAPHICS'
 export XDG_RUNTIME_DIR=/tmp/graphics
 mkdir -m 700 $XDG_RUNTIME_DIR
 cd $XDG_RUNTIME_DIR
-weston --backend=headless-backend.so --use-gl --shell=fullscreen-shell.so --socket=card > desktop-log 2>&1 &
+weston --backend=headless-backend.so --use-gl --shell=desktop-shell.so --socket=card > desktop-log 2>&1 &
 for second in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
     test -S card && break
     sleep 1
 done
-WAYLAND_DISPLAY=card WAYLAND_DEBUG=1 timeout 5 weston-simple-shm > program-log 2>&1
+WAYLAND_DISPLAY=card WAYLAND_DEBUG=1 timeout 8 weston-simple-egl > program-log 2>&1
 kill $!
 frames=$(grep -c 'wl_callback.*done' program-log)
 echo "$frames frames"
-grep 'GL renderer: virgl' desktop-log && test $frames -ge 30 && exit
+grep -m 1 'create_immed(\|create_prime_buffer(' program-log && grep 'GL renderer: virgl' desktop-log \
+    && test $frames -ge 30 && exit
 ls -l /dev/dri
 id
 grep -v '^ .*GL_' desktop-log
-tail -n 20 program-log
+head -n 60 program-log
 exit 1
 GRAPHICS
 # Discord starts in place of Firefox and gets to its login screen. Its own list of pages

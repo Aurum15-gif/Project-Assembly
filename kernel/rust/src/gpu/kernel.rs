@@ -234,6 +234,15 @@ impl Machine for Hardware {
         let (_, hz, _) = crate::syscall::clock_entry::clock_snapshot();
         !crate::process::kernel::wait_for(Some(time / 1_000_000_000 * hz))
     }
+
+    fn share(&mut self, buffer: usize, flags: u32) -> i64 {
+        crate::syscall::event_files::share_drawing(buffer, flags)
+    }
+
+    fn shared(&self, fd: u32) -> Option<usize> {
+        let state = crate::syscall::fd_table::kernel_user_fd_state_impl(u64::from(fd));
+        crate::syscall::event_files::drawing(state)
+    }
 }
 
 /// An ioctl on an open file of the card.

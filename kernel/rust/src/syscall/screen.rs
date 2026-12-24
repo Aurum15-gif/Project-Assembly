@@ -87,7 +87,7 @@ pub trait Machine: User {
     /// Nanoseconds since the start.
     fn time(&self) -> u64;
     /// A new descriptor that stands for a buffer, or an error.
-    fn share(&mut self, buffer: usize, close_on_exec: bool) -> i64;
+    fn share(&mut self, buffer: usize, flags: u32) -> i64;
     /// The buffer that a descriptor stands for.
     fn shared(&self, fd: u32) -> Option<usize>;
 }
@@ -99,7 +99,7 @@ struct Buffer {
     start: u64,
     /// Zero if there is no buffer.
     bytes: u64,
-    files: u32,
+    files: u64,
     shared: u32,
 }
 
@@ -144,7 +144,7 @@ pub struct Card {
     /// Whether a program switched the screen off: 0 is on.
     power: u64,
     /// The open files that asked to see every plane, one bit each.
-    all_planes: u32,
+    all_planes: u64,
 }
 
 impl Card {
@@ -193,8 +193,8 @@ impl Card {
         self.events = kept;
     }
 
-    fn bit(file: usize) -> u32 {
-        1u32.checked_shl(file as u32).unwrap_or(0)
+    fn bit(file: usize) -> u64 {
+        1u64.checked_shl(file as u32).unwrap_or(0)
     }
 
     pub fn has_event(&self, file: usize) -> bool {
@@ -615,14 +615,12 @@ impl Card {
             },
             // A descriptor for a buffer, and a handle for a descriptor.
             0x2D => {
-                const WRITABLE: u32 = 2;
-                const CLOSE_ON_EXEC: u32 = 0x80000;
                 let flags = args.word(4);
-                if flags & !(WRITABLE | CLOSE_ON_EXEC) != 0 {
+                if flags & !(drm::WRITABLE | drm::CLOSE_ON_EXEC) != 0 {
                     return Err(EINVAL);
                 }
                 let index = self.handle(file, args.word(0))?;
-                let fd = machine.share(index, flags & CLOSE_ON_EXEC != 0);
+                let fd = machine.share(index, flags & drm::CLOSE_ON_EXEC);
                 if fd < 0 {
                     return Err(fd);
                 }
@@ -913,8 +911,8 @@ pub mod kernel {
             crate::syscall::adjtimex::elapsed_nanoseconds(base, hz)
         }
 
-        fn share(&mut self, buffer: usize, close_on_exec: bool) -> i64 {
-            crate::syscall::event_files::share_buffer(buffer, close_on_exec)
+        fn share(&mut self, buffer: usize, flags: u32) -> i64 {
+            crate::syscall::event_files::share_buffer(buffer, flags)
         }
 
         fn shared(&self, fd: u32) -> Option<usize> {
@@ -985,7 +983,7 @@ mod tests {
         fn time(&self) -> u64 {
             3_000_005_000
         }
-        fn share(&mut self, buffer: usize, _: bool) -> i64 {
+        fn share(&mut self, buffer: usize, _: u32) -> i64 {
             self.shared.push(buffer);
             9 + self.shared.len() as i64
         }

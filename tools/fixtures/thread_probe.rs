@@ -1142,6 +1142,8 @@ fn paint_with(red: u32, blue: u32, expected: u32) {
         require(unsafe { pixels.add(index).read_volatile() } == expected, 13);
     }
 
+    share(c"/dev/dri/renderD128", file, handle, BYTES, expected);
+
     // The memory stays until it is not mapped any more.
     card(file, 0x09, &mut [handle, 0], 14);
     // SAFETY: as above.
@@ -1202,7 +1204,7 @@ fn draw() -> ! {
             }
         }
         if index == 1 {
-            share(file, handle, bytes, 0xFF0000);
+            share(c"/dev/dri/card0", file, handle, bytes, 0xFF0000);
         }
         let mut description = [0, width, height, pitch, 32, 24, handle];
         card(file, 0xAE, &mut description, 217);
@@ -1238,9 +1240,9 @@ fn draw() -> ! {
     exit(0)
 }
 
-/// Hand a buffer to another open file of the card through a descriptor, and find
+/// Hand a buffer to another open file of a card through a descriptor, and find
 /// its first pixel there.
-fn share(file: u64, handle: u32, bytes: u32, color: u32) {
+fn share(name: &core::ffi::CStr, file: u64, handle: u32, bytes: u32, color: u32) {
     const READ_ONLY: u64 = 1;
     const SHARED: u64 = 1;
     let mut export = [handle, 0x80002, 0];
@@ -1249,7 +1251,7 @@ fn share(file: u64, handle: u32, bytes: u32, color: u32) {
     let mut again = [0, 0, export[2]];
     card(file, 0x2E, &mut again, 231);
     require(again[0] == handle, 232);
-    let other = call(OPEN, [c"/dev/dri/card0".as_ptr() as u64, 2, 0, 0, 0, 0]);
+    let other = call(OPEN, [name.as_ptr() as u64, 2, 0, 0, 0, 0]);
     require(other > 2, 233);
     card(other as u64, 0x2E, &mut [0, 0, export[2]], 234);
     let address = call(MMAP, [0, u64::from(bytes), READ_ONLY, SHARED, fd, 0]);

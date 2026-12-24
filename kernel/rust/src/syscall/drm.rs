@@ -4,6 +4,10 @@
 pub const EFAULT: i64 = -14;
 pub const ENOTTY: i64 = -25;
 
+/// Flags of a new descriptor for a buffer.
+pub const WRITABLE: u32 = 2;
+pub const CLOSE_ON_EXEC: u32 = 0x80000;
+
 /// The memory of the program that makes a request.
 pub trait User {
     fn load(&self, address: u64, bytes: &mut [u8]) -> Option<()>;

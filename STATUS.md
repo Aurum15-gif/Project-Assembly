@@ -490,8 +490,9 @@ microphone, sound and calls have not been tried.
 The kernel starts QEMU's virtio graphics card, and programs draw with it through
 `/dev/dri/renderD128` ([docs/GRAPHICS.md](docs/GRAPHICS.md)). `make busybox-test` lets it
 fill pictures in the language of its OpenGL and checks every pixel. Debian's Mesa finds the
-card and draws with it (`make debian-test`). Desktops cannot bring that to the screen yet: that needs
-descriptors for buffers and finished work.
+card and draws with it, and a desktop shows what programs in its windows have drawn, without
+a copy (`make debian-test`). It cannot bring that to the screen yet, because the screen is still
+the firmware's and does not take buffers of the card. Descriptors for finished work are missing too.
 
 virtio-gpu Venus in QEMU, then NVIDIA's open kernel modules ported for the GTX
 1660 SUPER. **Test:** `vkcube` renders and Mesa reports a hardware device.
