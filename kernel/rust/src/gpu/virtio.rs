@@ -220,11 +220,12 @@ pub fn read_offer(answer: &Message) -> Option<Offer> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pci_info::PciRegisters;
+    use crate::pci_info::{PciIdentity, PciRegisters};
 
     const CARD: PciGraphics = PciGraphics {
         registers: PciRegisters { base: 0, bytes: 0x4000, bus: 0, device: 0, function: 0, reserved: [0; 5] },
         common: 0, own: 0x2000, notice: 0x3000, notice_step: 4,
+        identity: PciIdentity { vendor_device: 0, class_revision: 0, subsystem: 0 },
     };
 
     /// A card that remembers what is written, except for what it decides itself.

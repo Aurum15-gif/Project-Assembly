@@ -6,6 +6,7 @@ import argparse
 import bisect
 import calendar
 import collections
+import contextlib
 import hashlib
 import http.server
 import json
@@ -30,6 +31,7 @@ from qemu_boot_test import (
 )
 from qemu_busybox_test import heard_frames, is_frame, sound_fault
 from usb_microphone import Microphone
+from virtual_screen import VirtualScreen
 
 ROOT = Path(__file__).resolve().parents[1]
 IMAGE_SIZE = 3 * 1024 * 1024 * 1024
@@ -122,6 +124,9 @@ DOWNLOAD = (
     " && curl -sS -m 100 --cacert certificate --data-binary @file https://10.0.2.2:{secret}/file"
     " && printf 'PA_DEBIAN_%s\\n' DOWNLOAD\n"
 )
+
+# A desktop draws with the graphics card, and not with the processor.
+GRAPHICS = b"sh /etc/graphics-check && printf 'PA_DEBIAN_%s\\n' GRAPHICS\n"
 
 CHROMIUM = b"sh /etc/chromium-check && printf 'PA_DEBIAN_%s\\n' CHROMIUM\n"
 
@@ -489,14 +494,19 @@ def run(args: argparse.Namespace) -> str:
         command += Microphone.arguments(directory / "microphone")
         monitor = directory / "monitor"
         command[command.index("-monitor") + 1] = f"unix:{monitor},server=on,wait=off"
+        screen = contextlib.nullcontext()
+        if args.graphics:
+            command[command.index("-display") + 1] = "sdl,gl=on"
+            command += ["-vga", "none", "-device", "virtio-vga-gl"]
+            screen = VirtualScreen(args.stderr_log.with_suffix(".screen.log"))
         session = LoginSession()
         # A certificate made later would not be valid yet if the guest's clock is a little behind.
         servers = start_file_servers(directory)
         with (args.serial_log.open("wb") as serial, args.stderr_log.open("wb") as stderr,
-              Microphone(directory / "microphone")):
+              Microphone(directory / "microphone"), screen):
             process = subprocess.Popen(
                 command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr,
-                start_new_session=True,
+                start_new_session=True, env={**os.environ, **screen.environment} if args.graphics else None,
             )
             try:
                 assert process.stdin is not None and process.stdout is not None
@@ -563,6 +573,10 @@ def run(args: argparse.Namespace) -> str:
                         print(f"No window: {fault}")
                         show_window_log()
                         return "NO_WINDOW"
+                    if args.graphics:
+                        drew = answers(GRAPHICS, [b"PA_DEBIAN_GRAPHICS"], 60)
+                        print(last_lines(args.serial_log, 6))
+                        return "READY" if drew else "NO_GRAPHICS"
                     for order, request, answer in (
                         ("device_add usb-mouse,bus=usb.0,id=later", PLUGGED_IN, b"PA_DEBIAN_PLUGGED_IN"),
                         ("device_del later", PULLED_OUT, b"PA_DEBIAN_PULLED_OUT"),
@@ -695,6 +709,8 @@ def main() -> int:
     parser.add_argument("--serial-log", type=Path, default=ROOT / "build/debian-test.serial.log")
     parser.add_argument("--stderr-log", type=Path, default=ROOT / "build/debian-test.qemu.stderr.log")
     parser.add_argument("--timeout", type=float, default=180)
+    parser.add_argument("--graphics", action="store_true",
+                        help="only look whether programs draw with a graphics card")
     parser.add_argument("--page-timeout", type=float, default=300, help="how long Firefox may take")
     args = parser.parse_args()
     try:

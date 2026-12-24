@@ -94,6 +94,17 @@ pub struct PciGraphics {
     /// of two queues.
     pub notice: u32,
     pub notice_step: u32,
+    pub identity: PciIdentity,
+}
+
+/// What a card is, in the form of its configuration space: the higher half of the first
+/// and the last is the device, and the lower half the vendor.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PciIdentity {
+    pub vendor_device: u32,
+    pub class_revision: u32,
+    pub subsystem: u32,
 }
 
 const _: () = {

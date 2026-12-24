@@ -242,7 +242,7 @@ jobs:
           fetch-depth: 2
 
       - name: Install native toolchain and VM firmware
-        run: sudo env APT_ACQUIRE_TIMEOUT=30 tools/bootstrap_toolchain.sh --apply
+        run: sudo env APT_ACQUIRE_TIMEOUT=30 BOOTSTRAP_INCLUDE_GRAPHICS=1 tools/bootstrap_toolchain.sh --apply
 
       - name: Get the kernel that this run built
         uses: actions/download-artifact@v4
@@ -278,6 +278,8 @@ jobs:
             fi
           fi
           python3 tools/qemu_debian_test.py --image "$PA_DEBIAN_IMAGE" --timeout 180
+          python3 tools/qemu_debian_test.py --image "$PA_DEBIAN_IMAGE" --timeout 180 --graphics \
+            --serial-log build/debian-graphics.serial.log --stderr-log build/debian-graphics.qemu.stderr.log
 
       - name: Keep the logs
         if: always()
@@ -287,6 +289,7 @@ jobs:
           path: |
             build/debian-test.serial.log
             build/debian-test.qemu.stderr.log
+            build/debian-graphics.*.log
           if-no-files-found: ignore
           retention-days: 1
 

@@ -15,6 +15,7 @@ use super::places::{self, Place};
 use super::sound::Way;
 use super::{event_files, plan_query};
 use crate::namespaces::{self, Network};
+use crate::pci_info::{PciGraphics, PciIdentity, PciRegisters};
 
 const ENOENT: i64 = -2;
 const ENOTDIR: i64 = -20;
@@ -59,10 +60,26 @@ pub(super) enum Text {
     SoundNumber(u8),
     SoundKind,
     Zero,
+    /// About the graphics card that draws for programs.
+    Graphics(Fact),
+    Render,
+    RenderNumber,
     /// One of the kernel's limits.
     Limit(u32),
     /// A file of `proc_files`.
     Process,
+}
+
+/// What a file tells about the graphics card.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Fact {
+    All,
+    Vendor,
+    Device,
+    BoardVendor,
+    Board,
+    Revision,
+    Class,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,7 +95,7 @@ pub(super) enum Body {
 #[derive(Clone, Copy)]
 struct Item {
     /// The row of the directory that has it.
-    parent: u8,
+    parent: u16,
     /// Padded with NULs. A pointer here would need an absolute relocation.
     name: [u8; NAME_BYTES],
     body: Body,
@@ -91,7 +108,7 @@ const fn item(parent: usize, short: &[u8], body: Body) -> Item {
         name[index] = short[index];
         index += 1;
     }
-    Item { parent: parent as u8, name, body }
+    Item { parent: parent as u16, name, body }
 }
 
 /// As `item`, with a number below 100 at the end of the name.
@@ -151,8 +168,14 @@ const MICROPHONE: usize = SPEAKER + 19;
 const MICROPHONE_MINOR: u8 = 24;
 /// `/proc/sys`.
 const PROC_SYS: usize = MICROPHONE + 8;
-const ITEMS: usize = PROC_SYS + 6;
-const _: () = assert!(ITEMS <= u8::MAX as usize);
+/// The rows of the graphics card that draws for programs. All are there only with it.
+const BUS_PCI: usize = PROC_SYS + 6;
+const PCI: usize = BUS_PCI + 2;
+const GRAPHICS: usize = BUS_PCI + 3;
+const RENDER: usize = BUS_PCI + 5;
+/// The link to the card that is named like it.
+const GRAPHICS_LINK: usize = BUS_PCI + 6;
+const ITEMS: usize = BUS_PCI + 21;
 
 const fn table() -> [Item; ITEMS] {
     use Body::{Directory, File};
@@ -256,7 +279,63 @@ const fn table() -> [Item; ITEMS] {
     items[next + 2] = item(next + 1, b"max_user_watches", File(Text::Limit(inotify::WATCHES as u32)));
     items[next + 3] = item(next + 1, b"max_user_instances", File(Text::Limit(inotify::INSTANCES as u32)));
     items[next + 4] = item(next + 1, b"max_queued_events", File(Text::Limit(inotify::MOST_EVENTS as u32)));
+
+    // The name of the card is its place on the bus, which only the running computer knows.
+    items[BUS_PCI] = item(BUS, b"pci", Directory);
+    items[BUS_PCI + 1] = item(BUS_PCI, b"devices", Directory);
+    items[PCI] = item(ALL_DEVICES, b"pci0000:00", Directory);
+    items[GRAPHICS] = item(PCI, b"0000:00:00.0", Directory);
+    items[GRAPHICS + 1] = item(GRAPHICS, b"drm", Directory);
+    items[RENDER] = item(GRAPHICS + 1, b"renderD128", Directory);
+    items[GRAPHICS_LINK] = item(BUS_PCI + 1, b"0000:00:00.0", link(GRAPHICS));
+    let next = GRAPHICS_LINK + 1;
+    items[next] = item(GRAPHICS, b"uevent", File(Text::Graphics(Fact::All)));
+    items[next + 1] = item(GRAPHICS, b"vendor", File(Text::Graphics(Fact::Vendor)));
+    items[next + 2] = item(GRAPHICS, b"device", File(Text::Graphics(Fact::Device)));
+    items[next + 3] = item(GRAPHICS, b"subsystem_vendor", File(Text::Graphics(Fact::BoardVendor)));
+    items[next + 4] = item(GRAPHICS, b"subsystem_device", File(Text::Graphics(Fact::Board)));
+    items[next + 5] = item(GRAPHICS, b"revision", File(Text::Graphics(Fact::Revision)));
+    items[next + 6] = item(GRAPHICS, b"class", File(Text::Graphics(Fact::Class)));
+    items[next + 7] = item(GRAPHICS, b"subsystem", link(BUS_PCI));
+    items[next + 8] = item(RENDER, b"uevent", File(Text::Render));
+    items[next + 9] = item(RENDER, b"dev", File(Text::RenderNumber));
+    items[next + 10] = item(RENDER, b"subsystem", link(CLASS_DRM));
+    items[next + 11] = item(RENDER, b"device", link(GRAPHICS));
+    items[next + 12] = item(CLASS_DRM, b"renderD128", link(RENDER));
+    items[next + 13] = item(DEV_CHAR, b"226:128", link(RENDER));
     items
+}
+
+/// What the running computer's graphics card is.
+#[derive(Clone, Copy)]
+struct Graphics {
+    /// Its place on the bus.
+    name: [u8; NAME_BYTES],
+    identity: PciIdentity,
+}
+
+static mut CARD_FACTS: Graphics = Graphics {
+    name: [0; NAME_BYTES], identity: PciIdentity { vendor_device: 0, class_revision: 0, subsystem: 0 },
+};
+
+/// Tell about the graphics card, which has started.
+pub fn set_graphics(card: &PciGraphics) {
+    let PciRegisters { bus, device, function, .. } = card.registers;
+    let mut line = Line::<NAME_BYTES>::EMPTY;
+    line.push(b"0000:");
+    line.push_padded(bus.into(), 16, 2);
+    line.push(b":");
+    line.push_padded(device.into(), 16, 2);
+    line.push(b".");
+    line.push_number(function.into(), 16);
+    let facts = Graphics { name: line.bytes, identity: card.identity };
+    // SAFETY: the start-up code runs alone.
+    unsafe { (address!(CARD_FACTS, *mut Graphics)).write(facts) }
+}
+
+fn graphics() -> &'static Graphics {
+    // SAFETY: only the start-up code changes it.
+    unsafe { &*address!(CARD_FACTS, *const Graphics) }
 }
 
 static TABLE: [Item; ITEMS] = table();
@@ -284,7 +363,11 @@ fn parent(row: usize) -> usize {
 }
 
 fn name(row: usize) -> &'static [u8] {
-    TABLE.get(row).and_then(|item| item.name.split(|&byte| byte == 0).next()).unwrap_or(&[])
+    let name = match row {
+        GRAPHICS | GRAPHICS_LINK if graphics().name != [0; NAME_BYTES] => Some(&graphics().name),
+        _ => TABLE.get(row).map(|item| &item.name),
+    };
+    name.and_then(|name| name.split(|&byte| byte == 0).next()).unwrap_or(&[])
 }
 
 /// The name of an entry in a directory.
@@ -441,6 +524,9 @@ fn file_text(text: Text, keyboard: bool) -> Line {
         }
         Text::Card => line.push(b"MAJOR=226\nMINOR=0\nDEVNAME=dri/card0\nDEVTYPE=drm_minor\n"),
         Text::CardNumber => line.push(b"226:0\n"),
+        Text::Render => line.push(b"MAJOR=226\nMINOR=128\nDEVNAME=dri/renderD128\nDEVTYPE=drm_minor\n"),
+        Text::RenderNumber => line.push(b"226:128\n"),
+        Text::Graphics(fact) => push_graphics(&mut line, fact, graphics()),
         Text::Input(_) => {
             // The bus and identity that EVIOCGID reports.
             line.push(b"PRODUCT=3/0/0/0\nNAME=\"");
@@ -506,6 +592,39 @@ fn file_text(text: Text, keyboard: bool) -> Line {
     line
 }
 
+fn push_graphics(line: &mut Line, fact: Fact, card: &Graphics) {
+    let PciIdentity { vendor_device, class_revision, subsystem } = card.identity;
+    let halves = |word: u32| [word & 0xFFFF, word >> 16].map(u64::from);
+    let ([vendor, device], [board_vendor, board]) = (halves(vendor_device), halves(subsystem));
+    let (value, digits) = match fact {
+        Fact::Vendor => (vendor, 4),
+        Fact::Device => (device, 4),
+        Fact::BoardVendor => (board_vendor, 4),
+        Fact::Board => (board, 4),
+        Fact::Revision => (u64::from(class_revision & 0xFF), 2),
+        Fact::Class => (u64::from(class_revision >> 8), 6),
+        Fact::All => {
+            line.push(b"PCI_CLASS=");
+            line.push_number(u64::from(class_revision >> 8), 16);
+            for (text, vendor, device) in [
+                (&b"\nPCI_ID="[..], vendor, device), (b"\nPCI_SUBSYS_ID=", board_vendor, board),
+            ] {
+                line.push(text);
+                line.push_padded(vendor, 16, 4);
+                line.push(b":");
+                line.push_padded(device, 16, 4);
+            }
+            line.push(b"\nPCI_SLOT_NAME=");
+            line.push(card.name.split(|&byte| byte == 0).next().unwrap_or(&[]));
+            line.push(b"\n");
+            return;
+        }
+    };
+    line.push(b"0x");
+    line.push_padded(value, 16, digits);
+    line.push(b"\n");
+}
+
 fn push_network(line: &mut Line) {
     #[cfg(target_os = "none")]
     let names = crate::net::kernel::lease().map(|lease| lease.name_servers);
@@ -565,7 +684,7 @@ fn push_way<const MOST: usize>(line: &mut Line<MOST>, target: usize) {
 fn is_description(row: usize) -> bool {
     matches!(
         body(row),
-        Some(Body::File(Text::FrameBuffer | Text::Card | Text::Input(_) | Text::Event(_)
+        Some(Body::File(Text::FrameBuffer | Text::Card | Text::Graphics(Fact::All) | Text::Render | Text::Input(_) | Text::Event(_)
             | Text::SoundCard | Text::SoundDevice(_)))
     )
 }
@@ -771,6 +890,7 @@ fn is_there(row: usize) -> bool {
     match row.checked_sub(INPUTS) {
         // Another network has nothing to tell.
         None if row == NETWORK => namespaces::own().network == Network::FIRST,
+        Some(_) if row >= BUS_PCI => event_files::has_render(),
         Some(_) if row >= PROC_SYS => true,
         Some(place) if row < CLASS_SOUND => event_files::is_keyboard(place / PER_INPUT).is_some(),
         Some(_) => row < SOUND_CARD || event_files::has_sound(way(row)),
@@ -1186,6 +1306,31 @@ mod tests {
         assert_eq!(news(row, b"change", false, 7, b"").unwrap().text(),
             &b"change@/devices/virtual/sound/card0\0ACTION=change\0DEVPATH=/devices/virtual/sound/card0\0SUBSYSTEM=sound\0SEQNUM=7\0"[..]);
         assert_eq!(TABLE.iter().skip(1).filter(|item| item.name[0] == 0).count(), 0);
+    }
+
+    #[test]
+    fn the_graphics_card_is_told() {
+        for path in [&b"/dev/char/226:128"[..], b"/class/drm/renderD128", b"/devices/pci0000:00/0000:00:00.0/drm/renderD128",
+            b"/bus/pci/devices/0000:00:00.0/drm/renderD128", b"/dev/char/226:128/device/drm/renderD128"]
+        {
+            assert_eq!(all(path, true), Some(Ok(RENDER)));
+        }
+        assert_eq!(all(b"/dev/char/226:128/device/subsystem", true), Some(Ok(BUS_PCI)));
+        let mut card = Graphics {
+            name: [0; NAME_BYTES],
+            identity: PciIdentity { vendor_device: 0x1050_1AF4, class_revision: 0x0300_0001, subsystem: 0x1100_1AF4 },
+        };
+        card.name[..12].copy_from_slice(b"0000:00:02.0");
+        let text = |fact| {
+            let mut line = Line::EMPTY;
+            push_graphics(&mut line, fact, &card);
+            line.text().to_vec()
+        };
+        assert_eq!([Fact::Vendor, Fact::Device, Fact::BoardVendor, Fact::Board].map(text),
+            [b"0x1af4\n", b"0x1050\n", b"0x1af4\n", b"0x1100\n"]);
+        assert_eq!((text(Fact::Revision), text(Fact::Class)), (b"0x01\n".to_vec(), b"0x030000\n".to_vec()));
+        assert_eq!(text(Fact::All),
+            b"PCI_CLASS=30000\nPCI_ID=1af4:1050\nPCI_SUBSYS_ID=1af4:1100\nPCI_SLOT_NAME=0000:00:02.0\n");
     }
 
     #[test]
