@@ -4,6 +4,7 @@
 //! The kernel passes the work on without looking at it. Each open file has a context of
 //! its own on the card. A buffer is memory that the program maps, and an object on
 //! the card with the same number; the card copies between the two when it is told to.
+//! A descriptor of a buffer gives it to other files, with the same handle.
 
 use super::requests::{Requests, MOST_PAGES};
 use super::virtio::{self, Offer, MOST_OFFERS};
@@ -14,7 +15,7 @@ pub const BUFFERS: usize = 1024;
 /// The largest buffer. Its pages are made at once, and nothing else runs meanwhile.
 const LARGEST: u64 = 128 << 20;
 /// How many files can be open, as each has a context.
-const FILES: usize = 64;
+pub const FILES: usize = 64;
 /// Programs map a buffer at its number times this.
 const MAP_STEP: u64 = 1 << 32;
 /// The longest description of a language.
@@ -50,6 +51,10 @@ pub trait Machine: User {
     fn announce(&mut self);
     /// Whether the program has waited for this many nanoseconds since its request.
     fn has_waited(&mut self, time: u64) -> bool;
+    /// A new descriptor that stands for a buffer, or an error.
+    fn share(&mut self, buffer: usize, flags: u32) -> i64;
+    /// The buffer that a descriptor stands for.
+    fn shared(&self, fd: u32) -> Option<usize>;
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -68,13 +73,25 @@ struct Buffer {
     bytes: u64,
     /// The last request that uses it.
     last: u64,
+    /// The open files that have a handle for it, one bit each.
+    files: u64,
+    /// How many descriptors stand for it.
+    shared: u32,
     memory: u16,
-    file: u8,
     state: State,
 }
 
 impl Buffer {
-    const FREE: Self = Self { bytes: 0, last: 0, memory: 0, file: 0, state: State::Free };
+    const FREE: Self = Self { bytes: 0, last: 0, files: 0, shared: 0, memory: 0, state: State::Free };
+}
+
+/// What a program maps a buffer through.
+#[derive(Clone, Copy)]
+pub enum Source {
+    /// An open file, which reaches every buffer that it has a handle for.
+    File(usize),
+    /// The descriptor of one buffer.
+    Buffer(usize),
 }
 
 /// The context of an open file.
@@ -200,19 +217,47 @@ impl Render {
             *context = Context::Dropped;
             self.has_dropped = true;
         }
-        for buffer in &mut self.buffers {
-            if buffer.state == State::Used && usize::from(buffer.file) == file {
-                buffer.state = State::Dropped;
-                self.has_dropped = true;
+        for index in 0..BUFFERS {
+            if self.find(file, index as u32 + 1).is_some() {
+                self.leave(index, |buffer| buffer.files &= !Self::bit(file));
             }
         }
         self.poll(machine);
     }
 
+    /// The last copy of a descriptor for a buffer is gone.
+    pub fn unshare(&mut self, index: usize, machine: &mut impl Machine) {
+        self.leave(index, |buffer| buffer.shared = buffer.shared.saturating_sub(1));
+        self.poll(machine);
+    }
+
+    /// Take away a use of a buffer. After the last one it is dropped.
+    fn leave(&mut self, index: usize, change: impl FnOnce(&mut Buffer)) {
+        let Some(buffer) = self.buffers.get_mut(index) else { return };
+        change(buffer);
+        if buffer.files == 0 && buffer.shared == 0 {
+            buffer.state = State::Dropped;
+            self.has_dropped = true;
+        }
+    }
+
+    pub fn buffer_size(&self, index: usize) -> u64 {
+        self.buffers.get(index).map_or(0, |buffer| buffer.bytes)
+    }
+
+    /// Whether the card still works on a buffer.
+    pub fn is_busy(&self, index: usize) -> bool {
+        self.buffers.get(index).is_some_and(|buffer| self.requests.is_pending(buffer.last))
+    }
+
+    fn bit(file: usize) -> u64 {
+        1u64.checked_shl(file as u32).unwrap_or(0)
+    }
+
     fn find(&self, file: usize, handle: u32) -> Option<usize> {
         let index = (handle as usize).checked_sub(1)?;
         self.buffers.get(index)
-            .is_some_and(|buffer| buffer.state == State::Used && usize::from(buffer.file) == file)
+            .is_some_and(|buffer| buffer.state == State::Used && buffer.files & Self::bit(file) != 0)
             .then_some(index)
     }
 
@@ -222,10 +267,12 @@ impl Render {
     }
 
     /// The memory that a program wants to map, and the place in it.
-    pub fn mapping(&self, file: usize, offset: u64, bytes: u64) -> Option<(u16, u64)> {
-        let index = self.find(file, (offset / MAP_STEP) as u32)?;
+    pub fn mapping(&self, source: Source, offset: u64, bytes: u64) -> Option<(u16, u64)> {
+        let (index, from) = match source {
+            Source::File(file) => (self.find(file, (offset / MAP_STEP) as u32)?, offset % MAP_STEP),
+            Source::Buffer(index) => (index, offset),
+        };
         let buffer = self.buffers.get(index)?;
-        let from = offset % MAP_STEP;
         (from.checked_add(bytes)? <= buffer.bytes).then_some((buffer.memory, from))
     }
 
@@ -269,12 +316,50 @@ impl Render {
                 args.texts([b"virtio_gpu", b"0", b"virtio GPU"], machine)?;
             }
             0x09 => {
-                self.buffer(file, args.word(0)).map_err(|_| EINVAL)?.1.state = State::Dropped;
-                self.has_dropped = true;
+                let index = self.find(file, args.word(0)).ok_or(EINVAL)?;
+                let is_last = self.buffers.get(index).is_some_and(|buffer| {
+                    buffer.files == Self::bit(file) && buffer.shared == 0
+                });
+                // Without the buffer itself, its number must not lead there any more.
+                let is_used = !is_last && self.contexts.get(file) == Some(&Context::Made);
+                if is_used && !self.send(&virtio::leave_buffer(Self::context(file), index as u32 + 1), &[], 0, None) {
+                    return Err(EAGAIN);
+                }
+                self.leave(index, |buffer| buffer.files &= !Self::bit(file));
                 self.tidy();
             }
-            // Nothing that the screen can do.
-            0x0C => args.put_long(8, 0),
+            // Buffers can become descriptors and the other way round, and nothing else.
+            0x0C => {
+                const DESCRIPTORS: u64 = 5;
+                args.put_long(8, if args.long(0) == DESCRIPTORS { 3 } else { 0 });
+            }
+            0x2D => {
+                let (index, _) = self.buffer(file, args.word(0))?;
+                let flags = args.word(4);
+                if flags & !(drm::WRITABLE | drm::CLOSE_ON_EXEC) != 0 {
+                    return Err(EINVAL);
+                }
+                let fd = machine.share(index, flags & drm::CLOSE_ON_EXEC);
+                if fd < 0 {
+                    return Err(fd);
+                }
+                if let Some(buffer) = self.buffers.get_mut(index) {
+                    buffer.shared += 1;
+                }
+                args.put_words(8, &[fd as u32]);
+            }
+            0x2E => {
+                let index = machine.shared(args.word(8)).ok_or(EINVAL)?;
+                let number = index as u32 + 1;
+                if self.find(file, number).is_none() {
+                    self.begin_context(file, 0, 1, 0)?;
+                    self.send(&virtio::use_buffer(Self::context(file), number), &[], 0, None);
+                    if let Some(buffer) = self.buffers.get_mut(index) {
+                        buffer.files |= Self::bit(file);
+                    }
+                }
+                args.put_words(0, &[number]);
+            }
             0x41 => {
                 let (index, _) = self.buffer(file, args.word(8))?;
                 args.put_long(0, (index as u64 + 1) * MAP_STEP);
@@ -384,7 +469,7 @@ impl Render {
         self.send(&virtio::give_memory(number, entries as u32), list.used(), data, None);
         self.send(&virtio::use_buffer(Self::context(file), number), &[], 0, None);
         if let Some(buffer) = self.buffers.get_mut(index) {
-            *buffer = Buffer { bytes, last: 0, memory, file: file as u8, state: State::Used };
+            *buffer = Buffer { bytes, last: 0, files: Self::bit(file), shared: 0, memory, state: State::Used };
         }
         args.put_words(40, &[number, number]);
         Ok(())
@@ -483,6 +568,9 @@ mod tests {
     const VERSION: u32 = 0xC040_6400;
     const CLOSE: u32 = 0x4008_6409;
     const MAP: u32 = 0xC010_6441;
+    const CAN: u32 = 0xC010_640C;
+    const SHARE: u32 = 0xC00C_642D;
+    const RECEIVE: u32 = 0xC00C_642E;
     const DRAW: u32 = 0xC040_6442;
     const ASK: u32 = 0xC010_6443;
     const CREATE: u32 = 0xC038_6444;
@@ -504,6 +592,7 @@ mod tests {
         /// How many more pages there are.
         left: Option<usize>,
         announced: u32,
+        shared: Vec<usize>,
         is_impatient: bool,
     }
 
@@ -562,6 +651,13 @@ mod tests {
         }
         fn has_waited(&mut self, _: u64) -> bool {
             self.is_impatient
+        }
+        fn share(&mut self, buffer: usize, _: u32) -> i64 {
+            self.shared.push(buffer);
+            9 + self.shared.len() as i64
+        }
+        fn shared(&self, fd: u32) -> Option<usize> {
+            self.shared.get((fd as usize).checked_sub(10)?).copied()
         }
     }
 
@@ -677,7 +773,7 @@ mod tests {
         assert!(scene.fake.pages.is_empty());
         let place = scene.call(FILE, MAP, &[0, 0, handle]).unwrap();
         let place = u64::from(place[0]) | u64::from(place[1]) << 32;
-        let mapping = |scene: &Scene, file, offset, bytes| scene.render.mapping(file, offset, bytes);
+        let mapping = |scene: &Scene, file, offset, bytes| scene.render.mapping(Source::File(file), offset, bytes);
         assert_eq!(mapping(&scene, FILE, place, 300 * 4096), Some((2048, 0)));
         assert_eq!(mapping(&scene, FILE, place + 8192, 4096), Some((2048, 8192)));
         for (file, offset, bytes) in [(OTHER, place, 4096), (FILE, place + 4096, 300 * 4096), (FILE, 0, 4096), (FILE, place * 2, 1)] {
@@ -740,6 +836,43 @@ mod tests {
     }
 
     #[test]
+    fn a_descriptor_gives_a_buffer_to_another_file() {
+        let mut scene = Scene::new();
+        assert_eq!(scene.call(FILE, CAN, &[5]).unwrap()[2], 3);
+        assert_eq!(scene.call(FILE, CAN, &[0x13]).unwrap()[2], 0);
+        let handle = scene.buffer(8192).unwrap();
+        scene.work();
+        assert_eq!(scene.call(OTHER, SHARE, &[handle]), Err(ENOENT));
+        assert_eq!(scene.call(FILE, SHARE, &[handle, 1]), Err(EINVAL));
+        assert_eq!(scene.call(OTHER, RECEIVE, &[0, 0, 3]), Err(EINVAL));
+        let fd = scene.call(FILE, SHARE, &[handle, 0x80002]).unwrap()[2];
+        assert_eq!(fd, 10);
+        // A second time changes nothing.
+        for expected in [&[0x200, 0x202][..], &[]] {
+            assert_eq!(scene.call(OTHER, RECEIVE, &[0, 0, fd]).unwrap()[0], handle);
+            assert_eq!(scene.work(), expected);
+        }
+        assert_eq!((scene.render.buffer_size(0), scene.render.is_busy(0)), (8192, false));
+        assert_eq!(scene.render.mapping(Source::Buffer(0), 4096, 4096), Some((2048, 4096)));
+        assert_eq!(scene.render.mapping(Source::Buffer(0), 4096, 8192), None);
+        // Work of one file keeps the other one waiting.
+        scene.call(FILE, TO_CARD, &[handle]).unwrap();
+        assert_eq!(scene.call(OTHER, WAIT, &[handle, 1]), Err(EBUSY));
+        assert!(scene.render.is_busy(0));
+        scene.work();
+
+        scene.call(FILE, CLOSE, &[handle]).unwrap();
+        let seen = scene.seen();
+        assert_eq!((seen.len(), seen[0].words[0], seen[0].words[4], seen[0].words[6]), (1, 0x203, 5, handle));
+        assert!(scene.call(FILE, ABOUT, &[handle]).is_err() && scene.call(OTHER, ABOUT, &[handle]).is_ok());
+        scene.render.close(OTHER, &mut scene.fake);
+        assert_eq!((scene.work(), scene.fake.memories.len()), (vec![0x201], 1));
+        // The descriptor is the last that keeps it.
+        scene.render.unshare(0, &mut scene.fake);
+        assert_eq!((scene.work(), scene.fake.memories.len()), (vec![0x102], 0));
+    }
+
+    #[test]
     fn nothing_changes_without_room_or_memory() {
         let mut scene = Scene::new();
         scene.fake.left = Some(0);
@@ -771,7 +904,7 @@ mod tests {
         scene.work();
         assert!(scene.call(FILE, TO_CARD, &[handles[3]]).is_ok());
         scene.render.close(FILE, &mut scene.fake);
-        assert_eq!(scene.render.mapping(FILE, MAP_STEP, 4096), None);
+        assert_eq!(scene.render.mapping(Source::File(FILE), MAP_STEP, 4096), None);
         // The next file with this number waits until the old context is gone.
         let mut ended = Vec::new();
         while scene.fake.memories.len() > 1 {

@@ -43,7 +43,13 @@ program's graphics library writes. The descriptions of the languages are read at
   use it any more, and no program maps it. When a program ends, the kernel tells the card
   about its buffers little by little and does not wait for that.
 
-Not there yet: descriptors for buffers (PRIME) and for finished work, memory of the card
+- A descriptor (PRIME, dma-buf) gives a buffer to other open files of the card, also in other
+  programs. The handle is the same number there. A desktop draws with the pictures of its programs
+  this way without copying them. The buffer stays until no file and no descriptor has it. A
+  descriptor can be mapped too, and is ready when the card has finished all work on the buffer.
+  The screen's buffers and those of the card do not mix.
+
+Not there yet: descriptors for finished work, showing a buffer on the screen, memory of the card
 that programs map, and several queues in a context.
 
 `/sys` shows the card at its place on the PCI bus, with its vendor and device numbers
@@ -58,8 +64,9 @@ QEMU draws with OpenGL in a window on a virtual screen (`tools/virtual_screen.py
 the processor does the work, so it needs no graphics card itself. It needs the
 packages that `BOOTSTRAP_INCLUDE_GRAPHICS=1 tools/bootstrap_toolchain.sh` names. A program
 lets the card fill a picture with a color and compares every pixel, while a second one
-does the same with another color.
+does the same with another color. Each also hands its picture to another open file.
 
 `make debian-test` starts Debian a second time with this card. Its desktop on the
 screen must work as without the card. A second desktop without a screen must draw with the
-card (Mesa calls it `virgl`), and a program must get its frames shown there.
+card (Mesa calls it `virgl`), and so must a program in a window, which hands over its frames as
+buffers of the card.

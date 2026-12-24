@@ -19,6 +19,7 @@ const ASK_DESCRIPTION: u32 = 0x109;
 const BEGIN_CONTEXT: u32 = 0x200;
 const END_CONTEXT: u32 = 0x201;
 const USE_BUFFER: u32 = 0x202;
+const LEAVE_BUFFER: u32 = 0x203;
 const CREATE: u32 = 0x204;
 const COPY_TO_CARD: u32 = 0x205;
 const COPY_FROM_CARD: u32 = 0x206;
@@ -192,6 +193,11 @@ pub fn give_memory(number: u32, entries: u32) -> Message {
 /// Let a context use a buffer.
 pub fn use_buffer(context: u32, number: u32) -> Message {
     request(USE_BUFFER, 0, context, &[number])
+}
+
+/// Let a context no longer use a buffer.
+pub fn leave_buffer(context: u32, number: u32) -> Message {
+    request(LEAVE_BUFFER, 0, context, &[number])
 }
 
 /// Forget a buffer. The card does not use its memory any more when it has answered.

@@ -8,7 +8,11 @@ use super::plan_query::{kernel_user_range_readable, kernel_user_range_writable};
 use super::input::{self, Device, Queue};
 use super::sound::Way;
 
-const FILES: usize = 64;
+const FILES: usize = 256;
+/// The first rows are for devices that remember something for each open file: keyboards,
+/// mice, the screen and the graphics card.
+const DEVICE_FILES: usize = 64;
+const _: () = assert!(DEVICE_FILES == crate::gpu::render::FILES);
 const SECOND: u64 = 1_000_000_000;
 /// Later times count as this one, about 290 years after 1970.
 const LAST_SECOND: u64 = i64::MAX as u64 / SECOND;
@@ -137,6 +141,8 @@ enum Kind {
     Sound(u32),
     /// The buffer for a picture with this number.
     Buffer(usize),
+    /// The same for a buffer of the graphics card.
+    Drawing(usize),
     /// A directory of device files, by its state there, and the position in it.
     Directory(u32, u64),
     /// A file, directory or link of `/sys`.
@@ -161,12 +167,12 @@ struct File {
 /// What the open files of keyboards and mice still have to read, by the row of
 /// the file, and the devices themselves.
 struct Inputs {
-    queues: [Queue; FILES],
+    queues: [Queue; DEVICE_FILES],
     devices: [Device; input::DEVICES],
 }
 
 static mut INPUTS: Inputs =
-    Inputs { queues: [Queue::EMPTY; FILES], devices: [Device::IDLE; input::DEVICES] };
+    Inputs { queues: [Queue::EMPTY; DEVICE_FILES], devices: [Device::IDLE; input::DEVICES] };
 
 fn inputs() -> &'static mut Inputs {
     let address = address!(INPUTS, *mut Inputs);
@@ -501,13 +507,33 @@ pub(super) fn pictures(state: u32) -> Option<super::screen::Source> {
 /// Make a descriptor for a buffer. The card counts it until its last copy is
 /// closed.
 #[cfg(target_os = "none")]
-pub(super) fn share_buffer(index: usize, close_on_exec: bool) -> i64 {
-    const O_CLOEXEC: u32 = 0x80000;
-    create(Kind::Buffer(index), if close_on_exec { O_CLOEXEC } else { 0 })
+pub(super) fn share_buffer(index: usize, flags: u32) -> i64 {
+    create(Kind::Buffer(index), flags)
+}
+
+/// The buffer of the graphics card that a descriptor stands for.
+pub(crate) fn drawing(state: u32) -> Option<usize> {
+    if state & super::fd_table::FD_EVENT_FILE == 0 {
+        return None;
+    }
+    match file(state)?.kind {
+        Kind::Drawing(index) => Some(index),
+        _ => None,
+    }
+}
+
+/// Make a descriptor for a buffer of the graphics card, which counts it like the screen.
+#[cfg(target_os = "none")]
+pub(crate) fn share_drawing(index: usize, flags: u32) -> i64 {
+    create(Kind::Drawing(index), flags)
 }
 
 /// The size of the buffer that a descriptor stands for.
 pub(super) fn buffer_size(state: u32) -> Option<u64> {
+    #[cfg(target_os = "none")]
+    if let Some(index) = drawing(state) {
+        return Some(crate::gpu::kernel::render().buffer_size(index));
+    }
     let index = buffer(state)?;
     #[cfg(target_os = "none")]
     return Some(super::screen::kernel::card().buffer_size(index));
@@ -600,12 +626,16 @@ pub(super) fn control_render(state: u32, request: u32, argument: u64) -> i64 {
 }
 
 /// The memory of the graphics card that a program wants to map, and the place in it.
-/// `None` if the descriptor does not stand for the card.
+/// `None` if the descriptor does not stand for the card or one of its buffers.
 #[cfg(target_os = "none")]
 pub(super) fn render_memory(state: u32, offset: u64, bytes: u64) -> Option<Result<(u16, u64), i64>> {
-    is_render(state).then(|| {
-        crate::gpu::kernel::render().mapping(fd_table::object_index(state), offset, bytes).ok_or(EINVAL)
-    })
+    use crate::gpu::render::Source;
+    let source = if is_render(state) {
+        Source::File(fd_table::object_index(state))
+    } else {
+        Source::Buffer(drawing(state)?)
+    };
+    Some(crate::gpu::kernel::render().mapping(source, offset, bytes).ok_or(EINVAL))
 }
 
 /// Read whole events of the screen until the buffer is full.
@@ -841,6 +871,9 @@ pub(super) fn is_ready(state: u32) -> bool {
         }
         Some(Kind::Watcher(index)) => super::inotify::is_ready(index),
         Some(Kind::Process(process)) => process.has_ended(),
+        // The card has finished all work on it.
+        #[cfg(target_os = "none")]
+        Some(Kind::Drawing(index)) => !crate::gpu::kernel::render().is_busy(index),
         // They do not change on their own, so there is nothing to wait for.
         Some(Kind::Buffer(_) | Kind::System(_)) => true,
         _ => false,
@@ -860,6 +893,7 @@ pub(super) fn activity(state: u32) -> u32 {
             file.changes
         }
         Kind::Watcher(index) => super::inotify::changes(index),
+        Kind::Drawing(_) => u32::from(is_ready(state)),
         Kind::Process(process) => u32::from(process.has_ended()),
         _ => file.changes.wrapping_add(sent_signals()),
     }
@@ -936,6 +970,10 @@ pub(super) fn release(state: u32) {
         if let Kind::Buffer(index) = file.kind {
             super::screen::kernel::card().unshare(index);
         }
+        #[cfg(target_os = "none")]
+        if let Kind::Drawing(index) = file.kind {
+            crate::gpu::kernel::render().unshare(index, &mut crate::gpu::kernel::Hardware);
+        }
         file.kind = Kind::Free;
         super::epoll::forget(state);
     }
@@ -961,7 +999,12 @@ fn create(kind: Kind, flags: u32) -> i64 {
     if fd >= fd_table::NOFILE_LIMIT as u64 {
         return EMFILE;
     }
-    let Some(index) = table().iter().position(|file| file.users == 0) else { return ENFILE };
+    let mut rows = match kind {
+        Kind::Input(_) | Kind::Screen | Kind::Render => 0..DEVICE_FILES,
+        _ => DEVICE_FILES..FILES,
+    };
+    let is_free = |&index: &usize| table().get(index).is_some_and(|file| file.users == 0);
+    let Some(index) = rows.find(is_free) else { return ENFILE };
     let state = FD_EVENT_FILE | FD_EVENTFD | fd_table::object_bits(index);
     if let Some(file) = file(state) {
         *file = File { users: 1, nonblocking: flags & O_NONBLOCK != 0, changes: 0, kind };
@@ -1152,7 +1195,7 @@ pub(super) fn read(fd: u64, buffer: u64, length: u64) -> i64 {
         // News about the card. There are none.
         Kind::Render | Kind::Sound(super::devices::SOUND_CARD) => EAGAIN,
         Kind::Sound(_) => EINVAL,
-        Kind::Buffer(_) | Kind::Process(_) => return EINVAL,
+        Kind::Buffer(_) | Kind::Drawing(_) | Kind::Process(_) => return EINVAL,
         Kind::System(file) if file.only_path || file.access == 1 => EBADF,
         Kind::System(file) => super::system_files::read(file.row, &mut file.position, buffer, length),
         Kind::Watcher(index) => super::inotify::read(*index, buffer, length),
