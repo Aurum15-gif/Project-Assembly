@@ -657,10 +657,10 @@ pub(super) fn control_render(state: u32, request: u32, argument: u64) -> i64 {
     }
 }
 
-/// The memory of the graphics card that a program wants to map, and the place in it.
+/// The memory of the graphics card that a program wants to map.
 /// `None` if the descriptor does not stand for the card or one of its buffers.
 #[cfg(target_os = "none")]
-pub(super) fn render_memory(state: u32, offset: u64, bytes: u64) -> Option<Result<(u16, u64), i64>> {
+pub(super) fn render_memory(state: u32, offset: u64, bytes: u64) -> Option<Result<crate::gpu::render::Place, i64>> {
     use crate::gpu::render::Source;
     let source = if is_render(state) {
         Source::File(fd_table::object_index(state))

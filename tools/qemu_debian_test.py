@@ -128,6 +128,9 @@ DOWNLOAD = (
 # A desktop draws with the graphics card, and not with the processor.
 GRAPHICS = b"sh /etc/graphics-check && printf 'PA_DEBIAN_%s\\n' GRAPHICS\n"
 
+# A program draws with Vulkan.
+VULKAN = b"sh /etc/vulkan-check && printf 'PA_DEBIAN_%s\\n' VULKAN\n"
+
 CHROMIUM = b"sh /etc/chromium-check && printf 'PA_DEBIAN_%s\\n' CHROMIUM\n"
 
 # The real internet is not under the control of this test, so this only reports.
@@ -275,6 +278,17 @@ def window_fault(first: bytes, second: bytes) -> str | None:
     if colors < 50:
         return f"the middle of the screen has only {colors} colors"
     return "the window does not change" if middles[0] == middles[1] else None
+
+
+def cube_fault(first: bytes, second: bytes) -> str | None:
+    """Why two pictures of the screen do not show the turning cube in front of dark gray."""
+    fault = window_fault(first, second)
+    if fault is not None:
+        return fault
+    width, height = map(int, first.split(maxsplit=4)[1:3])
+    pixels = first[-width * height * 3:]
+    gray = sum(pixels[place:place + 3] == b"\x33\x33\x33" for place in range(0, len(pixels), 3))
+    return None if gray * 10 > width * height else f"only {gray} of {width * height} pixels are gray"
 
 
 def page_fault(picture: bytes, color: bytes) -> str | None:
@@ -447,6 +461,10 @@ class LoginSession:
         return None
 
 
+# Vulkan's buffers are in memory that the card shares with programs.
+VULKAN_CARD = ",blob=on,hostmem=256M,venus=on"
+
+
 def run(args: argparse.Namespace) -> str:
     if not math.isfinite(args.timeout) or args.timeout <= 0:
         return "INVALID_TIMEOUT"
@@ -497,7 +515,7 @@ def run(args: argparse.Namespace) -> str:
         screen = contextlib.nullcontext()
         if args.graphics:
             command[command.index("-display") + 1] = "sdl,gl=on"
-            command += ["-vga", "none", "-device", "virtio-vga-gl"]
+            command += ["-vga", "none", "-device", "virtio-vga-gl" + (VULKAN_CARD if args.vulkan else "")]
             screen = VirtualScreen(args.stderr_log.with_suffix(".screen.log"))
         session = LoginSession()
         # A certificate made later would not be valid yet if the guest's clock is a little behind.
@@ -576,7 +594,27 @@ def run(args: argparse.Namespace) -> str:
                     if args.graphics:
                         drew = answers(GRAPHICS, [b"PA_DEBIAN_GRAPHICS"], 60)
                         print(last_lines(args.serial_log, 6))
-                        return "READY" if drew else "NO_GRAPHICS"
+                        if not drew:
+                            return "NO_GRAPHICS"
+                        if args.vulkan:
+                            drew = answers(VULKAN, [b"PA_DEBIAN_VULKAN"], 90)
+                            print(last_lines(args.serial_log, 6))
+                            if not drew:
+                                return "NO_VULKAN"
+                            fault = "there was no time to look"
+                            end = time.monotonic() + 30
+                            while fault is not None and time.monotonic() < end:
+                                pictures = []
+                                for _ in range(2):
+                                    time.sleep(1)
+                                    pictures.append(take_picture(monitor, directory / "screen.ppm"))
+                                fault = cube_fault(*pictures)
+                            if fault is not None:
+                                print(f"No cube on the screen: {fault}")
+                                show_window_log()
+                                answers(b"cat /tmp/vulkan/screen-log\n", [b"-"], 10)
+                                return "NO_CUBE"
+                        return "READY"
                     for order, request, answer in (
                         ("device_add usb-mouse,bus=usb.0,id=later", PLUGGED_IN, b"PA_DEBIAN_PLUGGED_IN"),
                         ("device_del later", PULLED_OUT, b"PA_DEBIAN_PULLED_OUT"),
@@ -711,8 +749,11 @@ def main() -> int:
     parser.add_argument("--timeout", type=float, default=180)
     parser.add_argument("--graphics", action="store_true",
                         help="only look whether programs draw with a graphics card")
+    parser.add_argument("--vulkan", action="store_true",
+                        help="like --graphics, and draw with Vulkan, too (needs QEMU 9.2)")
     parser.add_argument("--page-timeout", type=float, default=300, help="how long Firefox may take")
     args = parser.parse_args()
+    args.graphics |= args.vulkan
     try:
         status = run(args)
     except (OSError, ValueError) as exc:

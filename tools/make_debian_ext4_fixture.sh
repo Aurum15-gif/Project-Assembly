@@ -27,11 +27,14 @@ WORK="$(mktemp -d "$CACHE/.work.XXXXXX")"
 FETCHED="$(mktemp -d)"
 trap 'rm -rf "$WORK" "$FETCHED"' EXIT
 CONTENT="$WORK/root"
+# Only the newer Mesa has a Vulkan driver for the emulator's graphics card.
+FROM="[check-valid-until=no signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] $SNAPSHOT"
 export SOURCE_DATE_EPOCH=1736899200
 mmdebstrap --mode=root --architectures=amd64 --variant=minbase \
-    --include=sysvinit-core,login,passwd,util-linux,libpam-modules,udev,weston,firefox-esr,chromium,alsa-utils,dbus-daemon,pipewire,pipewire-pulse,wireplumber,libpulse0,libatomic1,libnotify4,libsecret-1-0,curl,ca-certificates,openssl \
+    --include=sysvinit-core,login,passwd,util-linux,libpam-modules,udev,weston,mesa-vulkan-drivers,vulkan-tools,firefox-esr,chromium,alsa-utils,dbus-daemon,pipewire,pipewire-pulse,wireplumber,libpulse0,libatomic1,libnotify4,libsecret-1-0,curl,ca-certificates,openssl \
     --aptopt='Acquire::Check-Valid-Until "false"' \
-    bookworm "$CONTENT" "deb [check-valid-until=no signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] $SNAPSHOT bookworm main"
+    --setup-hook='printf "Package: src:mesa src:libdrm\nPin: release n=bookworm-backports\nPin-Priority: 500\n" > "$1/etc/apt/preferences.d/mesa"' \
+    bookworm "$CONTENT" "deb $FROM bookworm main" "deb $FROM bookworm-backports main"
 # Configure stock init/getty/login; do not replace or patch Debian executables.
 printf 'rust\n' > "$CONTENT/etc/hostname"
 # The kernel tells the name servers there.
@@ -271,6 +274,32 @@ grep -v '^ .*GL_' desktop-log
 head -n 60 program-log
 exit 1
 GRAPHICS
+# The same with Vulkan, which draws a turning cube. The second cube is for the desktop on
+# the screen. That one does not take buffers of the card, so the program copies its pictures.
+cat > "$CONTENT/etc/vulkan-check" <<'VULKAN'
+export XDG_RUNTIME_DIR=/tmp/vulkan VK_DRIVER_FILES=/usr/share/vulkan/icd.d/virtio_icd.x86_64.json
+mkdir -m 700 $XDG_RUNTIME_DIR
+cd $XDG_RUNTIME_DIR
+weston --backend=headless-backend.so --use-gl --shell=desktop-shell.so --socket=card > desktop-log 2>&1 &
+for second in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    test -S card && break
+    sleep 1
+done
+WAYLAND_DISPLAY=card WAYLAND_DEBUG=1 timeout 30 vkcube-wayland --c 100 > program-log 2>&1
+result=$?
+kill $!
+frames=$(grep -c 'wl_surface.*commit' program-log)
+echo "result $result after $frames frames"
+if grep 'Selected GPU 0: Virtio-GPU Venus' program-log && grep -m 1 'create_immed(' program-log \
+    && test $result = 0 && test $frames -ge 100; then
+    XDG_RUNTIME_DIR=/run/window WAYLAND_DISPLAY=wayland-1 MESA_VK_WSI_DEBUG=sw vkcube-wayland > screen-log 2>&1 &
+    exit
+fi
+vulkaninfo --summary
+grep -v 'wl_registry\|wl_drm\|wl_buffer\|wl_callback' program-log | tail -n 60
+tail -n 20 desktop-log
+exit 1
+VULKAN
 # Discord starts in place of Firefox and gets to its login screen. Its own list of pages
 # tells when, and the test then looks at the screen.
 cat > "$CONTENT/etc/discord-check" <<'DISCORD'

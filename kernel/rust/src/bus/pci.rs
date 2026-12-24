@@ -112,9 +112,9 @@ pub fn find_nvme(config: &mut impl ConfigSpace, info: &PciInfo) -> Option<PciNvm
 }
 
 /// The memory window of a device that its register at `bar` describes, up to the size
-/// that is mapped. Reading its size moves it for a moment and stops the device, so no
+/// `most`. Reading its size moves it for a moment and stops the device, so no
 /// driver may use that yet.
-fn find_window(config: &mut impl ConfigSpace, record: &PciDeviceRecord, bar: u32) -> Option<PciRegisters> {
+fn find_window(config: &mut impl ConfigSpace, record: &PciDeviceRecord, bar: u32, most: u64) -> Option<PciRegisters> {
     let (bus, device, function) = (u32::from(record.bus), u32::from(record.device), u32::from(record.function));
     let low = read32(config, bus, device, function, bar);
     let wide = match low & 0x7 {
@@ -138,7 +138,7 @@ fn find_window(config: &mut impl ConfigSpace, record: &PciDeviceRecord, bar: u32
     let size = u64::from(!(mask & 0xFFFF_FFF0)) + 1;
     (base != 0 && base % 4096 == 0 && size >= 4096).then_some(PciRegisters {
         base,
-        bytes: size.min(DEVICE_CLAIM_BYTES),
+        bytes: size.min(most),
         bus: record.bus,
         device: record.device,
         function: record.function,
@@ -150,7 +150,7 @@ fn find_window(config: &mut impl ConfigSpace, record: &PciDeviceRecord, bar: u32
 pub fn find_xhci(config: &mut impl ConfigSpace, info: &PciInfo) -> Option<PciRegisters> {
     let records = info.records.get(..info.device_count as usize)?;
     let record = records.iter().find(|record| record.class_revision >> 8 == PCI_CLASS_XHCI)?;
-    find_window(config, record, 0x10)
+    find_window(config, record, 0x10, DEVICE_CLAIM_BYTES)
 }
 
 /// The emulator's graphics card, if it is there with all registers in one window. No
@@ -165,6 +165,7 @@ pub fn find_graphics(config: &mut impl ConfigSpace, info: &PciInfo) -> Option<Pc
     const COMMON: u32 = 1;
     const NOTICE: u32 = 2;
     const OWN: u32 = 4;
+    const MEMORY: u32 = 8;
     let records = info.records.get(..info.device_count as usize)?;
     let record = records.iter().find(|record| record.vendor_device == VIRTIO_GRAPHICS)?;
     let (bus, device, function) = (u32::from(record.bus), u32::from(record.device), u32::from(record.function));
@@ -174,6 +175,7 @@ pub fn find_graphics(config: &mut impl ConfigSpace, info: &PciInfo) -> Option<Pc
     }
     let mut parts = [None; 5];
     let mut step = 0;
+    let mut memory = None;
     let mut place = read(LIST) & 0xFC;
     for _ in 0..MOST {
         if place == 0 {
@@ -182,7 +184,13 @@ pub fn find_graphics(config: &mut impl ConfigSpace, info: &PciInfo) -> Option<Pc
         let entry = read(place);
         let kind = entry >> 24;
         if entry & 0xFF == VENDOR {
-            let part = (read(place + 4) & 0xFF, read(place + 8), read(place + 12));
+            let what = read(place + 4);
+            let part = (what & 0xFF, read(place + 8), read(place + 12));
+            // Number 1 is what the card and programs share. Without a higher half its
+            // start and size are short.
+            if kind == MEMORY && what >> 8 & 0xFF == 1 && read(place + 16) == 0 {
+                memory = Some(part);
+            }
             // The first of a kind is the one that the device prefers.
             if let Some(slot @ None) = parts.get_mut(kind as usize) {
                 *slot = Some(part);
@@ -202,12 +210,20 @@ pub fn find_graphics(config: &mut impl ConfigSpace, info: &PciInfo) -> Option<Pc
     let identity = PciIdentity {
         vendor_device: record.vendor_device, class_revision: record.class_revision, subsystem: read(0x2C),
     };
-    let registers = find_window(config, record, 0x10 + bar * 4)?;
+    let registers = find_window(config, record, 0x10 + bar * 4, DEVICE_CLAIM_BYTES)?;
+    let (memory, memory_bytes) = memory
+        .filter(|(other, start, _)| *other != bar && *other <= 5 && start % 4096 == 0)
+        .and_then(|(other, start, bytes)| {
+            let window = find_window(config, record, 0x10 + other * 4, u64::from(u32::MAX) + 1)?;
+            let left = window.bytes.checked_sub(start.into())?;
+            Some((window.base + u64::from(start), left.min(bytes.into())))
+        })
+        .unwrap_or((0, 0));
     let fits = |start: u32, bytes: u32, needed: u32| {
         bytes >= needed && u64::from(start) + u64::from(needed) <= registers.bytes
     };
     (fits(common, common_bytes, 56) && fits(own, own_bytes, 16) && fits(notice, notice_bytes, 2))
-        .then_some(PciGraphics { registers, common, own, notice, notice_step: step, identity })
+        .then_some(PciGraphics { registers, common, own, notice, notice_step: step, memory, memory_bytes, identity })
 }
 
 /// The first network card: let it use memory, without interrupts, and return
@@ -519,7 +535,7 @@ mod tests {
         assert_eq!(find_nvme(&mut fake, &info), None);
     }
 
-    /// A device with a window of a fixed size at this register.
+    /// A device with windows of a fixed size at this register and at 0x18.
     struct SizedAt(Fake, u32, u32);
 
     impl ConfigSpace for SizedAt {
@@ -527,7 +543,7 @@ mod tests {
             self.0.read(address)
         }
         fn write(&mut self, address: u32, value: u32) {
-            let window = address & 0xFF == self.2;
+            let window = [self.2, 0x18].contains(&(address & 0xFF));
             let kind = self.0.read(address) & 0xF;
             self.0.write(address, if window { value & !(self.1 - 1) | kind } else { value });
         }
@@ -569,7 +585,7 @@ mod tests {
         let registers = PciRegisters { base: 0x38_0000_4000, bytes: 0x4000, device: 5, ..PciRegisters::default() };
         let identity =
             PciIdentity { vendor_device: 0x1050_1AF4, class_revision: 0x0380_0001, subsystem: 0x1100_1AF4 };
-        let found = PciGraphics { registers, common: 0, own: 0x2000, notice: 0x3000, notice_step: 4, identity };
+        let found = PciGraphics { registers, common: 0, own: 0x2000, notice: 0x3000, notice_step: 4, memory: 0, memory_bytes: 0, identity };
         assert_eq!(find(&|_| {}), Some(found));
         assert_eq!(find(&|fake| fake.set(0, 5, 0, 0, 0x1000_1AF4)), None, "another card");
         assert_eq!(find(&|fake| fake.set(0, 5, 0, 4, 7)), None, "no list");
@@ -577,6 +593,22 @@ mod tests {
         assert_eq!(find(&|fake| fake.set(0, 5, 0, 0x68, 0x4000)), None, "a part outside the window");
         assert_eq!(find(&|fake| fake.set(0, 5, 0, 0x40, 0x0110_9809)), Some(found), "a list without an end");
         assert_eq!(find(&|fake| fake.set(0, 5, 0, 0x50, 0x0310_0009)), None, "no common registers");
+
+        // Memory that the card shares, in a window of its own.
+        let share = |number: u32, bar: u32, bytes: u32| {
+            find(&|fake| {
+                for (offset, word) in [(0x98, 0x0001_A011), (0xA0, 0x0818_8409), (0xA4, number << 8 | bar),
+                                       (0xA8, 0x1000), (0xAC, bytes), (0xB0, 0), (0xB4, 0),
+                                       (0x18, 0x4000_000C), (0x1C, 0x39)] {
+                    fake.set(0, 5, 0, offset, word);
+                }
+            })
+        };
+        let shared = |memory, memory_bytes| Some(PciGraphics { memory, memory_bytes, ..found });
+        assert_eq!(share(1, 2, 0x2000), shared(0x39_4000_1000, 0x2000));
+        for (number, bar) in [(2, 2), (1, 4), (1, 6)] {
+            assert_eq!(share(number, bar, 0x2000), Some(found));
+        }
     }
 
     #[test]

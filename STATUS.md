@@ -491,11 +491,11 @@ The kernel starts QEMU's virtio graphics card, and programs draw with it through
 `/dev/dri/renderD128` ([docs/GRAPHICS.md](docs/GRAPHICS.md)). `make busybox-test` lets it
 fill pictures in the language of its OpenGL and checks every pixel. Debian's Mesa finds the
 card and draws with it, and a desktop shows what programs in its windows have drawn, without
-a copy (`make debian-test`). It cannot bring that to the screen yet, because the screen is still
+a copy (`make debian-test`). Programs also draw with Vulkan: Mesa's Venus driver finds the card,
+and `vkcube` turns its cube (`make debian-vulkan-test`). The desktop cannot bring that to the screen yet, because the screen is still
 the firmware's and does not take buffers of the card.
 
-virtio-gpu Venus in QEMU, then NVIDIA's open kernel modules ported for the GTX
-1660 SUPER. **Test:** `vkcube` renders and Mesa reports a hardware device.
+Next: NVIDIA's open kernel modules ported for the GTX 1660 SUPER. **Test:** `vkcube` renders and Mesa reports a hardware device.
 
 ### 8. Steam and Proton
 

@@ -833,8 +833,10 @@ mod kernel {
     }
 
     /// If an `mmap` is about a buffer of the graphics card, the call for its memory, whose
-    /// place replaces the one that the program knows.
-    fn graphics_memory(frame: &IrqFrame) -> Option<Result<(IrqFrame, File), i64>> {
+    /// place replaces the one that the program knows. The last value is a physical address
+    /// if the card shares the memory.
+    fn graphics_memory(frame: &IrqFrame) -> Option<Result<(IrqFrame, File, u64), i64>> {
+        use crate::gpu::render::Place;
         use crate::syscall::{event_files, fd_table};
         if frame.rax != nr::MMAP || frame.r10 & MAP_ANONYMOUS != 0 {
             return None;
@@ -842,12 +844,17 @@ mod kernel {
         let state = fd_table::kernel_user_fd_state_impl(u64::from(frame.r8 as u32));
         let size = round_up(frame.rsi).unwrap_or(u64::MAX);
         let place = event_files::render_memory(state, frame.r9, size)?;
-        Some(place.and_then(|(node_index, offset)| {
+        Some(place.and_then(|place| {
             if frame.r10 & MAP_TYPE != MAP_SHARED {
                 return Err(EINVAL);
             }
-            let file = File { node: 0, node_index, size: offset + size, readable: true, writable: true, in_memory: true };
-            Ok((IrqFrame { r9: offset, ..*frame }, file))
+            let (node_index, offset, physical) = match place {
+                Place::File(file, offset) => (file, offset, 0),
+                Place::Window(physical) => (0, 0, physical),
+            };
+            let in_memory = physical == 0;
+            let file = File { node: 0, node_index, size: offset + size, readable: true, writable: true, in_memory };
+            Ok((IrqFrame { r9: offset, ..*frame }, file, physical))
         }))
     }
 
@@ -855,10 +862,10 @@ mod kernel {
         with_current(|space| {
             if let Some(memory) = graphics_memory(frame) {
                 return match memory {
-                    Ok((frame, file)) => mmap_tracked(
+                    Ok((frame, file, physical)) => mmap_tracked(
                         space, mappings, &frame,
                         (word!(kernel_user_mmap_base), word!(kernel_user_mmap_limit)),
-                        Some(Ok(file)), |_, _, _| Err(EINVAL),
+                        Some(Ok(file)), |_, _, _| Ok(physical),
                     ),
                     Err(error) => error,
                 };

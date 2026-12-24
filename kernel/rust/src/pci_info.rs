@@ -94,6 +94,9 @@ pub struct PciGraphics {
     /// of two queues.
     pub notice: u32,
     pub notice_step: u32,
+    /// The memory that the card shares with programs, or zeros.
+    pub memory: u64,
+    pub memory_bytes: u64,
     pub identity: PciIdentity,
 }
 

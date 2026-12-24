@@ -16,7 +16,8 @@ fixture; remove the cache separately when desired.
 
 The 3 GiB ext4 fixture uses Debian bookworm amd64 minbase at archive snapshot
 20250115T000000Z, with stock sysvinit, getty, login, shell, udev, weston, Firefox ESR,
-PipeWire, WirePlumber and alsa-utils binaries. Only the fixture configuration is changed: /init points to /sbin/init, inittab
+PipeWire, WirePlumber and alsa-utils binaries. Mesa is newer, from bookworm-backports of the same
+snapshot. Only the fixture configuration is changed: /init points to /sbin/init, inittab
 runs `/etc/device-news` and starts a serial getty, and a disposable non-root account is
 provisioned. `device-news` lets `udevadm monitor` listen for news about the screen while
 `udevadm trigger` announces all devices. Then it starts Debian's udev service and lets
