@@ -133,7 +133,12 @@ wakes programs that wait for it with `poll`, `select` or `epoll`, and a look at 
 driver. News without content counts as read once a program has heard of it.
 
 Only `root` and its group can open the files while a request can still reach something from
-`absent.h`. The card cannot use a program's own memory yet.
+`absent.h`.
+
+The card can also use a program's own memory (`os_lock_user_pages` in `shared.c`). Its pages get their frames, and
+the kernel marks them in the program's page tables: such a frame is never replaced by a copy, so a new process
+gets its own copies at once. The frames stay until the card leaves them, even if the program unmaps them or
+ends. Pages of a mapped file are refused, because the file's contents can move.
 
 ## Tests
 

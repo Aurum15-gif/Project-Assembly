@@ -8,7 +8,7 @@ use crate::pci_info::PciInfo;
 use crate::storage::pci_info_record;
 use crate::syscall::screen::Picture;
 use crate::mm::user_memory::kernel::{alias, with_current};
-use crate::mm::user_memory::{Access, CardMemory};
+use crate::mm::user_memory::{Access, CardMemory, Error};
 use crate::serial::hardware::arch_serial_write_bytes;
 use core::arch::naked_asm;
 
@@ -21,7 +21,7 @@ const ENOMEM: i64 = -12;
 const EEXIST: i64 = -17;
 
 /// Goes up with every change of `Services`.
-const VERSION: u64 = 7;
+const VERSION: u64 = 8;
 /// The size of the bridge.
 const BRIDGE_PAGES: u64 = 16;
 const BRIDGE_BYTES: u64 = BRIDGE_PAGES * PAGE;
@@ -53,6 +53,8 @@ struct Services {
     read_file: u64,
     find_picture: u64,
     tell: u64,
+    keep_pages: u64,
+    leave_pages: u64,
 }
 
 /// What the kernel wants from the driver; also in drivers/kernel.h.
@@ -112,7 +114,7 @@ static mut SERVICES: Services = Services {
     version: VERSION, print: 0, stop: 0, now: 0, take_pages: 0, return_pages: 0, random: 0, caller: 0,
     read_program: 0, write_program: 0, find_file: 0,
     find_card: 0, read_config: 0, write_config: 0, show_device: 0, take_card_pages: 0, find_physical: 0, schedule: 0,
-    find_path: 0, read_file: 0, find_picture: 0, tell: 0,
+    find_path: 0, read_file: 0, find_picture: 0, tell: 0, keep_pages: 0, leave_pages: 0,
 };
 
 unsafe extern "C" fn print(text: *const u8, length: u64) {
@@ -193,6 +195,56 @@ unsafe extern "C" fn deliver(to: u64, bridge: u64, count: u64) -> i64 {
     // SAFETY: as above.
     unsafe { core::ptr::copy_nonoverlapping(bridge as *const u8, to as *mut u8, count as usize) };
     0
+}
+
+/// Keep pages of the running program and write their real addresses to the bridge. The
+/// highest bit of `count` says whether the card may write to them. Runs outside of the driver.
+unsafe extern "C" fn keep_part(from: u64, bridge: u64, count: u64) -> i64 {
+    let (count, write) = (count & !CARD_WRITES, count & CARD_WRITES != 0);
+    let bridge = bridge as *mut u64;
+    for number in 0..count {
+        let kept = with_current(|space| space.keep_for_card(from.wrapping_add(number * PAGE), write));
+        match kept {
+            // SAFETY: the bridge has room for a part.
+            Ok(address) => unsafe { bridge.add(number as usize).write(address) },
+            Err(error) => {
+                // SAFETY: these were just written.
+                let kept = unsafe { core::slice::from_raw_parts(bridge, number as usize) };
+                with_current(|space| space.leave_from_card(kept));
+                return if error == Error::NoMemory { ENOMEM } else { EFAULT };
+            }
+        }
+    }
+    0
+}
+
+const CARD_WRITES: u64 = 1 << 63;
+
+unsafe extern "C" fn keep_pages(from: u64, count: u64, may_write: i32, addresses: *mut u64) -> i64 {
+    // SAFETY: only the boot processor calls the driver, one call at a time.
+    let bridge = unsafe { address!(BRIDGE, *const u64).read() };
+    let write = if may_write != 0 { CARD_WRITES } else { 0 };
+    let mut done = 0;
+    while done < count {
+        let part = (count - done).min(BRIDGE_BYTES / 8);
+        // SAFETY: the driver runs, and its list has room for all pages.
+        unsafe {
+            let result = leave(address!(fn keep_part), from.wrapping_add(done * PAGE), bridge, part | write);
+            if result != 0 {
+                leave_pages(addresses, done);
+                return result;
+            }
+            core::ptr::copy_nonoverlapping(bridge as *const u64, addresses.add(done as usize), part as usize);
+        }
+        done += part;
+    }
+    0
+}
+
+unsafe extern "C" fn leave_pages(addresses: *const u64, count: u64) {
+    // SAFETY: the driver passes a list that `keep_pages` filled.
+    let addresses = unsafe { core::slice::from_raw_parts(addresses, count as usize) };
+    with_current(|space| space.leave_from_card(addresses));
 }
 
 /// Call `fetch` or `deliver` for each part of a range that fits in the bridge. `each` runs
@@ -686,6 +738,7 @@ fn load_program(source: Source, program: &Program, bridge: u64) -> Result<(), i6
                 find_physical: address!(fn find_physical), schedule: address!(SCHEDULE),
                 find_path: address!(fn find_path), read_file: address!(fn read_file),
                 find_picture: address!(fn find_picture), tell: address!(fn tell),
+                keep_pages: address!(fn keep_pages), leave_pages: address!(fn leave_pages),
             });
             address!(BRIDGE, *mut u64).write(bridge);
             services as u64
