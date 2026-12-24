@@ -292,7 +292,7 @@ jobs:
           if [[ -e /dev/kvm ]]; then devices=(--device /dev/kvm); fi
           docker run --rm "${devices[@]}" -v "$PWD:$PWD" -v "$image:$image:ro" -w "$PWD" ubuntu:26.04 bash -ec '
             apt-get update -q
-            DEBIAN_FRONTEND=noninteractive apt-get install -qy --no-install-recommends python3 qemu-system-x86 \
+            DEBIAN_FRONTEND=noninteractive apt-get install -qy --no-install-recommends python3 openssl qemu-system-x86 \
               qemu-system-gui qemu-system-modules-opengl ovmf virgl-server mesa-vulkan-drivers libgl1-mesa-dri \
               libegl1 xvfb > /dev/null
             python3 tools/qemu_debian_test.py --image "$1" --timeout 180 --vulkan \
