@@ -3,7 +3,7 @@
 #define PROJECT_RUST_KERNEL_H
 
 /* Goes up with every change of the record. */
-#define KERNEL_VERSION 4
+#define KERNEL_VERSION 5
 
 struct caller {
     unsigned int process;
@@ -32,6 +32,20 @@ enum caching {
     UNCACHED,
     WRITE_COMBINING,
     CACHED,
+};
+
+#define NEVER (~0ul)
+
+/*
+ * When the driver wants CALL_WORK. The kernel looks at this between two programs, and at
+ * least every millisecond while one computes. It is at its real address below 4 GiB, so
+ * that a device can write to it.
+ */
+struct schedule {
+    /* From this time on, in nanoseconds since the start, or NEVER. */
+    unsigned long due;
+    /* As soon as this is not 0. */
+    volatile unsigned int signal;
 };
 
 /*
@@ -70,6 +84,7 @@ struct kernel {
     void *(*take_card_pages)(unsigned long count, unsigned long group, enum caching caching);
     /* The real address of memory that the driver has, or 0. */
     unsigned long (*find_physical)(const void *address);
+    struct schedule *schedule;
 };
 
 enum {
@@ -81,6 +96,8 @@ enum {
     CALL_CLOSE,
     /* An ioctl; the number is the request. */
     CALL_CONTROL,
+    /* The schedule says that there is something to do. No program has asked for it. */
+    CALL_WORK,
 };
 
 /* The number of the device file that stands for no single card. */

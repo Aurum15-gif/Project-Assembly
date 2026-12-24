@@ -2,7 +2,7 @@
 //! and its own stack.
 
 use super::program::{Part, Program};
-use super::{BASE, PAGE, POOL, POOL_END, SHARED, SHARED_END, STACK, STACK_PAGES};
+use super::{BASE, PAGE, POOL, POOL_END, SHARED, SHARED_END, Schedule, STACK, STACK_PAGES};
 use crate::bus::pci::{self, DisplayCard};
 use crate::pci_info::PciInfo;
 use crate::storage::pci_info_record;
@@ -19,7 +19,7 @@ const ENOMEM: i64 = -12;
 const EEXIST: i64 = -17;
 
 /// Goes up with every change of `Services`.
-const VERSION: u64 = 4;
+const VERSION: u64 = 5;
 const CAP_SYS_ADMIN: u32 = 21;
 
 /// What a driver gets from the kernel: addresses of functions. drivers/kernel.h has the
@@ -43,6 +43,7 @@ struct Services {
     show_device: u64,
     take_card_pages: u64,
     find_physical: u64,
+    schedule: u64,
 }
 
 /// What the kernel wants from the driver; also in drivers/kernel.h.
@@ -58,6 +59,7 @@ const START: u32 = 0;
 const OPEN: u32 = 1;
 const CLOSE: u32 = 2;
 const CONTROL: u32 = 3;
+const WORK: u32 = 4;
 
 #[repr(C)]
 struct Caller {
@@ -77,11 +79,13 @@ static mut BRIDGE: u64 = 0;
 /// The stack and the page tables that were in use before the driver was called.
 static mut OUTSIDE: [u64; 2] = [0; 2];
 static mut CALL: Call = Call { what: 0, number: 0, file: 0, argument: 0 };
+/// The driver and its device write here.
+static mut SCHEDULE: Schedule = Schedule::NOTHING;
 /// The driver keeps this address.
 static mut SERVICES: Services = Services {
     version: VERSION, print: 0, stop: 0, now: 0, take_pages: 0, return_pages: 0, random: 0, caller: 0,
     read_program: 0, write_program: 0, find_file: 0,
-    find_card: 0, read_config: 0, write_config: 0, show_device: 0, take_card_pages: 0, find_physical: 0,
+    find_card: 0, read_config: 0, write_config: 0, show_device: 0, take_card_pages: 0, find_physical: 0, schedule: 0,
 };
 
 unsafe extern "C" fn print(text: *const u8, length: u64) {
@@ -414,6 +418,18 @@ pub fn control(file: u64, number: u32, argument: u64) -> i64 {
     request(CONTROL, number, file, argument).err().unwrap_or(0)
 }
 
+/// Let the driver do its own work, if it wants that now. Returns whether it did, as
+/// programs may have waited for that.
+pub fn work(now: u64) -> bool {
+    if !is_loaded() {
+        return false;
+    }
+    // SAFETY: the driver does not run now, and its device writes only whole words. Each
+    // look has to read them again.
+    let has_work = unsafe { address!(SCHEDULE, *const Schedule).read_volatile() }.has_work(now);
+    has_work && request(WORK, 0, 0, 0).is_ok()
+}
+
 /// Where the driver's file is.
 #[derive(Clone, Copy)]
 pub enum Source {
@@ -508,7 +524,7 @@ fn load_program(source: Source, program: &Program, bridge: u64) -> Result<(), i6
                 find_file: address!(fn find_file), find_card: address!(fn find_card),
                 read_config: address!(fn read_config), write_config: address!(fn write_config),
                 show_device: address!(fn show_device), take_card_pages: address!(fn take_card_pages),
-                find_physical: address!(fn find_physical),
+                find_physical: address!(fn find_physical), schedule: address!(SCHEDULE),
             });
             address!(BRIDGE, *mut u64).write(bridge);
             services as u64

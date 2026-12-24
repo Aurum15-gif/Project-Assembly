@@ -21,4 +21,36 @@ const POOL_END: u64 = BASE + (7 << 28);
 const SHARED: u64 = BASE & !((1 << 39) - 1);
 const SHARED_END: u64 = BASE - PAGE;
 
+/// When the driver wants to be called for its own work; also in drivers/kernel.h.
+#[repr(C)]
+struct Schedule {
+    /// From this time on, in nanoseconds since the start.
+    due: u64,
+    /// As soon as this is not zero. A device writes here.
+    signal: u32,
+}
+
+impl Schedule {
+    const NOTHING: Self = Self { due: u64::MAX, signal: 0 };
+
+    /// Whether it wants that now.
+    fn has_work(&self, now: u64) -> bool {
+        self.signal != 0 || now >= self.due
+    }
+}
+
 const PAGE: u64 = 4096;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_driver_works_when_its_time_has_come_or_its_device_has_signalled() {
+        assert!(!Schedule::NOTHING.has_work(0));
+        assert!(!Schedule::NOTHING.has_work(u64::MAX - 1));
+        assert!(Schedule { signal: 1, ..Schedule::NOTHING }.has_work(0));
+        let timed = Schedule { due: 500, ..Schedule::NOTHING };
+        assert_eq!([499, 500, 501].map(|now| timed.has_work(now)), [false, true, true]);
+    }
+}

@@ -8,3 +8,9 @@
 --undefined=rm_is_supported_device
 --undefined=rm_init_private_state
 --undefined=rm_set_rm_firmware_requested
+--undefined=rm_execute_work_item
+--undefined=rm_run_nano_timer_callback
+--undefined=rm_isr
+--undefined=rm_isr_bh
+--undefined=rm_isr_bh_unlocked
+--undefined=rm_gpu_handle_mmu_faults

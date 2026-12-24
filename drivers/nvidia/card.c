@@ -159,6 +159,10 @@ void find_card(void)
         || !rm_init_private_state(NULL, &state))
         return;
     enable(card.place, USES_MEMORY);
+    if (!listen_to_card(&state)) {
+        nv_printf(NV_DBG_ERRORS, "NVRM: the card cannot ask for attention\n");
+        return;
+    }
     rm_set_rm_firmware_requested(NULL, &state);
     is_there = 1;
     nv_printf(NV_DBG_ERRORS, "NVRM: found card %04x:%04x at %02x:%02x.%x, registers at 0x%llx, %llu MB of its memory at 0x%llx\n",

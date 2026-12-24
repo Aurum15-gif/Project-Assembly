@@ -994,6 +994,7 @@ pub(crate) fn poll() -> bool {
     let mut any = poll_input(now);
     any |= crate::net::kernel::poll(now.elapsed, super::sockets::arrive);
     any |= super::sockets::tell_about_network();
+    any |= crate::driver::kernel::work(now.elapsed);
     any |= crate::gpu::kernel::render().poll(&mut crate::gpu::kernel::Hardware);
     // Whether programs were told that the speaker and the microphone are there.
     static mut HAD_SOUND: [bool; 2] = [false; 2];
