@@ -69,6 +69,14 @@ fn update_field(
     Ok(())
 }
 
+/// One of the six names, by its place in `struct utsname`.
+pub(super) fn field(index: usize) -> &'static [u8] {
+    let fields = address!(KERNEL_USER_UTSNAME, *const [[u8; UTSNAME_FIELD_SIZE]; UTSNAME_FIELD_COUNT]);
+    // SAFETY: system calls run one at a time, and only two of them change the names.
+    let field = unsafe { &*fields }.get(index);
+    field.and_then(|field| field.split(|&byte| byte == 0).next()).unwrap_or(&[])
+}
+
 /// Check all six fields before copying the first byte to userspace.
 pub extern "sysv64" fn kernel_user_uname(output: u64) -> i64 {
     if kernel_user_range_writable(output, UTSNAME_SIZE as u64) == 0 {

@@ -92,7 +92,11 @@ pub fn start(io: &mut impl Registers, card: &PciGraphics, queue: u64) -> Option<
     let [status, number, size, enabled, place] = [20, 22, 24, 28, 30].map(|at| card.common + at);
     let addresses = card.common + 32;
 
-    io.write8(status, 0);
+    // A card that nobody has used is stopped already. Stopping it again can hang QEMU 8.2:
+    // the processor waits for its window, which waits for the processor.
+    if io.read8(status) != 0 {
+        io.write8(status, 0);
+    }
     while io.read8(status) != 0 {
         if !io.wait() {
             return None;
@@ -274,12 +278,13 @@ mod tests {
         accepts: bool,
         /// How often the status is read until the card has stopped.
         busy: u32,
+        stops: u32,
     }
 
     impl Fake {
         fn new() -> Self {
             let mut card =
-                Self { bytes: vec![0; 0x4000], features: [0x1B, 1], wanted: [0; 2], accepts: true, busy: 2 };
+                Self { bytes: vec![0; 0x4000], features: [0x1B, 1], wanted: [0; 2], accepts: true, busy: 2, stops: 0 };
             card.write16(24, 1024);
             card.write16(30, 3);
             card.write32(0x200C, 2);
@@ -312,6 +317,7 @@ mod tests {
             u32::from_le_bytes(self.read(offset))
         }
         fn write8(&mut self, offset: u32, value: u8) {
+            self.stops += u32::from(offset == 20 && value == 0);
             self.write(offset, &[value]);
         }
         fn write16(&mut self, offset: u32, value: u16) {
@@ -337,6 +343,16 @@ mod tests {
         assert_eq!((card.read16(24), card.read16(28), card.read8(20)), (256, 1, 15));
         let addresses = [32, 40, 48].map(|at| u64::from_le_bytes(card.read(at)));
         assert_eq!(addresses, [0x1_2345_6000, 0x1_2345_7000, 0x1_2345_8000]);
+    }
+
+    #[test]
+    fn only_a_card_in_use_is_stopped_first() {
+        for (busy, stops) in [(0, 0), (2, 1)] {
+            let mut card = Fake::new();
+            card.busy = busy;
+            assert!(start(&mut card, &CARD, 0x1000).is_some());
+            assert_eq!(card.stops, stops);
+        }
     }
 
     #[test]

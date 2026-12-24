@@ -48,7 +48,8 @@ The kernel performs pipe and pipe2 creation plus reads and writes. Each
 pipe holds 64 KiB, as on Linux. Creation preserves lowest-free descriptor selection, resource
 slot allocation, close-on-exec and nonblocking flags. I/O includes EOF/EAGAIN,
 wrapped copies, PIPE_BUF atomicity, SIGPIPE process
-exit, and EPIPE when the signal is handled or ignored; a handler runs.
+exit, and EPIPE when the signal is handled or ignored; a handler runs. A pipe made with
+`O_DIRECT` keeps each write as a message of its own; `F_SETFL` cannot change that later.
 
 The kernel handles utime, utimes, futimesat and utimensat. It validates both
 timestamps before updating a snapshot row, samples the clock once for
@@ -510,7 +511,11 @@ Still missing: showing pictures with it, and NVIDIA's libraries for programs.
 Steam and Proton start programs in a container (`bwrap`), which sees other files than the rest
 of the system. That works ([docs/PROGRAMS.md](docs/PROGRAMS.md)), also with the container that
 Steam brings for its own window ("Steam Runtime 3c"). Its parts for 32-bit programs do not
-start, as the system has none. Missing: Steam and Proton themselves.
+start, as the system has none. In it Steam checks its files and starts its built-in browser.
+Missing: the sign-in window, for which Steam looks with `lsof` who has connected to it, and
+`/proc/net/tcp` does not exist; `mknod` of named pipes, through which a second Steam talks to
+the first; and Proton. The browser also makes a new 25 MB buffer in `/dev/shm` again and again
+until it holds 1.7 GB, where two are enough on Linux; the reason is not known yet.
 
 **Test:** Steam starts and a Proton test game reaches its menu.
 

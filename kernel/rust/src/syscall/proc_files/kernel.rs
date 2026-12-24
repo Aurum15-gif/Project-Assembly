@@ -11,6 +11,7 @@ use crate::mm::user_memory::{kernel as memory, Region, PAGE, USER_END};
 use crate::namespaces::{self, Kind, Namespaces, CAP_SYS_ADMIN};
 use crate::process::{kernel as processes, Held, Process, State, PROCESSES};
 use crate::syscall::mapping::Records;
+use crate::syscall::utsname;
 use crate::user_capabilities::{self, Stored};
 
 const ENOENT: i64 = -2;
@@ -352,6 +353,12 @@ pub fn read(row: usize, position: &mut u64, buffer: u64, room: u64) -> i64 {
         }
         What::Uptime => {
             push_uptime(&mut output);
+            Ok(())
+        }
+        What::Version => {
+            for text in [utsname::field(0), b" version ", utsname::field(2), b" ", utsname::field(3), b"\n"] {
+                output.push(text);
+            }
             Ok(())
         }
         What::Totals => {

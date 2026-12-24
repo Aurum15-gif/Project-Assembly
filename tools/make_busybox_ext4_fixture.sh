@@ -177,6 +177,9 @@ test "$(echo | /bin/busybox stat -L -c %F /proc/self/fd/0)" = fifo || exit 120
 test "$(ulimit -n 20; /bin/busybox sh -c 'ulimit -n; ulimit -n 3; true < /init && echo open' 2> /dev/null)" = 20 || exit 121
 # The limits of inotify, and how soon a program should end when memory runs out.
 test "$(/bin/busybox cat /proc/sys/fs/inotify/max_user_watches)" = 256 || exit 127
+test "$(/bin/busybox cat /proc/version)" = "$(/bin/busybox uname -s) version $(/bin/busybox uname -rv)" || exit 150
+test "$(/bin/busybox cat /proc/sys/kernel/hostname /proc/sys/kernel/ostype)" = "$(/bin/busybox uname -n)
+Linux" || exit 150
 test "$(cd /proc/sys/fs/inotify && /bin/busybox pwd -P && list ..)" = '/proc/sys/fs/inotify
 inotify' || exit 128
 test "$(/bin/busybox sh -c 'echo -5 > /proc/$$/oom_score_adj; /bin/busybox cat /proc/self/oom_score_adj')" = -5 || exit 129

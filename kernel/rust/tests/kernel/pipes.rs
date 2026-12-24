@@ -99,6 +99,64 @@ fn bytes_pass_through_a_pipe_across_the_end_of_its_ring() {
 }
 
 #[test]
+fn a_pipe_of_messages_keeps_every_write_apart() {
+    const O_DIRECT: u64 = 0x4000;
+    const FIONREAD: u64 = 0x541b;
+    const BUF: usize = PIPE_BUF as usize;
+    let machine = Machine::new();
+    let mut fds = [0u32; 2];
+    let mut data: Vec<u8> = (0..BUF * 17).map(|place| (place / BUF * 7 + place) as u8).collect();
+    let mut output = vec![0u8; BUF * 17];
+    let mut parts = [0u64; 4];
+    let (fds_at, data_at, output_at) = (at(&mut fds), data.as_mut_ptr() as u64, output.as_mut_ptr() as u64);
+    let parts_at = at(&mut parts);
+    machine.map(&[
+        (fds_at, 8, PF_W), (data_at, data.len(), PF_R), (output_at, output.len(), PF_W), (parts_at, 32, PF_R),
+    ]);
+    assert_eq!(machine.call(nr::PIPE2, &[fds_at, O_NONBLOCK | O_DIRECT]), 0);
+    for fd in [3, 4] {
+        assert_eq!(machine.call(nr::FCNTL, &[fd, u64::from(F_GETFL)]) as u64 & !1, O_NONBLOCK | O_DIRECT);
+    }
+    let write = |bytes: usize| machine.call(nr::WRITE, &[4, data_at, bytes as u64]);
+    let read = |bytes: usize| machine.call(nr::READ, &[3, output_at, bytes as u64]);
+    let waiting = || {
+        assert_eq!(machine.call(nr::IOCTL, &[3, FIONREAD, output_at]), 0);
+        // SAFETY: the buffer is longer than this and not borrowed now.
+        unsafe { (output_at as *const u32).read_unaligned() }
+    };
+
+    // Two short messages do not become one, and a read does not find the rest of one.
+    assert_eq!((write(3), write(5), waiting()), (3, 5, 8));
+    assert_eq!((read(100), read(2), read(100)), (3, 2, EAGAIN));
+    // A long write becomes several.
+    assert_eq!((write(BUF + 9), waiting()), (BUF as i64 + 9, BUF as u32 + 9));
+    assert_eq!((read(BUF * 2), read(BUF * 2)), (BUF as i64, 9));
+    assert_eq!(output[..9], data[BUF..BUF + 9]);
+    // Several buffers give one message and take one.
+    parts = [data_at, 2, data_at + 10, 3];
+    assert_eq!(machine.call(nr::WRITEV, &[4, parts_at, 2]), 5);
+    assert_eq!(write(7), 7);
+    parts = [output_at, 4, output_at + 20, 50];
+    assert_eq!(machine.call(nr::READV, &[3, parts_at, 2]), 5);
+    assert_eq!((&output[..4], output[20]), (&[data[0], data[1], data[10], data[11]][..], data[12]));
+    assert_eq!((read(0), read(100)), (0, 7));
+    // Sixteen fit, however short they are, and they go around the end of the ring.
+    for length in 1..=16 {
+        assert_eq!(write(length), length as i64);
+    }
+    assert_eq!((write(1), waiting()), (EAGAIN, 136));
+    for length in 1..=16 {
+        assert_eq!(read(BUF), length);
+    }
+    assert_eq!((write(BUF * 17), write(1)), (BUF as i64 * 16, EAGAIN));
+    for number in 0..16 {
+        assert_eq!(read(BUF * 2), BUF as i64);
+        assert_eq!(output[..BUF], data[number * BUF..][..BUF]);
+    }
+    assert_eq!(read(1), EAGAIN);
+}
+
+#[test]
 fn an_event_counter_adds_and_gives_back_its_value() {
     let machine = Machine::new();
     let mut value = 7u64;

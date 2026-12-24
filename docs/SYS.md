@@ -69,12 +69,13 @@ written.
   `self` and `thread-self` lead to those of the caller.
 - `mounts` and `mountinfo` show the private view of the files of the program that reads them,
   if it has one.
-- `cpuinfo`, `filesystems`, `meminfo`, `stat` and `uptime` are about the
+- `cpuinfo`, `filesystems`, `meminfo`, `stat`, `uptime` and `version` are about the
   whole computer. `cpuinfo` shows one processor, because programs run on one.
 - `net` has the name servers ([NETWORK.md](NETWORK.md)).
 - `sys/fs/inotify` has the limits of `inotify`. They hold for all programs together and
-  cannot be changed. `sys/kernel` has `overflowuid` and `overflowgid`, 65534. Nothing else in
-  `sys` exists yet.
+  cannot be changed. `sys/kernel` has `overflowuid` and `overflowgid`, 65534, and what `uname`
+  tells: `ostype`, `osrelease`, `version`, `hostname` and `domainname`. Nothing else in `sys`
+  exists yet.
 
 `oom_score_adj` says how soon a program should end when memory runs out, from -1000 to
 1000. New processes inherit it, and only `CAP_SYS_RESOURCE` allows a lower number than

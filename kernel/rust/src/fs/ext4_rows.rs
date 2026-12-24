@@ -1593,56 +1593,18 @@ unsafe fn discover_row_impl(namespace: u64, requested_parent: u64, inode: u32, k
         return 0;
     }
 
-    // Scan all currently published directories. First match supplies the
-    // canonical parent/cookie; the requested parent must also contain inode.
-    let mut references = 0u32;
-    let mut canonical_cookie = 0u64;
-    let mut canonical_parent = 0u64;
-    let mut in_requested_parent = false;
-    index = 0;
-    while index < u64::from(high_water) {
-        let Some(displacement) = index.checked_mul(NODE_SIZE) else {
-            return 0;
-        };
-        let Some(directory) = nodes.checked_add(displacement) else {
-            return 0;
-        };
-        // SAFETY: directory is a complete slot in the checked high-water prefix.
-        if unsafe { r32(directory + node::KIND) } == KIND_DIRECTORY {
-            // SAFETY: scanner validates RAM-backed and original directory blocks;
-            // any malformed data or failed I/O is a conservative discovery failure.
-            let scan = unsafe {
-                super::ext4_reference::directory_reference_scan(
-                    namespace,
-                    directory,
-                    inode,
-                    kind,
-                )
-            };
-            let (count, first_cookie) = match scan {
-                Ok(value) => value,
-                Err(()) => return 0,
-            };
-            let Some(total) = references.checked_add(count) else {
-                return 0;
-            };
-            references = total;
-            if count != 0 {
-                if canonical_cookie == 0 {
-                    canonical_cookie = first_cookie;
-                    canonical_parent = directory;
-                }
-                if directory == requested_parent {
-                    in_requested_parent = true;
-                }
-            }
-        }
-        index += 1;
-    }
-
-    if !in_requested_parent || canonical_cookie == 0 || canonical_parent == 0
-        || (kind == KIND_DIRECTORY && references != 1)
-    {
+    // Other directories may name the file as well. Its number of links tells that, so
+    // the time to find a file does not depend on how many directories are in memory.
+    // SAFETY: the parent is a directory in the checked table. Malformed data or a
+    // failed read is a conservative discovery failure.
+    let scan = unsafe {
+        super::ext4_reference::directory_reference_scan(namespace, requested_parent, inode, kind)
+    };
+    let (references, cookie) = match scan {
+        Ok(found) => found,
+        Err(()) => return 0,
+    };
+    if cookie == 0 || (kind == KIND_DIRECTORY && references != 1) {
         return 0;
     }
 
@@ -1677,8 +1639,8 @@ unsafe fn discover_row_impl(namespace: u64, requested_parent: u64, inode: u32, k
     unsafe {
         core::ptr::write_bytes(new_row as *mut u8, 0, NODE_SIZE as usize);
         w32(new_row + node::INODE, inode);
-        w64(new_row + node::ENTRY_COOKIE, canonical_cookie);
-        w64(new_row + node::PARENT, canonical_parent);
+        w64(new_row + node::ENTRY_COOKIE, cookie);
+        w64(new_row + node::PARENT, requested_parent);
         w32(new_row + node::REFERENCES, references);
         w32(new_row + node::KIND, kind);
     }
