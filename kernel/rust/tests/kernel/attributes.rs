@@ -5,7 +5,7 @@ use project_rust_kernel::host as kernel;
 use crate::disk::{Row, DIRECTORY, FILE, LINK, ROOT, ROWS};
 use crate::machine::*;
 use crate::mount::{refused, Mount, CHILD, DATA, EPOCH, METADATA, UNTOUCHED};
-use kernel::fd_table::{FD_CONSOLE, FD_EVENTFD, FD_PIPE_READ, FD_PIPE_WRITE};
+use kernel::fd_table::{FD_CONSOLE, FD_EVENTFD, FD_SOCKET, FD_PIPE_READ, FD_PIPE_WRITE};
 
 const HERE: i64 = -100;
 const SAME: i64 = -1;
@@ -246,6 +246,8 @@ fn devices_have_attributes_only_in_memory_and_pipes_none() {
 
 /// The parts of what `stat` and `statx` tell that differ here.
 struct Told {
+    /// The file system.
+    on: u32,
     device: (u32, u32),
     inode: u64,
     links: u32,
@@ -257,6 +259,7 @@ struct Told {
 impl Told {
     fn stat(&self) -> Vec<u8> {
         let mut stat = vec![0; 144];
+        put(&mut stat, 0, u64::from(self.on));
         put(&mut stat, 8, self.inode);
         put(&mut stat, 16, u64::from(self.links));
         put(&mut stat, 24, self.row.mode);
@@ -291,7 +294,8 @@ impl Told {
         }
         put(&mut stat, 128, self.device.0);
         put(&mut stat, 132, self.device.1);
-        put(&mut stat, 144, 1u64); // The mount with the disk.
+        put(&mut stat, 140, self.on);
+        put(&mut stat, 144, u64::from(self.on) + 1); // The disk is the first mount.
         stat
     }
 }
@@ -320,7 +324,7 @@ fn odd_file() -> (Mount, u64, Told) {
     let table = mount.address(ROWS) as *mut [(i64, u64); 3];
     // SAFETY: the times of all rows are behind the rows.
     unsafe { table.add(mount.index(CHILD)).write(times) };
-    let told = Told { device: (0, 0), inode: CHILD.into(), links: 2, row: mount.file(CHILD), block: 1024, times };
+    let told = Told { on: 0, device: (0, 0), inode: CHILD.into(), links: 2, row: mount.file(CHILD), block: 1024, times };
     (mount, fd, told)
 }
 
@@ -376,16 +380,17 @@ fn descriptors_without_a_file_on_the_disk_have_attributes_too() {
     let mount = Mount::small();
     let empty = mount.text("");
     let to = mount.room(RECORD);
-    for (state, mode, device, inode) in [
-        (0x80 | u32::from(FD_CONSOLE), 0o020620, (4, 64), 0xFFFF_0005),
-        (FD_PIPE_READ | 4, 0o010600, (0, 0), 0),
-        (FD_PIPE_WRITE | 4, 0o010600, (0, 0), 0),
-        (kernel::fd_table::FD_DEVICE | 1, 0o020666, (1, 5), 0xFFFF_0001),
-        (0x80 | FD_EVENTFD | 4, 0o600, (0, 0), 0),
+    for (state, mode, device, on, inode) in [
+        (0x80 | u32::from(FD_CONSOLE), 0o020620, (4, 64), 0, 0xFFFF_0005),
+        (FD_PIPE_READ | 4, 0o010600, (0, 0), 4, 5),
+        (FD_PIPE_WRITE | 4, 0o010600, (0, 0), 4, 5),
+        (FD_SOCKET | FD_EVENTFD | 4, 0o140777, (0, 0), 3, 5),
+        (kernel::fd_table::FD_DEVICE | 1, 0o020666, (1, 5), 0, 0xFFFF_0001),
+        (0x80 | FD_EVENTFD | 4, 0o600, (0, 0), 0, 0),
     ] {
         mount.machine.set_descriptor(5, state);
         let row = Row { mode, ..Row::default() };
-        let told = Told { device, inode, links: 1, row, block: 4096, times: [NEVER; 3] };
+        let told = Told { on, device, inode, links: 1, row, block: 4096, times: [NEVER; 3] };
         tells(&mount, to, &told.stat(), nr::FSTAT, &[5, to]);
         tells(&mount, to, &told.statx(), nr::STATX, &[5, empty, AT_EMPTY_PATH, 0, to]);
     }

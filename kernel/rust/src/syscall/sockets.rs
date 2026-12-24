@@ -931,6 +931,13 @@ fn sockets() -> &'static mut Sockets {
     unsafe { &mut *core::ptr::addr_of_mut!(TABLE) }
 }
 
+/// The number of a socket, as `fd_table::object_number` tells it.
+fn number(index: usize) -> u32 {
+    index as u32 + 1
+}
+
+pub(super) mod lists;
+
 const NETLINK_ROUTE: u32 = 0;
 const NETLINK_KOBJECT_UEVENT: u32 = 15;
 

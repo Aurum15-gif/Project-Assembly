@@ -329,7 +329,7 @@ fn push_descriptor(state: u32, output: &mut Output) {
             is_numbered = true;
         }
         if is_numbered {
-            line.push_number(1 + fd_table::object_index(state) as u64, 10);
+            line.push_number(fd_table::object_number(state).into(), 10);
             line.push(b"]");
         }
     }
