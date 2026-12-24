@@ -125,6 +125,8 @@ for round in 1 2 3; do
     test $code -eq 0 || { echo "graphics driver check $code failed"; exit 140; }
 done
 test "$(/bin/busybox stat -c '%t:%T %a' /dev/nvidiactl)" = 'c3:ff 660' || exit 141
+# There is no such card to open.
+test ! -e /dev/nvidia0 || exit 143
 test "$(/bin/busybox od -An -tu8 -w16 /proc/self/auxv | /bin/busybox tail -n 1 | /bin/busybox tr -s ' ')" = ' 0 0' || exit 133
 /bin/busybox grep -q "^Groups:	.* $" /proc/self/status || exit 134
 /tests/thread sockets
@@ -293,7 +295,7 @@ touch -d @1700000000 "$CONTENT/hello.txt" "$CONTENT/bin/busybox" \
     "$CONTENT/bin" "$CONTENT/tests" "$CONTENT"
 
 mkdir -p "$(dirname "$IMAGE")"
-truncate -s 16M "$WORK/nvme-ext4-busybox.img"
+truncate -s 24M "$WORK/nvme-ext4-busybox.img"
 export E2FSPROGS_FAKE_TIME=1700000000 SOURCE_DATE_EPOCH=1700000000
 mkfs.ext4 -q -F -b 4096 -L PA-STAGE5 \
     -U 5041534d-0000-4000-8000-000000000005 \
@@ -323,6 +325,6 @@ root_stat="$(debugfs -R 'stat <2>' "$WORK/nvme-ext4-busybox.img" 2>/dev/null)"
 grep -Eq 'Size:[[:space:]]+4096([[:space:]]|$)' <<< "$root_stat"
 grep -Eq 'Links:[[:space:]]+5([[:space:]]|$)' <<< "$root_stat"
 grep -Eq 'Blockcount:[[:space:]]+8([[:space:]]|$)' <<< "$root_stat"
-[[ "$(stat -c '%s' "$WORK/nvme-ext4-busybox.img")" == "16777216" ]]
+[[ "$(stat -c '%s' "$WORK/nvme-ext4-busybox.img")" == "25165824" ]]
 install -m 0644 "$WORK/nvme-ext4-busybox.img" "$IMAGE"
 printf 'Created %s (%s bytes)\n' "$IMAGE" "$(stat -c '%s' "$IMAGE")"

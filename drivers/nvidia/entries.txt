@@ -14,3 +14,12 @@
 --undefined=rm_isr_bh
 --undefined=rm_isr_bh_unlocked
 --undefined=rm_gpu_handle_mmu_faults
+--undefined=rm_init_adapter
+--undefined=rm_get_gpu_uuid_raw
+--undefined=rm_ref_dynamic_power
+--undefined=rm_unref_dynamic_power
+--undefined=rm_init_dynamic_power_management
+--undefined=rm_request_dnotifier_state
+--undefined=rm_run_rc_callback
+--undefined=rm_get_adapter_status_external
+--undefined=rm_get_gpu_numa_info

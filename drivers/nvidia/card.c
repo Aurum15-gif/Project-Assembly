@@ -74,6 +74,16 @@ NV_STATUS NV_API_CALL os_pci_write_dword(void *handle, NvU32 offset, NvU32 value
     return kernel->write_config((unsigned long)handle, offset, value) ? NV_ERR_NOT_SUPPORTED : NV_OK;
 }
 
+/* The kernel writes only four bytes at once, which would also write to the other half. */
+NV_STATUS NV_API_CALL os_pci_write_word(void *handle, NvU32 offset, NvU16 value)
+{
+    if (offset >= 256 || offset % 2)
+        return NV_ERR_NOT_SUPPORTED;
+    os_io_write_dword(0xCF8, 1u << 31 | (unsigned int)(unsigned long)handle | (offset & ~3u));
+    os_io_write_word(0xCFC + (offset & 2), value);
+    return NV_OK;
+}
+
 /* Memory of devices. */
 
 static unsigned long pages_of(unsigned long start, unsigned long bytes)
@@ -163,6 +173,8 @@ void find_card(void)
         nv_printf(NV_DBG_ERRORS, "NVRM: the card cannot ask for attention\n");
         return;
     }
+    /* The last word says whether the slot can turn the power off. */
+    rm_init_dynamic_power_management(NULL, &state, NV_FALSE);
     rm_set_rm_firmware_requested(NULL, &state);
     is_there = 1;
     nv_printf(NV_DBG_ERRORS, "NVRM: found card %04x:%04x at %02x:%02x.%x, registers at 0x%llx, %llu MB of its memory at 0x%llx\n",

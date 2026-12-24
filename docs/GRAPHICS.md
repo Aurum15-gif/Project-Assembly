@@ -82,7 +82,8 @@ a fixed address, and Linux's own modules do not work. `kernel/rust/src/driver/` 
 - Its code, data, stack and memory are in page tables of its own, in the last 2 GiB. Programs
   never have them in theirs. Its code cannot be written, and its data not executed.
 - It gets a few functions of the kernel (`drivers/kernel.h`): messages, time, pages, random
-  numbers, who calls, copies from and to the memory of the calling program, and the card: its
+  numbers, who calls, copies from and to the memory of the calling program, files of the disk,
+  where the firmware's picture is, and the card: its
   place on the bus, its PCI registers below 256, and its own registers and memory in the
   driver's page tables. A change of that record needs a new version number.
 - Memory that the card uses too (`shared.c`) has 510 GiB of addresses below the program, so it can be as
@@ -106,13 +107,20 @@ layer calls; everything that they do not need is left out.
 `/dev/nvidiactl` is there as soon as the driver is loaded. NVIDIA's libraries compare their
 version with it, become clients of the core and ask for cards (`programs.c`). Their requests go
 to the core as they are; the kernel only knows which open file they belong to. No page
-tables hold both the driver and a program, so what they exchange crosses in a page of the
+tables hold both the driver and a program, so what they exchange crosses in 16 pages of the
 kernel, and a program that names memory it may not use gets an error.
 
 When it starts, the driver looks for the card (`card.c`). The core reads from its registers which
 one it is and prepares for it, and the driver prints what it found. Finding the sizes of its windows
-turns the card's memory off for a moment. Nothing starts the card yet, so it has no device file,
-and NVIDIA's `nvidia-smi` reports that there is no device.
+turns the card's memory off for a moment.
+
+If there is a card, it has the device file `/dev/nvidia0`, and the first program that opens it starts the
+card (`start.c`). The card's own processor runs most of NVIDIA's driver. That firmware is the file
+`/lib/firmware/nvidia/595.112.07/gsp_tu10x.bin` on the disk, about 30 MB, which Ubuntu has in the package
+`nvidia-firmware-595-595.112.07`; Project Rust does not contain it. The core is told where the picture of the
+computer's firmware is, so that it stays. The start is one call, so everything else in the computer
+waits until it is done, once. The card then runs until the computer is turned off, which spares programs later
+starts. If the start fails, opening the file fails with `EIO`, the log says why, and the next program tries again.
 Only `root` and its group can open the file while a request can still reach something from
 `absent.h`. Programs cannot wait for news from the driver yet.
 

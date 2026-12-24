@@ -44,6 +44,11 @@ impl<M: Memory> AddressSpace<'_, M> {
         Ok(())
     }
 
+    /// Frames in a row, with whatever they held.
+    pub fn new_row(&mut self, count: u64) -> Option<u64> {
+        self.pool.allocate_row(count)
+    }
+
     /// Give the driver zeroed pages for a card. The frames of each `group` are in a row.
     /// `ready` is called with each frame before the driver has it.
     pub fn add_card_pages(

@@ -32,6 +32,10 @@ struct nv_nano_timer {
 
 static struct nv_nano_timer *timers;
 
+#define SECOND 1000000000ul
+/* The core looks after its channels once a second. */
+static struct nv_nano_timer watch;
+
 /* Tell the kernel when to call again. */
 static void plan(void)
 {
@@ -103,6 +107,20 @@ void NV_API_CALL nv_destroy_nano_timer(nv_state_t *nv, nv_nano_timer_t *timer)
     plan();
 }
 
+int NV_API_CALL nv_start_rc_timer(nv_state_t *nv)
+{
+    if (nv->rc_timer_enabled)
+        return -1;
+    nv->rc_timer_enabled = 1;
+    if (!watch.nv) {
+        watch.nv = nv;
+        watch.next = timers;
+        timers = &watch;
+    }
+    nv_start_nano_timer(nv, &watch, SECOND);
+    return 0;
+}
+
 /* One timer that has ended. Its event may change the list. */
 static struct nv_nano_timer *find_ended(unsigned long now)
 {
@@ -139,7 +157,10 @@ void do_work(void)
     }
     while ((timer = find_ended(now))) {
         timer->end = NEVER;
-        rm_run_nano_timer_callback(NULL, timer->nv, timer->event);
+        if (timer != &watch)
+            rm_run_nano_timer_callback(NULL, timer->nv, timer->event);
+        else if (rm_run_rc_callback(NULL, timer->nv) == NV_OK)
+            nv_start_nano_timer(timer->nv, timer, SECOND);
     }
     /* What this work adds has to wait for the next call. */
     for (unsigned long count = pieces; count; count--) {

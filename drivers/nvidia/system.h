@@ -22,6 +22,8 @@ void find_card(void);
 /* It, or 0 if there is none that the driver knows. */
 nv_state_t *the_card(void);
 
+/* Start it, unless it runs already. Returns 0 or an error number below 0. */
+long start_card(void);
 /* Let it ask for attention. Returns 0 if it cannot. */
 int listen_to_card(nv_state_t *card);
 /* What the schedule says is due. */
