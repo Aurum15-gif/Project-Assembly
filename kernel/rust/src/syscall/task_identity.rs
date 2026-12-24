@@ -45,7 +45,7 @@ static INIT: TaskIdentity = TaskIdentity {
 };
 
 #[cfg(not(target_os = "none"))]
-pub(super) fn current(field: u32, pid: u32) -> i64 {
+pub(crate) fn current(field: u32, pid: u32) -> i64 {
     // SAFETY: INIT is an aligned immutable record with static lifetime.
     unsafe { kernel_user_task_identity_read(pid, field, 1, &INIT) }
 }
@@ -67,7 +67,7 @@ pub(super) use crate::process::kernel::{new_session as setsid, set_group as setp
 
 /// One identity word of the process `pid`, or of the caller if that is zero.
 #[cfg(target_os = "none")]
-pub(super) fn current(field: u32, pid: u32) -> i64 {
+pub(crate) fn current(field: u32, pid: u32) -> i64 {
     let Some(process) = crate::process::kernel::find(pid) else { return ERRNO_ESRCH };
     let record = TaskIdentity {
         pid: process.pid, tid: process.thread, ppid: process.parent,

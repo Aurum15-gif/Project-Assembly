@@ -8,7 +8,7 @@ through `/dev/dri/renderD128`. What they draw does not reach the screen by itsel
 
 QEMU's virtio graphics card passes drawing on to the computer that emulates. The target
 PC does not have it. It is there to develop and test what all cards share, before the
-driver for the GTX 1660 SUPER, which no emulator has.
+driver for the GTX 1660 SUPER, which no emulator has ([below](#the-target-pcs-card)).
 
 - `virtio.rs`: how the card is started, and the requests that it knows.
 - `requests.rs`: the requests that the card is working on.
@@ -67,7 +67,36 @@ memory.
 ([SYS.md](SYS.md)). Mesa needs that to choose its driver. With it, programs draw with
 OpenGL into pictures of their own.
 
+## The target PC's card
+
+NVIDIA's open kernel modules know the GTX 1660 SUPER. Their core is the same on every
+system. `tools/build_nvidia_driver.sh` downloads a fixed version, builds it and links it with the
+layer in `drivers/nvidia/`, which gives the core what it expects from an operating system. The
+layer is in C, because it uses the large records of NVIDIA's headers. The user-space libraries
+must have the same version as the core.
+
+The driver is a file of its own, `nvidia.ko`, because the kernel image has no room for it. An
+administrator loads it with `insmod`, as on Linux, but it is an ordinary program file with
+a fixed address, and Linux's own modules do not work. `kernel/rust/src/driver/` loads it:
+
+- Its code, data, stack and memory are in page tables of its own, in the last 2 GiB. Programs
+  never have them in theirs. Its code cannot be written, and its data not executed.
+- It gets a few functions of the kernel (`drivers/kernel.h`): messages, time, pages, random
+  numbers, and who calls. A change of that record needs a new version number.
+- It runs on the first processor, with interrupts off, and each call runs to its end. So its
+  locks never wait: whoever finds one taken would wait for itself, and the driver stops.
+- It stays until the computer is turned off. If its start fails, all its memory is freed.
+
+`drivers/nvidia/absent.h` lists what the core can call and the layer does not have yet. Such a
+call stops the computer with the name. `entries.txt` lists the functions of the core that the
+layer calls; everything that they do not need is left out.
+
+The driver starts, but it does not look for the card yet.
+
 ## Tests
+
+`tools/test_nvidia_layer.sh` (in `make check-boot`) tests the layer's own printing and memory.
+`make busybox-test` loads the driver without a card.
 
 `cargo test` runs `fence.rs`, `render.rs` and `requests.rs` against a model of the card's side of the
 queue. `make busybox-test` has such a card, which also shows the picture of the firmware.

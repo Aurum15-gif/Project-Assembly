@@ -26,6 +26,7 @@ mod boot_screen;
 mod cache_policy;
 mod cpu;
 mod cpu_info;
+mod driver;
 mod elf64;
 mod fadt_info;
 mod firmware;

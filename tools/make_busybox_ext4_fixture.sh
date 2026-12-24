@@ -4,6 +4,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BUSYBOX="$ROOT/build/busybox/busybox"
+DRIVER="$ROOT/build/nvidia.ko"
 IMAGE="$ROOT/build/nvme-ext4-busybox.img"
 WORK="$(mktemp -d)"
 CONTENT="$WORK/content"
@@ -14,8 +15,14 @@ if [[ ! -s "$BUSYBOX" ]]; then
     exit 1
 fi
 
+if [[ ! -s "$DRIVER" ]]; then
+    printf 'Missing the graphics card driver; run tools/build_nvidia_driver.sh first.\n' >&2
+    exit 1
+fi
+
 mkdir -p "$CONTENT/bin" "$CONTENT/tests"
 cp "$BUSYBOX" "$CONTENT/bin/busybox"
+cp "$DRIVER" "$CONTENT/tests/nvidia.ko"
 # Compile from kernel/rust, where rust-toolchain.toml pins the compiler.
 (
     cd "$ROOT/kernel/rust"
@@ -105,6 +112,11 @@ test $code -eq 0 || { echo "ptrace check $code failed"; exit 132; }
 /tests/thread quick-drawing
 code=$?
 test $code -eq 0 || { echo "graphics card check $code failed"; exit 135; }
+# The driver of the target PC's graphics card starts, although no such card is here. Other
+# files are no drivers, and there can be only one.
+/bin/busybox insmod /bin/busybox 2>/dev/null && exit 136
+/bin/busybox insmod /tests/nvidia.ko || exit 137
+/bin/busybox insmod /tests/nvidia.ko 2>/dev/null && exit 138
 test "$(/bin/busybox od -An -tu8 -w16 /proc/self/auxv | /bin/busybox tail -n 1 | /bin/busybox tr -s ' ')" = ' 0 0' || exit 133
 /bin/busybox grep -q "^Groups:	.* $" /proc/self/status || exit 134
 /tests/thread sockets
@@ -269,7 +281,7 @@ ln -s tests/busybox.sh "$CONTENT/init"
 touch -h -d @1700000000 "$CONTENT/init"
 touch -d @1700000000 "$CONTENT/hello.txt" "$CONTENT/bin/busybox" \
     "$CONTENT/tests/busybox.sh" "$CONTENT/tests/child.sh" "$CONTENT/tests/fault" \
-    "$CONTENT/tests/thread" \
+    "$CONTENT/tests/thread" "$CONTENT/tests/nvidia.ko" \
     "$CONTENT/bin" "$CONTENT/tests" "$CONTENT"
 
 mkdir -p "$(dirname "$IMAGE")"
@@ -282,7 +294,7 @@ mkfs.ext4 -q -F -b 4096 -L PA-STAGE5 \
 
 # mkfs.ext4 -d copies the build user's uid/gid and wall-clock ctime.
 # Set ownership inside the disposable image, including the symlink itself.
-for path in /hello.txt /bin/busybox /bin/sh /tests/busybox.sh /tests/child.sh /tests/fault /tests/thread /init /bin /tests; do
+for path in /hello.txt /bin/busybox /bin/sh /tests/busybox.sh /tests/child.sh /tests/fault /tests/thread /tests/nvidia.ko /init /bin /tests; do
     for field in "uid 0" "gid 0" "ctime 20231114221320"; do
         debugfs -w -R "set_inode_field $path $field" \
             "$WORK/nvme-ext4-busybox.img" >/dev/null 2>&1

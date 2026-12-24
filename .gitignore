@@ -11,3 +11,4 @@ __pycache__/
 .build-backup.*/
 .debian-fixture/
 .lake/
+.nvidia-driver/

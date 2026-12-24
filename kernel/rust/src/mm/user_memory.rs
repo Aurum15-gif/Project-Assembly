@@ -23,6 +23,7 @@
 
 use crate::fs::patience::Patience;
 
+mod driver_pages;
 pub mod memory_files;
 
 pub const PAGE: u64 = 4096;
@@ -1327,6 +1328,10 @@ impl<M: Memory> AddressSpace<'_, M> {
             return None;
         }
         let Slot::Page(_, entry) = self.slot(address) else { return None };
+        // The kernel does not reach the memory of a graphics card.
+        if self.pool.borrowed.window_part(entry & FRAME).is_some() {
+            return None;
+        }
         Some((entry & FRAME) + address % PAGE)
     }
 }
@@ -1917,6 +1922,16 @@ pub(crate) mod tests {
         assert_eq!(space.provide(AT, true, false), Outcome::Ready);
         assert_eq!(entry(&space, AT), leaf(frame, RW, 0));
         assert_eq!(space.memory.read(frame + 8), 77);
+    }
+
+    #[test]
+    fn the_kernel_writes_no_word_to_the_memory_of_a_graphics_card() {
+        let mut pool = pool();
+        let mut space = space(&mut pool);
+        map_used(&mut space, AT, AT + PAGE, RW);
+        let physical = space.writable_physical(AT + 8).unwrap();
+        space.pool.borrowed.window = physical & !(WINDOW_PART - 1);
+        assert_eq!(space.writable_physical(AT + 8), None);
     }
 
     #[test]

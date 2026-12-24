@@ -1,0 +1,152 @@
+//! Pages of a driver: only the kernel reaches them, and only through the driver's own
+//! page tables. Whoever maps them keeps them away from the pages that all tables share.
+
+use super::*;
+
+impl<M: Memory> AddressSpace<'_, M> {
+    /// Whether these page tables have nothing in the part of the top-level table where
+    /// `start` lies.
+    pub fn is_unused(&self, start: u64) -> bool {
+        self.memory.read(entry_address(self.root, start, self.levels)) == 0
+    }
+
+    /// Where the entry of a page is, with new tables if they are missing.
+    fn driver_entry(&mut self, page: u64) -> Result<u64, Error> {
+        let mut table = self.root;
+        for level in (2..=self.levels).rev() {
+            let at = entry_address(table, page, level);
+            let entry = self.memory.read(at);
+            table = if entry & PRESENT == 0 {
+                let frame = self.new_frame()?;
+                self.memory.write(at, frame | PRESENT | WRITE);
+                frame
+            } else {
+                entry & FRAME
+            };
+        }
+        Ok(entry_address(table, page, 1))
+    }
+
+    /// Give the driver a zeroed page, and return its frame.
+    pub fn add_driver_page(&mut self, page: u64, may_write: bool, may_execute: bool) -> Result<u64, Error> {
+        let at = self.driver_entry(page)?;
+        let frame = self.new_frame()?;
+        let rights = if may_write { WRITE } else { 0 } | if may_execute { 0 } else { NO_EXECUTE };
+        self.memory.write(at, frame | PRESENT | rights);
+        Ok(frame)
+    }
+
+    /// Take the pages from `start` on back. Their tables stay for the next ones.
+    pub fn remove_driver_pages(&mut self, start: u64, count: u64) {
+        for page in (0..count).map(|number| start + number * PAGE) {
+            if let Slot::Page(at, entry) = self.slot(page) {
+                if entry & PRESENT != 0 {
+                    self.memory.write(at, 0);
+                    self.memory.flush(page);
+                    self.pool.release(entry & FRAME);
+                }
+            }
+        }
+    }
+
+    /// Where `count` pages in a row are free, with an empty page on each side.
+    pub fn find_driver_pages(&self, start: u64, end: u64, count: u64) -> Option<u64> {
+        let wanted = count.checked_add(1)?.checked_mul(PAGE)?;
+        let (mut first, mut at) = (start, start);
+        while at < end {
+            let next = match self.slot(at) {
+                Slot::Hole(size) => (at & !(size - 1)).saturating_add(size),
+                Slot::Page(_, 0) => at + PAGE,
+                _ => {
+                    first = at + PAGE;
+                    first
+                }
+            }.min(end);
+            if next - first.min(next) > wanted {
+                return Some(first + PAGE);
+            }
+            at = next;
+        }
+        None
+    }
+
+    /// Free the driver's page tables with all its pages, which lie from `start` to the
+    /// end of the address space.
+    pub fn free_driver(&mut self, root: u64, start: u64) {
+        let at = entry_address(root, start, self.levels);
+        let entry = self.memory.read(at);
+        if entry & PRESENT != 0 {
+            self.memory.write(at, 0);
+            self.free_driver_table(entry & FRAME, self.levels - 1);
+        }
+        self.free(root);
+    }
+
+    fn free_driver_table(&mut self, table: u64, level: u32) {
+        for offset in (0..PAGE).step_by(8) {
+            let entry = self.memory.read(table + offset);
+            if entry & PRESENT == 0 {
+                continue;
+            }
+            if level > 1 {
+                self.free_driver_table(entry & FRAME, level - 1);
+            } else {
+                self.pool.release(entry & FRAME);
+            }
+        }
+        self.pool.release(table);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{pool, space};
+    use super::*;
+
+    const START: u64 = 0xFFFF_FFFF_8000_0000;
+    const END: u64 = START + (1 << 28);
+
+    #[test]
+    fn a_driver_gets_pages_that_programs_do_not_reach() {
+        let mut pool = pool();
+        let before = pool.free_count();
+        let mut space = space(&mut pool);
+        let root = space.new_page().unwrap();
+        space.root = root;
+        assert!(space.is_unused(START));
+        let first = space.find_driver_pages(START, END, 2).unwrap();
+        assert_eq!(first, START + PAGE);
+        for page in [first, first + PAGE] {
+            assert!(space.add_driver_page(page, true, false).is_ok());
+        }
+        assert!(!space.is_unused(START));
+        let code = first + 0x10_0000;
+        assert!(space.add_driver_page(code, false, true).is_ok());
+        let flags = |space: &AddressSpace<'_, _>, page| space.entry(page) & !FRAME;
+        assert_eq!(flags(&space, first), PRESENT | WRITE | NO_EXECUTE);
+        assert_eq!(flags(&space, code), PRESENT);
+
+        // The next ones keep a distance, and what is given back is used again.
+        assert_eq!(space.find_driver_pages(START, END, 1), Some(first + 3 * PAGE));
+        space.remove_driver_pages(first, 2);
+        assert_eq!(space.memory.flushed, [first, first + PAGE]);
+        assert_eq!(space.find_driver_pages(START, END, 2), Some(first));
+        let behind_code = space.find_driver_pages(START, END, 0x200).unwrap();
+        assert!(behind_code > code && behind_code < code + 3 * PAGE);
+        assert_eq!(space.find_driver_pages(START, END, 1 << 16), None);
+        assert_eq!(space.find_driver_pages(START, END, u64::MAX), None);
+
+        space.root = super::super::tests::ROOT;
+        space.free_driver(root, START);
+        assert_eq!(pool.free_count(), before);
+    }
+
+    #[test]
+    fn without_memory_a_driver_gets_no_page() {
+        let mut pool = pool();
+        let mut space = space(&mut pool);
+        space.root = space.new_page().unwrap();
+        while space.new_page().is_some() {}
+        assert!(space.add_driver_page(START, true, false).is_err());
+    }
+}

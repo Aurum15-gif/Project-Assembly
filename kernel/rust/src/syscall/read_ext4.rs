@@ -175,7 +175,7 @@ pub(super) fn mappable(fd: u64) -> Result<(u64, super::mapping::File), i64> {
 /// # Safety
 /// `node` is pinned and `destination` is writable for `count` bytes.
 #[cfg(target_os = "none")]
-pub(super) unsafe fn read_exact(node: u64, offset: u64, count: u64, destination: u64) -> Result<(), i64> {
+pub(crate) unsafe fn read_exact(node: u64, offset: u64, count: u64, destination: u64) -> Result<(), i64> {
     // SAFETY: forwarded caller contract.
     match unsafe { ext4_user_read_range(node, offset, count, destination) } {
         read if read == count as i64 => Ok(()),
