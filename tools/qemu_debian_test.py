@@ -280,6 +280,16 @@ def window_fault(first: bytes, second: bytes) -> str | None:
     return "the window does not change" if middles[0] == middles[1] else None
 
 
+def cube_fault(first: bytes, second: bytes) -> str | None:
+    """Why two pictures of the screen do not show the turning cube in front of dark gray."""
+    fault = window_fault(first, second)
+    if fault is not None:
+        return fault
+    pixels = first[-len(first) // 3 * 3:]
+    gray = sum(pixels[place:place + 3] == b"\x33\x33\x33" for place in range(0, len(pixels), 3))
+    return None if gray * 30 > len(pixels) else f"only {gray} of {len(pixels) // 3} pixels are gray"
+
+
 def page_fault(picture: bytes, color: bytes) -> str | None:
     """Why a picture of the screen does not show the page, whose script took this color."""
     middle = middle_of(picture)
@@ -588,7 +598,28 @@ def run(args: argparse.Namespace) -> str:
                         if args.vulkan:
                             drew = answers(VULKAN, [b"PA_DEBIAN_VULKAN"], 90)
                             print(last_lines(args.serial_log, 6))
-                            return "READY" if drew else "NO_VULKAN"
+                            if not drew:
+                                return "NO_VULKAN"
+                            fault = "there was no time to look"
+                            end = time.monotonic() + 30
+                            while fault is not None and time.monotonic() < end:
+                                pictures = []
+                                for _ in range(2):
+                                    time.sleep(1)
+                                    pictures.append(take_picture(monitor, directory / "screen.ppm"))
+                                fault = cube_fault(*pictures)
+                            import base64, struct, zlib
+                            w, h = map(int, pictures[0].split(maxsplit=4)[1:3])
+                            raw = pictures[0][-w * h * 3:]
+                            rows = b"".join(b"\0" + raw[y * w * 3:][:w * 3] for y in range(h))
+                            part = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+                            png = b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + part(b"IDAT", zlib.compress(rows, 9)) + part(b"IEND", b"")
+                            print("PNGPNG" + base64.b64encode(png).decode())
+                            if fault is not None:
+                                print(f"No cube on the screen: {fault}")
+                                show_window_log()
+                                answers(b"cat /tmp/vulkan/screen-log\n", [b"-"], 10)
+                                return "NO_CUBE"
                         return "READY"
                     for order, request, answer in (
                         ("device_add usb-mouse,bus=usb.0,id=later", PLUGGED_IN, b"PA_DEBIAN_PLUGGED_IN"),
