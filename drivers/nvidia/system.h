@@ -17,6 +17,11 @@
 void *memcpy(void *to, const void *from, unsigned long count);
 void *memset(void *to, int value, unsigned long count);
 
+/* Look for the card. */
+void find_card(void);
+/* It, or 0 if there is none that the driver knows. */
+nv_state_t *the_card(void);
+
 /* A request of a program. */
 long serve_program(struct call *call);
 

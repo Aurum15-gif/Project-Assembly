@@ -3,19 +3,23 @@
 
 use super::program::{Part, Program};
 use super::{BASE, PAGE, POOL, POOL_END, STACK, STACK_PAGES};
+use crate::bus::pci::{self, DisplayCard};
+use crate::pci_info::PciInfo;
+use crate::storage::pci_info_record;
 use crate::mm::user_memory::kernel::{alias, with_current};
 use crate::serial::hardware::arch_serial_write_bytes;
 use core::arch::naked_asm;
 
 const EFAULT: i64 = -14;
 const ENODEV: i64 = -19;
+const EINVAL: i64 = -22;
 const EIO: i64 = -5;
 const ENOEXEC: i64 = -8;
 const ENOMEM: i64 = -12;
 const EEXIST: i64 = -17;
 
 /// Goes up with every change of `Services`.
-const VERSION: u64 = 2;
+const VERSION: u64 = 3;
 const CAP_SYS_ADMIN: u32 = 21;
 
 /// What a driver gets from the kernel: addresses of functions. drivers/kernel.h has the
@@ -33,6 +37,10 @@ struct Services {
     read_program: u64,
     write_program: u64,
     find_file: u64,
+    find_card: u64,
+    read_config: u64,
+    write_config: u64,
+    show_device: u64,
 }
 
 /// What the kernel wants from the driver; also in drivers/kernel.h.
@@ -71,6 +79,7 @@ static mut CALL: Call = Call { what: 0, number: 0, file: 0, argument: 0 };
 static mut SERVICES: Services = Services {
     version: VERSION, print: 0, stop: 0, now: 0, take_pages: 0, return_pages: 0, random: 0, caller: 0,
     read_program: 0, write_program: 0, find_file: 0,
+    find_card: 0, read_config: 0, write_config: 0, show_device: 0,
 };
 
 unsafe extern "C" fn print(text: *const u8, length: u64) {
@@ -185,6 +194,61 @@ unsafe extern "C" fn write_program(to: u64, from: u64, count: u64) -> i64 {
 extern "C" fn find_file(descriptor: u32) -> u64 {
     let state = crate::syscall::fd_table::kernel_user_fd_state_impl(u64::from(descriptor));
     crate::syscall::event_files::driver_file(state).unwrap_or(0)
+}
+
+unsafe extern "C" fn find_card(vendor: u32, answer: *mut DisplayCard) -> i64 {
+    // SAFETY: startup has filled in this resident record. Nobody draws while the driver
+    // runs. It passes a record of its own.
+    unsafe {
+        match pci::pci_find_display(&*(address!(pci_info_record, *const PciInfo)), vendor) {
+            Some(card) => {
+                answer.write(card);
+                0
+            }
+            None => ENODEV,
+        }
+    }
+}
+
+unsafe extern "C" fn read_config(place: u32, offset: u32, answer: *mut u32) -> i64 {
+    match pci::pci_read(place, offset) {
+        Some(value) => {
+            // SAFETY: the driver passes a word of its own.
+            unsafe { answer.write(value) };
+            0
+        }
+        None => EINVAL,
+    }
+}
+
+unsafe extern "C" fn write_config(place: u32, offset: u32, value: u32) -> i64 {
+    // SAFETY: the driver only changes its own device and the bridges before it.
+    unsafe { pci::pci_write(place, offset, value) }.map_or(EINVAL, |()| 0)
+}
+
+/// Pages of a device. The kernel has set up what the bits mean for the processor.
+extern "C" fn show_device(physical: u64, count: u64, caching: u32) -> u64 {
+    const WRITE_COMBINING: u64 = 1 << 3;
+    const UNCACHED: u64 = 1 << 3 | 1 << 4;
+    let bits = match caching {
+        0 => UNCACHED,
+        1 => WRITE_COMBINING,
+        _ => 0,
+    };
+    let Some(end) = count.checked_mul(PAGE).and_then(|bytes| physical.checked_add(bytes)) else { return 0 };
+    if physical == 0 || physical % PAGE != 0 || end > 1 << 52 {
+        return 0;
+    }
+    with_current(|space| {
+        let start = space.find_driver_pages(POOL, POOL_END, count)?;
+        for page in 0..count {
+            if space.add_device_page(start + page * PAGE, physical + page * PAGE, bits).is_err() {
+                space.remove_driver_pages(start, page);
+                return None;
+            }
+        }
+        Some(start)
+    }).unwrap_or(0)
 }
 
 /// Call a function outside of the driver while it runs: on the stack and the page tables
@@ -391,7 +455,9 @@ fn load_program(source: Source, program: &Program, bridge: u64) -> Result<(), i6
                 take_pages: address!(fn take_pages), return_pages: address!(fn return_pages),
                 random: address!(fn random), caller: address!(fn caller),
                 read_program: address!(fn read_program), write_program: address!(fn write_program),
-                find_file: address!(fn find_file),
+                find_file: address!(fn find_file), find_card: address!(fn find_card),
+                read_config: address!(fn read_config), write_config: address!(fn write_config),
+                show_device: address!(fn show_device),
             });
             address!(BRIDGE, *mut u64).write(bridge);
             services as u64

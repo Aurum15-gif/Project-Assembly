@@ -3,13 +3,35 @@
 #define PROJECT_RUST_KERNEL_H
 
 /* Goes up with every change of the record. */
-#define KERNEL_VERSION 2
+#define KERNEL_VERSION 3
 
 struct caller {
     unsigned int process;
     unsigned int thread;
     unsigned int user;
     unsigned int is_administrator;
+};
+
+/* A graphics card. */
+struct card {
+    /* Bus, device and function, from bit 16, 11 and 8 on. */
+    unsigned int place;
+    /* Two registers with the vendor and the device, and two with those of the subsystem. */
+    unsigned int vendor_device;
+    unsigned int class_revision;
+    unsigned int subsystem;
+    /* The memory behind each of its registers from 0x10 on, or 0. */
+    struct {
+        unsigned long start;
+        unsigned long bytes;
+    } windows[6];
+};
+
+/* How the processor keeps copies of a device's memory. */
+enum caching {
+    UNCACHED,
+    WRITE_COMBINING,
+    CACHED,
 };
 
 /*
@@ -34,6 +56,13 @@ struct kernel {
     long (*write_program)(unsigned long to, const void *from, unsigned long count);
     /* What the driver has stored for a file that is open in the program, or 0. */
     void *(*find_file)(int descriptor);
+    /* The first graphics card of a vendor. Returns 0 if there is one. */
+    long (*find_card)(unsigned int vendor, struct card *card);
+    /* The registers of PCI below 256. They return 0 if the place and offset are right. */
+    long (*read_config)(unsigned int place, unsigned int offset, unsigned int *value);
+    long (*write_config)(unsigned int place, unsigned int offset, unsigned int value);
+    /* Map pages of a device in a row, or return 0. return_pages ends that. */
+    void *(*show_device)(unsigned long physical, unsigned long count, enum caching caching);
 };
 
 enum {
