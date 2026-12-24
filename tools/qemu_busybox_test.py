@@ -16,6 +16,8 @@ ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_BUILD_DIR = ROOT / "build"
 NVME_IMAGE_SIZE = 16 * 1024 * 1024
 
+# The graphics card draws with both kinds of OpenGL.
+GRAPHICS_STARTED = "Project Rust: graphics card started and draws in languages (hex): 0000000000000006"
 BUSYBOX_SCRIPT_BEGIN = "PA_BUSYBOX_SCRIPT_BEGIN"
 BUSYBOX_SCRIPT_TEST_OK = "PA_BUSYBOX_SCRIPT_TEST_OK"
 BUSYBOX_SCRIPT_EXEC_OK = "PA_BUSYBOX_SCRIPT_EXEC_OK"
@@ -23,6 +25,7 @@ BUSYBOX_SCRIPT_DONE = "PA_BUSYBOX_SCRIPT_DONE"
 # The script has opened the keyboard and waits for this key.
 BUSYBOX_KEY_PRESS = ("PA_BUSYBOX_WAITS_FOR_KEY", "a")
 BUSYBOX_SCRIPT_MARKERS = (
+    GRAPHICS_STARTED,
     BUSYBOX_SCRIPT_BEGIN,
     BUSYBOX_SCRIPT_TEST_OK,
     BUSYBOX_SCRIPT_EXEC_OK,
@@ -172,6 +175,7 @@ def run_busybox_test(
         screenshot=screenshot,
         recording=recording,
         microphone=True,
+        graphics=True,
     )
     if not boot.success:
         return BusyBoxTestResult(

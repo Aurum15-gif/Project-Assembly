@@ -14,6 +14,8 @@ const NO_FUNCTION: u32 = 0xFFFF_FFFF;
 pub const NVME_OWNER_ID: u32 = 0x454D_564E;
 /// "XHCI", the owner of the USB controller's registers.
 pub const XHCI_OWNER_ID: u32 = 0x4943_4858;
+/// "GRAP", the owner of the graphics card's registers.
+pub const GRAPHICS_OWNER_ID: u32 = 0x5041_5247;
 pub const NVME_MAP_FLAGS: u32 =
     PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX | PAGING_MAP_FLAG_PWT | PAGING_MAP_FLAG_PCD;
 const COMMAND_STATUS: u32 = 0x04;
@@ -109,21 +111,19 @@ pub fn find_nvme(config: &mut impl ConfigSpace, info: &PciInfo) -> Option<PciNvm
     })
 }
 
-/// The first USB controller and its register window, up to the size that is
-/// mapped. Reading the window's size moves it for a moment, so no driver may
-/// use the controller yet.
-pub fn find_xhci(config: &mut impl ConfigSpace, info: &PciInfo) -> Option<PciXhciInfo> {
-    let records = info.records.get(..info.device_count as usize)?;
-    let record = records.iter().find(|record| record.class_revision >> 8 == PCI_CLASS_XHCI)?;
+/// The memory window of a device that its register at `bar` describes, up to the size
+/// that is mapped. Reading its size moves it for a moment and stops the device, so no
+/// driver may use that yet.
+fn find_window(config: &mut impl ConfigSpace, record: &PciDeviceRecord, bar: u32) -> Option<PciRegisters> {
     let (bus, device, function) = (u32::from(record.bus), u32::from(record.device), u32::from(record.function));
-    let bar0 = read32(config, bus, device, function, 0x10);
-    let wide = match bar0 & 0x7 {
+    let low = read32(config, bus, device, function, bar);
+    let wide = match low & 0x7 {
         0 => false,
         4 => true,
         _ => return None,
     };
-    let bar1 = if wide { read32(config, bus, device, function, 0x14) } else { 0 };
-    let base = u64::from(bar1) << 32 | u64::from(bar0 & 0xFFFF_FFF0);
+    let high = if wide { read32(config, bus, device, function, bar + 4) } else { 0 };
+    let base = u64::from(high) << 32 | u64::from(low & 0xFFFF_FFF0);
 
     let mut write = |offset: u32, value: u32| {
         let address = config_address(bus, device, function, offset)?;
@@ -133,17 +133,78 @@ pub fn find_xhci(config: &mut impl ConfigSpace, info: &PciInfo) -> Option<PciXhc
     // The device must not answer while its window moves. Zeroes in the status
     // half leave its bits alone, and `enable_dma` turns the device on again.
     write(COMMAND_STATUS, 0)?;
-    let mask = write(0x10, !0)?;
-    write(0x10, bar0)?;
+    let mask = write(bar, !0)?;
+    write(bar, low)?;
     let size = u64::from(!(mask & 0xFFFF_FFF0)) + 1;
-    (base != 0 && base % 4096 == 0 && size >= 4096).then_some(PciXhciInfo {
+    (base != 0 && base % 4096 == 0 && size >= 4096).then_some(PciRegisters {
         base,
-        bytes: size.min(XHCI_CLAIM_BYTES),
+        bytes: size.min(DEVICE_CLAIM_BYTES),
         bus: record.bus,
         device: record.device,
         function: record.function,
         reserved: [0; 5],
     })
+}
+
+/// The first USB controller and its registers. No driver may use it yet.
+pub fn find_xhci(config: &mut impl ConfigSpace, info: &PciInfo) -> Option<PciRegisters> {
+    let records = info.records.get(..info.device_count as usize)?;
+    let record = records.iter().find(|record| record.class_revision >> 8 == PCI_CLASS_XHCI)?;
+    find_window(config, record, 0x10)
+}
+
+/// The emulator's graphics card, if it is there with all registers in one window. No
+/// driver may use it yet.
+pub fn find_graphics(config: &mut impl ConfigSpace, info: &PciInfo) -> Option<PciGraphics> {
+    const VIRTIO_GRAPHICS: u32 = 0x1050_1AF4;
+    const HAS_LIST: u32 = 1 << 20;
+    const LIST: u32 = 0x34;
+    const VENDOR: u32 = 9;
+    const MOST: usize = 48;
+    // The kinds of entries that name a part of the registers.
+    const COMMON: u32 = 1;
+    const NOTICE: u32 = 2;
+    const OWN: u32 = 4;
+    let records = info.records.get(..info.device_count as usize)?;
+    let record = records.iter().find(|record| record.vendor_device == VIRTIO_GRAPHICS)?;
+    let (bus, device, function) = (u32::from(record.bus), u32::from(record.device), u32::from(record.function));
+    let mut read = |offset| read32(config, bus, device, function, offset);
+    if read(COMMAND_STATUS) & HAS_LIST == 0 {
+        return None;
+    }
+    let mut parts = [None; 5];
+    let mut step = 0;
+    let mut place = read(LIST) & 0xFC;
+    for _ in 0..MOST {
+        if place == 0 {
+            break;
+        }
+        let entry = read(place);
+        let kind = entry >> 24;
+        if entry & 0xFF == VENDOR {
+            let part = (read(place + 4) & 0xFF, read(place + 8), read(place + 12));
+            // The first of a kind is the one that the device prefers.
+            if let Some(slot @ None) = parts.get_mut(kind as usize) {
+                *slot = Some(part);
+                if kind == NOTICE {
+                    step = read(place + 16);
+                }
+            }
+        }
+        place = entry >> 8 & 0xFC;
+    }
+    let part = |kind: u32| parts.get(kind as usize).copied().flatten();
+    let ((bar, common, common_bytes), (notice_bar, notice, notice_bytes), (own_bar, own, own_bytes)) =
+        (part(COMMON)?, part(NOTICE)?, part(OWN)?);
+    if bar > 5 || notice_bar != bar || own_bar != bar || (common | own) % 4 != 0 || (notice | step) % 2 != 0 {
+        return None;
+    }
+    let registers = find_window(config, record, 0x10 + bar * 4)?;
+    let fits = |start: u32, bytes: u32, needed: u32| {
+        bytes >= needed && u64::from(start) + u64::from(needed) <= registers.bytes
+    };
+    (fits(common, common_bytes, 56) && fits(own, own_bytes, 16) && fits(notice, notice_bytes, 2))
+        .then_some(PciGraphics { registers, common, own, notice, notice_step: step })
 }
 
 /// The first network card: let it use memory, without interrupts, and return
@@ -166,7 +227,7 @@ pub fn start_network(config: &mut impl ConfigSpace, info: &PciInfo) -> Option<(N
 }
 
 /// Whether the planner may map `physical` for `owner` with `flags`: a page
-/// inside the claimed NVMe or USB controller window, supervisor RW/NX
+/// inside the claimed window of a disk, USB controller or graphics card, supervisor RW/NX
 /// with PAT index 3 (UC), under a valid owner context.
 pub fn mapping_target_valid(
     physical: u64,
@@ -180,6 +241,7 @@ pub fn mapping_target_valid(
     let Some(context) = context else { return false };
     let (base, bytes) = match owner {
         NVME_OWNER_ID => (context.nvme_physical_base, NVME_CLAIM_BYTES),
+        GRAPHICS_OWNER_ID => (context.graphics_physical_base, context.graphics_bytes),
         XHCI_OWNER_ID => (context.xhci_physical_base, context.xhci_bytes),
         _ => return false,
     };
@@ -268,12 +330,27 @@ pub unsafe extern "sysv64" fn pci_find_nvme(info: *const PciInfo, nvme: *mut Pci
 /// `info` is a complete inventory, `xhci` is writable, and nothing uses the
 /// controller.
 #[cfg(target_os = "none")]
-pub unsafe fn pci_find_xhci(info: *const PciInfo, xhci: *mut PciXhciInfo) -> bool {
+pub unsafe fn pci_find_xhci(info: *const PciInfo, xhci: *mut PciRegisters) -> bool {
     // SAFETY: caller contract.
     let found = unsafe { info.as_ref() }.and_then(|info| find_xhci(&mut Mechanism1, info));
     if let Some(found) = found {
         // SAFETY: caller contract.
         unsafe { xhci.write(found) };
+    }
+    found.is_some()
+}
+
+/// Find the graphics card and fill in `graphics`, or leave it unchanged.
+///
+/// # Safety
+/// As for `pci_find_xhci`.
+#[cfg(target_os = "none")]
+pub unsafe fn pci_find_graphics(info: *const PciInfo, graphics: *mut PciGraphics) -> bool {
+    // SAFETY: caller contract.
+    let found = unsafe { info.as_ref() }.and_then(|info| find_graphics(&mut Mechanism1, info));
+    if let Some(found) = found {
+        // SAFETY: caller contract.
+        unsafe { graphics.write(found) };
     }
     found.is_some()
 }
@@ -287,14 +364,14 @@ pub unsafe fn pci_start_network(info: &PciInfo) -> Option<(NetworkCard, u16)> {
     start_network(&mut Mechanism1, info)
 }
 
-/// Let the USB controller answer at its registers and use memory. Returns the
-/// command and status word.
+/// Let a device answer at its registers and use memory. Returns the command and status
+/// word.
 ///
 /// # Safety
-/// `xhci` came from `pci_find_xhci`.
+/// `found` came from `pci_find_xhci` or `pci_find_graphics`.
 #[cfg(target_os = "none")]
-pub unsafe fn pci_xhci_enable_dma(xhci: &PciXhciInfo) -> u32 {
-    enable_dma(&mut Mechanism1, xhci.bus, xhci.device, xhci.function)
+pub unsafe fn pci_device_enable_dma(found: &PciRegisters) -> u32 {
+    enable_dma(&mut Mechanism1, found.bus, found.device, found.function)
 }
 
 /// Planner target callback ABI (unchanged): RDI = physical page,
@@ -439,32 +516,76 @@ mod tests {
         assert_eq!(find_nvme(&mut fake, &info), None);
     }
 
-    /// A device whose first window has a fixed size.
-    struct Sized(Fake, u32);
+    /// A device with a window of a fixed size at this register.
+    struct SizedAt(Fake, u32, u32);
 
-    impl ConfigSpace for Sized {
+    impl ConfigSpace for SizedAt {
         fn read(&mut self, address: u32) -> u32 {
             self.0.read(address)
         }
         fn write(&mut self, address: u32, value: u32) {
-            let window = address & 0xFF == 0x10;
-            self.0.write(address, if window { value & !(self.1 - 1) | 4 } else { value });
+            let window = address & 0xFF == self.2;
+            let kind = self.0.read(address) & 0xF;
+            self.0.write(address, if window { value & !(self.1 - 1) | kind } else { value });
         }
+    }
+
+    /// The registers of QEMU's graphics card.
+    fn graphics() -> Fake {
+        let mut fake = Fake::default();
+        fake.function(0, 5, 0, 0x1050_1AF4, 0x0380_0001, 0x00);
+        fake.set(0, 5, 0, 4, 0x0010_0007);
+        fake.set(0, 5, 0, 0x20, 0x0000_400C);
+        fake.set(0, 5, 0, 0x24, 0x38);
+        fake.set(0, 5, 0, 0x34, 0x98);
+        // MSI-X, then the parts of virtio: configuration access, notices, the card's
+        // own registers, interrupts, and the common ones.
+        let entries: [(u32, &[u32]); 6] = [
+            (0x98, &[0x0001_8411]), (0x84, &[0x0514_7009, 0, 0, 0]), (0x70, &[0x0214_6009, 4, 0x3000, 0x1000, 4]),
+            (0x60, &[0x0410_5009, 4, 0x2000, 0x1000]), (0x50, &[0x0310_4009, 4, 0x1000, 0x1000]),
+            (0x40, &[0x0110_0009, 4, 0, 0x1000]),
+        ];
+        for (place, words) in entries {
+            for (offset, &word) in (place..).step_by(4).zip(words) {
+                fake.set(0, 5, 0, offset, word);
+            }
+        }
+        fake
+    }
+
+    #[test]
+    fn the_graphics_card_is_found_with_the_parts_of_its_registers() {
+        let find = |change: &dyn Fn(&mut Fake)| {
+            let mut fake = graphics();
+            change(&mut fake);
+            let mut info = zeroed_info();
+            enumerate(&mut fake, &mut info);
+            find_graphics(&mut SizedAt(fake, 0x4000, 0x20), &info)
+        };
+        let registers = PciRegisters { base: 0x38_0000_4000, bytes: 0x4000, device: 5, ..PciRegisters::default() };
+        let found = PciGraphics { registers, common: 0, own: 0x2000, notice: 0x3000, notice_step: 4 };
+        assert_eq!(find(&|_| {}), Some(found));
+        assert_eq!(find(&|fake| fake.set(0, 5, 0, 0, 0x1000_1AF4)), None, "another card");
+        assert_eq!(find(&|fake| fake.set(0, 5, 0, 4, 7)), None, "no list");
+        assert_eq!(find(&|fake| fake.set(0, 5, 0, 0x64, 2)), None, "parts in two windows");
+        assert_eq!(find(&|fake| fake.set(0, 5, 0, 0x68, 0x4000)), None, "a part outside the window");
+        assert_eq!(find(&|fake| fake.set(0, 5, 0, 0x40, 0x0110_9809)), Some(found), "a list without an end");
+        assert_eq!(find(&|fake| fake.set(0, 5, 0, 0x50, 0x0310_0009)), None, "no common registers");
     }
 
     #[test]
     fn the_usb_controller_is_found_with_the_size_of_its_window() {
-        for (size, expected) in [(0x4000, 0x4000), (0x10_0000, XHCI_CLAIM_BYTES)] {
+        for (size, expected) in [(0x4000, 0x4000), (0x10_0000, DEVICE_CLAIM_BYTES)] {
             let mut fake = Fake::default();
             fake.function(0, 3, 0, 0x000D_1B36, 0x0C03_3001, 0x00);
             fake.set(0, 3, 0, 4, 0x0010_0007);
             fake.set(0, 3, 0, 0x10, 0xFEB0_0004);
             fake.set(0, 3, 0, 0x14, 0x8);
-            let mut fake = Sized(fake, size);
+            let mut fake = SizedAt(fake, size, 0x10);
             let mut info = zeroed_info();
             enumerate(&mut fake, &mut info);
-            assert_eq!(find_xhci(&mut fake, &info), Some(PciXhciInfo {
-                base: 0x8_FEB0_0000, bytes: expected, device: 3, ..PciXhciInfo::default()
+            assert_eq!(find_xhci(&mut fake, &info), Some(PciRegisters {
+                base: 0x8_FEB0_0000, bytes: expected, device: 3, ..PciRegisters::default()
             }));
             // The window is back, and the device stays off until its driver starts.
             assert_eq!(read32(&mut fake, 0, 3, 0, 0x10), 0xFEB0_0004);

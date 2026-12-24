@@ -8,7 +8,7 @@ use crate::mm::records::{
     MapRequest, PageAccessInfo, PageAllocatorInfo, PagingCommitContext, PagingEditContext,
     PagingEditPlan, PagingSpaceInfo, TableAllocCookie,
 };
-use crate::pci_info::PciXhciInfo;
+use crate::pci_info::{PciGraphics, PciRegisters};
 use crate::paging_flags::{
     PAGING_MAP_FLAG_NX, PAGING_MAP_FLAG_PCD, PAGING_MAP_FLAG_PWT, PAGING_MAP_FLAG_WRITE,
 };
@@ -22,10 +22,11 @@ const PAGE: u64 = 4096;
 /// The controller registers, then the doorbells.
 const NVME_PAGES: u64 = 2;
 const XAPIC: u32 = 1;
-/// "LAPI", "NVME" and "XHCI" as the page-table ledger spells them.
+/// "LAPI", "NVME", "XHCI" and "GRAP" as the page-table ledger spells them.
 const OWNER_LAPIC: u32 = 0x4C41_5049;
 const OWNER_NVME: u32 = 0x454D_564E;
 const OWNER_XHCI: u32 = 0x4943_4858;
+const OWNER_GRAPHICS: u32 = 0x5041_5247;
 const OWNER_PAGE_TABLE: u32 = 2;
 const CONTEXT_VALID: u32 = 1;
 const LEDGER_FLAGS: u32 = PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX;
@@ -74,6 +75,7 @@ use crate::storage::{
     nvme_info_record, nvme_mapping_status, nvme_mmio_handle, page_access_info_record,
     page_allocator_info_record, page_allocator_root_smoke_context,
     paging_alias_guard_context_record, paging_info_record, paging_uefi_resolver_context,
+    graphics_claim_status, graphics_info_record, graphics_mapping_status, graphics_mmio_handle,
     xhci_claim_status, xhci_info_record, xhci_mapping_status, xhci_mmio_handle,
 };
 
@@ -300,22 +302,35 @@ pub unsafe fn kernel_device_registers_map(build: u32) -> u32 {
         });
     }
 
-    if build == 0 && word!(xhci_claim_status, u32) == 1 {
-        // SAFETY: the record is resident and complete.
-        let info = unsafe { (address!(xhci_info_record, *const PciXhciInfo)).read() };
-        let mapped = (0..info.bytes / PAGE).all(|index| {
+    // SAFETY: both records are resident and complete.
+    let (usb, graphics) = unsafe {
+        ((address!(xhci_info_record, *const PciRegisters)).read(),
+         (address!(graphics_info_record, *const PciGraphics)).read().registers)
+    };
+    let mut map_all = |found: PciRegisters, owner, handle| {
+        (0..found.bytes / PAGE).all(|index| {
             map(&mut Page {
-                address: info.base.wrapping_add(index * PAGE),
-                owner: OWNER_XHCI,
+                address: found.base.wrapping_add(index * PAGE),
+                owner,
                 validator: address!(nvme_mapping_target_validate),
-                handle: address!(xhci_mmio_handle),
+                handle,
                 records: &mut *records,
                 refreshed: &mut refreshed,
             })
-        });
+        })
+    };
+    if build == 0 && word!(xhci_claim_status, u32) == 1 {
+        let mapped = map_all(usb, OWNER_XHCI, address!(xhci_mmio_handle));
         publish(address!(xhci_mapping_status), mapped);
         if !mapped {
             print(c"Project Rust: USB controller register mapping unavailable\r\n");
+        }
+    }
+    if build == 0 && word!(graphics_claim_status, u32) == 1 {
+        let mapped = map_all(graphics, OWNER_GRAPHICS, address!(graphics_mmio_handle));
+        publish(address!(graphics_mapping_status), mapped);
+        if !mapped {
+            print(c"Project Rust: graphics card register mapping unavailable\r\n");
         }
     }
 

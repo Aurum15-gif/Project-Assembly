@@ -14,7 +14,7 @@ use crate::mm::{
     alias_guard, allocator_init, allocator_mapping, direct_map_build, direct_map_install, direct_map_resolver, mmio_registry, records,
     smp_membership, uefi_resolver,
 };
-use crate::pci_info::{PciInfo, PciNvmeInfo, PciXhciInfo};
+use crate::pci_info::{PciGraphics, PciInfo, PciNvmeInfo, PciRegisters};
 use crate::{address_space_build, boot_map, cache_policy};
 use core::mem::MaybeUninit;
 
@@ -50,10 +50,14 @@ pub static mut nvme_info_record: Record<PciNvmeInfo> = Record::ZERO;
 pub static mut nvme_mmio_handle: Record<mmio_registry::Handle> = Record::ZERO;
 pub static mut nvme_claim_status: u32 = 0;
 pub static mut nvme_mapping_status: u32 = 0;
-pub static mut xhci_info_record: Record<PciXhciInfo> = Record::ZERO;
+pub static mut xhci_info_record: Record<PciRegisters> = Record::ZERO;
 pub static mut xhci_mmio_handle: Record<mmio_registry::Handle> = Record::ZERO;
 pub static mut xhci_claim_status: u32 = 0;
 pub static mut xhci_mapping_status: u32 = 0;
+pub static mut graphics_info_record: Record<PciGraphics> = Record::ZERO;
+pub static mut graphics_mmio_handle: Record<mmio_registry::Handle> = Record::ZERO;
+pub static mut graphics_claim_status: u32 = 0;
+pub static mut graphics_mapping_status: u32 = 0;
 
 // Interrupt controllers.
 pub static mut madt_info_record: Record<MadtInfo> = Record::ZERO;

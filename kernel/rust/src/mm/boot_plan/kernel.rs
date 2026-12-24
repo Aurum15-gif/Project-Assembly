@@ -9,7 +9,7 @@ use crate::boot_map::{
     boot_map_plan_helper_status, boot_map_plan_pages_diag, boot_map_plan_ranges_diag,
     boot_map_plan_tables_diag, BootMapContext,
 };
-use crate::bus::pci::{pci_enumerate, pci_find_nvme, pci_find_xhci};
+use crate::bus::pci::{pci_enumerate, pci_find_graphics, pci_find_nvme, pci_find_xhci};
 use crate::cache_policy::{cache_policy_capture, enable_write_combining};
 use crate::firmware::acpi::acpi_discover;
 use crate::boot_info::BootInfo;
@@ -44,7 +44,7 @@ use crate::storage::{
     cache_mtrr_ranges, cache_policy_info_record, cpu_info_record, direct_map_info_record,
     direct_map_ranges, madt_info_record, memory_map_info_record, memory_map_ranges,
     memory_reservations, memory_usable_info_record, memory_usable_ranges, nvme_info_record,
-    paging_info_record, pci_info_record, xhci_info_record,
+    paging_info_record, graphics_info_record, pci_info_record, xhci_info_record,
 };
 
 macro_rules! word {
@@ -182,6 +182,11 @@ fn list_devices(boot: *const BootInfo) {
     // SAFETY: both records are resident. No driver uses the controller yet.
     if unsafe { pci_find_xhci(pci, address!(xhci_info_record, *mut _)) } {
         print(c"Project Rust: USB controller found\r\n");
+    }
+    // SAFETY: as above. This also stops what the firmware did with the card, which
+    // the boot screen is not drawn with.
+    if unsafe { pci_find_graphics(pci, address!(graphics_info_record, *mut _)) } {
+        print(c"Project Rust: virtio graphics card found\r\n");
     }
 }
 

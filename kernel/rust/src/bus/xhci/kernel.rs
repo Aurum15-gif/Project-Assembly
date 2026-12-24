@@ -6,7 +6,7 @@ use super::reports::{Event, Keyboard, Mouse};
 use super::setup::{Action, Contexts, Outcome, Rings, Setup};
 use super::*;
 use crate::mm::user_memory::kernel::{current_root, set_root};
-use crate::pci_info::PciXhciInfo;
+use crate::pci_info::PciRegisters;
 use crate::serial::hardware::{arch_serial_write, arch_serial_write_hex64};
 use core::arch::asm;
 use core::ffi::CStr;
@@ -760,10 +760,10 @@ fn prepare_memory(layout: &Layout) -> Option<Memory> {
     }
 }
 
-fn start_controller(info: &PciXhciInfo) -> Option<Controller> {
+fn start_controller(info: &PciRegisters) -> Option<Controller> {
     let mut io = Window(info.base);
     // SAFETY: the published record names the claimed controller.
-    if unsafe { crate::bus::pci::pci_xhci_enable_dma(info) } & 4 == 0 {
+    if unsafe { crate::bus::pci::pci_device_enable_dma(info) } & 4 == 0 {
         return None; // not a bus master
     }
     let length = info.bytes as u32;
@@ -833,7 +833,7 @@ pub unsafe fn kernel_usb_start() {
     // SAFETY: a resident word and record that startup has filled in.
     let (mapped, info) = unsafe {
         ((address!(xhci_mapping_status, *const u32)).read(),
-         &*(address!(xhci_info_record, *const PciXhciInfo)))
+         &*(address!(xhci_info_record, *const PciRegisters)))
     };
     if mapped != 1 {
         return;
