@@ -163,6 +163,7 @@ fn start(info: &PciGraphics) -> Option<[Offer; MOST_OFFERS]> {
         (address!(NOTICE, *mut Notice)).write(notice);
         render().begin(offers, started.has_languages).begin(card.queue, &raw mut (*memory).letters);
     }
+    crate::syscall::system_files::set_graphics(info);
     Some(offers)
 }
 

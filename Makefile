@@ -99,6 +99,7 @@ debian-fixture:
 
 debian-test: native-build
 	python3 tools/qemu_debian_test.py --timeout 180
+	python3 tools/qemu_debian_test.py --timeout 180 --graphics
 
 clean:
 	@if ! mkdir .build.lock 2>/dev/null; then printf 'Cannot clean while a native build or another cleanup is active.\n' >&2; exit 1; fi; \

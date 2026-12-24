@@ -29,7 +29,7 @@ trap 'rm -rf "$WORK" "$FETCHED"' EXIT
 CONTENT="$WORK/root"
 export SOURCE_DATE_EPOCH=1736899200
 mmdebstrap --mode=root --architectures=amd64 --variant=minbase \
-    --include=sysvinit-core,login,passwd,util-linux,libpam-modules,udev,weston,firefox-esr,chromium,alsa-utils,dbus-daemon,pipewire,pipewire-pulse,wireplumber,libpulse0,libatomic1,libnotify4,libsecret-1-0,curl,ca-certificates,openssl \
+    --include=sysvinit-core,login,passwd,util-linux,libpam-modules,udev,weston,firefox-esr,chromium,alsa-utils,dbus-daemon,pipewire,pipewire-pulse,wireplumber,libpulse0,libatomic1,libnotify4,libsecret-1-0,mesa-utils,curl,ca-certificates,openssl \
     --aptopt='Acquire::Check-Valid-Until "false"' \
     bookworm "$CONTENT" "deb [check-valid-until=no signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] $SNAPSHOT bookworm main"
 # Configure stock init/getty/login; do not replace or patch Debian executables.
@@ -268,7 +268,7 @@ cat /tmp/discord-pages
 tail -n 60 /tmp/discord-log
 exit 1
 DISCORD
-chroot "$CONTENT" /usr/sbin/useradd -m -s /bin/sh -G video,input,audio stage7
+chroot "$CONTENT" /usr/sbin/useradd -m -s /bin/sh -G video,render,input,audio stage7
 # Disposable local QEMU-only account; no network or host credentials.
 printf 'stage7:rust-test\n' | chroot "$CONTENT" /usr/sbin/chpasswd
 # Discord installs itself in the home of its user.

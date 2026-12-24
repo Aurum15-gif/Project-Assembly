@@ -199,12 +199,15 @@ pub fn find_graphics(config: &mut impl ConfigSpace, info: &PciInfo) -> Option<Pc
     if bar > 5 || notice_bar != bar || own_bar != bar || (common | own) % 4 != 0 || (notice | step) % 2 != 0 {
         return None;
     }
+    let identity = PciIdentity {
+        vendor_device: record.vendor_device, class_revision: record.class_revision, subsystem: read(0x2C),
+    };
     let registers = find_window(config, record, 0x10 + bar * 4)?;
     let fits = |start: u32, bytes: u32, needed: u32| {
         bytes >= needed && u64::from(start) + u64::from(needed) <= registers.bytes
     };
     (fits(common, common_bytes, 56) && fits(own, own_bytes, 16) && fits(notice, notice_bytes, 2))
-        .then_some(PciGraphics { registers, common, own, notice, notice_step: step })
+        .then_some(PciGraphics { registers, common, own, notice, notice_step: step, identity })
 }
 
 /// The first network card: let it use memory, without interrupts, and return
@@ -537,6 +540,7 @@ mod tests {
         fake.set(0, 5, 0, 4, 0x0010_0007);
         fake.set(0, 5, 0, 0x20, 0x0000_400C);
         fake.set(0, 5, 0, 0x24, 0x38);
+        fake.set(0, 5, 0, 0x2C, 0x1100_1AF4);
         fake.set(0, 5, 0, 0x34, 0x98);
         // MSI-X, then the parts of virtio: configuration access, notices, the card's
         // own registers, interrupts, and the common ones.
@@ -563,7 +567,9 @@ mod tests {
             find_graphics(&mut SizedAt(fake, 0x4000, 0x20), &info)
         };
         let registers = PciRegisters { base: 0x38_0000_4000, bytes: 0x4000, device: 5, ..PciRegisters::default() };
-        let found = PciGraphics { registers, common: 0, own: 0x2000, notice: 0x3000, notice_step: 4 };
+        let identity =
+            PciIdentity { vendor_device: 0x1050_1AF4, class_revision: 0x0380_0001, subsystem: 0x1100_1AF4 };
+        let found = PciGraphics { registers, common: 0, own: 0x2000, notice: 0x3000, notice_step: 4, identity };
         assert_eq!(find(&|_| {}), Some(found));
         assert_eq!(find(&|fake| fake.set(0, 5, 0, 0, 0x1000_1AF4)), None, "another card");
         assert_eq!(find(&|fake| fake.set(0, 5, 0, 4, 7)), None, "no list");

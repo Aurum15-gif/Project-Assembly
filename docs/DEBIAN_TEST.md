@@ -2,7 +2,7 @@
 
 Build on an amd64 Debian/Ubuntu host with mmdebstrap, e2fsprogs, standard coreutils, the
 repository toolchain, curl, QEMU and OVMF. Access to the Debian snapshot archive and to
-Discord's download servers is required.
+Discord's download servers is required, and so are the packages of `BOOTSTRAP_INCLUDE_GRAPHICS=1` ([GRAPHICS.md](GRAPHICS.md)).
 Run from the repository root:
 
 ```sh

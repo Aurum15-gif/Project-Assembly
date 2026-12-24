@@ -10,6 +10,9 @@ on the disk. Nothing in it can be changed; root can write to the `uevent` files.
   The place in the USB tree is not shown.
 - `devices/virtual/sound/card0` is the sound card with `controlC0`, `pcmC0D0p` and `pcmC0D0c`, as
   long as `/dev/snd` has them.
+- `devices/pci0000:00/0000:00:02.0/drm/renderD128` is a graphics card that draws for programs, if
+  there is one, with its real place on the bus. The files `vendor`, `device`, `subsystem_vendor`,
+  `subsystem_device`, `revision`, `class` and `uevent` say what it is. `bus/pci/devices` has a link to it.
 - `class/drm`, `class/input`, `class/sound`, `bus/platform/devices` and `dev/char` have links to
   these. Every device has a `uevent` file and a link `subsystem`; `device` leads
   one step up.

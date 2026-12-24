@@ -44,7 +44,11 @@ program's graphics library writes. The descriptions of the languages are read at
   about its buffers little by little and does not wait for that.
 
 Not there yet: descriptors for buffers (PRIME) and for finished work, memory of the card
-that programs map, several queues in a context, and the card's entries in `/sys`.
+that programs map, and several queues in a context.
+
+`/sys` shows the card at its place on the PCI bus, with its vendor and device numbers
+([SYS.md](SYS.md)). Mesa needs that to choose its driver. With it, programs draw with
+OpenGL into pictures of their own.
 
 ## Tests
 
@@ -55,3 +59,6 @@ the processor does the work, so it needs no graphics card itself. It needs the
 packages that `BOOTSTRAP_INCLUDE_GRAPHICS=1 tools/bootstrap_toolchain.sh` names. A program
 lets the card fill a picture with a color and compares every pixel, while a second one
 does the same with another color.
+
+`make debian-test` starts Debian a second time with this card. Debian's desktop must work as
+without it, and `eglinfo` must name the card (`virgl`) as what Mesa draws with.
