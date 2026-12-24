@@ -37,6 +37,20 @@ pub extern "sysv64" fn kernel_user_set_robust_list(head: u64, size: u64) -> i64 
     0
 }
 
+/// Marks a list whose words have 32 bits.
+#[cfg(target_os = "none")]
+const NARROW: u64 = 1 << 63;
+
+/// The same for a 32-bit program.
+#[cfg(target_os = "none")]
+pub(super) fn set_narrow(head: u64, size: u64) -> Result<i64, i64> {
+    if size != u64::from(super::i386::NARROW_LIST_HEAD) {
+        return Err(ERRNO_EINVAL);
+    }
+    let mark = if head == 0 { 0 } else { NARROW };
+    Ok(kernel_user_set_robust_list(head | mark, ROBUST_LIST_HEAD_SIZE))
+}
+
 /// Validate the PID and both output words, then write the registered head and
 /// the fixed robust_list_head ABI size.
 ///
@@ -72,11 +86,12 @@ where
     0
 }
 
-/// The registered list, for a thread that ends.
+/// The registered list, for a thread that ends, and whether its words have 32 bits.
 #[cfg(target_os = "none")]
-pub(crate) fn take_head() -> u64 {
+pub(crate) fn take_head() -> (u64, bool) {
     // SAFETY: the running thread's own word.
-    unsafe { core::ptr::replace(core::ptr::addr_of_mut!(KERNEL_USER_ROBUST_LIST_HEAD), 0) }
+    let head = unsafe { core::ptr::replace(core::ptr::addr_of_mut!(KERNEL_USER_ROBUST_LIST_HEAD), 0) };
+    (head & !NARROW, head & NARROW != 0)
 }
 
 /// Return the current task's robust-list head and ABI size.

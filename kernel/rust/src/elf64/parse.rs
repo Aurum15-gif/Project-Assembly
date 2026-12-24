@@ -9,17 +9,18 @@
 //! lie in an executable one. `ET_DYN` images get a deterministic load bias at
 //! or above `DYN_LOAD_BASE` that keeps every `p_align`. They and images with a
 //! `PT_INTERP`, which needs a clean absolute path, need a `PT_DYNAMIC`. One
-//! `PT_LOAD` maps its bytes. `PT_TLS` and other headers are ignored.
+//! `PT_LOAD` maps its bytes. `PT_TLS` and other headers are ignored. The same goes for
+//! 32-bit images for the 80386, whose addresses are lower; the plan says which it is.
 //!
 //! The plan is published (`flags` = valid) only on success. On a parse
 //! failure the fields written so far stay, but `segment_count` and `flags`
 //! are zero; an image shorter than an ELF header clears the whole plan.
 
 use super::plan::{
-    LoadPlan, LoadSegment, DYN_MAX_ALIGNMENT, EHDR_PHNUM, EHDR_PHOFF, EHDR_SIZE, ET_DYN, ET_EXEC,
-    MAX_LOAD_SEGMENTS, PAGE_MASK, PAGE_SIZE, PF_R, PF_W, PF_X, PHDR_SIZE, PLAN_FLAG_VALID,
+    Addresses, LoadPlan, LoadSegment, DYN_MAX_ALIGNMENT, EHDR_SIZE, ET_DYN, ET_EXEC,
+    MAX_LOAD_SEGMENTS, PAGE_MASK, PAGE_SIZE, PF_R, PF_W, PF_X, PHDR32_SIZE, PHDR_SIZE, PLAN_FLAG_VALID,
     STATUS_BOUNDS, STATUS_CAPACITY, STATUS_INVALID, STATUS_OK, STATUS_UNSUPPORTED,
-    USER_ADDRESS_LIMIT, USER_MIN_ADDRESS,
+    USER_MIN_ADDRESS,
 };
 
 /// Lowest page for a relocated `ET_DYN` image. Windows programs need the addresses below
@@ -30,7 +31,9 @@ pub const MAX_INTERPRETER_BYTES: u64 = 4096;
 const OSABI_SYSV: u8 = 0;
 const OSABI_GNU: u8 = 3;
 const EM_X86_64: u16 = 62;
+const EM_386: u16 = 3;
 const EV_CURRENT: u32 = 1;
+const EHDR32_SIZE: u64 = 52;
 const PT_LOAD: u32 = 1;
 const PT_DYNAMIC: u32 = 2;
 const PT_INTERP: u32 = 3;
@@ -38,10 +41,9 @@ const PT_INTERP: u32 = 3;
 const EHDR_TYPE: usize = 16;
 const EHDR_MACHINE: usize = 18;
 const EHDR_VERSION: usize = 20;
-const EHDR_ENTRY: usize = 24;
-const EHDR_FLAGS: usize = 48;
-const EHDR_EHSIZE: usize = 52;
-const EHDR_PHENTSIZE: usize = 54;
+const EHDR_CLASS: usize = 4;
+const CLASS_32: u8 = 1;
+const CLASS_64: u8 = 2;
 
 type Status = Result<(), u32>;
 
@@ -62,6 +64,37 @@ fn u64_at(image: &[u8], offset: usize) -> Result<u64, u32> {
     bytes::<8>(image, offset).map(u64::from_le_bytes)
 }
 
+/// What the ELF header of either class says besides its first fields.
+#[derive(Clone, Copy)]
+pub struct Header {
+    pub is_narrow: bool,
+    entry: u64,
+    /// The program headers: where they are, their number and the size of one.
+    pub table: u64,
+    pub count: u16,
+    pub entry_size: u64,
+    flags: u32,
+    /// The sizes that the header states for itself and a program header.
+    sizes: [u16; 2],
+}
+
+/// Read the ELF header at the start of `image`.
+pub fn header(image: &[u8]) -> Result<Header, u32> {
+    let is_narrow = image.get(EHDR_CLASS) == Some(&CLASS_32);
+    let sizes = |at: usize| Ok::<_, u32>([u16_at(image, at)?, u16_at(image, at + 2)?]);
+    Ok(if is_narrow {
+        Header {
+            is_narrow, entry: u32_at(image, 24)?.into(), table: u32_at(image, 28)?.into(), flags: u32_at(image, 36)?,
+            sizes: sizes(40)?, count: u16_at(image, 44)?, entry_size: PHDR32_SIZE,
+        }
+    } else {
+        Header {
+            is_narrow, entry: u64_at(image, 24)?, table: u64_at(image, 32)?, flags: u32_at(image, 48)?,
+            sizes: sizes(52)?, count: u16_at(image, 56)?, entry_size: PHDR_SIZE,
+        }
+    })
+}
+
 /// One program header.
 #[derive(Clone, Copy)]
 struct Phdr {
@@ -74,12 +107,24 @@ struct Phdr {
     align: u64,
 }
 
-fn phdr(image: &[u8], table: usize, index: usize) -> Result<Phdr, u32> {
+fn phdr(image: &[u8], elf: &Header, index: usize) -> Result<Phdr, u32> {
     let at = index
-        .checked_mul(PHDR_SIZE as usize)
-        .and_then(|offset| offset.checked_add(table))
+        .checked_mul(elf.entry_size as usize)
+        .and_then(|offset| offset.checked_add(usize::try_from(elf.table).ok()?))
         .ok_or(STATUS_BOUNDS)?;
     let field = |offset: usize| at.checked_add(offset).ok_or(STATUS_BOUNDS);
+    if elf.is_narrow {
+        let word = |offset: usize| u32_at(image, field(offset)?).map(u64::from);
+        return Ok(Phdr {
+            kind: u32_at(image, at)?,
+            offset: word(4)?,
+            vaddr: word(8)?,
+            filesz: word(16)?,
+            memsz: word(20)?,
+            flags: u32_at(image, field(24)?)?,
+            align: word(28)?,
+        });
+    }
     Ok(Phdr {
         kind: u32_at(image, at)?,
         flags: u32_at(image, field(4)?)?,
@@ -106,7 +151,7 @@ fn byte(image: &[u8], offset: u64) -> Result<u8, u32> {
 fn identification(image: &[u8]) -> Status {
     let ident = bytes::<9>(image, 0)?;
     if ident[..4] != [0x7F, b'E', b'L', b'F']
-        || ident[4] != 2 // ELFCLASS64
+        || !matches!(ident[EHDR_CLASS], CLASS_32 | CLASS_64)
         || ident[5] != 1 // ELFDATA2LSB
         || ident[6] != 1 // EI_VERSION
         // Static glibc marks executables that use IFUNC symbols as GNU;
@@ -121,11 +166,11 @@ fn identification(image: &[u8]) -> Status {
 
 /// The `ET_DYN` load bias: the lowest `PT_LOAD` page moves to the first
 /// `DYN_LOAD_BASE`-or-above address aligned to the largest `p_align`.
-fn dynamic_load_bias(image: &[u8], table: usize, count: usize) -> Result<u64, u32> {
+fn dynamic_load_bias(image: &[u8], elf: &Header) -> Result<u64, u32> {
     let mut lowest = u64::MAX;
     let mut alignment = PAGE_SIZE;
-    for index in 0..count {
-        let header = phdr(image, table, index)?;
+    for index in 0..usize::from(elf.count) {
+        let header = phdr(image, elf, index)?;
         if header.kind != PT_LOAD {
             continue;
         }
@@ -144,7 +189,8 @@ fn dynamic_load_bias(image: &[u8], table: usize, count: usize) -> Result<u64, u3
     if lowest == u64::MAX || lowest & mask != 0 {
         return Err(STATUS_INVALID);
     }
-    let placed = DYN_LOAD_BASE.checked_add(mask).ok_or(STATUS_CAPACITY)? & !mask;
+    let base = Addresses::of(elf.is_narrow.into()).image;
+    let placed = base.checked_add(mask).ok_or(STATUS_CAPACITY)? & !mask;
     let bias = placed.checked_sub(lowest).ok_or(STATUS_INVALID)?;
     if bias & mask != 0 {
         return Err(STATUS_INVALID);
@@ -199,13 +245,14 @@ fn interpreter(image: &[u8], image_size: u64, plan: &mut LoadPlan, header: &Phdr
 
 fn dynamic(plan: &mut LoadPlan, header: &Phdr, image_size: u64) -> Status {
     let size = header.filesz;
-    if plan.dynamic_size != 0 || size == 0 || size != header.memsz || size & 15 != 0 {
+    if plan.dynamic_size != 0 || size == 0 || size != header.memsz || size & if plan.is_narrow != 0 { 7 } else { 15 } != 0 {
         return Err(STATUS_INVALID);
     }
     file_range(header.offset, size, image_size)?;
     let address = header.vaddr.checked_add(plan.load_bias).ok_or(STATUS_INVALID)?;
+    let limit = Addresses::of(plan.is_narrow).limit;
     if address < USER_MIN_ADDRESS
-        || !address.checked_add(header.memsz).is_some_and(|end| end <= USER_ADDRESS_LIMIT)
+        || !address.checked_add(header.memsz).is_some_and(|end| end <= limit)
     {
         return Err(STATUS_INVALID);
     }
@@ -240,12 +287,13 @@ fn load(plan: &mut LoadPlan, header: &Phdr, accepted: usize, image_size: u64) ->
         return Err(STATUS_INVALID);
     }
     let start = header.vaddr.checked_add(plan.load_bias).ok_or(STATUS_INVALID)?;
-    if !(USER_MIN_ADDRESS..USER_ADDRESS_LIMIT).contains(&start) {
+    let limit = Addresses::of(plan.is_narrow).limit;
+    if !(USER_MIN_ADDRESS..limit).contains(&start) {
         return Err(STATUS_INVALID);
     }
     let end = start
         .checked_add(header.memsz)
-        .filter(|&end| end <= USER_ADDRESS_LIMIT)
+        .filter(|&end| end <= limit)
         .ok_or(STATUS_INVALID)?;
     // Reject overlapping memory intervals rather than merging permissions.
     for prior in plan.segments.get(..accepted).unwrap_or(&[]) {
@@ -309,48 +357,46 @@ fn parse(image: &[u8], image_size: u64, plan: &mut LoadPlan) -> Status {
         return Err(STATUS_UNSUPPORTED);
     }
     plan.image_type = image_type;
-    if u16_at(image, EHDR_MACHINE)? != EM_X86_64 {
+    let elf = header(image)?;
+    plan.is_narrow = elf.is_narrow.into();
+    if u16_at(image, EHDR_MACHINE)? != if elf.is_narrow { EM_386 } else { EM_X86_64 } {
         return Err(STATUS_UNSUPPORTED);
     }
     if u32_at(image, EHDR_VERSION)? != EV_CURRENT {
         return Err(STATUS_INVALID);
     }
-    if u32_at(image, EHDR_FLAGS)? != 0 {
+    if elf.flags != 0 {
         return Err(STATUS_UNSUPPORTED);
     }
-    if u64::from(u16_at(image, EHDR_EHSIZE)?) != EHDR_SIZE
-        || u64::from(u16_at(image, EHDR_PHENTSIZE)?) != PHDR_SIZE
-    {
+    let size = if elf.is_narrow { EHDR32_SIZE } else { EHDR_SIZE };
+    if elf.sizes.map(u64::from) != [size, elf.entry_size] {
         return Err(STATUS_INVALID);
     }
-    let count = u64::from(u16_at(image, EHDR_PHNUM)?);
+    let count = u64::from(elf.count);
     if count == 0 {
         return Err(STATUS_INVALID);
     }
     if count > MAX_PHDRS {
         return Err(STATUS_CAPACITY);
     }
-    let table_offset = u64_at(image, EHDR_PHOFF)?;
-    if table_offset < EHDR_SIZE {
+    if elf.table < size {
         return Err(STATUS_INVALID);
     }
-    file_range(table_offset, count * PHDR_SIZE, image_size)?;
-    let table = usize::try_from(table_offset).map_err(|_| STATUS_BOUNDS)?;
-    let count = count as usize;
+    file_range(elf.table, count * elf.entry_size, image_size)?;
 
     if image_type == ET_DYN {
-        plan.load_bias = dynamic_load_bias(image, table, count)?;
+        plan.load_bias = dynamic_load_bias(image, &elf)?;
     }
-    let entry = u64_at(image, EHDR_ENTRY)?.checked_add(plan.load_bias).ok_or(STATUS_INVALID)?;
-    if !(USER_MIN_ADDRESS..USER_ADDRESS_LIMIT).contains(&entry) {
+    let entry = elf.entry.checked_add(plan.load_bias).ok_or(STATUS_INVALID)?;
+    if !(USER_MIN_ADDRESS..Addresses::of(plan.is_narrow).limit).contains(&entry) {
         return Err(STATUS_INVALID);
     }
     plan.entry_point = entry;
 
     let mut accepted = 0usize;
     let mut entry_covered = false;
-    for index in 0..count {
-        let header = phdr(image, table, index)?;
+    for index in 0..usize::from(elf.count) {
+        let header = phdr(image, &elf, index)?;
         match header.kind {
             PT_LOAD => {
                 entry_covered |= load(plan, &header, accepted, image_size)?;
@@ -553,6 +599,45 @@ mod tests {
         }
     }
 
+    fn narrow_image(image_type: u16, entry: u32, headers: &[Header]) -> Vec<u8> {
+        let mut out = vec![0u8; 0x1100];
+        out[..7].copy_from_slice(&[0x7F, b'E', b'L', b'F', 1, 1, 1]);
+        let halves = [image_type, 3, 1, 0, entry as u16, (entry >> 16) as u16, 52, 0, 0, 0, 0, 0, 52, 32, headers.len() as u16];
+        out[16..46].copy_from_slice(&halves.map(u16::to_le_bytes).concat());
+        for (index, header) in headers.iter().enumerate() {
+            let address = header.vaddr as u32;
+            let words = [
+                header.kind, header.offset as u32, address, address, header.filesz as u32, header.memsz as u32,
+                header.flags, header.align as u32,
+            ];
+            out[52 + 32 * index..84 + 32 * index].copy_from_slice(&words.map(u32::to_le_bytes).concat());
+        }
+        out
+    }
+
+    #[test]
+    fn a_32_bit_program_becomes_the_same_plan() {
+        let headers = [
+            load_header(PF_R | PF_X, 0, 0x40_0000, 0x200, 0x200), load_header(PF_R | PF_W, 0x1000, 0x40_1000, 0x10, 0x800),
+        ];
+        let (status, wide) = parse_into(&image(2, 0x40_0080, &headers, 0x1100));
+        assert_eq!(status, STATUS_OK);
+        let (status, narrow) = parse_into(&narrow_image(2, 0x40_0080, &headers));
+        assert_eq!(status, STATUS_OK);
+        assert_eq!((wide.is_narrow, narrow.is_narrow), (0, 1));
+        assert_eq!((narrow.entry_point, &narrow.segments), (wide.entry_point, &wide.segments));
+        // One that can be anywhere comes below 4 GiB, and none can reach further.
+        let part = |kind, offset, size| Header { kind, flags: PF_R, offset, vaddr: offset, filesz: size, memsz: size, align: 4 };
+        let mut movable = narrow_image(3, 0x180, &[
+            load_header(PF_R | PF_X, 0, 0, 0x400, 0x400), part(PT_INTERP, 0x300, 19), part(PT_DYNAMIC, 0x200, 0x40),
+        ]);
+        movable[0x300..0x313].copy_from_slice(b"/lib/ld-linux.so.2\0");
+        let (status, moved) = parse_into(&movable);
+        assert_eq!((status, moved.entry_point), (STATUS_OK, 0x5600_0180));
+        let high = [load_header(PF_R | PF_X, 0, 0xFFFF_F000, 0x200, 0x200)];
+        assert_ne!(parse_into(&narrow_image(2, 0xFFFF_F080, &high)).0, STATUS_OK);
+    }
+
     #[test]
     fn rejections_report_their_status() {
         let check = |edit: &dyn Fn(&mut Vec<u8>), expected: u32| {
@@ -563,7 +648,8 @@ mod tests {
             assert_eq!((plan.flags, plan.segment_count), (0, 0));
         };
         check(&|b| b[0] = 0, STATUS_INVALID);
-        check(&|b| b[4] = 1, STATUS_INVALID);
+        check(&|b| b[4] = 1, STATUS_UNSUPPORTED); // 32 bits, but not for the 80386
+        check(&|b| b[4] = 3, STATUS_INVALID);
         check(&|b| b[7] = 9, STATUS_INVALID);
         check(&|b| b[16] = 1, STATUS_UNSUPPORTED); // ET_REL
         check(&|b| b[18] = 3, STATUS_UNSUPPORTED); // EM_386

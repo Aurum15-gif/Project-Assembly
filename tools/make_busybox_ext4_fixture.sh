@@ -144,6 +144,9 @@ test -S /check.sock && /bin/busybox rm /check.sock && test ! -e /check.sock || e
 /tests/thread Windows
 code=$?
 test $code -eq 0 || { echo "check for Windows programs $code failed"; exit 153; }
+/tests/thread 32-bit
+code=$?
+test $code -eq 0 || { echo "check for 32-bit programs $code failed"; exit 154; }
 /tests/thread forever &
 /bin/busybox sleep 1
 kill $!

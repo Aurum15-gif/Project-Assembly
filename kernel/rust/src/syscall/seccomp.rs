@@ -3,7 +3,7 @@
 //! call.
 
 use super::packet_filter::{self, Step};
-use super::IrqFrame;
+use super::{i386, IrqFrame};
 
 /// The number of the filter that allows only `read`, `write`, `exit` and
 /// `rt_sigreturn`. Zero stands for no filter.
@@ -32,6 +32,8 @@ const ENOSYS: i64 = -38;
 
 /// `AUDIT_ARCH_X86_64`.
 pub const ARCHITECTURE: u32 = 0xC000_003E;
+/// `AUDIT_ARCH_I386`.
+pub const NARROW_ARCHITECTURE: u32 = 0x4000_0003;
 
 /// What a filter reads: the number of the call, the architecture, the address
 /// after the instruction and the arguments.
@@ -40,8 +42,13 @@ type Data = [u32; DATA_BYTES as usize / 4];
 
 fn data_of(frame: &IrqFrame) -> Data {
     let mut data = [0; DATA_BYTES as usize / 4];
-    let wide = [frame.rip, frame.rdi, frame.rsi, frame.rdx, frame.r10, frame.r8, frame.r9];
-    let words = [frame.rax as u32, ARCHITECTURE].into_iter()
+    let (architecture, [a, b, c, d, e, f]) = if i386::is_narrow(frame) {
+        (NARROW_ARCHITECTURE, i386::arguments(frame))
+    } else {
+        (ARCHITECTURE, [frame.rdi, frame.rsi, frame.rdx, frame.r10, frame.r8, frame.r9])
+    };
+    let wide = [frame.rip, a, b, c, d, e, f];
+    let words = [frame.rax as u32, architecture].into_iter()
         .chain(wide.into_iter().flat_map(|value| [value as u32, (value >> 32) as u32]));
     for (place, word) in data.iter_mut().zip(words) {
         *place = word;
@@ -191,7 +198,7 @@ fn judge_with(filters: &Filters, number: u8, frame: &IrqFrame) -> Verdict {
     const SIGKILL: u32 = 9;
     match number {
         0 => Verdict::Allow,
-        STRICT => match frame.rax {
+        STRICT => match i386::wide_number(frame, frame.rax) {
             super::nr::READ | super::nr::WRITE | super::nr::EXIT | super::nr::RT_SIGRETURN => Verdict::Allow,
             _ => Verdict::End { signal: SIGKILL, alone: true },
         },
@@ -361,6 +368,17 @@ mod tests {
             let number = add(&mut filters, 0, &equal).unwrap();
             assert_eq!(judge_with(&filters, number, &frame), Verdict::Allow, "word {place}");
         }
+    }
+
+    #[test]
+    fn a_filter_knows_calls_of_32_bit_programs() {
+        let frame = IrqFrame {
+            rax: 4, rbx: 1 << 32 | 1, rcx: 2, rdx: 3, rsi: 4, rdi: 5, rbp: 6, rip: 7, cs: 0x23, ..IrqFrame::default()
+        };
+        assert_eq!(data_of(&frame), [4, NARROW_ARCHITECTURE, 7, 0, 1, 0, 2, 0, 3, 0, 4, 0, 5, 0, 6, 0]);
+        let filters = Box::new(Filters::EMPTY);
+        assert_eq!(judge_with(&filters, STRICT, &frame), Verdict::Allow);
+        assert_ne!(judge_with(&filters, STRICT, &IrqFrame { rax: 0, ..frame }), Verdict::Allow);
     }
 
     #[test]

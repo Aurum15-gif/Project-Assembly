@@ -1,12 +1,14 @@
 //! Processes on the real machine: their registers, memory and variables.
 
 use super::fault::{self, Fault, SIGSEGV};
+use super::narrow_frame::{self, Delivery};
+use super::segments::{kernel as segment_registers, Segments};
 use super::signal_frame::{information, places, SignalFrame, FRAME_SIZE};
 use super::*;
 use crate::syscall::mapping::Records;
 use crate::syscall::arch_prctl::{read_base, write_base, Base};
 use crate::syscall::poll::Look;
-use crate::syscall::crash_report;
+use crate::syscall::{crash_report, i386};
 use crate::syscall::seccomp::{self, Verdict};
 use crate::fs::ext4_user::save_in_background;
 use crate::irq_frame::IrqFrame;
@@ -160,6 +162,12 @@ pub(super) fn request(value: Request) {
     unsafe { (address!(REQUEST, *mut Request)).write(value) }
 }
 
+/// Whether the call in progress has asked for something else than to return.
+pub fn is_waiting() -> bool {
+    // SAFETY: as for `request`.
+    !matches!(unsafe { &*address!(REQUEST, *const Request) }, Request::None)
+}
+
 fn take_request() -> Request {
     // SAFETY: as for `request`.
     let value = unsafe { (address!(REQUEST, *const Request)).read() };
@@ -227,8 +235,8 @@ fn load_floating_point(area: &FloatingPoint) {
     }
 }
 
-/// Whether a program has used GS since the start. Until then, every thread has 0 there, and a
-/// change of threads takes no time for it.
+/// Whether a program has used GS, or a 32-bit one its segment registers, since the start. Until
+/// then, every thread has 0 there, and a change of threads takes no time for it.
 static IS_GS_USED: AtomicBool = AtomicBool::new(false);
 
 fn is_gs_used() -> bool {
@@ -246,17 +254,29 @@ pub fn use_gs() {
 pub struct Bases {
     pub fs: u64,
     pub gs: u64,
+    pub segments: Segments,
 }
 
 fn read_bases() -> Bases {
     // SAFETY: this is kernel mode.
-    unsafe { Bases { fs: read_base(Base::Fs), gs: if is_gs_used() { read_base(Base::Gs) } else { 0 } } }
+    unsafe {
+        let fs = read_base(Base::Fs);
+        if is_gs_used() {
+            Bases { fs, gs: read_base(Base::Gs), segments: segment_registers::read() }
+        } else {
+            Bases { fs, gs: 0, segments: Segments::new(false) }
+        }
+    }
 }
 
 fn write_bases(bases: Bases) {
     // SAFETY: this is kernel mode, and the values were read from these registers or checked by
     // the caller to be user addresses.
     unsafe {
+        // The registers change the bases, so they go first.
+        if is_gs_used() && segment_registers::read() != bases.segments {
+            segment_registers::write(&bases.segments);
+        }
         write_base(Base::Fs, bases.fs);
         if is_gs_used() {
             write_base(Base::Gs, bases.gs);
@@ -326,7 +346,17 @@ pub fn reset() {
     crate::syscall::locks::reset();
     semaphores::reset();
     request(Request::None);
-    write_bases(Bases { gs: 0, ..read_bases() });
+    write_bases(Bases { gs: 0, segments: Segments::new(false), ..read_bases() });
+}
+
+/// Give a new program the segment registers it starts with.
+pub fn start_segments(is_narrow: bool) {
+    if is_narrow {
+        use_gs();
+    }
+    if is_gs_used() {
+        segment_registers::write(&Segments::new(is_narrow));
+    }
 }
 
 /// The running process, or the one with this pid.
@@ -833,17 +863,18 @@ pub fn finish_call(frame: &mut IrqFrame, number: u64, ended: bool) -> Next {
     // SAFETY: only the system call in progress uses this word.
     let awaited = unsafe { (address!(AWAITED, *const Awaited)).read() };
     wait_only_for(Awaited::Anything);
+    let call = i386::wide_number(frame, number);
     // How the process goes on, or the status it ends with.
     let fate = if ended {
         // An exit call gives a code. Anything else was a fatal signal, which
         // the call reported the way a shell does.
         Err(End {
-            status: if matches!(number, nr::EXIT | nr::EXIT_GROUP) {
+            status: if matches!(call, nr::EXIT | nr::EXIT_GROUP) {
                 (frame.rdi as u32 & 0xff) << 8
             } else {
                 frame.rdi as u32 & 0x7f
             },
-            alone: number == nr::EXIT,
+            alone: call == nr::EXIT,
         })
     } else {
         Ok(match wanted {
@@ -858,11 +889,7 @@ pub fn finish_call(frame: &mut IrqFrame, number: u64, ended: bool) -> Next {
                 frame.rax = number;
                 State::Disk(block, true)
             }
-            Request::Sleep(deadline) => State::Sleeping(deadline, match number {
-                nr::NANOSLEEP => frame.rsi,
-                nr::CLOCK_NANOSLEEP if frame.rsi == 0 => frame.r10,
-                _ => 0,
-            }),
+            Request::Sleep(deadline) => State::Sleeping(deadline, i386::rest_of_sleep(frame, number)),
             Request::Futex(futex, bits, until) => {
                 // The result is known when the wait ends.
                 frame.rax = number;
@@ -1152,15 +1179,16 @@ fn interrupt(frame: &mut IrqFrame, state: State, restart: bool) {
     match state {
         State::Retry(..) => {
             let written = core::mem::take(wait_word());
-            if written != 0 && matches!(frame.rax, nr::WRITE | nr::WRITEV | nr::SENDTO | nr::SENDMSG) {
+            let call = i386::wide_number(frame, frame.rax);
+            if written != 0 && matches!(call, nr::WRITE | nr::WRITEV | nr::SENDTO | nr::SENDMSG) {
                 frame.rax = written;
                 return;
             }
-            if matches!(frame.rax, nr::OPEN | nr::OPENAT | nr::OPENAT2) {
+            if matches!(call, nr::OPEN | nr::OPENAT | nr::OPENAT2) {
                 named_pipes::give_up(written);
             }
             let restartable = matches!(
-                frame.rax,
+                call,
                 nr::READ | nr::WRITE | nr::READV | nr::WRITEV | nr::WAIT4 | nr::WAITID | nr::OPEN
                     | nr::OPENAT | nr::IOCTL | nr::FLOCK | nr::FCNTL
             );
@@ -1175,8 +1203,14 @@ fn interrupt(frame: &mut IrqFrame, state: State, restart: bool) {
         State::Futex(..) => frame.rax = EINTR as u64,
         State::Sleeping(until, rest) => {
             frame.rax = EINTR as u64;
-            if rest != 0 && kernel_user_range_writable(rest, 16) != 0 {
-                let left = crate::syscall::sleep::time_until(until);
+            let left = crate::syscall::sleep::time_until(until);
+            if rest & i386::NARROW_TIME != 0 {
+                let rest = rest & !i386::NARROW_TIME;
+                if kernel_user_range_writable(rest, 8) != 0 {
+                    // SAFETY: as below.
+                    unsafe { (rest as *mut [u32; 2]).write_unaligned(left.map(|part| part as u32)) };
+                }
+            } else if rest != 0 && kernel_user_range_writable(rest, 16) != 0 {
                 // SAFETY: just checked; user memory may be unaligned.
                 unsafe { (rest as *mut [u64; 2]).write_unaligned(left) };
             }
@@ -1218,11 +1252,11 @@ fn start_handler(
     process: &Process, frame: &mut IrqFrame, signal: u32, sender: Sender,
     action: signal_state::SignalAction, fault: Option<&Fault>,
 ) -> bool {
+    if action.expects_narrow_frame() {
+        return start_narrow_handler(process, frame, signal, sender, action, fault).is_some();
+    }
     /// Below the stack pointer a function may keep data of this size.
     const RED_ZONE: u64 = 128;
-    const MAGIC_START: u32 = 0x4650_5853;
-    const MAGIC_END: u32 = 0x4650_5845;
-    const MAGIC_SIZE: u64 = 4;
     let Some((handler, restorer)) = action.entry(crate::mm::user_memory::USER_END) else {
         return false;
     };
@@ -1235,21 +1269,7 @@ fn start_handler(
     }
 
     let area = spare_area(process);
-    save_floating_point(area);
-    let source = core::ptr::addr_of_mut!(area.0) as *mut u8;
-    // SAFETY: both ranges have `size` bytes and the magic number: `area` is
-    // larger, and the stack was checked. Offset 464 is free for software.
-    unsafe {
-        let note = source.add(464) as *mut u32;
-        if extended_state() {
-            let words = [MAGIC_START, (size + MAGIC_SIZE) as u32, enabled_parts() as u32, 0, size as u32];
-            (note as *mut [u32; 5]).write(words);
-            ((state + size) as *mut u32).write_unaligned(MAGIC_END);
-        } else {
-            note.write(0);
-        }
-        core::ptr::copy_nonoverlapping(source, state as *mut u8, size as usize);
-    }
+    give_floating_point(area, state, size, 0);
     let mask = signal_state::enter_handler(signal, action);
     let mut saved = SignalFrame::new(
         signal, sender, frame, restorer, mask, sigaltstack::record(frame.rsp), state,
@@ -1261,6 +1281,95 @@ fn start_handler(
     unsafe { (address as *mut SignalFrame).write_unaligned(saved) };
     SignalFrame::enter(frame, address, handler, signal);
     usual_floating_point(area);
+    true
+}
+
+/// Marks a floating-point state that is larger than what `fxsave` writes, and its end.
+const MAGIC_START: u32 = 0x4650_5853;
+const MAGIC_END: u32 = 0x4650_5845;
+const MAGIC_SIZE: u64 = 4;
+
+/// Write the floating-point registers of the running thread to `state`, which has `size` bytes
+/// and room for a magic number. There are `before` bytes in front that belong to it.
+fn give_floating_point(area: &mut FloatingPoint, state: u64, size: u64, before: u64) {
+    save_floating_point(area);
+    let source = core::ptr::addr_of_mut!(area.0) as *mut u8;
+    // SAFETY: both ranges have `size` bytes and the magic number: `area` is
+    // larger, and the caller has checked the stack. Offset 464 is free for software.
+    unsafe {
+        let note = source.add(464) as *mut u32;
+        if extended_state() {
+            let whole = before + size + MAGIC_SIZE;
+            (note as *mut [u32; 5]).write([MAGIC_START, whole as u32, enabled_parts() as u32, 0, size as u32]);
+            ((state + size) as *mut u32).write_unaligned(MAGIC_END);
+        } else {
+            note.write(0);
+        }
+        core::ptr::copy_nonoverlapping(source, state as *mut u8, size as usize);
+    }
+}
+
+/// The same for a 32-bit program.
+fn start_narrow_handler(
+    process: &Process, frame: &mut IrqFrame, signal: u32, sender: Sender,
+    action: signal_state::SignalAction, fault: Option<&Fault>,
+) -> Option<()> {
+    let (handler, restorer) = action.entry(1 << 32)?;
+    let stack = frame.rsp & 0xffff_ffff;
+    let top = Some(stack).filter(|_| action.uses_own_stack()).and_then(sigaltstack::top).unwrap_or(stack);
+    let size = state_size();
+    let is_informed = action.wants_information();
+    let (state, address) = narrow_frame::places(top, size + MAGIC_SIZE, is_informed)?;
+    if kernel_user_range_writable(address, top.checked_sub(address)?) == 0 {
+        return None;
+    }
+    let area = spare_area(process);
+    give_floating_point(area, state + narrow_frame::OLD_STATE, size, narrow_frame::OLD_STATE);
+    let old = narrow_frame::old_state(area.0.first_chunk()?);
+    // SAFETY: inside the range that was checked.
+    unsafe { (state as *mut [u8; narrow_frame::OLD_STATE as usize]).write_unaligned(old) };
+    let segments = segment_registers::read();
+    let delivery = Delivery {
+        signal, sender, fault, restorer, mask: signal_state::enter_handler(signal, action),
+        stack: sigaltstack::record(stack), floating_point: state, is_informed,
+    };
+    let words = narrow_frame::build(frame, &segments, address, &delivery);
+    let length = narrow_frame::frame_size(is_informed) as usize;
+    // SAFETY: as above, and `words` has as many bytes.
+    unsafe { core::ptr::copy_nonoverlapping((&raw const words).cast::<u8>(), address as *mut u8, length) };
+    narrow_frame::enter(frame, address, handler, &delivery);
+    segment_registers::write(&narrow_frame::segments_of_handler(segments));
+    usual_floating_point(area);
+    Some(())
+}
+
+/// `sigreturn` and `rt_sigreturn` of a 32-bit program.
+pub fn return_from_narrow_handler(frame: &mut IrqFrame, is_informed: bool) -> bool {
+    // The handler has taken the return address, and the code there the number of the signal
+    // from a plain frame.
+    let taken = if is_informed { 4 } else { 8 };
+    let address = (frame.rsp & 0xffff_ffff).wrapping_sub(taken);
+    let length = narrow_frame::frame_size(is_informed);
+    let table = table();
+    if !prepare_to_switch(table) || kernel_user_range_readable(address, length) == 0 {
+        return false;
+    }
+    let mut words: narrow_frame::Words = [0; _];
+    // SAFETY: checked, and `words` has at least as many bytes.
+    unsafe { core::ptr::copy_nonoverlapping(address as *const u8, (&raw mut words).cast::<u8>(), length as usize) };
+    let Some(restored) = narrow_frame::restore(&words, frame, is_informed) else { return false };
+    let state = match restored.floating_point {
+        0 => 0,
+        old => old + narrow_frame::OLD_STATE,
+    };
+    if !restore_floating_point(spare_area(&table.current()), state) {
+        return false;
+    }
+    segment_registers::write(&Segments { selectors: restored.selectors, ..segment_registers::read() });
+    signal_state::set_blocked(restored.mask);
+    if let Some(stack) = restored.stack {
+        sigaltstack::set(stack);
+    }
     true
 }
 
@@ -1414,6 +1523,8 @@ pub fn create(frame: &IrqFrame) -> i64 {
     let (flags, stack, parent_tid, child_tid, tls) = match frame.rax {
         nr::FORK => (u64::from(SIGCHLD), 0, 0, 0, 0),
         nr::VFORK => (CLONE_VM | CLONE_VFORK | u64::from(SIGCHLD), 0, 0, 0, 0),
+        // For a 32-bit program the last two are the other way round.
+        _ if i386::is_narrow(frame) => (frame.rdi, frame.rsi, frame.rdx, frame.r8, frame.r10),
         _ => (frame.rdi & 0xffff_ffff, frame.rsi, frame.rdx, frame.r10, frame.r8),
     };
     let thread = flags & CLONE_THREAD != 0;
@@ -1429,8 +1540,25 @@ pub fn create(frame: &IrqFrame) -> i64 {
     if !possible {
         return EAGAIN;
     }
-    if flags & CLONE_SETTLS != 0 && tls >= crate::mm::user_memory::USER_END {
-        return EPERM;
+    let is_narrow = i386::is_narrow(frame);
+    let mut bases = read_bases();
+    if flags & CLONE_SETTLS != 0 {
+        if is_narrow {
+            if kernel_user_range_readable(tls, 16) == 0 {
+                return EFAULT;
+            }
+            // SAFETY: just checked; user memory may be unaligned.
+            let wanted = unsafe { (tls as *const super::segments::Description).read_unaligned() };
+            if bases.segments.describe(wanted).is_err() {
+                return EINVAL;
+            }
+            let [fs, gs] = bases.segments.bases();
+            (bases.fs, bases.gs) = (fs.unwrap_or(bases.fs), gs.unwrap_or(bases.gs));
+        } else if tls >= crate::mm::user_memory::USER_END {
+            return EPERM;
+        } else {
+            bases.fs = tls;
+        }
     }
     if flags & CLONE_PARENT_SETTID != 0 && kernel_user_range_writable(parent_tid, 4) == 0 {
         return EFAULT;
@@ -1499,14 +1627,10 @@ pub fn create(frame: &IrqFrame) -> i64 {
         table.share_view(pid);
     }
 
-    let mut start = *frame;
+    let mut start = if is_narrow { i386::original(frame) } else { *frame };
     start.rax = 0;
     if stack != 0 {
         start.rsp = stack;
-    }
-    let mut bases = read_bases();
-    if flags & CLONE_SETTLS != 0 {
-        bases.fs = tls;
     }
     let clear_tid = if flags & CLONE_CHILD_CLEARTID != 0 { child_tid } else { 0 };
     let (variables, length) = thread_variables();

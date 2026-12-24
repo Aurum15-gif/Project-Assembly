@@ -19,7 +19,7 @@ CHECKS = ("host", "boot")
 BOOT_PREFIXES = ("kernel/", "boot/", "drivers/", ".github/workflows/")
 BOOT_FILES = {
     "build.sh", "Makefile", "tools/elf_images.py",
-    "tools/fixtures/fault_probe.rs", "tools/fixtures/sound_probe.rs", "tools/fixtures/thread_probe.rs",
+    "tools/fixtures/fault_probe.rs", "tools/fixtures/sound_probe.rs", "tools/fixtures/thread_probe.rs", "tools/fixtures/narrow_program.rs",
     "tools/fixtures/init_probe.rs", "tools/fixtures/power_probe.rs", "tools/fixtures/save_probe.rs", "tools/fixtures/interpreter_probe.rs", "tools/fixtures/interpreter_probe.ld",
 }
 BOOT_TOOL_PREFIXES = ("tools/qemu_", "tools/run_qemu", "tools/ovmf_", "tools/make_", "tools/build_busybox", "tools/build_nvidia",

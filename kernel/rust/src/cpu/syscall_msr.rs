@@ -2,17 +2,23 @@
 //! BSP.
 //!
 //! Sets `EFER.SCE`, then programs `STAR` with the kernel CS in bits 47:32
-//! (SS = CS + 8) and 0x10 in bits 63:48, so `SYSRET` would load user SS 0x1B
-//! and CS 0x23 from the GDT; `LSTAR` with the `isr_syscall_entry` stub; and
+//! (SS = CS + 8) and 0x20 in bits 63:48, so `SYSRET` would load user SS 0x2B
+//! and CS 0x33 from the GDT; `LSTAR` with the `isr_syscall_entry` stub; and
 //! `SFMASK` to clear TF, IF, DF, NT and AC on entry.
+//!
+//! 32-bit programs enter with `int 0x80`. On AMD's processors their `SYSCALL`
+//! would go to `CSTAR`, whose stub reports an unknown instruction, and without a
+//! code segment `SYSENTER` is an error of the program.
 
 pub const MSR_EFER: u32 = 0xC000_0080;
 pub const MSR_STAR: u32 = 0xC000_0081;
 pub const MSR_LSTAR: u32 = 0xC000_0082;
+pub const MSR_CSTAR: u32 = 0xC000_0083;
+pub const MSR_SYSENTER_CS: u32 = 0x174;
 pub const MSR_SFMASK: u32 = 0xC000_0084;
 pub const EFER_SCE: u64 = 1 << 0;
 pub const KERNEL_CS_SELECTOR: u64 = 0x08;
-pub const STAR_USER_BASE: u64 = 0x10;
+pub const STAR_USER_BASE: u64 = 0x20;
 /// TF, IF, DF, NT and AC.
 pub const SFMASK: u64 = (1 << 8) | (1 << 9) | (1 << 10) | (1 << 14) | (1 << 18);
 
@@ -27,6 +33,7 @@ pub(crate) mod kernel {
 
     extern "sysv64" {
         fn isr_syscall_entry();
+        fn isr_syscall32_entry();
     }
 
     /// # Safety
@@ -56,6 +63,8 @@ pub(crate) mod kernel {
             write_msr(MSR_EFER, read_msr(MSR_EFER) | EFER_SCE);
             write_msr(MSR_STAR, star());
             write_msr(MSR_LSTAR, entry);
+            write_msr(MSR_CSTAR, address!(isr_syscall32_entry));
+            write_msr(MSR_SYSENTER_CS, 0);
             write_msr(MSR_SFMASK, SFMASK);
         }
         1
@@ -72,8 +81,8 @@ mod tests {
         assert_eq!(star & 0xFFFF_FFFF, 0, "no 32-bit SYSCALL target");
         assert_eq!((star >> 32) & 0xFFFF, 0x08, "SYSCALL CS; SS = 0x10");
         let sysret_base = star >> 48;
-        assert_eq!((sysret_base + 8) | 3, 0x1B, "SYSRET SS");
-        assert_eq!((sysret_base + 16) | 3, 0x23, "SYSRET CS");
+        assert_eq!((sysret_base + 8) | 3, 0x2B, "SYSRET SS");
+        assert_eq!((sysret_base + 16) | 3, 0x33, "SYSRET CS");
     }
 
     #[test]

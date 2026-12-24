@@ -30,8 +30,8 @@ CONTENT="$WORK/root"
 # Only the newer Mesa has a Vulkan driver for the emulator's graphics card.
 FROM="[check-valid-until=no signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] $SNAPSHOT"
 export SOURCE_DATE_EPOCH=1736899200
-mmdebstrap --mode=root --architectures=amd64 --variant=minbase \
-    --include=sysvinit-core,login,passwd,util-linux,libpam-modules,udev,weston,mesa-vulkan-drivers,vulkan-tools,firefox-esr,chromium,bubblewrap,alsa-utils,dbus-daemon,pipewire,pipewire-pulse,wireplumber,libpulse0,libatomic1,libnotify4,libsecret-1-0,curl,ca-certificates,openssl \
+mmdebstrap --mode=root --architectures=amd64,i386 --variant=minbase \
+    --include=sysvinit-core,login,passwd,util-linux,libpam-modules,udev,weston,mesa-vulkan-drivers,vulkan-tools,firefox-esr,chromium,bubblewrap,alsa-utils,dbus-daemon,pipewire,pipewire-pulse,wireplumber,libpulse0,libatomic1,libnotify4,libsecret-1-0,curl,ca-certificates,openssl,sqlite3:i386 \
     --aptopt='Acquire::Check-Valid-Until "false"' \
     --setup-hook='printf "Package: src:mesa src:libdrm\nPin: release n=bookworm-backports\nPin-Priority: 500\n" > "$1/etc/apt/preferences.d/mesa"' \
     bookworm "$CONTENT" "deb $FROM bookworm main" "deb $FROM bookworm-backports main"
@@ -144,6 +144,24 @@ grep -q '^flags.* sse2 ' /proc/cpuinfo || fail "the processor"
 grep -q '^[^ ]* / ext4 ' /proc/mounts || fail "the disk"
 ls -l /proc/ > /tmp/listing 2>&1 || { cat /tmp/listing; fail "its own files"; }
 PROCESSES
+# Steam and its games need 32-bit programs. This one is Debian's for such processors. The
+# login test runs the check.
+cat > "$CONTENT/etc/narrow-check" <<'NARROW'
+file=/tmp/narrow.db
+test "$(od -An -tu1 -j4 -N1 "$(command -v sqlite3)" | tr -d ' ')" = 1 || { echo "sqlite3 has 64 bits"; exit 1; }
+answer() { test "$1" = "$2" || { echo "a 32-bit program answered: $1"; exit 1; }; }
+answer "$(sqlite3 $file 'create table t(n); with recursive c(n) as (select 1 union all select n + 1 from c where n < 30000)
+    insert into t select n from c; select sum(n), 1.5 / 4 from t;')" '450015000|0.375'
+sqlite3 $file "select n from t; select writefile('/tmp/narrow.txt', strftime('%Y', 'now'));" | tail -n 1 > /dev/null
+answer "$(cat /tmp/narrow.txt)" "$(date -u +%Y)"
+# Two of them write to one file, one after the other.
+for n in 1 2; do sqlite3 -cmd '.timeout 60000' $file "update t set n = n + $n;" & done
+wait
+answer "$(sqlite3 $file 'select sum(n), count(*) from t;')" '450105000|30000'
+# Such a program starts others.
+answer "$(sqlite3 $file '.shell echo $((40 + 2)) $0')" '42 sh'
+rm $file /tmp/narrow.txt
+NARROW
 # The programs of Firefox that show pages limit their system calls, and have their
 # own users, network and root. The login test runs this as the user of Firefox.
 cat > "$CONTENT/etc/sandbox-check" <<'SANDBOX'

@@ -1163,6 +1163,8 @@ pub mod kernel;
 pub mod threads;
 pub mod fault;
 pub mod signal_frame;
+pub mod narrow_frame;
+pub mod segments;
 pub mod schedule;
 pub mod spaces;
 

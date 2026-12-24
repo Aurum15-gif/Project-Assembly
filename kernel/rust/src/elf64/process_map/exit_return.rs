@@ -40,8 +40,8 @@ const _: () = {
     assert!(PROCESS_STATE_ENTRY_POINT_OFFSET == 24);
     assert!(PROCESS_STATE_INITIAL_RSP_OFFSET == 32);
     assert!(PROCESS_STATE_ROOT_SET_OFFSET == 64);
-    assert!(USER_DATA_SELECTOR == 0x1b);
-    assert!(USER_CODE_SELECTOR == 0x23);
+    assert!(USER_DATA_SELECTOR == 0x2b);
+    assert!(USER_CODE_SELECTOR == 0x33);
     assert!(PROCESS_STATE_SPACE_INFO_OFFSET == 72);
     assert!(PROCESS_STATE_KERNEL_ROOT_OFFSET == 88);
     assert!(ROOT_SET_GENERATION_OFFSET == 16);

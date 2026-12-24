@@ -29,7 +29,7 @@ def expected_failure_output(
     hello: str = ELF64_USER_HELLO_OUTPUT,
     vector: int = 6,
     rip: int = 0x40001B,
-    cs: int = 0x23,
+    cs: int = 0x33,
 ) -> str:
     return (
         ELF64_USER_STACK_READY_MARKER + "\r\n"

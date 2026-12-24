@@ -12,7 +12,11 @@ Every processor has its own GDT and TSS; all share one IDT. The vectors:
 | `0x80` | The only one that programs may call themselves |
 | `0xF1` | "Forget old mappings", from another processor |
 
-Programs normally use `SYSCALL`. All ways into the kernel build the same 176-byte frame
+The table of the first processor has the entries of Linux at the same places, as Wine and 32-bit programs expect: `0x23` is code of
+32-bit programs, `0x2B` data and `0x33` code of 64-bit programs. Entries 12 to 14 belong to the running thread.
+
+64-bit programs normally use `SYSCALL`, 32-bit programs `int 0x80`. `SYSCALL` in a 32-bit program is `SIGILL`, and
+`SYSENTER` is `SIGSEGV`. All ways into the kernel build the same 176-byte frame
 (`irq_frame.rs`) and share one way back (`cpu/interrupt_entry.rs`).
 
 Kernel code runs with interrupts off. A timer interrupt during a system call waits for

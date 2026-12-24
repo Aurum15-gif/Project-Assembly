@@ -2,13 +2,14 @@
 
 use super::fault::Fault;
 use super::Sender;
+use crate::cpu::user_descriptors::{USER32_CS_SELECTOR, USER_CS_SELECTOR};
 use crate::irq_frame::IrqFrame;
 use crate::mm::user_memory::USER_END;
 use crate::syscall::seccomp;
 
 /// The flags a program may set for itself: AC, OF, DF, SF, ZF, AF, PF and CF.
-const USER_FLAGS: u64 = 0x4_0cd5;
-const DIRECTION: u64 = 0x400;
+pub const USER_FLAGS: u64 = 0x4_0cd5;
+pub const DIRECTION: u64 = 0x400;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -114,6 +115,7 @@ impl SignalFrame {
         frame.rax = 0;
         frame.rip = handler;
         frame.rsp = address;
+        frame.cs = USER_CS_SELECTOR.into();
         frame.rflags &= !DIRECTION;
     }
 
@@ -129,6 +131,9 @@ impl SignalFrame {
         (frame.rdi, frame.rsi, frame.rbp, frame.rbx) = (self.rdi, self.rsi, self.rbp, self.rbx);
         (frame.rdx, frame.rax, frame.rcx) = (self.rdx, self.rax, self.rcx);
         (frame.rsp, frame.rip) = (self.rsp, self.rip);
+        // A 64-bit program may contain 32-bit code.
+        let is_narrow = self.segments as u16 == USER32_CS_SELECTOR;
+        frame.cs = if is_narrow { USER32_CS_SELECTOR } else { USER_CS_SELECTOR }.into();
         frame.rflags = frame.rflags & !USER_FLAGS | self.rflags & USER_FLAGS;
         true
     }
@@ -145,14 +150,15 @@ mod tests {
         let before = IrqFrame {
             r8: 8, r9: 9, r10: 10, r11: 11, r12: 12, r13: 13, r14: 14, r15: 15, rdi: 1, rsi: 2,
             rbp: 3, rbx: 4, rdx: 5, rax: 6, rcx: 7, rsp: 0x7000, rip: 0x4000, rflags: 0x602,
-            cs: 0x23, ss: 0x1b, vector: 0x80, error: 0,
+            cs: 0x23, ss: 0x2b, vector: 0x80, error: 0,
         };
         let saved = SignalFrame::new(10, SENDER, &before, 0x5000, 1, [0, 2, 0], 0);
-        assert_eq!(saved.segments, 0x1b << 48 | 0x23);
+        assert_eq!(saved.segments, 0x2b << 48 | 0x23);
         let mut frame = before;
         SignalFrame::enter(&mut frame, 0x6000, 0x4444, 10);
         assert_eq!((frame.rdi, frame.rsi, frame.rdx), (10, 0x6000 + 312, 0x6008));
         assert_eq!((frame.rip, frame.rsp, frame.rflags), (0x4444, 0x6000, 0x202));
+        assert_eq!(frame.cs, 0x33);
         frame.r15 = 0;
         frame.rflags = 0x246;
         assert!(saved.restore(&mut frame));

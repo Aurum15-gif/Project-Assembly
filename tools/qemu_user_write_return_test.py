@@ -39,7 +39,7 @@ EXCEPTION_RIP_MARKER = "Project Rust: exception RIP (hex): "
 EXCEPTION_CS_MARKER = "Project Rust: exception CS (hex): "
 EXPECTED_USER_UD_VECTOR = 6
 EXPECTED_USER_UD_RIP = 0x40001B
-EXPECTED_USER_CS_SELECTOR = 0x23
+EXPECTED_USER_CS_SELECTOR = 0x33
 
 
 class UserWriteReturnTestError(ValueError):
@@ -182,7 +182,7 @@ def validate_user_fixture_ud_failure_output(
             f"observed CS 0x{cs_selector:016X}"
         )
 
-    return True, f"CPL3 emitted hello, rejected {rejected_action} with UD2 at CS 0x23, and never reached exit"
+    return True, f"CPL3 emitted hello, rejected {rejected_action} with UD2 at CS 0x33, and never reached exit"
 
 
 def validate_user_write_return_failure_output(output: str) -> tuple[bool, str]:

@@ -1,21 +1,28 @@
 //! `arch_verify_user_descriptors() -> EAX=0|1`: a read-only check of the
 //! live BSP descriptor state before any user-mode transition.
 //!
-//! IF must be clear. GDTR must name the kernel's seven-entry `gdt64`, whose
-//! user data and code slots hold the exact DPL3 descriptors the RPL3
+//! IF must be clear. GDTR must name the kernel's `gdt64`, whose user data and
+//! two user code slots hold the exact DPL3 descriptors the RPL3
 //! selectors name; TR must be the BSP TSS, marked busy, with RSP0 at the
 //! 16-byte-aligned `privilege_stack_top` and no I/O bitmap. IDTR must name
 //! the 256-gate `IDT_TABLE`, whose only user-callable entry is the DPL3
 //! vector-0x80 interrupt gate in the kernel code segment.
 
 pub const KERNEL_CS_SELECTOR: u16 = 0x08;
-pub const USER_DS_SELECTOR: u16 = 0x1B;
-pub const USER_CS_SELECTOR: u16 = 0x23;
-pub const TSS_SELECTOR: u16 = 0x28;
-pub const GDT_BYTES: u16 = 7 * 8;
-pub const GDT_USER_DATA_OFFSET: usize = 24;
-pub const GDT_USER_CODE_OFFSET: usize = 32;
-pub const GDT_TSS_OFFSET: usize = 40;
+/// The numbers for programs are those of Linux, which some programs know.
+pub const USER32_CS_SELECTOR: u16 = 0x23;
+pub const USER_DS_SELECTOR: u16 = 0x2B;
+pub const USER_CS_SELECTOR: u16 = 0x33;
+pub const TSS_SELECTOR: u16 = 0x40;
+pub const GDT_BYTES: u16 = 16 * 8;
+pub const GDT_USER32_CODE_OFFSET: usize = 32;
+pub const GDT_USER_DATA_OFFSET: usize = 40;
+pub const GDT_USER_CODE_OFFSET: usize = 48;
+pub const GDT_TSS_OFFSET: usize = 64;
+/// The first of three entries in which 32-bit programs say where a thread's own data are.
+pub const GDT_THREAD_ENTRY: usize = 12;
+/// Code of a 32-bit program, which `int 0x80` enters the kernel from.
+pub const GDT_USER32_CODE_DESCRIPTOR: u64 = 0x00CF_FB00_0000_FFFF;
 pub const GDT_USER_CODE_DESCRIPTOR: u64 = 0x00AF_FB00_0000_FFFF;
 pub const GDT_USER_DATA_DESCRIPTOR: u64 = 0x00CF_F300_0000_FFFF;
 pub const GDT_TSS_ACCESS_BUSY: u8 = 0x8B;
@@ -52,12 +59,14 @@ pub fn verify(state: &Snapshot) -> bool {
     let gate = state.syscall_gate;
     // The selectors must name their exact GDT slots with RPL=3.
     let selectors = USER_DS_SELECTOR == (GDT_USER_DATA_OFFSET as u16 | 3)
-        && USER_CS_SELECTOR == (GDT_USER_CODE_OFFSET as u16 | 3);
+        && USER_CS_SELECTOR == (GDT_USER_CODE_OFFSET as u16 | 3)
+        && USER32_CS_SELECTOR == (GDT_USER32_CODE_OFFSET as u16 | 3);
     state.rflags & INTERRUPT_FLAG == 0
         && state.gdtr == (GDT_BYTES - 1, state.gdt_address)
         && selectors
         && word_u64(state.gdt, GDT_USER_DATA_OFFSET) == Some(GDT_USER_DATA_DESCRIPTOR)
         && word_u64(state.gdt, GDT_USER_CODE_OFFSET) == Some(GDT_USER_CODE_DESCRIPTOR)
+        && word_u64(state.gdt, GDT_USER32_CODE_OFFSET) == Some(GDT_USER32_CODE_DESCRIPTOR)
         && state.task_register == TSS_SELECTOR
         && state.gdt.get(GDT_TSS_OFFSET + 5) == Some(&GDT_TSS_ACCESS_BUSY)
         && state.tss_rsp0 == state.privilege_stack_top
@@ -143,11 +152,12 @@ pub extern "sysv64" fn arch_verify_user_descriptors() -> u32 {
 mod tests {
     use super::*;
 
-    fn tables() -> ([u8; 56], [u8; 16]) {
-        let mut gdt = [0u8; 56];
-        gdt[24..32].copy_from_slice(&GDT_USER_DATA_DESCRIPTOR.to_le_bytes());
-        gdt[32..40].copy_from_slice(&GDT_USER_CODE_DESCRIPTOR.to_le_bytes());
-        gdt[45] = GDT_TSS_ACCESS_BUSY;
+    fn tables() -> ([u8; 128], [u8; 16]) {
+        let mut gdt = [0u8; 128];
+        gdt[32..40].copy_from_slice(&GDT_USER32_CODE_DESCRIPTOR.to_le_bytes());
+        gdt[40..48].copy_from_slice(&GDT_USER_DATA_DESCRIPTOR.to_le_bytes());
+        gdt[48..56].copy_from_slice(&GDT_USER_CODE_DESCRIPTOR.to_le_bytes());
+        gdt[69] = GDT_TSS_ACCESS_BUSY;
         let mut gate = [0u8; 16];
         gate[2..4].copy_from_slice(&KERNEL_CS_SELECTOR.to_le_bytes());
         gate[5] = IDT_USER_GATE_ATTR;
@@ -158,7 +168,7 @@ mod tests {
     fn snapshot<'a>(gdt: &'a [u8], gate: &'a [u8]) -> Snapshot<'a> {
         Snapshot {
             rflags: 0x2,
-            gdtr: (55, 0x1000),
+            gdtr: (127, 0x1000),
             idtr: (4095, 0x2000),
             task_register: TSS_SELECTOR,
             gdt_address: 0x1000,

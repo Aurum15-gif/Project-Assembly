@@ -1,6 +1,6 @@
 //! `kernel_elf64_place_interpreter_plan(RDI=main plan, RSI=interpreter plan)
 //! -> EAX=0|1`: move a validated, non-nested `ET_DYN` interpreter into the
-//! fixed arena at `INTERP_LOAD_BASE`.
+//! fixed arena at `INTERP_LOAD_BASE`, or at its counterpart for a 32-bit program.
 //!
 //! The main image plus its brk heap must end at or below the arena and the
 //! interpreter must end below the process mmap arena, so the interpreter is
@@ -9,9 +9,9 @@
 //! untouched.
 
 use super::plan::{
-    page_round_up, LoadPlan, DYN_MAX_ALIGNMENT, ET_DYN, INTERP_LOAD_BASE, MAX_LOAD_SEGMENTS,
-    PAGE_MASK, PAGE_SIZE, PLAN_FLAG_VALID, PROCESS_HEAP_PAGE_COUNT, PROCESS_IMAGE_LIMIT,
-    PROCESS_RESERVE_COUNT, USER_ADDRESS_LIMIT, USER_MIN_ADDRESS,
+    page_round_up, Addresses, LoadPlan, DYN_MAX_ALIGNMENT, ET_DYN, MAX_LOAD_SEGMENTS,
+    PAGE_MASK, PAGE_SIZE, PLAN_FLAG_VALID, PROCESS_HEAP_PAGE_COUNT,
+    PROCESS_RESERVE_COUNT, USER_MIN_ADDRESS,
 };
 
 const IMAGE_SEGMENT_LIMIT: u32 = MAX_LOAD_SEGMENTS as u32 - PROCESS_RESERVE_COUNT;
@@ -23,9 +23,11 @@ pub fn placement_delta(main: &LoadPlan, interpreter: &LoadPlan) -> Option<u64> {
         || interpreter.image_type != ET_DYN
         || main.interpreter_size == 0
         || interpreter.interpreter_size != 0
+        || main.is_narrow != interpreter.is_narrow
     {
         return None;
     }
+    let Addresses { interpreter: base, image_limit, limit, .. } = Addresses::of(main.is_narrow);
     let main_count = main.segment_count;
     let interpreter_count = interpreter.segment_count;
     if main_count == 0 || interpreter_count == 0
@@ -44,7 +46,7 @@ pub fn placement_delta(main: &LoadPlan, interpreter: &LoadPlan) -> Option<u64> {
         }
         main_end = main_end.max(page_round_up(segment.virtual_address.checked_add(segment.memory_size)?)?);
     }
-    if main_end.checked_add(PROCESS_HEAP_PAGE_COUNT * PAGE_SIZE)? > INTERP_LOAD_BASE {
+    if main_end.checked_add(PROCESS_HEAP_PAGE_COUNT * PAGE_SIZE)? > base {
         return None;
     }
 
@@ -62,29 +64,29 @@ pub fn placement_delta(main: &LoadPlan, interpreter: &LoadPlan) -> Option<u64> {
         }
     }
     let align_mask = alignment - 1;
-    if lowest == u64::MAX || lowest & align_mask != 0 || INTERP_LOAD_BASE & align_mask != 0
-        || lowest >= INTERP_LOAD_BASE
+    if lowest == u64::MAX || lowest & align_mask != 0 || base & align_mask != 0
+        || lowest >= base
     {
         return None;
     }
-    let delta = INTERP_LOAD_BASE - lowest;
+    let delta = base - lowest;
     interpreter.load_bias.checked_add(delta)?;
 
     let entry = interpreter.entry_point.checked_add(delta)?;
-    if !(USER_MIN_ADDRESS..USER_ADDRESS_LIMIT).contains(&entry) {
+    if !(USER_MIN_ADDRESS..limit).contains(&entry) {
         return None;
     }
     let dynamic = interpreter.dynamic_virtual_address.checked_add(delta)?;
-    if dynamic < USER_MIN_ADDRESS || dynamic.checked_add(interpreter.dynamic_size)? > USER_ADDRESS_LIMIT {
+    if dynamic < USER_MIN_ADDRESS || dynamic.checked_add(interpreter.dynamic_size)? > limit {
         return None;
     }
     for segment in segments {
         let start = segment.virtual_address.checked_add(delta)?;
-        if start < INTERP_LOAD_BASE || segment.memory_size == 0 {
+        if start < base || segment.memory_size == 0 {
             return None;
         }
         let end = start.checked_add(segment.memory_size)?;
-        if end > USER_ADDRESS_LIMIT || page_round_up(end)? > PROCESS_IMAGE_LIMIT {
+        if end > limit || page_round_up(end)? > image_limit {
             return None;
         }
     }
@@ -128,7 +130,7 @@ pub unsafe extern "sysv64" fn kernel_elf64_place_interpreter_plan(
 
 #[cfg(test)]
 mod tests {
-    use super::super::plan::LoadSegment;
+    use super::super::plan::{LoadSegment, INTERP_LOAD_BASE, PROCESS_IMAGE_LIMIT, USER_ADDRESS_LIMIT};
     use super::*;
 
     fn plan(interpreter_size: u64, segments: &[(u64, u64, u64)]) -> LoadPlan {

@@ -5,7 +5,7 @@ first program, `syscall/exec.rs` all others.
 
 ## Which files can be started
 
-- ELF for x86-64: fixed (`ET_EXEC`) or position-independent (`ET_DYN`). Both
+- ELF for x86-64, and for the 80386 ([32-bit programs](#32-bit-programs)): fixed (`ET_EXEC`) or position-independent (`ET_DYN`). Both
   can name an interpreter (`PT_INTERP`), as Debian's programs do; it must be `ET_DYN`
   itself and must not name another one. The kernel applies no relocations; the
   interpreter does that, as on Linux.
@@ -42,7 +42,34 @@ the step in the high digits and the error in the low two:
 | `0xB00` | the interpreter of a `#!` script |
 
 A script's first line is read as on Linux: the interpreter and one optional argument
-from the first 256 bytes. For `/init` the interpreter must be an ELF file.
+from the first 256 bytes. For `/init` the interpreter must be an ELF file. The first program
+must be one for x86-64.
+
+## 32-bit programs
+
+Steam needs them for its games. The processor runs their code itself, so they are as fast as
+others; only their system calls cost a little more. They get addresses below 4 GiB: position-independent ones start
+at `0x56000000`, their interpreter is at `0xF7000000`, `mmap` gives addresses below that, and the
+stack ends at `0xFFFFD000`.
+
+They make system calls with `int 0x80`. The calls have other numbers there, and records with
+addresses, times or sizes have another form. `syscall/i386.rs` turns each into the call of a 64-bit
+program: it copies such records into the other form and back (`i386/layouts.rs`). The copies are in
+64 KiB of the program's own memory at `0x7FFFFFFE0000`, which it cannot address, so nothing in the
+kernel has to be kept while a call waits. `/proc/PID/maps` does not show them.
+A call that the kernel lacks for such a program fails with `ENOSYS`.
+
+A thread finds its own data through GS. `set_thread_area` and `clone` describe where they are, in
+one of three entries of the processor's table that belong to the thread (`process/segments.rs`). From
+the first such program on, a change of threads also changes the segment registers if they
+differ, which takes some tens of nanoseconds.
+
+A handler of a signal finds the `sigframe` or `rt_sigframe` of the 80386
+(`process/narrow_frame.rs`). Filters for system calls see the numbers and the architecture of such a program.
+
+Missing: system calls through a vDSO or `SYSENTER`, which C libraries do not need; calls for users with 16-bit
+numbers; `modify_ldt`; directories read with the old `getdents`; the sound, controller and graphics
+devices, whose requests contain addresses; tracing such a program with `ptrace`.
 
 ## Programs started by `execve`
 

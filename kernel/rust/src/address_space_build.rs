@@ -1732,13 +1732,13 @@ const ACTIVATION_REPORT_READY_FLAGS: u32 = ACTIVATION_REPORT_VALID
     | ACTIVATION_REPORT_BOOT_VERIFIED;
 const ACTIVATION_REPORT_PREPARE_ERROR: u32 = u32::MAX;
 const BSP_TRANSITION_STATE_FLAG_VALID: u32 = 1;
-const BSP_GDT_BYTE_SIZE: u64 = 56;
+const BSP_GDT_BYTE_SIZE: u64 = 128;
 const BSP_IDT_BYTE_SIZE: u64 = 4096;
 const PAGING_SPACE_CONTEXT_VALID: u32 = 1;
 const BSP_KERNEL_CS_SELECTOR: u16 = 0x08;
 const BSP_KERNEL_DS_SELECTOR: u16 = 0x10;
-const BSP_TSS_SELECTOR: u16 = 0x28;
-const BSP_GDT_TSS_DESCRIPTOR_OFFSET: u64 = 40;
+const BSP_TSS_SELECTOR: u16 = 0x40;
+const BSP_GDT_TSS_DESCRIPTOR_OFFSET: u64 = 64;
 const BSP_GDT_CODE_DESCRIPTOR: u64 = 0x00AF_9B00_0000_FFFF;
 const BSP_GDT_DATA_DESCRIPTOR: u64 = 0x00CF_9300_0000_FFFF;
 const BSP_GDT_USER_DATA_DESCRIPTOR: u64 = 0x00CF_F300_0000_FFFF;
@@ -2718,8 +2718,8 @@ unsafe fn verify_descriptor_state_inner<P: TransitionDescriptorPlatform>(
     if unsafe { descriptor_read_u64(gdtr_base, 0) } != Some(0)
         || unsafe { descriptor_read_u64(gdtr_base, 8) } != Some(BSP_GDT_CODE_DESCRIPTOR)
         || unsafe { descriptor_read_u64(gdtr_base, 16) } != Some(BSP_GDT_DATA_DESCRIPTOR)
-        || unsafe { descriptor_read_u64(gdtr_base, 24) } != Some(BSP_GDT_USER_DATA_DESCRIPTOR)
-        || unsafe { descriptor_read_u64(gdtr_base, 32) } != Some(BSP_GDT_USER_CODE_DESCRIPTOR)
+        || unsafe { descriptor_read_u64(gdtr_base, 40) } != Some(BSP_GDT_USER_DATA_DESCRIPTOR)
+        || unsafe { descriptor_read_u64(gdtr_base, 48) } != Some(BSP_GDT_USER_CODE_DESCRIPTOR)
     {
         return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
     }
@@ -7225,7 +7225,7 @@ mod tests {
     }
 
     #[repr(C, align(8))]
-    struct TestGdt([u64; 7]);
+    struct TestGdt([u64; 16]);
 
     #[repr(C, packed(4))]
     #[derive(Clone, Copy, Default)]
@@ -7276,11 +7276,11 @@ mod tests {
             flags: BSP_TRANSITION_STATE_FLAG_VALID,
             rip: 0xA000,
             rsp: 0xB000,
-            gdtr_limit: 55,
+            gdtr_limit: 127,
             gdtr_base: 0x8000,
             idtr_limit: 4095,
             idtr_base: 0x9000,
-            tr_selector: 0x28,
+            tr_selector: 0x40,
             cs_selector: 0x08,
             ss_selector: 0x10,
             ..BspTransitionState::default()
@@ -8393,10 +8393,19 @@ mod tests {
             0,
             BSP_GDT_CODE_DESCRIPTOR,
             BSP_GDT_DATA_DESCRIPTOR,
+            0,
+            0,
             BSP_GDT_USER_DATA_DESCRIPTOR,
             BSP_GDT_USER_CODE_DESCRIPTOR,
+            0,
             tss_descriptor_low,
             u64::from(base_upper),
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
         ]);
         let mut idt = TestIdt([TestIdtGate::default(); BSP_IDT_ENTRY_COUNT as usize]);
         let mut vector = 0usize;

@@ -149,6 +149,18 @@ mod kernel {
         "push 0", "push {syscall}",
         "jmp isr_common",
 
+        // The same from a 32-bit program, for which there is no such instruction. RCX is behind it.
+        ".global isr_syscall32_entry",
+        "isr_syscall32_entry:",
+        "mov [rip + syscall_user_rsp_scratch], rsp",
+        "mov rsp, [rip + tss64 + 4]",
+        "push {user_ds}",
+        "push qword ptr [rip + syscall_user_rsp_scratch]",
+        "push r11", "push {user32_cs}", "push rcx",
+        "sub qword ptr [rsp], 2",
+        "push 0", "push {invalid_opcode}",
+        "jmp isr_common",
+
         ".global isr_timer_irq32",
         "isr_timer_irq32:",
         "push 0", "push {bsp_timer}",
@@ -195,6 +207,8 @@ mod kernel {
         "double_fault_test_trigger_end:",
         user_ds = const user_descriptors::USER_DS_SELECTOR,
         user_cs = const user_descriptors::USER_CS_SELECTOR,
+        user32_cs = const user_descriptors::USER32_CS_SELECTOR,
+        invalid_opcode = const 6,
         syscall = const bsp_descriptors::USER_SYSCALL_VECTOR,
         bsp_timer = const bsp_descriptors::BSP_TIMER_VECTOR,
         ap_timer = const bsp_descriptors::AP_TIMER_VECTOR,

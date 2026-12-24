@@ -3,17 +3,16 @@
 //!
 //! Appends the stack and brk heap reserves to a validated
 //! plan that holds only an executable's `PT_LOAD`s, and describes them in an
-//! `ELF64_PROCESS_LAYOUT`. The stack ends at `PROCESS_STACK_TOP`, the heap
+//! `ELF64_PROCESS_LAYOUT`. For a 64-bit program the stack ends at `PROCESS_STACK_TOP`, the heap
 //! starts on the first page after the highest image byte and `mmap`
 //! gets the addresses from there to `PROCESS_MMAP_LIMIT`. `CAPACITY` means the plan has no room for
 //! the reserves and `BOUNDS` that the image and heap pass `PROCESS_IMAGE_LIMIT`.
 //! The layout is always cleared first; on failure the plan is unchanged.
 
 use super::plan::{
-    page_round_up, LoadPlan, LoadSegment, ProcessLayout, MAX_LOAD_SEGMENTS, PAGE_SIZE, PF_R,
-    PF_W, PLAN_FLAG_VALID, PROCESS_HEAP_PAGE_COUNT, PROCESS_IMAGE_LIMIT, PROCESS_MMAP_LIMIT,
-    PROCESS_RESERVE_COUNT, PROCESS_STACK_BASE, PROCESS_STACK_PAGE_COUNT,
-    PROCESS_STACK_TOP, STATUS_BOUNDS, STATUS_CAPACITY, STATUS_INVALID, STATUS_OK,
+    page_round_up, Addresses, LoadPlan, LoadSegment, ProcessLayout, MAX_LOAD_SEGMENTS, PAGE_SIZE, PF_R,
+    PF_W, PLAN_FLAG_VALID, PROCESS_HEAP_PAGE_COUNT,
+    PROCESS_RESERVE_COUNT, PROCESS_STACK_PAGE_COUNT, STATUS_BOUNDS, STATUS_CAPACITY, STATUS_INVALID, STATUS_OK,
 };
 
 /// See the module documentation.
@@ -39,25 +38,27 @@ pub fn append_process_reserves(plan: &mut LoadPlan, layout: &mut ProcessLayout) 
     let Some(heap_base) = page_round_up(image_end) else {
         return STATUS_BOUNDS;
     };
+    let addresses = Addresses::of(plan.is_narrow);
+    let stack_base = addresses.stack_top - PROCESS_STACK_PAGE_COUNT * PAGE_SIZE;
     let heap_limit = match heap_base.checked_add(PROCESS_HEAP_PAGE_COUNT * PAGE_SIZE) {
-        Some(limit) if limit <= PROCESS_IMAGE_LIMIT => limit,
+        Some(limit) if limit <= addresses.image_limit => limit,
         _ => return STATUS_BOUNDS,
     };
 
     *layout = ProcessLayout {
         image_segment_count: count,
         stack_segment_index: count,
-        stack_base: PROCESS_STACK_BASE,
-        stack_top: PROCESS_STACK_TOP,
+        stack_base,
+        stack_top: addresses.stack_top,
         heap_base,
         heap_limit,
         mmap_base: heap_limit,
-        mmap_limit: PROCESS_MMAP_LIMIT,
+        mmap_limit: addresses.mmap_limit,
     };
     // Zero-fill RW reserves; file offset 0 keeps them congruent with their
     // page-aligned addresses.
     let reserves = [
-        (PROCESS_STACK_BASE, PROCESS_STACK_PAGE_COUNT),
+        (stack_base, PROCESS_STACK_PAGE_COUNT),
         (heap_base, PROCESS_HEAP_PAGE_COUNT),
     ];
     let slots = plan.segments.iter_mut().skip(count as usize);
@@ -102,6 +103,8 @@ pub unsafe extern "sysv64" fn kernel_elf64_append_process_reserves(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::plan::{PROCESS_IMAGE_LIMIT, PROCESS_MMAP_LIMIT, PROCESS_STACK_TOP};
+    const PROCESS_STACK_BASE: u64 = PROCESS_STACK_TOP - PROCESS_STACK_PAGE_COUNT * PAGE_SIZE;
 
     fn plan(segments: &[(u64, u64)]) -> LoadPlan {
         let mut plan = LoadPlan { flags: PLAN_FLAG_VALID, segment_count: segments.len() as u32, ..LoadPlan::default() };
@@ -139,6 +142,16 @@ mod tests {
         assert_eq!(loaded.segments[2], reserve(PROCESS_STACK_BASE, PROCESS_STACK_PAGE_COUNT));
         assert_eq!(loaded.segments[3], reserve(heap, PROCESS_HEAP_PAGE_COUNT));
         assert_eq!(PROCESS_STACK_TOP - PROCESS_STACK_BASE, PROCESS_STACK_PAGE_COUNT * PAGE_SIZE);
+    }
+
+    #[test]
+    fn a_32_bit_program_gets_addresses_below_4_gib() {
+        let mut loaded = LoadPlan { is_narrow: 1, ..plan(&[(0x804_8000, 0x1234)]) };
+        let mut layout = dirty_layout();
+        assert_eq!(append_process_reserves(&mut loaded, &mut layout), STATUS_OK);
+        assert_eq!((layout.heap_base, layout.mmap_limit, layout.stack_top), (0x804_A000, 0xF700_0000, 0xFFFF_D000));
+        let mut high = LoadPlan { is_narrow: 1, ..plan(&[(0xF780_0000, 0x1000)]) };
+        assert_eq!(append_process_reserves(&mut high, &mut layout), STATUS_BOUNDS);
     }
 
     #[test]

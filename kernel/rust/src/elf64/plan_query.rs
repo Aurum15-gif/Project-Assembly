@@ -11,8 +11,8 @@
 //!   when one image `PT_LOAD` maps all of its file bytes, else 0.
 
 use super::plan::{
-    LoadPlan, LoadSegment, EHDR_PHNUM, EHDR_PHOFF, ET_DYN, MAX_LOAD_SEGMENTS,
-    PAGE_MASK, PHDR_SIZE,
+    LoadPlan, LoadSegment, EHDR_SIZE, ET_DYN, MAX_LOAD_SEGMENTS,
+    PAGE_MASK,
     PLAN_FLAG_VALID, PROCESS_RESERVE_COUNT, STATUS_BOUNDS, STATUS_CAPACITY, STATUS_INVALID, STATUS_OK,
     STATUS_UNSUPPORTED,
 };
@@ -64,16 +64,17 @@ pub unsafe fn copy_interpreter_path(
 pub fn interpreter_plan_is_acceptable(main: &LoadPlan, interpreter: &LoadPlan) -> bool {
     interpreter.image_type == ET_DYN
         && interpreter.interpreter_size == 0
+        && interpreter.is_narrow == main.is_narrow
         && main
             .segment_count
             .checked_add(interpreter.segment_count)
             .is_some_and(|total| total <= MAX_LOAD_SEGMENTS as u32 - PROCESS_RESERVE_COUNT)
 }
 
-/// `AT_PHDR` for an image whose ELF header gives `phoff` and `phnum`.
-pub fn phdr_address(phoff: u64, phnum: u16, segments: &[LoadSegment]) -> u64 {
+/// `AT_PHDR` for an image whose ELF header gives `phoff` and `phnum`, with headers of `size` bytes.
+pub fn phdr_address(phoff: u64, phnum: u16, size: u64, segments: &[LoadSegment]) -> u64 {
     let Some(table_end) = u64::from(phnum)
-        .checked_mul(PHDR_SIZE)
+        .checked_mul(size)
         .and_then(|bytes| bytes.checked_add(phoff))
     else {
         return 0;
@@ -278,16 +279,12 @@ pub unsafe extern "sysv64" fn kernel_elf64_phdr_address(
     let Some(plan) = (unsafe { plan.as_ref() }) else {
         return 0;
     };
-    // SAFETY: the validated ELF header covers e_phoff and e_phnum.
-    let (phoff, phnum) = unsafe {
-        (
-            image.add(EHDR_PHOFF).cast::<u64>().read_unaligned(),
-            image.add(EHDR_PHNUM).cast::<u16>().read_unaligned(),
-        )
-    };
+    // SAFETY: the validated ELF header is complete.
+    let image = unsafe { core::slice::from_raw_parts(image, EHDR_SIZE as usize) };
+    let Ok(elf) = super::parse::header(image) else { return 0 };
     let count = (image_segments as usize).min(MAX_LOAD_SEGMENTS);
     match plan.segments.get(..count) {
-        Some(segments) => phdr_address(phoff, phnum, segments),
+        Some(segments) => phdr_address(elf.table, elf.count, elf.entry_size, segments),
         None => 0,
     }
 }
@@ -370,22 +367,22 @@ mod tests {
     fn phdr_needs_a_load_that_maps_the_whole_table() {
         // Four 56-byte headers at offset 64 end at 288.
         let whole = [segment(0, 0x1000, 0x40_0000)];
-        assert_eq!(phdr_address(64, 4, &whole), 0x40_0040);
-        assert_eq!(phdr_address(64, 4, &[segment(0, 287, 0x40_0000)]), 0);
-        assert_eq!(phdr_address(64, 4, &[segment(65, 0x1000, 0x40_0000)]), 0);
+        assert_eq!(phdr_address(64, 4, 56, &whole), 0x40_0040);
+        assert_eq!(phdr_address(64, 4, 56, &[segment(0, 287, 0x40_0000)]), 0);
+        assert_eq!(phdr_address(64, 4, 56, &[segment(65, 0x1000, 0x40_0000)]), 0);
         let second = [segment(0x2000, 0x100, 0x50_0000), segment(0, 0x1000, 0x40_0000)];
-        assert_eq!(phdr_address(64, 4, &second), 0x40_0040);
-        assert_eq!(phdr_address(64, 4, &second[..1]), 0, "only leading image segments count");
-        assert_eq!(phdr_address(64, 4, &[]), 0);
-        assert_eq!(phdr_address(u64::MAX - 10, 1, &whole), 0, "table end overflow");
-        assert_eq!(phdr_address(64, 4, &[segment(1, u64::MAX, 0x40_0000)]), 0, "file end overflow");
+        assert_eq!(phdr_address(64, 4, 56, &second), 0x40_0040);
+        assert_eq!(phdr_address(64, 4, 56, &second[..1]), 0, "only leading image segments count");
+        assert_eq!(phdr_address(64, 4, 56, &[]), 0);
+        assert_eq!(phdr_address(u64::MAX - 10, 1, 56, &whole), 0, "table end overflow");
+        assert_eq!(phdr_address(64, 4, 56, &[segment(1, u64::MAX, 0x40_0000)]), 0, "file end overflow");
     }
 
     #[test]
     fn phdr_export_reads_the_elf_header_and_bounds_the_segment_count() {
         let mut image = [0u8; 64];
-        image[EHDR_PHOFF..EHDR_PHOFF + 8].copy_from_slice(&64u64.to_le_bytes());
-        image[EHDR_PHNUM..EHDR_PHNUM + 2].copy_from_slice(&4u16.to_le_bytes());
+        image[32..40].copy_from_slice(&64u64.to_le_bytes());
+        image[56..58].copy_from_slice(&4u16.to_le_bytes());
         let mut plan = LoadPlan::default();
         plan.segments[1] = segment(0, 0x1000, 0x40_0000);
         assert_eq!(unsafe { kernel_elf64_phdr_address(image.as_ptr(), &plan, 2) }, 0x40_0040);

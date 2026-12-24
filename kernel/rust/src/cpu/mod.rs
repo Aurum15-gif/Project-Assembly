@@ -22,7 +22,7 @@ pub mod bsp_descriptors;
 pub(crate) mod bsp_timer;
 pub mod cpuid;
 #[cfg(any(target_os = "none", test))]
-mod descriptor_storage;
+pub(crate) mod descriptor_storage;
 pub mod exception;
 pub mod idt_gate;
 #[cfg(any(target_os = "none", test))]
