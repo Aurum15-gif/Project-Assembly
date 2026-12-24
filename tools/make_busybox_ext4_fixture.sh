@@ -116,7 +116,8 @@ test $code -eq 0 || { echo "graphics card check $code failed"; exit 135; }
 # files are no drivers, and there can be only one.
 /bin/busybox insmod /bin/busybox 2>/dev/null && exit 136
 /bin/busybox insmod /tests/nvidia.ko || exit 137
-/bin/busybox insmod /tests/nvidia.ko 2>/dev/null && exit 138
+loaded=$(/bin/busybox insmod /tests/nvidia.ko 2>&1) && exit 138
+case $loaded in *'File exists'*) ;; *) echo "wrong answer: $loaded"; exit 139 ;; esac
 test "$(/bin/busybox od -An -tu8 -w16 /proc/self/auxv | /bin/busybox tail -n 1 | /bin/busybox tr -s ' ')" = ' 0 0' || exit 133
 /bin/busybox grep -q "^Groups:	.* $" /proc/self/status || exit 134
 /tests/thread sockets

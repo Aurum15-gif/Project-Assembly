@@ -496,7 +496,7 @@ and `vkcube` turns its cube (`make debian-vulkan-test`). The desktop cannot brin
 the firmware's and does not take buffers of the card.
 
 For the GTX 1660 SUPER, the core of NVIDIA's open kernel modules is built as a driver of its
-own. The kernel loads it with `finit_module`, and it starts (`make busybox-test`, where no such card is).
+own. The kernel loads it with `insmod`, and it starts (`make busybox-test`, where no such card is).
 Still missing: finding the card, its registers, interrupts and firmware, the device files that
 NVIDIA's libraries open, and showing pictures with it.
 

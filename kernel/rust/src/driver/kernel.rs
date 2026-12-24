@@ -128,8 +128,38 @@ unsafe extern "sysv64" fn enter(function: u64, argument: u64, root: u64, stack: 
     )
 }
 
+/// Where the driver's file is.
+#[derive(Clone, Copy)]
+pub enum Source {
+    /// At this row of the namespace, which someone keeps in use.
+    File(u64),
+    /// In the memory of the running program from this address on. All of it was checked
+    /// and can be read.
+    Memory(u64),
+}
+
+impl Source {
+    /// Copy a part of the file to a page of the kernel.
+    ///
+    /// # Safety
+    /// Only the caller uses the page at `to`. `count` is not more than a page, and the
+    /// part lies in the file. The page tables of the running program are in use.
+    unsafe fn read(self, place: u64, count: u64, to: u64) -> Result<(), i64> {
+        match self {
+            // SAFETY: guaranteed by the caller.
+            Self::File(node) => unsafe { crate::syscall::read_ext4::read_exact(node, place, count, to) },
+            Self::Memory(start) => {
+                // SAFETY: as above. Only this processor runs programs, so none changes
+                // its memory now.
+                unsafe { core::ptr::copy_nonoverlapping((start + place) as *const u8, to as *mut u8, count as usize) };
+                Ok(())
+            }
+        }
+    }
+}
+
 /// Bring one part of the program to its place.
-fn load_part(root: u64, node: u64, part: &Part) -> Result<(), i64> {
+fn load_part(root: u64, source: Source, part: &Part) -> Result<(), i64> {
     for offset in (0..part.bytes).step_by(PAGE as usize) {
         let frame = with_current(|space| {
             space.root = root;
@@ -137,16 +167,17 @@ fn load_part(root: u64, node: u64, part: &Part) -> Result<(), i64> {
         }).map_err(|_| ENOMEM)?;
         let count = part.bytes_in_file.saturating_sub(offset).min(PAGE);
         if count != 0 {
-            // SAFETY: the file is in use, and nothing else uses the new page.
-            unsafe { crate::syscall::read_ext4::read_exact(node, part.place_in_file + offset, count, alias(frame))? };
+            // SAFETY: nothing else uses the new page. The header was checked: all parts
+            // lie in the file.
+            unsafe { source.read(part.place_in_file + offset, count, alias(frame))? };
         }
     }
     Ok(())
 }
 
-fn load_all(root: u64, node: u64, program: &Program) -> Result<(), i64> {
+fn load_all(root: u64, source: Source, program: &Program) -> Result<(), i64> {
     for part in &program.parts {
-        load_part(root, node, part)?;
+        load_part(root, source, part)?;
     }
     for page in 0..STACK_PAGES {
         with_current(|space| {
@@ -157,14 +188,13 @@ fn load_all(root: u64, node: u64, program: &Program) -> Result<(), i64> {
     Ok(())
 }
 
-/// Load the driver in the file at this row of the namespace, which someone keeps in use,
-/// and start it.
-pub fn load(node: u64, size: u64) -> Result<(), i64> {
+/// Load a driver whose file has this size, and start it.
+pub fn load(source: Source, size: u64) -> Result<(), i64> {
     // SAFETY: only the boot processor runs system calls, one at a time.
     if unsafe { address!(ROOT, *const u64).read() } != 0 {
         return Err(EEXIST);
     }
-    let program = read_program(node, size)?;
+    let program = read_program(source, size)?;
     let root = with_current(|space| {
         // The tables behind this place must belong to the driver alone.
         if space.levels != 4 || !space.is_unused(BASE) {
@@ -172,7 +202,7 @@ pub fn load(node: u64, size: u64) -> Result<(), i64> {
         }
         space.without_user_pages().map_err(|_| ENOMEM)
     })?;
-    let loaded = load_all(root, node, &program).and_then(|()| {
+    let loaded = load_all(root, source, &program).and_then(|()| {
         // SAFETY: as above. The addresses are those of the functions that the record names.
         let services = unsafe {
             let services = address!(SERVICES, *mut Services);
@@ -197,11 +227,11 @@ pub fn load(node: u64, size: u64) -> Result<(), i64> {
     loaded
 }
 
-fn read_program(node: u64, size: u64) -> Result<Program, i64> {
+fn read_program(source: Source, size: u64) -> Result<Program, i64> {
     let frame = with_current(|space| space.new_page()).ok_or(ENOMEM)?;
     let bytes = size.min(PAGE);
-    // SAFETY: the page is new, and the file is in use.
-    let program = unsafe { crate::syscall::read_ext4::read_exact(node, 0, bytes, alias(frame)) }.and_then(|()| {
+    // SAFETY: the page is new.
+    let program = unsafe { source.read(0, bytes, alias(frame)) }.and_then(|()| {
         // SAFETY: as above, and it was just filled.
         let start = unsafe { core::slice::from_raw_parts(alias(frame) as *const u8, bytes as usize) };
         Program::read(start, size).ok_or(ENOEXEC)

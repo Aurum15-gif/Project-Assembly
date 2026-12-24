@@ -10,6 +10,9 @@ use super::{
     system_admin::scan_user_path, IrqFrame,
 };
 
+#[cfg(target_os = "none")]
+use crate::driver::kernel::Source;
+
 const EPERM: i64 = -1;
 const ENOENT: i64 = -2;
 const ESRCH: i64 = -3;
@@ -53,7 +56,19 @@ fn load_driver(fd: u64, flags: u32) -> Result<i64, i64> {
     let (node, file) = super::read_ext4::mappable(fd).map_err(|_| EINVAL)?;
     require(file.readable, EBADF)?;
     require(flags & MODULE_INIT_COMPRESSED_FILE == 0, EOPNOTSUPP)?;
-    crate::driver::kernel::load(node, file.size).map(|()| 0)
+    crate::driver::kernel::load(Source::File(node), file.size).map(|()| 0)
+}
+
+/// Load a driver whose file the program has read. Its memory was checked.
+#[cfg(target_os = "none")]
+fn load_driver_from_memory(address: u64, size: u64) -> Result<i64, i64> {
+    require(size >= 64, ENOEXEC)?;
+    crate::driver::kernel::load(Source::Memory(address), size).map(|()| 0)
+}
+
+#[cfg(not(target_os = "none"))]
+fn load_driver_from_memory(_address: u64, _size: u64) -> Result<i64, i64> {
+    Err(ENOEXEC)
 }
 
 #[cfg(not(target_os = "none"))]
@@ -310,10 +325,9 @@ fn answer(frame: &IrqFrame) -> Option<Result<i64, i64>> {
         nr::MKNOD => mknod(b as u32, a),
         nr::MKNODAT => mknod(c as u32, b),
 
-        // A driver comes from a file, not from the memory of a program.
         nr::INIT_MODULE => capability(CAP_SYS_MODULE)
             .and_then(|()| if b < 64 { Ok(()) } else { readable(a, b) })
-            .and(Err(ENOEXEC)),
+            .and_then(|()| load_driver_from_memory(a, b)),
         nr::FINIT_MODULE => capability(CAP_SYS_MODULE)
             .and_then(|()| require(c as u32 & !7 == 0, EINVAL))
             .and_then(|()| open_fd(a))
