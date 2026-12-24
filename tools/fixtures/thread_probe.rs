@@ -1072,10 +1072,86 @@ extern "sysv64" fn go_on() -> ! {
     end_thread()
 }
 
-/// An ioctl of `/dev/dri/card0` on a record of words.
+/// An ioctl of a graphics device on a record of words.
 fn card<const WORDS: usize>(file: u64, number: u64, words: &mut [u32; WORDS], code: u64) {
     let request = 0xC000_6400 | (WORDS as u64 * 4) << 16 | number;
     require(call(IOCTL, [file, request, words.as_mut_ptr() as u64, 0, 0, 0]) == 0, code);
+}
+
+/// Let the graphics card fill a buffer with a color, in the language of its OpenGL, and
+/// look at the result. A child does it again while the first file is still open.
+fn paint() -> ! {
+    paint_with(0x3F80_0000, 0, 0xFFFF_0000);
+    let child = number(FORK) as i64;
+    if child == 0 {
+        paint_with(0, 0x3F80_0000, 0xFF00_00FF);
+        exit(0);
+    }
+    let mut status = 0u32;
+    require(call(WAIT4, [child as u64, (&raw mut status) as u64, 0, 0, 0, 0]) == child, 21);
+    // SAFETY: a live word of this function.
+    exit(u64::from(unsafe { (&raw const status).read_volatile() } >> 8))
+}
+
+/// `red` and `blue` are the bits of floating point numbers.
+fn paint_with(red: u32, blue: u32, expected: u32) {
+    const SHARED: u64 = 1;
+    const WIDTH: u32 = 640;
+    const HEIGHT: u32 = 480;
+    const BYTES: u32 = WIDTH * HEIGHT * 4;
+    let file = call(OPEN, [c"/dev/dri/renderD128".as_ptr() as u64, 2, 0, 0, 0, 0]);
+    require(file > 2, 2);
+    let file = file as u64;
+    let mut value = 0u32;
+    let place = (&raw mut value) as u64;
+    card(file, 0x43, &mut [1, 0, place as u32, (place >> 32) as u32], 3);
+    // SAFETY: a live word of this function.
+    require(unsafe { (&raw const value).read_volatile() } == 1, 4);
+    let mut description = [0u32; 64];
+    let place = description.as_mut_ptr() as u64;
+    card(file, 0x49, &mut [2, 0, place as u32, (place >> 32) as u32, 256, 0], 5);
+    // SAFETY: a live word of this function. The first one is the version.
+    require(unsafe { description.as_ptr().read_volatile() } != 0, 6);
+
+    // A picture with blue in the lowest byte, into which the card may draw.
+    let mut buffer = [2, 1, 1 << 1, WIDTH, HEIGHT, 1, 1, 0, 0, 0, 0, 0, BYTES, 0];
+    card(file, 0x44, &mut buffer, 7);
+    let [.., handle, resource, _, _] = buffer;
+    let mut place = [0, 0, handle, 0];
+    card(file, 0x41, &mut place, 8);
+    let offset = u64::from(place[0]) | u64::from(place[1]) << 32;
+    let address = call(MMAP, [0, u64::from(BYTES), 3, SHARED, file, offset]);
+    require(address > 0, 9);
+    let pixels = address as *const u32;
+
+    // Look at the buffer as a surface, draw into that, and fill it.
+    let commands = [
+        5 << 16 | 8 << 8 | 1, 1, resource, 1, 0, 0,
+        3 << 16 | 5, 1, 0, 1,
+        8 << 16 | 7, 1 << 2, red, 0, blue, 0x3F80_0000, 0, 0, 0,
+    ];
+    let (work, buffers) = (commands.as_ptr() as u64, (&raw const handle) as u64);
+    let mut request = [0u32; 16];
+    [request[1], request[2], request[3]] = [commands.len() as u32 * 4, work as u32, (work >> 32) as u32];
+    [request[4], request[5], request[6]] = [buffers as u32, (buffers >> 32) as u32, 1];
+    card(file, 0x42, &mut request, 10);
+    card(file, 0x46, &mut [handle, 0, 0, 0, WIDTH, HEIGHT, 1, 0, 0, 0, 0], 11);
+    card(file, 0x48, &mut [handle, 0], 12);
+    for index in 0..(WIDTH * HEIGHT) as usize {
+        // SAFETY: a pixel of the buffer that was just mapped.
+        require(unsafe { pixels.add(index).read_volatile() } == expected, 13);
+    }
+
+    // The memory stays until it is not mapped any more.
+    card(file, 0x09, &mut [handle, 0], 14);
+    // SAFETY: as above.
+    require(unsafe { pixels.read_volatile() } == expected, 15);
+    require(call(MUNMAP, [address as u64, u64::from(BYTES), 0, 0, 0, 0]) == 0, 16);
+    require(call(MMAP, [0, 4096, 3, SHARED, file, offset]) < 0, 17);
+    // The end of the program takes the rest.
+    for _ in 0..100 {
+        card(file, 0x44, &mut [2, 1, 1 << 1, 64, 64, 1, 1, 0, 0, 0, 0, 0, 64 * 64 * 4, 0], 18);
+    }
 }
 
 /// Show a green picture, then flip to one with a red left and a blue right
@@ -1742,6 +1818,7 @@ extern "sysv64" fn run(stack: *const u64) -> ! {
         }
         b'd' => draw(),
         b'b' => look_into_another(),
+        b'q' => paint(),
         b'f' => loop {
             core::hint::spin_loop();
         },

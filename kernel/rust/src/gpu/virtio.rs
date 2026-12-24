@@ -10,10 +10,24 @@ use crate::pci_info::PciGraphics;
 /// request reports, and the context that it belongs to.
 pub const HEADER: usize = 24;
 /// The longest request and answer here.
-pub const LONGEST: usize = 64;
+pub const LONGEST: usize = 96;
 
+const END_BUFFER: u32 = 0x102;
+const GIVE_MEMORY: u32 = 0x106;
 const ASK_OFFER: u32 = 0x108;
+const ASK_DESCRIPTION: u32 = 0x109;
+const BEGIN_CONTEXT: u32 = 0x200;
+const END_CONTEXT: u32 = 0x201;
+const USE_BUFFER: u32 = 0x202;
+const CREATE: u32 = 0x204;
+const COPY_TO_CARD: u32 = 0x205;
+const COPY_FROM_CARD: u32 = 0x206;
+const DRAW: u32 = 0x207;
 const OFFER: u32 = 0x1102;
+const DESCRIPTION: u32 = 0x1103;
+
+/// A flag: the card answers only when the work is done. The request has a number then.
+pub const WANTS_NUMBER: u32 = 1;
 
 /// The registers of the card, by their distance from the first.
 pub trait Registers {
@@ -55,6 +69,8 @@ pub struct Started {
     pub notice: u32,
     pub offers: u32,
     pub shares_memory: bool,
+    /// A context can use one of several languages.
+    pub has_languages: bool,
 }
 
 /// Start the card with one queue for requests, whose memory is at `queue`.
@@ -110,17 +126,90 @@ pub fn start(io: &mut impl Registers, card: &PciGraphics, queue: u64) -> Option<
     io.write16(enabled, 1);
     io.write8(status, FOUND | DRIVER | AGREED | READY);
     let offers = io.read32(card.own + 12).min(MOST_OFFERS as u32);
-    Some(Started { notice, offers, shares_memory: low & SHARED_MEMORY != 0 })
+    Some(Started { notice, offers, shares_memory: low & SHARED_MEMORY != 0, has_languages: low & LANGUAGES != 0 })
 }
 
 /// A request or an answer.
 pub type Message = [u32; LONGEST / 4];
 
+/// How long a request is, which its kind decides.
+pub fn length(message: &Message) -> usize {
+    let [kind, ..] = *message;
+    HEADER + match kind {
+        END_CONTEXT => 0,
+        COPY_TO_CARD | COPY_FROM_CARD | CREATE => 48,
+        BEGIN_CONTEXT => 72,
+        _ => 8,
+    }
+}
+
+/// A request with these words after its header.
+fn request(kind: u32, flags: u32, context: u32, words: &[u32]) -> Message {
+    let mut message = [0; LONGEST / 4];
+    for (slot, word) in message.iter_mut().zip([kind, flags, 0, 0, context, 0].iter().chain(words)) {
+        *slot = *word;
+    }
+    message
+}
+
 /// Ask for the language with this place in the list of offers.
 pub fn ask_offer(place: u32) -> Message {
-    let mut message = [0; LONGEST / 4];
-    [message[0], message[HEADER / 4]] = [ASK_OFFER, place];
-    message
+    request(ASK_OFFER, 0, 0, &[place])
+}
+
+/// Ask for the description of a language.
+pub fn ask_description(offer: &Offer) -> Message {
+    request(ASK_DESCRIPTION, 0, 0, &[offer.language, offer.version])
+}
+
+pub fn is_description(answer: &Message) -> bool {
+    let [kind, ..] = *answer;
+    kind == DESCRIPTION
+}
+
+/// Begin a context that understands this language, or what the card chooses for zero.
+pub fn begin_context(context: u32, language: u32) -> Message {
+    request(BEGIN_CONTEXT, 0, context, &[0, language])
+}
+
+pub fn end_context(context: u32) -> Message {
+    request(END_CONTEXT, 0, context, &[])
+}
+
+/// Create a buffer with this number. The words are its kind, format, use, three sizes,
+/// layers, smaller versions, samples and flags.
+pub fn create(number: u32, words: [u32; 10]) -> Message {
+    let [target, format, bind, width, height, depth, layers, levels, samples, flags] = words;
+    request(CREATE, 0, 0,
+        &[number, target, format, bind, width, height, depth, layers, levels, samples, flags])
+}
+
+/// Give memory to a buffer. As many entries with its parts follow.
+pub fn give_memory(number: u32, entries: u32) -> Message {
+    request(GIVE_MEMORY, 0, 0, &[number, entries])
+}
+
+/// Let a context use a buffer.
+pub fn use_buffer(context: u32, number: u32) -> Message {
+    request(USE_BUFFER, 0, context, &[number])
+}
+
+/// Forget a buffer. The card does not use its memory any more when it has answered.
+pub fn end_buffer(number: u32) -> Message {
+    request(END_BUFFER, 0, 0, &[number])
+}
+
+/// Copy between a buffer on the card and its memory. The words are a box of six, the
+/// version, the place in the memory, and the lengths of a row and of a layer.
+pub fn copy(context: u32, number: u32, to_card: bool, words: [u32; 10]) -> Message {
+    let [x, y, z, width, height, depth, level, offset, row, layer] = words;
+    request(if to_card { COPY_TO_CARD } else { COPY_FROM_CARD }, WANTS_NUMBER, context,
+        &[x, y, z, width, height, depth, offset, 0, number, level, row, layer])
+}
+
+/// Work in the language of the context, which follows with this length.
+pub fn draw(context: u32, bytes: u32) -> Message {
+    request(DRAW, WANTS_NUMBER, context, &[bytes])
 }
 
 pub fn read_offer(answer: &Message) -> Option<Offer> {
@@ -204,7 +293,7 @@ mod tests {
     fn a_card_that_draws_starts_with_one_queue() {
         let mut card = Fake::new();
         let started = start(&mut card, &CARD, 0x1_2345_6000);
-        assert_eq!(started, Some(Started { notice: 0x300C, offers: 2, shares_memory: true }));
+        assert_eq!(started, Some(Started { notice: 0x300C, offers: 2, shares_memory: true, has_languages: true }));
         assert_eq!(card.wanted, [0x19, 1]);
         assert_eq!((card.read16(24), card.read16(28), card.read8(20)), (256, 1, 15));
         let addresses = [32, 40, 48].map(|at| u64::from_le_bytes(card.read(at)));

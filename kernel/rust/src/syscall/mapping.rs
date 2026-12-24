@@ -832,8 +832,37 @@ mod kernel {
         result
     }
 
+    /// If an `mmap` is about a buffer of the graphics card, the call for its memory, whose
+    /// place replaces the one that the program knows.
+    fn graphics_memory(frame: &IrqFrame) -> Option<Result<(IrqFrame, File), i64>> {
+        use crate::syscall::{event_files, fd_table};
+        if frame.rax != nr::MMAP || frame.r10 & MAP_ANONYMOUS != 0 {
+            return None;
+        }
+        let state = fd_table::kernel_user_fd_state_impl(u64::from(frame.r8 as u32));
+        let size = round_up(frame.rsi).unwrap_or(u64::MAX);
+        let place = event_files::render_memory(state, frame.r9, size)?;
+        Some(place.and_then(|(node_index, offset)| {
+            if frame.r10 & MAP_TYPE != MAP_SHARED {
+                return Err(EINVAL);
+            }
+            let file = File { node: 0, node_index, size: offset + size, readable: true, writable: true, in_memory: true };
+            Ok((IrqFrame { r9: offset, ..*frame }, file))
+        }))
+    }
+
     fn change(frame: &IrqFrame, mappings: &mut FileMappings) -> i64 {
         with_current(|space| {
+            if let Some(memory) = graphics_memory(frame) {
+                return match memory {
+                    Ok((frame, file)) => mmap_tracked(
+                        space, mappings, &frame,
+                        (word!(kernel_user_mmap_base), word!(kernel_user_mmap_limit)),
+                        Some(Ok(file)), |_, _, _| Err(EINVAL),
+                    ),
+                    Err(error) => error,
+                };
+            }
             match frame.rax {
                 nr::MMAP => {
                     let device = (frame.r10 & MAP_ANONYMOUS == 0).then(|| device_file(frame)).flatten();

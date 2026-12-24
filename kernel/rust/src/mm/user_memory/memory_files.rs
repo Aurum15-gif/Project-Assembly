@@ -64,9 +64,15 @@ impl<M: Memory> AddressSpace<'_, M> {
     /// Memory of this size to share. Like a closed file, it goes when it is not
     /// mapped any more.
     pub fn new_shared_area(&mut self, size: u64) -> Option<u16> {
+        let area = self.new_open_area(size)?;
+        self.close_memory_file(area);
+        Some(area)
+    }
+
+    /// The same, but it stays until it is closed.
+    pub fn new_open_area(&mut self, size: u64) -> Option<u16> {
         let index = (FIRST_AREA..MOST_FILES).find(|&index| self.pool.memory_file(index as u16).is_none())?;
-        *self.pool.files.get_mut(index)? = MemoryFile { size, exists: true, ..MemoryFile::NONE };
-        self.pool.closed_files += 1;
+        *self.pool.files.get_mut(index)? = MemoryFile { size, exists: true, open: true, ..MemoryFile::NONE };
         Some(index as u16)
     }
 

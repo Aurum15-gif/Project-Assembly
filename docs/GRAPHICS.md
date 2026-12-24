@@ -1,8 +1,8 @@
 # Graphics cards
 
-`kernel/rust/src/gpu/` is for cards that draw by themselves. Programs cannot use it
-yet: pictures reach the screen as described in [SCREEN.md](SCREEN.md), and the
-processor draws them.
+`kernel/rust/src/gpu/` is for cards that draw by themselves. Programs give them work
+through `/dev/dri/renderD128`. What they draw does not reach the screen by itself:
+[SCREEN.md](SCREEN.md) describes how pictures get there.
 
 ## The emulator's card
 
@@ -11,7 +11,10 @@ PC does not have it. It is there to develop and test what all cards share, befor
 driver for the GTX 1660 SUPER, which no emulator has.
 
 - `virtio.rs`: how the card is started, and the requests that it knows.
-- `kernel.rs`: its registers and memory, and its start.
+- `requests.rs`: the requests that the card is working on.
+- `render.rs`: the device file, with the ioctls of Linux's `virtio_gpu` driver.
+- `kernel.rs`: its registers and memory, its start, and the connection to the rest of
+  the kernel.
 - `bus/virtio.rs`: the queues, which the network card of the emulator uses too.
 
 `bus/pci.rs` finds the card and where the parts of its registers are. All of them must
@@ -21,11 +24,34 @@ flat pictures, or whose queue is shorter than 256 entries, is not used.
 
 The start asks which languages for drawing the card understands: 1 and 2 are OpenGL, 4
 is Vulkan. The kernel does not know these languages. It only has to pass on what a
-program's graphics library writes.
+program's graphics library writes. The descriptions of the languages are read at the start.
+
+## The device file
+
+- Each open file has a context on the card, made for its first request. A program can choose
+  the language before that.
+- A buffer is memory that programs map with `MAP_SHARED`, and an object on the card. The card
+  copies between them only when it is told to. Its pages are made at once, 128 MiB
+  at most, and there can be 1024 buffers. They are ordinary memory, cached like all other.
+- Work goes to the card at once, in the system call that brings it, without a queue of the
+  kernel in between. At most 256 pages and messages are on their way. A program that
+  sends more waits until the card has finished some.
+- Waiting for a buffer ends after 15 seconds with `EBUSY`, as on Linux. The kernel looks by
+  itself whether the card is done, whenever it looks for other news, so no
+  interrupt has to arrive first.
+- The memory of a closed buffer is free when the card has confirmed that it does not
+  use it any more, and no program maps it. When a program ends, the kernel tells the card
+  about its buffers little by little and does not wait for that.
+
+Not there yet: descriptors for buffers (PRIME) and for finished work, memory of the card
+that programs map, several queues in a context, and the card's entries in `/sys`.
 
 ## Tests
 
-`make busybox-test` has such a card, which also shows the picture of the firmware.
+`cargo test` runs `render.rs` and `requests.rs` against a model of the card's side of the
+queue. `make busybox-test` has such a card, which also shows the picture of the firmware.
 QEMU draws with OpenGL in a window on a virtual screen (`tools/virtual_screen.py`), where
 the processor does the work, so it needs no graphics card itself. It needs the
-packages that `BOOTSTRAP_INCLUDE_GRAPHICS=1 tools/bootstrap_toolchain.sh` names.
+packages that `BOOTSTRAP_INCLUDE_GRAPHICS=1 tools/bootstrap_toolchain.sh` names. A program
+lets the card fill a picture with a color and compares every pixel, while a second one
+does the same with another color.
