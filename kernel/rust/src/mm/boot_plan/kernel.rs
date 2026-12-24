@@ -13,7 +13,7 @@ use crate::bus::pci::{pci_enumerate, pci_find_graphics, pci_find_nvme, pci_find_
 use crate::cache_policy::{cache_policy_capture, enable_write_combining};
 use crate::firmware::acpi::acpi_discover;
 use crate::boot_info::BootInfo;
-use crate::firmware::inventory::memory_map_inventory;
+use crate::firmware::inventory::{free_disk, memory_map_inventory};
 use crate::firmware::madt::madt_parse;
 use crate::firmware::usable::memory_map_plan_usable;
 use crate::memory_info::MemoryMapInfo;
@@ -80,6 +80,21 @@ fn list_memory(boot: *const BootInfo) -> bool {
     print(report);
     if !complete {
         return false;
+    }
+    // SAFETY: the boot block is valid.
+    let (disk, disk_bytes) = unsafe { (addr_of!((*boot).disk).read(), addr_of!((*boot).disk_bytes).read()) };
+    if disk_bytes != 0 {
+        // SAFETY: only this processor runs, and the array has this capacity.
+        let is_free = unsafe {
+            let rows = core::slice::from_raw_parts_mut(ranges, MAX_RANGES as usize);
+            free_disk(&mut *info, rows, disk, disk_bytes)
+        };
+        if !is_free {
+            print(c"Project Rust: the disk in memory cannot be used\r\n");
+            return false;
+        }
+        // SAFETY: the page allocator leaves the range alone, see its start.
+        unsafe { crate::bus::nvme::kernel::use_memory(disk, disk_bytes) };
     }
 
     let usable = address!(memory_usable_info_record, *mut _);

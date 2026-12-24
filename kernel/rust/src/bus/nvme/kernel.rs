@@ -1,6 +1,7 @@
 //! DMA pages, MMIO transport, startup, and block callbacks. The BSP serializes
 //! all accesses with the ext4 reader and writeback.
 
+use super::memory::{copy_of, Progress};
 use super::*;
 use crate::fs::ext4_extents::{read_cached_block, InodeReader};
 use crate::fs::ext4_superblock;
@@ -100,6 +101,60 @@ fn write_page(place: usize) -> u64 {
     address!(WRITE_PAGES) + place as u64 * 4096
 }
 
+/// Stands for the registers of a controller when the disk is in memory.
+const IN_MEMORY: u64 = 1;
+
+/// Where the loader has put the disk, and its bytes, or zeros.
+static mut DISK: (u64, u64) = (0, 0);
+static mut PROGRESS: Progress = Progress::START;
+
+/// Use this memory as the disk, and leave the controller alone.
+///
+/// # Safety
+/// Only the boot processor runs. The range belongs to nothing else from now on.
+pub unsafe fn use_memory(start: u64, bytes: u64) {
+    // SAFETY: the BSP owns this record.
+    unsafe { (address!(DISK) as *mut (u64, u64)).write((start, bytes)) };
+}
+
+/// Where the disk in memory is, and its bytes, or zeros.
+pub fn memory_in_use() -> (u64, u64) {
+    field!(DISK, (u64, u64))
+}
+
+/// Where the kernel reaches memory that belongs to it or to a disk command.
+fn reach(physical: u64) -> *mut u8 {
+    extern "C" {
+        static __kernel_header_start: u8;
+        static __bss_end: u8;
+    }
+    if (address!(__kernel_header_start)..address!(__bss_end)).contains(&physical) {
+        return physical as *mut u8;
+    }
+    let map = address!(crate::storage::direct_map_info_record, *const crate::mm::direct_map_resolver::DirectMapInfo);
+    // SAFETY: the record is complete before the disk starts.
+    (physical + unsafe { addr_of!((*map).virtual_base).read() }) as *mut u8
+}
+
+/// Do in memory what one command says, and return its number and status.
+fn run_in_memory(command: Command) -> (u16, u32) {
+    let (start, bytes) = memory_in_use();
+    let [first, ..] = command;
+    let status = match copy_of(&command, bytes) {
+        Ok(Some(copy)) => {
+            let (page, disk) = (reach(copy.page), reach(start + copy.offset));
+            let (from, to) = if copy.is_write { (page, disk) } else { (disk, page) };
+            // SAFETY: the driver gives a page of its own for each command, and the place lies
+            // in the memory that only the disk has.
+            unsafe { core::ptr::copy_nonoverlapping(from, to, copy.bytes as usize) };
+            0
+        }
+        Ok(None) => 0,
+        Err(status) => status,
+    };
+    ((first >> 16) as u16, status)
+}
+
 /// One queue pair of the controller at `bar`.
 struct Device {
     bar: u64,
@@ -146,6 +201,19 @@ impl Transport for Device {
     }
 
     fn submit(&mut self, doorbell: u32, tail: u32) {
+        if self.bar == IN_MEMORY {
+            let (sq, cq) = (self.sq, self.cq as *mut [u32; 4]);
+            // SAFETY: the BSP owns the progress and both queues, and their places are below
+            // their length.
+            unsafe {
+                (*address!(PROGRESS, *mut Progress)).catch_up(
+                    tail,
+                    |place| run_in_memory(sq.add(place as usize).read_volatile()),
+                    |place, word| addr_of_mut!((*cq.add(place as usize))[3]).write_volatile(word),
+                );
+            }
+            return;
+        }
         // SAFETY: the validated BAR covers the stride-4 SQ doorbell. Publish
         // descriptor and data writes before notifying the controller.
         unsafe {
@@ -172,6 +240,9 @@ impl Transport for Device {
     }
 
     fn consume(&mut self, head: u32) {
+        if self.bar == IN_MEMORY {
+            return;
+        }
         // SAFETY: both CQ doorbells are within the mapped second page.
         unsafe { (self.register(self.head) as *mut u32).write_volatile(head) }
     }
@@ -211,9 +282,13 @@ unsafe extern "sysv64" fn read_block(page: *mut u8, block: u64, bar: u64) -> i32
     issue(bar, Request { op: Operation::Read, page: page as u64, lba, nlb }) as i32
 }
 
-/// The mapped controller registers, or zero if the device is not mapped.
+/// The mapped controller registers, or zero if the device is not mapped. A disk in memory
+/// has a value of its own.
 #[no_mangle]
 pub extern "sysv64" fn ext4_device_registers() -> u64 {
+    if memory_in_use().1 != 0 {
+        return IN_MEMORY;
+    }
     if field!(nvme_mapping_status, u32) != 1 {
         return 0;
     }
@@ -451,7 +526,7 @@ impl start::Registers for Device {
 /// The kernel's page root is live, and no transfer is under way.
 pub unsafe fn shut_down() {
     let bar = ext4_device_registers();
-    if bar == 0 {
+    if bar == 0 || bar == IN_MEMORY {
         return;
     }
     // A save that failed can have left some.
@@ -495,8 +570,7 @@ fn transfer(bar: u64, index: u32, cid: u16, request: Request) -> Option<()> {
     start::first_pass(&mut Device::io(bar), IO_SQ, index, command, POLL_LIMIT).then_some(())
 }
 
-/// Reset the controller, create its queues and check them with transfers.
-/// Leaves the superblock in the data page and returns the sector count.
+/// Reset the controller and create its queues. Returns the sector count.
 fn start_controller(bar: u64) -> Option<u64> {
     // SAFETY: the published device record names the claimed controller.
     let command = unsafe {
@@ -512,11 +586,10 @@ fn start_controller(bar: u64) -> Option<u64> {
     let pages = addr_of_mut!(DMA);
     // SAFETY: the stopped controller no longer accesses these pages, whose
     // addresses are also their physical addresses.
-    let (admin_cq, io_sq, io_cq, identify, data) = unsafe {
+    let (admin_cq, io_sq, io_cq, identify) = unsafe {
         pages.write_bytes(0, 1);
         (addr_of!((*pages).admin_cq) as u64, addr_of!((*pages).io_sq) as u64,
-         addr_of!((*pages).io_cq) as u64, addr_of_mut!((*pages).identify),
-         addr_of_mut!((*pages).data))
+         addr_of!((*pages).io_cq) as u64, addr_of_mut!((*pages).identify))
     };
     let admin_sq = admin.sq as u64;
     if !start::enable(&mut admin, admin_sq, admin_cq, POLL_LIMIT) {
@@ -538,7 +611,14 @@ fn start_controller(bar: u64) -> Option<u64> {
     run(2, start::create_completion_queue(3, io_cq))?;
     run(3, start::create_submission_queue(4, io_sq))?;
     say!("Project Rust: NVMe I/O queue pair 1 created\r\n");
+    Some(sectors)
+}
 
+/// Check queue 1 with four transfers. Leaves the superblock in the data page. A disk without
+/// one belongs to something else, and nothing is written to it.
+fn check_transfers(bar: u64) -> Option<()> {
+    // SAFETY: these are only the addresses of the resident pages.
+    let (identify, data) = unsafe { (addr_of_mut!(DMA.identify), addr_of_mut!(DMA.data)) };
     let read = |lba, nlb| Request { op: Operation::Read, page: data as u64, lba, nlb };
     transfer(bar, 0, 4, read(0, 0))?;
     say!("Project Rust: NVMe read LBA 0 of namespace 1: ");
@@ -546,25 +626,30 @@ fn start_controller(bar: u64) -> Option<u64> {
     say_bytes(unsafe { &*data }.get(..32)?);
     say!("\r\n");
 
-    // SAFETY: no transfer uses either page between two commands.
+    // SAFETY: no transfer uses this page between two commands. A read that moves no data
+    // must not look correct.
+    unsafe { data.write_bytes(0, 1) };
+    transfer(bar, 1, 5, read(SUPERBLOCK_SECTOR, 1))?;
+    // SAFETY: the transfer into this page has completed.
+    if unsafe { &*data }.first_chunk().and_then(ext4_superblock::block_size).is_none() {
+        return Some(());
+    }
+
+    // SAFETY: as above.
     unsafe {
         identify.write_bytes(0, 1);
         *(&mut *identify).first_chunk_mut()? = *PATTERN;
     }
-    transfer(bar, 1, 5, Request { op: Operation::Write, page: identify as u64, lba: 1, nlb: 0 })?;
-    // SAFETY: as above. A read that moves no data must not look correct.
-    unsafe { data.write_bytes(0, 1) };
-    transfer(bar, 2, 6, read(1, 0))?;
+    transfer(bar, 2, 6, Request { op: Operation::Write, page: identify as u64, lba: 1, nlb: 0 })?;
+    // SAFETY: as above.
+    unsafe { identify.write_bytes(0, 1) };
+    transfer(bar, 3, 7, Request { op: Operation::Read, page: identify as u64, lba: 1, nlb: 0 })?;
     // SAFETY: the transfer into this page has completed.
-    if unsafe { &*data }.first_chunk() != Some(PATTERN) {
+    if unsafe { &*identify }.first_chunk() != Some(PATTERN) {
         return None;
     }
     say!("Project Rust: NVMe wrote LBA 1 and read it back identical\r\n");
-
-    // SAFETY: no transfer uses this page between two commands.
-    unsafe { data.write_bytes(0, 1) };
-    transfer(bar, 3, 7, read(SUPERBLOCK_SECTOR, 1))?;
-    Some(sectors)
+    Some(())
 }
 
 /// Check the filesystem with one small file: read it, then overwrite it.
@@ -606,6 +691,13 @@ fn check_filesystem(sectors: u64) {
     say!("\r\n");
 }
 
+fn check_disk(bar: u64, sectors: u64) {
+    match check_transfers(bar) {
+        Some(()) => check_filesystem(sectors),
+        None => say!("Project Rust: NVMe transfers failed\r\n"),
+    }
+}
+
 /// Start the claimed NVMe controller and check its ext4 filesystem. Failures
 /// are reported on the serial port, and the mount then refuses to continue.
 ///
@@ -616,6 +708,12 @@ pub unsafe extern "sysv64" fn kernel_storage_start() {
     let bar = ext4_device_registers();
     if bar == 0 {
         return;
+    }
+    if bar == IN_MEMORY {
+        let bytes = memory_in_use().1;
+        say!("Project Rust: the disk is in memory, and no other is used; bytes (hex): ");
+        say_hex(bytes);
+        return check_disk(bar, bytes / 512);
     }
     // SAFETY: aligned registers in the mapped first page.
     let (capabilities, version) = unsafe {
@@ -630,7 +728,7 @@ pub unsafe extern "sysv64" fn kernel_storage_start() {
     }
     say!("Project Rust: NVMe controller registers readable; version 1.0 or newer\r\n");
     match start_controller(bar) {
-        Some(sectors) => check_filesystem(sectors),
+        Some(sectors) => check_disk(bar, sectors),
         None => say!("Project Rust: NVMe admin bring-up failed\r\n"),
     }
 }

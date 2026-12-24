@@ -25,6 +25,11 @@ const PAGE: u64 = 4096;
 const EXIT_ATTEMPTS: u32 = 3;
 
 const KERNEL_PATH: &str = "\\EFI\\PROJECT\\KERNEL.BIN";
+/// If it is there, the disk is this file, and the computer's own is left alone.
+const DISK_PATH: &str = "\\EFI\\PROJECT\\DISK.IMG";
+const NOT_FOUND: Status = 1 << (usize::BITS - 1) | 14;
+/// The most that one read asks for. Some firmware fails on more.
+const READ_LIMIT: u64 = 1 << 24;
 const TRAMPOLINE_PATH: &str = "\\EFI\\PROJECT\\APTRAMP.BIN";
 
 // The records below are laid out by the UEFI specification. Parts the loader
@@ -97,6 +102,9 @@ struct File {
     close: unsafe extern "efiapi" fn(*mut File) -> Status,
     unused_delete: usize,
     read: unsafe extern "efiapi" fn(*mut File, *mut usize, *mut u8) -> Status,
+    unused_write: usize,
+    get_position: unsafe extern "efiapi" fn(*mut File, *mut u64) -> Status,
+    set_position: unsafe extern "efiapi" fn(*mut File, u64) -> Status,
 }
 
 #[repr(C)]
@@ -140,13 +148,14 @@ const _: () = {
     assert!(offset_of!(LoadedImage, device) == 24);
     assert!(offset_of!(File, close) == 16);
     assert!(offset_of!(File, read) == 32);
+    assert!(offset_of!(File, set_position) == 56);
     assert!(offset_of!(Graphics, mode) == 24);
     assert!(offset_of!(GraphicsMode, info) == 8);
     assert!(offset_of!(GraphicsMode, framebuffer) == 24);
     assert!(offset_of!(GraphicsMode, framebuffer_bytes) == 32);
     assert!(size_of::<GraphicsInfo>() == 36);
     // Longer texts would be cut off.
-    assert!(KERNEL_PATH.len() < WIDE && TRAMPOLINE_PATH.len() < WIDE);
+    assert!(KERNEL_PATH.len() < WIDE && TRAMPOLINE_PATH.len() < WIDE && DISK_PATH.len() < WIDE);
 };
 
 /// Where the kernel starts, and the block to pass to it.
@@ -273,7 +282,7 @@ unsafe fn open(root: *mut File, path: &str, message: &'static str) -> Result<*mu
 unsafe fn read(file: *mut File, address: u64, capacity: u64, message: &'static str) -> Result<u64, Failure> {
     let mut done = 0;
     while done < capacity {
-        let wanted = (capacity - done) as usize;
+        let wanted = (capacity - done).min(READ_LIMIT) as usize;
         let mut count = wanted;
         // SAFETY: the caller guarantees an open file and `capacity` writable
         // bytes at `address`, of which `wanted` are left.
@@ -337,6 +346,41 @@ unsafe fn load_trampoline(services: &BootServices, root: *mut File) -> Result<u6
         }
         ((*file).close)(file);
         Ok(base)
+    }
+}
+
+/// Load the disk image, if there is one, and return its address and bytes, or zeros.
+unsafe fn load_disk(system: &SystemTable, root: *mut File) -> Result<(u64, u64), Failure> {
+    const UNREADABLE: &str = "ERROR: Cannot read EFI\\PROJECT\\DISK.IMG.";
+    /// This position is the end of the file.
+    const END: u64 = u64::MAX;
+    let path = wide(DISK_PATH);
+    let mut file = null_mut();
+    // SAFETY: the caller guarantees working firmware and an open folder. The new region has
+    // room for the whole file.
+    unsafe {
+        let status = ((*root).open)(root, &mut file, path.as_ptr(), FILE_MODE_READ, 0);
+        if status == NOT_FOUND {
+            return Ok((0, 0));
+        }
+        check(status, UNREADABLE)?;
+        if file.is_null() {
+            return Err(Failure::Report(UNREADABLE));
+        }
+        let mut bytes = 0;
+        check(((*file).set_position)(file, END), UNREADABLE)?;
+        check(((*file).get_position)(file, &mut bytes), UNREADABLE)?;
+        check(((*file).set_position)(file, 0), UNREADABLE)?;
+        if bytes == 0 || bytes % PAGE != 0 {
+            return Err(Failure::Report("ERROR: DISK.IMG has a wrong size."));
+        }
+        print(system, "Loading the disk into memory. This can take minutes.\r\n");
+        let base = pages(&*system.services, ALLOCATE_ANY_PAGES, bytes, 0, "ERROR: Not enough memory for DISK.IMG.")?;
+        if read(file, base, bytes, UNREADABLE)? != bytes {
+            return Err(Failure::Report(UNREADABLE));
+        }
+        ((*file).close)(file);
+        Ok((base, bytes))
     }
 }
 
@@ -436,6 +480,10 @@ pub unsafe fn load(image: Handle, system: *const SystemTable) -> Result<Handoff,
 
         let (kernel, header) = load_kernel(services, root)?;
         let trampoline = load_trampoline(services, root)?;
+        // The firmware's watchdog would otherwise reset the computer during a long read, or
+        // the running kernel.
+        (services.set_watchdog_timer)(0, 0, 0, null());
+        let (disk, disk_bytes) = load_disk(system, root)?;
         let rsdp = find_acpi(system);
         let mut boot = BootInfo {
             magic: BOOT_MAGIC,
@@ -447,6 +495,8 @@ pub unsafe fn load(image: Handle, system: *const SystemTable) -> Result<Handoff,
             kernel_bytes: header.memory_bytes,
             trampoline,
             trampoline_bytes: page::IMAGE_SIZE,
+            disk,
+            disk_bytes,
             ..BootInfo::default()
         };
         find_screen(services, &mut boot)?;
@@ -455,8 +505,6 @@ pub unsafe fn load(image: Handle, system: *const SystemTable) -> Result<Handoff,
         block.write(boot);
         ((*root).close)(root);
 
-        // The firmware's watchdog would otherwise reset the running kernel.
-        (services.set_watchdog_timer)(0, 0, 0, null());
         stop_firmware(services, image, block)?;
         Ok(Handoff { entry: kernel + header.entry, boot_info: block })
     }

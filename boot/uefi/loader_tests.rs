@@ -13,6 +13,8 @@ const FAILED: Status = 1 << 63 | 9;
 struct Firmware {
     kernel: Vec<u8>,
     trampoline: Vec<u8>,
+    /// Empty if there is no such file.
+    disk: Vec<u8>,
     /// The most bytes that one read returns.
     chunk: usize,
     /// Claim to have read more than was asked for.
@@ -28,7 +30,7 @@ struct Firmware {
     map_changes: usize,
     /// Keep the loader's memory alive.
     memory: Vec<Vec<Page>>,
-    positions: [usize; 2],
+    positions: [usize; 3],
     calls: Vec<&'static str>,
     printed: String,
     key: usize,
@@ -82,6 +84,7 @@ unsafe extern "efiapi" fn allocate_pages(kind: u32, memory: u32, count: usize, a
     let name = match (kind, count) {
         (ALLOCATE_ANY_PAGES, 2048) => "kernel pages",
         (ALLOCATE_ANY_PAGES, 1) => "boot info page",
+        (ALLOCATE_ANY_PAGES, 5) => "disk pages",
         (ALLOCATE_MAX_ADDRESS, 1) => "low page",
         other => panic!("unexpected allocation {other:?}"),
     };
@@ -158,8 +161,12 @@ unsafe extern "efiapi" fn open_file(root: *mut File, out: *mut *mut File, path: 
         let (name, number) = match String::from_utf16(&path).unwrap().as_str() {
             "\\EFI\\PROJECT\\KERNEL.BIN" => ("open kernel", 1),
             "\\EFI\\PROJECT\\APTRAMP.BIN" => ("open trampoline", 2),
+            "\\EFI\\PROJECT\\DISK.IMG" => ("open disk", 3),
             other => panic!("unexpected file {other}"),
         };
+        if number == 3 && FIRMWARE.with_borrow(|firmware| firmware.disk.is_empty()) {
+            return NOT_FOUND;
+        }
         status(with(name, |_| {
             *out = file(number);
             SUCCESS
@@ -169,18 +176,19 @@ unsafe extern "efiapi" fn open_file(root: *mut File, out: *mut *mut File, path: 
 
 unsafe extern "efiapi" fn close(which: *mut File) -> Status {
     // SAFETY: the loader passes a file that it was given.
-    let name = ["close volume", "close kernel", "close trampoline"][unsafe { (*which).revision } as usize];
+    let name = ["close volume", "close kernel", "close trampoline", "close disk"][unsafe { (*which).revision } as usize];
     status(with(name, |_| SUCCESS))
 }
 
 unsafe extern "efiapi" fn read_file(which: *mut File, count: *mut usize, to: *mut u8) -> Status {
     // SAFETY: the loader passes a file that it was given.
     let number = unsafe { (*which).revision } as usize;
-    status(with(["", "read kernel", "read trampoline"][number], |firmware| {
-        let data = [&firmware.kernel, &firmware.trampoline][number - 1];
+    status(with(["", "read kernel", "read trampoline", "read disk"][number], |firmware| {
+        let data = [&firmware.kernel, &firmware.trampoline, &firmware.disk][number - 1];
         let position = &mut firmware.positions[number - 1];
         // SAFETY: the loader passes its own count and that many bytes of room.
         unsafe {
+            assert!(*count <= 1 << 24);
             let part = (*count).min(firmware.chunk).min(data.len() - *position);
             to.copy_from_nonoverlapping(data.as_ptr().add(*position), part);
             *position += part;
@@ -190,8 +198,32 @@ unsafe extern "efiapi" fn read_file(which: *mut File, count: *mut usize, to: *mu
     }))
 }
 
+/// Only the loader's search for the end of the disk uses these.
+unsafe extern "efiapi" fn get_position(which: *mut File, position: *mut u64) -> Status {
+    status(with("get position", |firmware| {
+        // SAFETY: the loader passes a file that it was given, and its own variable.
+        unsafe {
+            assert_eq!((*which).revision, 3);
+            *position = firmware.positions[2] as u64;
+        }
+        SUCCESS
+    }))
+}
+
+unsafe extern "efiapi" fn set_position(which: *mut File, position: u64) -> Status {
+    status(with("set position", |firmware| {
+        // SAFETY: as above.
+        assert_eq!(unsafe { (*which).revision }, 3);
+        firmware.positions[2] = if position == u64::MAX { firmware.disk.len() } else { position as usize };
+        SUCCESS
+    }))
+}
+
 fn file(number: u64) -> *mut File {
-    Box::leak(Box::new(File { revision: number, open: open_file, close, unused_delete: 0, read: read_file }))
+    Box::leak(Box::new(File {
+        revision: number, open: open_file, close, unused_delete: 0, read: read_file, unused_write: 0,
+        get_position, set_position,
+    }))
 }
 
 unsafe extern "efiapi" fn handle_protocol(handle: Handle, kind: *const Guid, out: *mut *mut c_void) -> Status {
@@ -258,6 +290,7 @@ impl Firmware {
         Firmware {
             kernel: kernel_file(10_000),
             trampoline: trampoline_file(),
+            disk: Vec::new(),
             chunk: usize::MAX,
             overlong_read: false,
             broken: "",
@@ -267,7 +300,7 @@ impl Firmware {
             low_page: 0,
             map_changes: 0,
             memory: Vec::new(),
-            positions: [0; 2],
+            positions: [0; 3],
             calls: Vec::new(),
             printed: String::new(),
             key: 0,
@@ -327,6 +360,7 @@ fn describes_the_machine_and_hands_over() {
     assert_eq!((boot.bytes, boot.stride, boot.descriptor_version), (48, 48, 1));
     assert_eq!((boot.processor, boot.conventional_bytes), ([0; 8], 0));
     assert_eq!(boot.kernel_bytes, 0x20_0000);
+    assert_eq!((boot.disk, boot.disk_bytes), (0, 0));
     assert_eq!(handoff.entry, boot.kernel + 4096);
     // SAFETY: both images lie in memory that the loader was given.
     unsafe {
@@ -335,7 +369,8 @@ fn describes_the_machine_and_hands_over() {
     }
     assert_eq!(firmware.printed, "Project Rust\r\nLoading kernel...\r\n");
     // The files are closed and the watchdog is off before the firmware stops.
-    let end = ["close volume", "watchdog", "map buffer", "memory map", "exit"];
+    assert!(firmware.calls.contains(&"watchdog"));
+    let end = ["close volume", "map buffer", "memory map", "exit"];
     assert!(firmware.calls.ends_with(&end), "{:?}", firmware.calls);
     assert!(firmware.calls.contains(&"close kernel") && firmware.calls.contains(&"close trampoline"));
 }
@@ -349,6 +384,42 @@ fn short_reads_are_joined() {
         assert_eq!(core::slice::from_raw_parts(boot.kernel as *const u8, 10_000), firmware.kernel);
         assert_eq!(core::slice::from_raw_parts(boot.trampoline as *const u8, 4096), firmware.trampoline);
     }
+}
+
+fn disk_file() -> Vec<u8> {
+    (0..5 * 4096u32).map(|index| (index % 253) as u8).collect()
+}
+
+#[test]
+fn a_disk_next_to_the_kernel_is_read_into_memory() {
+    for chunk in [usize::MAX, 1000] {
+        let (result, firmware) = run(|firmware| (firmware.disk, firmware.chunk) = (disk_file(), chunk));
+        // SAFETY: the block and the disk lie in memory that `firmware` keeps alive.
+        unsafe {
+            let boot = *result.unwrap().boot_info;
+            assert!(boot.is_valid());
+            assert_eq!(core::slice::from_raw_parts(boot.disk as *const u8, boot.disk_bytes as usize), disk_file());
+        }
+        let place = |name| firmware.calls.iter().position(|call| *call == name).unwrap();
+        assert!(place("watchdog") < place("read disk") && place("read disk") < place("close disk"));
+    }
+}
+
+#[test]
+fn a_disk_that_cannot_be_read_stops_the_start() {
+    const UNREADABLE: &str = "ERROR: Cannot read EFI\\PROJECT\\DISK.IMG.";
+    for (broken, message) in [
+        ("open disk", UNREADABLE),
+        ("set position", UNREADABLE),
+        ("get position", UNREADABLE),
+        ("disk pages", "ERROR: Not enough memory for DISK.IMG."),
+        ("read disk", UNREADABLE),
+    ] {
+        let (result, _) = run(|firmware| (firmware.disk, firmware.broken) = (disk_file(), broken));
+        assert_eq!(result, Err(Failure::Report(message)), "{broken}");
+    }
+    let (result, _) = run(|firmware| firmware.disk = vec![0; 4097]);
+    assert_eq!(result, Err(Failure::Report("ERROR: DISK.IMG has a wrong size.")));
 }
 
 #[test]
