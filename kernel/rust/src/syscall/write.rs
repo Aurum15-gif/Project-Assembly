@@ -348,7 +348,7 @@ fn write_console(buffer: u64, count: u64) -> i64 {
 /// syscall-dispatch outcome: COMPLETED or EXIT for default SIGPIPE handling.
 pub fn kernel_user_write(frame: &mut IrqFrame) -> u32 {
     let fd = u64::from(frame.rdi as u32);
-    let state = fd_table::kernel_user_fd_state_impl(fd);
+    let state = super::named_pipes::end(fd_table::kernel_user_fd_state_impl(fd), fd_table::FD_PIPE_WRITE);
     if super::event_files::system_file(state).is_some() {
         let vector = [frame.rsi, frame.rdx];
         let result = super::event_files::write_system_file(state, vector.as_ptr() as u64, 1);

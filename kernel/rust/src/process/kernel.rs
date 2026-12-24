@@ -11,7 +11,7 @@ use crate::fs::ext4_user::save_in_background;
 use crate::irq_frame::IrqFrame;
 use crate::mm::user_memory::{kernel as memory, FileSet, Outcome, PAGE};
 use crate::namespaces::{Network, NEW_IPC, NEW_MOUNTS, NEW_NETWORK, NEW_PROCESSES, NEW_USERS};
-use crate::syscall::{credentials, event_files, fd_table, itimer, namespace, nr, robust_list, rseq, semaphores, sigaltstack, signal_state, terminal, umask, view, plan_query::{kernel_user_range_readable, kernel_user_range_writable}, set_tid_address};
+use crate::syscall::{credentials, event_files, fd_table, itimer, named_pipes, namespace, nr, robust_list, rseq, semaphores, sigaltstack, signal_state, terminal, umask, view, plan_query::{kernel_user_range_readable, kernel_user_range_writable}, set_tid_address};
 use core::arch::asm;
 use core::mem::size_of;
 
@@ -577,6 +577,7 @@ fn look_around() {
             Awaited::Files(files) => look.is_due(&files, has_signals),
             Awaited::Child => table().has_news_of_children(place),
             Awaited::Semaphore(wish) => semaphores::may_go_on(&wish, table().semaphores_of(place)),
+            Awaited::Partner(partner) => partner.came(),
         };
         if !is_due {
             table().keep_waiting(place);
@@ -1134,6 +1135,9 @@ fn interrupt(frame: &mut IrqFrame, state: State, restart: bool) {
             if written != 0 && matches!(frame.rax, nr::WRITE | nr::WRITEV | nr::SENDTO | nr::SENDMSG) {
                 frame.rax = written;
                 return;
+            }
+            if matches!(frame.rax, nr::OPEN | nr::OPENAT | nr::OPENAT2) {
+                named_pipes::give_up(written);
             }
             let restartable = matches!(
                 frame.rax,

@@ -154,6 +154,11 @@ pub(super) fn file_readiness(state: u32, events: u16) -> u16 {
         let answers = POLLIN | if super::event_files::driver_file(state).is_some() { POLLPRI } else { 0 };
         return if super::event_files::is_ready(state) { events & answers } else { 0 };
     }
+    if let Some([reading, writing]) = super::named_pipes::ends(state) {
+        let ready = |end: Option<u32>| end.map_or(0, |end| file_readiness(end, events));
+        let hidden = if super::named_pipes::never_had_writers(state) { POLLHUP } else { 0 };
+        return ready(reading) & !hidden | ready(writing);
+    }
     let kind = state & fd_table::FD_TYPE_MASK;
     let index = fd_table::object_index(kind);
     let plain = state == 0 || fd_table::is_terminal(kind) || fd_table::device_index(kind).is_some();

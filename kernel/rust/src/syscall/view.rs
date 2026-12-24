@@ -367,10 +367,10 @@ pub fn lookup(dirfd: i32, address: u64, flags: u32) -> Result<Place, i64> {
     find(dirfd, address, flags).map(|found| plain(found.place))
 }
 
-/// Whether the caller may not change this row, because of a mount. Sockets have nothing
-/// to change.
+/// Whether the caller may not change this row, because of a mount. Sockets and pipes
+/// have nothing to change.
 pub fn refuses(row: u64, requested: u32) -> Option<i64> {
-    if requested & WRITE == 0 || !is_private() || ext4_path::is_socket(row) {
+    if requested & WRITE == 0 || !is_private() || ext4_path::has_no_contents(row) {
         return None;
     }
     see(Place::Disk(row)).mount.filter(|mount| mount.flags & mounts::READ_ONLY != 0).map(|_| EROFS)

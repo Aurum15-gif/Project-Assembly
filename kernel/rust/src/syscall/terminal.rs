@@ -603,6 +603,7 @@ where R: FnMut(u64, u64) -> bool, W: FnMut(u64, u64) -> bool
         if state & fd_table::FD_SOCKET != 0 {
             return user.put(frame.rdx, super::sockets::waiting(state)?);
         }
+        let state = super::named_pipes::end(state, fd_table::FD_PIPE_READ);
         let count = fd_table::pipe_buffered_count(state).ok_or(ERRNO_ENOTTY)?;
         return user.put(frame.rdx, count);
     }

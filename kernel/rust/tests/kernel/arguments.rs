@@ -109,11 +109,13 @@ fn a_new_node_needs_a_known_type() {
     let mut program = Program::new();
     let name = program.put(0, b"node\0");
     let Program { machine, bad, .. } = &program;
-    for kind in [0, 0o010000, 0o020000, 0o060000, 0o100000, 0o140000] {
+    for kind in [0, 0o010000, 0o100000, 0o140000] {
         calls! { machine; ENOENT => MKNOD(name, kind | 0o644); ENOENT => MKNODAT(-100i64, name, kind); }
     }
     calls! { machine;
         EPERM => MKNOD(*bad, 0o040000);
+        EPERM => MKNOD(name, 0o020666);
+        EPERM => MKNOD(name, 0o060666);
         EINVAL => MKNODAT(0, *bad, 0o030000);
         EFAULT => MKNOD(*bad, 0o100000);
     }

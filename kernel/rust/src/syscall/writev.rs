@@ -173,7 +173,7 @@ fn write_file_iovecs(state: u32, address: u64, count: u64) -> i64 {
 /// Dispatch writev(2), returning COMPLETED or EXIT for the normal SIGPIPE path.
 pub fn kernel_user_writev(frame: &mut IrqFrame) -> u32 {
     let fd = u64::from(frame.rdi as u32);
-    let state = fd_table::kernel_user_fd_state_impl(fd);
+    let state = super::named_pipes::end(fd_table::kernel_user_fd_state_impl(fd), fd_table::FD_PIPE_WRITE);
     if super::event_files::system_file(state).is_some() {
         let count = if frame.rdx > IOV_MAX { Err(ERRNO_EINVAL) } else { validate_iovecs(frame.rsi, frame.rdx) };
         let result = match count {

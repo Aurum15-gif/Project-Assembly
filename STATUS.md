@@ -50,6 +50,9 @@ slot allocation, close-on-exec and nonblocking flags. I/O includes EOF/EAGAIN,
 wrapped copies, PIPE_BUF atomicity, SIGPIPE process
 exit, and EPIPE when the signal is handled or ignored; a handler runs. A pipe made with
 `O_DIRECT` keeps each write as a message of its own; `F_SETFL` cannot change that later.
+Named pipes (`mkfifo`, `kernel/rust/src/syscall/named_pipes.rs`) work the same way; `open`
+waits for the other side. Their files last until a restart, like those of sockets. `mknod`
+makes no devices.
 
 The kernel handles utime, utimes, futimesat and utimensat. It validates both
 timestamps before updating a snapshot row, samples the clock once for
@@ -396,7 +399,7 @@ them, so each is built with the first item that does:
   a file for the first time, or passes an unread mapped page to a system call.
 - **Saving files** ([docs/EXT4.md](docs/EXT4.md)): a full disk is reported only by
   `fsync` and its relatives, not by `write`; `fsync` saves all files, not only one;
-  `/tmp` and `/run` keep their files after a restart, but not their sockets.
+  `/tmp` and `/run` keep their files after a restart, but not their sockets and named pipes.
 
 ### 2. Input and display
 
@@ -513,7 +516,7 @@ of the system. That works ([docs/PROGRAMS.md](docs/PROGRAMS.md)), also with the 
 Steam brings for its own window ("Steam Runtime 3c"). Its parts for 32-bit programs do not
 start, as the system has none. In it Steam checks its files and shows its sign-in window; it
 was tried by hand in QEMU, and is not part of a test yet. Missing: signing in, which was not
-tried; `mknod` of named pipes, through which a second Steam talks to the first; and Proton.
+tried, and Proton.
 Until its browser answers, Steam asks it for the same window again and again, and each time
 the browser makes a new 25 MB buffer in `/dev/shm`: 1.6 GB in QEMU, where 56 MB are enough on
 Linux.

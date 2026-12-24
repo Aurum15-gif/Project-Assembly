@@ -244,6 +244,26 @@ test "$found" = "$socket" || { echo "socket $socket is not $found: $(/bin/busybo
 /bin/busybox nc 127.0.0.1 4711 < /dev/null
 wait $server
 /bin/busybox grep -q ':1267 .* 0A ' /proc/net/tcp && { echo "the server is still there: $(/bin/busybox cat /proc/net/tcp)"; exit 151; }
+# Whoever opens a named pipe waits for the other side, and a signal ends the wait.
+/bin/busybox mkdir /pipes || exit 152
+for pipe in /pipes/one /two; do
+    /bin/busybox mkfifo $pipe || exit 152
+    test "$(/bin/busybox stat -c %F $pipe)" = fifo || exit 152
+    /bin/busybox cat $pipe > /pipes/told &
+    reader=$!
+    /bin/busybox usleep 50000
+    echo "through $pipe" > $pipe
+    wait $reader
+    test "$(/bin/busybox cat /pipes/told)" = "through $pipe" || exit 152
+    { echo first; echo second; } > $pipe &
+    /bin/busybox usleep 50000
+    test "$(/bin/busybox cat $pipe)" = "first
+second" || exit 152
+    /bin/busybox timeout 1 /bin/busybox cat $pipe && exit 152
+    sync
+    /bin/busybox rm $pipe /pipes/told || exit 152
+done
+/bin/busybox rmdir /pipes || exit 152
 # Programs learn about the card over a netlink socket and with ioctl.
 card=$(echo $(/bin/busybox ip addr show dev eth0))
 case "$card" in

@@ -82,10 +82,20 @@ pub(crate) fn is_directory(row: u64) -> bool {
     unsafe { r32(row + node::KIND) == KIND_DIRECTORY }
 }
 
-pub(crate) fn is_socket(row: u64) -> bool {
-    const SOCKET: u32 = 6;
+pub(crate) fn is_fifo(row: u64) -> bool {
     // SAFETY: as above.
-    unsafe { r32(row + node::KIND) == SOCKET }
+    unsafe { r32(row + node::KIND) == super::ext4_entries::KIND_FIFO }
+}
+
+/// Whether the file only names something in memory: a socket or a pipe. It lasts until
+/// the restart.
+pub(crate) fn is_only_a_name(kind: u32) -> bool {
+    matches!(kind, super::ext4_entries::KIND_FIFO | super::ext4_entries::KIND_SOCKET)
+}
+
+pub(crate) fn has_no_contents(row: u64) -> bool {
+    // SAFETY: as above.
+    is_only_a_name(unsafe { r32(row + node::KIND) })
 }
 
 pub(crate) fn is_in(rows: &FileSet, row: u64) -> bool {
