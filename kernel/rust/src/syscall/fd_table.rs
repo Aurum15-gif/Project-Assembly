@@ -459,6 +459,7 @@ pub(super) fn release_state(state: u32) {
             let refs = read_u32(base, offset + EXT4_FD_REFS_OFFSET).wrapping_sub(1);
             write_u32(base, offset + EXT4_FD_REFS_OFFSET, refs);
             if refs == 0 {
+                super::named_pipes::closed(state);
                 write_u32(base, offset + EXT4_FD_IN_USE_OFFSET, 0);
                 let node = base.add(offset + 24).cast::<u64>().read_unaligned();
                 super::inotify::closed(node, read_u32(base, offset + EXT4_FD_FLAGS_OFFSET));

@@ -180,3 +180,152 @@ fn an_event_counter_adds_and_gives_back_its_value() {
     assert_eq!(machine.call(nr::READ, &[33, address, 8]), 8);
     assert_eq!((value, get::<u64>(machine.eventfd(1), 0)), (1, 2));
 }
+
+mod named {
+    use super::*;
+    use crate::disk::FILE;
+    use crate::mount::Mount;
+
+    const FIFO: u32 = 5;
+    const ENXIO: i64 = -6;
+    const O_RDONLY: u64 = 0;
+    const O_WRONLY: u64 = 1;
+    const O_RDWR: u64 = 2;
+    const O_DIRECTORY: u64 = 0o200000;
+    const O_PATH: u64 = 0x200000;
+    const POLLIN: u16 = 1;
+    const POLLOUT: u16 = 4;
+    const POLLERR: u16 = 8;
+    const POLLHUP: u16 = 16;
+
+    /// A mounted disk with the named pipe `/pipe`.
+    fn with_pipe() -> Mount {
+        let mount = Mount::small();
+        calls!(mount; 0 => MKNOD(mount.text("pipe"), 0o010640););
+        mount
+    }
+
+    fn poll(mount: &Mount, fd: u64) -> u16 {
+        let events = u64::from(POLLIN | POLLOUT) << 32;
+        let record = mount.words(&[fd | events]);
+        mount.call(nr::POLL, &[record, 1, 0]);
+        u16::from_le_bytes(mount.read(record + 6, 2).try_into().unwrap())
+    }
+
+    #[test]
+    fn a_new_one_is_a_file_with_its_type_and_mode() {
+        let mount = with_pipe();
+        let file = mount.file(12);
+        assert_eq!((file.mode, file.kind, file.links, file.size), (0o010640, FIFO, 1, 0));
+        calls!(mount;
+            EEXIST => MKNOD(mount.text("pipe"), 0o010640);
+            EEXIST => MKNOD(mount.text("child"), 0o100640);
+            ENOENT => MKNOD(mount.text("new/"), 0o010640);
+            0 => MKNODAT(-100i64, mount.text("file"), 0o600);
+        );
+        assert_eq!((mount.file(13).mode, mount.file(13).kind), (0o100600, FILE));
+        mount.become_user(1, 1);
+        calls!(mount;
+            EACCES => OPEN(mount.text("pipe"), O_NONBLOCK);
+            EACCES => MKNOD(mount.text("other"), 0o010640);
+        );
+    }
+
+    #[test]
+    fn whoever_opens_it_gets_the_same_pipe() {
+        let mount = with_pipe();
+        let path = mount.text("/pipe");
+        let data = mount.text("some data");
+        let room = mount.room(16);
+        // Nobody would read what this one writes.
+        calls!(mount;
+            ENXIO => OPEN(path, O_WRONLY | O_NONBLOCK);
+            ENOTDIR => OPEN(path, O_DIRECTORY | O_NONBLOCK);
+            EINVAL => OPEN(path, 3 | O_NONBLOCK);
+        );
+        let reader = mount.open("/pipe", O_RDONLY | O_NONBLOCK);
+        // Until someone comes, the reader is not told that everyone has left.
+        assert_eq!(poll(&mount, reader), 0);
+        calls!(mount; 0 => READ(reader, room, 16););
+        let writer = mount.open("/pipe", O_WRONLY | O_NONBLOCK);
+        assert_eq!((poll(&mount, reader), poll(&mount, writer)), (0, POLLOUT));
+        calls!(mount;
+            EAGAIN => READ(reader, room, 16);
+            9 => WRITE(writer, data, 9);
+            EBADF => WRITE(reader, data, 9);
+            EBADF => READ(writer, room, 16);
+        );
+        assert_eq!(poll(&mount, reader), POLLIN);
+        calls!(mount; 9 => READ(reader, room, 16););
+        assert_eq!(mount.read(room, 9), b"some data");
+        let parts = mount.words(&[data, 4, data + 5, 4]);
+        let rooms = mount.words(&[room, 3, room + 8, 8]);
+        calls!(mount; 8 => WRITEV(writer, parts, 2); 8 => READV(reader, rooms, 2););
+        assert_eq!((mount.read(room, 3), mount.read(room + 8, 5)), (b"som".to_vec(), b"edata".to_vec()));
+        calls!(mount; 0 => CLOSE(writer););
+        assert_eq!(poll(&mount, reader), POLLHUP);
+        calls!(mount; 0 => READ(reader, room, 16););
+        let writer = mount.open("/pipe", O_WRONLY);
+        calls!(mount; 0 => CLOSE(reader););
+        assert_eq!(poll(&mount, writer), POLLOUT | POLLERR);
+        calls!(mount; 0 => CLOSE(writer); ENXIO => OPEN(path, O_WRONLY | O_NONBLOCK););
+    }
+
+    #[test]
+    fn one_descriptor_can_have_both_ends() {
+        let mount = with_pipe();
+        let both = mount.open("/pipe", O_RDWR);
+        let (data, room) = (mount.text("abc"), mount.room(8));
+        assert_eq!(poll(&mount, both), POLLOUT);
+        calls!(mount; 3 => WRITE(both, data, 3););
+        assert_eq!(poll(&mount, both), POLLIN | POLLOUT);
+        // A copy keeps the pipe when the first one is closed, also without the name.
+        let copy = mount.call(nr::DUP, &[both]) as u64;
+        calls!(mount;
+            0 => CLOSE(both);
+            0 => UNLINK(mount.text("/pipe"));
+            3 => READ(copy, room, 8);
+            EAGAIN => READ(copy, room, 0x10);
+        );
+    }
+
+    #[test]
+    fn it_has_no_position_and_no_contents_of_a_file() {
+        let mount = with_pipe();
+        let pipe = mount.open("/pipe", O_RDWR | O_NONBLOCK);
+        let file = mount.open("/child", O_RDONLY);
+        let room = mount.room(8);
+        calls!(mount;
+            ESPIPE => LSEEK(pipe, 0, 0);
+            ESPIPE => PREAD64(pipe, room, 8, 0);
+            ESPIPE => PWRITE64(pipe, room, 8, 0);
+            EINVAL => FTRUNCATE(pipe, 0);
+            EINVAL => TRUNCATE(mount.text("/pipe"), 0);
+            EINVAL => FSYNC(pipe);
+            EINVAL => COPY_FILE_RANGE(file, 0, pipe, 0, 1, 0);
+            ENODEV => MMAP(0, 4096, 1, 2, pipe, 0);
+        );
+        // One that is only named has no pipe at all.
+        let named = mount.open("/pipe", O_PATH);
+        calls!(mount; EBADF => READ(named, room, 8); 0 => LSEEK(file, 0, 0););
+    }
+
+    #[test]
+    fn epoll_tells_when_something_arrives() {
+        const ADD: u64 = 1;
+        let mount = with_pipe();
+        let pipe = mount.open("/pipe", O_RDWR | O_NONBLOCK);
+        let epoll = mount.call(nr::EPOLL_CREATE1, &[0]) as u64;
+        let event = mount.words(&[u64::from(POLLIN) | 7 << 32, 0]);
+        let found = mount.room(12);
+        calls!(mount;
+            0 => EPOLL_CTL(epoll, ADD, pipe, event);
+            0 => EPOLL_WAIT(epoll, found, 1, 0);
+            2 => WRITE(pipe, mount.text("ab"), 2);
+            1 => EPOLL_WAIT(epoll, found, 1, 0);
+            0 => CLOSE(pipe);
+            0 => EPOLL_WAIT(epoll, found, 1, 0);
+        );
+        assert_eq!(mount.read(found, 5), [POLLIN as u8, 0, 0, 0, 7]);
+    }
+}

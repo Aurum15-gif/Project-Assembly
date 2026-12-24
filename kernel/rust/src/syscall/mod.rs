@@ -74,6 +74,7 @@ pub mod user_ids;
 pub mod arch_prctl;
 pub mod personality;
 pub mod pipe_io;
+pub(crate) mod named_pipes;
 mod epoll;
 pub(crate) mod event_files;
 pub mod eventfd;

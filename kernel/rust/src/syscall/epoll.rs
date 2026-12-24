@@ -438,6 +438,9 @@ impl Files for Open {
         if file & fd_table::FD_EVENT_FILE != 0 {
             return super::event_files::activity(file);
         }
+        if let Some(ends) = super::named_pipes::ends(file) {
+            return ends.into_iter().flatten().fold(0, |sum, end| self.activity(end).wrapping_add(sum));
+        }
         counter(file, file & FD_PIPE_READ != 0).map_or(0, |count| *count)
     }
 }
@@ -492,6 +495,9 @@ pub(super) fn forget(state: u32) {
 fn watchable(state: u32) -> Option<u32> {
     if fd_table::is_terminal(state) {
         return Some(u32::from(FD_CONSOLE));
+    }
+    if super::named_pipes::ends(state).is_some() {
+        return Some(state & FD_TYPE_MASK);
     }
     let waits = FD_EVENTFD | FD_PIPE_READ | FD_PIPE_WRITE;
     let other = state & fd_table::FD_EXT4_READ != 0 || fd_table::device_index(state).is_some();

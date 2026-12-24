@@ -45,6 +45,13 @@ pub(super) fn read_from_frame(frame: &IrqFrame) -> i64 {
         nr::LINK | nr::SYMLINK => Some((AT_FDCWD, b)),
         nr::LINKAT if flags & !(entries::AT_SYMLINK_FOLLOW | entries::AT_EMPTY_PATH) == 0 => Some((c as i32, d)),
         nr::SYMLINKAT => Some((b as i32, c)),
+        nr::MKNOD | nr::MKNODAT => {
+            let (dirfd, path, mode) = if frame.rax == nr::MKNOD { (AT_FDCWD, a, b) } else { (a as i32, b, c) };
+            if let Err(error) = entries::new_kind(mode as u32) {
+                return error;
+            }
+            Some((dirfd, path))
+        }
         _ => None,
     };
     if new.is_some_and(|(dirfd, path)| exists_elsewhere(dirfd, path)) {
@@ -57,6 +64,8 @@ pub(super) fn read_from_frame(frame: &IrqFrame) -> i64 {
         match frame.rax {
             nr::MKDIR => entries::mkdir(a, AT_FDCWD, b as u32),
             nr::MKDIRAT => entries::mkdir(b, a as i32, c as u32),
+            nr::MKNOD => entries::mknod(a, AT_FDCWD, b as u32),
+            nr::MKNODAT => entries::mknod(b, a as i32, c as u32),
             nr::RMDIR => entries::rmdir(a, AT_FDCWD),
             nr::UNLINK => entries::unlink(a, AT_FDCWD),
             nr::UNLINKAT => match c as u32 {

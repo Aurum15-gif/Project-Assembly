@@ -37,6 +37,7 @@ fn dispatch(frame: &mut IrqFrame) -> u32 {
     super::view::forget_path();
     let result = match frame.rax {
         _ if super::open::needs_open_file(frame) => EBADF,
+        _ if let Some(error) = super::named_pipes::refusal(frame) => error,
         nr::READ | nr::WRITE | nr::READV | nr::WRITEV if super::sockets::is_socket(a) => {
             return super::sockets::read_or_write(frame);
         }
@@ -341,7 +342,8 @@ fn dispatch(frame: &mut IrqFrame) -> u32 {
         ),
         nr::RSEQ => rseq::kernel_user_rseq(a, b, c, frame.r10),
         nr::MKDIR | nr::MKDIRAT | nr::RMDIR | nr::UNLINK | nr::UNLINKAT | nr::RENAME
-        | nr::RENAMEAT | nr::RENAMEAT2 | nr::LINK | nr::LINKAT | nr::SYMLINK | nr::SYMLINKAT => {
+        | nr::RENAMEAT | nr::RENAMEAT2 | nr::LINK | nr::LINKAT | nr::SYMLINK | nr::SYMLINKAT
+        | nr::MKNOD | nr::MKNODAT => {
             super::directory_entries::read_from_frame(frame)
         }
         nr::FSYNC | nr::FDATASYNC | nr::SYNC | nr::SYNCFS => {

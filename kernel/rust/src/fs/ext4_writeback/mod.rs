@@ -42,6 +42,7 @@ use crate::storage::{
 };
 use super::ext4_checksum::{crc32c, inode_seed};
 use super::ext4_memory::{self, is_in_memory};
+use super::ext4_path::is_only_a_name;
 use bytes::{get16, get32, put32};
 use groups::{superblock, Groups};
 use inode::{Inode, Stamp, Times, EXTENTS, INDEXED, ROOT_BYTES};
@@ -75,7 +76,6 @@ fn intact(condition: bool) -> Result<()> {
 }
 
 const KIND_FILE: u32 = 1;
-const KIND_SOCKET: u32 = 6;
 const BLOCK: usize = 4096;
 const ROWS: usize = MAX_NODES as usize;
 /// The disk blocks that one step moves, about a tenth of a millisecond.
@@ -272,7 +272,7 @@ impl Row {
     /// Whether it is gone after a restart, so that nothing of it is saved.
     fn is_temporary(&self) -> bool {
         // SAFETY: the row is one of the table, and saves happen in system calls.
-        self.kind() == KIND_SOCKET || unsafe { is_in_memory(self.address) }
+        is_only_a_name(self.kind()) || unsafe { is_in_memory(self.address) }
     }
 
     /// How many links the disk has to it. Those of directories that are only in
@@ -811,7 +811,8 @@ impl State {
 }
 
 /// Blank the names of temporary files in a directory block. Returns whether it had
-/// any. Without `in_memory` there can only be sockets.
+/// any. Without `in_memory` there can only be sockets
+/// and named pipes.
 fn remove_temporary(names: &mut [u8; BLOCK], in_memory: bool) -> bool {
     let mut found = false;
     let mut at = 0;
@@ -822,7 +823,7 @@ fn remove_temporary(names: &mut [u8; BLOCK], in_memory: bool) -> bool {
         }
         // Only what is from this session has such a row. The rest stays.
         let kind = names.get(at + 7).copied().map_or(0, u32::from);
-        if get32(names, at) != 0 && (kind == KIND_SOCKET || in_memory)
+        if get32(names, at) != 0 && (is_only_a_name(kind) || in_memory)
             && rows().any(|row| row.inode() == get32(names, at) && row.is_temporary())
         {
             put32(names, at, 0);

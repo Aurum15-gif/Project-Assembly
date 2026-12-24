@@ -300,6 +300,7 @@ fn readv_terminal(fd: u64, iov: u64, iovcnt: u64) -> i64 {
 pub extern "sysv64" fn kernel_user_readv(fd: u64, iov: u64, iovcnt: u64) -> i64 {
     // Linux declares fd as unsigned int, but iovcnt is an unsigned long.
     let state = fd_table::kernel_user_fd_state_impl(u64::from(fd as u32));
+    let state = super::named_pipes::end(state, fd_table::FD_PIPE_READ);
     if super::event_files::system_file(state).is_some() {
         return match validate_iovec_array(iov, iovcnt) {
             Ok(_) => readv_each(iov, iovcnt, |base, length| super::event_files::read(fd, base, length)),

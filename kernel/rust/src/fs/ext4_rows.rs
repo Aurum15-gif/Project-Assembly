@@ -877,7 +877,6 @@ unsafe fn release_contents(namespace: u64, index: usize) {
 /// As for `release_contents`. The caller does not use the contents of a file, and
 /// with `everything` no row at all, except for the row `kept`.
 pub(super) unsafe fn release_saved(kept: u64, everything: bool) {
-    const SOCKET: u8 = 6;
     if super::ext4_writeback::is_busy() {
         return; // The save has rows that are not on the disk yet.
     }
@@ -911,13 +910,13 @@ pub(super) unsafe fn release_saved(kept: u64, everything: bool) {
                 continue;
             }
             if kind == KIND_DIRECTORY {
-                // The disk does not have the names of sockets and of what is only in memory.
+                // The disk does not have the names of sockets, pipes and what is only in memory.
                 if super::ext4_memory::is_directory(row) {
                     continue;
                 }
                 let names = core::slice::from_raw_parts(
                     r64(row + node::DATA) as *const u8, r32(row + node::SIZE) as usize);
-                if super::ext4_directory::records(names).any(|name| name.inode != 0 && name.kind == SOCKET) {
+                if super::ext4_directory::records(names).any(|name| name.inode != 0 && super::ext4_path::is_only_a_name(name.kind.into())) {
                     continue;
                 }
             }

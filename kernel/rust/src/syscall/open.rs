@@ -50,6 +50,7 @@ const PATH_PARENT: u32 = 3;
 
 const NODE_KIND_OFFSET: u64 = 56;
 const NODE_KIND_REGULAR: u32 = 1;
+const NODE_KIND_FIFO: u32 = 5;
 const NODE_KIND_SOCKET: u32 = 6;
 const ERRNO_ENXIO: i64 = -6;
 const NODE_KIND_DIRECTORY: u32 = 2;
@@ -58,7 +59,7 @@ const NODE_KIND_SYMLINK: u32 = 7;
 const EXT4_FD_DIR_NODE_OFFSET: usize = 0;
 const EXT4_FD_DIR_POS_OFFSET: usize = 24;
 const EXT4_FD_FILE_OFFSET_OFFSET: usize = 0;
-const EXT4_FD_FILE_NODE_OFFSET: usize = 24;
+pub(super) const EXT4_FD_FILE_NODE_OFFSET: usize = 24;
 const FD_CLOEXEC_STATE: u32 = 0x80;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,7 +74,8 @@ struct OpenRequest {
 enum ExistingNode {
     Regular,
     Directory,
-    /// A link or a socket, which `O_PATH` can name.
+    Fifo,
+    /// A link, a socket or a named pipe, which `O_PATH` can name.
     Named,
 }
 
@@ -124,7 +126,9 @@ fn classify_existing_node(kind: u32, flags: u32) -> Result<ExistingNode, i64> {
     match kind {
         NODE_KIND_REGULAR => Ok(ExistingNode::Regular),
         NODE_KIND_DIRECTORY => Ok(ExistingNode::Directory),
-        NODE_KIND_SOCKET | NODE_KIND_SYMLINK if flags & O_PATH != 0 => Ok(ExistingNode::Named),
+        NODE_KIND_FIFO | NODE_KIND_SOCKET | NODE_KIND_SYMLINK if flags & O_PATH != 0 => Ok(ExistingNode::Named),
+        NODE_KIND_FIFO if flags & O_DIRECTORY == 0 => Ok(ExistingNode::Fifo),
+        NODE_KIND_FIFO => Err(ERRNO_ENOTDIR),
         NODE_KIND_SOCKET => Err(if flags & O_DIRECTORY != 0 { ERRNO_ENOTDIR } else { ERRNO_ENXIO }),
         NODE_KIND_SYMLINK => {
             if flags & O_DIRECTORY != 0 {
@@ -238,7 +242,7 @@ fn root_mode_pointer() -> *const u32 {
     address!(ext4_root_mode, *const u32)
 }
 
-fn descriptor_record(index: usize) -> Option<*mut u8> {
+pub(super) fn descriptor_record(index: usize) -> Option<*mut u8> {
     if index >= fd_table::EXT4_FD_COUNT {
         return None;
     }
@@ -413,6 +417,31 @@ fn open_regular(row_or_parent: u64, flags: u32, mode: u32, creating: bool) -> i6
     fd
 }
 
+fn open_fifo(row: u64, flags: u32) -> i64 {
+    let requested = match super::named_pipes::wanted_access(flags) {
+        Ok(requested) => requested,
+        Err(error) => return error,
+    };
+    // SAFETY: the resolver pinned the row for this serialized call.
+    let permission = unsafe { ext4_node_permission(row as *const u8, requested, 0) };
+    if permission < 0 {
+        return permission;
+    }
+    super::named_pipes::open(row, flags, |place| {
+        let fd = name_file(row, flags);
+        if fd >= 0 {
+            let state = fd_table::kernel_user_fd_state_impl(fd as u64);
+            if let Some(record) = descriptor_record(fd_table::object_index(state)) {
+                // SAFETY: the record was just made for this descriptor.
+                unsafe { write_record_u64(record, EXT4_FD_FILE_OFFSET_OFFSET, place) };
+            }
+            // SAFETY: the new descriptor pins the row.
+            unsafe { super::inotify::about(row, super::inotify::OPEN) };
+        }
+        fd
+    })
+}
+
 /// Name a file that is not a directory, for which nobody needs a right to it.
 fn name_file(row: u64, flags: u32) -> i64 {
     if flags & O_DIRECTORY != 0 {
@@ -519,6 +548,7 @@ fn open_existing(row: u64, flags: u32, mode: u32) -> i64 {
     match classify_existing_node(kind, flags) {
         Ok(ExistingNode::Directory) => open_directory(row, flags),
         Ok(ExistingNode::Regular) if flags & O_PATH != 0 => name_file(row, flags),
+        Ok(ExistingNode::Fifo) => open_fifo(row, flags),
         Ok(ExistingNode::Named) => name_file(row, flags),
         Ok(ExistingNode::Regular) => open_regular(row, flags, mode, false),
         Err(error) => error,
@@ -602,6 +632,9 @@ fn open_target(target: super::own_files::Target, flags: u32, mode: u32) -> i64 {
 
 fn open_request(mut request: OpenRequest) -> i64 {
     use super::own_files;
+    if let Some(result) = super::named_pipes::go_on() {
+        return result;
+    }
     if request.flags & O_PATH != 0 {
         // The other flags have no meaning with this one.
         request.flags &= O_PATH | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW;
@@ -869,7 +902,7 @@ mod tests {
             classify_existing_node(NODE_KIND_SYMLINK, O_NOFOLLOW),
             Err(ERRNO_ELOOP)
         );
-        for kind in [NODE_KIND_SYMLINK, NODE_KIND_SOCKET] {
+        for kind in [NODE_KIND_SYMLINK, NODE_KIND_SOCKET, NODE_KIND_FIFO] {
             assert_eq!(classify_existing_node(kind, O_NOFOLLOW | O_PATH), Ok(ExistingNode::Named));
         }
         assert_eq!(

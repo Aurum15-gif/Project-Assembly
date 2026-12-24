@@ -96,6 +96,50 @@ unsafe fn initialize_pipe_row(row: *mut u8, flags: u8) {
     }
 }
 
+/// Take a free pipe that nobody has open yet.
+pub(super) fn new_pipe(flags: u8) -> Option<usize> {
+    let base = pipes_pointer();
+    let index = first_unused_pipe_slot(|index| {
+        let Some(offset) = pipe_row_offset(index).filter(|_| ring_pointer(index).is_some()) else { return true };
+        // SAFETY: the bounded index selects a fixed pipe row, which has this byte.
+        unsafe { read_u8(base.add(offset), fd_table::PIPE_IN_USE_OFFSET) != 0 }
+    })?;
+    // SAFETY: pipe_row_pointer accepts only indices in the fixed pipe table.
+    unsafe { initialize_pipe_row(pipe_row_pointer(index)?, flags) };
+    Some(index)
+}
+
+/// How many have a pipe open for reading and for writing.
+pub(super) fn users(index: usize) -> [u8; 2] {
+    // SAFETY: both bytes are inside the fixed resource row.
+    pipe_row_pointer(index).map_or([0; 2], |row| unsafe {
+        [read_u8(row, PIPE_READERS_OFFSET), read_u8(row, PIPE_WRITERS_OFFSET)]
+    })
+}
+
+fn set_users(index: usize, users: [u8; 2]) {
+    let Some(row) = pipe_row_pointer(index) else { return };
+    // SAFETY: all three bytes are inside the fixed resource row.
+    unsafe {
+        row.add(PIPE_READERS_OFFSET).write_volatile(users[0]);
+        row.add(PIPE_WRITERS_OFFSET).write_volatile(users[1]);
+        row.add(fd_table::PIPE_IN_USE_OFFSET).write_volatile((users != [0; 2]).into());
+    }
+}
+
+/// Someone opens a named pipe for reading, writing or both.
+pub(super) fn join(index: usize, ways: [bool; 2]) {
+    let [readers, writers] = users(index);
+    set_users(index, [readers.saturating_add(ways[0].into()), writers.saturating_add(ways[1].into())]);
+}
+
+/// The opposite. Returns whether the pipe is free now.
+pub(super) fn leave(index: usize, ways: [bool; 2]) -> bool {
+    let [readers, writers] = users(index);
+    set_users(index, [readers.saturating_sub(ways[0].into()), writers.saturating_sub(ways[1].into())]);
+    users(index) == [0; 2]
+}
+
 /// Allocate a pipe resource and its two lowest-free descriptor numbers.
 fn create_pipe(fds_address: u64, flags: u32) -> i64 {
     let (descriptor_flags, pipe_flags) = match pipe_creation_flags(flags) {
@@ -121,27 +165,9 @@ fn create_pipe(fds_address: u64, flags: u32) -> i64 {
         return ERRNO_EMFILE;
     }
 
-    let base = pipes_pointer();
-    let slot = first_unused_pipe_slot(|index| {
-        if ring_pointer(index).is_none() {
-            return true;
-        }
-        let Some(offset) = pipe_row_offset(index) else {
-            return true;
-        };
-        // SAFETY: the bounded index and checked row offset select a fixed pipe row.
-        let row = unsafe { base.add(offset) };
-        // SAFETY: PIPE_IN_USE_OFFSET is a byte field inside the selected row.
-        unsafe { read_u8(row, fd_table::PIPE_IN_USE_OFFSET) != 0 }
-    });
-    let Some(index) = slot else {
+    let Some(index) = new_pipe(pipe_flags) else {
         return ERRNO_ENFILE;
     };
-    let Some(row) = pipe_row_pointer(index) else {
-        return ERRNO_ENFILE;
-    };
-    // SAFETY: pipe_row_pointer accepts only indices in the fixed pipe table.
-    unsafe { initialize_pipe_row(row, pipe_flags) };
 
     let shared_state = fd_table::object_bits(index) | descriptor_flags;
     let read_state = shared_state | fd_table::FD_PIPE_READ;
@@ -217,6 +243,11 @@ fn ring_pointer(index: usize) -> Option<*mut u8> {
     (index < fd_table::PIPE_COUNT).then(|| unsafe {
         core::ptr::addr_of_mut!(kernel_user_pipe_rings).cast::<u8>().add(index * PIPE_CAPACITY as usize)
     })
+}
+
+/// The end of a pipe behind a descriptor, also if it was opened by its name.
+fn open_end(fd: u64, end: u32) -> u32 {
+    super::named_pipes::end(fd_table::kernel_user_fd_state_impl(u64::from(fd as u32)), end)
 }
 
 #[inline]
@@ -490,7 +521,7 @@ pub(super) fn read_pipe_vectored(index: usize, iovecs_address: u64, iovecs_count
 
 /// Linux read(pipe): preserve zero-count, EOF/EAGAIN and destination-fault order.
 fn read_pipe(fd: u64, buffer: u64, count: u64) -> i64 {
-    let state = fd_table::kernel_user_fd_state_impl(u64::from(fd as u32));
+    let state = open_end(fd, fd_table::FD_PIPE_READ);
     let index = match pipe_index(state, fd_table::FD_PIPE_READ) {
         Ok(index) => index,
         Err(error) => return error,
@@ -553,7 +584,7 @@ pub(super) unsafe fn write_pipe_vectored(
     total: u64,
     before: u64,
 ) -> PipeDisposition {
-    let state = fd_table::kernel_user_fd_state_impl(u64::from(fd as u32));
+    let state = open_end(fd, fd_table::FD_PIPE_WRITE);
     let index = match pipe_index(state, fd_table::FD_PIPE_WRITE) {
         Ok(index) => index,
         Err(error) => return PipeDisposition::Return(error),
@@ -610,7 +641,7 @@ pub(super) unsafe fn write_pipe_vectored(
 }
 
 fn write_pipe(fd: u64, buffer: u64, count: u64) -> PipeDisposition {
-    let state = fd_table::kernel_user_fd_state_impl(u64::from(fd as u32));
+    let state = open_end(fd, fd_table::FD_PIPE_WRITE);
     let index = match pipe_index(state, fd_table::FD_PIPE_WRITE) {
         Ok(index) => index,
         Err(error) => return PipeDisposition::Return(error),

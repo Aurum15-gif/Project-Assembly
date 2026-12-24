@@ -110,15 +110,6 @@ unsafe fn user_u32(address: u64) -> u32 {
     unsafe { (address as *const u32).read_unaligned() }
 }
 
-/// mknod(path, mode, dev): the file type is checked before the path.
-fn mknod(mode: u32, path: u64) -> Result<i64, i64> {
-    match mode & 0o170000 {
-        0 | 0o010000 | 0o020000 | 0o060000 | 0o100000 | 0o140000 => Err(scan_user_path(path)),
-        0o040000 => Err(EPERM),
-        _ => Err(EINVAL),
-    }
-}
-
 /// kcmp(pid1, pid2, type, fd1, fd2) for the calling process. Only descriptors
 /// can differ; unequal ones get a fixed order.
 fn kcmp(pid1: u32, pid2: u32, kind: u32, fd1: u64, fd2: u64) -> Result<i64, i64> {
@@ -322,9 +313,6 @@ pub(super) fn read_from_frame(frame: &IrqFrame) -> Option<i64> {
 fn answer(frame: &IrqFrame) -> Option<Result<i64, i64>> {
     let (a, b, c, d, e) = (frame.rdi, frame.rsi, frame.rdx, frame.r10, frame.r8);
     Some(match frame.rax {
-        nr::MKNOD => mknod(b as u32, a),
-        nr::MKNODAT => mknod(c as u32, b),
-
         nr::INIT_MODULE => capability(CAP_SYS_MODULE)
             .and_then(|()| if b < 64 { Ok(()) } else { readable(a, b) })
             .and_then(|()| load_driver_from_memory(a, b)),

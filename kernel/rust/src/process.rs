@@ -14,7 +14,7 @@ use spaces::Spaces;
 use crate::mm::user_memory::Word;
 use crate::namespaces::{self, Kind, Namespaces};
 use crate::syscall::places::Place;
-use crate::syscall::semaphores::Wish;
+use crate::syscall::{named_pipes::Partner, semaphores::Wish};
 
 pub const PROCESSES: usize = 1024;
 pub const INIT: u32 = 1;
@@ -82,6 +82,8 @@ pub enum Awaited {
     /// The end of a child.
     Child,
     Semaphore(Wish),
+    /// The other side of a named pipe.
+    Partner(Partner),
 }
 
 impl Awaited {

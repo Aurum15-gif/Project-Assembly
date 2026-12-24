@@ -53,8 +53,13 @@ const ENOTEMPTY: i64 = -39;
 const ROOT_INODE: u32 = 2;
 const LINK_MAX: u32 = 65000;
 const KIND_REGULAR: u32 = 1;
-const KIND_SOCKET: u32 = 6;
+pub(super) const KIND_FIFO: u32 = 5;
+pub(super) const KIND_SOCKET: u32 = 6;
+const S_IFMT: u32 = 0o170000;
 const S_IFSOCK: u32 = 0o140000;
+const S_IFIFO: u32 = 0o010000;
+const S_IFCHR: u32 = 0o020000;
+const S_IFBLK: u32 = 0o060000;
 const S_IFDIR: u32 = 0o040000;
 const S_IFREG: u32 = 0o100000;
 const S_IFLNK: u32 = 0o120000;
@@ -256,8 +261,7 @@ unsafe fn create(parent: u64, mode: u32, kind: u32, target: &[u8]) -> Result<u64
         match lookup(parent) {
             Err(ENOENT) => {}
             Err(error) => return Err(error),
-            // Open reaches this only for a dangling final symlink.
-            Ok(_) => return Err(if kind == KIND_REGULAR { ENOENT } else { EEXIST }),
+            Ok(_) => return Err(EEXIST),
         }
         check(ext4_mutation_permission(parent as *const u8, core::ptr::null()))?;
         let in_memory = ext4_memory::keeps_in_memory(parent)?;
@@ -339,6 +343,7 @@ unsafe fn create(parent: u64, mode: u32, kind: u32, target: &[u8]) -> Result<u64
             KIND_DIRECTORY => S_IFDIR | permissions,
             KIND_SYMLINK => S_IFLNK | 0o777,
             KIND_SOCKET => S_IFSOCK | permissions,
+            KIND_FIFO => S_IFIFO | permissions,
             _ => S_IFREG | permissions,
         };
         // A set-group-ID parent passes on its group, and to a directory
@@ -563,6 +568,8 @@ unsafe fn write_dots(row: u64, parent: u32) {
 pub(crate) unsafe fn create_file(parent: u64, mode: u32) -> Result<u64, i64> {
     // SAFETY: forwarded caller contract.
     unsafe { create(parent, mode, KIND_REGULAR, &[]) }
+        // Open reaches this only for a dangling final symlink.
+        .map_err(|error| if error == EEXIST { ENOENT } else { error })
 }
 
 /// Create the file of a Unix socket and return its inode number. It lasts until
@@ -608,6 +615,32 @@ pub(crate) unsafe fn find_socket(name: &[u8]) -> Result<u32, i64> {
 pub(crate) unsafe fn mkdir(path: u64, dirfd: i32, mode: u32) -> Result<(), i64> {
     // SAFETY: resolve pins the parent and fills the private basename.
     unsafe { create(resolve(path, dirfd, NEW_NAME)?, mode, KIND_DIRECTORY, &[]) }.map(|_| ())
+}
+
+/// What `mknod` makes with this mode. Devices are in `/dev` already, and nobody may make
+/// more of them.
+pub(crate) fn new_kind(mode: u32) -> Result<u32, i64> {
+    match mode & S_IFMT {
+        0 | S_IFREG => Ok(KIND_REGULAR),
+        S_IFIFO => Ok(KIND_FIFO),
+        S_IFSOCK => Ok(KIND_SOCKET),
+        S_IFCHR | S_IFBLK | S_IFDIR => Err(EPERM),
+        _ => Err(EINVAL),
+    }
+}
+
+/// # Safety
+/// See the contract above.
+pub(crate) unsafe fn mknod(path: u64, dirfd: i32, mode: u32) -> Result<(), i64> {
+    let kind = new_kind(mode)?;
+    // SAFETY: resolve pins the parent and fills the private basename.
+    unsafe {
+        let parent = resolve(path, dirfd, NEW_NAME)?;
+        if trailing_slash() {
+            return Err(ENOENT);
+        }
+        create(parent, mode, kind, &[]).map(|_| ())
+    }
 }
 
 /// # Safety

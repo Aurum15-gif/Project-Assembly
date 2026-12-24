@@ -63,7 +63,7 @@ use super::{plan_query::kernel_user_range_writable, IrqFrame};
 pub fn kernel_user_read(frame: &mut IrqFrame) -> i64 {
     // Linux declares fd as an unsigned 32-bit argument.
     let descriptor = u64::from(frame.rdi as u32);
-    let state = fd_table::kernel_user_fd_state_impl(descriptor);
+    let state = super::named_pipes::end(fd_table::kernel_user_fd_state_impl(descriptor), fd_table::FD_PIPE_READ);
     let kind = match classify_descriptor(state) {
         Ok(kind) => kind,
         Err(error) => return error,
