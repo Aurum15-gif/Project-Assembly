@@ -3,7 +3,7 @@
 #define PROJECT_RUST_KERNEL_H
 
 /* Goes up with every change of the record. */
-#define KERNEL_VERSION 6
+#define KERNEL_VERSION 7
 
 struct caller {
     unsigned int process;
@@ -40,6 +40,41 @@ enum caching {
     UNCACHED,
     WRITE_COMBINING,
     CACHED,
+};
+
+/* Memory with real addresses in a row. */
+struct part {
+    unsigned long start;
+    unsigned long bytes;
+};
+
+/* As many parts as fit in 64 KiB. */
+#define MOST_PARTS 4094
+
+/*
+ * What a program gets that calls mmap. The kernel wants to know what lies from this offset
+ * on. If the driver has more than fits, the kernel asks again.
+ */
+struct mapping {
+    unsigned long offset;
+    /* The whole length of the mapping. */
+    unsigned long bytes;
+    enum caching caching;
+    /* Else it is memory that take_card_pages gave. It stays until no program maps it. */
+    unsigned int is_device;
+    unsigned int may_write;
+    unsigned int count;
+    struct part parts[MOST_PARTS];
+};
+
+/* What poll says about an open file. */
+enum news {
+    /* Everything was read. */
+    NO_NEWS,
+    /* Until all is read. */
+    NEWS,
+    /* Until a program has heard of it. */
+    NEWS_ONCE,
 };
 
 #define NEVER (~0ul)
@@ -100,6 +135,8 @@ struct kernel {
     long (*read_file)(long file, void *to, unsigned long count);
     /* The start is 0 if there is none. */
     void (*find_picture)(struct picture *picture);
+    /* There is news for those who wait for an open file, as the driver knows it. */
+    void (*tell)(void *file, enum news news);
 };
 
 enum {
@@ -116,6 +153,8 @@ enum {
     CALL_CONTROL,
     /* The schedule says that there is something to do. No program has asked for it. */
     CALL_WORK,
+    /* mmap; the argument is the address of struct mapping. */
+    CALL_MAP,
 };
 
 /* The number of the device file that stands for no single card. */

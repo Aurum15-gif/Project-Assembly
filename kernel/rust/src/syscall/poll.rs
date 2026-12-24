@@ -129,9 +129,6 @@ fn compute_revents(
 }
 
 /// The state of one descriptor.
-fn readiness(fd: i32, events: u16) -> u16 {
-    file_readiness(fd_table::kernel_user_fd_state_impl(fd as u64), events)
-}
 
 /// The state of the file that a descriptor state stands for.
 pub(super) fn file_readiness(state: u32, events: u16) -> u16 {
@@ -152,7 +149,10 @@ pub(super) fn file_readiness(state: u32, events: u16) -> u16 {
         return ready | if is_wrong { POLLERR } else { 0 };
     }
     if state & fd_table::FD_EVENT_FILE != 0 {
-        return if super::event_files::is_ready(state) { events & POLLIN } else { 0 };
+        // NVIDIA's driver calls its news urgent as well.
+        const POLLPRI: u16 = 2;
+        let answers = POLLIN | if super::event_files::driver_file(state).is_some() { POLLPRI } else { 0 };
+        return if super::event_files::is_ready(state) { events & answers } else { 0 };
     }
     let kind = state & fd_table::FD_TYPE_MASK;
     let index = fd_table::object_index(kind);
@@ -285,6 +285,9 @@ fn poll(fds: u64, nfds: u64, limit: Option<u64>) -> i64 {
         // SAFETY: revents is the 2-byte field at offset six in the validated row.
         unsafe { entry.wrapping_add(6).cast::<u16>().write_unaligned(revents) };
         ready_count += i64::from(revents != 0);
+        if revents != 0 {
+            super::event_files::was_reported(state);
+        }
     }
     if ready_count == 0 && wait(limit) {
         #[cfg(target_os = "none")]
@@ -337,7 +340,15 @@ pub(super) fn select(frame: &super::IrqFrame, unit: u64) -> i64 {
             *word = unsafe { ((*set + index as u64 * 8) as *const u64).read_unaligned() };
         }
     }
-    let ready = match select_ready(&mut words, count, readiness) {
+    let look = |fd, events| {
+        let state = fd_table::kernel_user_fd_state_impl(fd as u64);
+        let found = file_readiness(state, events);
+        if found & events != 0 {
+            super::event_files::was_reported(state);
+        }
+        found
+    };
+    let ready = match select_ready(&mut words, count, look) {
         Ok(ready) => ready,
         Err(error) => return error,
     };

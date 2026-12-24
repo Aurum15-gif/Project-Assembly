@@ -4,12 +4,11 @@
  */
 #include "system.h"
 
-#define PAGE 4096ul
-
 struct shared {
     char *start;
     unsigned long pages;
-    /* The core, and each program that has it in its memory. */
+    enum caching caching;
+    /* The core, and each open file that it can be mapped with. */
     unsigned long users;
 };
 
@@ -23,6 +22,34 @@ static enum caching caching_of(NvU32 kind)
     default:
         return UNCACHED;
     }
+}
+
+void use_shared(struct shared *shared)
+{
+    shared->users++;
+}
+
+void leave_shared(struct shared *shared)
+{
+    if (--shared->users == 0) {
+        kernel->return_pages(shared->start, shared->pages);
+        return_memory(shared);
+    }
+}
+
+unsigned long shared_pages(const struct shared *shared)
+{
+    return shared->pages;
+}
+
+unsigned long address_of(const struct shared *shared, unsigned long page)
+{
+    return kernel->find_physical(shared->start + page * PAGE);
+}
+
+enum caching shared_caching(const struct shared *shared)
+{
+    return shared->caching;
 }
 
 /* The kernel always clears it. */
@@ -41,22 +68,18 @@ NV_STATUS NV_API_CALL nv_alloc_pages(nv_state_t *nv, NvU32 count, NvU64 size, Nv
         return_memory(shared);
         return NV_ERR_NO_MEMORY;
     }
+    shared->caching = caching_of(kind);
     shared->pages = count;
     shared->users = 1;
     for (NvU32 page = 0; page < (in_a_row ? 1 : count); page++)
-        addresses[page] = kernel->find_physical(shared->start + page * PAGE);
+        addresses[page] = address_of(shared, page);
     *memory = shared;
     return NV_OK;
 }
 
 NV_STATUS NV_API_CALL nv_free_pages(nv_state_t *nv, NvU32 count, NvBool in_a_row, NvU32 kind, void *memory)
 {
-    struct shared *shared = memory;
-
-    if (--shared->users == 0) {
-        kernel->return_pages(shared->start, shared->pages);
-        return_memory(shared);
-    }
+    leave_shared(memory);
     return NV_OK;
 }
 

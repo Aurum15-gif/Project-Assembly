@@ -121,8 +121,19 @@ card (`start.c`). The card's own processor runs most of NVIDIA's driver. That fi
 computer's firmware is, so that it stays. The start is one call, so everything else in the computer
 waits until it is done, once. The card then runs until the computer is turned off, which spares programs later
 starts. If the start fails, opening the file fails with `EIO`, the log says why, and the next program tries again.
-Only `root` and its group can open the file while a request can still reach something from
-`absent.h`. Programs cannot wait for news from the driver yet.
+
+A program maps memory of the card, or memory that the card shares with it, in two steps (`map.c`). The core says for an open
+file what it stands for, and `mmap` of that file then puts those pages into the program's page
+tables, as long as the driver says and with the same caching as the driver's own view. From then on neither the kernel nor the
+driver has a part in the program's reads and writes. Shared memory stays until neither the
+driver nor a program has it. The kernel's own view of memory is cached, so it does not touch pages that are not.
+
+The driver tells the kernel when it has news for an open file, such as finished work of the card. That
+wakes programs that wait for it with `poll`, `select` or `epoll`, and a look at the file costs no call of the
+driver. News without content counts as read once a program has heard of it.
+
+Only `root` and its group can open the files while a request can still reach something from
+`absent.h`. The card cannot use a program's own memory yet.
 
 ## Tests
 

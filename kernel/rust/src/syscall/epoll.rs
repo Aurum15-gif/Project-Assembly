@@ -53,6 +53,8 @@ struct Watch {
 trait Files {
     fn ready(&self, file: u32, events: u16) -> u16;
     fn activity(&self, file: u32) -> u32;
+    /// The program hears that this file is ready.
+    fn was_reported(&self, _file: u32) {}
 }
 
 struct Epolls {
@@ -249,6 +251,7 @@ impl Epolls {
                     return Err(count);
                 }
                 count += 1;
+                files.was_reported(watch.file);
                 watch.last = now;
                 watch.seen = self.activity(watch.file, files);
                 if watch.events & ONE_SHOT != 0 {
@@ -420,6 +423,10 @@ pub(super) fn note(state: u32) {
 struct Open;
 
 impl Files for Open {
+    fn was_reported(&self, file: u32) {
+        super::event_files::was_reported(file);
+    }
+
     fn ready(&self, file: u32, events: u16) -> u16 {
         super::poll::file_readiness(file, events)
     }

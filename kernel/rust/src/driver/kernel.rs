@@ -8,6 +8,7 @@ use crate::pci_info::PciInfo;
 use crate::storage::pci_info_record;
 use crate::syscall::screen::Picture;
 use crate::mm::user_memory::kernel::{alias, with_current};
+use crate::mm::user_memory::{Access, CardMemory};
 use crate::serial::hardware::arch_serial_write_bytes;
 use core::arch::naked_asm;
 
@@ -20,7 +21,7 @@ const ENOMEM: i64 = -12;
 const EEXIST: i64 = -17;
 
 /// Goes up with every change of `Services`.
-const VERSION: u64 = 6;
+const VERSION: u64 = 7;
 /// The size of the bridge.
 const BRIDGE_PAGES: u64 = 16;
 const BRIDGE_BYTES: u64 = BRIDGE_PAGES * PAGE;
@@ -51,6 +52,7 @@ struct Services {
     find_path: u64,
     read_file: u64,
     find_picture: u64,
+    tell: u64,
 }
 
 /// What the kernel wants from the driver; also in drivers/kernel.h.
@@ -67,6 +69,21 @@ const OPEN: u32 = 1;
 const CLOSE: u32 = 2;
 const CONTROL: u32 = 3;
 const WORK: u32 = 4;
+const MAP: u32 = 5;
+
+/// What a program gets that maps the driver's file, before its parts, of which each has a real
+/// address and bytes; also in drivers/kernel.h.
+#[repr(C)]
+struct Mapping {
+    offset: u64,
+    bytes: u64,
+    caching: u32,
+    is_device: u32,
+    may_write: u32,
+    count: u32,
+}
+
+const MOST_PARTS: usize = (BRIDGE_BYTES as usize - size_of::<Mapping>()) / size_of::<[u64; 2]>();
 
 #[repr(C)]
 struct Caller {
@@ -95,7 +112,7 @@ static mut SERVICES: Services = Services {
     version: VERSION, print: 0, stop: 0, now: 0, take_pages: 0, return_pages: 0, random: 0, caller: 0,
     read_program: 0, write_program: 0, find_file: 0,
     find_card: 0, read_config: 0, write_config: 0, show_device: 0, take_card_pages: 0, find_physical: 0, schedule: 0,
-    find_path: 0, read_file: 0, find_picture: 0,
+    find_path: 0, read_file: 0, find_picture: 0, tell: 0,
 };
 
 unsafe extern "C" fn print(text: *const u8, length: u64) {
@@ -215,6 +232,10 @@ unsafe extern "C" fn write_program(to: u64, from: u64, count: u64) -> i64 {
 extern "C" fn find_file(descriptor: u32) -> u64 {
     let state = crate::syscall::fd_table::kernel_user_fd_state_impl(u64::from(descriptor));
     crate::syscall::event_files::driver_file(state).unwrap_or(0)
+}
+
+extern "C" fn tell(file: u64, news: u32) {
+    crate::syscall::event_files::tell_driver_file(file, news);
 }
 
 /// Find the file with the path in the bridge, and leave its size there. Runs outside of the
@@ -505,6 +526,55 @@ pub fn control(file: u64, number: u32, argument: u64) -> i64 {
     request(CONTROL, number, file, argument).err().unwrap_or(0)
 }
 
+/// Map what the driver has for its file over `bytes` from `start` on, where the program has
+/// a mapping of its own already.
+pub fn map(file: u64, start: u64, bytes: u64, access: Access) -> Result<(), i64> {
+    let mut offset = 0;
+    while offset < bytes {
+        offset += map_from(file, start, offset, bytes, access)?;
+    }
+    Ok(())
+}
+
+/// Whether the driver has as much for its file.
+pub fn can_map(file: u64, bytes: u64) -> Result<(), i64> {
+    ask_mapping(file, 0, bytes).map(|_| ())
+}
+
+/// Ask what lies from an offset on. The answer is in the bridge.
+fn ask_mapping(file: u64, offset: u64, bytes: u64) -> Result<(Mapping, &'static [[u64; 2]]), i64> {
+    // SAFETY: only the boot processor runs system calls, one at a time, and nothing else
+    // uses the bridge until the caller is done with the answer. All page tables have it, and
+    // the driver writes no more parts than fit.
+    unsafe {
+        let place = address!(BRIDGE, *const u64).read() as *mut Mapping;
+        if place.is_null() {
+            return Err(ENODEV);
+        }
+        place.write(Mapping { offset, bytes, caching: 0, is_device: 0, may_write: 0, count: 0 });
+        request(MAP, 0, file, place as u64)?;
+        let answer = place.read();
+        let count = (answer.count as usize).min(MOST_PARTS);
+        Ok((answer, core::slice::from_raw_parts(place.add(1).cast(), count)))
+    }
+}
+
+/// Map as much as one answer has, and return how much that was.
+fn map_from(file: u64, start: u64, offset: u64, bytes: u64, access: Access) -> Result<u64, i64> {
+    let (answer, parts) = ask_mapping(file, offset, bytes)?;
+    let kind = CardMemory {
+        is_device: answer.is_device != 0, caching: caching_bits(answer.caching), may_write: answer.may_write != 0,
+    };
+    let mut done = 0;
+    for &[physical, length] in parts {
+        let length = length.min(bytes - offset - done);
+        with_current(|space| space.map_card_memory(start + offset + done, physical, length, access, kind))
+            .map_err(|_| ENOMEM)?;
+        done += length;
+    }
+    if done == 0 { Err(EIO) } else { Ok(done) }
+}
+
 /// Let the driver do its own work, if it wants that now. Returns whether it did, as
 /// programs may have waited for that.
 pub fn work(now: u64) -> bool {
@@ -615,7 +685,7 @@ fn load_program(source: Source, program: &Program, bridge: u64) -> Result<(), i6
                 show_device: address!(fn show_device), take_card_pages: address!(fn take_card_pages),
                 find_physical: address!(fn find_physical), schedule: address!(SCHEDULE),
                 find_path: address!(fn find_path), read_file: address!(fn read_file),
-                find_picture: address!(fn find_picture),
+                find_picture: address!(fn find_picture), tell: address!(fn tell),
             });
             address!(BRIDGE, *mut u64).write(bridge);
             services as u64

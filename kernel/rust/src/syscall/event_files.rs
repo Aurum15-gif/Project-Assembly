@@ -140,7 +140,7 @@ enum Kind {
     Render,
     /// A device file of the graphics card's driver, by the driver's name for it, and the
     /// number of the device.
-    Driver(u64, u32),
+    Driver(DriverFile),
     /// The sound card, its speaker or its microphone, by its state among the devices.
     Sound(u32),
     /// The buffer for a picture with this number.
@@ -379,22 +379,60 @@ pub(super) fn is_render(state: u32) -> bool {
         && file(state).is_some_and(|file| matches!(file.kind, Kind::Render))
 }
 
+#[derive(Clone, Copy)]
+struct DriverFile {
+    name: u64,
+    number: u32,
+    /// There is news until all of it is read, or until a program has heard of it.
+    has_news: bool,
+    has_news_once: bool,
+}
+
+/// The driver has news for those who wait for its file, or all of it was read.
+#[cfg(target_os = "none")]
+pub(crate) fn tell_driver_file(name: u64, news: u32) {
+    for file in table() {
+        let Kind::Driver(driver) = &mut file.kind else { continue };
+        if driver.name != name || file.users == 0 {
+            continue;
+        }
+        match news {
+            0 => driver.has_news = false,
+            1 => driver.has_news = true,
+            _ => driver.has_news_once = true,
+        }
+        if news != 0 {
+            file.changes = file.changes.wrapping_add(1);
+            crate::process::kernel::note_change();
+        }
+    }
+}
+
+/// A program has heard that this file is ready.
+pub(super) fn was_reported(state: u32) {
+    if state & super::fd_table::FD_EVENT_FILE != 0 {
+        if let Some(Kind::Driver(driver)) = file(state).map(|file| &mut file.kind) {
+            driver.has_news_once = false;
+        }
+    }
+}
+
 /// What the graphics card's driver calls its open file behind a descriptor.
 pub(crate) fn driver_file(state: u32) -> Option<u64> {
-    driver_device(state).map(|(file, _)| file)
+    driver_device(state).map(|file| file.name)
 }
 
 /// The number of the driver's device behind a descriptor.
 pub(super) fn driver_number(state: u32) -> Option<u32> {
-    driver_device(state).map(|(_, number)| number)
+    driver_device(state).map(|file| file.number)
 }
 
-fn driver_device(state: u32) -> Option<(u64, u32)> {
+fn driver_device(state: u32) -> Option<DriverFile> {
     if state & super::fd_table::FD_EVENT_FILE == 0 {
         return None;
     }
     match file(state)?.kind {
-        Kind::Driver(file, number) => Some((file, number)),
+        Kind::Driver(file) => Some(file),
         _ => None,
     }
 }
@@ -696,7 +734,7 @@ pub(super) fn open_driver(number: u32, flags: u32) -> i64 {
             Ok(file) => file,
             Err(error) => return error,
         };
-        let fd = create(Kind::Driver(file, number), flags);
+        let fd = create(Kind::Driver(DriverFile { name: file, number, has_news: false, has_news_once: false }), flags);
         if fd < 0 {
             crate::driver::kernel::close(file);
         }
@@ -964,6 +1002,7 @@ pub(super) fn is_ready(state: u32) -> bool {
         Some(Kind::Screen) => {
             super::screen::kernel::card().has_event(super::fd_table::object_index(state))
         }
+        Some(Kind::Driver(driver)) => driver.has_news || driver.has_news_once,
         Some(Kind::Watcher(index)) => super::inotify::is_ready(index),
         Some(Kind::Process(process)) => process.has_ended(),
         // The card has finished all work on it.
@@ -1064,8 +1103,8 @@ pub(super) fn release(state: u32) {
             render().close(super::fd_table::object_index(state), &mut Hardware);
         }
         #[cfg(target_os = "none")]
-        if let Kind::Driver(file, _) = file.kind {
-            crate::driver::kernel::close(file);
+        if let Kind::Driver(file) = file.kind {
+            crate::driver::kernel::close(file.name);
         }
         #[cfg(target_os = "none")]
         if let Kind::Sound(node) = file.kind {
