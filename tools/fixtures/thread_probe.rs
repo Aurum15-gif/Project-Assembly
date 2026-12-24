@@ -1223,6 +1223,35 @@ fn check_driver() -> ! {
     require(call(MMAP, [0, 4096, 3, 1, file, 0]) == -22, 17);
     let mut waited = [file | 3 << 32];
     require(call(POLL, [waited.as_mut_ptr() as u64, 1, 0, 0, 0, 0]) == 0, 18);
+    // The driver takes the program's memory for a card before it finds out that there is none.
+    const TAKE_MEMORY: u64 = 0x4A;
+    const BAD_ADDRESS: u32 = 0x1E;
+    const ONLY_READS: u32 = 1 << 22;
+    const BYTES: u64 = 40 << 20;
+    let take = |place: u64, bytes: u64, rights: u32| {
+        let mut request = [0u32; 46];
+        (request[0], request[1], request[2], request[14]) = (client, 7, 27, rights);
+        (request[16], request[17]) = (place as u32, (place >> 32) as u32);
+        (request[18], request[19]) = ((bytes - 1) as u32, ((bytes - 1) >> 32) as u32);
+        require(ask_driver(file, TAKE_MEMORY, &mut request) == 0, 19);
+        request[5]
+    };
+    let own = call(MMAP, [0, BYTES, 3, 0x22, u64::MAX, 0]);
+    require(own > 0, 20);
+    let own = own as u64;
+    let last = (own + BYTES - 8) as *mut u64;
+    // SAFETY: the last word of the area that was just mapped.
+    unsafe { last.write_volatile(0x1234) };
+    for _ in 0..3 {
+        require(!matches!(take(own, BYTES, 0), 0 | BAD_ADDRESS), 21);
+    }
+    // SAFETY: as above.
+    require(unsafe { last.read_volatile() } == 0x1234, 22);
+    require(call(MPROTECT, [own + BYTES - 4096, 4096, 1, 0, 0, 0]) == 0, 23);
+    require(take(own, BYTES, 0) == BAD_ADDRESS, 24);
+    require(!matches!(take(own, BYTES, ONLY_READS), 0 | BAD_ADDRESS), 25);
+    require(call(MUNMAP, [own + 4096, 4096, 0, 0, 0, 0]) == 0, 26);
+    require(take(own, BYTES, ONLY_READS) == BAD_ADDRESS && take(own, 4096, 0) != BAD_ADDRESS, 27);
     // A client belongs to its file. Another one cannot use it, and it ends with its file.
     let second = call(OPEN, [path, 2, 0, 0, 0, 0]);
     require(second > 2, 13);

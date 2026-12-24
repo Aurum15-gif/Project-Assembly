@@ -55,6 +55,9 @@ const MARKS: u64 = NO_WRITE | BORROWED | FROM_FILE | SHARED | FOR_CARD;
 const IN_FILE: u64 = 1 << 53;
 /// The process may write to the page, but others may use the frame too.
 const COPY: u64 = 1 << 54;
+/// A card uses the frame, or did. No other process shares it, so that it is never replaced
+/// by a copy that the card does not know.
+const KEPT: u64 = 1 << 56;
 const NO_EXECUTE: u64 = 1 << 63;
 const FRAME: u64 = 0x000F_FFFF_FFFF_F000;
 
@@ -868,6 +871,40 @@ impl<M: Memory> AddressSpace<'_, M> {
         Ok(())
     }
 
+    /// Keep the frame of this page for a card, also when the process unmaps it, and return
+    /// where it is. A process that has the same contents until one side writes gets a copy.
+    pub fn keep_for_card(&mut self, address: u64, write: bool) -> Result<u64, Error> {
+        match self.provide(address, write, false) {
+            Outcome::Ready => {}
+            Outcome::Denied => return Err(Error::NotMapped),
+            _ => return Err(Error::NoMemory),
+        }
+        let page = address & !(PAGE - 1);
+        let Slot::Page(slot, entry) = self.slot(page) else { return Err(Error::NotMapped) };
+        // The contents of a file can move, and other memory of the card is no program's own.
+        if entry & (BORROWED | FOR_CARD) != 0 {
+            return Err(Error::NotMapped);
+        }
+        let mut frame = frame_of(entry);
+        if entry & (SHARED | KEPT) == 0 {
+            if self.pool.is_shared(frame) || self.pool.index(frame).is_none() {
+                let copy = self.pool.allocate().ok_or(Error::NoMemory)?;
+                self.memory.copy_frame(frame, copy);
+                self.pool.release(frame);
+                frame = copy;
+            }
+            self.replace(page, slot, leaf(frame, rights(entry), marks(entry) | KEPT));
+        }
+        if self.pool.share(frame) { Ok(frame) } else { Err(Error::NoMemory) }
+    }
+
+    /// The card does not use these frames any more.
+    pub fn leave_from_card(&mut self, frames: &[u64]) {
+        for &frame in frames {
+            self.pool.release(frame);
+        }
+    }
+
     /// Map zero pages; see `map_later`.
     pub fn map_zero(&mut self, start: u64, end: u64, access: Access) -> Result<(), Error> {
         self.map_later(start, end, access, None)
@@ -1049,8 +1086,8 @@ impl<M: Memory> AddressSpace<'_, M> {
                 return Err(Error::Denied);
             }
             let slot = self.slot_or_create(page)?;
-            let mut new = leaf(entry & FRAME, access, marks(entry) | entry & IN_FILE);
-            if access.write && entry & SHARED == 0 && self.pool.is_shared(frame_of(entry)) {
+            let mut new = leaf(entry & FRAME, access, marks(entry) | entry & (IN_FILE | KEPT));
+            if access.write && entry & (SHARED | KEPT) == 0 && self.pool.is_shared(frame_of(entry)) {
                 new = new & !WRITE | COPY;
             }
             self.replace(page, slot, new);
@@ -1254,7 +1291,7 @@ impl<M: Memory> AddressSpace<'_, M> {
         if level == 1 && entry & SHARED != 0 {
             return if self.pool.share(from) { Ok(entry) } else { Err(Error::NoMemory) };
         }
-        if level == 1 && self.pool.share(from) {
+        if level == 1 && entry & KEPT == 0 && self.pool.share(from) {
             return Ok(if entry & WRITE != 0 { entry & !WRITE | COPY } else { entry });
         }
         let to = if level == 1 {
@@ -1264,7 +1301,7 @@ impl<M: Memory> AddressSpace<'_, M> {
         } else {
             self.copy_table(from, level - 1)?
         };
-        Ok(entry & !FRAME | to)
+        Ok(entry & !(FRAME | if level == 1 { KEPT } else { 0 }) | to)
     }
 
     /// A new root with the kernel's mappings and an empty user part.
@@ -2410,6 +2447,53 @@ pub(crate) mod tests {
         assert_ne!(space.new_row(2), Some(row));
         space.free(child);
         assert_eq!(space.pool.free, free - 2);
+    }
+
+    #[test]
+    fn a_card_and_its_program_use_the_same_frame_until_the_card_leaves_it() {
+        let mut pool = pool();
+        let mut space = space(&mut pool);
+        space.map_zero(AT, AT + 4 * PAGE, RW).unwrap();
+        space.protect(AT + 2 * PAGE, AT + 3 * PAGE, R).unwrap();
+        // Another process has the same contents before the card comes.
+        let other = space.duplicate().unwrap();
+        let free = space.pool.free;
+        let before = frame_of(entry(&space, AT));
+        let kept = [AT, AT + PAGE].map(|page| space.keep_for_card(page + 5, true).unwrap());
+        assert_eq!(kept[0], frame_of(entry(&space, AT)));
+        assert_ne!(kept[0], before);
+        // Even without writing, it does not share the frame with the other process.
+        let read = space.keep_for_card(AT + 2 * PAGE, false).unwrap();
+        assert_eq!(entry(&space, AT + 2 * PAGE) & (FRAME | WRITE), read);
+        assert_eq!(space.keep_for_card(AT + 2 * PAGE, true), Err(Error::NotMapped));
+        assert_eq!(space.keep_for_card(AT + 9 * PAGE, false), Err(Error::NotMapped));
+        assert_eq!(space.pool.free, free - 3);
+
+        // Other rights and a new process change nothing for the card.
+        space.protect(AT, AT + PAGE, R).unwrap();
+        space.protect(AT, AT + PAGE, RW).unwrap();
+        let child = space.duplicate().unwrap();
+        assert_eq!(space.provide(AT, true, false), Outcome::Ready);
+        assert_eq!(entry(&space, AT) & (FRAME | WRITE), kept[0] | WRITE);
+        let parent = core::mem::replace(&mut space.root, child);
+        assert_ne!(frame_of(entry(&space, AT)), kept[0]);
+        assert_eq!(entry(&space, AT) & (KEPT | WRITE), WRITE);
+        space.root = parent;
+        space.free(child);
+        // It can use a page twice.
+        assert_eq!(space.keep_for_card(AT, true), Ok(kept[0]));
+        space.leave_from_card(&[kept[0]]);
+
+        // The program unmaps one and forgets the contents of another. The card still has both.
+        space.unmap(AT, AT + PAGE).unwrap();
+        assert!(space.discard(AT + PAGE, AT + 2 * PAGE));
+        assert_eq!(space.provide(AT + PAGE, true, false), Outcome::Ready);
+        assert_ne!(frame_of(entry(&space, AT + PAGE)), kept[1]);
+        let free = space.pool.free;
+        space.leave_from_card(&[kept[0], kept[1], read]);
+        assert_eq!(space.pool.free, free + 2);
+        assert_eq!(frame_of(entry(&space, AT + 2 * PAGE)), read);
+        space.free(other);
     }
 
     #[test]

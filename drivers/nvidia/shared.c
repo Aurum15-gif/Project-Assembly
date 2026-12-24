@@ -5,8 +5,11 @@
 #include "system.h"
 
 struct shared {
+    /* Where the driver sees it, or NULL if it is a program's own memory. */
     char *start;
     unsigned long pages;
+    /* The real address of each page of a program. */
+    unsigned long *addresses;
     enum caching caching;
     /* The core, and each open file that it can be mapped with. */
     unsigned long users;
@@ -32,7 +35,12 @@ void use_shared(struct shared *shared)
 void leave_shared(struct shared *shared)
 {
     if (--shared->users == 0) {
-        kernel->return_pages(shared->start, shared->pages);
+        if (shared->addresses) {
+            kernel->leave_pages(shared->addresses, shared->pages);
+            return_memory(shared->addresses);
+        } else {
+            kernel->return_pages(shared->start, shared->pages);
+        }
         return_memory(shared);
     }
 }
@@ -44,7 +52,7 @@ unsigned long shared_pages(const struct shared *shared)
 
 unsigned long address_of(const struct shared *shared, unsigned long page)
 {
-    return kernel->find_physical(shared->start + page * PAGE);
+    return shared->addresses ? shared->addresses[page] : kernel->find_physical(shared->start + page * PAGE);
 }
 
 enum caching shared_caching(const struct shared *shared)
@@ -70,6 +78,7 @@ NV_STATUS NV_API_CALL nv_alloc_pages(nv_state_t *nv, NvU32 count, NvU64 size, Nv
     }
     shared->caching = caching_of(kind);
     shared->pages = count;
+    shared->addresses = NULL;
     shared->users = 1;
     for (NvU32 page = 0; page < (in_a_row ? 1 : count); page++)
         addresses[page] = address_of(shared, page);
@@ -88,12 +97,69 @@ void *NV_API_CALL nv_alloc_kernel_mapping(nv_state_t *nv, void *memory, NvU64 pa
     struct shared *shared = memory;
 
     *mapping = NULL;
-    if (page >= shared->pages || bytes > (shared->pages - page) * PAGE - offset)
+    if (!shared->start || page >= shared->pages || bytes > (shared->pages - page) * PAGE - offset)
         return NULL;
     return shared->start + page * PAGE + offset;
 }
 
 void NV_API_CALL nv_free_kernel_mapping(nv_state_t *nv, void *memory, void *address, void *mapping) { }
+
+/* Let the card use a program's own memory, which stays where it is until os_unlock_user_pages. */
+NV_STATUS NV_API_CALL os_lock_user_pages(void *start, NvU64 count, void **memory, NvU32 flags)
+{
+    struct shared *shared;
+    long result;
+
+    if (count == 0 || count > NV_U64_MAX / PAGE)
+        return NV_ERR_INVALID_ADDRESS;
+    shared = take_memory(sizeof(*shared));
+    if (!shared)
+        return NV_ERR_NO_MEMORY;
+    shared->start = NULL;
+    shared->pages = count;
+    shared->caching = CACHED;
+    shared->users = 1;
+    shared->addresses = take_memory(count * sizeof(*shared->addresses));
+    if (!shared->addresses) {
+        return_memory(shared);
+        return NV_ERR_NO_MEMORY;
+    }
+    result = kernel->keep_pages((unsigned long)start, count, FLD_TEST_DRF(_LOCK_USER_PAGES, _FLAGS, _WRITE, _YES, flags),
+                                shared->addresses);
+    if (result != 0) {
+        return_memory(shared->addresses);
+        return_memory(shared);
+        return result == -14 /* EFAULT */ ? NV_ERR_INVALID_ADDRESS : NV_ERR_NO_MEMORY;
+    }
+    *memory = shared;
+    return NV_OK;
+}
+
+NV_STATUS NV_API_CALL os_unlock_user_pages(NvU64 count, void *memory, NvU32 flags)
+{
+    leave_shared(memory);
+    return NV_OK;
+}
+
+NV_STATUS NV_API_CALL nv_register_user_pages(nv_state_t *nv, NvU64 count, NvU64 *addresses, void *import, void **memory,
+                                             NvBool unencrypted)
+{
+    struct shared *shared = *memory;
+
+    if (count > shared->pages)
+        return NV_ERR_INVALID_ARGUMENT;
+    for (NvU64 page = 0; page < count; page++)
+        addresses[page] = address_of(shared, page);
+    return NV_OK;
+}
+
+void NV_API_CALL nv_unregister_user_pages(nv_state_t *nv, NvU64 count, void **import, void **memory) { }
+
+/* No program has registers of another device that the card could use. */
+NV_STATUS NV_API_CALL os_lookup_user_io_memory(void *start, NvU64 count, NvU64 **addresses)
+{
+    return NV_ERR_INVALID_ADDRESS;
+}
 
 /* Nothing translates addresses between the card and memory, and x86 keeps both alike. */
 

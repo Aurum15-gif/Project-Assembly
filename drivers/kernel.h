@@ -3,7 +3,7 @@
 #define PROJECT_RUST_KERNEL_H
 
 /* Goes up with every change of the record. */
-#define KERNEL_VERSION 7
+#define KERNEL_VERSION 8
 
 struct caller {
     unsigned int process;
@@ -137,6 +137,13 @@ struct kernel {
     void (*find_picture)(struct picture *picture);
     /* There is news for those who wait for an open file, as the driver knows it. */
     void (*tell)(void *file, enum news news);
+    /*
+     * Keep the pages of the running program from this address on for a card, and store their
+     * real addresses. They stay where they are, even if the program unmaps them, until
+     * leave_pages gets the same list. If this fails, no page is kept.
+     */
+    long (*keep_pages)(unsigned long program, unsigned long count, int may_write, unsigned long *addresses);
+    void (*leave_pages)(const unsigned long *addresses, unsigned long count);
 };
 
 enum {
