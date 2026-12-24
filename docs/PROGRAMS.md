@@ -101,7 +101,9 @@ computer this way from the programs that show pages.
   stores the numbers of the whole computer.
 - `CLONE_NEWNET` gives an empty network: connecting and sending fail with `ENETUNREACH`,
   and ports and abstract socket names are its own. Sockets that were open before, or
-  that another program hands over, still belong to their first network.
+  that another program hands over, still belong to their first network. Giving its loopback an
+  address through netlink is not supported, so `bwrap --unshare-net` fails.
+- `CLONE_NEWNS` gives an own view of the files; see below.
 - `CLONE_NEWIPC` changes nothing but the number, because there are no System V objects.
 - `CLONE_NEWPID` hides all processes outside (`process/spaces.rs`). With `clone` it is for
   the new process, with `unshare` for the ones that the caller starts next. The first of
@@ -118,9 +120,36 @@ there in `SO_PEERCRED` and `SCM_CREDENTIALS`. There can be 64 such namespaces, 3
 in each other.
 
 `/proc/PID/ns` shows which processes share a namespace. Not supported: joining one with
-`setns`, private mounts, host names, clocks and control groups (`EINVAL`), and `unshare`
+`setns`, host names, clocks and control groups (`EINVAL`), and `unshare`
 of a namespace by a process with several threads. There can be 128 namespaces of users,
 and a map has at most 5 lines.
+
+## Private views of the files
+
+With `CLONE_NEWNS` a process gets a copy of the list of mounts, which it can change without
+others noticing (`kernel/rust/src/mounts.rs`, `kernel/rust/src/syscall/view.rs`). `bwrap`
+builds its containers this way. It needs the right `CAP_SYS_ADMIN`, which every user has in its
+own `CLONE_NEWUSER`. The programs outside have no such list. The disk is their root, `/proc`,
+`/sys` and `/dev` are always there, and `mount` fails with `EPERM`. Their paths cost one comparison
+more.
+
+- `mount` shows a file or directory at a second place (`MS_BIND`), moves a mount, changes its
+  rules, or mounts a `tmpfs`, `proc` or `sysfs`. A `tmpfs` exists only in memory, among the
+  files that are not saved. Its only option is `mode`.
+- `MS_RDONLY` is kept to. `nosuid`, `nodev` and `noexec` are only shown.
+- `umount2` takes a mount away, and with `MNT_DETACH` those on it too. `pivot_root` changes the
+  root of all processes with the view that were at the old one.
+- With new users, the mounts from before cannot be taken away one by one or get
+  weaker rules, as they may hide something.
+- What has something mounted on it cannot be removed or renamed (`EBUSY`).
+
+All views together have at most 512 mounts, and one ends with its last process. A file does not
+know through which mount it was opened: its rules and its path are those of the nearest mount
+above it. If two show the same directory, that is the outer one, or the later one if neither
+is below the other. `mounts` and `mountinfo` in `/proc`
+are always about the process that reads them. `stat` and `statfs` do not tell mounts apart.
+Not supported: other file systems such as `devpts`, `mqueue` and `overlay` (`ENODEV`), and passing
+changes on to other views; the flags for that are accepted.
 
 ## Where things are
 

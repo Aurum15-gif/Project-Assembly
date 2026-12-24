@@ -14,7 +14,7 @@ use super::proc_files;
 use super::places::{self, Place};
 use super::sound::Way;
 use super::{event_files, plan_query};
-use crate::namespaces::{self, Network};
+use crate::namespaces::{self, Network, NOBODY};
 use crate::pci_info::{PciGraphics, PciIdentity, PciRegisters};
 
 const ENOENT: i64 = -2;
@@ -128,7 +128,7 @@ const fn link(row: usize) -> Body {
 }
 
 // The rows that other rows name.
-const ROOT: usize = 0;
+pub(super) const ROOT: usize = 0;
 const BUS: usize = 1;
 const BUS_PLATFORM: usize = 2;
 const BUS_PLATFORM_DEVICES: usize = 3;
@@ -169,7 +169,7 @@ const MICROPHONE_MINOR: u8 = 24;
 /// `/proc/sys`.
 const PROC_SYS: usize = MICROPHONE + 8;
 /// The rows of the graphics card that draws for programs. All are there only with it.
-const BUS_PCI: usize = PROC_SYS + 6;
+const BUS_PCI: usize = PROC_SYS + 9;
 const PCI: usize = BUS_PCI + 2;
 const GRAPHICS: usize = BUS_PCI + 3;
 const RENDER: usize = BUS_PCI + 5;
@@ -279,6 +279,10 @@ const fn table() -> [Item; ITEMS] {
     items[next + 2] = item(next + 1, b"max_user_watches", File(Text::Limit(inotify::WATCHES as u32)));
     items[next + 3] = item(next + 1, b"max_user_instances", File(Text::Limit(inotify::INSTANCES as u32)));
     items[next + 4] = item(next + 1, b"max_queued_events", File(Text::Limit(inotify::MOST_EVENTS as u32)));
+    // Who has the files whose owners have no number in a namespace.
+    items[next + 5] = item(PROC_SYS, b"kernel", Directory);
+    items[next + 6] = item(next + 5, b"overflowuid", File(Text::Limit(NOBODY)));
+    items[next + 7] = item(next + 5, b"overflowgid", File(Text::Limit(NOBODY)));
 
     // The name of the card is its place on the bus, which only the running computer knows.
     items[BUS_PCI] = item(BUS, b"pci", Directory);
@@ -843,6 +847,16 @@ fn walk_below(
     Some(Ok(row))
 }
 
+/// What has this name in a directory, for `view`.
+pub fn step(directory: usize, name: &[u8], follow: bool) -> Result<usize, i64> {
+    walk(directory, name, follow, is_there).unwrap_or(Err(ENOENT))
+}
+
+/// The directory that a row is in, unless it is `/sys` or `/proc`.
+pub fn above(row: usize) -> Option<usize> {
+    (row != ROOT && row != proc_files::TOP).then(|| parent(row))
+}
+
 /// The row where a path starts that begins with `sys` or `proc`, and the rest of
 /// the path.
 fn start(mut path: &[u8]) -> Option<(usize, &[u8])> {
@@ -933,6 +947,12 @@ pub fn named(path: &[u8]) -> Option<Result<usize, i64>> {
 /// The row that a path of the caller names. `None` if the path does not lead to
 /// `/sys` or `/proc`, so that the disk has to look for it.
 pub fn lookup(dirfd: i32, path: u64, follow: bool) -> Option<Result<usize, i64>> {
+    if super::view::is_private() {
+        return match super::view::lookup(dirfd, path, u32::from(follow)) {
+            Ok(Place::System(row)) => Some(Ok(row)),
+            _ => None,
+        };
+    }
     let mut bytes = [0u8; LONGEST];
     let mut readable = 0;
     let mut start = None;

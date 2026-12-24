@@ -762,11 +762,13 @@ fn parked_directories() -> impl Iterator<Item = u64> {
     core::iter::empty()
 }
 
-/// The working and root directories of all processes. Not all are rows.
+/// The working and root directories of all processes, and the places of mounts. Not
+/// all are rows.
 fn held_directories() -> impl Iterator<Item = u64> {
     let own = [address!(kernel_user_cwd_node, *const u64), address!(kernel_user_root_node, *const u64)];
     // SAFETY: the running process's own words.
     own.into_iter().map(|word| unsafe { word.read_volatile() }).chain(parked_directories())
+        .chain(crate::syscall::view::held())
 }
 
 /// Select a stable slot without clearing its metadata or moving its backing.

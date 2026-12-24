@@ -156,7 +156,10 @@ pub(super) fn scan_user_path(path: u64) -> i64 {
     )
 }
 
-pub extern "sysv64" fn kernel_user_pivot_root(new_root: u64, _put_old: u64) -> i64 {
+pub extern "sysv64" fn kernel_user_pivot_root(new_root: u64, put_old: u64) -> i64 {
+    if super::view::is_private() {
+        return super::view::pivot(new_root, put_old).err().unwrap_or(0);
+    }
     capability_path_result(
         current_effective_capabilities(),
         CAP_SYS_ADMIN,
@@ -166,6 +169,9 @@ pub extern "sysv64" fn kernel_user_pivot_root(new_root: u64, _put_old: u64) -> i
 }
 
 pub extern "sysv64" fn kernel_user_umount2(target: u64, flags: u64) -> i64 {
+    if super::view::is_private() && flags & !UMOUNT_FLAGS == 0 {
+        return super::view::unmount(target, flags).err().unwrap_or(0);
+    }
     umount2_result(
         flags,
         current_effective_capabilities(),

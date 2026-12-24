@@ -482,6 +482,19 @@ impl Table {
         self.used().iter().any(|process| process.exists() && process.namespaces.users == users)
     }
 
+    /// The other processes with the view of the files of the running one.
+    pub fn viewers(&mut self) -> impl Iterator<Item = &mut Process> {
+        let Process { pid, namespaces, .. } = self.current();
+        self.used_mut().iter_mut().filter(move |process| {
+            process.alive() && process.pid != pid && process.namespaces.mounts == namespaces.mounts
+        })
+    }
+
+    /// Whether a living process has this view of the files.
+    pub fn uses_view(&self, mounts: u32) -> bool {
+        self.used().iter().any(|process| process.alive() && process.namespaces.mounts.number == mounts)
+    }
+
     /// Whether another process still uses this memory.
     pub fn memory_in_use(&self, root: u64) -> bool {
         let own = self.current().pid;

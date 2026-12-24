@@ -125,6 +125,7 @@ pub extern "sysv64" fn kernel_user_process_reset() {
         fd += 1;
     }
 
+    super::view::reset();
     super::membarrier::reset();
     super::brk::reset();
     if let Some((start, length)) = process_state_range() {

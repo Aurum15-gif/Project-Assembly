@@ -31,7 +31,7 @@ CONTENT="$WORK/root"
 FROM="[check-valid-until=no signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] $SNAPSHOT"
 export SOURCE_DATE_EPOCH=1736899200
 mmdebstrap --mode=root --architectures=amd64 --variant=minbase \
-    --include=sysvinit-core,login,passwd,util-linux,libpam-modules,udev,weston,mesa-vulkan-drivers,vulkan-tools,firefox-esr,chromium,alsa-utils,dbus-daemon,pipewire,pipewire-pulse,wireplumber,libpulse0,libatomic1,libnotify4,libsecret-1-0,curl,ca-certificates,openssl \
+    --include=sysvinit-core,login,passwd,util-linux,libpam-modules,udev,weston,mesa-vulkan-drivers,vulkan-tools,firefox-esr,chromium,bubblewrap,alsa-utils,dbus-daemon,pipewire,pipewire-pulse,wireplumber,libpulse0,libatomic1,libnotify4,libsecret-1-0,curl,ca-certificates,openssl \
     --aptopt='Acquire::Check-Valid-Until "false"' \
     --setup-hook='printf "Package: src:mesa src:libdrm\nPin: release n=bookworm-backports\nPin-Priority: 500\n" > "$1/etc/apt/preferences.d/mesa"' \
     bookworm "$CONTENT" "deb $FROM bookworm main" "deb $FROM bookworm-backports main"
@@ -161,6 +161,14 @@ for status in $(grep -ls '^Seccomp:.2$' /proc/[0-9]*/status); do
 done
 # The browser in Discord also hides the other processes.
 test "$(unshare --user --pid --fork sh -c 'echo $$ $PPID')" = '1 0' || { echo "processes are not hidden"; hidden=1; }
+# Steam starts games with bwrap, in a container with other files.
+seen=$(bwrap --unshare-user --unshare-pid --ro-bind / / --dev-bind /dev /dev --proc /proc --tmpfs /tmp \
+    --bind ~ /mnt --remount-ro /mnt --symlink usr/bin /tmp/link sh -c '
+    touch ~/no 2>/dev/null || touch /mnt/no 2>/dev/null || echo kept
+    test -d /mnt/.. && test -r /proc/self/status && echo > /dev/null && ls /tmp; readlink /tmp/link')
+test "$seen" = 'kept
+link
+usr/bin' && test ! -e /tmp/link || { echo "wrong container: $seen"; hidden=1; }
 exit $hidden
 SANDBOX
 # Chromium loads a page without a window, and prints what its script made of it. Its

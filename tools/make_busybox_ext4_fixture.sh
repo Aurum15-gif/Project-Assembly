@@ -270,6 +270,14 @@ test "$(/bin/busybox tr '\t\n' '  ' < /seen)" = "$seen" || { echo "wrong events:
 /bin/busybox mkdir /dev && echo text > /dev/file || exit 78
 case " $(list /dev) " in *' console dri file full input null '*) ;; *) echo "wrong /dev: $(list /dev)"; exit 79 ;; esac
 /bin/busybox rm /dev/file && /bin/busybox rmdir /dev || exit 80
+# A container: its own view of the files, which nobody else sees.
+/bin/busybox mkdir /proc /sys /dev /base || exit 144
+/bin/busybox unshare -m /bin/busybox sh /tests/container
+code=$?
+test $code -eq 0 || { echo "container check $code failed"; exit 145; }
+test -z "$(list /base)" && test -e /tests/container && test ! -e /bin/new || exit 146
+/bin/busybox grep -q '^/dev/root / ext4 ' /proc/mounts || exit 147
+/bin/busybox rmdir /proc /sys /dev /base || exit 148
 # Input: the test presses the A key, whose number is 30.
 test -c /dev/input/event1 && test ! -e /dev/input/event2 || exit 70
 exec 3</dev/input/event0 || exit 71
@@ -279,6 +287,41 @@ test "$*" = '1 30 1 0' || { echo "wrong key event: $*"; exit 72; }
 exec 3<&-
 echo PA_BUSYBOX_SCRIPT_DONE
 SCRIPT
+cat > "$CONTENT/tests/container" <<'CONTAINER'
+b=/bin/busybox
+own=$($b readlink /proc/self/ns/mnt)
+test "$own" != 'mnt:[4026531832]' || exit 1
+$b mount -t tmpfs -o nodev,mode=755 tmpfs /base || exit 2
+cd /base && $b mkdir new old new/bin new/dev new/proc new/sys new/tmp || exit 3
+$b mount -o bind new new || exit 4
+$b pivot_root /base old && cd / || exit 5
+b=/old/bin/busybox
+$b mount -o bind /old/bin new/bin || exit 6
+$b mount -o remount,bind,ro none new/bin || exit 7
+$b mount -o bind /old/dev new/dev || exit 8
+$b mount -t proc proc new/proc || exit 9
+$b mount -t sysfs sysfs new/sys || exit 10
+$b mount -t tmpfs tmpfs new/tmp || exit 11
+$b umount /old 2>/old/dev/null && exit 12
+$b umount -l /old || exit 13
+exec /new/bin/busybox sh -c '
+    b=/bin/busybox
+    cd /new && /new$b pivot_root . . && $b umount -l . || exit 20
+    cd / && test "$($b pwd -P; $b ls | $b tr "\\n" " ")" = "/
+bin dev proc sys tmp " || exit 21
+    (echo x > /bin/new) 2>/dev/null && exit 22
+    echo x > /tmp/a && $b cat /tmp/a > /dev/null || exit 23
+    test -d /proc/self/fd && test "$($b cat /sys/class/input/event0/device/name)" = "USB keyboard" || exit 24
+    test "$(cd /tmp && $b readlink /proc/self/cwd)" = /tmp || exit 25
+    test "$($b cut -d " " -f 1-4 /proc/self/mounts)" = "tmpfs / tmpfs rw,nodev,relatime
+/dev/root /bin ext4 ro,relatime
+devtmpfs /dev devtmpfs rw,relatime
+proc /proc proc rw,relatime
+sysfs /sys sysfs rw,relatime
+tmpfs /tmp tmpfs rw,relatime" || { $b cat /proc/self/mountinfo; exit 26; }
+    $b grep -q " 0:0 /bin /bin ro,relatime - ext4 /dev/root rw$" /proc/self/mountinfo || exit 27
+'
+CONTAINER
 cat > "$CONTENT/tests/child.sh" <<'SCRIPT'
 #!/bin/sh -e
 test "$0" = /tests/child.sh
@@ -291,7 +334,7 @@ ln -s tests/busybox.sh "$CONTENT/init"
 touch -h -d @1700000000 "$CONTENT/init"
 touch -d @1700000000 "$CONTENT/hello.txt" "$CONTENT/bin/busybox" \
     "$CONTENT/tests/busybox.sh" "$CONTENT/tests/child.sh" "$CONTENT/tests/fault" \
-    "$CONTENT/tests/thread" "$CONTENT/tests/nvidia.ko" \
+    "$CONTENT/tests/thread" "$CONTENT/tests/nvidia.ko" "$CONTENT/tests/container" \
     "$CONTENT/bin" "$CONTENT/tests" "$CONTENT"
 
 mkdir -p "$(dirname "$IMAGE")"
@@ -304,7 +347,7 @@ mkfs.ext4 -q -F -b 4096 -L PA-STAGE5 \
 
 # mkfs.ext4 -d copies the build user's uid/gid and wall-clock ctime.
 # Set ownership inside the disposable image, including the symlink itself.
-for path in /hello.txt /bin/busybox /bin/sh /tests/busybox.sh /tests/child.sh /tests/fault /tests/thread /tests/nvidia.ko /init /bin /tests; do
+for path in /hello.txt /bin/busybox /bin/sh /tests/busybox.sh /tests/child.sh /tests/fault /tests/thread /tests/nvidia.ko /tests/container /init /bin /tests; do
     for field in "uid 0" "gid 0" "ctime 20231114221320"; do
         debugfs -w -R "set_inode_field $path $field" \
             "$WORK/nvme-ext4-busybox.img" >/dev/null 2>&1

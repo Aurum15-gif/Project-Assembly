@@ -839,6 +839,17 @@ def _await_fatal_line(serial_log: Path, seconds: float = 1.0) -> None:
         time.sleep(0.01)
 
 
+def _await_picture(picture: Path, seconds: float = 5.0) -> None:
+    """Let QEMU finish the picture, as it may be stopped right afterwards."""
+    deadline = time.monotonic() + seconds
+    size = 0
+    while time.monotonic() < deadline:
+        before, size = size, picture.stat().st_size if picture.exists() else 0
+        if size == before != 0:
+            return
+        time.sleep(0.05)
+
+
 def run_boot_test(
     *,
     qemu: str,
@@ -947,10 +958,13 @@ def run_boot_test(
                         output = _read_log(serial_log)
                         if key_press is not None and key_press[0] in output:
                             if screenshot is not None:
+                                screenshot.unlink(missing_ok=True)
                                 process.stdin.write(f"screendump {screenshot.resolve()}\n".encode())
                             process.stdin.write(f"sendkey {key_press[1]}\n".encode())
                             process.stdin.flush()
                             key_press = None
+                            if screenshot is not None:
+                                _await_picture(screenshot)
                         classification = classify_serial_output(output, microphone)
                         if classification == "FATAL":
                             _await_fatal_line(serial_log)

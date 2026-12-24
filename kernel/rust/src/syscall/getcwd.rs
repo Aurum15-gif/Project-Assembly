@@ -176,7 +176,7 @@ fn kernel_row_info(row: u64) -> Option<RowInfo> {
     Some(RowInfo { inode, nlink, parent })
 }
 
-fn kernel_canonical_name(row: u64, output: &mut [u8; NAME_MAX]) -> Option<usize> {
+pub(super) fn name_of(row: u64, output: &mut [u8; NAME_MAX]) -> Option<usize> {
     // SAFETY: this validates the row and returns a record in the pinned parent view.
     let record = unsafe { ext4_user_canonical_entry(row) };
     if record == 0 {
@@ -200,11 +200,14 @@ fn kernel_canonical_name(row: u64, output: &mut [u8; NAME_MAX]) -> Option<usize>
 /// outside. `None` if its name is gone.
 #[cfg(target_os = "none")]
 pub(super) fn path_of(row: u64, path: &mut [u8; PATH_MAX]) -> Option<&[u8]> {
+    if super::view::is_private() {
+        return super::view::path_of(Place::Disk(row), path).map(|(path, _)| path);
+    }
     let root = match places::root() {
         Place::Disk(row) => row,
         _ => NOWHERE,
     };
-    let Built { start, length, .. } = build_path(row, root, path, kernel_row_info, kernel_canonical_name).ok()?;
+    let Built { start, length, .. } = build_path(row, root, path, kernel_row_info, name_of).ok()?;
     path.get(start..start.checked_add(length)?.checked_sub(1)?)
 }
 
@@ -229,8 +232,34 @@ fn give(output: u64, size: u64, path: &[u8]) -> i64 {
     path.len() as i64
 }
 
+/// `getcwd` in a private view.
+fn own_path(output: u64, size: u64) -> i64 {
+    let mut path = [0; PATH_MAX];
+    let Some((text, is_inside)) = super::view::path_of(places::current(), &mut path) else { return ENOENT };
+    let length = text.len();
+    let before = if is_inside { &[][..] } else { OUTSIDE };
+    // The path is at the end. Make room for its end mark and what comes before it.
+    let Some(start) = (PATH_MAX - 1).checked_sub(before.len() + length) else { return ENAMETOOLONG };
+    for place in 0..length {
+        let byte = path.get(PATH_MAX - length + place).copied().unwrap_or(0);
+        if let Some(slot) = path.get_mut(start + before.len() + place) {
+            *slot = byte;
+        }
+    }
+    for (slot, byte) in path.iter_mut().skip(start).zip(before) {
+        *slot = *byte;
+    }
+    if let Some(last) = path.last_mut() {
+        *last = 0;
+    }
+    give(output, size, path.get(start..).unwrap_or(&[]))
+}
+
 /// Linux getcwd(2), returning the path length including its terminating NUL.
 pub extern "sysv64" fn kernel_user_getcwd(output: u64, size: u64) -> i64 {
+    if super::view::is_private() {
+        return own_path(output, size);
+    }
     let cwd = match places::current() {
         Place::Disk(row) => row,
         place => {
@@ -254,7 +283,7 @@ pub extern "sysv64" fn kernel_user_getcwd(output: u64, size: u64) -> i64 {
         cwd,
         root,
         kernel_row_info,
-        kernel_canonical_name,
+        name_of,
         |address, length| {
             kernel_user_range_writable(address, length) != 0
         },

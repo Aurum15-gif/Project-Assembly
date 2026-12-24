@@ -5,13 +5,14 @@
 //! directory and symlink reads use the serialized ext4 scratch page.
 
 use super::ext4_original::{Platform, SYMLINK_VALID};
+use crate::mm::user_memory::FileSet;
 use super::ext4_reference::NamespacePlatform;
 use super::ext4_rows::{
     self, node, KIND_DIRECTORY, KIND_SYMLINK, MAX_NODES, NODE_SIZE,
     NAMESPACE_COUNT, NAMESPACE_NODES,
 };
 
-pub(super) const PATH_MAX: usize = 4096;
+pub(crate) const PATH_MAX: usize = 4096;
 pub(super) const NAME_MAX: usize = 255;
 const SYMLINK_MAX: u32 = 40;
 pub const FLAG_FOLLOW_FINAL: u32 = 1;
@@ -196,7 +197,54 @@ pub(super) unsafe fn discover_missing_row(namespace: u64, parent: u64, inode: u3
     }
 }
 
+/// Where a walk in a private view ends, whose mounts it does not know.
+pub(crate) struct Stops<'a> {
+    /// The rows on which something is mounted, in any view.
+    pub covered: &'a FileSet,
+    /// Rows that `..` does not leave.
+    pub tops: [u64; 2],
+    /// The links followed so far on the whole path.
+    pub links: u32,
+    pub reason: Stop,
+    /// Where the rest of the path goes.
+    pub rest: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Stop {
+    /// The path has ended.
+    End,
+    /// Something may be mounted on this row.
+    Covered,
+    /// The rest begins with `..` at one of the tops.
+    Top,
+    /// The rest is an absolute path.
+    Absolute,
+}
+
+impl Stops<'_> {
+    fn covers(&self, namespace: u64, row: u64) -> bool {
+        ext4_rows::row_index(namespace + NAMESPACE_NODES, row).is_some_and(|index| self.covered.has(index))
+    }
+
+    /// End the walk here, and put what is left of the path at `path`.
+    ///
+    /// # Safety
+    /// `length` bytes are readable at `left`, and `output` is writable.
+    unsafe fn end(&mut self, reason: Stop, row: u64, output: u64, left: u64, length: usize) -> u32 {
+        // SAFETY: guaranteed by the caller.
+        unsafe {
+            core::ptr::copy(left as *const u8, self.rest as *mut u8, length);
+            ((self.rest + length as u64) as *mut u8).write(0);
+            (output as *mut u64).write_unaligned(row);
+        }
+        self.reason = reason;
+        0
+    }
+}
+
 unsafe fn namespace_lookup_inner(
+    mut stops: Option<&mut Stops>,
     namespace: u64,
     start: u64,
     path: u64,
@@ -293,13 +341,17 @@ unsafe fn namespace_lookup_inner(
     let mut active_length = path_length;
     // The first expansion uses half zero; later expansions alternate halves.
     let mut active_half = 1usize;
-    let mut expansions = 0u32;
+    let mut expansions = stops.as_ref().map_or(0, |stops| stops.links);
 
     'restart: loop {
         let Some(first_byte) = (unsafe { path_byte(active_path, 0) }) else {
             return E_FAULT;
         };
         if first_byte == b'/' {
+            if let Some(stops) = &mut stops {
+                // SAFETY: the active path has this length, and all buffers are as long.
+                return unsafe { stops.end(Stop::Absolute, current, output, active_path, active_length) };
+            }
             current = root;
         }
 
@@ -360,6 +412,13 @@ unsafe fn namespace_lookup_inner(
             if unsafe {
                 path_component_equals(active_path, name_offset, name_length, b"..")
             } {
+                if let Some(stops) = stops.as_mut().filter(|stops| stops.tops.iter().any(|&top| top == current)) {
+                    // SAFETY: as above.
+                    return unsafe {
+                        stops.end(Stop::Top, current, output, active_path + name_offset as u64,
+                                  active_length - name_offset)
+                    };
+                }
                 if current == root {
                     continue;
                 }
@@ -370,6 +429,13 @@ unsafe fn namespace_lookup_inner(
                     return E_IO;
                 }
                 current = parent;
+                if let Some(stops) = stops.as_mut().filter(|stops| stops.covers(namespace, current)) {
+                    // SAFETY: as above.
+                    return unsafe {
+                        stops.end(Stop::Covered, current, output, active_path + position as u64,
+                                  active_length - position)
+                    };
+                }
                 continue;
             }
 
@@ -473,6 +539,9 @@ unsafe fn namespace_lookup_inner(
                 if expansions > SYMLINK_MAX {
                     return E_LOOP;
                 }
+                if let Some(stops) = &mut stops {
+                    stops.links = expansions;
+                }
                 let target_length = unsafe { read_u32(row + node::SIZE) }.unwrap_or(0);
                 if target_length == 0 || target_length as usize >= PATH_MAX {
                     return E_IO;
@@ -540,6 +609,14 @@ unsafe fn namespace_lookup_inner(
                 active_path = buffer;
                 active_length = new_length;
                 continue 'restart;
+            }
+
+            if let Some(stops) = stops.as_mut().filter(|stops| stops.covers(namespace, row)) {
+                // SAFETY: as above.
+                return unsafe {
+                    stops.end(Stop::Covered, row, output, active_path + position as u64,
+                              active_length - position)
+                };
             }
 
             if final_component {
@@ -635,6 +712,21 @@ mod tests {
     }
 }
 
+/// The same, but end where `stops` says so. What is left of the path is then at `rest`,
+/// which has room for the longest path.
+///
+/// # Safety
+/// As for `ext4_namespace_lookup`.
+pub(super) unsafe fn ext4_lookup_until(
+    stops: &mut Stops, namespace: u64, start: u64, path: u64, flags: u32, scratch: u64, output: u64,
+    permission_callback: u64, rest: u64,
+) -> u32 {
+    stops.reason = Stop::End;
+    stops.rest = rest;
+    // SAFETY: forwarded contract.
+    unsafe { namespace_lookup_inner(Some(stops), namespace, start, path, flags, scratch, output, permission_callback, 0) }
+}
+
 /// Resolve a NUL-terminated ext4 path and return its stable row through output.
 ///
 /// # Safety
@@ -657,6 +749,7 @@ pub unsafe extern "sysv64" fn ext4_namespace_lookup(
     // SAFETY: forwarded ABI contract; every variable-length access is bounded.
     unsafe {
         namespace_lookup_inner(
+            None,
             namespace,
             start,
             path,

@@ -16,6 +16,7 @@ mod identity;
 mod machine;
 mod memory;
 mod mount;
+mod mounts;
 mod attributes;
 mod contents;
 mod directories;

@@ -13,7 +13,7 @@ const SPACES: usize = 128;
 const RANGES: usize = 5;
 const MOST_LEVELS: u8 = 32;
 /// The user and group that stand for everyone without a number.
-const NOBODY: u32 = 65534;
+pub const NOBODY: u32 = 65534;
 
 const CAP_SETGID: u32 = 6;
 const CAP_SETUID: u32 = 7;
@@ -26,10 +26,12 @@ const ENOSPC: i64 = -28;
 
 /// Flags of `clone` and `unshare`.
 pub const NEW_USERS: u64 = 0x1000_0000;
+pub const NEW_MOUNTS: u64 = 0x0002_0000;
 pub const NEW_NETWORK: u64 = 0x4000_0000;
 pub const NEW_IPC: u64 = 0x0800_0000;
 pub const NEW_PROCESSES: u64 = 0x2000_0000;
 
+/// A network, or a view of the files; see `mounts`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Network {
     pub number: u32,
@@ -46,6 +48,7 @@ impl Network {
 pub struct Namespaces {
     pub users: u32,
     pub network: Network,
+    pub mounts: Network,
     /// Nothing is in it, because there are no System V objects.
     pub ipc: u32,
     /// Where new processes go. The process itself stays in its own; see
@@ -54,7 +57,7 @@ pub struct Namespaces {
 }
 
 impl Namespaces {
-    pub const FIRST: Self = Self { users: FIRST, network: Network::FIRST, ipc: FIRST, processes: FIRST };
+    pub const FIRST: Self = Self { users: FIRST, network: Network::FIRST, mounts: Network::FIRST, ipc: FIRST, processes: FIRST };
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -356,11 +359,14 @@ pub fn fresh(flags: u64, caller: &Caller, is_used: impl Fn(u32) -> bool) -> Resu
         new.users = table.add(caller, is_used)?;
         maker = Caller { users: new.users, capabilities: u64::MAX, ..maker };
     }
-    if flags & (NEW_NETWORK | NEW_IPC | NEW_PROCESSES) != 0 && !table.has(&maker, new.users, CAP_SYS_ADMIN) {
+    if flags & (NEW_NETWORK | NEW_IPC | NEW_PROCESSES | NEW_MOUNTS) != 0 && !table.has(&maker, new.users, CAP_SYS_ADMIN) {
         return Err(EPERM);
     }
     if flags & NEW_NETWORK != 0 {
         new.network = Network { number: table.new_number(), users: new.users };
+    }
+    if flags & NEW_MOUNTS != 0 {
+        new.mounts = Network { number: table.new_number(), users: new.users };
     }
     if flags & NEW_IPC != 0 {
         new.ipc = table.new_number();

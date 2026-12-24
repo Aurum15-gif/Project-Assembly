@@ -2,7 +2,8 @@
 
 use core::mem::{offset_of, size_of};
 
-pub const PCI_MAX_FUNCTIONS: u32 = 65536;
+/// Far more than a PC has. The scan says if it finds more.
+pub const PCI_MAX_FUNCTIONS: u32 = 1024;
 pub const PCI_CONFIG_MECHANISM_1: u32 = 1;
 pub const PCI_DEVICE_RECORD_SIZE: u32 = 16;
 pub const PCI_DEVICE_FLAG_PRESENT: u16 = 1 << 0;
@@ -116,7 +117,7 @@ const _: () = {
     assert!(offset_of!(PciDeviceRecord, segment) == 12);
     assert!(offset_of!(PciDeviceRecord, flags) == 14);
     assert!(offset_of!(PciInfo, records) == 16);
-    assert!(size_of::<PciInfo>() == 16 + 65536 * 16);
+    assert!(size_of::<PciInfo>() == 16 + PCI_MAX_FUNCTIONS as usize * 16);
     assert!(size_of::<PciNvmeInfo>() == 16);
     assert!(offset_of!(PciNvmeInfo, vendor_device) == 8);
     assert!(offset_of!(PciNvmeInfo, function) == 14);

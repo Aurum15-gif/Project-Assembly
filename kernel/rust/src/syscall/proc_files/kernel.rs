@@ -1,7 +1,7 @@
 //! What the running system puts into `/proc`.
 
 use super::super::{
-    access, brk, clock_entry, credentials, devices, event_files, fd_table, getcwd, groups, own_files, places::{self, Place}, prctl, seccomp, signal_state, sysinfo,
+    access, brk, clock_entry, credentials, devices, event_files, fd_table, getcwd, groups, own_files, places::{self, Place}, prctl, seccomp, signal_state, sysinfo, view,
     system_files::{Line, Output},
 };
 use super::{descriptor, expendable, is_private, namespace_name, push_abilities, thread, what, Mapping, What, BEHIND};
@@ -202,7 +202,7 @@ fn namespace_number(row: usize) -> Option<u32> {
         b"net" => (own.network.number, 0xEFFF_FFF9),
         b"ipc" => (own.ipc, 0xEFFF_FFFF),
         b"pid" => (subject.shown.space, 0xEFFF_FFFC),
-        b"mnt" => (0, 0xEFFF_FFF8),
+        b"mnt" => (own.mounts.number, 0xEFFF_FFF8),
         _ => (0, 0xEFFF_FFFE),
     };
     Some(if number == 0 { first } else { NEW.wrapping_add(number) })
@@ -412,6 +412,9 @@ fn push_process(row: usize, subject: &Subject, output: &mut Output) {
             line.push_number(number.unsigned_abs().into(), 10);
             line.push(b"\n");
             output.push(line.text());
+        }
+        What::Mounts | What::MountDetails if view::is_private() => {
+            view::push_mounts(what(row) == What::MountDetails, output);
         }
         What::Mounts => output.push(
             b"/dev/root / ext4 rw,relatime 0 0\nsysfs /sys sysfs rw,relatime 0 0\nproc /proc proc rw,relatime 0 0\n",

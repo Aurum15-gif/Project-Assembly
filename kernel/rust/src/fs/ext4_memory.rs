@@ -54,6 +54,23 @@ pub(super) unsafe fn forget(index: usize) {
     unsafe { (*address!(EXT4_ONLY_IN_MEMORY, *mut FileSet)).remove(index) };
 }
 
+/// The directory with everything else of the same file system in memory: the root of
+/// a mount, or `/dev/shm`. Zero for what is on the disk.
+pub(crate) fn top(mut row: u64) -> u64 {
+    // SAFETY: only system calls ask, with a published row. Its parents are published
+    // as long as it is.
+    unsafe {
+        while is_in_memory(row) {
+            let parent = r64(row + node::PARENT);
+            if parent == row {
+                return row;
+            }
+            row = parent;
+        }
+        if index(row).is_some() && is_directory(row) { row } else { 0 }
+    }
+}
+
 /// Whether what is made in this directory exists only in memory.
 ///
 /// # Safety

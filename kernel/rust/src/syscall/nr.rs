@@ -44,6 +44,7 @@ pub const PIVOT_ROOT: u64 = 155;
 pub const CHROOT: u64 = 161;
 pub const SYNC: u64 = 162;
 pub const ACCT: u64 = 163;
+pub const MOUNT: u64 = 165;
 pub const UMOUNT2: u64 = 166;
 pub const SWAPON: u64 = 167;
 pub const SWAPOFF: u64 = 168;
