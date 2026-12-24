@@ -284,7 +284,8 @@ cd $XDG_RUNTIME_DIR
 ls -l /usr/share/vulkan/icd.d
 export VK_ICD_FILENAMES=$(echo /usr/share/vulkan/icd.d/virtio_icd*) VN_DEBUG=init
 timeout 20 vulkaninfo --summary > info 2>&1
-tail -n 40 info
+tail -n 20 info
+timeout 20 vulkaninfo 2>&1 | grep -i 'swapchain \|swapchain:\|_external\|present\|modifier\|fd ' | head -n 40
 weston --backend=headless-backend.so --use-gl --shell=desktop-shell.so --socket=card > desktop-log 2>&1 &
 for second in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
     test -S card && break
@@ -293,7 +294,7 @@ done
 for way in '' sw; do
     MESA_VK_WSI_DEBUG=$way WAYLAND_DISPLAY=card WAYLAND_DEBUG=1 timeout 20 vkcube-wayland --c 100 > program-log 2>&1
     echo "$way: result $?, $(grep -c 'wl_surface.*commit' program-log) frames"
-    grep -v 'wl_callback\|damage\|commit\|attach\|delete_id\|modifier(' program-log | head -n 50
+    grep -v 'wl_registry\|wl_callback\|damage\|commit\|attach\|delete_id\|modifier(' program-log | tail -n 50
     grep -m 5 'attach' program-log
 done
 kill $!
