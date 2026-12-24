@@ -44,6 +44,46 @@ impl<M: Memory> AddressSpace<'_, M> {
         Ok(())
     }
 
+    /// Give the driver zeroed pages for a card. The frames of each `group` are in a row.
+    /// `ready` is called with each frame before the driver has it.
+    pub fn add_card_pages(
+        &mut self, start: u64, count: u64, group: u64, bits: u64, ready: impl Fn(u64),
+    ) -> Result<(), Error> {
+        let mut done = 0;
+        while done < count {
+            let row = group.clamp(1, count - done);
+            let Some(first) = self.pool.allocate_row(row) else {
+                self.remove_driver_pages(start, done);
+                return Err(Error::NoMemory);
+            };
+            for number in 0..row {
+                let frame = first + number * PAGE;
+                match self.driver_entry(start + (done + number) * PAGE) {
+                    Ok(at) => {
+                        self.memory.zero_frame(frame);
+                        ready(frame);
+                        self.memory.write(at, frame | PRESENT | WRITE | NO_EXECUTE | bits);
+                    }
+                    Err(error) => {
+                        (number..row).for_each(|number| self.pool.release(first + number * PAGE));
+                        self.remove_driver_pages(start, done + number);
+                        return Err(error);
+                    }
+                }
+            }
+            done += row;
+        }
+        Ok(())
+    }
+
+    /// The physical address of what the driver has at `address`.
+    pub fn driver_physical(&self, address: u64) -> Option<u64> {
+        match self.slot(address) {
+            Slot::Page(_, entry) if entry & PRESENT != 0 => Some(entry & FRAME | address % PAGE),
+            _ => None,
+        }
+    }
+
     /// Take the pages from `start` on back. Their tables stay for the next ones.
     pub fn remove_driver_pages(&mut self, start: u64, count: u64) {
         for page in (0..count).map(|number| start + number * PAGE) {
@@ -163,6 +203,43 @@ mod tests {
         space.root = super::super::tests::ROOT;
         space.free_driver(root, START);
         assert_eq!(pool.free_count(), before);
+    }
+
+    #[test]
+    fn a_card_gets_frames_in_a_row() {
+        let mut pool = pool();
+        let mut space = space(&mut pool);
+        space.root = space.new_page().unwrap();
+        // The tables come first, so that the rest is known.
+        space.add_driver_page(START, true, false).unwrap();
+        let free = space.pool.free_count();
+        let seen = core::cell::Cell::new(0);
+        let start = START + PAGE;
+        assert!(space.add_card_pages(start, 11, 4, 1 << 3, |_| seen.set(seen.get() + 1)).is_ok());
+        assert_eq!((space.pool.free_count(), seen.get()), (free - 11, 11));
+        let frame = |space: &AddressSpace<'_, _>, page| space.driver_physical(start + page * PAGE).unwrap();
+        for group in [0, 4] {
+            let first = frame(&space, group);
+            assert_eq!(first % (4 * PAGE), 0);
+            assert!((0..4).all(|page| frame(&space, group + page) == first + page * PAGE));
+        }
+        assert_eq!(space.entry(start) & !FRAME, PRESENT | WRITE | NO_EXECUTE | 1 << 3);
+        assert_eq!(space.driver_physical(start + 5), Some(frame(&space, 0) + 5));
+        assert_eq!(space.driver_physical(start + 11 * PAGE), None);
+
+        // All frames are used only once, and a row that does not fit takes none.
+        let before = space.pool.free_count();
+        assert!(space.add_card_pages(start + 16 * PAGE, before + 1, 1, 0, |_| {}).is_err());
+        assert!(space.add_card_pages(start + 16 * PAGE, before, before, 0, |_| {}).is_err());
+        assert_eq!(space.pool.free_count(), before);
+        assert!(space.add_card_pages(start + 16 * PAGE, before, 1, 0, |_| {}).is_ok());
+        let mut frames: Vec<_> = (0..11).chain(16..16 + before).map(|page| frame(&space, page)).collect();
+        frames.sort();
+        frames.dedup();
+        assert_eq!(frames.len() as u64, 11 + before);
+
+        space.remove_driver_pages(start, 16 + before);
+        assert_eq!(space.pool.free_count(), free);
     }
 
     #[test]

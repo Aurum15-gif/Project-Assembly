@@ -85,6 +85,11 @@ a fixed address, and Linux's own modules do not work. `kernel/rust/src/driver/` 
   numbers, who calls, copies from and to the memory of the calling program, and the card: its
   place on the bus, its PCI registers below 256, and its own registers and memory in the
   driver's page tables. A change of that record needs a new version number.
+- Memory that the card uses too (`shared.c`) has 510 GiB of addresses below the program, so it can be as
+  large as the computer's memory. It comes from the pages that programs also use, cleared, with
+  real addresses in a row where the card needs that. The processor keeps no copies of it if the core asks for
+  that. Nothing translates addresses between the card and memory, so the card could reach
+  all of it.
 - It runs on the first processor, with interrupts off, and each call runs to its end. So its
   locks never wait: whoever finds one taken would wait for itself, and the driver stops.
 - It stays until the computer is turned off. If its start fails, all its memory is freed.

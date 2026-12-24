@@ -434,6 +434,40 @@ impl FramePool {
         None
     }
 
+    /// Take `count` free frames in a row, the first at a multiple of the next power of two.
+    fn allocate_row(&mut self, count: u64) -> Option<u64> {
+        if count > self.free {
+            return None;
+        }
+        let align = count.checked_next_power_of_two()?.checked_mul(PAGE)?;
+        let mut first = self.base.checked_next_multiple_of(align)?;
+        'place: loop {
+            let start = (first - self.base) / PAGE;
+            if start + count > self.count {
+                return None;
+            }
+            let used = self.used.as_mut()?;
+            let mut index = start;
+            while index < start + count {
+                let word = *used.get((index / 64) as usize)? >> (index % 64);
+                if word != 0 {
+                    let taken = index + u64::from(word.trailing_zeros());
+                    if taken < start + count {
+                        // Go on behind the used frame.
+                        first = (self.base + (taken + 1) * PAGE).checked_next_multiple_of(align)?;
+                        continue 'place;
+                    }
+                }
+                index = (index / 64 + 1) * 64;
+            }
+            for index in start..start + count {
+                *used.get_mut((index / 64) as usize)? |= 1 << (index % 64);
+            }
+            self.free -= count;
+            return Some(first);
+        }
+    }
+
     /// Frames of the program image are not in the pool and are ignored. A shared
     /// frame stays in use.
     fn release(&mut self, frame: u64) {
