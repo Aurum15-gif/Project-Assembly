@@ -285,9 +285,10 @@ def cube_fault(first: bytes, second: bytes) -> str | None:
     fault = window_fault(first, second)
     if fault is not None:
         return fault
-    pixels = first[-len(first) // 3 * 3:]
+    width, height = map(int, first.split(maxsplit=4)[1:3])
+    pixels = first[-width * height * 3:]
     gray = sum(pixels[place:place + 3] == b"\x33\x33\x33" for place in range(0, len(pixels), 3))
-    return None if gray * 30 > len(pixels) else f"only {gray} of {len(pixels) // 3} pixels are gray"
+    return None if gray * 10 > width * height else f"only {gray} of {width * height} pixels are gray"
 
 
 def page_fault(picture: bytes, color: bytes) -> str | None:
@@ -608,13 +609,6 @@ def run(args: argparse.Namespace) -> str:
                                     time.sleep(1)
                                     pictures.append(take_picture(monitor, directory / "screen.ppm"))
                                 fault = cube_fault(*pictures)
-                            import base64, struct, zlib
-                            w, h = map(int, pictures[0].split(maxsplit=4)[1:3])
-                            raw = pictures[0][-w * h * 3:]
-                            rows = b"".join(b"\0" + raw[y * w * 3:][:w * 3] for y in range(h))
-                            part = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
-                            png = b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + part(b"IDAT", zlib.compress(rows, 9)) + part(b"IEND", b"")
-                            print("PNGPNG" + base64.b64encode(png).decode())
                             if fault is not None:
                                 print(f"No cube on the screen: {fault}")
                                 show_window_log()
@@ -766,7 +760,7 @@ def main() -> int:
         print(f"Debian QEMU test: LAUNCH_ERROR: {exc}")
         status = "LAUNCH_ERROR"
     if status != "READY":
-        print(f"--- end of serial log\n{last_lines(args.serial_log, 400)}\n---")
+        print(f"--- end of serial log\n{last_lines(args.serial_log)}\n---")
     print(f"Debian QEMU test: {status}")
     print(f"Serial log: {args.serial_log}")
     print(f"QEMU stderr: {args.stderr_log}")

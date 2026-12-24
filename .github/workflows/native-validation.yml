@@ -289,8 +289,8 @@ jobs:
         run: |
           image="$(realpath "${PA_DEBIAN_IMAGE:-.debian-fixture/nvme-ext4-debian.img}")"
           devices=()
-          sudo modprobe udmabuf || true
-          ls -l /dev/udmabuf || true
+          # Without a graphics card the processor draws. Its Vulkan driver needs the second
+          # device to pass on pictures and to say when they are done.
           for device in /dev/kvm /dev/udmabuf; do
             if [[ -e "$device" ]]; then devices+=(--device "$device"); fi
           done
@@ -300,7 +300,7 @@ jobs:
               qemu-system-gui qemu-system-modules-opengl ovmf virgl-server mesa-vulkan-drivers libgl1-mesa-dri \
               libegl1 xvfb > /dev/null
             python3 tools/qemu_debian_test.py --image "$1" --timeout 180 --vulkan \
-              --serial-log build/debian-vulkan.serial.log --stderr-log build/debian-vulkan.qemu.stderr.log || { cat build/debian-vulkan.*err*; exit 1; }
+              --serial-log build/debian-vulkan.serial.log --stderr-log build/debian-vulkan.qemu.stderr.log
           ' - "$image"
 
       - name: Keep the logs

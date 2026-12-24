@@ -53,9 +53,15 @@ program's graphics library writes. The descriptions of the languages are read at
   Others can wait for it with `poll`, and two can be joined into one, which stands for at most 8
   pieces of unfinished work. The card does everything in the order in which it was sent, so work that
   should come after such a descriptor goes to the card at once and does not wait in the kernel.
+- A context can have up to 64 queues. Work in one of them can end before earlier work in another.
+  Then a program that wants to come after a descriptor waits in the kernel until it is ready.
+- Vulkan's buffers are in memory of the card. If the program wants to map one, the card shows
+  it in a window that `bus/pci.rs` finds: 256 MiB at most, in parts of 64 KiB. Program and card use
+  the same bytes there, so nothing is copied. The kernel itself does not reach this window. A part of it is
+  free again when no program maps it.
 
-Not there yet: showing a buffer on the screen, memory of the card
-that programs map, and several queues in a context.
+Not there yet: showing a buffer on the screen, and buffers of the card that are also ordinary
+memory.
 
 `/sys` shows the card at its place on the PCI bus, with its vendor and device numbers
 ([SYS.md](SYS.md)). Mesa needs that to choose its driver. With it, programs draw with
@@ -75,3 +81,11 @@ does the same with another color. Each also hands its picture to another open fi
 screen must work as without the card. A second desktop without a screen must draw with the
 card (Mesa calls it `virgl`), and so must a program in a window, which hands over its frames as
 buffers of the card.
+
+`make debian-vulkan-test` does the same and then draws with Vulkan. It needs QEMU 9.2 or newer with
+the server of virglrenderer (`virgl-server`), and a Vulkan driver on the computer that emulates.
+The workflow uses Ubuntu 26.04 in a container for it. There the processor draws, and Mesa
+needs `/dev/udmabuf` for that. `vkcube` must find the card (Mesa calls it `Virtio-GPU Venus`) and show 100
+frames on the desktop without a screen, which gets them as buffers of the card. Then the
+harness looks at the screen, where a second cube must turn. That desktop draws with the processor and gets
+copies. Mesa comes from Debian's backports, because the one of bookworm has no such driver.

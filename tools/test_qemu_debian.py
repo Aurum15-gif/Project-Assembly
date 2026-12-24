@@ -5,7 +5,7 @@ import unittest
 from qemu_debian_test import (
     Profile,
     COMMAND, INIT_FAILED_MARKER,
-    LoginSession, MARKER, classify_debian_output, login_fault, page_fault, page_sound_fault, window_fault,
+    LoginSession, MARKER, classify_debian_output, cube_fault, login_fault, page_fault, page_sound_fault, window_fault,
 )
 
 
@@ -94,6 +94,15 @@ class WindowPictureTest(unittest.TestCase):
         second = self.picture(lambda x, y: (x, y, 9))
         self.assertIsNone(window_fault(first, second))
         self.assertIn("change", window_fault(first, first))
+
+    def test_a_cube_turns_in_front_of_gray(self):
+        def paint(blue):
+            return self.picture(lambda x, y: (x, y, blue) if 20 < x < 140 else (51, 51, 51))
+
+        self.assertIsNone(cube_fault(paint(0), paint(9)))
+        self.assertIn("change", cube_fault(paint(0), paint(0)))
+        others = [self.picture(lambda x, y: (x, y, blue)) for blue in (0, 9)]
+        self.assertIn("gray", cube_fault(*others))
 
     def test_a_page_has_the_color_that_its_script_got(self):
         picture = b"P6\n120 100\n255\n" + bytes((1, 2, 255)) * 12_000

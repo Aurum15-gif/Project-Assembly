@@ -277,8 +277,7 @@ GRAPHICS
 # The same with Vulkan, which draws a turning cube. The second cube is for the desktop on
 # the screen. That one does not take buffers of the card, so the program copies its pictures.
 cat > "$CONTENT/etc/vulkan-check" <<'VULKAN'
-export XDG_RUNTIME_DIR=/tmp/vulkan VK_DRIVER_FILES=$(echo /usr/share/vulkan/icd.d/virtio_icd.*)
-export VK_ICD_FILENAMES=$VK_DRIVER_FILES
+export XDG_RUNTIME_DIR=/tmp/vulkan VK_DRIVER_FILES=/usr/share/vulkan/icd.d/virtio_icd.x86_64.json
 mkdir -m 700 $XDG_RUNTIME_DIR
 cd $XDG_RUNTIME_DIR
 weston --backend=headless-backend.so --use-gl --shell=desktop-shell.so --socket=card > desktop-log 2>&1 &
