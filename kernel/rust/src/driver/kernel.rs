@@ -2,7 +2,7 @@
 //! and its own stack.
 
 use super::program::{Part, Program};
-use super::{BASE, PAGE, POOL, POOL_END, STACK, STACK_PAGES};
+use super::{BASE, PAGE, POOL, POOL_END, SHARED, SHARED_END, STACK, STACK_PAGES};
 use crate::bus::pci::{self, DisplayCard};
 use crate::pci_info::PciInfo;
 use crate::storage::pci_info_record;
@@ -19,7 +19,7 @@ const ENOMEM: i64 = -12;
 const EEXIST: i64 = -17;
 
 /// Goes up with every change of `Services`.
-const VERSION: u64 = 3;
+const VERSION: u64 = 4;
 const CAP_SYS_ADMIN: u32 = 21;
 
 /// What a driver gets from the kernel: addresses of functions. drivers/kernel.h has the
@@ -41,6 +41,8 @@ struct Services {
     read_config: u64,
     write_config: u64,
     show_device: u64,
+    take_card_pages: u64,
+    find_physical: u64,
 }
 
 /// What the kernel wants from the driver; also in drivers/kernel.h.
@@ -79,7 +81,7 @@ static mut CALL: Call = Call { what: 0, number: 0, file: 0, argument: 0 };
 static mut SERVICES: Services = Services {
     version: VERSION, print: 0, stop: 0, now: 0, take_pages: 0, return_pages: 0, random: 0, caller: 0,
     read_program: 0, write_program: 0, find_file: 0,
-    find_card: 0, read_config: 0, write_config: 0, show_device: 0,
+    find_card: 0, read_config: 0, write_config: 0, show_device: 0, take_card_pages: 0, find_physical: 0,
 };
 
 unsafe extern "C" fn print(text: *const u8, length: u64) {
@@ -116,7 +118,12 @@ extern "C" fn take_pages(count: u64) -> u64 {
 }
 
 extern "C" fn return_pages(start: u64, count: u64) {
-    if start >= POOL && count <= (POOL_END - POOL) / PAGE && start <= POOL_END - count * PAGE {
+    if (SHARED..SHARED_END).contains(&start) && count <= (SHARED_END - start) / PAGE {
+        // What was written must be there before others get the pages.
+        // SAFETY: this only waits.
+        unsafe { core::arch::asm!("sfence", options(nostack, preserves_flags)) };
+        with_current(|space| space.remove_driver_pages(start, count));
+    } else if start >= POOL && count <= (POOL_END - POOL) / PAGE && start <= POOL_END - count * PAGE {
         with_current(|space| space.remove_driver_pages(start, count));
     }
 }
@@ -226,15 +233,20 @@ unsafe extern "C" fn write_config(place: u32, offset: u32, value: u32) -> i64 {
     unsafe { pci::pci_write(place, offset, value) }.map_or(EINVAL, |()| 0)
 }
 
-/// Pages of a device. The kernel has set up what the bits mean for the processor.
-extern "C" fn show_device(physical: u64, count: u64, caching: u32) -> u64 {
+/// How page tables say `enum caching`. The kernel has set up what the bits mean.
+fn caching_bits(caching: u32) -> u64 {
     const WRITE_COMBINING: u64 = 1 << 3;
     const UNCACHED: u64 = 1 << 3 | 1 << 4;
-    let bits = match caching {
+    match caching {
         0 => UNCACHED,
         1 => WRITE_COMBINING,
         _ => 0,
-    };
+    }
+}
+
+/// Pages of a device.
+extern "C" fn show_device(physical: u64, count: u64, caching: u32) -> u64 {
+    let bits = caching_bits(caching);
     let Some(end) = count.checked_mul(PAGE).and_then(|bytes| physical.checked_add(bytes)) else { return 0 };
     if physical == 0 || physical % PAGE != 0 || end > 1 << 52 {
         return 0;
@@ -249,6 +261,44 @@ extern "C" fn show_device(physical: u64, count: u64, caching: u32) -> u64 {
         }
         Some(start)
     }).unwrap_or(0)
+}
+
+/// Pages that a card uses too.
+extern "C" fn take_card_pages(count: u64, group: u64, caching: u32) -> u64 {
+    /// Where to look first. A search from the start would pass all pages in use.
+    static mut NEXT: u64 = SHARED;
+    let place = address!(NEXT, *mut u64);
+    let bits = caching_bits(caching);
+    let clean = |frame| {
+        if bits != 0 {
+            forget_copies(frame);
+        }
+    };
+    with_current(|space| {
+        // SAFETY: only the boot processor calls the driver, one call at a time.
+        let next = unsafe { place.read() };
+        let start = space.find_driver_pages(next, SHARED_END, count)
+            .or_else(|| space.find_driver_pages(SHARED, SHARED_END, count))?;
+        space.add_card_pages(start, count, group, bits, clean).ok()?;
+        // SAFETY: as above.
+        unsafe { place.write(start + count * PAGE) };
+        Some(start)
+    }).unwrap_or(0)
+}
+
+/// Write what the processor's caches have of a frame to memory. The kernel's own view of it
+/// is cached: later guesses may read it into a cache again, but never write it back.
+fn forget_copies(frame: u64) {
+    for line in (0..PAGE).step_by(64) {
+        // SAFETY: the kernel sees all frames of the pool; this changes no byte.
+        unsafe { core::arch::asm!("clflush [{}]", in(reg) alias(frame) + line, options(nostack, preserves_flags)) };
+    }
+    // SAFETY: this only waits.
+    unsafe { core::arch::asm!("mfence", options(nostack, preserves_flags)) };
+}
+
+extern "C" fn find_physical(address: u64) -> u64 {
+    with_current(|space| space.driver_physical(address)).unwrap_or(0)
 }
 
 /// Call a function outside of the driver while it runs: on the stack and the page tables
@@ -457,7 +507,8 @@ fn load_program(source: Source, program: &Program, bridge: u64) -> Result<(), i6
                 read_program: address!(fn read_program), write_program: address!(fn write_program),
                 find_file: address!(fn find_file), find_card: address!(fn find_card),
                 read_config: address!(fn read_config), write_config: address!(fn write_config),
-                show_device: address!(fn show_device),
+                show_device: address!(fn show_device), take_card_pages: address!(fn take_card_pages),
+                find_physical: address!(fn find_physical),
             });
             address!(BRIDGE, *mut u64).write(bridge);
             services as u64

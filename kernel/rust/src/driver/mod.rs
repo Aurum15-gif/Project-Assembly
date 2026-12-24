@@ -16,4 +16,9 @@ const STACK_PAGES: u64 = 16;
 const POOL: u64 = BASE + (3 << 28);
 const POOL_END: u64 = BASE + (7 << 28);
 
+/// Memory that a card uses too. It may be far from the program, so it has the rest of its
+/// entry in the top-level table, which only a driver uses.
+const SHARED: u64 = BASE & !((1 << 39) - 1);
+const SHARED_END: u64 = BASE - PAGE;
+
 const PAGE: u64 = 4096;

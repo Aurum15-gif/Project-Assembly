@@ -3,7 +3,7 @@
 #define PROJECT_RUST_KERNEL_H
 
 /* Goes up with every change of the record. */
-#define KERNEL_VERSION 3
+#define KERNEL_VERSION 4
 
 struct caller {
     unsigned int process;
@@ -27,7 +27,7 @@ struct card {
     } windows[6];
 };
 
-/* How the processor keeps copies of a device's memory. */
+/* How the processor keeps copies of memory that a device has or uses. */
 enum caching {
     UNCACHED,
     WRITE_COMBINING,
@@ -63,6 +63,13 @@ struct kernel {
     long (*write_config)(unsigned int place, unsigned int offset, unsigned int value);
     /* Map pages of a device in a row, or return 0. return_pages ends that. */
     void *(*show_device)(unsigned long physical, unsigned long count, enum caching caching);
+    /*
+     * As take_pages, for memory that a card uses. Its real addresses are in a row and
+     * aligned within each group of so many pages.
+     */
+    void *(*take_card_pages)(unsigned long count, unsigned long group, enum caching caching);
+    /* The real address of memory that the driver has, or 0. */
+    unsigned long (*find_physical)(const void *address);
 };
 
 enum {
