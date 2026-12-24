@@ -23,6 +23,16 @@ struct file {
     /* The descriptors count as one, and so does each use by the core. */
     int users;
     struct file *next_unused;
+    /* What mmap gives, or 0. */
+    struct window *window;
+    /* News that nobody has read yet, and where the next one goes. */
+    struct news_item *news;
+    struct news_item **end;
+};
+
+struct news_item {
+    nv_event_t event;
+    struct news_item *next;
 };
 
 /*
@@ -46,6 +56,13 @@ static void remove_unused(void)
 
         unused = file->next_unused;
         rm_cleanup_file_private(NULL, file->device, &file->core);
+        drop_window(file->window);
+        while (file->news) {
+            struct news_item *item = file->news;
+
+            file->news = item->next;
+            return_memory(item);
+        }
         return_memory(file);
     }
 }
@@ -70,6 +87,7 @@ static long open_file(unsigned int number, struct file **answer)
         file->device->flags |= NV_FLAG_INITIALIZED | NV_FLAG_CONTROL;
     }
     file->users = 1;
+    file->end = &file->news;
     *answer = file;
     return 0;
 }
@@ -115,10 +133,61 @@ void NV_API_CALL nv_set_safe_to_mmap_locked(nv_state_t *nv, NvBool is_safe) { }
 NvBool NV_API_CALL nv_get_all_mappings_revoked_locked(nv_state_t *nv) { return NV_FALSE; }
 NV_STATUS NV_API_CALL nv_revoke_gpu_mappings(nv_state_t *nv) { return NV_ERR_NOT_SUPPORTED; }
 
-/* The next piece of news for a program. There are none yet. */
-int NV_API_CALL nv_get_event(nv_file_private_t *file, nv_event_t *event, NvU32 *has_more)
+/* News for whoever waits for this file. Some only say that something has happened. */
+void NV_API_CALL nv_post_event(nv_event_t *event, NvHandle object, NvU32 index, NvU32 info32, NvU16 info16, NvBool has_data)
 {
-    return NV_ERR_GENERIC;
+    struct file *file = (struct file *)event->nvfp;
+    struct news_item *item;
+
+    if (!has_data) {
+        kernel->tell(file, NEWS_ONCE);
+        return;
+    }
+    item = take_memory(sizeof(*item));
+    if (!item)
+        return;
+    item->event = *event;
+    item->event.hObject = object;
+    item->event.index = index;
+    item->event.info32 = info32;
+    item->event.info16 = info16;
+    item->next = NULL;
+    *file->end = item;
+    file->end = &item->next;
+    kernel->tell(file, NEWS);
+}
+
+/* The next piece of news for a program. */
+int NV_API_CALL nv_get_event(nv_file_private_t *core, nv_event_t *event, NvU32 *has_more)
+{
+    struct file *file = (struct file *)core;
+    struct news_item *item = file->news;
+
+    if (!item)
+        return NV_ERR_GENERIC;
+    *event = item->event;
+    file->news = item->next;
+    return_memory(item);
+    *has_more = file->news != NULL;
+    if (!file->news) {
+        file->end = &file->news;
+        kernel->tell(file, NO_NEWS);
+    }
+    return NV_OK;
+}
+
+/* A program may map this with the file that has this descriptor, and nothing else. */
+NV_STATUS NV_API_CALL nv_add_mapping_context_to_file(nv_state_t *nv, nv_usermap_access_params_t *access, NvU32 protection,
+                                                     void *memory, NvU64 page, NvU32 descriptor)
+{
+    struct file *file = kernel->find_file(descriptor);
+
+    if (!file || file->device != nv)
+        return NV_ERR_INVALID_ARGUMENT;
+    if (file->window)
+        return NV_ERR_STATE_IN_USE;
+    file->window = new_window(access, protection, nv == nv_get_ctl_state() ? memory : NULL, page);
+    return file->window ? NV_OK : NV_ERR_NO_MEMORY;
 }
 
 NV_STATUS NV_API_CALL os_memcpy_from_user(void *to, const void *from, NvU32 count)
@@ -280,6 +349,12 @@ long serve_program(struct call *call)
         break;
     case CALL_CONTROL:
         result = control(call->file, call->number, call->argument);
+        break;
+    case CALL_MAP:
+        /* Objects of the core that a file stands for cannot be mapped. */
+        result = -EINVAL;
+        if (!((struct file *)call->file)->core.handles)
+            result = find_mapping(((struct file *)call->file)->window, (struct mapping *)call->argument);
         break;
     default:
         result = -EIO;

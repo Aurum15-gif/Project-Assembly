@@ -29,6 +29,23 @@ int listen_to_card(nv_state_t *card);
 /* What the schedule says is due. */
 void do_work(void);
 
+/* Memory of the computer that the card uses too. */
+#define PAGE 4096ul
+struct shared;
+void use_shared(struct shared *shared);
+/* The last one frees it. */
+void leave_shared(struct shared *shared);
+unsigned long shared_pages(const struct shared *shared);
+/* The real address of a page. */
+unsigned long address_of(const struct shared *shared, unsigned long page);
+enum caching shared_caching(const struct shared *shared);
+
+/* What a program may map with an open file. */
+struct window;
+struct window *new_window(const nv_usermap_access_params_t *access, NvU32 protection, void *memory, NvU64 page);
+void drop_window(struct window *window);
+long find_mapping(const struct window *window, struct mapping *answer);
+
 /* A request of a program. */
 long serve_program(struct call *call);
 

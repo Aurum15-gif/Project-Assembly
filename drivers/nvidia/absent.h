@@ -4,9 +4,7 @@
  */
 
 /* Memory that the card reaches, and memory of the card. */
-ABSENT(nv_add_mapping_context_to_file)
 ABSENT(nv_alias_pages)
-ABSENT(nv_alloc_user_mapping)
 ABSENT(nv_dma_import_dma_buf)
 ABSENT(nv_dma_import_from_fd)
 ABSENT(nv_dma_import_sgt)
@@ -15,7 +13,6 @@ ABSENT(nv_dma_release_dma_buf)
 ABSENT(nv_dma_release_sgt)
 ABSENT(nv_dma_unmap_peer)
 ABSENT(nv_flush_coherent_cpu_cache_range)
-ABSENT(nv_free_user_mapping)
 ABSENT(nv_get_num_phys_pages)
 ABSENT(nv_get_phys_pages)
 ABSENT(nv_register_peer_io_mem)
@@ -32,7 +29,6 @@ ABSENT(os_get_page)
 ABSENT(os_get_page_refcount)
 ABSENT(os_lock_user_pages)
 ABSENT(os_lookup_user_io_memory)
-ABSENT(os_match_mmap_offset)
 ABSENT(os_put_page)
 ABSENT(os_unlock_user_pages)
 
@@ -40,8 +36,6 @@ ABSENT(os_unlock_user_pages)
 ABSENT(os_pci_remove)
 
 /* Programs that use the driver. */
-ABSENT(nv_post_event)
-ABSENT(os_find_ns_pid)
 ABSENT(os_iommu_sva_bind)
 ABSENT(os_iommu_sva_unbind)
 ABSENT(os_nv_cap_close_fd)

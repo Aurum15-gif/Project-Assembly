@@ -46,7 +46,10 @@ const BORROWED: u64 = 1 << 11;
 const FROM_FILE: u64 = 1 << 52;
 /// The page belongs to a file in memory, whose other users see all changes.
 const SHARED: u64 = 1 << 55;
-const MARKS: u64 = NO_WRITE | BORROWED | FROM_FILE | SHARED;
+/// The processor keeps no copies of the page, or only collects writes to it, because a card
+/// has or uses it. The kernel's own view of memory does not know that, so it stays away.
+const FOR_CARD: u64 = 1 << 3 | 1 << 4;
+const MARKS: u64 = NO_WRITE | BORROWED | FROM_FILE | SHARED | FOR_CARD;
 /// The page has not been read from its file yet. The place of the frame holds the
 /// number of the file and the page in it.
 const IN_FILE: u64 = 1 << 53;
@@ -150,6 +153,16 @@ pub trait Memory {
     /// stays zero.
     /// `None` if the disk takes longer than `patience` allows.
     fn read_file(&mut self, file: u16, page: u64, frame: u64, patience: Patience) -> Option<Result<(), i64>>;
+}
+
+/// What a program maps that a card has or uses.
+#[derive(Clone, Copy)]
+pub struct CardMemory {
+    /// Memory or registers of the card, and not the computer's memory.
+    pub is_device: bool,
+    /// Bits of the page-table entries. A device always has some.
+    pub caching: u64,
+    pub may_write: bool,
 }
 
 /// Names an aligned word of memory: a page-table root and an address there, or
@@ -750,7 +763,9 @@ impl<M: Memory> AddressSpace<'_, M> {
         if entry & IN_FILE != 0 {
             self.pool.count_waiting(place_in_file(entry).0, -1);
         } else if entry & BORROWED != 0 {
-            self.pool.borrowed.remove(entry & FRAME);
+            if entry & FOR_CARD == 0 {
+                self.pool.borrowed.remove(entry & FRAME);
+            }
         } else {
             self.pool.release(entry & FRAME);
         }
@@ -822,6 +837,32 @@ impl<M: Memory> AddressSpace<'_, M> {
             let physical = physical_start + index * PAGE;
             self.replace(page, slot, leaf(physical, access, marks));
             self.pool.borrowed.add(physical);
+            self.forget(old);
+        }
+        Ok(())
+    }
+
+    /// Map whole pages from this physical address on, which a card's driver gives. Pages of
+    /// memory stay until no program has them.
+    pub fn map_card_memory(
+        &mut self, start: u64, physical: u64, length: u64, access: Access, kind: CardMemory,
+    ) -> Result<(), Error> {
+        if (start | physical | length) % PAGE != 0 || physical == 0 || kind.is_device && kind.caching == 0
+            || physical.checked_add(length).is_none_or(|end| end > FRAME + PAGE)
+        {
+            return Err(Error::NotMapped);
+        }
+        let marks = kind.caching & FOR_CARD | if kind.is_device { BORROWED } else { SHARED }
+            | if kind.may_write { 0 } else { NO_WRITE };
+        // As on Linux, the program does not hear of that.
+        let access = Access { write: access.write && kind.may_write, ..access };
+        for offset in (0..length).step_by(PAGE as usize) {
+            let slot = self.slot_or_create(start + offset)?;
+            if !kind.is_device && !self.pool.share(physical + offset) {
+                return Err(Error::NoMemory);
+            }
+            let old = self.memory.read(slot);
+            self.replace(start + offset, slot, leaf(physical + offset, access, marks));
             self.forget(old);
         }
         Ok(())
@@ -1205,7 +1246,9 @@ impl<M: Memory> AddressSpace<'_, M> {
             return Ok(entry);
         }
         if level == 1 && entry & BORROWED != 0 {
-            self.pool.borrowed.add(from);
+            if entry & FOR_CARD == 0 {
+                self.pool.borrowed.add(from);
+            }
             return Ok(entry);
         }
         if level == 1 && entry & SHARED != 0 {
@@ -1363,7 +1406,7 @@ impl<M: Memory> AddressSpace<'_, M> {
         }
         let Slot::Page(_, entry) = self.slot(address) else { return None };
         // The kernel does not reach the memory of a graphics card.
-        if self.pool.borrowed.window_part(entry & FRAME).is_some() {
+        if entry & FOR_CARD != 0 || self.pool.borrowed.window_part(entry & FRAME).is_some() {
             return None;
         }
         Some((entry & FRAME) + address % PAGE)
@@ -1567,7 +1610,7 @@ pub mod kernel {
                     break;
                 }
                 let Slot::Page(_, entry) = space.slot(from) else { break };
-                if space.pool.borrowed.window_part(entry & FRAME).is_some() {
+                if entry & FOR_CARD != 0 || space.pool.borrowed.window_part(entry & FRAME).is_some() {
                     break;
                 }
                 let at = from % PAGE;
@@ -2323,6 +2366,50 @@ pub(crate) mod tests {
         space.protect(AT, AT + PAGE, NONE).unwrap();
         assert_eq!(space.protect(AT, AT + PAGE, RW), Err(Error::Denied));
         space.protect(AT, AT + PAGE, RX).unwrap();
+    }
+
+    #[test]
+    fn memory_for_a_card_stays_until_no_program_has_it() {
+        const REGISTERS: u64 = 0xC0_0000_0000;
+        const CACHING: u64 = 1 << 3;
+        let mut pool = pool();
+        let mut space = space(&mut pool);
+        // The tables come first, so that the rest is known.
+        space.map_zero(AT, AT + 8 * PAGE, RW).unwrap();
+        let free = space.pool.free;
+        let kind = |is_device, caching, may_write| CardMemory { is_device, caching, may_write };
+        let row = space.new_row(2).unwrap();
+        space.map_card_memory(AT, row, 2 * PAGE, RW, kind(false, 0, true)).unwrap();
+        space.map_card_memory(AT + 2 * PAGE, REGISTERS, PAGE, RW, kind(true, CACHING, true)).unwrap();
+        space.map_card_memory(AT + 3 * PAGE, REGISTERS, PAGE, RW, kind(true, CACHING, false)).unwrap();
+        // Caches do not fit to registers, and only the pool's frames are memory.
+        assert!(space.map_card_memory(AT + 4 * PAGE, REGISTERS, PAGE, RW, kind(true, 0, true)).is_err());
+        assert!(space.map_card_memory(AT + 4 * PAGE, REGISTERS, PAGE, RW, kind(false, 0, true)).is_err());
+        assert_eq!(entry(&space, AT + PAGE) & (FRAME | PRESENT | WRITE | CACHING), row + PAGE | PRESENT | WRITE);
+        assert_eq!(entry(&space, AT + 2 * PAGE) & (FRAME | PRESENT | WRITE | FOR_CARD), REGISTERS | PRESENT | WRITE | CACHING);
+        assert_eq!(entry(&space, AT + 3 * PAGE) & (PRESENT | WRITE), PRESENT);
+        assert_eq!(space.protect(AT + 3 * PAGE, AT + 4 * PAGE, RW), Err(Error::Denied));
+        // Other rights change nothing else, and the kernel does not touch registers.
+        space.protect(AT + 2 * PAGE, AT + 3 * PAGE, NONE).unwrap();
+        space.protect(AT + 2 * PAGE, AT + 3 * PAGE, RW).unwrap();
+        assert_eq!(entry(&space, AT + 2 * PAGE) & (FRAME | FOR_CARD), REGISTERS | CACHING);
+        assert_eq!(space.writable_physical(AT + 2 * PAGE), None);
+        assert_eq!(space.writable_physical(AT + 8), Some(row + 8));
+
+        // A child has the same memory. It outlives the driver's use of it and the parent's.
+        let child = space.duplicate().unwrap();
+        assert_eq!(space.pool.borrowed.others, 0);
+        let parent = core::mem::replace(&mut space.root, child);
+        assert_eq!(entry(&space, AT) & (FRAME | WRITE), row | WRITE);
+        assert_eq!(entry(&space, AT + 2 * PAGE) & (FRAME | FOR_CARD), REGISTERS | CACHING);
+        space.root = parent;
+        for frame in [row, row + PAGE] {
+            space.pool.release(frame);
+        }
+        space.unmap(AT, AT + 8 * PAGE).unwrap();
+        assert_ne!(space.new_row(2), Some(row));
+        space.free(child);
+        assert_eq!(space.pool.free, free - 2);
     }
 
     #[test]

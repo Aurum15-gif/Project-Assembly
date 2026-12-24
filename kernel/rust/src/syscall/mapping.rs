@@ -858,7 +858,35 @@ mod kernel {
         }))
     }
 
+    /// If an `mmap` is about the graphics card's driver, map what the driver has for the file.
+    fn map_from_driver(frame: &IrqFrame, mappings: &mut FileMappings) -> Option<i64> {
+        use crate::driver::kernel as driver;
+        use crate::syscall::{event_files, fd_table};
+        if frame.rax != nr::MMAP || frame.r10 & MAP_ANONYMOUS != 0 {
+            return None;
+        }
+        let file = event_files::driver_file(fd_table::kernel_user_fd_state_impl(u64::from(frame.r8 as u32)))?;
+        let size = round_up(frame.rsi).filter(|&size| size != 0);
+        let (Some(size), MAP_SHARED, 0) = (size, frame.r10 & MAP_TYPE, frame.r9) else { return Some(EINVAL) };
+        // What was at a fixed place stays if this fails.
+        if let Err(error) = driver::can_map(file, size) {
+            return Some(error);
+        }
+        let place = IrqFrame { r10: frame.r10 & !MAP_TYPE | MAP_PRIVATE | MAP_ANONYMOUS, ..*frame };
+        let start = change(&place, mappings);
+        if start > 0 {
+            if let Err(error) = driver::map(file, start as u64, size, access(frame.rdx)) {
+                with_current(|space| munmap_tracked(space, mappings, start as u64, size));
+                return Some(error);
+            }
+        }
+        Some(start)
+    }
+
     fn change(frame: &IrqFrame, mappings: &mut FileMappings) -> i64 {
+        if let Some(result) = map_from_driver(frame, mappings) {
+            return result;
+        }
         with_current(|space| {
             if let Some(memory) = graphics_memory(frame) {
                 return match memory {

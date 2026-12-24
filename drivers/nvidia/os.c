@@ -482,6 +482,14 @@ void *NV_API_CALL os_get_pid_info(void)
     return owner;
 }
 
+NV_STATUS NV_API_CALL os_find_ns_pid(void *owner, NvU32 *process)
+{
+    if (!owner || !process)
+        return NV_ERR_INVALID_ARGUMENT;
+    *process = ((struct caller *)owner)->process;
+    return NV_OK;
+}
+
 void NV_API_CALL os_put_pid_info(void *owner)
 {
     return_memory(owner);

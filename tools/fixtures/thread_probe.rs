@@ -1219,6 +1219,10 @@ fn check_driver() -> ! {
     // The driver finds out that a program may not write somewhere.
     require(ask(8) != 0, 11);
     require(call(IOCTL, [file, 3 << 30 | 32 << 16 | (b'F' as u64) << 8 | CONTROL, 8, 0, 0, 0]) == -14, 12);
+    // The driver has not said that this file has memory or news.
+    require(call(MMAP, [0, 4096, 3, 1, file, 0]) == -22, 17);
+    let mut waited = [file | 3 << 32];
+    require(call(POLL, [waited.as_mut_ptr() as u64, 1, 0, 0, 0, 0]) == 0, 18);
     // A client belongs to its file. Another one cannot use it, and it ends with its file.
     let second = call(OPEN, [path, 2, 0, 0, 0, 0]);
     require(second > 2, 13);

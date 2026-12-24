@@ -501,7 +501,7 @@ Programs reach it through `/dev/nvidiactl`: NVIDIA's own `nvidia-smi` runs and r
 The driver looks for the card, reads which one it is, and starts it with its firmware when a program opens
 `/dev/nvidia0`; that has not run on the target PC yet.
 It can take memory that the card uses too, has timers and work for later, and hears the card's interrupt.
-Still missing: news for programs that wait for the card, memory that programs share with it, and showing pictures with it.
+Programs can map its memory and wait for its news. Still missing: letting the card use a program's own memory, and showing pictures with it.
 
 **Test:** `vkcube` renders and Mesa reports a hardware device.
 
