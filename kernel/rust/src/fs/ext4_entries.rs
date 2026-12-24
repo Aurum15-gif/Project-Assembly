@@ -31,7 +31,7 @@ use super::ext4_times::{
     ext4_snapshot_touch_ctime, ext4_snapshot_touch_data_times, ext4_snapshot_touch_new_times,
 };
 use super::ext4_writeback::{find_free_inode, names_are_checked};
-use super::ext4_user::{find_row, is_in_memory, keep_in_memory, lost_name, set_seals, with_kernel_root};
+use super::ext4_user::{find_row, keep_in_memory, lost_name, set_seals, with_kernel_root};
 use crate::{elf64::plan_query::user_readable_span, syscall::umask::current_umask};
 
 use crate::syscall::inotify;
@@ -260,7 +260,7 @@ unsafe fn create(parent: u64, mode: u32, kind: u32, target: &[u8]) -> Result<u64
             Ok(_) => return Err(if kind == KIND_REGULAR { ENOENT } else { EEXIST }),
         }
         check(ext4_mutation_permission(parent as *const u8, core::ptr::null()))?;
-        let in_memory = kind == KIND_REGULAR && ext4_memory::find_directory(parent)?;
+        let in_memory = ext4_memory::keeps_in_memory(parent)?;
 
         let block = r32(ns + NAMESPACE_BLOCK_SIZE) as usize;
         let round = |bytes: usize| (bytes + block - 1) & !(block - 1);
@@ -634,7 +634,7 @@ pub(crate) unsafe fn link(
         if trailing_slash() {
             return Err(ENOENT);
         }
-        if ext4_memory::find_directory(parent)? != is_in_memory(source) {
+        if ext4_memory::keeps_in_memory(parent)? != ext4_memory::is_in_memory(source) {
             return Err(EXDEV);
         }
         check(ext4_mutation_permission(parent as *const u8, core::ptr::null()))?;
@@ -764,8 +764,12 @@ pub(crate) unsafe fn rename(
         check_linked(source)?;
 
         let to = rename_parent(new, new_dirfd)?;
-        if from != to && ext4_memory::find_directory(from)? != ext4_memory::find_directory(to)? {
-            return Err(EXDEV);
+        if from != to {
+            let in_memory = ext4_memory::keeps_in_memory(to)?;
+            // `/dev/shm` can also have directories that the disk had there before.
+            if ext4_memory::keeps_in_memory(from)? != in_memory || ext4_memory::is_in_memory(source) != in_memory {
+                return Err(EXDEV);
+            }
         }
         if is_dir && ext4_memory::find_directory(source)? {
             return Err(EBUSY);

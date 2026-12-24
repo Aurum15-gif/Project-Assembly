@@ -6,6 +6,7 @@ debugfs then finds in the image must be the same, and e2fsck must be content
 with it, also after a power cut at any moment.
 """
 import ctypes as c
+import errno
 import gzip
 import mmap
 import os
@@ -84,6 +85,7 @@ class System:
         "ext4_snapshot_capacities": c.c_uint32 * NODES, "ext4_snapshot_dirty_rows": c.c_ubyte * NODES,
         "kernel_user_snapshot_dirty": c.c_ubyte, "ext4_writeback_failed": c.c_ubyte,
         "EXT4_FREE_ROWS": c.c_uint32, "EXT4_RECLAIM_PAUSE": c.c_uint32,
+        "EXT4_MEMORY_DIRECTORY": c.c_uint32, "EXT4_ONLY_IN_MEMORY": c.c_uint64 * 64,
         "EXT4_LAST_INODE": c.c_uint32, "kernel_tsc_hz": c.c_uint64, "kernel_boot_epoch_seconds": c.c_uint64,
         "kernel_tsc_base": c.c_uint64, "ext4_block_size": c.c_uint32, "ext4_block_count": c.c_uint64,
         "ext4_inode_count": c.c_uint32, "ext4_dirent_has_filetype": c.c_uint32,
@@ -659,6 +661,34 @@ class LimitTests(SaveFixture):
         self.write("/file", b"after it")
         self.save()
         self.assert_saved(disk)
+
+    def test_what_is_only_in_memory_stays_off_the_disk(self):
+        (self.shadow / "dev/shm/before").mkdir(parents=True)
+        disk = self.format()
+        system = self.start(disk)
+        for turn in range(2):
+            for path in ("/dev/shm/a", "/dev/shm/a/b", "/dev/shm/gone"):
+                system.call("mkdir", path, 0o755)
+            for path in ("/dev/shm/file", "/dev/shm/a/b/file"):
+                fd = system.call("open", path, os.O_RDWR | os.O_CREAT, 0o644)
+                system.call("pwrite", fd, b"memory", 6, 0)
+                system.call("close", fd)
+            system.call("symlink", "b/file", "/dev/shm/a/link")
+            self.write(f"/{turn}", b"disk")
+            self.save()
+            self.assert_saved(disk)
+            system.call("rename", "/dev/shm/a/b", "/dev/shm/b")
+            system.call("rename", "/dev/shm/file", "/dev/shm/a/file")
+            system.call("rmdir", "/dev/shm/gone")
+            for old, new in (("/dev/shm/b", "/b"), (f"/{turn}", "/dev/shm/a/0"), ("/dev/shm/before", "/dev/shm/a/0")):
+                with self.assertRaises(OSError) as error:
+                    system.call("rename", old, new)
+                self.assertEqual(error.exception.errno, errno.EXDEV)
+            self.save()
+            self.assert_saved(disk)
+            self.assertEqual(system.read("/dev/shm/b/file"), b"memory")
+            self.assertEqual(system.read("/dev/shm/a/file"), b"memory")
+            system = self.start(disk)
 
     def test_a_full_disk_is_reported_and_recovers(self):
         disk = self.format(4)

@@ -508,6 +508,11 @@ Still missing: showing pictures with it, and NVIDIA's libraries for programs.
 
 ### 8. Steam and Proton
 
+Steam and Proton start programs in a container (`bwrap`), which sees other files than the rest
+of the system. Everything in `/dev/shm` exists only in memory, as a container's own root has to.
+Missing: a list of mounts for each group of processes, with `mount`, `umount2` and `pivot_root`;
+then Steam and Proton themselves.
+
 **Test:** Steam starts and a Proton test game reaches its menu.
 
 ### 9. Target PC and installer

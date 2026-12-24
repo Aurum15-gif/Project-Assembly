@@ -80,6 +80,12 @@ impl FileSet {
         }
     }
 
+    pub fn remove(&mut self, file: usize) {
+        if let Some(bits) = self.0.get_mut(file / 64) {
+            *bits &= !(1 << (file % 64));
+        }
+    }
+
     pub fn has(&self, file: usize) -> bool {
         self.0.get(file / 64).is_some_and(|bits| bits >> (file % 64) & 1 != 0)
     }

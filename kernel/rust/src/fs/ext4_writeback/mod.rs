@@ -41,7 +41,7 @@ use crate::storage::{
     ext4_namespace, ext4_snapshot_dirty_rows, ext4_writeback_failed, kernel_user_snapshot_dirty,
 };
 use super::ext4_checksum::{crc32c, inode_seed};
-use super::ext4_user::is_in_memory;
+use super::ext4_memory::{self, is_in_memory};
 use bytes::{get16, get32, put32};
 use groups::{superblock, Groups};
 use inode::{Inode, Stamp, Times, EXTENTS, INDEXED, ROOT_BYTES};
@@ -269,10 +269,25 @@ impl Row {
             && !self.is_temporary()
     }
 
-    /// Whether the file is gone after a restart, so that nothing of it is saved.
+    /// Whether it is gone after a restart, so that nothing of it is saved.
     fn is_temporary(&self) -> bool {
         // SAFETY: the row is one of the table, and saves happen in system calls.
-        self.kind() == KIND_SOCKET || self.kind() == KIND_FILE && unsafe { is_in_memory(self.address) }
+        self.kind() == KIND_SOCKET || unsafe { is_in_memory(self.address) }
+    }
+
+    /// How many links the disk has to it. Those of directories that are only in
+    /// memory do not count.
+    fn saved_links(&self) -> u32 {
+        // SAFETY: see above.
+        if self.kind() != KIND_DIRECTORY || !unsafe { ext4_memory::is_directory(self.address) } {
+            return self.links();
+        }
+        let is_link = |other: &Row| {
+            other.kind() == KIND_DIRECTORY && other.links() != 0 && other.is_temporary()
+                // SAFETY: see above.
+                && unsafe { r64(other.address + field::PARENT) } == self.address
+        };
+        self.links().saturating_sub(rows().filter(is_link).count() as u32)
     }
 
     fn least_size(&self) -> *mut u32 {
@@ -720,7 +735,7 @@ impl State {
         }
         inode.set_mode(row.word(field::MODE) as u16);
         inode.set_owner(row.word(field::UID), row.word(field::GID));
-        inode.set_links(row.links());
+        inode.set_links(row.saved_links());
         inode.set_times(&row.times());
         self.groups.put_inode(memory, &self.pool, &mut inode, number)
     }
@@ -765,7 +780,7 @@ impl State {
             let page = self.pool.change(memory, index)?;
             page.0.copy_from_slice(names);
             // SAFETY: a live row of the table.
-            let in_memory = unsafe { super::ext4_memory::is_directory(row.address) };
+            let in_memory = unsafe { ext4_memory::is_directory(row.address) };
             if remove_temporary(&mut page.0, in_memory) {
                 let sum = crc32c(seed, page.0.get(..NAMES_END).unwrap_or(&[]));
                 put32(&mut page.0, NAMES_END + 8, sum);
@@ -805,9 +820,9 @@ fn remove_temporary(names: &mut [u8; BLOCK], in_memory: bool) -> bool {
         if length < 8 {
             break;
         }
-        // Only files of this session have rows of that kind. Others stay.
+        // Only what is from this session has such a row. The rest stays.
         let kind = names.get(at + 7).copied().map_or(0, u32::from);
-        if get32(names, at) != 0 && (kind == KIND_SOCKET || in_memory && kind == KIND_FILE)
+        if get32(names, at) != 0 && (kind == KIND_SOCKET || in_memory)
             && rows().any(|row| row.inode() == get32(names, at) && row.is_temporary())
         {
             put32(names, at, 0);

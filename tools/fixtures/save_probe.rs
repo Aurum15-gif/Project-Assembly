@@ -88,7 +88,8 @@ fn save() -> bool {
 }
 
 /// Files in `/dev/shm` exist only in memory. They can be longer than the 256 MiB
-/// for those on the disk, and neither they nor their directory can move.
+/// for those on the disk, and neither they nor their directory can move. Nor does
+/// the disk get what is in a directory there.
 fn use_memory() -> bool {
     const LONG: u64 = 1 << 30;
     const DIRECTORY: &[u8] = b"/dev/shm\0";
@@ -107,6 +108,12 @@ fn use_memory() -> bool {
         && call(RENAME, [path(FILE), path(b"/lost\0"), 0, 0]) == EXDEV
         && call(RENAME, [path(DIRECTORY), path(b"/moved\0"), 0, 0]) == EBUSY
         && call(RMDIR, [path(DIRECTORY), 0, 0, 0]) == EBUSY
+        && call(MKDIR, [path(b"/dev/shm/new\0"), 0o755, 0, 0]) == 0
+        && call(MKDIR, [path(b"/dev/shm/new/below\0"), 0o755, 0, 0]) == 0
+        && call(RENAME, [path(FILE), path(b"/dev/shm/new/below/lost\0"), 0, 0]) == 0
+        && call(RENAME, [path(b"/dev/shm/new\0"), path(b"/dev/shm/old\0"), 0, 0]) == 0
+        && call(OPEN, [path(b"/dev/shm/old/below/lost\0"), 0, 0, 0]) >= 0
+        && call(RENAME, [path(b"/dev/shm/old/below\0"), path(b"/moved\0"), 0, 0]) == EXDEV
 }
 
 /// A file that two processes have mapped gets longer and shorter. Another file lies
