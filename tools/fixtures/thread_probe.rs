@@ -370,6 +370,10 @@ fn fill_pipe() {
     }
     require(write(SIZE - 16) == SIZE as i64 - 16 && write(16) == EAGAIN && write(8) == 8, 245);
     require(call(CLOSE, [reader, 0, 0, 0, 0, 0]) == 0 && call(CLOSE, [writer, 0, 0, 0, 0, 0]) == 0, 246);
+    // With `O_DIRECT`, every write stays apart.
+    require(call(PIPE2, [pipe.as_mut_ptr() as u64, NONBLOCK | 0x4000, 0, 0, 0, 0]) == 0, 240);
+    require(write(3) == 3 && write(5) == 5 && read(8) == 3 && read(2) == 2 && read(8) == EAGAIN, 247);
+    require(call(CLOSE, [reader, 0, 0, 0, 0, 0]) == 0 && call(CLOSE, [writer, 0, 0, 0, 0, 0]) == 0, 246);
 }
 
 /// A write that does not fit waits until someone has read enough. The second

@@ -295,7 +295,7 @@ fn a_directory_gets_a_row_only_if_all_of_it_is_good() {
 }
 
 #[test]
-fn a_file_with_several_names_belongs_to_the_first_directory_with_one() {
+fn a_file_with_several_names_belongs_to_the_directory_where_it_was_found() {
     for size in SIZES {
         let disk = Disk::new(size);
         disk.put(ROOT, directory_inode(2 * size));
@@ -305,24 +305,23 @@ fn a_file_with_several_names_belongs_to_the_first_directory_with_one() {
         disk.put(12, links(file_inode(5), 7));
         assert_eq!(disk.build(), BUILT);
         let parent = disk.discover(DIRECTORY, disk.address(0), 11).unwrap();
-        disk.reads();
         for block in [None, Some(vec![0; size])] {
-            disk.with_block(ROOT, 1, block, || {
+            disk.with_block(11, 0, block, || {
                 assert_eq!(disk.discover(FILE, parent, 12), None);
                 assert_eq!(disk.count(), 2);
             });
         }
-        let mut broken = vec![0; 2 * size];
-        let root = disk.row(0);
-        Row { data: at(&mut broken[..]), ..root }.store(disk.address(0));
-        assert_eq!(disk.discover(FILE, parent, 12), None);
-        root.store(disk.address(0));
         // A file cannot have more names than links.
-        disk.with_inode(12, links(file_inode(5), 1), || assert_eq!(disk.discover(FILE, parent, 12), None));
-        let file = Row::at(disk.discover(FILE, parent, 12).unwrap());
-        // There may be names in directories that nobody has looked at.
-        assert_eq!((file.parent, file.cookie, file.references), (disk.address(0), size as u64 + 1, 7));
-        assert_eq!((file.size, file.data, file.kind), (5, 0, FILE));
+        disk.with_inode(12, links(file_inode(5), 0), || assert_eq!(disk.discover(FILE, parent, 12), None));
+        disk.reads();
+        // The other directories do not matter, so they are not even read.
+        disk.with_block(ROOT, 1, None, || {
+            let file = Row::at(disk.discover(FILE, parent, 12).unwrap());
+            assert_eq!((file.parent, file.references), (parent, 7));
+            assert_ne!(file.cookie, 0);
+            assert_eq!((file.size, file.data, file.kind), (5, 0, FILE));
+        });
+        assert!(disk.blocks_read().iter().all(|&(directory, _)| directory == 11));
     }
 }
 

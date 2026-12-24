@@ -30,17 +30,42 @@ const FD_CLOEXEC_STATE: u32 = 0x80;
 const O_NONBLOCK: u32 = 0x800;
 const O_CLOEXEC: u32 = 0x80000;
 
+/// How many messages fit in a pipe with `O_DIRECT`. Each takes `PIPE_BUF` bytes of the
+/// ring, however short it is, so the head and count of such a pipe are multiples of that.
+const MESSAGES: usize = (PIPE_CAPACITY / PIPE_BUF) as usize;
+
+/// How long they are, by their places in the ring.
+static mut MESSAGE_LENGTHS: [[u16; MESSAGES]; fd_table::PIPE_COUNT] = [[0; MESSAGES]; fd_table::PIPE_COUNT];
+
+/// The length of the message that begins at this place of a pipe's ring.
+fn message_length(index: usize, place: u32) -> Option<&'static mut u16> {
+    let lengths = address!(MESSAGE_LENGTHS, *mut [[u16; MESSAGES]; fd_table::PIPE_COUNT]);
+    // SAFETY: system calls run one at a time, and none keeps the reference.
+    unsafe { &mut *lengths }.get_mut(index)?.get_mut((place / PIPE_BUF) as usize % MESSAGES)
+}
+
+/// The bytes in all messages of a pipe.
+pub(super) fn message_bytes(index: usize, head: u32, queued: u32) -> u32 {
+    (0..queued / PIPE_BUF)
+        .filter_map(|number| message_length(index, head.wrapping_add(number * PIPE_BUF)))
+        .map(|length| u32::from(*length))
+        .sum()
+}
+
 /// Validate pipe2 flags and translate them into descriptor and ring-buffer bits.
 fn pipe_creation_flags(flags: u32) -> Result<(u32, u8), i64> {
-    if flags & !(O_CLOEXEC | O_NONBLOCK) != 0 {
+    if flags & !(O_CLOEXEC | O_NONBLOCK | fd_table::O_DIRECT) != 0 {
         return Err(ERRNO_EINVAL);
     }
     let descriptor_flags = if flags & O_CLOEXEC != 0 { FD_CLOEXEC_STATE } else { 0 };
-    let pipe_flags = if flags & O_NONBLOCK != 0 {
+    let mut pipe_flags = if flags & O_NONBLOCK != 0 {
         fd_table::PIPE_NONBLOCK_READ | fd_table::PIPE_NONBLOCK_WRITE
     } else {
         0
     };
+    if flags & fd_table::O_DIRECT != 0 {
+        pipe_flags |= fd_table::PIPE_MESSAGES;
+    }
     Ok((descriptor_flags, pipe_flags))
 }
 
@@ -338,10 +363,15 @@ unsafe fn copy_from_ring(
 
 /// What an open pipe holds.
 struct Contents {
+    index: usize,
     row: *mut u8,
     ring: *mut u8,
     head: u32,
     queued: u32,
+    /// How much one read can give: everything, or what is left of the first message.
+    ready: u32,
+    /// Where a pipe of messages has its first one.
+    message: Option<u32>,
 }
 
 impl Contents {
@@ -353,10 +383,52 @@ impl Contents {
         if head >= PIPE_CAPACITY || queued > PIPE_CAPACITY {
             return Err(ERRNO_EIO);
         }
-        Ok(Self { row, ring, head, queued })
+        // SAFETY: the byte is inside the same row.
+        let has_messages = unsafe { read_u8(row, fd_table::PIPE_FLAGS_OFFSET) } & fd_table::PIPE_MESSAGES != 0;
+        let ready = match message_length(index, head) {
+            Some(length) if has_messages => queued.min(u32::from(*length)),
+            _ => queued,
+        };
+        Ok(Self { index, row, ring, head, queued, ready, message: has_messages.then_some(head) })
     }
 
-    /// Move the next bytes out of the pipe.
+    /// Keep where the contents begin and how much there is.
+    fn store(&self) {
+        // SAFETY: both words are inside the row of an open pipe.
+        unsafe {
+            write_u32(self.row, PIPE_HEAD_OFFSET, self.head);
+            write_u32(self.row, PIPE_COUNT_OFFSET, self.queued);
+        }
+    }
+
+    /// Finish a read that took something. What it had no room for is lost with its message.
+    fn finish_read(&mut self) {
+        if let Some(start) = self.message {
+            self.head = (start + PIPE_BUF) & (PIPE_CAPACITY - 1);
+            self.queued = self.queued.saturating_sub(PIPE_BUF);
+        }
+        self.store();
+    }
+
+    /// Finish a write, which has put this many bytes behind the contents.
+    fn finish_write(&mut self, length: u32) {
+        if self.message.is_none() {
+            self.queued += length;
+            return self.store();
+        }
+        let mut rest = length;
+        while rest != 0 {
+            let part = rest.min(PIPE_BUF);
+            if let Some(place) = message_length(self.index, self.head.wrapping_add(self.queued)) {
+                *place = part as u16;
+            }
+            self.queued += PIPE_BUF;
+            rest -= part;
+        }
+        self.store();
+    }
+
+    /// Copy the next bytes out of the pipe. `finish_read` then takes them away.
     ///
     /// # Safety
     /// The destination is writable for `length` bytes.
@@ -365,9 +437,10 @@ impl Contents {
         // change it while this system call runs.
         unsafe {
             self.head = copy_from_ring(self.ring, self.head, destination, length).ok_or(ERRNO_EIO)?;
+        }
+        self.ready -= length;
+        if self.message.is_none() {
             self.queued -= length;
-            write_u32(self.row, PIPE_HEAD_OFFSET, self.head);
-            write_u32(self.row, PIPE_COUNT_OFFSET, self.queued);
         }
         Ok(())
     }
@@ -392,7 +465,7 @@ pub(super) fn read_pipe_vectored(index: usize, iovecs_address: u64, iovecs_count
             outcome = Err(ERRNO_EFAULT);
             break;
         };
-        let length = core::cmp::min(iovec.len, u64::from(contents.queued)) as u32;
+        let length = core::cmp::min(iovec.len, u64::from(contents.ready)) as u32;
         if length == 0 {
             continue;
         }
@@ -408,6 +481,7 @@ pub(super) fn read_pipe_vectored(index: usize, iovecs_address: u64, iovecs_count
         done += u64::from(length);
     }
     if done != 0 {
+        contents.finish_read();
         super::epoll::note(fd_table::FD_PIPE_READ | fd_table::object_bits(index));
         return done as i64;
     }
@@ -432,7 +506,7 @@ fn read_pipe(fd: u64, buffer: u64, count: u64) -> i64 {
     if let Some(result) = empty_pipe_result(contents.queued, unsafe { read_u8(contents.row, PIPE_WRITERS_OFFSET) }) {
         return result;
     }
-    let length = match pipe_read_length(contents.queued, count) {
+    let length = match pipe_read_length(contents.ready, count) {
         Ok(length) => length,
         Err(error) => return error,
     };
@@ -443,6 +517,7 @@ fn read_pipe(fd: u64, buffer: u64, count: u64) -> i64 {
     if let Err(error) = unsafe { contents.take(buffer, length) } {
         return error;
     }
+    contents.finish_read();
     super::epoll::note(state);
     i64::from(length)
 }
@@ -483,12 +558,13 @@ pub(super) unsafe fn write_pipe_vectored(
         Ok(index) => index,
         Err(error) => return PipeDisposition::Return(error),
     };
-    let Contents { row, ring, head, queued } = match Contents::of(index) {
+    let mut contents = match Contents::of(index) {
         Ok(contents) => contents,
         Err(error) => return PipeDisposition::Return(error),
     };
+    let (ring, head, queued) = (contents.ring, contents.head, contents.queued);
     // SAFETY: the byte is inside the fixed resource row.
-    if unsafe { read_u8(row, PIPE_READERS_OFFSET) } == 0 {
+    if unsafe { read_u8(contents.row, PIPE_READERS_OFFSET) } == 0 {
         return broken_pipe();
     }
     let length = match pipe_write_length(queued, total.saturating_sub(before)) {
@@ -528,8 +604,7 @@ pub(super) unsafe fn write_pipe_vectored(
         return PipeDisposition::Return(ERRNO_EIO);
     }
 
-    // SAFETY: count is an aligned word in this fixed pipe resource row.
-    unsafe { write_u32(row, PIPE_COUNT_OFFSET, queued + length) };
+    contents.finish_write(length);
     super::epoll::note(state);
     PipeDisposition::Return(i64::from(length))
 }
@@ -543,12 +618,13 @@ fn write_pipe(fd: u64, buffer: u64, count: u64) -> PipeDisposition {
     if count == 0 {
         return PipeDisposition::Return(0);
     }
-    let Contents { row, ring, head, queued } = match Contents::of(index) {
+    let mut contents = match Contents::of(index) {
         Ok(contents) => contents,
         Err(error) => return PipeDisposition::Return(error),
     };
+    let (ring, head, queued) = (contents.ring, contents.head, contents.queued);
     // SAFETY: the byte is inside the fixed resource row.
-    if unsafe { read_u8(row, PIPE_READERS_OFFSET) } == 0 {
+    if unsafe { read_u8(contents.row, PIPE_READERS_OFFSET) } == 0 {
         return broken_pipe();
     }
     let length = match pipe_write_length(queued, count) {
@@ -565,8 +641,7 @@ fn write_pipe(fd: u64, buffer: u64, count: u64) -> PipeDisposition {
     if unsafe { copy_to_ring(ring, (head + queued) & (PIPE_CAPACITY - 1), buffer, length) }.is_none() {
         return PipeDisposition::Return(ERRNO_EIO);
     }
-    // SAFETY: count is an aligned word in this fixed pipe resource row.
-    unsafe { write_u32(row, PIPE_COUNT_OFFSET, queued + length) };
+    contents.finish_write(length);
     super::epoll::note(state);
     PipeDisposition::Return(i64::from(length))
 }

@@ -118,11 +118,14 @@ pub const EXT4_FD_MOUNT_OFFSET: usize = 20;
 pub const PIPE_FLAGS_OFFSET: usize = 10;
 pub const PIPE_NONBLOCK_READ: u8 = 1;
 pub const PIPE_NONBLOCK_WRITE: u8 = 2;
+/// Made with `O_DIRECT`: every write stays a message of its own.
+pub const PIPE_MESSAGES: u8 = 4;
 
 pub const F_GETFL: u32 = 3;
 pub const F_SETFL: u32 = 4;
 pub const O_APPEND: u32 = 0x400;
 pub const O_NONBLOCK: u32 = 0x800;
+pub const O_DIRECT: u32 = 0x4000;
 const O_WRONLY: i64 = 1;
 const O_RDWR: i64 = 2;
 const EBADF: i64 = -9;
@@ -313,6 +316,9 @@ pub fn pipe_buffered_count(state: u32) -> Option<u32> {
         let base = pipes_pointer();
         if read_u8(base, in_use_offset) != 1 {
             return None;
+        }
+        if read_u8(base, base_offset + PIPE_FLAGS_OFFSET) & PIPE_MESSAGES != 0 {
+            return Some(super::pipe_io::message_bytes(index, read_u32(base, base_offset), read_u32(base, count_offset)));
         }
         Some(read_u32(base, count_offset))
     }
@@ -597,6 +603,7 @@ pub fn status_flags(state: u32) -> i64 {
             )
         };
         return access
+            | if flags & PIPE_MESSAGES != 0 { i64::from(O_DIRECT) } else { 0 }
             | if nonblock {
                 i64::from(O_NONBLOCK)
             } else {

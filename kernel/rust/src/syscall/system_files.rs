@@ -13,7 +13,7 @@ use super::inotify;
 use super::proc_files;
 use super::places::{self, Place};
 use super::sound::Way;
-use super::{event_files, own_files, plan_query};
+use super::{event_files, own_files, plan_query, utsname};
 use crate::namespaces::{self, Network, NOBODY};
 use crate::pci_info::{PciGraphics, PciIdentity, PciRegisters};
 
@@ -66,6 +66,8 @@ pub(super) enum Text {
     RenderNumber,
     /// One of the kernel's limits.
     Limit(u32),
+    /// One of the names that `uname` tells.
+    KernelName(u8),
     /// A file of `proc_files`.
     Process,
 }
@@ -169,7 +171,7 @@ const MICROPHONE_MINOR: u8 = 24;
 /// `/proc/sys`.
 const PROC_SYS: usize = MICROPHONE + 8;
 /// The rows of the graphics card that draws for programs. All are there only with it.
-const BUS_PCI: usize = PROC_SYS + 9;
+const BUS_PCI: usize = PROC_SYS + 14;
 const PCI: usize = BUS_PCI + 2;
 const GRAPHICS: usize = BUS_PCI + 3;
 const RENDER: usize = BUS_PCI + 5;
@@ -283,6 +285,11 @@ const fn table() -> [Item; ITEMS] {
     items[next + 5] = item(PROC_SYS, b"kernel", Directory);
     items[next + 6] = item(next + 5, b"overflowuid", File(Text::Limit(NOBODY)));
     items[next + 7] = item(next + 5, b"overflowgid", File(Text::Limit(NOBODY)));
+    items[next + 8] = item(next + 5, b"ostype", File(Text::KernelName(0)));
+    items[next + 9] = item(next + 5, b"hostname", File(Text::KernelName(1)));
+    items[next + 10] = item(next + 5, b"osrelease", File(Text::KernelName(2)));
+    items[next + 11] = item(next + 5, b"version", File(Text::KernelName(3)));
+    items[next + 12] = item(next + 5, b"domainname", File(Text::KernelName(5)));
 
     // The name of the card is its place on the bus, which only the running computer knows.
     items[BUS_PCI] = item(BUS, b"pci", Directory);
@@ -570,6 +577,10 @@ fn file_text(text: Text, keyboard: bool) -> Line {
         Text::Zero => line.push(b"0\n"),
         Text::Limit(number) => {
             line.push_number(number.into(), 10);
+            line.push(b"\n");
+        }
+        Text::KernelName(index) => {
+            line.push(utsname::field(index.into()));
             line.push(b"\n");
         }
         Text::SoundKind => line.push(b"generic\n"),
