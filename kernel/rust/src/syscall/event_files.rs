@@ -6,6 +6,7 @@ use super::fd_table::{self, FD_EVENTFD, FD_EVENT_FILE};
 use super::plan_query::{kernel_user_range_readable, kernel_user_range_writable};
 
 use super::input::{self, Device, Queue};
+use crate::gpu::fence::Fence;
 use super::sound::Way;
 
 const FILES: usize = 256;
@@ -143,6 +144,8 @@ enum Kind {
     Buffer(usize),
     /// The same for a buffer of the graphics card.
     Drawing(usize),
+    /// Work of the graphics card.
+    Fence(Fence),
     /// A directory of device files, by its state there, and the position in it.
     Directory(u32, u64),
     /// A file, directory or link of `/sys`.
@@ -265,6 +268,7 @@ pub(super) fn push_kind(state: u32, line: &mut super::system_files::Line) {
         Some(Kind::Signals(_)) => line.push(b"[signalfd]"),
         Some(Kind::Watcher(_)) => line.push(b"inotify"),
         Some(Kind::Process(_)) => line.push(b"[pidfd]"),
+        Some(Kind::Fence(_)) => line.push(b"sync_file"),
         _ => line.push(b"dmabuf"),
     }
 }
@@ -526,6 +530,34 @@ pub(crate) fn drawing(state: u32) -> Option<usize> {
 #[cfg(target_os = "none")]
 pub(crate) fn share_drawing(index: usize, flags: u32) -> i64 {
     create(Kind::Drawing(index), flags)
+}
+
+/// The work of the graphics card that a descriptor stands for.
+pub(crate) fn fence(state: u32) -> Option<Fence> {
+    if state & super::fd_table::FD_EVENT_FILE == 0 {
+        return None;
+    }
+    match file(state)?.kind {
+        Kind::Fence(fence) => Some(fence),
+        _ => None,
+    }
+}
+
+/// Make a descriptor that is ready when the card has finished some work.
+#[cfg(target_os = "none")]
+pub(crate) fn open_fence(fence: Fence, flags: u32) -> i64 {
+    create(Kind::Fence(fence), flags)
+}
+
+/// An ioctl on such a descriptor.
+pub(super) fn control_fence(fence: Fence, request: u32, argument: u64) -> i64 {
+    #[cfg(target_os = "none")]
+    return fence.control(request, argument, &mut crate::gpu::kernel::Hardware).err().unwrap_or(0);
+    #[cfg(not(target_os = "none"))]
+    {
+        let _ = (fence, request, argument);
+        ENODEV
+    }
 }
 
 /// The size of the buffer that a descriptor stands for.
@@ -874,6 +906,8 @@ pub(super) fn is_ready(state: u32) -> bool {
         // The card has finished all work on it.
         #[cfg(target_os = "none")]
         Some(Kind::Drawing(index)) => !crate::gpu::kernel::render().is_busy(index),
+        #[cfg(target_os = "none")]
+        Some(Kind::Fence(fence)) => fence.is_finished(|request| crate::gpu::kernel::render().is_pending(request)),
         // They do not change on their own, so there is nothing to wait for.
         Some(Kind::Buffer(_) | Kind::System(_)) => true,
         _ => false,
@@ -893,7 +927,7 @@ pub(super) fn activity(state: u32) -> u32 {
             file.changes
         }
         Kind::Watcher(index) => super::inotify::changes(index),
-        Kind::Drawing(_) => u32::from(is_ready(state)),
+        Kind::Drawing(_) | Kind::Fence(_) => u32::from(is_ready(state)),
         Kind::Process(process) => u32::from(process.has_ended()),
         _ => file.changes.wrapping_add(sent_signals()),
     }
@@ -921,10 +955,16 @@ pub(crate) fn poll() -> bool {
         any |= super::sound::kernel::stream(way).advance(&mut super::sound::kernel::Hardware(way));
     }
     for file in table() {
-        if let Kind::Timer(timer, _) = &mut file.kind {
-            let count = timer.expiries(now);
-            any |= count > timer.noticed;
-            timer.noticed = count;
+        match &mut file.kind {
+            Kind::Timer(timer, _) => {
+                let count = timer.expiries(now);
+                any |= count > timer.noticed;
+                timer.noticed = count;
+            }
+            Kind::Fence(fence) => {
+                fence.look(now.elapsed, |request| crate::gpu::kernel::render().is_pending(request));
+            }
+            _ => {}
         }
     }
     any
@@ -1195,7 +1235,7 @@ pub(super) fn read(fd: u64, buffer: u64, length: u64) -> i64 {
         // News about the card. There are none.
         Kind::Render | Kind::Sound(super::devices::SOUND_CARD) => EAGAIN,
         Kind::Sound(_) => EINVAL,
-        Kind::Buffer(_) | Kind::Drawing(_) | Kind::Process(_) => return EINVAL,
+        Kind::Buffer(_) | Kind::Drawing(_) | Kind::Fence(_) | Kind::Process(_) => return EINVAL,
         Kind::System(file) if file.only_path || file.access == 1 => EBADF,
         Kind::System(file) => super::system_files::read(file.row, &mut file.position, buffer, length),
         Kind::Watcher(index) => super::inotify::read(*index, buffer, length),

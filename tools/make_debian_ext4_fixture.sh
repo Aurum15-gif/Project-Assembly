@@ -264,7 +264,7 @@ kill $!
 frames=$(grep -c 'wl_callback.*done' program-log)
 echo "$frames frames"
 grep -m 1 'create_immed(\|create_prime_buffer(' program-log && grep 'GL renderer: virgl' desktop-log \
-    && test $frames -ge 30 && exit
+    && grep 'explicit sync: yes' desktop-log && test $frames -ge 30 && exit
 ls -l /dev/dri
 id
 grep -v '^ .*GL_' desktop-log

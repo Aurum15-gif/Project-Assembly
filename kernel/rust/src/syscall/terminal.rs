@@ -656,6 +656,9 @@ pub fn ioctl(frame: &IrqFrame) -> i64 {
         && frame.rsi as u32 != FIONBIO as u32 {
         return super::event_files::control_buffer(frame.rsi as u32, frame.rdx);
     }
+    if let (Some(fence), true) = (super::event_files::fence(state), frame.rsi as u32 != FIONBIO as u32) {
+        return super::event_files::control_fence(fence, frame.rsi as u32, frame.rdx);
+    }
     if let (Some(index), true) = (super::event_files::watcher(state), frame.rsi as u32 == FIONREAD as u32) {
         if kernel_user_range_writable(frame.rdx, 4) == 0 {
             return ERRNO_EFAULT;
