@@ -560,6 +560,9 @@ fn open_device(node: &super::devices::Node, flags: u32) -> i64 {
     if node.is_render() {
         return super::event_files::open_render(flags & (fd_table::O_NONBLOCK | O_CLOEXEC));
     }
+    if let Some(number) = node.driver() {
+        return super::event_files::open_driver(number, flags & (fd_table::O_NONBLOCK | O_CLOEXEC));
+    }
     if node.is_sound() {
         return super::event_files::open_sound(node.state, flags & (fd_table::O_NONBLOCK | O_CLOEXEC));
     }

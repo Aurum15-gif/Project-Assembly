@@ -1,1 +1,6 @@
 --undefined=rm_init_rm
+--undefined=rm_ioctl
+--undefined=rm_perform_version_check
+--undefined=rm_cleanup_file_private
+--undefined=rm_validate_ioctls
+--undefined=rm_init_event_locks

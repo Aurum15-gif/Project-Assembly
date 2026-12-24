@@ -5,7 +5,7 @@ first program, `syscall/exec.rs` all others.
 
 ## Which files can be started
 
-- ELF for x86-64: fixed (`ET_EXEC`) or position-independent (`ET_DYN`). Only the latter
+- ELF for x86-64: fixed (`ET_EXEC`) or position-independent (`ET_DYN`). Both
   can name an interpreter (`PT_INTERP`), as Debian's programs do; it must be `ET_DYN`
   itself and must not name another one. The kernel applies no relocations; the
   interpreter does that, as on Linux.

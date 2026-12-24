@@ -1,5 +1,5 @@
 /* A driver is linked at a fixed address, so the kernel only has to load it. */
-ENTRY(driver_start)
+ENTRY(driver)
 
 PHDRS
 {

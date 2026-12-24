@@ -113,11 +113,18 @@ test $code -eq 0 || { echo "ptrace check $code failed"; exit 132; }
 code=$?
 test $code -eq 0 || { echo "graphics card check $code failed"; exit 135; }
 # The driver of the target PC's graphics card starts, although no such card is here. Other
-# files are no drivers, and there can be only one.
+# files are no drivers, and there can be only one. Its device file comes with it.
+test ! -e /dev/nvidiactl || exit 142
 /bin/busybox insmod /bin/busybox 2>/dev/null && exit 136
 /bin/busybox insmod /tests/nvidia.ko || exit 137
 loaded=$(/bin/busybox insmod /tests/nvidia.ko 2>&1) && exit 138
 case $loaded in *'File exists'*) ;; *) echo "wrong answer: $loaded"; exit 139 ;; esac
+for round in 1 2 3; do
+    /tests/thread just-ask-driver
+    code=$?
+    test $code -eq 0 || { echo "graphics driver check $code failed"; exit 140; }
+done
+test "$(/bin/busybox stat -c '%t:%T %a' /dev/nvidiactl)" = 'c3:ff 660' || exit 141
 test "$(/bin/busybox od -An -tu8 -w16 /proc/self/auxv | /bin/busybox tail -n 1 | /bin/busybox tr -s ' ')" = ' 0 0' || exit 133
 /bin/busybox grep -q "^Groups:	.* $" /proc/self/status || exit 134
 /tests/thread sockets

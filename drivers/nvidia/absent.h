@@ -4,6 +4,7 @@
  */
 
 /* Memory that the card reaches, and memory of the card. */
+ABSENT(nv_add_mapping_context_to_file)
 ABSENT(nv_alias_pages)
 ABSENT(nv_alloc_kernel_mapping)
 ABSENT(nv_alloc_pages)
@@ -39,7 +40,10 @@ ABSENT(os_alloc_pages_node)
 ABSENT(os_count_tail_pages)
 ABSENT(os_get_page)
 ABSENT(os_get_page_refcount)
+ABSENT(os_lock_user_pages)
+ABSENT(os_lookup_user_io_memory)
 ABSENT(os_map_kernel_space)
+ABSENT(os_match_mmap_offset)
 ABSENT(os_put_page)
 ABSENT(os_unlock_user_pages)
 ABSENT(os_unmap_kernel_space)
@@ -71,17 +75,11 @@ ABSENT(os_pci_remove)
 ABSENT(os_pci_write_dword)
 
 /* Programs that use the driver. */
-ABSENT(nv_get_file_private)
 ABSENT(nv_post_event)
-ABSENT(nv_put_file_private)
 ABSENT(os_find_ns_pid)
-ABSENT(os_get_pid_info)
 ABSENT(os_iommu_sva_bind)
 ABSENT(os_iommu_sva_unbind)
-ABSENT(os_memcpy_from_user)
-ABSENT(os_memcpy_to_user)
 ABSENT(os_nv_cap_close_fd)
-ABSENT(os_put_pid_info)
 
 /* Work for later, and waiting for it. */
 ABSENT(os_alloc_wait_queue)

@@ -82,7 +82,8 @@ a fixed address, and Linux's own modules do not work. `kernel/rust/src/driver/` 
 - Its code, data, stack and memory are in page tables of its own, in the last 2 GiB. Programs
   never have them in theirs. Its code cannot be written, and its data not executed.
 - It gets a few functions of the kernel (`drivers/kernel.h`): messages, time, pages, random
-  numbers, and who calls. A change of that record needs a new version number.
+  numbers, who calls, and copies from and to the memory of the calling program. A change of
+  that record needs a new version number.
 - It runs on the first processor, with interrupts off, and each call runs to its end. So its
   locks never wait: whoever finds one taken would wait for itself, and the driver stops.
 - It stays until the computer is turned off. If its start fails, all its memory is freed.
@@ -91,12 +92,21 @@ a fixed address, and Linux's own modules do not work. `kernel/rust/src/driver/` 
 call stops the computer with the name. `entries.txt` lists the functions of the core that the
 layer calls; everything that they do not need is left out.
 
-The driver starts, but it does not look for the card yet.
+`/dev/nvidiactl` is there as soon as the driver is loaded. NVIDIA's libraries compare their
+version with it, become clients of the core and ask for cards (`programs.c`). Their requests go
+to the core as they are; the kernel only knows which open file they belong to. No page
+tables hold both the driver and a program, so what they exchange crosses in a page of the
+kernel, and a program that names memory it may not use gets an error.
+
+The driver does not look for the card yet, so NVIDIA's `nvidia-smi` reports that there is none.
+Only `root` and its group can open the file while a request can still reach something from
+`absent.h`. Programs cannot wait for news from the driver yet.
 
 ## Tests
 
 `tools/test_nvidia_layer.sh` (in `make check-boot`) tests the layer's own printing and memory.
-`make busybox-test` loads the driver without a card.
+`make busybox-test` loads the driver without a card, and a program uses its device file as
+NVIDIA's libraries do.
 
 `cargo test` runs `fence.rs`, `render.rs` and `requests.rs` against a model of the card's side of the
 queue. `make busybox-test` has such a card, which also shows the picture of the firmware.

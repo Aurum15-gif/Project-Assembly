@@ -50,6 +50,8 @@ pub const SPEAKER: u32 = SOUND_CARD + 1;
 pub const MICROPHONE: u32 = SOUND_CARD + 2;
 /// The graphics card, for programs that let it draw.
 pub const RENDER: u32 = MICROPHONE + 1;
+/// The driver of an NVIDIA card.
+pub const DRIVER: u32 = RENDER + 1;
 
 const fn directory(short: &[u8], number: u32) -> Node {
     Node { name: name(short), state: DIRECTORY + number, major: 0, minor: 0, permissions: 0o755 }
@@ -73,7 +75,7 @@ const fn input(number: u32) -> Node {
 }
 
 /// The first `FD_DEVICE` rows are in the order of their descriptor index.
-static NODES: [Node; 17 + DEVICES] = [
+static NODES: [Node; 18 + DEVICES] = [
     Node { name: name(b"null"), state: FD_DEVICE | NULL, major: 1, minor: 3, permissions: 0o666 },
     Node { name: name(b"zero"), state: FD_DEVICE | ZERO, major: 1, minor: 5, permissions: 0o666 },
     Node { name: name(b"full"), state: FD_DEVICE | FULL, major: 1, minor: 7, permissions: 0o666 },
@@ -90,6 +92,7 @@ static NODES: [Node; 17 + DEVICES] = [
     Node { name: name(b"snd/pcmC0D0p"), state: SPEAKER, major: 116, minor: 16, permissions: 0o660 },
     Node { name: name(b"snd/pcmC0D0c"), state: MICROPHONE, major: 116, minor: 24, permissions: 0o660 },
     Node { name: name(b"dri/renderD128"), state: RENDER, major: 226, minor: 128, permissions: 0o660 },
+    Node { name: name(b"nvidiactl"), state: DRIVER, major: 195, minor: 255, permissions: 0o660 },
 ];
 
 /// Who owns a device file, and its permission bits.
@@ -134,6 +137,11 @@ impl Node {
         self.state == RENDER
     }
 
+    /// The number that the graphics card's driver knows it by.
+    pub const fn driver(&self) -> Option<u32> {
+        if self.state == DRIVER { Some(self.minor) } else { None }
+    }
+
     /// The number of a keyboard or mouse.
     pub const fn input(&self) -> Option<usize> {
         let number = (self.state & !INPUT) as usize;
@@ -173,6 +181,7 @@ impl Node {
         self.input().is_none_or(|device| event_files::is_keyboard(device).is_some())
             && (!self.is_screen() || event_files::has_screen())
             && (!self.is_render() || event_files::has_render())
+            && (self.driver().is_none() || event_files::has_driver())
             && (!self.is_sound() || event_files::has_sound(event_files::way(self.state)))
     }
 
@@ -335,6 +344,7 @@ pub fn of_descriptor(state: u32) -> Option<&'static Node> {
         None if event_files::directory(state).is_some() => event_files::directory(state)?,
         None if event_files::is_screen(state) => screen::NODE,
         None if event_files::is_render(state) => RENDER,
+        None if event_files::driver_file(state).is_some() => DRIVER,
         None if event_files::sound(state).is_some() => event_files::sound(state)?,
         None if fd_table::is_terminal(state) => TERMINAL,
         None => state & 0x7f,

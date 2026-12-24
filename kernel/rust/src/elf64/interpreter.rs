@@ -19,7 +19,8 @@ const IMAGE_SEGMENT_LIMIT: u32 = MAX_LOAD_SEGMENTS as u32 - PROCESS_RESERVE_COUN
 /// The delta that moves `interpreter` into its arena, or `None` to reject.
 pub fn placement_delta(main: &LoadPlan, interpreter: &LoadPlan) -> Option<u64> {
     let both = [main, interpreter];
-    if both.iter().any(|plan| plan.flags != PLAN_FLAG_VALID || plan.image_type != ET_DYN || plan.dynamic_size == 0)
+    if both.iter().any(|plan| plan.flags != PLAN_FLAG_VALID || plan.dynamic_size == 0)
+        || interpreter.image_type != ET_DYN
         || main.interpreter_size == 0
         || interpreter.interpreter_size != 0
     {
