@@ -499,8 +499,8 @@ For the GTX 1660 SUPER, the core of NVIDIA's open kernel modules is built as a d
 own. The kernel loads it with `insmod`, and it starts (`make busybox-test`, where no such card is).
 Programs reach it through `/dev/nvidiactl`: NVIDIA's own `nvidia-smi` runs and reports that there is no card.
 The driver looks for the card and reads which one it is; that has not run on the target PC yet.
-It can take memory that the card uses too.
-Still missing: starting the card with its interrupts and firmware, its own device file, memory that programs share with it, and showing pictures with it.
+It can take memory that the card uses too, has timers and work for later, and hears the card's interrupt.
+Still missing: starting the card with its firmware, its own device file, memory that programs share with it, and showing pictures with it.
 
 **Test:** `vkcube` renders and Mesa reports a hardware device.
 

@@ -577,5 +577,13 @@ static long start(const struct kernel *given)
 
 long driver(struct call *call)
 {
-    return call->what == CALL_START ? start((const struct kernel *)call->argument) : serve_program(call);
+    switch (call->what) {
+    case CALL_START:
+        return start((const struct kernel *)call->argument);
+    case CALL_WORK:
+        do_work();
+        return 0;
+    default:
+        return serve_program(call);
+    }
 }

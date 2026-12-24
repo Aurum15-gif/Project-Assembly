@@ -92,6 +92,11 @@ a fixed address, and Linux's own modules do not work. `kernel/rust/src/driver/` 
   all of it.
 - It runs on the first processor, with interrupts off, and each call runs to its end. So its
   locks never wait: whoever finds one taken would wait for itself, and the driver stops.
+- What it wants to do later (`work.c`) waits in a schedule that it shares with the kernel: a
+  time for its timers and queued work, and a word that the card sets to 1 when it needs attention. Such
+  a message is an ordinary write, and memory can receive it as well as the processor. The kernel looks
+  at both between two programs, and every millisecond while one computes, and
+  calls the driver only if there is something. A look is two reads from memory.
 - It stays until the computer is turned off. If its start fails, all its memory is freed.
 
 `drivers/nvidia/absent.h` lists what the core can call and the layer does not have yet. Such a
