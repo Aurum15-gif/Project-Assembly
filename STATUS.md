@@ -514,14 +514,15 @@ Still missing: showing pictures with it, and NVIDIA's libraries for programs.
 
 Steam and Proton start programs in a container (`bwrap`), which sees other files than the rest
 of the system. That works ([docs/PROGRAMS.md](docs/PROGRAMS.md)), also with the container that
-Steam brings for its own window ("Steam Runtime 3c"). Its parts for 32-bit programs do not
-start, as the system has none. In it Steam checks its files and shows its sign-in window; it
+Steam brings for its own window ("Steam Runtime 3c"). In it Steam checks its files and shows its sign-in window; it
 was tried by hand in QEMU, and is not part of a test yet. QEMU is so slow that Steam ends its
 browser and asks the next one for the window again and again.
+Steam also needs 32-bit programs to start games. Those run ([docs/PROGRAMS.md](docs/PROGRAMS.md#32-bit-programs)):
+`make busybox-test` checks their system calls, and `make debian-test` runs Debian's `sqlite3` for such
+processors. They cannot use sound, controllers or the graphics card directly yet.
 Wine, on which Proton is built, runs 64-bit Windows programs: it sets up its folders and shows its
 Minesweeper with the same picture as on Linux. That too was only tried by hand.
-Missing: signing in, which was not tried, 32-bit programs, which Steam needs to start any game, and
-Proton.
+Missing: signing in, which was not tried, 32-bit Windows programs, and Proton.
 
 **Test:** Steam starts and a Proton test game reaches its menu.
 

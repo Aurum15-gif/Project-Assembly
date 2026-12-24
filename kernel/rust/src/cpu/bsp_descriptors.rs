@@ -165,11 +165,12 @@ pub(crate) mod kernel {
                 "xor {scratch:e}, {scratch:e}",
                 "mov fs, {scratch:x}",
                 "mov gs, {scratch:x}",
-                "mov {scratch:e}, 0x28",
+                "mov {scratch:e}, {tss}",
                 "ltr {scratch:x}",
                 "lidt [{idtr}]",
                 gdtr = in(reg) gdtr_image,
                 idtr = in(reg) idtr_image,
+                tss = const crate::cpu::user_descriptors::TSS_SELECTOR,
                 scratch = out(reg) _,
             );
         }

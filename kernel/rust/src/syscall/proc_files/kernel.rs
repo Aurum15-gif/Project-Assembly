@@ -5,7 +5,8 @@ use super::super::{
     system_files::{Line, Output},
 };
 use super::{descriptor, expendable, is_private, namespace_name, push_abilities, thread, what, Mapping, What, BEHIND};
-use crate::elf64::plan::PROCESS_STACK_TOP;
+use crate::elf64::plan::{Addresses, PROCESS_STACK_TOP};
+use crate::syscall::i386::COPIES;
 use crate::fs::ext4_permissions::{capabilities_over, filesystem_ids, LINUX_CAP_DAC_OVERRIDE};
 use crate::mm::user_memory::{kernel as memory, Region, PAGE, USER_END};
 use crate::namespaces::{self, Kind, Namespaces, CAP_SYS_ADMIN};
@@ -534,6 +535,11 @@ fn push_maps(row: usize, subject: &Subject, output: &mut Output) {
     }
     while let Some(region) = subject.region(from) {
         from = region.start;
+        if from == COPIES {
+            // The program does not know of it.
+            from = region.end;
+            continue;
+        }
         while from < region.end {
             (reached.row, reached.position, reached.from) = (row, output.told(), from);
             let (mut end, origin) = records.part(from, region.end);
@@ -541,7 +547,7 @@ fn push_maps(row: usize, subject: &Subject, output: &mut Output) {
                 end = heap;
             }
             let disk = origin.and_then(|(file, _)| crate::syscall::ext4_user::mapping_row(file));
-            let is_stack = region.end == PROCESS_STACK_TOP;
+            let is_stack = region.end == PROCESS_STACK_TOP || region.end == Addresses::of(1).stack_top;
             let is_heap = disk.is_none() && from == heap;
             let Region { access, shared, .. } = region;
             let mut line = <Line>::EMPTY;

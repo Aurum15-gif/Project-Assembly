@@ -3,6 +3,8 @@
 #![no_std]
 #![no_main]
 
+mod narrow_program;
+
 use core::arch::{asm, naked_asm};
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::SeqCst};
 
@@ -1591,6 +1593,25 @@ fn check_windows() -> ! {
     exit(0)
 }
 
+/// A 32-bit program makes the system calls that it knows.
+fn check_narrow_program() -> ! {
+    const NARROW: &core::ffi::CStr = c"/tests/narrow";
+    let path = NARROW.as_ptr() as u64;
+    let file = narrow_program::file();
+    let written = call(OPEN, [path, 0o1101, 0o755, 0, 0, 0]);
+    require(call(WRITE, [written as u64, file.as_ptr() as u64, file.len() as u64, 0, 0, 0]) == file.len() as i64, 90);
+    require(call(CLOSE, [written as u64, 0, 0, 0, 0, 0]) == 0, 90);
+    let status = status_of(|| {
+        let path = NARROW.as_ptr() as u64;
+        let arguments = [path, c"n".as_ptr() as u64, 0];
+        call(EXECVE, [path, arguments.as_ptr() as u64, 0, 0, 0, 0]);
+        exit(91)
+    });
+    call(UNLINK, [path, 0, 0, 0, 0, 0]);
+    require(status & 0x7f == 0, 92);
+    exit(status as u64 >> 8)
+}
+
 /// Filters decide about the system calls of a program and of what it starts.
 fn check_restrictions() -> ! {
     const DENY: u32 = 0x0005_0000;
@@ -2042,6 +2063,7 @@ extern "sysv64" fn run(stack: *const u64) -> ! {
         b'r' => check_restrictions(),
         b'v' => check_directories(),
         b'W' => check_windows(),
+        b'3' => check_narrow_program(),
         b'u' => {
             require(call(SETGROUPS, [0; 6]) == 0 && call(SETGID, [1000, 0, 0, 0, 0, 0]) == 0, 238);
             require(call(SETUID, [1000, 0, 0, 0, 0, 0]) == 0, 238);

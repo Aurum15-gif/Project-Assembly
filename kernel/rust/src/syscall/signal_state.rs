@@ -26,6 +26,10 @@ pub struct SignalAction {
     mask: u64,
 }
 
+/// Marks the actions of 32-bit programs, whose handlers expect another frame. Programs do
+/// not see it.
+const NARROW_FRAME: u64 = 0x0200_0000;
+
 impl SignalAction {
     const DEFAULT: Self = Self { handler: 0, flags: 0, restorer: 0, mask: 0 };
 }
@@ -51,7 +55,7 @@ unsafe fn read_user_action(address: u64) -> SignalAction {
     unsafe {
         SignalAction {
             handler: core::ptr::read_unaligned(address as *const u64),
-            flags: core::ptr::read_unaligned(address.wrapping_add(8) as *const u64),
+            flags: core::ptr::read_unaligned(address.wrapping_add(8) as *const u64) & !NARROW_FRAME,
             restorer: core::ptr::read_unaligned(address.wrapping_add(16) as *const u64),
             mask: core::ptr::read_unaligned(address.wrapping_add(24) as *const u64),
         }
@@ -66,7 +70,7 @@ unsafe fn write_user_action(address: u64, action: SignalAction) {
     // SAFETY: the caller validated all four 8-byte words before this write.
     unsafe {
         core::ptr::write_unaligned(address as *mut u64, action.handler);
-        core::ptr::write_unaligned(address.wrapping_add(8) as *mut u64, action.flags);
+        core::ptr::write_unaligned(address.wrapping_add(8) as *mut u64, action.flags & !NARROW_FRAME);
         core::ptr::write_unaligned(address.wrapping_add(16) as *mut u64, action.restorer);
         core::ptr::write_unaligned(address.wrapping_add(24) as *mut u64, action.mask);
     }
@@ -383,6 +387,15 @@ impl SignalAction {
         self.flags & 0x1000_0000 != 0
     }
 
+    /// Whether the handler expects the frame of a 32-bit program.
+    pub(crate) fn expects_narrow_frame(&self) -> bool {
+        self.flags & NARROW_FRAME != 0
+    }
+
+    pub(crate) fn wants_information(&self) -> bool {
+        self.flags & 4 != 0
+    }
+
     pub(crate) fn uses_own_stack(&self) -> bool {
         self.flags & 0x0800_0000 != 0
     }
@@ -403,6 +416,16 @@ pub(crate) fn response(signal: u32) -> Response {
         0 if ignored_by_default(u64::from(signal)) => Response::Ignore,
         0 => Response::End,
         _ => Response::Run(action),
+    }
+}
+
+/// The action that was just set is that of a 32-bit program.
+#[cfg(target_os = "none")]
+pub(super) fn expect_narrow_frame(signal: u64) {
+    // SAFETY: the running process owns its table.
+    let actions = unsafe { &mut *core::ptr::addr_of_mut!(SIGNAL_ACTIONS) };
+    if let Some(action) = actions.get_mut(signal.wrapping_sub(1) as usize) {
+        action.flags |= NARROW_FRAME;
     }
 }
 

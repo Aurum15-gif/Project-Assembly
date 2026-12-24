@@ -278,7 +278,7 @@ mod tests {
         let mut frame = IrqFrame {
             rdi: 0x1234,
             cs: 0x23,
-            ss: 0x1b,
+            ss: 0x2b,
             rsp: 0x7fff_ffff_0000,
             rip: 0x400000,
             rflags: 0x202,
@@ -303,14 +303,14 @@ mod tests {
         let mut frame = IrqFrame {
             rdi: 0x1234,
             cs: 0x23,
-            ss: 0x1b,
+            ss: 0x2b,
             rflags: 0x202,
             ..IrqFrame::default()
         };
         assert_eq!(prepare_exit_frame(&mut frame, 0), None);
         assert_eq!(frame.rdi, 0x1234);
         assert_eq!(frame.cs, 0x23);
-        assert_eq!(frame.ss, 0x1b);
+        assert_eq!(frame.ss, 0x2b);
         assert_eq!(frame.rflags, 0x202);
     }
 

@@ -11,9 +11,8 @@ pub const STATUS_BOUNDS: u32 = 2;
 pub const STATUS_UNSUPPORTED: u32 = 3;
 pub const STATUS_CAPACITY: u32 = 4;
 
-pub const EHDR_PHOFF: usize = 32;
-pub const EHDR_PHNUM: usize = 56;
 pub const PHDR_SIZE: u64 = 56;
+pub const PHDR32_SIZE: u64 = 32;
 
 /// `ELF64_LOAD_SEGMENT`.
 #[repr(C)]
@@ -37,7 +36,8 @@ pub struct LoadPlan {
     pub segment_count: u32,
     pub flags: u32,
     pub image_type: u32,
-    pub reserved: u32,
+    /// Whether it is a 32-bit program.
+    pub is_narrow: u32,
     pub load_bias: u64,
     pub interpreter_offset: u64,
     pub interpreter_size: u64,
@@ -66,6 +66,37 @@ pub const PROCESS_IMAGE_LIMIT: u64 = 0x0000_7FFE_0000_0000;
 /// `mmap` places mappings downwards from here.
 pub const PROCESS_MMAP_LIMIT: u64 = 0x0000_7FFF_0000_0000;
 
+/// Where the parts of a program go.
+#[derive(Clone, Copy)]
+pub struct Addresses {
+    /// The lowest page of a relocated image.
+    pub image: u64,
+    pub interpreter: u64,
+    /// Images, the interpreter and the heap stay below this address.
+    pub image_limit: u64,
+    pub mmap_limit: u64,
+    pub stack_top: u64,
+    /// The end of what the program can address.
+    pub limit: u64,
+}
+
+impl Addresses {
+    const WIDE: Self = Self {
+        image: super::parse::DYN_LOAD_BASE, interpreter: INTERP_LOAD_BASE, image_limit: PROCESS_IMAGE_LIMIT,
+        mmap_limit: PROCESS_MMAP_LIMIT, stack_top: PROCESS_STACK_TOP, limit: USER_ADDRESS_LIMIT,
+    };
+    /// Nearly as on Linux. The kernel lies just below `0x7E00_0000`, between the heap and the
+    /// mappings.
+    const NARROW: Self = Self {
+        image: 0x5600_0000, interpreter: 0xF700_0000, image_limit: 0xF780_0000,
+        mmap_limit: 0xF700_0000, stack_top: 0xFFFF_D000, limit: 0xFFFF_E000,
+    };
+
+    pub const fn of(is_narrow: u32) -> Self {
+        if is_narrow != 0 { Self::NARROW } else { Self::WIDE }
+    }
+}
+
 const _: () = assert!(INTERP_LOAD_BASE & (DYN_MAX_ALIGNMENT - 1) == 0);
 const _: () = assert!(INTERP_LOAD_BASE + PROCESS_HEAP_PAGE_COUNT * PAGE_SIZE < PROCESS_IMAGE_LIMIT);
 
@@ -79,7 +110,6 @@ pub const PF_R: u32 = 4;
 /// Wine takes the addresses from `0x7FFFFE000000` on for Windows programs.
 pub const PROCESS_STACK_TOP: u64 = 0x0000_7FFF_F000_0000;
 pub const PROCESS_STACK_PAGE_COUNT: u64 = 64;
-pub const PROCESS_STACK_BASE: u64 = PROCESS_STACK_TOP - PROCESS_STACK_PAGE_COUNT * PAGE_SIZE;
 
 /// `ELF64_PROCESS_LAYOUT`: where the reserves appended to a plan live.
 #[repr(C)]
@@ -198,7 +228,7 @@ impl LoadSegment {
 
 impl LoadPlan {
     pub const ZERO: Self = Self {
-        image_size: 0, entry_point: 0, segment_count: 0, flags: 0, image_type: 0, reserved: 0, load_bias: 0,
+        image_size: 0, entry_point: 0, segment_count: 0, flags: 0, image_type: 0, is_narrow: 0, load_bias: 0,
         interpreter_offset: 0, interpreter_size: 0, dynamic_offset: 0, dynamic_size: 0,
         dynamic_virtual_address: 0, segments: [LoadSegment::ZERO; MAX_LOAD_SEGMENTS],
     };

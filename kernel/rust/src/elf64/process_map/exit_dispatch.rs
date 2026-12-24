@@ -2,12 +2,12 @@
 //! program becomes a signal, or the timer ends its turn.
 
 use super::{ProcessState, PROCESS_STATE_RETAINED_FLAGS};
-use crate::cpu::user_descriptors::{USER_CS_SELECTOR, USER_DS_SELECTOR, USER_SYSCALL_VECTOR};
+use crate::cpu::user_descriptors::{USER32_CS_SELECTOR, USER_CS_SELECTOR, USER_DS_SELECTOR, USER_SYSCALL_VECTOR};
 use crate::cpu::timer_irq::BSP_TIMER_VECTOR;
 use crate::irq_frame::IrqFrame;
 use crate::process::fault;
 #[cfg(target_os = "none")]
-use crate::{mm::user_memory::Outcome, process::kernel as process};
+use crate::{mm::user_memory::Outcome, process::kernel as process, syscall::i386};
 use crate::mm::records::{
     PagingSpaceInfo, PAGING_SPACE_FLAG_EVER_ACTIVATED, PAGING_SPACE_FLAG_SEALED,
     PAGING_SPACE_FLAG_VALID,
@@ -32,7 +32,7 @@ fn exit_preflight_valid(
     space_flags: Option<u32>,
 ) -> bool {
     (matches!(frame.vector, SYSCALL | BSP_TIMER_VECTOR) || fault::signal(frame.vector).is_some())
-        && frame.cs == u64::from(USER_CS_SELECTOR)
+        && (frame.cs == u64::from(USER_CS_SELECTOR) || frame.cs == u64::from(USER32_CS_SELECTOR))
         && frame.ss == u64::from(USER_DS_SELECTOR)
         && exit_count == 0
         && state.flags == PROCESS_STATE_RETAINED_FLAGS
@@ -62,9 +62,14 @@ unsafe extern "sysv64" {
 #[inline(never)]
 pub unsafe extern "sysv64" fn kernel_user_exit_handler(frame: *mut IrqFrame) -> u32 {
     // SAFETY: the entry stub supplies a live, aligned frame for this call.
-    let Some(frame_ref) = (unsafe { frame.as_ref() }) else {
+    let Some(frame_ref) = (unsafe { frame.as_mut() }) else {
         return INVALID;
     };
+    // Every other segment that a program can have here is only another name for its memory, and
+    // it may be gone when the program goes on.
+    if frame_ref.cs & 3 == 3 {
+        frame_ref.ss = USER_DS_SELECTOR.into();
+    }
 
     // SAFETY: kernel_elf64_process_state is a pinned, aligned kernel-owned
     // record published only after the complete inactive-root verification.
@@ -139,7 +144,11 @@ pub unsafe extern "sysv64" fn kernel_user_exit_handler(frame: *mut IrqFrame) -> 
         unsafe { ext4_reclaim_at_syscall_boundary() };
 
         let number = registers.rax;
-        let result = crate::syscall::dispatch::kernel_user_dispatch(registers);
+        let result = if i386::is_narrow(registers) {
+            i386::make_call(registers)
+        } else {
+            crate::syscall::dispatch::kernel_user_dispatch(registers)
+        };
         let ended = result == crate::syscall::dispatch::EXIT;
         next = process::finish_call(registers, number, ended);
     }

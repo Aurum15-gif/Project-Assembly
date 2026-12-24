@@ -110,26 +110,36 @@ pub(super) fn give_up_locks(table: &mut Table, running: &Process) {
     const LINK: u64 = !1;
     // Programs know themselves by this number.
     let thread = table.shown(running.thread);
-    let head = robust_list::take_head();
-    if head == 0 || kernel_user_range_readable(head, robust_list::ROBUST_LIST_HEAD_SIZE) == 0 {
-        return;
-    }
-    // SAFETY: just checked; user memory may be unaligned.
-    let [first, offset, pending] = unsafe { (head as *const [u64; 3]).read_unaligned() };
+    let (head, is_narrow) = robust_list::take_head();
+    let size = if is_narrow { 4 } else { 8 };
+    let word = |address: u64| {
+        if kernel_user_range_readable(address, size) == 0 {
+            return None;
+        }
+        // SAFETY: just checked; user memory may be unaligned.
+        Some(unsafe {
+            if is_narrow { (address as *const u32).read_unaligned().into() } else { (address as *const u64).read_unaligned() }
+        })
+    };
+    let words = if head == 0 { None } else { word(head).zip(word(head + size)).zip(word(head + 2 * size)) };
+    let Some(((first, offset), pending)) = words else { return };
+    let place = |entry: u64| {
+        if is_narrow { u64::from((entry as u32).wrapping_add(offset as u32)) } else { entry.wrapping_add(offset) }
+    };
     let mut entry = first & LINK;
     for _ in 0..LIMIT {
-        if entry == head || kernel_user_range_readable(entry, 8) == 0 {
+        if entry == head {
             break;
         }
-        // SAFETY: as above. It is read before the lock is given up.
-        let next = unsafe { (entry as *const u64).read_unaligned() } & LINK;
+        // It is read before the lock is given up.
+        let Some(next) = word(entry).map(|next: u64| next & LINK) else { break };
         if entry != pending & LINK {
-            give_up_lock(table, thread, entry.wrapping_add(offset));
+            give_up_lock(table, thread, place(entry));
         }
         entry = next;
     }
     if pending & LINK != 0 {
-        give_up_lock(table, thread, (pending & LINK).wrapping_add(offset));
+        give_up_lock(table, thread, place(pending & LINK));
     }
 }
 

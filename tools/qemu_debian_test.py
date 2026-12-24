@@ -86,7 +86,7 @@ COMMAND = (
     b"udevadm info -q property -n /dev/dri/card0 | grep -x SUBSYSTEM=drm"
     b" && { grep -qx DEVNAME=/dev/dri/card0 /run/device-news"
     b" && ! grep -qx SUBSYSTEM=input /run/device-news || { cat /run/device-news; false; }; }"
-    b" && sh /etc/device-check && sh /etc/process-check"
+    b" && sh /etc/device-check && sh /etc/process-check && sh /etc/narrow-check"
     b" && printf 'PA_DEBIAN_%s\\n' 'LOGIN_OK'\n"
 )
 

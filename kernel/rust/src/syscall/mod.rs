@@ -41,6 +41,7 @@ pub mod process_vm;
 pub mod task_identity;
 pub mod pidfd;
 pub mod dispatch;
+pub mod i386;
 pub mod nr;
 pub mod rseq;
 pub mod robust_list;

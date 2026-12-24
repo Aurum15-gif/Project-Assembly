@@ -7,7 +7,7 @@ use super::{
     set_tid_address, task_identity as task, credentials, fadvise, getrandom, groups, reboot, rlimit, sleep, sysinfo, umask, user_ids, utsname, IrqFrame,
 };
 
-const COMPLETED: u32 = 1;
+pub(super) const COMPLETED: u32 = 1;
 pub(crate) const EXIT: u32 = 2;
 const ENOSYS: i64 = -38;
 

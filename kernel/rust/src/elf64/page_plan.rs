@@ -56,7 +56,7 @@ fn image_metadata_valid(plan: &LoadPlan) -> bool {
 
 /// Fill `out` (already zeroed) from `plan`; return a status.
 pub fn build_page_plan(plan: &LoadPlan, out: &mut PagePlan) -> u32 {
-    if plan.flags != PLAN_FLAG_VALID || plan.reserved != 0 || !image_metadata_valid(plan) {
+    if plan.flags != PLAN_FLAG_VALID || plan.is_narrow != 0 || !image_metadata_valid(plan) {
         return STATUS_INVALID;
     }
     let count = plan.segment_count;
@@ -442,7 +442,7 @@ mod tests {
             plan
         };
         check(edit(&|p| p.flags = 0), STATUS_INVALID);
-        check(edit(&|p| p.reserved = 1), STATUS_INVALID);
+        check(edit(&|p| p.is_narrow = 1), STATUS_INVALID);
         check(edit(&|p| p.load_bias = 0x1000), STATUS_INVALID);
         check(edit(&|p| p.image_type = 4), STATUS_INVALID);
         check(edit(&|p| p.segment_count = 0), STATUS_INVALID);

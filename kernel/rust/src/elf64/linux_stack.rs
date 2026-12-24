@@ -16,6 +16,8 @@
 //! user addresses are derived from its virtual base. On success the user RSP
 //! and argv[0] address are published in `KERNEL_ELF64_INITIAL_STACK_RSP` and
 //! `KERNEL_ELF64_INITIAL_STACK_ARGV0`; every failure publishes zeros.
+//!
+//! `execve` uses the same layout. For a 32-bit program the words have half the size.
 
 use super::initial_stack::{
     StackPlatform, ACCESS_ALLOCATOR_GENERATION, ALLOCATOR_GENERATION, PAGE_OWNER_USER_IMAGE,
@@ -25,7 +27,7 @@ use super::initial_stack::{
 use super::plan::{
     BackingContext, BackingPlan, PagePlan, BACKING_CONTEXT_VALID, BACKING_PLAN_FLAG_VALID,
     BACKING_SEGMENT_FLAG_VALID, PAGE_MAP_NX, PAGE_MAP_USER, PAGE_MAP_WRITE, PAGE_MASK,
-    PAGE_PLAN_FLAG_VALID, PAGE_SIZE, PHDR_SIZE,
+    PAGE_PLAN_FLAG_VALID, PAGE_SIZE, PHDR32_SIZE, PHDR_SIZE,
 };
 
 pub const STACK_STATUS_CAPACITY: u32 = 8;
@@ -35,6 +37,7 @@ pub const EXEC_MAX_STRINGS: u32 = 64;
 pub const EXEC_MAX_STRING_BYTES: u64 = PROCESS_STACK_PAGE_COUNT * PAGE_SIZE / 4;
 pub const EXEC_AUXV_PAIRS: u64 = 19;
 const PLATFORM: [u8; 7] = *b"x86_64\0";
+const PLATFORM_32: [u8; 7] = *b"i686\0\0\0";
 const CLOCK_TICKS: u64 = 100;
 
 const AT_NULL: u64 = 0;
@@ -64,7 +67,8 @@ pub struct ExecArgs {
     pub stack_segment_index: u32,
     pub argc: u32,
     pub envc: u32,
-    pub reserved: u32,
+    /// Whether it is a 32-bit program.
+    pub is_narrow: u32,
     pub argv: u64,
     pub envp: u64,
     pub execfn: u64,
@@ -81,6 +85,13 @@ pub struct ExecArgs {
 }
 
 const _: () = assert!(core::mem::size_of::<ExecArgs>() == 112);
+
+impl ExecArgs {
+    /// The size of a word of the program.
+    fn word(&self) -> u64 {
+        if self.is_narrow != 0 { 4 } else { 8 }
+    }
+}
 
 /// The stack extent both plans agree on.
 struct Extent {
@@ -164,7 +175,7 @@ fn layout(extent: &Extent, args: &ExecArgs, strings: u64) -> Result<Layout, u32>
     let platform = (cursor & !15).wrapping_sub(7);
     let random = platform.wrapping_sub(16);
     let words = u64::from(args.argc) + u64::from(args.envc) + 3 + 2 * EXEC_AUXV_PAIRS;
-    let rsp = random.wrapping_sub(words * 8) & !15;
+    let rsp = random.wrapping_sub(words * args.word()) & !15;
     if rsp < extent.base + PAGE_SIZE {
         return Err(STACK_STATUS_CAPACITY);
     }
@@ -176,14 +187,23 @@ struct Writer {
     delta: u64,
     cursor: u64,
     table: u64,
+    /// The size of a word.
+    size: u64,
 }
 
 impl Writer {
     /// # Safety
     /// `user` lies inside the aliased stack extent.
     unsafe fn word(&self, user: u64, value: u64) {
+        let place = user.wrapping_add(self.delta);
         // SAFETY: the layout keeps every frame word inside the extent.
-        unsafe { (user.wrapping_add(self.delta) as *mut u64).write_volatile(value) }
+        unsafe {
+            if self.size == 4 {
+                (place as *mut u32).write_volatile(value as u32);
+            } else {
+                (place as *mut u64).write_volatile(value);
+            }
+        }
     }
 
     /// # Safety
@@ -202,7 +222,7 @@ impl Writer {
     unsafe fn push(&mut self, value: u64) {
         // SAFETY: forwarded.
         unsafe { self.word(self.table, value) };
-        self.table += 8;
+        self.table += self.size;
     }
 
     /// Copy one string to the cursor; returns its user address.
@@ -253,7 +273,7 @@ impl Writer {
 /// `delta` maps the user extent onto its writable alias; `args` strings were
 /// measured.
 unsafe fn write_frame(args: &ExecArgs, frame: &Layout, delta: u64) -> Result<u64, u32> {
-    let mut writer = Writer { delta, cursor: frame.cursor, table: frame.rsp };
+    let mut writer = Writer { delta, cursor: frame.cursor, table: frame.rsp, size: args.word() };
     // SAFETY: every address below lies in the extent by the layout checks.
     unsafe {
         writer.push(u64::from(args.argc));
@@ -263,14 +283,14 @@ unsafe fn write_frame(args: &ExecArgs, frame: &Layout, delta: u64) -> Result<u64
         writer.push(0);
         // AT_EXECFN is the last string, just below the top NULL word.
         let execfn = writer.string(args.execfn);
-        writer.bytes(frame.platform, &PLATFORM);
+        writer.bytes(frame.platform, if args.is_narrow != 0 { &PLATFORM_32 } else { &PLATFORM });
         writer.bytes(frame.random, &args.random);
         let auxv = [
             (AT_HWCAP, args.hwcap),
             (AT_PAGESZ, PAGE_SIZE),
             (AT_CLKTCK, CLOCK_TICKS),
             (AT_PHDR, args.phdr),
-            (AT_PHENT, PHDR_SIZE),
+            (AT_PHENT, if args.is_narrow != 0 { PHDR32_SIZE } else { PHDR_SIZE }),
             (AT_PHNUM, args.phnum),
             (AT_BASE, args.interp_base),
             (AT_FLAGS, 0),
@@ -293,9 +313,9 @@ unsafe fn write_frame(args: &ExecArgs, frame: &Layout, delta: u64) -> Result<u64
         }
         // The table must end below the random bytes, and argc and the
         // terminating AT_NULL must read back.
-        let read = |user: u64| (user.wrapping_add(delta) as *const u64).read_volatile();
-        if writer.table > frame.random || read(frame.rsp) != u64::from(args.argc)
-            || read(writer.table - 16) != AT_NULL
+        let read = |user: u64| (user.wrapping_add(delta) as *const u32).read_volatile();
+        if writer.table > frame.random || read(frame.rsp) != args.argc
+            || read(writer.table - 2 * writer.size) != AT_NULL as u32
         {
             return Err(STACK_STATUS_VERIFY);
         }
@@ -350,8 +370,8 @@ pub unsafe fn texts(args: &ExecArgs, top: u64) -> [(u64, u64); 3] {
     let middle = end - environment;
     let strings = arguments + environment + name + 1;
     let vector = layout(&Extent { base: 0, top, pages: 0, physical: 0 }, args, strings).map_or((0, 0), |layout| {
-        let start = layout.rsp + 8 * (u64::from(args.argc) + u64::from(args.envc) + 3);
-        (start, start + 16 * EXEC_AUXV_PAIRS)
+        let start = layout.rsp + args.word() * (u64::from(args.argc) + u64::from(args.envc) + 3);
+        (start, start + 2 * args.word() * EXEC_AUXV_PAIRS)
     });
     [(middle - arguments, middle), (middle, end), vector]
 }
@@ -382,7 +402,7 @@ pub unsafe fn prepare_linux_stack(
     let result = (|| {
         let extent = check_extent(plan, backing, args.stack_segment_index)?;
         // Bound and measure every string before touching memory.
-        if args.reserved != 0 || args.argc == 0 {
+        if args.is_narrow != 0 || args.argc == 0 {
             return Err(STACK_STATUS_INVALID);
         }
         if args.argc > EXEC_MAX_STRINGS || args.envc > EXEC_MAX_STRINGS {
@@ -663,7 +683,7 @@ mod tests {
         check(&|_, p, _, _| p.segments[1].page_count = 65, STACK_STATUS_PLAN);
         check(&|_, _, b, _| b.segments[1].page_count = 7, STACK_STATUS_BACKING);
         check(&|_, _, b, _| b.segments[1].physical_base += 8, STACK_STATUS_BACKING);
-        check(&|a, _, _, _| a.reserved = 1, STACK_STATUS_INVALID);
+        check(&|a, _, _, _| a.is_narrow = 1, STACK_STATUS_INVALID);
         check(&|a, _, _, _| a.argc = 0, STACK_STATUS_INVALID);
         check(&|a, _, _, _| a.argc = 65, STACK_STATUS_CAPACITY);
         check(&|a, _, _, _| a.execfn = 0, STACK_STATUS_INVALID);

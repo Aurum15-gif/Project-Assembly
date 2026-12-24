@@ -110,15 +110,16 @@ pub(crate) use kernel::note_program;
 mod kernel {
     use super::*;
     use super::super::{
-        arch_prctl, brk, ext4_path, fd_table, membarrier, nr, own_files, plan_query, prctl, read_ext4,
+        arch_prctl, brk, ext4_path, fd_table, i386, membarrier, nr, own_files, plan_query, prctl, read_ext4,
         rlimit, robust_list, rseq, set_tid_address, sigaltstack, signal_state, IrqFrame,
     };
+    use crate::cpu::user_descriptors::{USER32_CS_SELECTOR, USER_CS_SELECTOR};
     use crate::cpu_info::CpuInfo;
     use crate::elf64::interpreter::{placement_delta, rebase};
     use crate::elf64::linux_stack::{plan_stack, texts, write_stack, ExecArgs};
-    use crate::elf64::parse::build_plan_from_head;
+    use crate::elf64::parse::{build_plan_from_head, header};
     use crate::elf64::plan::{
-        page_round_up, LoadPlan, ProcessLayout, EHDR_PHNUM, EHDR_PHOFF, PF_R, PF_W, PF_X, STATUS_OK,
+        page_round_up, LoadPlan, ProcessLayout, PF_R, PF_W, PF_X, STATUS_OK,
     };
     use crate::elf64::plan_query::{interpreter_plan_is_acceptable, phdr_address};
     use crate::elf64::reserves::append_process_reserves;
@@ -249,17 +250,20 @@ mod kernel {
     }
 
     /// Copy a zero-terminated array of strings; returns their number.
-    fn user_strings(strings: &mut Strings, array: u64) -> Result<u32, i64> {
+    fn user_strings(strings: &mut Strings, array: u64, is_narrow: bool) -> Result<u32, i64> {
         if array == 0 {
             return Ok(0);
         }
         for index in 0.. {
-            let entry = array.checked_add(index * 8).ok_or(EFAULT)?;
-            if plan_query::kernel_user_range_readable(entry, 8) == 0 {
+            let size = if is_narrow { 4 } else { 8 };
+            let entry = array.checked_add(index * size).ok_or(EFAULT)?;
+            if plan_query::kernel_user_range_readable(entry, size) == 0 {
                 return Err(EFAULT);
             }
             // SAFETY: checked above; the array may be unaligned.
-            let string = unsafe { (entry as *const u64).read_unaligned() };
+            let string = unsafe {
+                if is_narrow { (entry as *const u32).read_unaligned().into() } else { (entry as *const u64).read_unaligned() }
+            };
             if string == 0 {
                 return Ok(index as u32);
             }
@@ -389,14 +393,14 @@ mod kernel {
             }
         };
         let mut file = File::open(row)?;
-        let mut argc = user_strings(strings, arguments)?;
+        let mut argc = user_strings(strings, arguments, i386::is_narrow(frame))?;
         if argc == 0 {
             // Programs expect a first argument, so Linux adds an empty one.
             let empty = strings.store_bytes(&[])?;
             strings.push(empty)?;
             argc = 1;
         }
-        let envc = user_strings(strings, environment)?;
+        let envc = user_strings(strings, environment, i386::is_narrow(frame))?;
 
         let mut script = name;
         let mut depth = 0;
@@ -421,11 +425,9 @@ mod kernel {
         // plans, for which zeroes are valid.
         let [plan, library_plan] = unsafe { &mut *(records.address() as *mut [LoadPlan; 2]) };
         file.plan(plan)?;
-        let word = |at: usize| file.start().get(at..at + 8).and_then(|bytes| bytes.try_into().ok());
-        let table = u64::from_le_bytes(word(EHDR_PHOFF).ok_or(ENOEXEC)?);
-        let headers = u64::from_le_bytes(word(EHDR_PHNUM).ok_or(ENOEXEC)?) as u16;
+        let elf = header(file.start()).map_err(|_| ENOEXEC)?;
         let image = plan.segments.get(..plan.segment_count as usize).ok_or(ENOEXEC)?;
-        let phdr = phdr_address(table, headers, image);
+        let phdr = phdr_address(elf.table, elf.count, elf.entry_size, image);
         let mut start = plan.entry_point;
         let mut interpreter = None;
         if plan.interpreter_size != 0 {
@@ -455,6 +457,14 @@ mod kernel {
         if let Some(library) = &interpreter {
             map(space.0, library_plan, library)?;
         }
+        let is_narrow = plan.is_narrow != 0;
+        if is_narrow {
+            let access = Access { read: true, write: true, execute: false };
+            memory::with_current(|own| {
+                own.root = space.0;
+                own.map_zero(i386::COPIES, i386::COPIES_END, access)
+            }).map_err(|_| ENOMEM)?;
+        }
 
         // SAFETY: a resident record that does not change any more.
         let hwcap = unsafe {
@@ -463,9 +473,9 @@ mod kernel {
         let [user, effective_user, _, group, effective_group, _] = namespaces::shown_ids(credentials::ids());
         let pointers = strings.pointers.as_ptr() as u64;
         let args = ExecArgs {
-            stack_segment_index: 0, argc, envc, reserved: 0,
+            stack_segment_index: 0, argc, envc, is_narrow: plan.is_narrow,
             argv: pointers, envp: pointers + u64::from(argc) * 8, execfn: name,
-            entry: plan.entry_point, phdr, phnum: u64::from(headers),
+            entry: plan.entry_point, phdr, phnum: u64::from(elf.count),
             interp_base: library_plan.load_bias,
             hwcap: u64::from(hwcap),
             uid: user, euid: effective_user, gid: group, egid: effective_group, random: random(),
@@ -483,6 +493,7 @@ mod kernel {
         unsafe { process::replace_memory(root) };
         let path = stored(strings, name).unwrap_or(&[]);
         start_state(path.rsplit(|&byte| byte == b'/').next().unwrap_or(path), &layout);
+        process::start_segments(is_narrow);
         let image = plan.segments.get(..layout.image_segment_count as usize).unwrap_or(&[]);
         let library = interpreter.as_ref().map(|library| {
             (library.row, library_plan.segments.get(..library_plan.segment_count as usize).unwrap_or(&[]))
@@ -503,7 +514,8 @@ mod kernel {
         };
         const INTERRUPTS: u64 = 1 << 9;
         *frame = IrqFrame {
-            vector: frame.vector, error: frame.error, cs: frame.cs, ss: frame.ss,
+            vector: frame.vector, error: frame.error, cs: if is_narrow { USER32_CS_SELECTOR } else { USER_CS_SELECTOR }.into(),
+            ss: frame.ss,
             rflags: frame.rflags & INTERRUPTS | 2, rip: start, rsp, ..IrqFrame::default()
         };
         Ok(Outcome::Started)
