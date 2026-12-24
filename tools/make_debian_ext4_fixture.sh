@@ -27,11 +27,15 @@ WORK="$(mktemp -d "$CACHE/.work.XXXXXX")"
 FETCHED="$(mktemp -d)"
 trap 'rm -rf "$WORK" "$FETCHED"' EXIT
 CONTENT="$WORK/root"
+# Only the newer Mesa has a Vulkan driver for the emulator's graphics card.
+FROM="[check-valid-until=no signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] $SNAPSHOT"
 export SOURCE_DATE_EPOCH=1736899200
 mmdebstrap --mode=root --architectures=amd64 --variant=minbase \
-    --include=sysvinit-core,login,passwd,util-linux,libpam-modules,udev,weston,mesa-vulkan-drivers,vulkan-tools,firefox-esr,chromium,alsa-utils,dbus-daemon,pipewire,pipewire-pulse,wireplumber,libpulse0,libatomic1,libnotify4,libsecret-1-0,curl,ca-certificates,openssl \
+    --include=sysvinit-core,login,passwd,util-linux,libpam-modules,udev,weston,mesa-vulkan-drivers/bookworm-backports,vulkan-tools,firefox-esr,chromium,alsa-utils,dbus-daemon,pipewire,pipewire-pulse,wireplumber,libpulse0,libatomic1,libnotify4,libsecret-1-0,curl,ca-certificates,openssl \
     --aptopt='Acquire::Check-Valid-Until "false"' \
-    bookworm "$CONTENT" "deb [check-valid-until=no signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] $SNAPSHOT bookworm main"
+    bookworm "$CONTENT" "deb $FROM bookworm main" "deb $FROM bookworm-backports main"
+ls "$CONTENT"/usr/share/vulkan/icd.d "$CONTENT"/usr/lib/x86_64-linux-gnu/libvulkan*; du -sh "$CONTENT"; chroot "$CONTENT" dpkg -l | grep -i 'mesa\|llvm'
+test -e "$CONTENT/usr/lib/x86_64-linux-gnu/libvulkan_virtio.so"
 # Configure stock init/getty/login; do not replace or patch Debian executables.
 printf 'rust\n' > "$CONTENT/etc/hostname"
 # The kernel tells the name servers there.
@@ -277,7 +281,7 @@ export XDG_RUNTIME_DIR=/tmp/vulkan
 mkdir -m 700 $XDG_RUNTIME_DIR
 cd $XDG_RUNTIME_DIR
 ls -l /usr/share/vulkan/icd.d
-export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/virtio_icd.x86_64.json VN_DEBUG=init
+export VK_ICD_FILENAMES=$(echo /usr/share/vulkan/icd.d/virtio_icd*) VN_DEBUG=init
 timeout 20 vulkaninfo --summary > info 2>&1
 tail -n 40 info
 weston --backend=headless-backend.so --use-gl --shell=desktop-shell.so --socket=card > desktop-log 2>&1 &
