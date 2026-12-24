@@ -31,8 +31,9 @@ CONTENT="$WORK/root"
 FROM="[check-valid-until=no signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] $SNAPSHOT"
 export SOURCE_DATE_EPOCH=1736899200
 mmdebstrap --mode=root --architectures=amd64 --variant=minbase \
-    --include=sysvinit-core,login,passwd,util-linux,libpam-modules,udev,weston,mesa-vulkan-drivers/bookworm-backports,vulkan-tools,firefox-esr,chromium,alsa-utils,dbus-daemon,pipewire,pipewire-pulse,wireplumber,libpulse0,libatomic1,libnotify4,libsecret-1-0,curl,ca-certificates,openssl \
+    --include=sysvinit-core,login,passwd,util-linux,libpam-modules,udev,weston,mesa-vulkan-drivers,vulkan-tools,firefox-esr,chromium,alsa-utils,dbus-daemon,pipewire,pipewire-pulse,wireplumber,libpulse0,libatomic1,libnotify4,libsecret-1-0,curl,ca-certificates,openssl \
     --aptopt='Acquire::Check-Valid-Until "false"' \
+    --setup-hook='printf "Package: src:mesa src:libdrm\nPin: release n=bookworm-backports\nPin-Priority: 500\n" > "$1/etc/apt/preferences.d/mesa"' \
     bookworm "$CONTENT" "deb $FROM bookworm main" "deb $FROM bookworm-backports main"
 ls "$CONTENT"/usr/share/vulkan/icd.d "$CONTENT"/usr/lib/x86_64-linux-gnu/libvulkan*; du -sh "$CONTENT"; chroot "$CONTENT" dpkg -l | grep -i 'mesa\|llvm'
 test -e "$CONTENT/usr/lib/x86_64-linux-gnu/libvulkan_virtio.so"
