@@ -125,11 +125,8 @@ DOWNLOAD = (
     " && printf 'PA_DEBIAN_%s\\n' DOWNLOAD\n"
 )
 
-# Mesa, the graphics library, draws with the card and not with the processor.
-GRAPHICS = (
-    b"eglinfo > /tmp/graphics 2>&1; grep -i 'renderer.*virgl' /tmp/graphics && printf 'PA_DEBIAN_%s\\n' GRAPHICS"
-    b" || { ls -l /dev/dri; id; tail -n 60 /tmp/graphics; }\n"
-)
+# A desktop draws with the graphics card, and not with the processor.
+GRAPHICS = b"sh /etc/graphics-check && printf 'PA_DEBIAN_%s\\n' GRAPHICS\n"
 
 CHROMIUM = b"sh /etc/chromium-check && printf 'PA_DEBIAN_%s\\n' CHROMIUM\n"
 

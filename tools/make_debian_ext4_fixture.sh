@@ -29,7 +29,7 @@ trap 'rm -rf "$WORK" "$FETCHED"' EXIT
 CONTENT="$WORK/root"
 export SOURCE_DATE_EPOCH=1736899200
 mmdebstrap --mode=root --architectures=amd64 --variant=minbase \
-    --include=sysvinit-core,login,passwd,util-linux,libpam-modules,udev,weston,firefox-esr,chromium,alsa-utils,dbus-daemon,pipewire,pipewire-pulse,wireplumber,libpulse0,libatomic1,libnotify4,libsecret-1-0,mesa-utils,curl,ca-certificates,openssl \
+    --include=sysvinit-core,login,passwd,util-linux,libpam-modules,udev,weston,firefox-esr,chromium,alsa-utils,dbus-daemon,pipewire,pipewire-pulse,wireplumber,libpulse0,libatomic1,libnotify4,libsecret-1-0,curl,ca-certificates,openssl \
     --aptopt='Acquire::Check-Valid-Until "false"' \
     bookworm "$CONTENT" "deb [check-valid-until=no signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] $SNAPSHOT bookworm main"
 # Configure stock init/getty/login; do not replace or patch Debian executables.
@@ -247,6 +247,28 @@ sh /etc/sound-service > $XDG_RUNTIME_DIR/sound-log 2>&1
 MOZ_ENABLE_WAYLAND=1 firefox-esr "$(cat /tmp/page)"
 echo "the browser ended with $?"
 WINDOW
+# A second desktop without a screen draws with the graphics card, through Mesa. A program
+# shows its frames there, and is told after each one when to draw the next.
+cat > "$CONTENT/etc/graphics-check" <<'GRAPHICS'
+export XDG_RUNTIME_DIR=/tmp/graphics
+mkdir -m 700 $XDG_RUNTIME_DIR
+cd $XDG_RUNTIME_DIR
+weston --backend=headless-backend.so --use-gl --shell=kiosk-shell.so --socket=card > desktop-log 2>&1 &
+for second in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    test -S card && break
+    sleep 1
+done
+WAYLAND_DISPLAY=card WAYLAND_DEBUG=1 timeout 5 weston-simple-shm > program-log 2>&1
+kill $!
+frames=$(grep -c 'wl_callback.*done' program-log)
+echo "$frames frames"
+grep 'GL renderer: virgl' desktop-log && test $frames -ge 30 && exit
+ls -l /dev/dri
+id
+cat desktop-log
+tail -n 20 program-log
+exit 1
+GRAPHICS
 # Discord starts in place of Firefox and gets to its login screen. Its own list of pages
 # tells when, and the test then looks at the screen.
 cat > "$CONTENT/etc/discord-check" <<'DISCORD'

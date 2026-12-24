@@ -60,5 +60,6 @@ packages that `BOOTSTRAP_INCLUDE_GRAPHICS=1 tools/bootstrap_toolchain.sh` names.
 lets the card fill a picture with a color and compares every pixel, while a second one
 does the same with another color.
 
-`make debian-test` starts Debian a second time with this card. Debian's desktop must work as
-without it, and `eglinfo` must name the card (`virgl`) as what Mesa draws with.
+`make debian-test` starts Debian a second time with this card. Its desktop on the
+screen must work as without the card. A second desktop without a screen must draw with the
+card (Mesa calls it `virgl`), and a program must get its frames shown there.
