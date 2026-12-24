@@ -175,6 +175,16 @@ jobs:
           path: build/downloads/busybox-*.tar.bz2
           key: busybox-source-${{ hashFiles('tools/build_busybox_fixture.sh') }}
 
+      # NVIDIA's part of the graphics card driver. It changes only with its version or
+      # with the entries that are linked.
+      - name: Reuse the core of the graphics card driver
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        uses: actions/cache@v4
+        with:
+          path: .nvidia-driver
+          key: nvidia-driver-${{ hashFiles('tools/build_nvidia_driver.sh', 'drivers/nvidia/entries.txt') }}
+
       - name: Run a BusyBox shell script from the ext4 disk
         if: ${{ !cancelled() }}
         timeout-minutes: 12

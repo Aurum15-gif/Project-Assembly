@@ -495,7 +495,12 @@ a copy (`make debian-test`). Programs also draw with Vulkan: Mesa's Venus driver
 and `vkcube` turns its cube (`make debian-vulkan-test`). The desktop cannot bring that to the screen yet, because the screen is still
 the firmware's and does not take buffers of the card.
 
-Next: NVIDIA's open kernel modules ported for the GTX 1660 SUPER. **Test:** `vkcube` renders and Mesa reports a hardware device.
+For the GTX 1660 SUPER, the core of NVIDIA's open kernel modules is built as a driver of its
+own. The kernel loads it with `insmod`, and it starts (`make busybox-test`, where no such card is).
+Still missing: finding the card, its registers, interrupts and firmware, the device files that
+NVIDIA's libraries open, and showing pictures with it.
+
+**Test:** `vkcube` renders and Mesa reports a hardware device.
 
 ### 8. Steam and Proton
 

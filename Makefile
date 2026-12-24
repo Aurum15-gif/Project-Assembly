@@ -8,9 +8,10 @@ check-audit:
 	python3 tools/check_abi.py
 	python3 -m py_compile tools/*.py
 	python3 tools/test_check_groups.py
-	bash -n build.sh tools/run_qemu.sh tools/bootstrap_toolchain.sh tools/install_rust_toolchain.sh tools/build_busybox_fixture.sh tools/make_busybox_ext4_fixture.sh
+	bash -n build.sh tools/run_qemu.sh tools/bootstrap_toolchain.sh tools/install_rust_toolchain.sh tools/build_busybox_fixture.sh tools/make_busybox_ext4_fixture.sh tools/build_nvidia_driver.sh
 
 check-boot:
+	tools/test_nvidia_layer.sh
 	cd kernel/rust && cargo test --locked --quiet
 	python3 tools/test_abi.py
 	python3 tools/test_relocations.py
@@ -76,6 +77,7 @@ qemu-ext4-test: native-build
 
 # Build the pinned BusyBox binary and a separate ext4 image for Stage 6.
 busybox-fixture:
+	tools/build_nvidia_driver.sh
 	tools/build_busybox_fixture.sh
 
 # Stage 6 done-when test: the image's /init (#!/bin/sh) runs the script under

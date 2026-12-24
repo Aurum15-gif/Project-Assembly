@@ -10,6 +10,9 @@ use super::{
     system_admin::scan_user_path, IrqFrame,
 };
 
+#[cfg(target_os = "none")]
+use crate::driver::kernel::Source;
+
 const EPERM: i64 = -1;
 const ENOENT: i64 = -2;
 const ESRCH: i64 = -3;
@@ -41,8 +44,37 @@ const PAGE_SIZE: u64 = 4096;
 const FD_TYPE_MASK: u32 = super::fd_table::FD_TYPE_MASK;
 const O_NONBLOCK: u32 = 0x800;
 const O_CLOEXEC: u32 = 0x80000;
+#[cfg(target_os = "none")]
+const MODULE_INIT_COMPRESSED_FILE: u32 = 4;
 const IPC_CREAT: u32 = 0x200;
 const O_CREAT: u64 = 0x40;
+
+/// Load a driver from an open file. Linux would tell it the parameters; the only one
+/// there is has none.
+#[cfg(target_os = "none")]
+fn load_driver(fd: u64, flags: u32) -> Result<i64, i64> {
+    let (node, file) = super::read_ext4::mappable(fd).map_err(|_| EINVAL)?;
+    require(file.readable, EBADF)?;
+    require(flags & MODULE_INIT_COMPRESSED_FILE == 0, EOPNOTSUPP)?;
+    crate::driver::kernel::load(Source::File(node), file.size).map(|()| 0)
+}
+
+/// Load a driver whose file the program has read. Its memory was checked.
+#[cfg(target_os = "none")]
+fn load_driver_from_memory(address: u64, size: u64) -> Result<i64, i64> {
+    require(size >= 64, ENOEXEC)?;
+    crate::driver::kernel::load(Source::Memory(address), size).map(|()| 0)
+}
+
+#[cfg(not(target_os = "none"))]
+fn load_driver_from_memory(_address: u64, _size: u64) -> Result<i64, i64> {
+    Err(ENOEXEC)
+}
+
+#[cfg(not(target_os = "none"))]
+fn load_driver(_fd: u64, _flags: u32) -> Result<i64, i64> {
+    Err(EINVAL)
+}
 
 /// Continue only when `condition` holds.
 fn require(condition: bool, error: i64) -> Result<(), i64> {
@@ -293,14 +325,13 @@ fn answer(frame: &IrqFrame) -> Option<Result<i64, i64>> {
         nr::MKNOD => mknod(b as u32, a),
         nr::MKNODAT => mknod(c as u32, b),
 
-        // There is no module loader, so no image is executable.
         nr::INIT_MODULE => capability(CAP_SYS_MODULE)
             .and_then(|()| if b < 64 { Ok(()) } else { readable(a, b) })
-            .and(Err(ENOEXEC)),
+            .and_then(|()| load_driver_from_memory(a, b)),
         nr::FINIT_MODULE => capability(CAP_SYS_MODULE)
             .and_then(|()| require(c as u32 & !7 == 0, EINVAL))
             .and_then(|()| open_fd(a))
-            .and(Err(EINVAL)),
+            .and_then(|_| load_driver(a, c as u32)),
         nr::DELETE_MODULE => capability(CAP_SYS_MODULE)
             .and_then(|()| readable(a, 1))
             .and(Err(ENOENT)),
