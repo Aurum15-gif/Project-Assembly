@@ -4,10 +4,14 @@
 //! The kernel passes the work on without looking at it. Each open file has a context of
 //! its own on the card. A buffer is memory that the program maps, and an object on
 //! the card with the same number; the card copies between the two when it is told to.
+//! Vulkan's buffers are in the memory of the card instead. It shows them in a window that
+//! programs map, so nothing is copied.
 //! A descriptor of a buffer gives it to other files, with the same handle.
 
+use super::fence::Fence;
 use super::requests::{Requests, MOST_PAGES};
 use super::virtio::{self, Offer, MOST_OFFERS};
+use crate::mm::user_memory::{LARGEST_WINDOW, WINDOW_PART};
 use crate::syscall::drm::{self, Arguments, User, EFAULT};
 
 pub const PAGE: u64 = 4096;
@@ -22,6 +26,8 @@ const MAP_STEP: u64 = 1 << 32;
 pub const LONGEST_DESCRIPTION: usize = 4072;
 /// The languages whose descriptions are kept.
 pub const DESCRIPTIONS: usize = 3;
+/// The kind of a buffer that is in the memory of the card.
+const ON_CARD: u32 = 2;
 /// How long a program waits for a buffer.
 const PATIENCE: u64 = 15_000_000_000;
 
@@ -33,6 +39,10 @@ const ENOMEM: i64 = -12;
 const EBUSY: i64 = -16;
 const EEXIST: i64 = -17;
 const EINVAL: i64 = -22;
+const ENOSPC: i64 = -28;
+
+/// How many queues a context can have.
+const QUEUES: u64 = 64;
 
 /// What the card needs from the rest of the kernel.
 pub trait Machine: User {
@@ -57,7 +67,10 @@ pub trait Machine: User {
     fn shared(&self, fd: u32) -> Option<usize>;
     /// A new descriptor that is ready when the request with this number is finished.
     fn make_fence(&mut self, request: u64) -> i64;
-    fn is_fence(&self, fd: u32) -> bool;
+    /// The work that a descriptor stands for.
+    fn fence(&self, fd: u32) -> Option<Fence>;
+    /// Whether a program maps any part of this range of the window.
+    fn is_window_mapped(&self, start: u64, end: u64) -> bool;
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -68,6 +81,28 @@ enum State {
     Dropped,
     /// The card was told, and may use the memory until it answers.
     Leaving,
+}
+
+/// Where the bytes of a buffer are.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Home {
+    /// In memory of its own, which the card copies.
+    Memory = 0,
+    /// Only on the card.
+    Card,
+    /// The card was told to show it in the window.
+    Coming,
+    /// In the window.
+    Window,
+}
+
+/// What a program can map.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// A file in memory, and the place in it.
+    File(u16, u64),
+    /// A physical address in the window.
+    Window(u64),
 }
 
 /// A buffer. Its handle and its number on the card are one more than its place.
@@ -82,10 +117,25 @@ struct Buffer {
     shared: u32,
     memory: u16,
     state: State,
+    home: Home,
+    /// Its place in the window, and the request to show it there.
+    place: u64,
+    shown_by: u64,
 }
 
 impl Buffer {
-    const FREE: Self = Self { bytes: 0, last: 0, files: 0, shared: 0, memory: 0, state: State::Free };
+    const FREE: Self = Self {
+        bytes: 0, last: 0, files: 0, shared: 0, memory: 0, state: State::Free, home: Home::Memory, place: 0,
+        shown_by: 0,
+    };
+
+    /// The end of its part of the window, or zero.
+    fn end(&self) -> u64 {
+        match self.home {
+            Home::Coming | Home::Window => self.place + self.bytes.next_multiple_of(WINDOW_PART),
+            _ => 0,
+        }
+    }
 }
 
 /// What a program maps a buffer through.
@@ -114,6 +164,12 @@ pub struct Render {
     has_languages: bool,
     is_there: bool,
     contexts: [Context; FILES],
+    /// How many queues each context has.
+    queues: [u8; FILES],
+    /// Where the window starts, and its size, or zeros without one.
+    window: (u64, u64),
+    /// How many buffers are on their way into the window.
+    coming: u32,
     buffers: [Buffer; BUFFERS],
     /// Requests were sent that the card may not know about.
     is_new: bool,
@@ -125,7 +181,7 @@ impl Render {
     pub const NONE: Self = Self {
         requests: Requests::NONE, offers: [Offer { language: 0, version: 0, bytes: 0 }; MOST_OFFERS],
         descriptions: [[0; LONGEST_DESCRIPTION]; DESCRIPTIONS], has_languages: false, is_there: false,
-        contexts: [Context::None; FILES], buffers: [Buffer::FREE; BUFFERS], is_new: false, has_dropped: false,
+        contexts: [Context::None; FILES], queues: [0; FILES], window: (0, 0), coming: 0, buffers: [Buffer::FREE; BUFFERS], is_new: false, has_dropped: false,
     };
 
     pub fn is_there(&self) -> bool {
@@ -137,9 +193,11 @@ impl Render {
         self.descriptions.get_mut(place)
     }
 
-    /// The card has started. The requests have their queue.
-    pub fn begin(&mut self, offers: [Offer; MOST_OFFERS], has_languages: bool) -> &mut Requests {
+    /// The card has started. The requests get their queue. `window` is where the memory
+    /// starts that the card shares with programs, and its size.
+    pub fn begin(&mut self, offers: [Offer; MOST_OFFERS], has_languages: bool, window: (u64, u64)) -> &mut Requests {
         (self.offers, self.has_languages, self.is_there) = (offers, has_languages, true);
+        self.window = (window.0, window.1.min(LARGEST_WINDOW));
         &mut self.requests
     }
 
@@ -165,11 +223,21 @@ impl Render {
         while let Some(done) = self.requests.take(|page| machine.free_page(page)) {
             any = true;
             if let Some(buffer) = done.freed.and_then(|index| self.buffers.get_mut(index)) {
-                let memory = core::mem::replace(buffer, Buffer::FREE).memory;
-                machine.free_memory(memory);
+                let buffer = core::mem::replace(buffer, Buffer::FREE);
+                if buffer.home == Home::Memory {
+                    machine.free_memory(buffer.memory);
+                }
+            }
+            if self.coming == 0 {
+                continue;
+            }
+            let is_it = |buffer: &&mut Buffer| buffer.home == Home::Coming && buffer.shown_by == done.number;
+            if let Some(buffer) = self.buffers.iter_mut().find(is_it) {
+                buffer.home = if virtio::is_mapped(&done.answer) { Home::Window } else { Home::Card };
+                self.coming -= 1;
             }
         }
-        self.tidy();
+        self.tidy(machine);
         self.announce(machine);
         any
     }
@@ -181,7 +249,7 @@ impl Render {
     }
 
     /// Tell the card about what was dropped, as far as there is room.
-    fn tidy(&mut self) {
+    fn tidy(&mut self, machine: &impl Machine) {
         if !self.has_dropped {
             return;
         }
@@ -195,17 +263,27 @@ impl Render {
                 }
             }
         }
+        let mut is_left = false;
         for index in 0..BUFFERS {
-            if self.buffers.get(index).is_some_and(|buffer| buffer.state == State::Dropped) {
-                if !self.send(&virtio::end_buffer(index as u32 + 1), &[], 0, Some(index)) {
-                    return;
-                }
-                if let Some(buffer) = self.buffers.get_mut(index) {
-                    buffer.state = State::Leaving;
-                }
+            let Some(buffer) = self.buffers.get(index).filter(|buffer| buffer.state == State::Dropped) else { continue };
+            let start = self.window.0 + buffer.place;
+            let is_shown = buffer.home == Home::Window;
+            if buffer.home == Home::Coming || is_shown && machine.is_window_mapped(start, start + buffer.bytes) {
+                is_left = true;
+                continue;
+            }
+            if !self.requests.has_room(2, 0) {
+                return;
+            }
+            if is_shown {
+                self.send(&virtio::unmap(index as u32 + 1), &[], 0, None);
+            }
+            self.send(&virtio::end_buffer(index as u32 + 1), &[], 0, Some(index));
+            if let Some(buffer) = self.buffers.get_mut(index) {
+                buffer.state = State::Leaving;
             }
         }
-        self.has_dropped = false;
+        self.has_dropped = is_left;
     }
 
     fn send(&mut self, message: &virtio::Message, pages: &[u64], data: usize, frees: Option<usize>) -> bool {
@@ -275,13 +353,20 @@ impl Render {
     }
 
     /// The memory that a program wants to map, and the place in it.
-    pub fn mapping(&self, source: Source, offset: u64, bytes: u64) -> Option<(u16, u64)> {
+    pub fn mapping(&self, source: Source, offset: u64, bytes: u64) -> Option<Place> {
         let (index, from) = match source {
             Source::File(file) => (self.find(file, (offset / MAP_STEP) as u32)?, offset % MAP_STEP),
             Source::Buffer(index) => (index, offset),
         };
         let buffer = self.buffers.get(index)?;
-        (from.checked_add(bytes)? <= buffer.bytes).then_some((buffer.memory, from))
+        if from.checked_add(bytes)? > buffer.bytes {
+            return None;
+        }
+        match buffer.home {
+            Home::Memory => Some(Place::File(buffer.memory, from)),
+            Home::Window => Some(Place::Window(self.window.0 + buffer.place + from)),
+            Home::Card | Home::Coming => None,
+        }
     }
 
     /// Make sure that the file has a context, which understands this language or, without
@@ -297,6 +382,9 @@ impl Render {
             self.send(&virtio::begin_context(Self::context(file), language), &[], 0, None);
             if let Some(context) = self.contexts.get_mut(file) {
                 *context = Context::Made;
+            }
+            if let Some(queues) = self.queues.get_mut(file) {
+                *queues = 0;
             }
         }
         Ok(())
@@ -334,7 +422,7 @@ impl Render {
                     return Err(EAGAIN);
                 }
                 self.leave(index, |buffer| buffer.files &= !Self::bit(file));
-                self.tidy();
+                self.tidy(machine);
             }
             // Buffers can become descriptors and the other way round, and nothing else.
             0x0C => {
@@ -369,7 +457,12 @@ impl Render {
                 args.put_words(0, &[number]);
             }
             0x41 => {
-                let (index, _) = self.buffer(file, args.word(8))?;
+                let (index, buffer) = self.buffer(file, args.word(8))?;
+                match buffer.home {
+                    Home::Memory | Home::Window => {}
+                    Home::Coming => return Err(EAGAIN),
+                    Home::Card => return Err(EINVAL),
+                }
                 args.put_long(0, (index as u64 + 1) * MAP_STEP);
             }
             0x42 => self.draw(file, args, machine)?,
@@ -377,8 +470,10 @@ impl Render {
                 let value = match args.long(0) {
                     // It draws, and tells the size of a description.
                     1 | 2 => 1,
-                    // Memory of the card, and names for contexts.
-                    3 | 4 | 5 | 8 => 0,
+                    // Buffers in the memory of the card, and a window to it.
+                    3 | 4 => u32::from(self.window.1 != 0),
+                    // Buffers for other devices, and names for contexts.
+                    5 | 8 => 0,
                     6 => u32::from(self.has_languages),
                     7 => self.languages(),
                     _ => return Err(EINVAL),
@@ -388,8 +483,9 @@ impl Render {
             0x44 => self.create(file, args, machine)?,
             0x45 => {
                 let (index, buffer) = self.buffer(file, args.word(0))?;
+                let kind = if buffer.home == Home::Memory { 0 } else { ON_CARD };
                 let bytes = buffer.bytes as u32;
-                args.put_words(4, &[index as u32 + 1, bytes, 0]);
+                args.put_words(4, &[index as u32 + 1, bytes, kind]);
             }
             0x46 | 0x47 => {
                 let (index, _) = self.buffer(file, args.word(0))?;
@@ -414,24 +510,88 @@ impl Render {
                 let bytes = (offer.bytes as usize).min(args.word(16) as usize);
                 machine.store(args.long(8), description.get(..bytes).unwrap_or(description)).ok_or(EFAULT)?;
             }
-            0x4B if self.has_languages => {
-                const LANGUAGE: u64 = 1;
-                let mut parameter = [0; 16];
-                machine.load(args.long(8), &mut parameter).ok_or(EFAULT)?;
-                let [what, language] = [0, 8].map(|at| {
-                    parameter.get(at..).and_then(|rest| rest.first_chunk()).map_or(0, |bytes| u64::from_le_bytes(*bytes))
-                });
-                let is_known = language < 32 && self.languages() & 1 << language != 0;
-                if args.word(0) != 1 || what != LANGUAGE || !is_known {
-                    return Err(EINVAL);
-                }
-                if self.contexts.get(file) == Some(&Context::Made) {
-                    return Err(EEXIST);
-                }
-                self.begin_context(file, language as u32, 0, 0)?;
-            }
+            0x4A if self.window.1 != 0 => self.create_on_card(file, args, machine)?,
+            0x4B if self.has_languages => self.choose_context(file, args, machine)?,
             _ => return Err(EINVAL),
         }
+        Ok(())
+    }
+
+    /// Begin a context with what the program wants to have.
+    fn choose_context(&mut self, file: usize, args: &Arguments, machine: &impl Machine) -> Result<(), i64> {
+        const PARAMETER: u64 = 16;
+        let (mut language, mut queues) = (0, 0);
+        let count = args.word(0);
+        if count > 3 {
+            return Err(EINVAL);
+        }
+        for index in 0..u64::from(count) {
+            let mut parameter = [0; PARAMETER as usize];
+            machine.load(args.long(8).wrapping_add(index * PARAMETER), &mut parameter).ok_or(EFAULT)?;
+            let [what, value] = [0, 8].map(|at| {
+                parameter.get(at..).and_then(|rest| rest.first_chunk()).map_or(0, |bytes| u64::from_le_bytes(*bytes))
+            });
+            match what {
+                1 if value < 32 && self.languages() & 1 << value != 0 => language = value as u32,
+                2 if value <= QUEUES => queues = value as u8,
+                // The queues that send events to the file, of which there are none.
+                3 if value == 0 => {}
+                _ => return Err(EINVAL),
+            }
+        }
+        if self.contexts.get(file) == Some(&Context::Made) {
+            return Err(EEXIST);
+        }
+        self.begin_context(file, language, 0, 0)?;
+        if let Some(slot) = self.queues.get_mut(file) {
+            *slot = queues;
+        }
+        Ok(())
+    }
+
+    /// The lowest free part of the window that is this large.
+    fn find_room(&self, bytes: u64) -> Option<u64> {
+        let mut start = 0;
+        loop {
+            let end = bytes.checked_add(start).filter(|end| *end <= self.window.1)?;
+            match self.buffers.iter().find(|buffer| buffer.end() > start && buffer.place < end) {
+                Some(other) => start = other.end(),
+                None => return Some(start),
+            }
+        }
+    }
+
+    /// Make a buffer in the memory of the card, and show it if a program wants to map it.
+    fn create_on_card(&mut self, file: usize, args: &mut Arguments, machine: &mut impl Machine) -> Result<(), i64> {
+        const SHOWN: u32 = 1;
+        const SHARED: u32 = 2;
+        let [kind, uses] = [0, 4].map(|at| args.word(at));
+        let [bytes, name] = [16, 40].map(|at| args.long(at));
+        let work = args.word(28) as usize;
+        if kind != ON_CARD || uses & !(SHOWN | SHARED) != 0 || bytes == 0 || bytes % PAGE != 0 {
+            return Err(EINVAL);
+        }
+        let index = self.buffers.iter().position(|buffer| buffer.state == State::Free).ok_or(ENOMEM)?;
+        let place = if uses & SHOWN != 0 { Some(self.find_room(bytes).ok_or(ENOSPC)?) } else { None };
+        let pages = Pages::needed(work)?;
+        self.begin_context(file, 0, 4, pages)?;
+        let (context, number) = (Self::context(file), index as u32 + 1);
+        if work != 0 {
+            let list = Pages::load(args.long(32), work, machine)?;
+            self.send(&virtio::draw(context, work as u32, None), list.used(), work, None);
+        }
+        self.send(&virtio::create_on_card(context, number, [kind, uses], name, bytes), &[], 0, None);
+        let mut buffer = Buffer { bytes, files: Self::bit(file), state: State::Used, home: Home::Card, ..Buffer::FREE };
+        if let Some(place) = place {
+            self.send(&virtio::map(number, place), &[], 0, None);
+            (buffer.home, buffer.place, buffer.shown_by) = (Home::Coming, place, self.requests.last());
+            self.coming += 1;
+        }
+        self.send(&virtio::use_buffer(context, number), &[], 0, None);
+        if let Some(slot) = self.buffers.get_mut(index) {
+            *slot = buffer;
+        }
+        args.put_words(8, &[number, number]);
         Ok(())
     }
 
@@ -477,7 +637,7 @@ impl Render {
         self.send(&virtio::give_memory(number, entries as u32), list.used(), data, None);
         self.send(&virtio::use_buffer(Self::context(file), number), &[], 0, None);
         if let Some(buffer) = self.buffers.get_mut(index) {
-            *buffer = Buffer { bytes, last: 0, files: Self::bit(file), shared: 0, memory, state: State::Used };
+            *buffer = Buffer { bytes, files: Self::bit(file), memory, state: State::Used, ..Buffer::FREE };
         }
         args.put_words(40, &[number, number]);
         Ok(())
@@ -488,17 +648,25 @@ impl Render {
         let [flags, bytes, count] = [0, 4, 24].map(|at| args.word(at) as usize);
         const AFTER: usize = 1;
         const TELL: usize = 2;
+        const QUEUE: usize = 4;
         let has_others = args.word(40) != 0 || args.word(44) != 0;
-        if flags & !(AFTER | TELL) != 0 || has_others || count > BUFFERS {
+        if flags & !(AFTER | TELL | QUEUE) != 0 || has_others || count > BUFFERS {
             return Err(EINVAL);
         }
-        // The card does its work in order, so this always comes after what was sent before.
-        if flags & AFTER != 0 && !machine.is_fence(args.word(28)) {
-            return Err(EINVAL);
+        let queue = if flags & QUEUE != 0 {
+            let count = self.queues.get(file).copied().unwrap_or(0);
+            Some(u8::try_from(args.word(32)).ok().filter(|queue| *queue < count).ok_or(EINVAL)?)
+        } else {
+            None
+        };
+        if flags & AFTER != 0 {
+            let fence = machine.fence(args.word(28)).ok_or(EINVAL)?;
+            // Outside of queues the card does its work in the order in which it was sent.
+            if fence.has(|request| self.requests.is_apart(request) || queue.is_some() && self.is_pending(request)) {
+                return Err(EAGAIN);
+            }
         }
-        if bytes > MOST_PAGES * PAGE as usize {
-            return Err(ENOMEM);
-        }
+        let pages = Pages::needed(bytes)?;
         let list = args.long(16);
         let handle = |machine: &mut _, index: usize| {
             let mut handle = [0; 4];
@@ -509,30 +677,17 @@ impl Render {
             let handle = handle(machine, index)?;
             self.find(file, handle).ok_or(ENOENT)?;
         }
-        self.begin_context(file, 0, 1, bytes.div_ceil(PAGE as usize))?;
-        let mut work = Pages::NONE;
-        let mut done = 0;
-        let mut result = Ok(());
-        while done < bytes && result.is_ok() {
-            let part = (bytes - done).min(PAGE as usize);
-            result = if !work.add(machine) {
-                Err(ENOMEM)
-            } else {
-                let from = args.long(8).wrapping_add(done as u64);
-                work.last().and_then(|page| machine.load_page(page, from, part)).ok_or(EFAULT)
-            };
-            done += part;
-        }
-        if result.is_ok() && flags & TELL != 0 {
+        self.begin_context(file, 0, 1, pages)?;
+        let work = Pages::load(args.long(8), bytes, machine)?;
+        if flags & TELL != 0 {
             let fd = machine.make_fence(self.requests.last() + 1);
+            if fd < 0 {
+                work.free(machine);
+                return Err(fd);
+            }
             args.put_words(28, &[fd as u32]);
-            result = if fd < 0 { Err(fd) } else { Ok(()) };
         }
-        if result.is_err() {
-            work.free(machine);
-            return result;
-        }
-        self.send(&virtio::draw(Self::context(file), bytes as u32), work.used(), bytes, None);
+        self.send(&virtio::draw(Self::context(file), bytes as u32, queue), work.used(), bytes, None);
         for index in 0..count {
             // Another thread may have changed the list, which is its own fault.
             if let Some(index) = handle(machine, index).ok().and_then(|handle| self.find(file, handle)) {
@@ -551,6 +706,32 @@ struct Pages {
 
 impl Pages {
     const NONE: Self = Self { list: [0; MOST_PAGES], count: 0 };
+
+    /// How many pages this many bytes have.
+    fn needed(bytes: usize) -> Result<usize, i64> {
+        if bytes > MOST_PAGES * PAGE as usize { Err(ENOMEM) } else { Ok(bytes.div_ceil(PAGE as usize)) }
+    }
+
+    /// Bytes from the memory of the program.
+    fn load(address: u64, bytes: usize, machine: &mut impl Machine) -> Result<Self, i64> {
+        let mut pages = Self::NONE;
+        let mut done = 0;
+        while done < bytes {
+            let part = (bytes - done).min(PAGE as usize);
+            let result = if !pages.add(machine) {
+                Err(ENOMEM)
+            } else {
+                let from = address.wrapping_add(done as u64);
+                pages.last().and_then(|page| machine.load_page(page, from, part)).ok_or(EFAULT)
+            };
+            if let Err(error) = result {
+                pages.free(machine);
+                return Err(error);
+            }
+            done += part;
+        }
+        Ok(pages)
+    }
 
     fn add(&mut self, machine: &mut impl Machine) -> bool {
         let Some(slot) = self.list.get_mut(self.count) else { return false };
@@ -600,6 +781,8 @@ mod tests {
     const WAIT: u32 = 0xC008_6448;
     const DESCRIBE: u32 = 0xC018_6449;
     const BEGIN: u32 = 0xC010_644B;
+    const CREATE_ON_CARD: u32 = 0xC030_644A;
+    const WINDOW: u64 = 0x80_0000_0000;
 
     type Block = Box<[u64; 512]>;
 
@@ -614,6 +797,8 @@ mod tests {
         announced: u32,
         shared: Vec<usize>,
         fences: Vec<u64>,
+        /// Whether a program maps the window.
+        is_mapped: bool,
         is_impatient: bool,
     }
 
@@ -684,8 +869,12 @@ mod tests {
             self.fences.push(request);
             99 + self.fences.len() as i64
         }
-        fn is_fence(&self, fd: u32) -> bool {
-            (100..100 + self.fences.len() as u32).contains(&fd)
+        fn fence(&self, fd: u32) -> Option<Fence> {
+            self.fences.get((fd as usize).checked_sub(100)?).map(|request| Fence::new(*request))
+        }
+        fn is_window_mapped(&self, start: u64, end: u64) -> bool {
+            assert!(start >= WINDOW && start < end);
+            self.is_mapped
         }
     }
 
@@ -712,7 +901,7 @@ mod tests {
             offers[0] = Offer { language: 1, version: 1, bytes: 300 };
             offers[1] = Offer { language: 2, version: 2, bytes: 1500 };
             render.description(1).unwrap()[..2].copy_from_slice(&[7, 9]);
-            let card = begin(render.begin(offers, true));
+            let card = begin(render.begin(offers, true, (WINDOW, 16 * WINDOW_PART)));
             assert!(render.is_there());
             Self { render, fake: Fake { user: vec![0; 64 << 10], ..Fake::default() }, card }
         }
@@ -770,7 +959,11 @@ mod tests {
         assert_eq!((&version[..3], version[4]), (&[0, 1, 0][..], 10));
         assert_eq!(&scene.fake.user[1024..1034], b"virtio_gpu");
         let mut ask = |what| scene.call(FILE, ASK, &[what, 0, 2048, 0]).map(|_| scene.words(2048, 1)[0]);
-        assert_eq!([1, 2, 3, 6, 7, 99].map(&mut ask), [Ok(1), Ok(1), Ok(0), Ok(1), Ok(6), Err(EINVAL)]);
+        assert_eq!([1, 2, 5, 6, 7, 99].map(&mut ask), [Ok(1), Ok(1), Ok(0), Ok(1), Ok(6), Err(EINVAL)]);
+        assert_eq!([3, 4].map(&mut ask), [Ok(1); 2]);
+        scene.render.window = (0, 0);
+        let mut ask = |what| scene.call(FILE, ASK, &[what, 0, 2048, 0]).map(|_| scene.words(2048, 1)[0]);
+        assert_eq!([3, 4].map(&mut ask), [Ok(0); 2]);
         scene.call(FILE, DESCRIBE, &[2, 1, 4096, 0, 9000]).unwrap();
         assert_eq!(scene.fake.user[4096..4099], [7, 9, 0]);
         for wrong in [[4, 0, 4096, 0, 100], [2, 3, 4096, 0, 100]] {
@@ -802,8 +995,8 @@ mod tests {
         let place = scene.call(FILE, MAP, &[0, 0, handle]).unwrap();
         let place = u64::from(place[0]) | u64::from(place[1]) << 32;
         let mapping = |scene: &Scene, file, offset, bytes| scene.render.mapping(Source::File(file), offset, bytes);
-        assert_eq!(mapping(&scene, FILE, place, 300 * 4096), Some((2048, 0)));
-        assert_eq!(mapping(&scene, FILE, place + 8192, 4096), Some((2048, 8192)));
+        assert_eq!(mapping(&scene, FILE, place, 300 * 4096), Some(Place::File(2048, 0)));
+        assert_eq!(mapping(&scene, FILE, place + 8192, 4096), Some(Place::File(2048, 8192)));
         for (file, offset, bytes) in [(OTHER, place, 4096), (FILE, place + 4096, 300 * 4096), (FILE, 0, 4096), (FILE, place * 2, 1)] {
             assert_eq!(mapping(&scene, file, offset, bytes), None);
         }
@@ -898,7 +1091,7 @@ mod tests {
             assert_eq!(scene.work(), expected);
         }
         assert_eq!((scene.render.buffer_size(0), scene.render.is_busy(0)), (8192, false));
-        assert_eq!(scene.render.mapping(Source::Buffer(0), 4096, 4096), Some((2048, 4096)));
+        assert_eq!(scene.render.mapping(Source::Buffer(0), 4096, 4096), Some(Place::File(2048, 4096)));
         assert_eq!(scene.render.mapping(Source::Buffer(0), 4096, 8192), None);
         // Work of one file keeps the other one waiting.
         scene.call(FILE, TO_CARD, &[handle]).unwrap();
@@ -965,7 +1158,7 @@ mod tests {
     fn a_program_can_choose_the_language_of_its_context_once() {
         let mut scene = Scene::new();
         let parameters = [1, 0, 1024, 0];
-        for wrong in [[1, 0, 4, 0], [2, 0, 1, 0], [1, 0, 40, 0]] {
+        for wrong in [[1, 0, 4, 0], [2, 0, 65, 0], [3, 0, 1, 0], [1, 0, 40, 0]] {
             scene.put(1024, &wrong);
             assert_eq!(scene.call(FILE, BEGIN, &parameters), Err(EINVAL));
         }
@@ -974,5 +1167,76 @@ mod tests {
         assert_eq!(scene.call(FILE, BEGIN, &parameters), Err(EEXIST));
         let seen = scene.seen();
         assert_eq!((seen.len(), seen[0].words[0], seen[0].words[7]), (1, 0x200, 2));
+    }
+
+    #[test]
+    fn work_in_queues_waits_only_for_descriptors() {
+        let mut scene = Scene::new();
+        scene.put(1024, &[1, 0, 2, 0, 2, 0, 3, 0, 3, 0, 0, 0]);
+        scene.call(FILE, BEGIN, &[3, 0, 1024, 0]).unwrap();
+        scene.work();
+        let work = |flags, fd, queue| [flags, 0, 0, 0, 0, 0, 0, fd, queue];
+        assert_eq!(scene.call(FILE, DRAW, &work(6, 0, 3)), Err(EINVAL));
+        assert_eq!(scene.call(OTHER, DRAW, &work(6, 0, 0)), Err(EINVAL));
+        assert_eq!(scene.call(FILE, DRAW, &work(6, 0, 2)).unwrap()[7], 100);
+        let slow = scene.seen().remove(0);
+        assert_eq!((slow.words[1], slow.words[4], slow.words[5], slow.words.len()), (3, 5, 2, 8));
+        for (file, flags) in [(FILE, 5), (OTHER, 1)] {
+            assert_eq!(scene.call(file, DRAW, &work(flags, 100, 1)), Err(EAGAIN));
+        }
+        scene.call(OTHER, DRAW, &work(0, 0, 0)).unwrap();
+        assert_eq!(scene.work(), [0x200, 0x207]);
+        scene.card.finish(slow.first, slow.answer);
+        for (file, flags) in [(FILE, 5), (OTHER, 1)] {
+            assert!(scene.call(file, DRAW, &work(flags, 100, 1)).is_ok());
+        }
+    }
+
+    #[test]
+    fn a_buffer_of_the_card_is_in_the_window_until_nobody_maps_it() {
+        let mut scene = Scene::new();
+        let make = |scene: &mut Scene, uses, pages: u64| {
+            let bytes = (pages * PAGE) as u32;
+            scene.call(FILE, CREATE_ON_CARD, &[2, uses, 0, 0, bytes, 0, 0, 8, 2048, 0, 7, 1]).map(|made| made[2])
+        };
+        assert_eq!(make(&mut scene, 3, 17), Ok(1));
+        let seen = scene.seen();
+        assert_eq!(seen.iter().map(|request| request.words[0]).collect::<Vec<_>>(), [0x200, 0x207, 0x10C, 0x208, 0x202]);
+        assert_eq!((seen[2].words[4], &seen[2].words[6..]), (5, &[1, 2, 3, 0, 7, 1, 17 * 4096, 0][..]));
+        assert_eq!(seen[3].words[6..], [1, 0, 0, 0]);
+        assert_eq!(scene.call(FILE, MAP, &[0, 0, 1]), Err(EAGAIN));
+        for request in &seen {
+            let answer = if request.words[0] == 0x208 { 0x1106 } else { 0x1100 };
+            scene.card.finish_with(request.first, request.answer, answer);
+        }
+        let place = scene.call(FILE, MAP, &[0, 0, 1]).unwrap()[1];
+        let mapping = |scene: &Scene| scene.render.mapping(Source::File(FILE), (u64::from(place) << 32) + PAGE, 16 * PAGE);
+        assert_eq!(mapping(&scene), Some(Place::Window(WINDOW + PAGE)));
+        assert_eq!(scene.call(FILE, ABOUT, &[1]).unwrap()[3], 2);
+
+        // The next one starts after two parts. The card does not show it.
+        assert_eq!(make(&mut scene, 1, 1), Ok(2));
+        let seen = scene.seen();
+        assert_eq!(seen[2].words[8], 2 << 16);
+        seen.iter().for_each(|request| scene.card.finish(request.first, request.answer));
+        assert_eq!(scene.call(FILE, MAP, &[0, 0, 2]), Err(EINVAL));
+        // One that nobody maps needs no place.
+        assert_eq!(make(&mut scene, 2, 1 << 18), Ok(3));
+        assert_eq!(scene.work(), [0x207, 0x10C, 0x202]);
+        assert_eq!(make(&mut scene, 1, 15 * 16), Err(ENOSPC));
+        for wrong in [[1, 1, 0, 0, 4096], [2, 4, 0, 0, 4096], [2, 1, 0, 0, 4095], [2, 1, 0, 0, 0]] {
+            assert_eq!(scene.call(FILE, CREATE_ON_CARD, &wrong), Err(EINVAL));
+        }
+
+        scene.fake.is_mapped = true;
+        scene.call(FILE, CLOSE, &[1]).unwrap();
+        assert_eq!(scene.work(), []);
+        assert_eq!(make(&mut scene, 1, 1), Ok(4));
+        assert_eq!(scene.seen()[2].words[8], 2 << 16, "the place is still in use");
+        scene.fake.is_mapped = false;
+        scene.render.poll(&mut scene.fake);
+        assert_eq!(scene.work(), [0x209, 0x102]);
+        assert_eq!(make(&mut scene, 1, 1), Ok(1));
+        assert_eq!(scene.seen()[2].words[8], 0);
     }
 }

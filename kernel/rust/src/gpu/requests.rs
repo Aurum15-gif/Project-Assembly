@@ -4,7 +4,7 @@
 //! place for the answer. Requests start in the order in which they were sent, but can
 //! end in another one.
 
-use super::virtio::{Message, LONGEST, WANTS_NUMBER};
+use super::virtio::{Message, HAS_QUEUE, LONGEST, WANTS_NUMBER};
 use crate::bus::virtio::{Queue, ENTRIES, FOR_CARD};
 
 const PAGE: usize = 4096;
@@ -32,6 +32,11 @@ struct Pending {
     number: u64,
     /// One more than the object whose memory is free when this is done, or zero.
     frees: u32,
+    has_queue: bool,
+}
+
+impl Pending {
+    const NONE: Self = Self { number: 0, frees: 0, has_queue: false };
 }
 
 /// What came back from the card.
@@ -58,7 +63,7 @@ pub struct Requests {
 impl Requests {
     pub const NONE: Self = Self {
         queue: Queue::NONE, letters: core::ptr::null_mut(), used: [0; ENTRIES / 64],
-        pending: [Pending { number: 0, frees: 0 }; ENTRIES], next: [0; ENTRIES], count: 0,
+        pending: [Pending::NONE; ENTRIES], next: [0; ENTRIES], count: 0,
     };
 
     /// Send requests through this queue.
@@ -125,7 +130,8 @@ impl Requests {
         self.link(before, last);
         self.link(last, last);
         if let Some(slot) = self.pending.get_mut(usize::from(first)) {
-            *slot = Pending { number: self.count, frees: frees.map_or(0, |object| object as u32 + 1) };
+            let has_queue = message.get(1).is_some_and(|flags| flags & HAS_QUEUE != 0);
+            *slot = Pending { number: self.count, frees: frees.map_or(0, |object| object as u32 + 1), has_queue };
         }
         self.queue.offer(first.into());
         Some(self.count)
@@ -160,7 +166,7 @@ impl Requests {
         loop {
             let (first, _) = self.queue.take()?;
             let slot = self.pending.get_mut(usize::from(first))?;
-            let done = core::mem::replace(slot, Pending { number: 0, frees: 0 });
+            let done = core::mem::replace(slot, Pending::NONE);
             if done.number == 0 {
                 continue;
             }
@@ -184,6 +190,12 @@ impl Requests {
     /// Whether the card still works on this request.
     pub fn is_pending(&self, number: u64) -> bool {
         number != 0 && self.pending.iter().any(|slot| slot.number == number)
+    }
+
+    /// Whether the card still works on this request in one of the queues of a context, so
+    /// that later work does not wait for it.
+    pub fn is_apart(&self, number: u64) -> bool {
+        number != 0 && self.pending.iter().any(|slot| slot.number == number && slot.has_queue)
     }
 
     pub fn wants_notice(&self) -> bool {
@@ -232,10 +244,14 @@ pub mod tests {
         }
 
         pub fn finish(&self, first: u16, answer: (u64, u32)) {
+            self.finish_with(first, answer, 0x1100);
+        }
+
+        pub fn finish_with(&self, first: u16, answer: (u64, u32), kind: u32) {
             let count = self.read::<u16>(TAKEN + 2);
             // SAFETY: as in `read`; the answer is in the letters of the test.
             unsafe {
-                (answer.0 as *mut u32).write_volatile(0x1100);
+                (answer.0 as *mut u32).write_volatile(kind);
                 self.memory.add(TAKEN + 4 + usize::from(count) % ENTRIES * 8).cast::<u32>().write_volatile(first.into());
                 self.memory.add(TAKEN + 2).cast::<u16>().write_volatile(count.wrapping_add(1));
             }

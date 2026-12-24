@@ -40,6 +40,11 @@ impl Fence {
         self.finished != 0 || !self.requests.iter().any(|request| *request != 0 && is_pending(*request))
     }
 
+    /// Whether it stands for such a request.
+    pub fn has(&self, what: impl Fn(u64) -> bool) -> bool {
+        self.requests.iter().any(|request| what(*request))
+    }
+
     /// Remember when it was finished.
     pub fn look(&mut self, time: u64, is_pending: impl Fn(u64) -> bool) {
         if self.finished == 0 && self.is_finished(is_pending) {

@@ -29,7 +29,7 @@ trap 'rm -rf "$WORK" "$FETCHED"' EXIT
 CONTENT="$WORK/root"
 export SOURCE_DATE_EPOCH=1736899200
 mmdebstrap --mode=root --architectures=amd64 --variant=minbase \
-    --include=sysvinit-core,login,passwd,util-linux,libpam-modules,udev,weston,firefox-esr,chromium,alsa-utils,dbus-daemon,pipewire,pipewire-pulse,wireplumber,libpulse0,libatomic1,libnotify4,libsecret-1-0,curl,ca-certificates,openssl \
+    --include=sysvinit-core,login,passwd,util-linux,libpam-modules,udev,weston,mesa-vulkan-drivers,vulkan-tools,firefox-esr,chromium,alsa-utils,dbus-daemon,pipewire,pipewire-pulse,wireplumber,libpulse0,libatomic1,libnotify4,libsecret-1-0,curl,ca-certificates,openssl \
     --aptopt='Acquire::Check-Valid-Until "false"' \
     bookworm "$CONTENT" "deb [check-valid-until=no signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] $SNAPSHOT bookworm main"
 # Configure stock init/getty/login; do not replace or patch Debian executables.
@@ -271,6 +271,30 @@ grep -v '^ .*GL_' desktop-log
 head -n 60 program-log
 exit 1
 GRAPHICS
+# The same with Vulkan: a program draws a turning cube.
+cat > "$CONTENT/etc/vulkan-check" <<'VULKAN'
+export XDG_RUNTIME_DIR=/tmp/vulkan
+mkdir -m 700 $XDG_RUNTIME_DIR
+cd $XDG_RUNTIME_DIR
+ls -l /usr/share/vulkan/icd.d
+export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/virtio_icd.x86_64.json VN_DEBUG=init
+timeout 20 vulkaninfo --summary > info 2>&1
+tail -n 40 info
+weston --backend=headless-backend.so --use-gl --shell=desktop-shell.so --socket=card > desktop-log 2>&1 &
+for second in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    test -S card && break
+    sleep 1
+done
+for way in '' sw; do
+    MESA_VK_WSI_DEBUG=$way WAYLAND_DISPLAY=card WAYLAND_DEBUG=1 timeout 20 vkcube-wayland --c 100 > program-log 2>&1
+    echo "$way: result $?, $(grep -c 'wl_surface.*commit' program-log) frames"
+    grep -v 'wl_callback\|damage\|commit\|attach\|delete_id\|modifier(' program-log | head -n 50
+    grep -m 5 'attach' program-log
+done
+kill $!
+tail -n 5 desktop-log
+exit 1
+VULKAN
 # Discord starts in place of Firefox and gets to its login screen. Its own list of pages
 # tells when, and the test then looks at the screen.
 cat > "$CONTENT/etc/discord-check" <<'DISCORD'

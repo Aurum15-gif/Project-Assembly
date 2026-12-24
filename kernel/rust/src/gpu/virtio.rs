@@ -12,6 +12,9 @@ pub const HEADER: usize = 24;
 /// The longest request and answer here.
 pub const LONGEST: usize = 96;
 
+const CREATE_ON_CARD: u32 = 0x10C;
+const MAP: u32 = 0x208;
+const UNMAP: u32 = 0x209;
 const END_BUFFER: u32 = 0x102;
 const GIVE_MEMORY: u32 = 0x106;
 const ASK_OFFER: u32 = 0x108;
@@ -26,9 +29,13 @@ const COPY_FROM_CARD: u32 = 0x206;
 const DRAW: u32 = 0x207;
 const OFFER: u32 = 0x1102;
 const DESCRIPTION: u32 = 0x1103;
+const MAPPED: u32 = 0x1106;
 
 /// A flag: the card answers only when the work is done. The request has a number then.
 pub const WANTS_NUMBER: u32 = 1;
+/// A flag: the work belongs to one of the queues of the context, which do not wait for
+/// each other.
+pub const HAS_QUEUE: u32 = 2;
 
 /// The registers of the card, by their distance from the first.
 pub trait Registers {
@@ -140,6 +147,8 @@ pub fn length(message: &Message) -> usize {
         END_CONTEXT => 0,
         COPY_TO_CARD | COPY_FROM_CARD | CREATE => 48,
         BEGIN_CONTEXT => 72,
+        CREATE_ON_CARD => 32,
+        MAP => 16,
         _ => 8,
     }
 }
@@ -214,8 +223,31 @@ pub fn copy(context: u32, number: u32, to_card: bool, words: [u32; 10]) -> Messa
 }
 
 /// Work in the language of the context, which follows with this length.
-pub fn draw(context: u32, bytes: u32) -> Message {
-    request(DRAW, WANTS_NUMBER, context, &[bytes])
+pub fn draw(context: u32, bytes: u32, queue: Option<u8>) -> Message {
+    let mut message = request(DRAW, WANTS_NUMBER | queue.map_or(0, |_| HAS_QUEUE), context, &[bytes]);
+    let [_, _, _, _, _, place, ..] = &mut message;
+    *place = queue.unwrap_or(0).into();
+    message
+}
+
+/// Create a buffer in the memory of the card, from what the context knows by this name.
+pub fn create_on_card(context: u32, number: u32, [kind, uses]: [u32; 2], name: u64, bytes: u64) -> Message {
+    request(CREATE_ON_CARD, 0, context,
+        &[number, kind, uses, 0, name as u32, (name >> 32) as u32, bytes as u32, (bytes >> 32) as u32])
+}
+
+/// Show a buffer at this place in the memory that the card shares.
+pub fn map(number: u32, place: u64) -> Message {
+    request(MAP, 0, 0, &[number, 0, place as u32, (place >> 32) as u32])
+}
+
+pub fn unmap(number: u32) -> Message {
+    request(UNMAP, 0, 0, &[number])
+}
+
+pub fn is_mapped(answer: &Message) -> bool {
+    let [kind, ..] = *answer;
+    kind == MAPPED
 }
 
 pub fn read_offer(answer: &Message) -> Option<Offer> {
@@ -230,7 +262,7 @@ mod tests {
 
     const CARD: PciGraphics = PciGraphics {
         registers: PciRegisters { base: 0, bytes: 0x4000, bus: 0, device: 0, function: 0, reserved: [0; 5] },
-        common: 0, own: 0x2000, notice: 0x3000, notice_step: 4,
+        common: 0, own: 0x2000, notice: 0x3000, notice_step: 4, memory: 0, memory_bytes: 0,
         identity: PciIdentity { vendor_device: 0, class_revision: 0, subsystem: 0 },
     };
 

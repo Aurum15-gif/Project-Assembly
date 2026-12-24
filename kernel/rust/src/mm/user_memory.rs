@@ -162,19 +162,45 @@ pub struct Borrowed {
     counts: [[u16; AREA_PAGES]; AREAS],
     /// Mappings of pages that no group had room for.
     others: u64,
+    /// Where the memory that a graphics card shares with programs starts, or zero. The
+    /// kernel itself does not reach it.
+    window: u64,
+    /// How many pages of each part of it are mapped.
+    window_counts: [u32; WINDOW_PARTS],
 }
+
+/// The parts into which the memory of a graphics card is divided.
+pub const WINDOW_PART: u64 = 1 << 16;
+const WINDOW_PARTS: usize = 1 << 12;
+/// How much of the memory of a graphics card programs can use.
+pub const LARGEST_WINDOW: u64 = WINDOW_PART * WINDOW_PARTS as u64;
 
 /// The files' and pictures' memory is 256 MiB and 32 MiB long at most.
 const AREAS: usize = 8;
 const AREA_PAGES: usize = 1 << 14;
 
 impl Borrowed {
-    const EMPTY: Self = Self { areas: [0; AREAS], counts: [[0; AREA_PAGES]; AREAS], others: 0 };
+    const EMPTY: Self = Self { areas: [0; AREAS], counts: [[0; AREA_PAGES]; AREAS], others: 0,
+        window: 0, window_counts: [0; WINDOW_PARTS] };
 
     fn clear(&mut self) {
         self.areas.fill(0);
         self.counts.fill([0; AREA_PAGES]);
         self.others = 0;
+        self.window_counts.fill(0);
+    }
+
+    /// The part of the graphics card's memory that has this address.
+    fn window_part(&self, address: u64) -> Option<usize> {
+        let part = address.checked_sub(self.window)? / WINDOW_PART;
+        (self.window != 0 && part < WINDOW_PARTS as u64).then_some(part as usize)
+    }
+
+    /// Whether a process maps any part of this range of the graphics card's memory.
+    pub fn is_window_mapped(&self, start: u64, end: u64) -> bool {
+        (start..end).step_by(WINDOW_PART as usize).any(|address| {
+            self.window_part(address).and_then(|part| self.window_counts.get(part)).is_some_and(|count| *count != 0)
+        })
     }
 
     fn find(&self, frame: u64) -> (Option<usize>, u64, usize) {
@@ -184,6 +210,10 @@ impl Borrowed {
     }
 
     fn add(&mut self, frame: u64) {
+        if let Some(count) = self.window_part(frame).and_then(|part| self.window_counts.get_mut(part)) {
+            *count += 1;
+            return;
+        }
         let (place, area, page) = self.find(frame);
         let place = place.or_else(|| {
             let place = self.areas.iter().position(|&own| own == 0)?;
@@ -197,6 +227,10 @@ impl Borrowed {
     }
 
     fn remove(&mut self, frame: u64) {
+        if let Some(count) = self.window_part(frame).and_then(|part| self.window_counts.get_mut(part)) {
+            *count = count.saturating_sub(1);
+            return;
+        }
         let (place, _, page) = self.find(frame);
         match place.and_then(|place| self.counts.get_mut(place)?.get_mut(page)) {
             // Nobody knows how many there are. The page stays in use.
@@ -1447,6 +1481,16 @@ pub mod kernel {
         with_current(|space| space.pool.borrowed.is_mapped(start, end))
     }
 
+    /// Programs can map the memory of the graphics card from this physical address on.
+    pub fn set_window(start: u64) {
+        with_current(|space| space.pool.borrowed.window = start);
+    }
+
+    /// Whether a process maps any part of this range of the graphics card's memory.
+    pub fn is_window_mapped(start: u64, end: u64) -> bool {
+        with_current(|space| space.pool.borrowed.is_window_mapped(start, end))
+    }
+
     /// The contents of a file have moved from the physical range `old` to one from
     /// `new` on. `roots` has every address space once.
     pub fn move_borrowed(old: core::ops::Range<u64>, new: u64, roots: impl Iterator<Item = u64>) {
@@ -1484,6 +1528,9 @@ pub mod kernel {
                     break;
                 }
                 let Slot::Page(_, entry) = space.slot(from) else { break };
+                if space.pool.borrowed.window_part(entry & FRAME).is_some() {
+                    break;
+                }
                 let at = from % PAGE;
                 let count = rest.len().min((PAGE - at) as usize);
                 let source = space.memory.alias(entry & FRAME) + at;

@@ -281,6 +281,24 @@ jobs:
           python3 tools/qemu_debian_test.py --image "$PA_DEBIAN_IMAGE" --timeout 180 --graphics \
             --serial-log build/debian-graphics.serial.log --stderr-log build/debian-graphics.qemu.stderr.log
 
+      # Only a newer QEMU than the runner's has a graphics card that knows Vulkan.
+      - name: Draw with Vulkan
+        timeout-minutes: 10
+        env:
+          PA_DEBIAN_IMAGE: ${{ vars.PA_DEBIAN_IMAGE }}
+        run: |
+          image="$(realpath "${PA_DEBIAN_IMAGE:-.debian-fixture/nvme-ext4-debian.img}")"
+          devices=()
+          if [[ -e /dev/kvm ]]; then devices=(--device /dev/kvm); fi
+          docker run --rm "${devices[@]}" -v "$PWD:$PWD" -v "$image:$image:ro" -w "$PWD" ubuntu:26.04 bash -ec '
+            apt-get update -q
+            DEBIAN_FRONTEND=noninteractive apt-get install -qy --no-install-recommends python3 qemu-system-x86 \
+              qemu-system-gui qemu-system-modules-opengl ovmf virgl-server mesa-vulkan-drivers libgl1-mesa-dri \
+              libegl1 xvfb > /dev/null
+            python3 tools/qemu_debian_test.py --image "$1" --timeout 180 --vulkan \
+              --serial-log build/debian-vulkan.serial.log --stderr-log build/debian-vulkan.qemu.stderr.log || { cat build/debian-vulkan.*err*; exit 1; }
+          ' - "$image"
+
       - name: Keep the logs
         if: always()
         uses: actions/upload-artifact@v4
@@ -290,6 +308,7 @@ jobs:
             build/debian-test.serial.log
             build/debian-test.qemu.stderr.log
             build/debian-graphics.*.log
+            build/debian-vulkan.*.log
           if-no-files-found: ignore
           retention-days: 1
 

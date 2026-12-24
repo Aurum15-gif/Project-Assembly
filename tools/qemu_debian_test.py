@@ -128,6 +128,9 @@ DOWNLOAD = (
 # A desktop draws with the graphics card, and not with the processor.
 GRAPHICS = b"sh /etc/graphics-check && printf 'PA_DEBIAN_%s\\n' GRAPHICS\n"
 
+# A program draws with Vulkan.
+VULKAN = b"sh /etc/vulkan-check && printf 'PA_DEBIAN_%s\\n' VULKAN\n"
+
 CHROMIUM = b"sh /etc/chromium-check && printf 'PA_DEBIAN_%s\\n' CHROMIUM\n"
 
 # The real internet is not under the control of this test, so this only reports.
@@ -447,6 +450,10 @@ class LoginSession:
         return None
 
 
+# Vulkan's buffers are in memory that the card shares with programs.
+VULKAN_CARD = ",blob=on,hostmem=256M,venus=on"
+
+
 def run(args: argparse.Namespace) -> str:
     if not math.isfinite(args.timeout) or args.timeout <= 0:
         return "INVALID_TIMEOUT"
@@ -497,7 +504,7 @@ def run(args: argparse.Namespace) -> str:
         screen = contextlib.nullcontext()
         if args.graphics:
             command[command.index("-display") + 1] = "sdl,gl=on"
-            command += ["-vga", "none", "-device", "virtio-vga-gl"]
+            command += ["-vga", "none", "-device", "virtio-vga-gl" + (VULKAN_CARD if args.vulkan else "")]
             screen = VirtualScreen(args.stderr_log.with_suffix(".screen.log"))
         session = LoginSession()
         # A certificate made later would not be valid yet if the guest's clock is a little behind.
@@ -576,7 +583,13 @@ def run(args: argparse.Namespace) -> str:
                     if args.graphics:
                         drew = answers(GRAPHICS, [b"PA_DEBIAN_GRAPHICS"], 60)
                         print(last_lines(args.serial_log, 6))
-                        return "READY" if drew else "NO_GRAPHICS"
+                        if not drew:
+                            return "NO_GRAPHICS"
+                        if args.vulkan:
+                            drew = answers(VULKAN, [b"PA_DEBIAN_VULKAN"], 90)
+                            print(last_lines(args.serial_log, 6))
+                            return "READY" if drew else "NO_VULKAN"
+                        return "READY"
                     for order, request, answer in (
                         ("device_add usb-mouse,bus=usb.0,id=later", PLUGGED_IN, b"PA_DEBIAN_PLUGGED_IN"),
                         ("device_del later", PULLED_OUT, b"PA_DEBIAN_PULLED_OUT"),
@@ -711,15 +724,18 @@ def main() -> int:
     parser.add_argument("--timeout", type=float, default=180)
     parser.add_argument("--graphics", action="store_true",
                         help="only look whether programs draw with a graphics card")
+    parser.add_argument("--vulkan", action="store_true",
+                        help="like --graphics, and draw with Vulkan, too (needs QEMU 9.2)")
     parser.add_argument("--page-timeout", type=float, default=300, help="how long Firefox may take")
     args = parser.parse_args()
+    args.graphics |= args.vulkan
     try:
         status = run(args)
     except (OSError, ValueError) as exc:
         print(f"Debian QEMU test: LAUNCH_ERROR: {exc}")
         status = "LAUNCH_ERROR"
     if status != "READY":
-        print(f"--- end of serial log\n{last_lines(args.serial_log)}\n---")
+        print(f"--- end of serial log\n{last_lines(args.serial_log, 400)}\n---")
     print(f"Debian QEMU test: {status}")
     print(f"Serial log: {args.serial_log}")
     print(f"QEMU stderr: {args.stderr_log}")

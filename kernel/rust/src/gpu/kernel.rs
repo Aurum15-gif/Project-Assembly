@@ -159,10 +159,12 @@ fn start(info: &PciGraphics) -> Option<[Offer; MOST_OFFERS]> {
         }
     }
     let notice = Notice { address: card.io.base + u64::from(card.notice), root: current_root() };
+    let window = if started.shares_memory { (info.memory, info.memory_bytes) } else { (0, 0) };
+    crate::mm::user_memory::kernel::set_window(window.0);
     // SAFETY: nothing else uses the letters or this record.
     unsafe {
         (address!(NOTICE, *mut Notice)).write(notice);
-        render().begin(offers, started.has_languages).begin(card.queue, &raw mut (*memory).letters);
+        render().begin(offers, started.has_languages, window).begin(card.queue, &raw mut (*memory).letters);
     }
     crate::syscall::system_files::set_graphics(info);
     Some(offers)
@@ -249,8 +251,12 @@ impl Machine for Hardware {
         self.make(Fence::new(request), crate::syscall::drm::CLOSE_ON_EXEC)
     }
 
-    fn is_fence(&self, fd: u32) -> bool {
-        self.find(fd).is_some()
+    fn fence(&self, fd: u32) -> Option<Fence> {
+        self.find(fd)
+    }
+
+    fn is_window_mapped(&self, start: u64, end: u64) -> bool {
+        crate::mm::user_memory::kernel::is_window_mapped(start, end)
     }
 }
 
