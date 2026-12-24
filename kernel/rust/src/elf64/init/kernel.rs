@@ -253,6 +253,7 @@ fn prepare_and_enter(
     set_process_globals(layout);
     crate::syscall::prctl::start_program(b"init");
     note(rows.0,rows.1,layout);
+    crate::mm::user_memory::kernel::leave_addresses_to_programs(state.root_physical);
     // SAFETY: enters the verified inactive root and returns after task exit.
     let exit_status=unsafe{kernel_enter_user_smoke()};
     packed_result(0,exit_status)

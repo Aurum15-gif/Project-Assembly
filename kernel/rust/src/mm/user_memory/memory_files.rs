@@ -187,7 +187,7 @@ impl<M: Memory> AddressSpace<'_, M> {
                     }
                     page + PAGE
                 }
-                Slot::Area(_, _, size) | Slot::Hole(size) | Slot::Large(size) => (page & !(size - 1)) + size,
+                Slot::Area(_, _, size) | Slot::Hole(size) | Slot::Kernel(size) => (page & !(size - 1)) + size,
             };
         }
         removed
@@ -213,7 +213,7 @@ impl<M: Memory> AddressSpace<'_, M> {
                 page = match tables.slot(page) {
                     Slot::Page(_, entry) if entry != 0 && tables.pool.is_shared(entry & FRAME) => return true,
                     Slot::Page(..) => page + PAGE,
-                    Slot::Area(_, _, size) | Slot::Hole(size) | Slot::Large(size) => (page & !(size - 1)) + size,
+                    Slot::Area(_, _, size) | Slot::Hole(size) | Slot::Kernel(size) => (page & !(size - 1)) + size,
                 };
             }
             false

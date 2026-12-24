@@ -16,6 +16,9 @@ type Handle = *mut c_void;
 const SUCCESS: Status = 0;
 const ALLOCATE_ANY_PAGES: u32 = 0;
 const ALLOCATE_MAX_ADDRESS: u32 = 1;
+/// The kernel's memory ends here, where the firmware has room. Every program has the kernel
+/// at these addresses, and the ones up to 2 GiB have a meaning for Windows programs.
+const KERNEL_END: u64 = 0x7E00_0000;
 const LOADER_DATA: u32 = 2;
 const FILE_MODE_READ: u64 = 1;
 const PAGE: u64 = 4096;
@@ -304,7 +307,10 @@ unsafe fn load_kernel(services: &BootServices, root: *mut File) -> Result<(u64, 
     // new region has `IMAGE_LIMIT` bytes, so it also holds a header.
     unsafe {
         let file = open(root, KERNEL_PATH, "ERROR: Missing EFI\\PROJECT\\KERNEL.BIN.")?;
-        let base = pages(services, ALLOCATE_ANY_PAGES, IMAGE_LIMIT, 0, "ERROR: Cannot allocate kernel memory.")?;
+        let base = match pages(services, ALLOCATE_MAX_ADDRESS, IMAGE_LIMIT, KERNEL_END - 1, "") {
+            Ok(base) => base,
+            Err(_) => pages(services, ALLOCATE_ANY_PAGES, IMAGE_LIMIT, 0, "ERROR: Cannot allocate kernel memory.")?,
+        };
         let bytes = read(file, base, IMAGE_LIMIT, "ERROR: Cannot read kernel image.")?;
         if bytes == IMAGE_LIMIT {
             return Err(Failure::Report("ERROR: KERNEL.BIN exceeds 8 MiB."));

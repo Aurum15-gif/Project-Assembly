@@ -141,6 +141,9 @@ test $code -eq 0 || { echo "process handle check $code failed"; exit 104; }
 test -S /check.sock && /bin/busybox rm /check.sock && test ! -e /check.sock || exit 66
 # The timer interrupts programs that make no system calls.
 /tests/thread turns || exit 60
+/tests/thread Windows
+code=$?
+test $code -eq 0 || { echo "check for Windows programs $code failed"; exit 153; }
 /tests/thread forever &
 /bin/busybox sleep 1
 kill $!

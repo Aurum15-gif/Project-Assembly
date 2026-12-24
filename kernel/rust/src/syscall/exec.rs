@@ -524,6 +524,7 @@ mod kernel {
         robust_list::kernel_user_set_robust_list(0, 24);
         set_tid_address::replace(0);
         arch_prctl::current_arch_prctl(arch_prctl::ARCH_SET_FS, 0);
+        arch_prctl::current_arch_prctl(arch_prctl::ARCH_SET_GS, 0);
         prctl::start_program(name);
         credentials::start_program(process::has_no_new_privs());
         brk::start_program(layout.heap_base);

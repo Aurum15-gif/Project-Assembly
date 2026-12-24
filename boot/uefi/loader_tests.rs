@@ -28,6 +28,7 @@ struct Firmware {
     low_page: u64,
     /// How often the memory map changes before the firmware stops.
     map_changes: usize,
+    is_low_memory_full: bool,
     /// Keep the loader's memory alive.
     memory: Vec<Vec<Page>>,
     positions: [usize; 3],
@@ -82,6 +83,7 @@ unsafe extern "efiapi" fn write(_: *mut Console, text: *const u16) -> Status {
 unsafe extern "efiapi" fn allocate_pages(kind: u32, memory: u32, count: usize, address: *mut u64) -> Status {
     assert_eq!(memory, LOADER_DATA);
     let name = match (kind, count) {
+        (ALLOCATE_MAX_ADDRESS, 2048) => "low kernel pages",
         (ALLOCATE_ANY_PAGES, 2048) => "kernel pages",
         (ALLOCATE_ANY_PAGES, 1) => "boot info page",
         (ALLOCATE_ANY_PAGES, 5) => "disk pages",
@@ -95,6 +97,10 @@ unsafe extern "efiapi" fn allocate_pages(kind: u32, memory: u32, count: usize, a
             assert_eq!(*address, 0xF_FFFF);
             if firmware.low_page == 0 { low_page() } else { firmware.low_page }
         } else {
+            assert!(name != "low kernel pages" || *address == 0x7DFF_FFFF);
+            if name == "low kernel pages" && firmware.is_low_memory_full {
+                return FAILED;
+            }
             // Not zeroed, like real memory.
             firmware.memory.push(vec![Page([0xA5; 4096]); count]);
             firmware.memory.last().unwrap().as_ptr() as u64
@@ -299,6 +305,7 @@ impl Firmware {
             acpi: true,
             low_page: 0,
             map_changes: 0,
+            is_low_memory_full: false,
             memory: Vec::new(),
             positions: [0; 3],
             calls: Vec::new(),
@@ -442,6 +449,14 @@ fn the_firmware_is_left_alone_after_it_refuses_to_stop() {
 }
 
 #[test]
+fn the_kernel_goes_elsewhere_if_its_usual_place_is_full() {
+    let (result, firmware) = run(|_| ());
+    assert!(result.is_ok() && !firmware.calls.contains(&"kernel pages"));
+    let (result, firmware) = run(|firmware| firmware.is_low_memory_full = true);
+    assert!(result.is_ok() && firmware.calls.contains(&"kernel pages"));
+}
+
+#[test]
 fn each_firmware_error_is_reported() {
     for (broken, message) in [
         ("program", "ERROR: Cannot identify boot device."),
@@ -458,7 +473,10 @@ fn each_firmware_error_is_reported() {
         ("map buffer", "ERROR: Cannot allocate memory map."),
         ("memory map", "ERROR: Cannot retrieve memory map."),
     ] {
-        let (result, firmware) = run(|firmware| firmware.broken = broken);
+        let (result, firmware) = run(|firmware| {
+            firmware.broken = broken;
+            firmware.is_low_memory_full = true;
+        });
         assert_eq!(result, Err(Failure::Report(message)));
         assert_eq!(firmware.calls.last(), Some(&broken), "nothing may follow the failed call");
         assert!(message.len() < WIDE);

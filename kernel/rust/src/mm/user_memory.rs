@@ -516,8 +516,9 @@ enum Slot {
     Area(u64, u64, u64),
     /// No table: nothing is mapped up to the next multiple of this size.
     Hole(u64),
-    /// A large page, which no process mapping uses.
-    Large(u64),
+    /// The kernel's own mapping, as in every process, up to the next multiple of this
+    /// size. No system call may change it or put anything in its place.
+    Kernel(u64),
 }
 
 pub struct AddressSpace<'a, M: Memory> {
@@ -577,6 +578,14 @@ const fn place_in_file(entry: u64) -> (u64, u64) {
 
 impl<M: Memory> AddressSpace<'_, M> {
     fn slot(&self, address: u64) -> Slot {
+        match self.any_slot(address) {
+            Slot::Page(_, entry) if entry != 0 && !is_user(entry, 1) => Slot::Kernel(PAGE),
+            slot => slot,
+        }
+    }
+
+    /// As `slot`, but a last-level entry of the kernel is a `Page` too.
+    fn any_slot(&self, address: u64) -> Slot {
         let mut table = self.root;
         let mut level = self.levels;
         while level > 1 {
@@ -589,7 +598,7 @@ impl<M: Memory> AddressSpace<'_, M> {
                 return Slot::Hole(1 << level_shift(level));
             }
             if entry & LARGE != 0 && level < 4 {
-                return Slot::Large(1 << level_shift(level));
+                return Slot::Kernel(1 << level_shift(level));
             }
             table = entry & FRAME;
             level -= 1;
@@ -606,7 +615,8 @@ impl<M: Memory> AddressSpace<'_, M> {
     /// Add missing tables on the way to `address`, until the last level or an
     /// entry without a table for the start of an area that is not larger than
     /// `size`. Returns where that entry is and how much it covers. Every table
-    /// on the way allows all access, so the last entry alone decides.
+    /// on the way allows all access, so the last entry alone decides. Fails where
+    /// the kernel has a mapping of its own.
     fn slot_or_area(&mut self, address: u64, size: u64) -> Result<(u64, u64), Error> {
         let mut table = self.root;
         let mut level = self.levels;
@@ -637,7 +647,11 @@ impl<M: Memory> AddressSpace<'_, M> {
             };
             level -= 1;
         }
-        Ok((entry_address(table, address, 1), PAGE))
+        let at = entry_address(table, address, 1);
+        match self.memory.read(at) {
+            entry if entry != 0 && !is_user(entry, 1) => Err(Error::NoMemory),
+            _ => Ok((at, PAGE)),
+        }
     }
 
     /// Make sure that no area lies on both sides of a page.
@@ -656,7 +670,7 @@ impl<M: Memory> AddressSpace<'_, M> {
     fn entry(&self, page: u64) -> u64 {
         match self.slot(page) {
             Slot::Page(_, entry) | Slot::Area(_, entry, _) => entry,
-            Slot::Hole(_) | Slot::Large(_) => 0,
+            Slot::Hole(_) | Slot::Kernel(_) => 0,
         }
     }
 
@@ -806,7 +820,7 @@ impl<M: Memory> AddressSpace<'_, M> {
                 Slot::Page(_, 0) => start = page,
                 Slot::Hole(hole) => start = page & !(hole - 1),
                 Slot::Page(..) => (start, end) = (page, page),
-                Slot::Area(_, _, large) | Slot::Large(large) => {
+                Slot::Area(_, _, large) | Slot::Kernel(large) => {
                     start = page & !(large - 1);
                     end = start;
                 }
@@ -1066,7 +1080,7 @@ impl<M: Memory> AddressSpace<'_, M> {
                     self.replace_area(page, slot, 0, size);
                     page + size
                 }
-                Slot::Hole(size) | Slot::Large(size) => (page & !(size - 1)) + size,
+                Slot::Hole(size) | Slot::Kernel(size) => (page & !(size - 1)) + size,
             };
         }
         Ok(())
@@ -1140,7 +1154,7 @@ impl<M: Memory> AddressSpace<'_, M> {
                     next = (page & !(size - 1)) + size;
                     entry
                 }
-                Slot::Hole(size) | Slot::Large(size) if found.is_none() => {
+                Slot::Hole(size) | Slot::Kernel(size) if found.is_none() => {
                     page = (page & !(size - 1)) + size;
                     continue;
                 }
@@ -1220,7 +1234,7 @@ impl<M: Memory> AddressSpace<'_, M> {
                     page + PAGE
                 }
                 Slot::Area(_, _, size) => (page & !(size - 1)) + size,
-                Slot::Hole(size) | Slot::Large(size) => {
+                Slot::Hole(size) | Slot::Kernel(size) => {
                     complete = false;
                     (page & !(size - 1)) + size
                 }
@@ -1308,6 +1322,31 @@ impl<M: Memory> AddressSpace<'_, M> {
             self.copy_table(from, level - 1)?
         };
         Ok(entry & !(FRAME | if level == 1 { KEPT } else { 0 }) | to)
+    }
+
+    /// Take the kernel's mappings below `end` out of a root, except those of `kept`.
+    pub fn remove_kernel_part(&mut self, end: u64, kept: &core::ops::Range<u64>) {
+        self.remove_from_table(self.root, self.levels, 0, end, kept);
+        self.memory.flush_all();
+    }
+
+    fn remove_from_table(&mut self, table: u64, level: u32, base: u64, end: u64, kept: &core::ops::Range<u64>) {
+        let size = 1 << level_shift(level);
+        for index in 0..512 {
+            let (at, start) = (table + index * 8, base + index * size);
+            if start >= end {
+                return;
+            }
+            let entry = self.memory.read(at);
+            if entry & PRESENT == 0 || level == 1 && is_user(entry, 1) {
+                continue;
+            }
+            if level > 1 && (level > 3 || entry & LARGE == 0) {
+                self.remove_from_table(entry & FRAME, level - 1, start, end, kept);
+            } else if start + size <= kept.start || start >= kept.end {
+                self.memory.write(at, 0);
+            }
+        }
     }
 
     /// A new root with the kernel's mappings and an empty user part.
@@ -1728,6 +1767,19 @@ pub mod kernel {
         with_current(|space| space.empty(root));
     }
 
+    /// Leave programs all addresses except those of the kernel image. The firmware's memory,
+    /// the screen and the processors' start page are only in the kernel's own page tables.
+    pub fn leave_addresses_to_programs(root: u64) {
+        extern "C" {
+            static __kernel_header_start: u8;
+            static __bss_end: u8;
+        }
+        with_current(|space| {
+            space.root = root;
+            space.remove_kernel_part(USER_END, &(address!(__kernel_header_start)..address!(__bss_end)));
+        });
+    }
+
     /// Switch to another page-table root.
     ///
     /// # Safety
@@ -1988,10 +2040,60 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn entry(space: &Space<'_>, address: u64) -> u64 {
-        match space.slot(address) {
+        match space.any_slot(address) {
             Slot::Page(_, entry) => entry,
             _ => 0,
         }
+    }
+
+    #[test]
+    fn a_program_cannot_touch_the_mappings_of_the_kernel() {
+        let mut pool = pool();
+        let mut space = space(&mut pool);
+        map_used(&mut space, AT, AT + PAGE, RW);
+        let Slot::Page(slot, _) = space.slot(AT) else { panic!() };
+        // One page after a free one.
+        let (page, own) = (AT + 2 * PAGE, 0x6000 | PRESENT | WRITE);
+        space.memory.write(slot + 16, own);
+        let end = page + PAGE;
+
+        assert!(matches!(space.map_zero(page, end, RW), Err(Error::NoMemory)));
+        assert!(matches!(space.map_later(page, end, R, Some((3, 9))), Err(Error::NoMemory)));
+        assert!(matches!(space.map(page, end, RW, false, |_, _| Ok(())), Err(Error::NoMemory)));
+        assert!(matches!(space.map_borrowed(page, end, 0x9000, RW, false), Err(Error::NoMemory)));
+        assert!(matches!(space.relocate(AT, page, PAGE), Err(Error::NoMemory)));
+        assert!(matches!(space.protect(page, end, RW), Err(Error::NotMapped)));
+        assert!(!space.is_mapped(page, end) && !space.is_free(page, end) && !space.is_present(page));
+        assert_eq!((space.page_access(page), space.zero_page_access(page)), (None, None));
+        assert!(!space.accessible(page, 1, false) && !space.discard(page, end));
+        assert_eq!(space.provide(page, false, false), Outcome::Denied);
+        // What lies before it goes, and the free page between stays usable.
+        space.unmap(AT, end + PAGE).unwrap();
+        assert_eq!(space.memory.read(slot + 16), own);
+        assert_eq!(space.find_free(2 * PAGE, AT, end + PAGE), Some(AT));
+        assert_eq!(space.find_free(3 * PAGE, AT, end + PAGE), None);
+        // A mapping across it leaves nothing behind.
+        assert!(space.map_zero(AT, end + PAGE, RW).is_err());
+        assert!(space.is_free(AT, page) && space.is_free(end, end + PAGE));
+        assert_eq!(space.memory.read(slot + 16), own);
+    }
+
+    #[test]
+    fn a_program_gets_the_addresses_that_only_the_kernel_itself_needs() {
+        let mut pool = pool();
+        let mut space = space(&mut pool);
+        map_used(&mut space, AT, AT + PAGE, RW);
+        let Slot::Page(slot, user) = space.slot(AT) else { panic!() };
+        for index in 1..5 {
+            space.memory.write(slot + index * 8, 0x6000 | PRESENT | WRITE);
+        }
+        // The upper half stays.
+        space.memory.write(ROOT + 511 * 8, 0x5000 | PRESENT | WRITE);
+        space.remove_kernel_part(USER_END, &(AT + 2 * PAGE..AT + 4 * PAGE));
+        assert_eq!(space.memory.read(slot), user);
+        let left = [1, 2, 3, 4].map(|index| space.memory.read(slot + index * 8) != 0);
+        assert_eq!(left, [false, true, true, false]);
+        assert_eq!(space.memory.read(ROOT + 511 * 8), 0x5000 | PRESENT | WRITE);
     }
 
     #[test]

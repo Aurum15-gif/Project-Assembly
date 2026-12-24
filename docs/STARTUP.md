@@ -52,7 +52,9 @@ disk after both kinds of start.
 
 ## The kernel image
 
-The firmware chooses where the kernel lies, so the image works at any address. It is
+The loader asks the firmware for memory as high as possible below `0x7E000000`, where the kernel is
+not in the way of Windows programs ([PROGRAMS.md](PROGRAMS.md#where-things-are)). If there is none,
+the firmware chooses the place, so the image works at any address. It is
 linked at zero and nothing is relocated when it is loaded. Therefore:
 
 - Code and data are only reached relative to the instruction pointer. In `asm!` use

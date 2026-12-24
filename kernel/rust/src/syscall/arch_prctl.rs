@@ -1,16 +1,26 @@
-//! Linux arch_prctl FS-base syscalls for the single current task.
+//! Linux `arch_prctl`: the FS and GS bases, through which a thread finds its own data.
+//! Linux programs use FS and Windows programs GS. The kernel uses neither.
 
+pub const ARCH_SET_GS: u64 = 0x1001;
 pub const ARCH_SET_FS: u64 = 0x1002;
 pub const ARCH_GET_FS: u64 = 0x1003;
+pub const ARCH_GET_GS: u64 = 0x1004;
 pub const USER_ADDRESS_LIMIT: u64 = 0x0000_8000_0000_0000;
-pub const MSR_FS_BASE: u32 = 0xC000_0100;
-const FS_BASE_SIZE: u64 = 8;
+const BASE_SIZE: u64 = 8;
+
+/// One of the two bases, as the number of its register in the processor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub enum Base {
+    Fs = 0xC000_0100,
+    Gs = 0xC000_0101,
+}
 
 const ERRNO_EFAULT: i64 = -14;
 const ERRNO_EINVAL: i64 = -22;
 const ERRNO_EPERM: i64 = -1;
 
-/// Execute arch_prctl using injected range and MSR operations.
+/// Execute arch_prctl using injected range and register operations.
 ///
 /// The exit path owns the two persistence words so it can restore
 /// the kernel FS base even after the syscall returns to user mode.
@@ -20,31 +30,35 @@ unsafe fn arch_prctl_with_ops<F, R, W>(
     fs_saved: &mut u8,
     saved_fs_base: &mut u64,
     mut is_writable: F,
-    mut read_fs_base: R,
-    mut write_fs_base: W,
+    mut read_base: R,
+    mut write_base: W,
 ) -> i64
 where
     F: FnMut(u64, u64) -> bool,
-    R: FnMut() -> u64,
-    W: FnMut(u64),
+    R: FnMut(Base) -> u64,
+    W: FnMut(Base, u64),
 {
     match operation {
-        ARCH_SET_FS => {
+        ARCH_SET_FS | ARCH_SET_GS => {
             if argument >= USER_ADDRESS_LIMIT {
                 return ERRNO_EPERM;
             }
+            if operation == ARCH_SET_GS {
+                write_base(Base::Gs, argument);
+                return 0;
+            }
             if *fs_saved == 0 {
-                *saved_fs_base = read_fs_base();
+                *saved_fs_base = read_base(Base::Fs);
                 *fs_saved = 1;
             }
-            write_fs_base(argument);
+            write_base(Base::Fs, argument);
             0
         }
-        ARCH_GET_FS => {
-            if !is_writable(argument, FS_BASE_SIZE) {
+        ARCH_GET_FS | ARCH_GET_GS => {
+            if !is_writable(argument, BASE_SIZE) {
                 return ERRNO_EFAULT;
             }
-            let value = read_fs_base();
+            let value = read_base(if operation == ARCH_GET_GS { Base::Gs } else { Base::Fs });
             // SAFETY: the caller validated the complete output word. An
             // unaligned store matches the original x86 syscall behavior.
             unsafe { core::ptr::write_unaligned(argument as *mut u64, value) };
@@ -56,40 +70,29 @@ where
 
 use crate::elf64::plan_query::kernel_user_range_writable;
 
-/// Read the current IA32_FS_BASE MSR.
+/// Read a base.
 ///
 /// # Safety
-/// This must execute in ring 0 on an x86-64 CPU that supports the FS-base MSR.
-unsafe fn read_fs_base() -> u64 {
-    let low: u32;
-    let high: u32;
-    // SAFETY: this ring-0 syscall path reads the architectural FS-base MSR.
+/// The processor is in kernel mode.
+pub unsafe fn read_base(base: Base) -> u64 {
+    let (low, high): (u32, u32);
+    // SAFETY: every x86-64 processor has both registers.
     unsafe {
-        core::arch::asm!(
-            "rdmsr",
-            in("ecx") MSR_FS_BASE,
-            lateout("eax") low,
-            lateout("edx") high,
-            options(nostack, preserves_flags)
-        );
+        core::arch::asm!("rdmsr", in("ecx") base as u32, out("eax") low, out("edx") high,
+            options(nomem, nostack, preserves_flags));
     }
-    (u64::from(high) << 32) | u64::from(low)
+    u64::from(high) << 32 | u64::from(low)
 }
 
-/// Write the current IA32_FS_BASE MSR.
+/// Change a base.
 ///
 /// # Safety
-/// This must execute in ring 0 on an x86-64 CPU that supports the FS-base MSR.
-unsafe fn write_fs_base(value: u64) {
-    // SAFETY: this ring-0 syscall path updates the architectural FS-base MSR.
+/// The processor is in kernel mode, and the value is an address of a program.
+pub unsafe fn write_base(base: Base, value: u64) {
+    // SAFETY: every x86-64 processor has both registers, and the address is canonical.
     unsafe {
-        core::arch::asm!(
-            "wrmsr",
-            in("ecx") MSR_FS_BASE,
-            in("eax") value as u32,
-            in("edx") (value >> 32) as u32,
-            options(nostack, preserves_flags)
-        );
+        core::arch::asm!("wrmsr", in("ecx") base as u32, in("eax") value as u32,
+            in("edx") (value >> 32) as u32, options(nostack, preserves_flags));
     }
 }
 
@@ -122,14 +125,10 @@ pub unsafe extern "sysv64" fn kernel_user_arch_prctl(
                 // SAFETY: kernel_user_range_writable checks the complete user range.
                 kernel_user_range_writable(address, length) != 0
             },
-            || {
-                // SAFETY: this function is reached from ring-0 syscall entry.
-                read_fs_base()
-            },
-            |value| {
-                // SAFETY: this function is reached from ring-0 syscall entry.
-                write_fs_base(value)
-            },
+            // SAFETY: this function is reached from ring-0 syscall entry.
+            |base| read_base(base),
+            // SAFETY: as above, and the address was checked.
+            |base, value| write_base(base, value),
         )
     }
 }
@@ -141,7 +140,11 @@ pub(super) fn current_arch_prctl(operation: u64, argument: u64) -> i64 {
     let fs_saved = address!(kernel_user_fs_saved, *mut u8);
     let saved_fs_base = address!(kernel_user_saved_fs_base, *mut u64);
     // SAFETY: both words are live BSS state owned by the serialized syscall.
-    unsafe { kernel_user_arch_prctl(operation, argument, fs_saved, saved_fs_base) }
+    let result = unsafe { kernel_user_arch_prctl(operation, argument, fs_saved, saved_fs_base) };
+    if operation == ARCH_SET_GS && result == 0 && argument != 0 {
+        crate::process::kernel::use_gs();
+    }
+    result
 }
 
 #[cfg(test)]
@@ -169,8 +172,14 @@ mod tests {
                 saved,
                 previous,
                 validator,
-                || current.get(),
-                |value| current.set(value),
+                |base| {
+                    assert_eq!(base, Base::Fs);
+                    current.get()
+                },
+                |base, value| {
+                    assert_eq!(base, Base::Fs);
+                    current.set(value)
+                },
             )
         }
     }
@@ -212,7 +221,7 @@ mod tests {
             execute(
                 ARCH_GET_FS, output,
                 &mut saved, &mut previous, &current,
-                |_, size| size == FS_BASE_SIZE
+                |_, size| size == BASE_SIZE
             ),
             0
         );
@@ -242,6 +251,31 @@ mod tests {
             ERRNO_EFAULT
         );
         assert_eq!((saved, previous, current.get()), (0, 0xDEAD_BEEF, 0x1234));
+    }
+
+    #[test]
+    fn both_bases_are_separate() {
+        let bases = Cell::new([1, 2]);
+        let place = |base| usize::from(base == Base::Gs);
+        let call = |operation, argument| {
+            let write = |base, value| {
+                let mut all = bases.get();
+                all[place(base)] = value;
+                bases.set(all);
+            };
+            // SAFETY: `argument` is a word of the test where the operation writes one.
+            unsafe {
+                arch_prctl_with_ops(operation, argument, &mut 1, &mut 0, |_, _| true,
+                    |base| bases.get()[place(base)], write)
+            }
+        };
+        assert_eq!((call(ARCH_SET_GS, 0x7FFC_0000), bases.get()), (0, [1, 0x7FFC_0000]));
+        assert_eq!((call(ARCH_SET_FS, 0x5000), bases.get()), (0, [0x5000, 0x7FFC_0000]));
+        assert_eq!(call(ARCH_SET_GS, USER_ADDRESS_LIMIT), ERRNO_EPERM);
+        let mut read = [0u64; 2];
+        let words = read.each_mut().map(|word| word as *mut u64 as u64);
+        assert_eq!((call(ARCH_GET_FS, words[0]), call(ARCH_GET_GS, words[1])), (0, 0));
+        assert_eq!(read, [0x5000, 0x7FFC_0000]);
     }
 
     #[test]

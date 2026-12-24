@@ -56,7 +56,7 @@ pub const PAGE_MASK: u64 = PAGE_SIZE - 1;
 pub const USER_MIN_ADDRESS: u64 = 0x0000_0000_0001_0000;
 pub const USER_ADDRESS_LIMIT: u64 = 0x0000_8000_0000_0000;
 /// Fixed arena for a dynamic program's interpreter.
-pub const INTERP_LOAD_BASE: u64 = 0x0000_0010_0000_0000;
+pub const INTERP_LOAD_BASE: u64 = 0x0000_7FFD_0000_0000;
 pub const DYN_MAX_ALIGNMENT: u64 = 0x4000_0000;
 /// Stack and brk heap follow the image segments in a plan.
 pub const PROCESS_RESERVE_COUNT: u32 = 2;
@@ -76,7 +76,8 @@ pub fn page_round_up(value: u64) -> Option<u64> {
 
 pub const PF_W: u32 = 2;
 pub const PF_R: u32 = 4;
-pub const PROCESS_STACK_TOP: u64 = 0x0000_7FFF_FFFF_F000;
+/// Wine takes the addresses from `0x7FFFFE000000` on for Windows programs.
+pub const PROCESS_STACK_TOP: u64 = 0x0000_7FFF_F000_0000;
 pub const PROCESS_STACK_PAGE_COUNT: u64 = 64;
 pub const PROCESS_STACK_BASE: u64 = PROCESS_STACK_TOP - PROCESS_STACK_PAGE_COUNT * PAGE_SIZE;
 
