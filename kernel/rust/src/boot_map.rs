@@ -43,8 +43,9 @@ const BOOT_MAP_FLAG_PLAN_ONLY: u32 = 1 << 1;
 const BOOT_MAP_FLAG_FAILED: u32 = 1 << 3;
 const BOOT_MAP_FLAG_GOP_FB_UNDESCRIBED: u32 = 1 << 5;
 const BOOT_MAP_BOOTINFO_MAGIC: u64 = 0x3154_5352_2D4A_5250;
-const BOOT_MAP_BOOTINFO_VERSION: u32 = 2;
-const BOOT_MAP_BOOTINFO_SIZE: u64 = 176;
+const BOOT_MAP_BOOTINFO_VERSION: u32 = crate::boot_info::BOOT_VERSION;
+const BOOT_MAP_BOOTINFO_SIZE: u64 = size_of::<crate::boot_info::BootInfo>() as u64;
+const BOOT_INFO_DISK_BYTES: usize = core::mem::offset_of!(crate::boot_info::BootInfo, disk_bytes);
 const BOOT_MAP_DESCRIPTOR_VERSION: u32 = 1;
 const BOOT_MAP_DESCRIPTOR_MIN_SIZE: u64 = 40;
 const BOOT_MAP_DESCRIPTOR_MAX_SIZE: u64 = 4096;
@@ -829,11 +830,11 @@ pub unsafe extern "sysv64" fn boot_map_emit_ap_trampoline(context: u64) -> u32 {
     // SAFETY: The caller guarantees a readable, aligned context record.
     let context_ref = unsafe { &*(context as *const BootMapContext) };
     let boot_info = context_ref.boot_info;
-    if boot_info == 0 || boot_info & 7 != 0 || boot_info.checked_add(176).is_none() {
+    if boot_info == 0 || boot_info & 7 != 0 || boot_info.checked_add(BOOT_MAP_BOOTINFO_SIZE).is_none() {
         return BOOT_MAP_ERROR_CONTEXT;
     }
 
-    // SAFETY: The planner validates the complete 176-byte BootInfo block
+    // SAFETY: The planner validates the complete BootInfo block
     // before calling this helper. Its ABI stores the flags/base/size at these
     // naturally aligned offsets.
     let boot_bytes = boot_info as *const u8;
@@ -1009,11 +1010,11 @@ pub unsafe extern "sysv64" fn boot_map_emit_framebuffer(
     // SAFETY: The caller guarantees a readable, aligned BootMapContext.
     let context_ref = unsafe { &*(context as *const BootMapContext) };
     let boot_info = context_ref.boot_info;
-    if boot_info == 0 || boot_info & 7 != 0 || boot_info.checked_add(176).is_none() {
+    if boot_info == 0 || boot_info & 7 != 0 || boot_info.checked_add(BOOT_MAP_BOOTINFO_SIZE).is_none() {
         return BOOT_MAP_ERROR_CONTEXT;
     }
 
-    // SAFETY: The planner validates the complete 176-byte BootInfo block
+    // SAFETY: The planner validates the complete BootInfo block
     // before this call. Framebuffer base and size are naturally aligned fields.
     let boot_bytes = boot_info as *const u8;
     let framebuffer_base = unsafe { boot_bytes.add(56).cast::<u64>().read() };
@@ -1692,13 +1693,13 @@ struct BootMapValidatedInputs {
 
 unsafe fn boot_info_u32(boot_info: u64, offset: usize) -> u32 {
     // SAFETY: Callers prove that the complete BootInfo record is readable and
-    // that this fixed offset lies within its 176-byte ABI extent.
+    // that this fixed offset lies within its extent.
     unsafe { (boot_info as *const u8).add(offset).cast::<u32>().read() }
 }
 
 unsafe fn boot_info_u64(boot_info: u64, offset: usize) -> u64 {
     // SAFETY: Callers prove that the complete BootInfo record is readable and
-    // that this fixed offset lies within its 176-byte ABI extent.
+    // that this fixed offset lies within its extent.
     unsafe { (boot_info as *const u8).add(offset).cast::<u64>().read() }
 }
 
@@ -1837,10 +1838,14 @@ unsafe fn boot_map_plan_validate_inputs(
     }
 
     let stored_count = memory_map.stored_count;
+    // A disk in memory was cut out of the range that held it.
+    let has_disk = unsafe { boot_info_u64(boot_info, BOOT_INFO_DISK_BYTES) } != 0;
+    let cuts = if has_disk { 2 } else { 0 };
+    let firmware_count = raw_memory_map_size / descriptor_size;
     if stored_count != memory_map.descriptor_count
         || stored_count > memory_map.ranges_capacity
         || stored_count > MEMORY_MAP_MAX_RANGES
-        || u64::from(memory_map.descriptor_count) != raw_memory_map_size / descriptor_size
+        || !(firmware_count..=firmware_count + cuts).contains(&u64::from(memory_map.descriptor_count))
     {
         return Err(BOOT_MAP_ERROR_MEMORY_MAP);
     }

@@ -4,6 +4,7 @@
 
 #[cfg(target_os = "none")]
 pub(crate) mod kernel;
+pub mod memory;
 pub mod start;
 #[cfg(test)]
 mod tests;

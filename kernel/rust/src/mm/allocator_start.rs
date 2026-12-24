@@ -2,9 +2,10 @@
 //! start the registry of pages that the kernel may access.
 
 use crate::cpu::processors_reserve::{check_reservation, reserve};
-use crate::mm::allocator_claim::page_allocator_runtime_smoke;
+use crate::mm::allocator_claim::{page_allocator_claim, page_allocator_runtime_smoke};
 use crate::mm::allocator_init::page_allocator_init;
 use crate::mm::page_access::page_access_init;
+use crate::mm::paging_smp_lock::{paging_global_lock_release, paging_global_lock_try_acquire};
 use crate::mm::records::PagingInfo;
 use crate::serial::hardware::{arch_serial_write, arch_serial_write_hex64};
 use core::ffi::CStr;
@@ -14,6 +15,7 @@ use core::ptr::addr_of;
 const MAX_FREE_RANGES: u32 = 1024;
 const MAX_OWNERS: u32 = 256;
 const MAX_ACCESSES: u32 = 256;
+const OWNER_DRIVER: u32 = 4;
 
 use crate::storage::{
     memory_usable_info_record, page_access_info_record, page_access_ranges,
@@ -50,6 +52,19 @@ pub unsafe extern "sysv64" fn kernel_page_allocator_start() -> u32 {
         return 0;
     }
     print(c"Project Rust: physical page allocator metadata initialized\r\n");
+    let (disk, bytes) = crate::bus::nvme::kernel::memory_in_use();
+    // SAFETY: the allocator is ready, nobody has memory from it yet, and interrupts are off.
+    let is_kept = bytes == 0 || unsafe {
+        paging_global_lock_try_acquire() == 1 && {
+            let claimed = page_allocator_claim(allocator, disk, bytes / 4096, OWNER_DRIVER);
+            paging_global_lock_release();
+            claimed == 1
+        }
+    };
+    if !is_kept {
+        print(c"Project Rust: the disk in memory cannot be kept\r\n");
+        return 0;
+    }
 
     let paging = address!(paging_info_record, *const PagingInfo);
     // SAFETY: the record is resident and complete.

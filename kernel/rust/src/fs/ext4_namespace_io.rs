@@ -4,7 +4,7 @@
 //! pinned namespace builder.
 
 #[cfg(target_os = "none")]
-use crate::bus::nvme::kernel::ext4_cached_read_block;
+use crate::bus::nvme::kernel::{ext4_cached_read_block, ext4_device_registers};
 use super::ext4_extents::{self, InodeReader, ReadFn};
 
 const INODE_PREFIX_BYTES: usize = 128;
@@ -22,17 +22,13 @@ fn namespace_copy_result(mapped: i64, read_status: Option<i32>) -> i32 {
 }
 
 #[cfg(target_os = "none")]
-use crate::pci_info::PciNvmeInfo;
-
-#[cfg(target_os = "none")]
 use crate::storage::{
     ext4_block_count, ext4_block_size, ext4_data_block, ext4_gdt_block, ext4_inode_block,
-    ext4_inode_reader, nvme_info_record,
+    ext4_inode_reader,
 };
 
 #[cfg(target_os = "none")]
 struct NamespaceSymbols {
-    nvme_info_record: *const PciNvmeInfo,
     block_count: *const u64,
     block_size: *const u32,
     inode_reader: *mut InodeReader,
@@ -46,7 +42,6 @@ struct NamespaceSymbols {
 #[inline]
 fn namespace_symbols() -> NamespaceSymbols {
     NamespaceSymbols {
-        nvme_info_record: address!(nvme_info_record, *const PciNvmeInfo),
         block_count: address!(ext4_block_count, *const u64),
         block_size: address!(ext4_block_size, *const u32),
         inode_reader: address!(ext4_inode_reader, *mut InodeReader),
@@ -54,17 +49,6 @@ fn namespace_symbols() -> NamespaceSymbols {
         inode_block: address!(ext4_inode_block, *mut u8),
         data_block: address!(ext4_data_block, *mut u8),
         cached_read_block: ext4_cached_read_block,
-    }
-}
-
-#[cfg(target_os = "none")]
-#[inline]
-fn nvme_bar0() -> u64 {
-    let symbols = namespace_symbols();
-    // SAFETY: the PCI inventory is fixed after the BSP discovers the NVMe
-    // controller; the first qword is PCI_NVME_INFO.bar0_physical.
-    unsafe {
-        core::ptr::read_volatile(symbols.nvme_info_record.cast::<u64>())
     }
 }
 
@@ -115,7 +99,7 @@ unsafe extern "sysv64" fn ext4_load_inode_with_bar0(
 pub unsafe extern "sysv64" fn ext4_namespace_read_inode(inode: u32) -> u64 {
     // SAFETY: forwards the namespace's pinned inode number and the BSP's
     // discovered BAR0 to the same inode-reader implementation used at boot.
-    unsafe { ext4_load_inode_with_bar0(inode, nvme_bar0()) as u64 }
+    unsafe { ext4_load_inode_with_bar0(inode, ext4_device_registers()) as u64 }
 }
 
 /// Resolve one logical block and return its physical block, hole or error.
@@ -160,7 +144,7 @@ pub unsafe extern "sysv64" fn ext4_namespace_copy_block(
     if destination == 0 {
         return -1;
     }
-    let bar0 = nvme_bar0();
+    let bar0 = ext4_device_registers();
     // SAFETY: inode is supplied by the namespace read_inode callback.
     let mapped = unsafe { map_inode_block(inode, logical, bar0) };
     if mapped <= 0 {

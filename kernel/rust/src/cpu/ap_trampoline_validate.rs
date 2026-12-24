@@ -60,9 +60,9 @@ mod context {
 
 const CACHE_POLICY_INFO_SIZE: u64 = 152;
 
-const BOOTINFO_SIZE: u64 = 176;
+const BOOTINFO_SIZE: u64 = size_of::<crate::boot_info::BootInfo>() as u64;
 const BOOTINFO_MAGIC: u64 = 0x3154_5352_2D4A_5250;
-const BOOTINFO_VERSION: u32 = 2;
+const BOOTINFO_VERSION: u32 = crate::boot_info::BOOT_VERSION;
 const BOOTINFO_FLAG_AP_TRAMPOLINE: u64 = 0x04;
 mod boot {
     pub const MAGIC: u64 = 0;
@@ -735,7 +735,7 @@ mod tests {
     struct World {
         request: [u64; 16],
         context: [u64; 16],
-        boot: [u64; 22],
+        boot: [u64; BOOTINFO_SIZE as usize / 8],
         paging: [u64; 8],
         policy: [u64; 19],
         map: [u64; 13],
@@ -758,7 +758,7 @@ mod tests {
             let mut w = Box::new(World {
                 request: [0; 16],
                 context: [0; 16],
-                boot: [0; 22],
+                boot: [0; BOOTINFO_SIZE as usize / 8],
                 paging: [0; 8],
                 policy: [0; 19],
                 map: [0; 13],

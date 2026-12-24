@@ -16,8 +16,8 @@ use core::ptr;
 use super::records::{PagingInfo, PAGING_FLAG_VALID};
 
 const BOOTINFO_MAGIC: u64 = 0x3154_5352_2D4A_5250; // "PRJ-RST1"
-const BOOTINFO_VERSION: u32 = 2;
-const BOOTINFO_SIZE: u32 = 176;
+const BOOTINFO_VERSION: u32 = crate::boot_info::BOOT_VERSION;
+const BOOTINFO_SIZE: u32 = core::mem::size_of::<crate::boot_info::BootInfo>() as u32;
 const BI_MAGIC: usize = 0;
 const BI_VERSION: usize = 8;
 const BI_SIZE: usize = 12;
@@ -109,7 +109,7 @@ pub unsafe fn resolve(page: u64, context: u64, diag: &mut Diagnostics) -> u64 {
 
 unsafe fn lookup(page: u64, boot: u64, paging: &PagingInfo, diag: &mut Diagnostics) -> Option<u64> {
     // SAFETY (whole body): the boot record is read at fixed offsets inside
-    // its 176 bytes, and descriptors only inside the validated map buffer.
+    // its bytes, and descriptors only inside the validated map buffer.
     unsafe {
         let valid_header = read::<u64>(boot, BI_MAGIC) == BOOTINFO_MAGIC
             && read::<u32>(boot, BI_VERSION) == BOOTINFO_VERSION
@@ -243,7 +243,7 @@ mod tests {
     use super::*;
 
     #[repr(C, align(8))]
-    struct Boot([u8; 176]);
+    struct Boot([u8; BOOTINFO_SIZE as usize]);
 
     struct World {
         boot: Box<Boot>,
@@ -257,7 +257,7 @@ mod tests {
     }
 
     fn world(rows: &[[u64; 6]]) -> World {
-        let mut boot = Box::new(Boot([0; 176]));
+        let mut boot = Box::new(Boot([0; BOOTINFO_SIZE as usize]));
         let map: Vec<u64> = rows.iter().flatten().copied().collect();
         let mut put = |offset: usize, bytes: &[u8]| boot.0[offset..offset + bytes.len()].copy_from_slice(bytes);
         put(BI_MAGIC, &BOOTINFO_MAGIC.to_le_bytes());
@@ -319,7 +319,7 @@ mod tests {
         // SAFETY: a null context is rejected before any access.
         assert_eq!(unsafe { resolve(0x1000, 0, &mut diag) }, 0);
         let mut w2 = world(&[descriptor(7, 0x10_0000, 1, EFI_MEMORY_WB)]);
-        w2.boot.0[BI_VERSION] = 3;
+        w2.boot.0[BI_VERSION] += 1;
         assert_eq!(run(&w2, 0x10_0000), (0, Diagnostics { stage: 3, page: 0x10_0000, ..Default::default() }));
         let mut w3 = world(&[descriptor(7, 0x10_0000, 1, EFI_MEMORY_WB)]);
         w3.paging.virtual_address_bits = 39;

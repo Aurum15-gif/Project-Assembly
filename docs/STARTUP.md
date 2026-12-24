@@ -9,8 +9,9 @@
    header; magic, version, entry point and memory size are checked,
 3. reads `EFI/PROJECT/APTRAMP.BIN`, the 4 KiB page on which the other processors start,
    to an address below 1 MiB,
-4. fills in the boot information block,
-5. ends the firmware's services, disables interrupts and jumps to the kernel with the
+4. reads `EFI/PROJECT/DISK.IMG` into memory, if there is such a file,
+5. fills in the boot information block,
+6. ends the firmware's services, disables interrupts and jumps to the kernel with the
    address of the block in `RDI`.
 
 `GetMemoryMap` and `ExitBootServices` belong together: any firmware call between them
@@ -22,6 +23,23 @@ firmware service may be used any more.
 this file. A change of the layout needs a new version number, because the kernel refuses
 a block with another version or size. The block, the kernel image, the memory map and
 the low page stay reserved.
+
+## A disk in memory
+
+With `EFI/PROJECT/DISK.IMG`, Project Rust starts from a USB stick and leaves the computer's own disk
+alone. The file is an ext4 file system like that of the disk, in whole pages. The loader
+reads all of it, so programs use it as fast as other memory, but a large one makes the start longer, and it
+takes its size from the memory of programs. Changes are lost when the computer is turned off.
+If the file is there but cannot be read, the start ends with a message.
+
+`free_disk` (`firmware/inventory.rs`) counts this memory as free, so that the kernel maps it like all
+other, and the page allocator gives it to the disk before anything else. The
+driver of the disk then works as always, but `bus/nvme/memory.rs` carries out its commands, and the
+controller is never started.
+
+Without the file the kernel uses the computer's disk. It writes to it only after it has found an ext4 file
+system that fills the whole disk, so a disk of another system stays as it is. `tools/qemu_ext4_test.py` compares such a
+disk after both kinds of start.
 
 ## The kernel image
 

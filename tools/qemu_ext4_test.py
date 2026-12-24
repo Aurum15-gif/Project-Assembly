@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+import shutil
 from pathlib import Path
 import struct
 import subprocess
@@ -10,7 +12,7 @@ import tempfile
 
 from ovmf_firmware import resolve_ovmf_pair
 from qemu_boot_test import (
-    EXT4_FILE_MARKER, EXT4_NAMESPACE_PREFIX, EXT4_WRITE_MARKER,
+    EXT4_FILE_MARKER, EXT4_NAMESPACE_PREFIX, EXT4_WRITE_MARKER, READY_MARKER,
     _read_log, nvme_image_path, prepare_nvme_image, run_boot_test,
 )
 
@@ -153,6 +155,48 @@ def saved_payload(name: str, contents: bytes, split: int, expected: bytes) -> No
     print(f"{name}: contents, allocation and a second start passed")
 
 
+def disk_in_memory(work: Path) -> None:
+    """Start with the disk next to the kernel. The computer's own disk, which belongs to
+    another system, must stay as it is, also when the file has been forgotten."""
+    code, variables, detail = resolve_ovmf_pair()
+    if code is None or variables is None:
+        raise RuntimeError(detail)
+    foreign = work / "foreign.img"
+    blocks = range((16 << 20) // 32)
+    foreign.write_bytes(b"".join(hashlib.sha256(b"%d" % number).digest() for number in blocks))
+    esp = work / "esp"
+    shutil.copytree(BUILD / "esp", esp)
+    for has_file in (True, False):
+        name = "in-memory" if has_file else "forgotten"
+        disk = esp / "EFI/PROJECT/DISK.IMG"
+        if has_file:
+            (work / "source").mkdir()
+            shutil.copyfile(prepare_nvme_image(work / "source"), disk)
+        else:
+            disk.unlink()
+        logs = BUILD / "ext4-test" / name
+        result = run_boot_test(
+            qemu="qemu-system-x86_64", ovmf_code=code, ovmf_vars=variables, esp=esp,
+            serial_log=logs / "serial.log", stderr_log=logs / "qemu.log",
+            nvme_image=foreign, timeout_seconds=90,
+        )
+        output = _read_log(result.serial_log)
+        used = [EXT4_FILE_MARKER, EXT4_WRITE_MARKER, f"{EXT4_NAMESPACE_PREFIX}{2:016X}",
+                READY_MARKER]
+        if has_file:
+            passed = (all(marker in output for marker in used)
+                      and "the disk is in memory, and no other is used; bytes (hex): 0000000001000000" in output
+                      and "NVMe controller enabled" not in output)
+        else:
+            passed = "NVMe namespace 1 has no valid ext4 superblock" in output and not any(
+                marker in output for marker in used)
+        # The harness puts its signature into the first bytes of its own copy.
+        after = nvme_image_path(logs).read_bytes()
+        if not passed or after[4096:] != foreign.read_bytes()[4096:] or after[512:4096] != foreign.read_bytes()[512:4096]:
+            raise RuntimeError(f"{name} failed ({result.status}, {result.detail}), see {logs}")
+        print(f"{name} passed, and the other system's disk is unchanged")
+
+
 def boot(image: Path, name: str, *, rejected_stage: int | None = None,
          inodes: int | None = None, rejected_directory: bool = False) -> None:
     code, variables, detail = resolve_ovmf_pair()
@@ -186,6 +230,8 @@ def main() -> None:
     parser.add_argument("--writeback-only", action="store_true",
                         help="run only the fixtures whose files the kernel changes")
     args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="project-rust-ext4-") as work:
+        disk_in_memory(Path(work))
     with tempfile.TemporaryDirectory(prefix="project-rust-ext4-") as work:
         image = prepare_nvme_image(Path(work))
         parent_field = nested_files(image)

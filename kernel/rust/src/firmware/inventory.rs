@@ -75,6 +75,46 @@ fn account(info: &mut MemoryMapInfo, kind: u32, base: u64, pages: u64, attribute
     Some(MemoryRange { kind, flags: classify(kind, attributes), base, length, attributes })
 }
 
+/// Count the memory of a disk as free, so that the kernel maps it like all other. Whoever
+/// hands out memory then has to take it. One range of the loader's memory must hold it.
+pub fn free_disk(info: &mut MemoryMapInfo, rows: &mut [MemoryRange], start: u64, bytes: u64) -> bool {
+    const LOADER_DATA: u32 = 2;
+    let count = info.stored_count as usize;
+    let Some(end) = start.checked_add(bytes).filter(|_| bytes != 0) else { return false };
+    if (start | bytes) % 4096 != 0 || rows.len() < count + 2 {
+        return false;
+    }
+    let holds = |row: &MemoryRange| {
+        row.kind == LOADER_DATA && row.flags == MEMORY_RANGE_FLAG_VALID | MEMORY_RANGE_FLAG_RESERVED
+            && row.base <= start && end - row.base <= row.length
+    };
+    let Some(row) = rows.iter().take(count).position(|row| row.base <= start && holds(row)) else { return false };
+    let Some(old) = rows.get(row).copied() else { return false };
+    let part = |kind, base, length| {
+        MemoryRange { kind, flags: classify(kind, old.attributes), base, length, attributes: old.attributes }
+    };
+    if let Some(row) = rows.get_mut(row) {
+        *row = part(CONVENTIONAL, start, bytes);
+    }
+    let (before, after) = (start - old.base, old.base + old.length - end);
+    let mut added = 0;
+    for (base, length) in [(old.base, before), (end, after)] {
+        if let Some(row) = rows.get_mut(count + added).filter(|_| length != 0) {
+            *row = part(LOADER_DATA, base, length);
+            added += 1;
+        }
+    }
+    let added = added as u32;
+    info.descriptor_count += added;
+    info.valid_count += added;
+    info.stored_count += added;
+    info.conventional_count += 1;
+    info.reserved_count = info.reserved_count + added - 1;
+    info.conventional_bytes += bytes;
+    info.reserved_bytes -= bytes;
+    true
+}
+
 /// # Safety
 /// Called after the inventory entry point validates the map, initializes the
 /// summary and checks output capacity. The map is resident with initialized
@@ -129,6 +169,7 @@ pub unsafe extern "sysv64" fn memory_map_collect(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::vec::Vec;
 
     fn collect(rows: &[[u64; 6]], output: &mut [MemoryRange]) -> MemoryMapInfo {
         let mut info = MemoryMapInfo {
@@ -175,6 +216,50 @@ mod tests {
         let info = collect(&[[11, 0, 0, 1 << 51, 0, 0]; 2], &mut out);
         assert_eq!(info.flags, PARTIAL | OVERFLOW);
         assert_eq!((info.reserved_bytes, info.mmio_bytes), (u64::MAX, u64::MAX));
+    }
+
+    #[test]
+    fn the_memory_of_a_disk_becomes_free_memory() {
+        // The disk lies in the middle, at one end, or is all of the loader's memory.
+        for (start, pages, rows) in [(0x10_2000, 4, 4), (0x10_0000, 6, 3), (0x10_2000, 6, 3), (0x10_0000, 8, 2)] {
+            let mut out = [MemoryRange::default(); 5];
+            let mut info = collect(&[
+                [7, 0x20_0000, 0, 1, EFI_MEMORY_WB, 0],
+                [2, 0x10_0000, 0, 8, EFI_MEMORY_WB, 0],
+            ], &mut out);
+            assert!(free_disk(&mut info, &mut out, start, pages * 4096));
+            assert_eq!((info.descriptor_count, info.valid_count, info.stored_count), (rows, rows, rows));
+            assert_eq!((info.conventional_count, info.reserved_count), (2, rows - 2));
+            assert_eq!((info.conventional_bytes, info.reserved_bytes), ((pages + 1) * 4096, (8 - pages) * 4096));
+            let mut loader = Vec::from(out);
+            loader.retain(|row| row.kind == 2);
+            loader.sort_by_key(|row| row.base);
+            assert_eq!(loader.iter().map(|row| row.length).sum::<u64>(), (8 - pages) * 4096);
+            assert!(loader.iter().all(|row| row.base + row.length <= start || row.base >= start + pages * 4096));
+            assert_eq!(out[1], MemoryRange {
+                kind: 7, base: start, length: pages * 4096, attributes: EFI_MEMORY_WB,
+                flags: MEMORY_RANGE_FLAG_VALID | MEMORY_RANGE_FLAG_CONVENTIONAL,
+            });
+        }
+    }
+
+    #[test]
+    fn a_disk_outside_of_the_loaders_memory_is_refused() {
+        let rows = [[7, 0x20_0000, 0, 8, EFI_MEMORY_WB, 0], [2, 0x10_0000, 0, 8, EFI_MEMORY_WB, 0], [2, 0x30_0000, 0, 8, 0, 0]];
+        for (start, bytes) in [
+            (0x10_0000, 0x9000), (0xF_F000, 0x2000), (0x20_0000, 0x1000), (0x30_0000, 0x1000),
+            (0x10_0800, 0x1000), (0x10_0000, 0x800), (0x10_0000, 0), (!0xFFF, 0x2000),
+        ] {
+            let mut out = [MemoryRange::default(); 5];
+            let mut info = collect(&rows, &mut out);
+            let before = (info, out);
+            assert!(!free_disk(&mut info, &mut out, start, bytes));
+            assert_eq!((info, out), before);
+        }
+        // There may be no room for the pieces.
+        let mut out = [MemoryRange::default(); 4];
+        let mut info = collect(&rows, &mut out);
+        assert!(!free_disk(&mut info, &mut out, 0x10_1000, 0x1000));
     }
 
     #[test]
@@ -269,6 +354,7 @@ pub unsafe extern "sysv64" fn memory_map_inventory(
 #[cfg(test)]
 mod boot_tests {
     use super::*;
+    use std::vec::Vec;
 
     fn boot(row: &[u64; 5]) -> BootInfo {
         BootInfo {
