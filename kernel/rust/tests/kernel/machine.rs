@@ -200,6 +200,7 @@ impl Machine {
         kernel::process_reset::kernel_user_process_reset();
         kernel::terminal::kernel_user_terminal_reset();
         kernel::rseq::kernel_user_rseq_reset();
+        kernel::semaphores::reset();
         kernel::personality::kernel_user_personality_reset();
         clear!(
             kernel::kernel_user_fd_xor,

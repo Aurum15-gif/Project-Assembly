@@ -88,6 +88,7 @@ pub mod crash_report;
 mod route;
 mod sockets;
 pub(crate) mod inotify;
+pub mod semaphores;
 mod own_files;
 pub mod view;
 pub mod places;

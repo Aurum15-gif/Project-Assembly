@@ -86,10 +86,21 @@ with `prctl(PR_SET_CHILD_SUBREAPER)`, or else to the first one. A thread that as
 `PR_SET_PDEATHSIG` gets its signal then. Unlike on Linux, this happens when the parent's
 whole process ends, not already when the thread ends that started the child.
 
+## System V semaphores
+
+Programs count numbers up and down together, and wait for them, with `semget`, `semop`,
+`semtimedop` and `semctl` (`kernel/rust/src/syscall/semaphores.rs`). Steam uses them to see
+whether it already runs. All operations of a call happen at once or not at all, and
+`SEM_UNDO` takes back what a process did when it ends. There are at most 128 sets with 2048
+semaphores together. A thread that waits runs only when the value that it waits for is
+there. If several wait for the same one, the first that runs gets it, while Linux goes by
+their order. Missing: `IPC_INFO`, `SEM_INFO`, `SEM_STAT` and `/proc/sysvipc`. System V memory
+and queues do not exist.
+
 ## Private users and networks
 
 With `clone` or `unshare`, a process can leave the users, the processes, the network and the
-System V memory of the computer for its own, which Linux calls namespaces
+System V semaphores of the computer for its own, which Linux calls namespaces
 (`kernel/rust/src/namespaces.rs`). An ordinary user may do this. A browser hides the
 computer this way from the programs that show pages.
 
@@ -104,7 +115,7 @@ computer this way from the programs that show pages.
   that another program hands over, still belong to their first network. Giving its loopback an
   address through netlink is not supported, so `bwrap --unshare-net` fails.
 - `CLONE_NEWNS` gives an own view of the files; see below.
-- `CLONE_NEWIPC` changes nothing but the number, because there are no System V objects.
+- `CLONE_NEWIPC` gives own System V semaphores, which end with the last process there.
 - `CLONE_NEWPID` hides all processes outside (`process/spaces.rs`). With `clone` it is for
   the new process, with `unshare` for the ones that the caller starts next. The first of
   them has the number 1 and gets the orphans. From inside, no signal ends it that it does

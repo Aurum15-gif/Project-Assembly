@@ -11,7 +11,7 @@ use crate::fs::ext4_user::save_in_background;
 use crate::irq_frame::IrqFrame;
 use crate::mm::user_memory::{kernel as memory, FileSet, Outcome, PAGE};
 use crate::namespaces::{Network, NEW_IPC, NEW_MOUNTS, NEW_NETWORK, NEW_PROCESSES, NEW_USERS};
-use crate::syscall::{credentials, event_files, fd_table, itimer, namespace, nr, robust_list, rseq, sigaltstack, signal_state, terminal, umask, view, plan_query::{kernel_user_range_readable, kernel_user_range_writable}, set_tid_address};
+use crate::syscall::{credentials, event_files, fd_table, itimer, namespace, nr, robust_list, rseq, semaphores, sigaltstack, signal_state, terminal, umask, view, plan_query::{kernel_user_range_readable, kernel_user_range_writable}, set_tid_address};
 use core::arch::asm;
 use core::mem::size_of;
 
@@ -305,6 +305,7 @@ pub fn reset() {
     }
     itimer::reset();
     crate::syscall::locks::reset();
+    semaphores::reset();
     request(Request::None);
 }
 
@@ -435,6 +436,11 @@ pub fn uses_namespace(users: u32) -> bool {
 /// See `Table::uses_view`.
 pub fn uses_view(mounts: u32) -> bool {
     table().uses_view(mounts)
+}
+
+/// See `Table::count_waiting`.
+pub fn count_waiting(is_wanted: impl Fn(&Wish) -> bool) -> i64 {
+    table().count_waiting(is_wanted) as i64
 }
 
 /// The namespace of processes that the running one is in.
@@ -570,6 +576,7 @@ fn look_around() {
             Awaited::Anything => true,
             Awaited::Files(files) => look.is_due(&files, has_signals),
             Awaited::Child => table().has_news_of_children(place),
+            Awaited::Semaphore(wish) => semaphores::may_go_on(&wish, table().semaphores_of(place)),
         };
         if !is_due {
             table().keep_waiting(place);
@@ -1319,6 +1326,7 @@ fn end_all(table: &mut Table) {
 fn end(table: &mut Table, running: &Process, status: u32) {
     threads::end_others(table);
     itimer::stop(running.pid);
+    semaphores::end(running.pid);
     // Other processes may share the memory of these locks.
     threads::give_up_locks(table, running);
     for fd in 0..fd_table::NOFILE_LIMIT as u64 {
@@ -1350,6 +1358,9 @@ fn end(table: &mut Table, running: &Process, status: u32) {
     table.end_current(status);
     if running.namespaces.mounts != Network::FIRST {
         view::forget_unused(uses_view);
+    }
+    if running.namespaces.ipc != 0 {
+        semaphores::forget_unused(|ipc| table.uses_semaphores(ipc));
     }
     crate::mm::user_memory::memory_files::kernel::free_closed();
 }

@@ -14,6 +14,7 @@ use spaces::Spaces;
 use crate::mm::user_memory::Word;
 use crate::namespaces::{self, Kind, Namespaces};
 use crate::syscall::places::Place;
+use crate::syscall::semaphores::Wish;
 
 pub const PROCESSES: usize = 1024;
 pub const INIT: u32 = 1;
@@ -80,6 +81,7 @@ pub enum Awaited {
     Files([(u32, u16); 8]),
     /// The end of a child.
     Child,
+    Semaphore(Wish),
 }
 
 impl Awaited {
@@ -493,6 +495,23 @@ impl Table {
     /// Whether a living process has this view of the files.
     pub fn uses_view(&self, mounts: u32) -> bool {
         self.used().iter().any(|process| process.alive() && process.namespaces.mounts.number == mounts)
+    }
+
+    /// Whether a living process uses the semaphores of this namespace.
+    pub fn uses_semaphores(&self, ipc: u32) -> bool {
+        self.used().iter().any(|process| process.alive() && process.namespaces.ipc == ipc)
+    }
+
+    /// The namespace that the semaphores of the thread at this place are in.
+    pub fn semaphores_of(&self, place: usize) -> u32 {
+        self.used().get(place).map_or(0, |thread| thread.namespaces.ipc)
+    }
+
+    /// How many threads wait for such a semaphore.
+    pub fn count_waiting(&self, is_wanted: impl Fn(&Wish) -> bool) -> usize {
+        self.used().iter().filter(|thread| {
+            matches!((thread.state, thread.awaited), (State::Retry(..), Awaited::Semaphore(wish)) if is_wanted(&wish))
+        }).count()
     }
 
     /// Whether another process still uses this memory.

@@ -241,7 +241,7 @@ fn socket(frame: &IrqFrame) -> Result<i64, i64> {
     }
 }
 
-/// No System V object exists, and there is no storage to create one.
+/// There is no System V memory and no such queue, and no storage to create one.
 fn ipc_get(key: u32, flags: u32) -> Result<i64, i64> {
     require(key != 0 && flags & IPC_CREAT == 0, ENOSPC)?;
     Err(ENOENT)
@@ -421,12 +421,8 @@ fn answer(frame: &IrqFrame) -> Option<Result<i64, i64>> {
         }
         nr::MQ_TIMEDSEND | nr::MQ_TIMEDRECEIVE | nr::MQ_NOTIFY | nr::MQ_GETSETATTR => Err(EBADF),
         nr::SHMGET => ipc_get(a as u32, c as u32),
-        nr::SEMGET => {
-            require(b as u32 <= 32000, EINVAL).and_then(|()| ipc_get(a as u32, c as u32))
-        }
         nr::MSGGET => ipc_get(a as u32, b as u32),
-        nr::SHMAT | nr::SHMCTL | nr::SHMDT | nr::SEMOP | nr::SEMCTL | nr::SEMTIMEDOP
-        | nr::MSGSND | nr::MSGRCV | nr::MSGCTL => Err(EINVAL),
+        nr::SHMAT | nr::SHMCTL | nr::SHMDT | nr::MSGSND | nr::MSGRCV | nr::MSGCTL => Err(EINVAL),
 
         nr::ADD_KEY => require(d <= 0xf_ffff, E2BIG)
             .and_then(|()| if d == 0 { Ok(()) } else { readable(c, d) })

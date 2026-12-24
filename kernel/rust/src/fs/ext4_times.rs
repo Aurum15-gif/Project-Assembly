@@ -87,7 +87,7 @@ pub(super) fn ticks_per_second() -> u64 {
 }
 
 /// The seconds since 1970, or zero without a clock.
-pub(super) fn seconds_now() -> u32 {
+pub(crate) fn seconds_now() -> u32 {
     realtime_now().map_or(0, |(seconds, _)| seconds as u32)
 }
 
