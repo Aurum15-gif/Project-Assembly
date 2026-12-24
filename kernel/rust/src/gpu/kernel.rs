@@ -1,9 +1,15 @@
-//! The graphics card of the running kernel: its registers, its memory and its start.
+//! The graphics card of the running kernel: its registers, its memory, its start, and
+//! what `render` needs from the rest of the kernel.
 
+use super::render::{Machine, Render, DESCRIPTIONS, EAGAIN, LONGEST_DESCRIPTION, PAGE};
+use super::requests::{Letter, Letters};
 use super::virtio::{self, Message, Offer, Registers, HEADER, LONGEST, MOST_OFFERS};
-use crate::bus::virtio::{Queue, QUEUE_BYTES};
+use crate::bus::virtio::{Queue, ENTRIES, FOR_CARD, QUEUE_BYTES};
+use crate::mm::user_memory::kernel::{alias, current_root, free_frame, set_root, with_current};
+use crate::mm::user_memory::memory_files;
 use crate::pci_info::PciGraphics;
 use crate::serial::hardware::{arch_serial_write, arch_serial_write_hex64};
+use crate::syscall::drm::User;
 use crate::storage::{graphics_info_record, graphics_mapping_status};
 use core::arch::asm;
 use core::ffi::CStr;
@@ -15,12 +21,40 @@ const PATIENCE: u64 = 1_000_000_000;
 #[repr(C, align(4096))]
 struct Memory {
     queue: [u8; QUEUE_BYTES],
+    /// The longest answer of the start: a header and the description of a language.
+    answer: Answer,
     request: Message,
-    answer: Message,
+    letters: Letters,
 }
 
-static mut MEMORY: Memory =
-    Memory { queue: [0; QUEUE_BYTES], request: [0; LONGEST / 4], answer: [0; LONGEST / 4] };
+#[repr(C)]
+struct Answer {
+    header: [u8; HEADER],
+    rest: [u8; LONGEST_DESCRIPTION],
+}
+
+static mut MEMORY: Memory = Memory {
+    queue: [0; QUEUE_BYTES], answer: Answer { header: [0; HEADER], rest: [0; LONGEST_DESCRIPTION] },
+    request: [0; LONGEST / 4], letters: [Letter::EMPTY; ENTRIES],
+};
+
+static mut RENDER: Render = Render::NONE;
+
+/// Where to tell the card about requests, and the kernel's own page tables, which map
+/// that place. Those of programs need not.
+#[derive(Clone, Copy)]
+struct Notice {
+    address: u64,
+    root: u64,
+}
+
+static mut NOTICE: Notice = Notice { address: 0, root: 0 };
+
+pub fn render() -> &'static mut Render {
+    // SAFETY: only the boot processor uses the card, in system calls and between
+    // them, and no caller keeps this while it calls another one.
+    unsafe { &mut *address!(RENDER, *mut Render) }
+}
 
 fn print(text: &CStr) {
     // SAFETY: startup has initialized the port.
@@ -73,19 +107,19 @@ struct Card {
 }
 
 impl Card {
-    /// Send a short request and wait for its answer. Only for the start: nothing else
-    /// runs meanwhile.
-    fn ask(&mut self, request: &Message, bytes: usize) -> Option<Message> {
+    /// Send a request without more data and wait for its answer. Only for the start:
+    /// nothing else runs meanwhile.
+    fn ask(&mut self, request: &Message) -> Option<Message> {
         let memory = address!(MEMORY, *mut Memory);
         // SAFETY: the start-up code runs alone, and the card has answered the request
         // before, or it was given up.
-        let places = unsafe {
+        let (from, to) = unsafe {
             (&raw mut (*memory).request).write_volatile(*request);
-            (&raw mut (*memory).answer).write_volatile([0; LONGEST / 4]);
-            [&raw const (*memory).request, &raw const (*memory).answer]
+            (&raw const (*memory).request as u64, &raw const (*memory).answer as u64)
         };
-        let [from, to] = places.map(|place| place as u64);
-        self.queue.ask(0, (from, bytes as u32), (to, LONGEST as u32));
+        self.queue.describe(0, from, virtio::length(request) as u32, 0, Some(1));
+        self.queue.describe(1, to, PAGE as u32, FOR_CARD, None);
+        self.queue.offer(0);
         self.io.end = now() + PATIENCE;
         self.io.write16(self.notice, 0);
         while self.queue.take().is_none() {
@@ -93,8 +127,9 @@ impl Card {
                 return None;
             }
         }
-        // SAFETY: the card has written the answer and does not use it any more.
-        Some(unsafe { (&raw const (*memory).answer).read_volatile() })
+        // SAFETY: the card has written the answer and does not use it any more. Its
+        // start is as long as a message, and has the alignment of a page.
+        Some(unsafe { (&raw const (*memory).answer).cast::<Message>().read_volatile() })
     }
 }
 
@@ -102,17 +137,114 @@ fn start(info: &PciGraphics) -> Option<[Offer; MOST_OFFERS]> {
     // SAFETY: the inventory found the card.
     unsafe { crate::bus::pci::pci_device_enable_dma(&info.registers) };
     let mut io = Window { base: info.registers.base, end: now() + PATIENCE };
-    let memory = address!(MEMORY);
-    let started = virtio::start(&mut io, info, memory)?;
+    let memory = address!(MEMORY, *mut Memory);
+    let started = virtio::start(&mut io, info, memory as u64)?;
     // SAFETY: the zeroed memory belongs to this queue, and this runs once. The card
     // looks at it only after the first notice.
-    let queue = unsafe { Queue::new(memory) };
+    let queue = unsafe { Queue::new(memory as u64) };
     let mut card = Card { io, queue, notice: started.notice };
     let mut offers = [Offer::default(); MOST_OFFERS];
     for (place, offer) in offers.iter_mut().enumerate().take(started.offers as usize) {
-        *offer = virtio::read_offer(&card.ask(&virtio::ask_offer(place as u32), HEADER + 8)?)?;
+        *offer = virtio::read_offer(&card.ask(&virtio::ask_offer(place as u32))?)?;
+        if place >= DESCRIPTIONS || offer.bytes as usize > LONGEST_DESCRIPTION {
+            continue;
+        }
+        if !virtio::is_description(&card.ask(&virtio::ask_description(offer))?) {
+            return None;
+        }
+        if let Some(description) = render().description(place) {
+            // SAFETY: as in `ask`.
+            *description = unsafe { (&raw const (*memory).answer.rest).read_volatile() };
+        }
+    }
+    let notice = Notice { address: card.io.base + u64::from(card.notice), root: current_root() };
+    // SAFETY: nothing else uses the letters or this record.
+    unsafe {
+        (address!(NOTICE, *mut Notice)).write(notice);
+        render().begin(offers, started.has_languages).begin(card.queue, &raw mut (*memory).letters);
     }
     Some(offers)
+}
+
+/// The rest of the kernel, for the running program.
+pub struct Hardware;
+
+impl User for Hardware {
+    crate::syscall::drm::memory_of_the_caller!();
+}
+
+impl Machine for Hardware {
+    fn make_memory(&mut self, bytes: u64) -> Option<u16> {
+        let memory = with_current(|space| space.new_open_area(bytes))?;
+        let is_complete = (0..bytes / PAGE)
+            .all(|page| with_current(|space| matches!(space.memory_file_page(memory, page, true), Ok(Some(_)))));
+        if !is_complete {
+            self.free_memory(memory);
+            return None;
+        }
+        Some(memory)
+    }
+
+    fn free_memory(&mut self, memory: u16) {
+        with_current(|space| space.close_memory_file(memory));
+        memory_files::kernel::free_closed();
+    }
+
+    fn page_of(&mut self, memory: u16, page: u64) -> Option<u64> {
+        with_current(|space| space.memory_file_page(memory, page, false)).ok().flatten()
+    }
+
+    fn make_page(&mut self) -> Option<u64> {
+        with_current(|space| space.new_page())
+    }
+
+    fn free_page(&mut self, page: u64) {
+        free_frame(page);
+    }
+
+    fn write_page(&mut self, page: u64, at: usize, bytes: &[u8]) {
+        let place = alias(page) as usize + at;
+        // SAFETY: the page belongs to a request that was not sent, and `render` stays
+        // within it.
+        unsafe { core::ptr::copy_nonoverlapping(bytes.as_ptr(), place as *mut u8, bytes.len()) }
+    }
+
+    fn load_page(&mut self, page: u64, address: u64, bytes: usize) -> Option<()> {
+        // SAFETY: as in `write_page`; the page was filled with zeros.
+        self.load(address, unsafe { core::slice::from_raw_parts_mut(alias(page) as *mut u8, bytes) })
+    }
+
+    fn announce(&mut self) {
+        // SAFETY: written once at the start.
+        let notice = unsafe { (address!(NOTICE, *const Notice)).read() };
+        let own = current_root();
+        // SAFETY: the kernel's root maps this code, its stack and the card's registers,
+        // and nothing of the program is used. The program's root is put back unchanged.
+        unsafe {
+            set_root(notice.root);
+            // The card sees all earlier writes to memory first.
+            asm!("mfence", options(nostack, preserves_flags));
+            (notice.address as *mut u16).write_volatile(0);
+            set_root(own);
+        }
+    }
+
+    fn has_waited(&mut self, time: u64) -> bool {
+        let (_, hz, _) = crate::syscall::clock_entry::clock_snapshot();
+        !crate::process::kernel::wait_for(Some(time / 1_000_000_000 * hz))
+    }
+}
+
+/// An ioctl on an open file of the card.
+pub fn control(file: usize, request: u32, argument: u64) -> i64 {
+    /// The request that waits for a buffer, without its size.
+    const WAIT: u32 = 0x6448;
+    let result = render().control(file, request, argument, &mut Hardware).err().unwrap_or(0);
+    if result == EAGAIN && request & 0xFFFF != WAIT {
+        // The card soon has room.
+        crate::process::kernel::call_again();
+    }
+    result
 }
 
 /// Start the graphics card. The kernel also runs without one.

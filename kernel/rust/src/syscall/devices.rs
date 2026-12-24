@@ -11,7 +11,7 @@ use super::ext4_permissions;
 
 const ENOSPC: i64 = -28;
 const EACCES: i64 = -13;
-const NAME_BYTES: usize = 13;
+const NAME_BYTES: usize = 14;
 /// The longest spelling of a path that is recognized, with its NUL.
 const LONGEST: usize = 64;
 const S_IFCHR: u32 = 0o020000;
@@ -48,6 +48,8 @@ const DIRECTORIES: u32 = 4;
 pub const SOUND_CARD: u32 = DIRECTORY + DIRECTORIES;
 pub const SPEAKER: u32 = SOUND_CARD + 1;
 pub const MICROPHONE: u32 = SOUND_CARD + 2;
+/// The graphics card, for programs that let it draw.
+pub const RENDER: u32 = MICROPHONE + 1;
 
 const fn directory(short: &[u8], number: u32) -> Node {
     Node { name: name(short), state: DIRECTORY + number, major: 0, minor: 0, permissions: 0o755 }
@@ -71,7 +73,7 @@ const fn input(number: u32) -> Node {
 }
 
 /// The first `FD_DEVICE` rows are in the order of their descriptor index.
-static NODES: [Node; 16 + DEVICES] = [
+static NODES: [Node; 17 + DEVICES] = [
     Node { name: name(b"null"), state: FD_DEVICE | NULL, major: 1, minor: 3, permissions: 0o666 },
     Node { name: name(b"zero"), state: FD_DEVICE | ZERO, major: 1, minor: 5, permissions: 0o666 },
     Node { name: name(b"full"), state: FD_DEVICE | FULL, major: 1, minor: 7, permissions: 0o666 },
@@ -87,6 +89,7 @@ static NODES: [Node; 16 + DEVICES] = [
     Node { name: name(b"snd/controlC0"), state: SOUND_CARD, major: 116, minor: 0, permissions: 0o660 },
     Node { name: name(b"snd/pcmC0D0p"), state: SPEAKER, major: 116, minor: 16, permissions: 0o660 },
     Node { name: name(b"snd/pcmC0D0c"), state: MICROPHONE, major: 116, minor: 24, permissions: 0o660 },
+    Node { name: name(b"dri/renderD128"), state: RENDER, major: 226, minor: 128, permissions: 0o660 },
 ];
 
 /// Who owns a device file, and its permission bits.
@@ -127,6 +130,10 @@ impl Node {
         self.state == screen::NODE
     }
 
+    pub const fn is_render(&self) -> bool {
+        self.state == RENDER
+    }
+
     /// The number of a keyboard or mouse.
     pub const fn input(&self) -> Option<usize> {
         let number = (self.state & !INPUT) as usize;
@@ -165,6 +172,7 @@ impl Node {
     fn is_there(&self) -> bool {
         self.input().is_none_or(|device| event_files::is_keyboard(device).is_some())
             && (!self.is_screen() || event_files::has_screen())
+            && (!self.is_render() || event_files::has_render())
             && (!self.is_sound() || event_files::has_sound(event_files::way(self.state)))
     }
 
@@ -326,6 +334,7 @@ pub fn of_descriptor(state: u32) -> Option<&'static Node> {
         Some(device) => INPUT | device as u32,
         None if event_files::directory(state).is_some() => event_files::directory(state)?,
         None if event_files::is_screen(state) => screen::NODE,
+        None if event_files::is_render(state) => RENDER,
         None if event_files::sound(state).is_some() => event_files::sound(state)?,
         None if fd_table::is_terminal(state) => TERMINAL,
         None => state & 0x7f,
@@ -541,7 +550,7 @@ mod tests {
             let directory = find(path, None).unwrap();
             NODES.iter().filter_map(|node| directory.child(node)).collect()
         };
-        assert_eq!(names(b"/dev/dri"), [b"card0"]);
+        assert_eq!(names(b"/dev/dri"), [&b"card0"[..], b"renderD128"]);
         assert_eq!(names(b"/dev/input").len(), DEVICES);
         assert_eq!(names(b"/dev/snd"), [&b"controlC0"[..], b"pcmC0D0p", b"pcmC0D0c"]);
         assert_eq!(find(b"/dev/snd/pcmC0D0p", None).map(Node::number), Some(0x7410));

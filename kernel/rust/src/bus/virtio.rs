@@ -13,8 +13,6 @@ pub const TAKEN: usize = 2 * PAGE;
 pub const QUEUE_BYTES: usize = 3 * PAGE;
 /// The card writes into this buffer.
 pub const FOR_CARD: u16 = 2;
-/// The buffer goes on in the one with the next number.
-const GOES_ON: u16 = 1;
 
 /// One queue in shared memory.
 pub struct Queue {
@@ -26,6 +24,9 @@ pub struct Queue {
 }
 
 impl Queue {
+    /// No queue. Only another one may be used.
+    pub const NONE: Self = Self { memory: 0, given: 0, taken: 0 };
+
     /// # Safety
     /// `memory` is the page-aligned address of `QUEUE_BYTES` zero bytes that
     /// only this queue and the card use.
@@ -49,27 +50,28 @@ impl Queue {
 
     /// Give a buffer to the card. `number` is below `ENTRIES`.
     pub fn give(&mut self, number: u16, address: u64, length: u32, flags: u16) {
-        self.describe(number, address, length, flags);
+        self.describe(number, address, length, flags, None);
         self.offer(number);
     }
 
-    /// Give a request and the place for its answer to the card, as the buffers `number`
-    /// and the one after it. The card takes them as one.
-    pub fn ask(&mut self, number: u16, request: (u64, u32), answer: (u64, u32)) {
-        self.describe(number, request.0, request.1, GOES_ON);
-        self.describe(number.wrapping_add(1) % ENTRIES as u16, answer.0, answer.1, FOR_CARD);
-        self.offer(number);
-    }
-
-    fn describe(&self, number: u16, address: u64, length: u32, flags: u16) {
-        let next = number.wrapping_add(1) % ENTRIES as u16;
-        let next = if flags & GOES_ON != 0 { next } else { 0 };
+    /// Describe a buffer without giving it to the card. With `next`, it goes on in the
+    /// buffer with that number.
+    pub fn describe(&self, number: u16, address: u64, length: u32, flags: u16, next: Option<u16>) {
+        const GOES_ON: u16 = 1;
+        let flags = flags | if next.is_some() { GOES_ON } else { 0 };
         let entry = usize::from(number) % ENTRIES * 16;
         self.write(entry, address);
-        self.write(entry + 8, u64::from(length) | u64::from(flags) << 32 | u64::from(next) << 48);
+        self.write(entry + 8,
+            u64::from(length) | u64::from(flags) << 32 | u64::from(next.unwrap_or(0)) << 48);
     }
 
-    fn offer(&mut self, number: u16) {
+    /// Where a buffer is that was described.
+    pub fn address(&self, number: u16) -> u64 {
+        self.read(usize::from(number) % ENTRIES * 16)
+    }
+
+    /// Give a described buffer to the card, with all in which it goes on.
+    pub fn offer(&mut self, number: u16) {
         self.write(GIVEN + 4 + usize::from(self.given) % ENTRIES * 2, number);
         fence(Ordering::Release);
         self.given = self.given.wrapping_add(1);
@@ -142,14 +144,18 @@ mod tests {
         }
     }
     #[test]
-    fn a_request_and_its_answer_are_one_entry() {
+    fn a_buffer_can_go_on_in_others() {
         let mut memory = Box::new(Memory([0; QUEUE_BYTES]));
         // SAFETY: the memory lives longer than the queue.
         let mut queue = unsafe { Queue::new(memory.0.as_mut_ptr() as u64) };
-        queue.ask(6, (0x1000, 32), (0x2000, 48));
+        queue.describe(9, 0x2000, 48, FOR_CARD, None);
+        queue.describe(6, 0x1000, 32, 0, Some(9));
+        assert_eq!(queue.read::<u16>(GIVEN + 2), 0);
+        queue.offer(6);
         let entry = |number: usize| [0, 8].map(|at| queue.read::<u64>(number * 16 + at));
-        assert_eq!(entry(6), [0x1000, 7 << 48 | 1 << 32 | 32]);
-        assert_eq!(entry(7), [0x2000, 2 << 32 | 48]);
+        assert_eq!(entry(6), [0x1000, 9 << 48 | 1 << 32 | 32]);
+        assert_eq!(entry(9), [0x2000, 2 << 32 | 48]);
+        assert_eq!(queue.address(9), 0x2000);
         assert_eq!([2, 4].map(|at| queue.read::<u16>(GIVEN + at)), [1, 6]);
     }
 }

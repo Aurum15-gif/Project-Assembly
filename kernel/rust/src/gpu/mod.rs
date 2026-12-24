@@ -4,4 +4,6 @@
 
 #[cfg(target_os = "none")]
 pub mod kernel;
+pub mod render;
+pub mod requests;
 pub mod virtio;

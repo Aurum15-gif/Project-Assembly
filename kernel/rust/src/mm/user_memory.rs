@@ -1276,6 +1276,11 @@ impl<M: Memory> AddressSpace<'_, M> {
         }
     }
 
+    /// A page of zeros that no program has.
+    pub fn new_page(&mut self) -> Option<u64> {
+        self.new_frame().ok()
+    }
+
     fn new_frame(&mut self) -> Result<u64, Error> {
         let frame = self.pool.allocate().ok_or(Error::NoMemory)?;
         self.memory.zero_frame(frame);

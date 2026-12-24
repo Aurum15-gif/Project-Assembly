@@ -6,6 +6,7 @@
 //! screen is refreshed, so a page flip is complete as soon as it is copied:
 //! that never holds a picture back, but it can tear.
 
+use super::drm::{self, Arguments, User, EFAULT};
 use super::fd_table::FD_EVENT_FILE;
 
 /// The descriptor state of the device file. Input devices have lower numbers.
@@ -36,10 +37,8 @@ const ENOENT: i64 = -2;
 const ENXIO: i64 = -6;
 const ENOMEM: i64 = -12;
 const EACCES: i64 = -13;
-const EFAULT: i64 = -14;
 const EBUSY: i64 = -16;
 const EINVAL: i64 = -22;
-const ENOTTY: i64 = -25;
 const ENOSPC: i64 = -28;
 const EOPNOTSUPP: i64 = -95;
 
@@ -77,9 +76,7 @@ pub enum Source {
 }
 
 /// What the card needs from the rest of the kernel.
-pub trait Machine {
-    fn load(&self, address: u64, bytes: &mut [u8]) -> Option<()>;
-    fn store(&mut self, address: u64, bytes: &[u8]) -> Option<()>;
+pub trait Machine: User {
     /// Fill a range of the memory for buffers with zeros.
     fn clear(&mut self, start: u64, bytes: u64);
     /// Whether a process maps any of this range.
@@ -93,71 +90,6 @@ pub trait Machine {
     fn share(&mut self, buffer: usize, close_on_exec: bool) -> i64;
     /// The buffer that a descriptor stands for.
     fn shared(&self, fd: u32) -> Option<usize>;
-}
-
-/// The argument of an ioctl.
-struct Arguments([u8; Self::BYTES]);
-
-impl Arguments {
-    const BYTES: usize = 104;
-
-    fn word(&self, at: usize) -> u32 {
-        self.0.get(at..).and_then(|rest| rest.first_chunk()).map_or(0, |bytes| u32::from_le_bytes(*bytes))
-    }
-
-    fn long(&self, at: usize) -> u64 {
-        u64::from(self.word(at)) | u64::from(self.word(at + 4)) << 32
-    }
-
-    fn put(&mut self, at: usize, bytes: &[u8]) {
-        for (slot, byte) in self.0.iter_mut().skip(at).zip(bytes) {
-            *slot = *byte;
-        }
-    }
-
-    fn put_words(&mut self, at: usize, words: &[u32]) {
-        for (index, word) in words.iter().enumerate() {
-            self.put(at + index * 4, &word.to_le_bytes());
-        }
-    }
-
-    fn put_long(&mut self, at: usize, value: u64) {
-        self.put(at, &value.to_le_bytes());
-    }
-
-    /// Copy as many ids as the caller has room for, and tell how many there are.
-    fn list(
-        &mut self, pointer: usize, count: usize, ids: &[u32], machine: &mut impl Machine,
-    ) -> Result<(), i64> {
-        for (index, id) in ids.iter().take(self.word(count) as usize).enumerate() {
-            let address = self.long(pointer).wrapping_add(index as u64 * 4);
-            machine.store(address, &id.to_le_bytes()).ok_or(EFAULT)?;
-        }
-        self.put_words(count, &[ids.len() as u32]);
-        Ok(())
-    }
-
-    /// The same for long values, without telling how many there are.
-    fn values(
-        &self, pointer: usize, count: usize, values: &[u64], machine: &mut impl Machine,
-    ) -> Result<(), i64> {
-        for (index, value) in values.iter().take(self.word(count) as usize).enumerate() {
-            let address = self.long(pointer).wrapping_add(index as u64 * 8);
-            machine.store(address, &value.to_le_bytes()).ok_or(EFAULT)?;
-        }
-        Ok(())
-    }
-
-    /// The same for a text whose length comes before its pointer.
-    fn text(&mut self, at: usize, text: &[u8], machine: &mut impl Machine) -> Result<(), i64> {
-        let room = usize::try_from(self.long(at)).unwrap_or(usize::MAX);
-        let part = text.get(..room).unwrap_or(text);
-        if !part.is_empty() {
-            machine.store(self.long(at + 8), part).ok_or(EFAULT)?;
-        }
-        self.put_long(at, text.len() as u64);
-        Ok(())
-    }
 }
 
 /// Memory for a picture. `files` are the open files that have a handle for it,
@@ -633,26 +565,13 @@ impl Card {
     pub fn control(
         &mut self, file: usize, request: u32, argument: u64, machine: &mut impl Machine,
     ) -> Result<(), i64> {
-        const READ: u32 = 2 << 30;
-        let [number, group, ..] = request.to_le_bytes();
-        if group != b'd' {
-            return Err(ENOTTY);
-        }
-        // As on Linux, a program may know a shorter or longer record.
-        let size = ((request >> 16 & 0x3FFF) as usize).min(Arguments::BYTES);
-        let mut args = Arguments([0; Arguments::BYTES]);
-        if let Some(bytes) = args.0.get_mut(..size).filter(|bytes| !bytes.is_empty()) {
-            machine.load(argument, bytes).ok_or(EFAULT)?;
-        }
-        // Only one program at a time changes the screen.
-        if matches!(number, 0xA2 | 0xAB | 0xB0 | 0xB1 | 0xB7 | 0xBA | 0x11) && self.master != Some(file) {
-            return Err(EACCES);
-        }
-        self.call(file, number, &mut args, machine)?;
-        if let Some(bytes) = args.0.get(..size).filter(|bytes| request & READ != 0 && !bytes.is_empty()) {
-            machine.store(argument, bytes).ok_or(EFAULT)?;
-        }
-        Ok(())
+        drm::control(request, argument, machine, |number, args, machine| {
+            // Only one program at a time changes the screen.
+            if matches!(number, 0xA2 | 0xAB | 0xB0 | 0xB1 | 0xB7 | 0xBA | 0x11) && self.master != Some(file) {
+                return Err(EACCES);
+            }
+            self.call(file, number, args, machine)
+        })
     }
 
     fn call(
@@ -663,9 +582,7 @@ impl Card {
             // driver for the frame buffer of the firmware.
             0x00 => {
                 args.put_words(0, &[1, 0, 0]);
-                args.text(16, b"simpledrm", machine)?;
-                args.text(32, b"0", machine)?;
-                args.text(48, b"Firmware frame buffer", machine)?;
+                args.texts([b"simpledrm", b"0", b"Firmware frame buffer"], machine)?;
             }
             // Proving to be allowed to draw: one number for everybody, as only
             // the device file decides who may.
@@ -852,7 +769,6 @@ pub mod kernel {
     use super::*;
     use crate::boot_info::BootInfo;
     use crate::mm::user_memory::kernel::{current_root, set_root};
-    use crate::syscall::plan_query::{kernel_user_range_readable, kernel_user_range_writable};
     use core::arch::asm;
 
     struct Screen {
@@ -917,6 +833,10 @@ pub mod kernel {
 
     pub struct Hardware;
 
+    impl User for Hardware {
+        drm::memory_of_the_caller!();
+    }
+
     impl Hardware {
         /// Draw on the kernel's page tables.
         fn draw(&self, operation: impl FnOnce(&Screen)) {
@@ -936,28 +856,6 @@ pub mod kernel {
     }
 
     impl Machine for Hardware {
-        fn load(&self, address: u64, bytes: &mut [u8]) -> Option<()> {
-            if kernel_user_range_readable(address, bytes.len() as u64) == 0 {
-                return None;
-            }
-            // SAFETY: the whole source was just checked.
-            unsafe {
-                core::ptr::copy_nonoverlapping(address as *const u8, bytes.as_mut_ptr(), bytes.len());
-            }
-            Some(())
-        }
-
-        fn store(&mut self, address: u64, bytes: &[u8]) -> Option<()> {
-            if kernel_user_range_writable(address, bytes.len() as u64) == 0 {
-                return None;
-            }
-            // SAFETY: the whole destination was just checked.
-            unsafe {
-                core::ptr::copy_nonoverlapping(bytes.as_ptr(), address as *mut u8, bytes.len());
-            }
-            Some(())
-        }
-
         fn clear(&mut self, start: u64, bytes: u64) {
             let to = resident!(SCREEN, Screen).alias + start;
             // SAFETY: a free part of the memory for buffers, which every root
@@ -1029,6 +927,7 @@ pub mod kernel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::drm::ENOTTY;
 
     const FILE: usize = 4;
     const OTHER: usize = 5;
@@ -1057,7 +956,7 @@ mod tests {
         shared: Vec<usize>,
     }
 
-    impl Machine for Fake {
+    impl User for Fake {
         fn load(&self, address: u64, bytes: &mut [u8]) -> Option<()> {
             let start = address as usize;
             bytes.copy_from_slice(self.user.get(start..start.checked_add(bytes.len())?)?);
@@ -1068,6 +967,9 @@ mod tests {
             self.user.get_mut(start..start.checked_add(bytes.len())?)?.copy_from_slice(bytes);
             Some(())
         }
+    }
+
+    impl Machine for Fake {
         fn clear(&mut self, start: u64, bytes: u64) {
             self.cleared.push((start, bytes));
         }

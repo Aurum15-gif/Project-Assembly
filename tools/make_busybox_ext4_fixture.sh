@@ -102,6 +102,9 @@ test $code -eq 0 || { echo "file lock check $code failed"; exit 108; }
 /tests/thread browse-another
 code=$?
 test $code -eq 0 || { echo "ptrace check $code failed"; exit 132; }
+/tests/thread quick-drawing
+code=$?
+test $code -eq 0 || { echo "graphics card check $code failed"; exit 135; }
 test "$(/bin/busybox od -An -tu8 -w16 /proc/self/auxv | /bin/busybox tail -n 1 | /bin/busybox tr -s ' ')" = ' 0 0' || exit 133
 /bin/busybox grep -q "^Groups:	.* $" /proc/self/status || exit 134
 /tests/thread sockets
@@ -158,7 +161,7 @@ test "$(list /proc/self/ns)" = 'ipc mnt net pid user uts' || exit 117
 test "$(/bin/busybox readlink /proc/self/ns/user)" = 'user:[4026531837]' || exit 118
 # Programs find the devices by listing directories.
 test "$(list /dev/input)" = 'event0 event1' || exit 74
-test "$(list /dev/dri/)" = card0 || exit 75
+test "$(list /dev/dri/)" = 'card0 renderD128' || exit 75
 test -d /dev/input && test ! -e /dev/input/event7 || exit 76
 case " $(list /dev) " in *' console dri full input null '*) ;; *) echo "wrong /dev: $(list /dev)"; exit 77 ;; esac
 # They look up what a device is in /sys, which is full of links.
