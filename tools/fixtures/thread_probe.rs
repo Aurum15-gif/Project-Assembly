@@ -438,6 +438,74 @@ fn use_many_pipes() -> ! {
     exit(0)
 }
 
+/// Processes wait for each other with System V semaphores.
+fn check_semaphores() -> ! {
+    const SEMGET: u64 = 64;
+    const SEMOP: u64 = 65;
+    const SEMCTL: u64 = 66;
+    const SEMTIMEDOP: u64 = 220;
+    const REMOVE: u64 = 0;
+    const GET_PROCESS: u64 = 11;
+    const GET_VALUE: u64 = 12;
+    const COUNT_WAITING: u64 = 14;
+    const COUNT_WAITING_FOR_ZERO: u64 = 15;
+    const SET_VALUE: u64 = 16;
+    const UNDO: i16 = 0x1000;
+    const EIDRM: i64 = -43;
+    const SIGKILL: u64 = 9;
+    let set = call(SEMGET, [0, 1, 0o600, 0, 0, 0]);
+    require(set >= 0, 10);
+    let set = set as u64;
+    let control = |command, value| call(SEMCTL, [set, 0, command, value, 0, 0]);
+    let change = |amount: i16, flags: i16| {
+        let operation = [0, amount, flags];
+        core::hint::black_box(&operation);
+        call(SEMOP, [set, operation.as_ptr() as u64, 1, 0, 0, 0])
+    };
+    let child = |run: &dyn Fn() -> bool| {
+        let child = call(FORK, [0; 6]);
+        require(child >= 0, 11);
+        if child == 0 {
+            exit(!run() as u64);
+        }
+        child
+    };
+    let wait_until = |command| {
+        while control(command, 0) != 1 {
+            number(SCHED_YIELD);
+        }
+    };
+    let end = |child: i64, wanted: u32, code| {
+        let mut status = 1u32;
+        require(call(WAIT4, [child as u64, &raw mut status as u64, 0, 0, 0, 0]) == child && status == wanted, code);
+    };
+    let one = child(&|| change(-2, UNDO) == 0 && control(GET_VALUE, 0) == 1);
+    wait_until(COUNT_WAITING);
+    // One is not enough for it.
+    require(change(1, 0) == 0 && control(COUNT_WAITING, 0) == 1, 12);
+    require(change(2, 0) == 0, 13);
+    end(one, 0, 14);
+    // Its end has undone what it did.
+    require(control(GET_VALUE, 0) == 3 && control(GET_PROCESS, 0) == one, 15);
+    let two = child(&|| change(0, 0) == 0);
+    wait_until(COUNT_WAITING_FOR_ZERO);
+    require(control(SET_VALUE, 0) == 0, 16);
+    end(two, 0, 17);
+    let three = child(&|| change(-1, UNDO) == 0);
+    wait_until(COUNT_WAITING);
+    require(call(KILL, [three as u64, SIGKILL, 0, 0, 0, 0]) == 0, 18);
+    end(three, SIGKILL as u32, 19);
+    require(control(COUNT_WAITING, 0) == 0 && control(GET_VALUE, 0) == 0, 20);
+    let (time, operation) = ([0u64, 20_000_000], [0i16, -1, 0]);
+    core::hint::black_box((&time, &operation));
+    require(call(SEMTIMEDOP, [set, operation.as_ptr() as u64, 1, time.as_ptr() as u64, 0, 0]) == EAGAIN, 21);
+    let four = child(&|| change(-1, 0) == EIDRM);
+    wait_until(COUNT_WAITING);
+    require(control(REMOVE, 0) == 0 && control(GET_VALUE, 0) == -22, 22);
+    end(four, 0, 23);
+    exit(0)
+}
+
 /// A deleted file that is still mapped keeps its memory, and a child sees
 /// what its parent writes there. Compositors get window contents this way.
 fn share_deleted_file() -> ! {
@@ -1910,6 +1978,7 @@ extern "sysv64" fn run(stack: *const u64) -> ! {
         b'c' => check_alarm(),
         b'k' => check_locks(),
         b'g' => share_deleted_file(),
+        b'S' => check_semaphores(),
         b'r' => check_restrictions(),
         b'v' => check_directories(),
         b'u' => {

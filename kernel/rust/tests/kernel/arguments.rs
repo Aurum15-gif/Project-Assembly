@@ -60,8 +60,7 @@ fn calls_with_nothing_to_check() {
     }
     // There is nothing that these identifiers could name.
     for number in [
-        nr::SHMAT, nr::SHMCTL, nr::SEMOP, nr::SEMCTL, nr::SHMDT, nr::MSGSND, nr::MSGRCV, nr::MSGCTL, nr::USTAT,
-        nr::REMAP_FILE_PAGES, nr::SEMTIMEDOP,
+        nr::SHMAT, nr::SHMCTL, nr::SHMDT, nr::MSGSND, nr::MSGRCV, nr::MSGCTL, nr::USTAT, nr::REMAP_FILE_PAGES,
     ] {
         assert_eq!(machine.call(number, &[1, 2, 3]), EINVAL);
     }
@@ -447,9 +446,6 @@ fn queues_and_shared_memory_cannot_be_made() {
         ENOSPC => SHMGET(0);
         ENOSPC => SHMGET(5, 1, CREATE);
         ENOENT => SHMGET(5, 1);
-        EINVAL => SEMGET(0, 32001);
-        ENOSPC => SEMGET(0, 32000);
-        ENOENT => SEMGET(5, 1);
         ENOSPC => MSGGET(5, CREATE);
         ENOENT => MSGGET(5, 0, CREATE);
     }

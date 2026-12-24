@@ -30,6 +30,7 @@ mod places;
 mod process;
 mod row_reuse;
 mod scheduling;
+mod semaphores;
 mod settings;
 mod signals;
 mod stack_guards;

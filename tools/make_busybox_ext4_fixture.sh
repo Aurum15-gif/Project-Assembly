@@ -106,6 +106,9 @@ test $code -eq 0 || { echo "timer and signal check $code failed"; exit 64; }
 /tests/thread keep-locks
 code=$?
 test $code -eq 0 || { echo "file lock check $code failed"; exit 108; }
+/tests/thread Semaphores
+code=$?
+test $code -eq 0 || { echo "semaphore check $code failed"; exit 149; }
 /tests/thread browse-another
 code=$?
 test $code -eq 0 || { echo "ptrace check $code failed"; exit 132; }

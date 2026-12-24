@@ -235,6 +235,7 @@ fn dispatch(frame: &mut IrqFrame) -> u32 {
         nr::TIMERFD_GETTIME => super::event_files::get_timer(a, b),
         nr::SIGNALFD => super::event_files::signals(a, b, c, 0),
         nr::SIGNALFD4 => super::event_files::signals(a, b, c, frame.r10 as u32),
+        nr::SEMGET | nr::SEMCTL | nr::SEMOP | nr::SEMTIMEDOP => super::semaphores::call(frame),
         nr::INOTIFY_INIT => super::inotify::create(0),
         nr::INOTIFY_INIT1 => super::inotify::create(a as u32),
         nr::INOTIFY_ADD_WATCH => {
