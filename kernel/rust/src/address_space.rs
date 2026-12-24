@@ -21,10 +21,13 @@ pub struct MappingOwnerContext {
     /// Exact claimed USB controller registers; zero when unavailable.
     pub xhci_physical_base: u64,
     pub xhci_bytes: u64,
+    /// Exact claimed registers of the graphics card; zero when unavailable.
+    pub graphics_physical_base: u64,
+    pub graphics_bytes: u64,
 }
 
 const _: () = {
-    assert!(size_of::<MappingOwnerContext>() == 56);
+    assert!(size_of::<MappingOwnerContext>() == 72);
     assert!(offset_of!(MappingOwnerContext, lapic_physical_base) == 16);
     assert!(offset_of!(MappingOwnerContext, flags) == 24);
     assert!(offset_of!(MappingOwnerContext, nvme_physical_base) == 32);

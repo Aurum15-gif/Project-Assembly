@@ -19,6 +19,7 @@ from typing import Mapping
 
 from ovmf_firmware import are_distinct_files, resolve_ovmf_pair
 from usb_microphone import Microphone
+from virtual_screen import VirtualScreen
 
 ROOT = Path(__file__).resolve().parents[1]
 QEMU_VCPU_COUNT = 4
@@ -854,13 +855,15 @@ def run_boot_test(
     screenshot: Path | None = None,
     recording: Path | None = None,
     microphone: bool = False,
+    graphics: bool = False,
 ) -> BootTestResult:
     """Run QEMU until kernel READY and any requested post-READY output appears.
 
     `key_press` names a line of output and the key to press once when it
     appears. The picture on the screen goes to `screenshot` just before that. With
     `recording`, what the guest plays goes there. With `microphone`, it also has the USB
-    microphone of `usb_microphone`.
+    microphone of `usb_microphone`. With `graphics`, its
+    graphics card can also draw, with the OpenGL of this computer.
     """
     serial_log = serial_log.resolve()
     stderr_log = stderr_log.resolve()
@@ -917,15 +920,23 @@ def run_boot_test(
                 place = Path(temporary_directory) / "microphone"
                 command += Microphone.arguments(place)
                 speaker = Microphone(place)
+            screen = contextlib.nullcontext()
+            if graphics:
+                command[command.index("-display") + 1] = "sdl,gl=on"
+                command += ["-vga", "none", "-device", "virtio-vga-gl"]
+                screen = VirtualScreen(stderr_log.with_suffix(".screen.log"))
             if key_press is not None:
                 command[command.index("-monitor") + 1] = "stdio"
-            with stderr_log.open("wb") as stderr_stream, speaker:
+            with stderr_log.open("wb") as stderr_stream, speaker, screen:
+                environment = None if process_env is None else dict(process_env)
+                if graphics:
+                    environment = {**(os.environ if environment is None else environment), **screen.environment}
                 process = subprocess.Popen(
                     command,
                     stdin=subprocess.DEVNULL if key_press is None else subprocess.PIPE,
                     stdout=subprocess.DEVNULL,
                     stderr=stderr_stream,
-                    env=None if process_env is None else dict(process_env),
+                    env=environment,
                     start_new_session=(os.name == "posix"),
                 )
                 deadline = time.monotonic() + timeout_seconds

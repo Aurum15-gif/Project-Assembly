@@ -30,6 +30,7 @@ mod elf64;
 mod fadt_info;
 mod firmware;
 mod fs;
+mod gpu;
 mod irq_frame;
 mod madt_info;
 mod mcfg_info;

@@ -12,7 +12,7 @@ use crate::boot_map::{
 };
 use crate::cpu::apic::ApicInfo;
 use crate::cpu::processors_memory::kernel_processors_memory_map;
-use crate::pci_info::PciXhciInfo;
+use crate::pci_info::{PciGraphics, PciRegisters};
 use crate::mm::allocator_mapping::AliasContext;
 use crate::mm::records::{
     PageAccessInfo, PageAllocatorInfo, PagingCommitContext, PagingEditContext, PagingInfo,
@@ -72,7 +72,7 @@ use crate::storage::{
     inactive_root_smoke_space_info, inactive_root_smoke_target_info, mmio_registry_info_record,
     nvme_claim_status, nvme_info_record, page_access_info_record, page_allocator_info_record,
     paging_info_record, paging_root_set_info_record, paging_uefi_resolver_context,
-    xhci_claim_status, xhci_info_record,
+    graphics_claim_status, graphics_info_record, xhci_claim_status, xhci_info_record,
 };
 
 macro_rules! word {
@@ -226,9 +226,15 @@ fn prepare_build() {
     let claimed = word!(nvme_claim_status, u32) == 1;
     let xhci = if word!(xhci_claim_status, u32) == 1 {
         // SAFETY: the record is resident and complete.
-        unsafe { (address!(xhci_info_record, *const PciXhciInfo)).read() }
+        unsafe { (address!(xhci_info_record, *const PciRegisters)).read() }
     } else {
-        PciXhciInfo::default()
+        PciRegisters::default()
+    };
+    let graphics = if word!(graphics_claim_status, u32) == 1 {
+        // SAFETY: the record is resident and complete.
+        unsafe { (address!(graphics_info_record, *const PciGraphics)).read() }.registers
+    } else {
+        PciRegisters::default()
     };
     store(address!(address_space_mapping_owner_context_record), MappingOwnerContext {
         allocator_info: address!(page_allocator_info_record),
@@ -240,6 +246,8 @@ fn prepare_build() {
         nvme_physical_base: if claimed { word!(nvme_info_record, u64) } else { 0 },
         xhci_physical_base: xhci.base,
         xhci_bytes: xhci.bytes,
+        graphics_physical_base: graphics.base,
+        graphics_bytes: graphics.bytes,
     });
     store(address!(address_space_build_context_record), AddressSpaceBuildContext {
         direct_map_context: address!(direct_map_install_context),

@@ -5,7 +5,7 @@ use crate::cpu::apic::ApicInfo;
 use crate::mm::alias_guard::Context as GuardContext;
 use crate::mm::root_set_init::InitContext as RootContext;
 use crate::mm::smp_init::Context as ProcessorContext;
-use crate::pci_info::PciXhciInfo;
+use crate::pci_info::{PciGraphics, PciRegisters};
 use crate::paging_flags::{
     PAGING_MAP_FLAG_NX, PAGING_MAP_FLAG_PCD, PAGING_MAP_FLAG_PWT, PAGING_MAP_FLAG_WRITE,
 };
@@ -18,10 +18,11 @@ const PAGE: u64 = 4096;
 /// The controller registers and the doorbells.
 const NVME_BYTES: u64 = 2 * PAGE;
 const XAPIC: u32 = 1;
-/// "LAPI", "NVME" and "XHCI" as the registry spells its owners.
+/// "LAPI", "NVME", "XHCI" and "GRAP" as the registry spells its owners.
 const OWNER_LAPIC: u64 = 0x4C41_5049;
 const OWNER_NVME: u64 = 0x454D_564E;
 const OWNER_XHCI: u64 = 0x4943_4858;
+const OWNER_GRAPHICS: u64 = 0x5041_5247;
 /// `MMIO_RESOURCE_KIND_*`.
 const KIND_LAPIC: u32 = 3;
 const KIND_OTHER: u32 = 6;
@@ -50,6 +51,7 @@ use crate::mm::root_set_init::kernel::{
 use crate::mm::smp_init::kernel::{paging_smp_init, PAGING_SMP_INIT_FAILURE_STAGE};
 use crate::mm::uefi_resolver::kernel::paging_resolve_uefi_identity;
 use crate::storage::{
+    graphics_claim_status, graphics_info_record, graphics_mmio_handle,
     apic_info_record, apic_probe_status, cache_policy_info_record, cpu_info_record,
     lapic_claim_status, lapic_mapping_policy_status, lapic_mmio_handle, madt_info_record,
     memory_map_info_record, mmio_registry_entries, mmio_registry_info_record, nvme_claim_status,
@@ -291,26 +293,42 @@ fn claim_nvme() {
     }
 }
 
-fn claim_xhci() {
-    // SAFETY: the record is resident and complete.
-    let info = unsafe { (address!(xhci_info_record, *const PciXhciInfo)).read() };
-    if word!(mmio_registry_info_record, u32) & REGISTRY_READY == 0 || info.base == 0 {
-        return;
+/// Claim the registers of a device that may be missing.
+fn claim_device(found: &PciRegisters, owner: u64, handle: u64, failure: &'static CStr) -> bool {
+    if word!(mmio_registry_info_record, u32) & REGISTRY_READY == 0 || found.base == 0 {
+        return false;
     }
     let mut registers = Registers {
-        base: info.base,
-        length: info.bytes,
-        owner: OWNER_XHCI,
+        base: found.base,
+        length: found.bytes,
+        owner,
         kind: KIND_OTHER,
-        handle: address!(xhci_mmio_handle),
+        handle,
         guard_status: 0,
         claim_status: 0,
     };
     if claim_or_halt(&mut registers) == Some(true) {
+        return true;
+    }
+    print_value(failure, u64::from(registers.claim_status) << 32 | u64::from(registers.guard_status));
+    false
+}
+
+fn claim_xhci() {
+    // SAFETY: the record is resident and complete.
+    let found = unsafe { (address!(xhci_info_record, *const PciRegisters)).read() };
+    let failure = c"Project Rust: USB controller claim unavailable; registry/guard status (hex): ";
+    if claim_device(&found, OWNER_XHCI, address!(xhci_mmio_handle), failure) {
         publish!(xhci_claim_status, 1);
-    } else {
-        let statuses = u64::from(registers.claim_status) << 32 | u64::from(registers.guard_status);
-        print_value(c"Project Rust: USB controller claim unavailable; registry/guard status (hex): ", statuses);
+    }
+}
+
+fn claim_graphics() {
+    // SAFETY: the record is resident and complete.
+    let found = unsafe { (address!(graphics_info_record, *const PciGraphics)).read() }.registers;
+    let failure = c"Project Rust: graphics card claim unavailable; registry/guard status (hex): ";
+    if claim_device(&found, OWNER_GRAPHICS, address!(graphics_mmio_handle), failure) {
+        publish!(graphics_claim_status, 1);
     }
 }
 
@@ -352,4 +370,5 @@ pub unsafe fn kernel_device_registers_claim() {
     prepare();
     claim_nvme();
     claim_xhci();
+    claim_graphics();
 }

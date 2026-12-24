@@ -14,6 +14,7 @@ from qemu_busybox_test import (
     BUSYBOX_SCRIPT_DONE,
     BUSYBOX_SCRIPT_EXEC_OK,
     BUSYBOX_SCRIPT_TEST_OK,
+    GRAPHICS_STARTED,
     picture_fault,
     program_output,
     run_busybox_test,
@@ -26,6 +27,7 @@ from qemu_busybox_test import (
 class BusyBoxQemuTests(unittest.TestCase):
     def test_script_markers_must_all_be_present_in_order(self) -> None:
         output = "\r\n".join((
+            GRAPHICS_STARTED,
             BUSYBOX_SCRIPT_BEGIN,
             BUSYBOX_SCRIPT_TEST_OK,
             BUSYBOX_SCRIPT_EXEC_OK,
@@ -39,6 +41,7 @@ class BusyBoxQemuTests(unittest.TestCase):
     def test_missing_script_output_is_not_a_success(self) -> None:
         passed, detail = validate_busybox_output("kernel reached READY\r\n")
         self.assertFalse(passed)
+        self.assertIn(GRAPHICS_STARTED, detail)
         self.assertIn(BUSYBOX_SCRIPT_BEGIN, detail)
         self.assertIn(BUSYBOX_SCRIPT_TEST_OK, detail)
         self.assertIn(BUSYBOX_SCRIPT_EXEC_OK, detail)
@@ -81,6 +84,7 @@ class BusyBoxQemuTests(unittest.TestCase):
 
     def test_out_of_order_script_output_is_rejected(self) -> None:
         output = "\n".join((
+            GRAPHICS_STARTED,
             BUSYBOX_SCRIPT_BEGIN,
             BUSYBOX_SCRIPT_EXEC_OK,
             BUSYBOX_SCRIPT_DONE,
@@ -128,6 +132,7 @@ class BusyBoxQemuTests(unittest.TestCase):
             serial = root / "serial.log"
             stderr = root / "stderr.log"
             serial.write_text("\n".join((
+                GRAPHICS_STARTED,
                 BUSYBOX_SCRIPT_BEGIN,
                 BUSYBOX_SCRIPT_TEST_OK,
                 BUSYBOX_SCRIPT_EXEC_OK,

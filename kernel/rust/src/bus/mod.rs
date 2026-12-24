@@ -3,4 +3,5 @@
 pub mod lapic_ownership;
 pub mod nvme;
 pub mod pci;
+pub mod virtio;
 pub mod xhci;

@@ -31,8 +31,8 @@ impl NetworkCard {
         }
     }
 }
-/// The most xHCI register bytes that are mapped.
-pub const XHCI_CLAIM_BYTES: u64 = 0x1_0000;
+/// The most bytes of registers that are mapped for a USB controller or a graphics card.
+pub const DEVICE_CLAIM_BYTES: u64 = 0x1_0000;
 /// NVMe BAR0 bytes claimed: controller registers and admin doorbells.
 pub const NVME_CLAIM_BYTES: u64 = 0x2000;
 
@@ -70,16 +70,30 @@ pub struct PciNvmeInfo {
     pub reserved: u8,
 }
 
-/// A USB controller and the size of its registers.
+/// A device and the size of its registers.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct PciXhciInfo {
+pub struct PciRegisters {
     pub base: u64,
     pub bytes: u64,
     pub bus: u8,
     pub device: u8,
     pub function: u8,
     pub reserved: [u8; 5],
+}
+
+/// The emulator's graphics card, and where the parts of its registers are.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PciGraphics {
+    pub registers: PciRegisters,
+    /// The registers that all such devices have, and those of a graphics card.
+    pub common: u32,
+    pub own: u32,
+    /// Where the card is told about new buffers, and the distance between the places
+    /// of two queues.
+    pub notice: u32,
+    pub notice_step: u32,
 }
 
 const _: () = {

@@ -268,6 +268,7 @@ unsafe extern "sysv64" fn kernel_start(boot: *const BootInfo) -> ! {
         kernel_storage_start();
         crate::bus::xhci::kernel::kernel_usb_start();
         crate::net::kernel::kernel_network_start();
+        crate::gpu::kernel::kernel_graphics_start();
         kernel_first_programs_run();
         kernel_interrupts_check(probe);
         kernel_processors_launch(boot as u64);

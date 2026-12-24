@@ -82,6 +82,8 @@ class BootstrapToolchainTests(unittest.TestCase):
                 root_env.append(f"APT_ACQUIRE_TIMEOUT={env['APT_ACQUIRE_TIMEOUT']}")
             if "BOOTSTRAP_INCLUDE_DEBIAN_FIXTURE" in env:
                 root_env.append(f"BOOTSTRAP_INCLUDE_DEBIAN_FIXTURE={env['BOOTSTRAP_INCLUDE_DEBIAN_FIXTURE']}")
+            if "BOOTSTRAP_INCLUDE_GRAPHICS" in env:
+                root_env.append(f"BOOTSTRAP_INCLUDE_GRAPHICS={env['BOOTSTRAP_INCLUDE_GRAPHICS']}")
             command = [sudo, "-n", "env", *root_env, str(SCRIPT), "--apply"]
             run_env = os.environ.copy()
 
@@ -135,6 +137,18 @@ class BootstrapToolchainTests(unittest.TestCase):
             self.assertTrue(calls[1].startswith("install -y --no-install-recommends"))
             self.assertIn("mmdebstrap", calls[1])
             self.assertIn("debian-archive-keyring", calls[1])
+            self.assertEqual(cache_log.read_text(encoding="utf-8").splitlines(),
+                             ["policy " + " ".join(packages)])
+
+    def test_optional_graphics_packages_use_guarded_package_preflight(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            packages = (*self.PACKAGES, "qemu-system-gui", "qemu-system-modules-opengl", "xvfb")
+            apt_log = self._fake_apt(directory)
+            cache_log = self._fake_apt_cache(directory, packages=packages)
+            result = self._run(directory, {"BOOTSTRAP_INCLUDE_GRAPHICS": "1"})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(" ".join(packages), apt_log.read_text(encoding="utf-8"))
             self.assertEqual(cache_log.read_text(encoding="utf-8").splitlines(),
                              ["policy " + " ".join(packages)])
 

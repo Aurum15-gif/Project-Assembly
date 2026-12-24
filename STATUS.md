@@ -487,6 +487,10 @@ microphone, sound and calls have not been tried.
 
 ### 7. GPU acceleration
 
+The kernel starts QEMU's virtio graphics card and asks what it can draw
+([docs/GRAPHICS.md](docs/GRAPHICS.md)). Programs cannot use it yet: that needs a device
+file, memory that they share with the card, and requests that run while programs go on.
+
 virtio-gpu Venus in QEMU, then NVIDIA's open kernel modules ported for the GTX
 1660 SUPER. **Test:** `vkcube` renders and Mesa reports a hardware device.
 
