@@ -123,8 +123,9 @@ fail() { echo "/proc is wrong about $1"; exit 1; }
 test "$(readlink /proc/$$/exe)" = "$(readlink -f /bin/sh)" || fail "its program"
 test "$(readlink /proc/self/cwd)" = "$(pwd -P)" || fail "the working directory"
 sleep 60 3> /tmp/open-file &
+# It has its arguments at once, and its libraries a moment later.
 for second in 1 2 3 4 5 6 7 8 9 10; do
-    test "$(tr '\0' ' ' < /proc/$!/cmdline)" = "sleep 60 " && break
+    test "$(tr '\0' ' ' < /proc/$!/cmdline)" = "sleep 60 " && grep -q ' r-xp .*/libc.so.6$' /proc/$!/maps && break
     sleep 1
 done
 test "$(tr '\0' ' ' < /proc/$!/cmdline)" = "sleep 60 " || fail "arguments"
