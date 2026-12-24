@@ -58,8 +58,8 @@ extern "C" fn run(stack: u64) {
     // environment entries and 19 auxiliary pairs.
     let word = |offset: u64| unsafe { ((stack + offset) as *const u64).read_volatile() };
     let (base, entry) = (word(152), word(184));
-    require(word(144) == AT_BASE && base == 0x10_0000_0000, 42);
-    require(word(176) == AT_ENTRY && entry == 0x4000_0200, 42);
+    require(word(144) == AT_BASE && base == 0x7FFD_0000_0000, 42);
+    require(word(176) == AT_ENTRY && entry == 0x5555_4000_0200, 42);
     relocate(entry - 0x200, 0x1234, 43);
     relocate(base, 0x234, 44);
     require(call(GETPID, 0) == 1, 42);

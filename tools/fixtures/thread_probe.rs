@@ -1535,6 +1535,62 @@ extern "sysv64" fn call_at_gate() -> ! {
     end_thread()
 }
 
+/// The word that GS leads to.
+fn word_at_gs() -> u64 {
+    let value;
+    // SAFETY: every thread that asks has set GS to a live word.
+    unsafe { asm!("mov {}, gs:[0]", out(reg) value, options(nostack, readonly)) };
+    value
+}
+
+fn set_gs(word: &AtomicU64) {
+    const SET_GS: u64 = 0x1001;
+    require(call(ARCH_PRCTL, [SET_GS, word.as_ptr() as u64, 0, 0, 0, 0]) == 0, 193);
+}
+
+extern "sysv64" fn use_own_gs() -> ! {
+    static WORD: AtomicU64 = AtomicU64::new(22);
+    // A new thread starts with that of the one that made it.
+    require(word_at_gs() == 11, 194);
+    set_gs(&WORD);
+    for round in 0..5 {
+        spin_until(&GATE, 2 * round + 1);
+        require(word_at_gs() == 22, 195);
+        GATE.store(2 * round + 2, SeqCst);
+    }
+    end_thread()
+}
+
+/// What Wine needs for Windows programs.
+fn check_windows() -> ! {
+    static WORD: AtomicU64 = AtomicU64::new(11);
+    const ANONYMOUS: u64 = 0x22;
+    const FIXED: u64 = 0x10;
+    const WITHOUT_REPLACING: u64 = 0x10_0000;
+    const NO_MEMORY: i64 = -12;
+    set_gs(&WORD);
+    start(0, use_own_gs);
+    for round in 0..5 {
+        require(word_at_gs() == 11, 195);
+        GATE.store(2 * round + 1, SeqCst);
+        spin_until(&GATE, 2 * round + 2);
+    }
+    join(0);
+    require(word_at_gs() == 11, 195);
+
+    // The end of a Windows program's addresses.
+    let (last, size) = (0x7FFF_FE00_0000, 0x1FF_0000);
+    require(call(MMAP, [last, size, 0, ANONYMOUS | WITHOUT_REPLACING, u64::MAX, 0]) == last as i64, 196);
+    require(call(MUNMAP, [last, size, 0, 0, 0, 0]) == 0, 196);
+    // The kernel is somewhere here, and no program can put its own memory there.
+    let (low, size) = (0x1000_0000, 0xF000_0000);
+    require(call(MMAP, [low, size, 3, ANONYMOUS | FIXED | 0x4000, u64::MAX, 0]) < 0, 197);
+    require(call(MMAP, [low, size, 0, ANONYMOUS | FIXED, u64::MAX, 0]) == NO_MEMORY, 197);
+    require(call(MUNMAP, [low, size, 0, 0, 0, 0]) == 0, 198);
+    require(number(GETPID) != 0, 199);
+    exit(0)
+}
+
 /// Filters decide about the system calls of a program and of what it starts.
 fn check_restrictions() -> ! {
     const DENY: u32 = 0x0005_0000;
@@ -1985,6 +2041,7 @@ extern "sysv64" fn run(stack: *const u64) -> ! {
         b'S' => check_semaphores(),
         b'r' => check_restrictions(),
         b'v' => check_directories(),
+        b'W' => check_windows(),
         b'u' => {
             require(call(SETGROUPS, [0; 6]) == 0 && call(SETGID, [1000, 0, 0, 0, 0, 0]) == 0, 238);
             require(call(SETUID, [1000, 0, 0, 0, 0, 0]) == 0, 238);

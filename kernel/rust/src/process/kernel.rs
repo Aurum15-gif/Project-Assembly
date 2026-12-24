@@ -4,6 +4,7 @@ use super::fault::{self, Fault, SIGSEGV};
 use super::signal_frame::{information, places, SignalFrame, FRAME_SIZE};
 use super::*;
 use crate::syscall::mapping::Records;
+use crate::syscall::arch_prctl::{read_base, write_base, Base};
 use crate::syscall::poll::Look;
 use crate::syscall::crash_report;
 use crate::syscall::seccomp::{self, Verdict};
@@ -14,12 +15,12 @@ use crate::namespaces::{Network, NEW_IPC, NEW_MOUNTS, NEW_NETWORK, NEW_PROCESSES
 use crate::syscall::{credentials, event_files, fd_table, itimer, named_pipes, namespace, nr, robust_list, rseq, semaphores, sigaltstack, signal_state, terminal, umask, view, plan_query::{kernel_user_range_readable, kernel_user_range_writable}, set_tid_address};
 use core::arch::asm;
 use core::mem::size_of;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 const EAGAIN: i64 = -11;
 const EFAULT: i64 = -14;
 const EINTR: i64 = -4;
 const ETIMEDOUT: i64 = -110;
-const FS_BASE: u32 = 0xC000_0100;
 
 /// About ten milliseconds on the target. A process that keeps making system
 /// calls gives way to others after this long.
@@ -127,7 +128,7 @@ extern "C" {
 #[repr(C, align(64))]
 struct Registers {
     frame: IrqFrame,
-    fs_base: u64,
+    bases: Bases,
     floating_point: FloatingPoint,
     variables: [u8; THREAD_VARIABLES],
 }
@@ -226,22 +227,40 @@ fn load_floating_point(area: &FloatingPoint) {
     }
 }
 
-fn read_fs_base() -> u64 {
-    let (low, high): (u32, u32);
-    // SAFETY: this register exists on every x86-64 processor.
-    unsafe {
-        asm!("rdmsr", in("ecx") FS_BASE, out("eax") low, out("edx") high,
-            options(nomem, nostack, preserves_flags));
-    }
-    u64::from(high) << 32 | u64::from(low)
+/// Whether a program has used GS since the start. Until then, every thread has 0 there, and a
+/// change of threads takes no time for it.
+static IS_GS_USED: AtomicBool = AtomicBool::new(false);
+
+fn is_gs_used() -> bool {
+    // SAFETY: a flag that is only used atomically.
+    unsafe { &*address!(IS_GS_USED, *const AtomicBool) }.load(Ordering::Relaxed)
 }
 
-fn write_fs_base(value: u64) {
-    // SAFETY: the value was read from this register or checked by the caller
-    // to be a user address, so it is canonical. The kernel does not use FS.
+pub fn use_gs() {
+    // SAFETY: as above.
+    unsafe { &*address!(IS_GS_USED, *const AtomicBool) }.store(true, Ordering::Relaxed);
+}
+
+/// Where a thread finds its own data.
+#[derive(Clone, Copy)]
+pub struct Bases {
+    pub fs: u64,
+    pub gs: u64,
+}
+
+fn read_bases() -> Bases {
+    // SAFETY: this is kernel mode.
+    unsafe { Bases { fs: read_base(Base::Fs), gs: if is_gs_used() { read_base(Base::Gs) } else { 0 } } }
+}
+
+fn write_bases(bases: Bases) {
+    // SAFETY: this is kernel mode, and the values were read from these registers or checked by
+    // the caller to be user addresses.
     unsafe {
-        asm!("wrmsr", in("ecx") FS_BASE, in("eax") value as u32, in("edx") (value >> 32) as u32,
-            options(nostack, preserves_flags));
+        write_base(Base::Fs, bases.fs);
+        if is_gs_used() {
+            write_base(Base::Gs, bases.gs);
+        }
     }
 }
 
@@ -261,12 +280,12 @@ const _: () = assert!(fd_table::NOFILE_LIMIT * 2 <= PAGE as usize);
 
 /// Save the running thread as it will continue: with `frame`, and with its
 /// variables and floating-point registers as they are now.
-fn save(process: &Process, frame: &IrqFrame, fs_base: u64) {
+fn save(process: &Process, frame: &IrqFrame, bases: Bases) {
     // SAFETY: a whole frame that belongs to this thread alone, seen through
     // the direct map.
     let registers = unsafe { &mut *(memory::alias(process.registers) as *mut Registers) };
     registers.frame = *frame;
-    registers.fs_base = fs_base;
+    registers.bases = bases;
     save_floating_point(&mut registers.floating_point);
     save_variables(process);
     let (own, length) = thread_variables();
@@ -281,7 +300,7 @@ fn load(process: &Process, frame: &mut IrqFrame) {
             memory::alias(process.variables) as *const u8)
     };
     *frame = registers.frame;
-    write_fs_base(registers.fs_base);
+    write_bases(registers.bases);
     load_floating_point(&registers.floating_point);
     let (start, length) = variables();
     let (own, own_length) = thread_variables();
@@ -307,6 +326,7 @@ pub fn reset() {
     crate::syscall::locks::reset();
     semaphores::reset();
     request(Request::None);
+    write_bases(Bases { gs: 0, ..read_bases() });
 }
 
 /// The running process, or the one with this pid.
@@ -970,14 +990,14 @@ pub fn take_fault(frame: &mut IrqFrame, fault: &Fault) -> Option<Next> {
     Some(go_on(table, frame, Err(End { status: ending, alone: false }), false))
 }
 
-/// The registers with which a thread that is not running will go on, the base of its
-/// own variables, and the part of the floating-point registers that has a fixed form.
-pub fn saved_registers(thread: &Process) -> (&'static IrqFrame, u64, &'static [u8; 512]) {
+/// The registers with which a thread that is not running will go on, where it finds its
+/// own data, and the part of the floating-point registers that has a fixed form.
+pub fn saved_registers(thread: &Process) -> (&'static IrqFrame, Bases, &'static [u8; 512]) {
     // SAFETY: the frame of a thread that was parked, which `save` or `create` has
     // filled. It does not run before the system call in progress has ended.
     let registers = unsafe { &*(memory::alias(thread.registers) as *const Registers) };
     let floating_point = registers.floating_point.0.first_chunk().unwrap_or(&[0; 512]);
-    (&registers.frame, registers.fs_base, floating_point)
+    (&registers.frame, registers.bases, floating_point)
 }
 
 /// Let the running process go on in this state, or end it with this status,
@@ -1047,7 +1067,7 @@ fn go_on(
         let next = table.current();
         if next.thread != running.thread || !parked {
             if parked {
-                save(&running, frame, read_fs_base());
+                save(&running, frame, read_bases());
             }
             load(&next, frame);
         }
@@ -1484,7 +1504,10 @@ pub fn create(frame: &IrqFrame) -> i64 {
     if stack != 0 {
         start.rsp = stack;
     }
-    let fs_base = if flags & CLONE_SETTLS != 0 { tls } else { read_fs_base() };
+    let mut bases = read_bases();
+    if flags & CLONE_SETTLS != 0 {
+        bases.fs = tls;
+    }
     let clear_tid = if flags & CLONE_CHILD_CLEARTID != 0 { child_tid } else { 0 };
     let (variables, length) = thread_variables();
     let mut kept = [0u8; THREAD_VARIABLES];
@@ -1500,7 +1523,7 @@ pub fn create(frame: &IrqFrame) -> i64 {
             sigaltstack::reset();
             rseq::reset();
         }
-        save(&child, &start, fs_base);
+        save(&child, &start, bases);
         core::ptr::copy_nonoverlapping(kept.as_ptr(), variables, length);
     }
     namespaces::set_own(own_namespaces);

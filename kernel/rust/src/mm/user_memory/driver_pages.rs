@@ -83,7 +83,7 @@ impl<M: Memory> AddressSpace<'_, M> {
 
     /// The physical address of what the driver has at `address`.
     pub fn driver_physical(&self, address: u64) -> Option<u64> {
-        match self.slot(address) {
+        match self.any_slot(address) {
             Slot::Page(_, entry) if entry & PRESENT != 0 => Some(entry & FRAME | address % PAGE),
             _ => None,
         }
@@ -92,7 +92,7 @@ impl<M: Memory> AddressSpace<'_, M> {
     /// Take the pages from `start` on back. Their tables stay for the next ones.
     pub fn remove_driver_pages(&mut self, start: u64, count: u64) {
         for page in (0..count).map(|number| start + number * PAGE) {
-            if let Slot::Page(at, entry) = self.slot(page) {
+            if let Slot::Page(at, entry) = self.any_slot(page) {
                 if entry & PRESENT != 0 {
                     self.memory.write(at, 0);
                     self.memory.flush(page);
@@ -114,7 +114,7 @@ impl<M: Memory> AddressSpace<'_, M> {
         let wanted = count.checked_add(1)?.checked_mul(PAGE)?;
         let (mut first, mut at) = (start, start);
         while at < end {
-            let next = match self.slot(at) {
+            let next = match self.any_slot(at) {
                 Slot::Hole(size) => (at & !(size - 1)).saturating_add(size),
                 Slot::Page(_, 0) => at + PAGE,
                 _ => {
@@ -160,7 +160,7 @@ impl<M: Memory> AddressSpace<'_, M> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{pool, space};
+    use super::super::tests::{entry, pool, space, Space};
     use super::*;
 
     const START: u64 = 0xFFFF_FFFF_8000_0000;
@@ -182,7 +182,7 @@ mod tests {
         assert!(!space.is_unused(START));
         let code = first + 0x10_0000;
         assert!(space.add_driver_page(code, false, true).is_ok());
-        let flags = |space: &AddressSpace<'_, _>, page| space.entry(page) & !FRAME;
+        let flags = |space: &Space<'_>, page| entry(space, page) & !FRAME;
         assert_eq!(flags(&space, first), PRESENT | WRITE | NO_EXECUTE);
         assert_eq!(flags(&space, code), PRESENT);
 
@@ -201,9 +201,9 @@ mod tests {
         for page in [first, first + PAGE] {
             assert!(space.add_device_page(page, 0xA300_0000, 1 << 4).is_ok());
         }
-        assert_eq!(space.entry(first), 0xA300_0000 | PRESENT | WRITE | NO_EXECUTE | BORROWED | 1 << 4);
+        assert_eq!(entry(&space, first), 0xA300_0000 | PRESENT | WRITE | NO_EXECUTE | BORROWED | 1 << 4);
         space.remove_driver_pages(first, 1);
-        assert_eq!((space.entry(first), space.pool.free_count()), (0, free));
+        assert_eq!((entry(&space, first), space.pool.free_count()), (0, free));
 
         space.root = super::super::tests::ROOT;
         space.free_driver(root, START);
@@ -228,7 +228,7 @@ mod tests {
             assert_eq!(first % (4 * PAGE), 0);
             assert!((0..4).all(|page| frame(&space, group + page) == first + page * PAGE));
         }
-        assert_eq!(space.entry(start) & !FRAME, PRESENT | WRITE | NO_EXECUTE | 1 << 3);
+        assert_eq!(entry(&space, start) & !FRAME, PRESENT | WRITE | NO_EXECUTE | 1 << 3);
         assert_eq!(space.driver_physical(start + 5), Some(frame(&space, 0) + 5));
         assert_eq!(space.driver_physical(start + 11 * PAGE), None);
 

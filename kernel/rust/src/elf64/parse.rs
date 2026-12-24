@@ -22,8 +22,9 @@ use super::plan::{
     USER_ADDRESS_LIMIT, USER_MIN_ADDRESS,
 };
 
-/// Lowest page for a relocated `ET_DYN` image.
-pub const DYN_LOAD_BASE: u64 = 0x4000_0000;
+/// Lowest page for a relocated `ET_DYN` image. Windows programs need the addresses below
+/// 4 GiB, and Wine makes sure that it gets them.
+pub const DYN_LOAD_BASE: u64 = 0x5555_4000_0000;
 pub const MAX_PHDRS: u64 = 32;
 pub const MAX_INTERPRETER_BYTES: u64 = 4096;
 const OSABI_SYSV: u8 = 0;

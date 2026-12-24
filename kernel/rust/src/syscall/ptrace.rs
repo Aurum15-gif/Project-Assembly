@@ -19,7 +19,7 @@ pub type Registers = [u64; 27];
 
 /// The registers of a thread that is stopped in this state. Linux tells programs the
 /// number of the system call that the thread waits in, or -1.
-pub fn registers(frame: &IrqFrame, state: State, fs_base: u64) -> Registers {
+pub fn registers(frame: &IrqFrame, state: State, bases: [u64; 2]) -> Registers {
     /// The result while the call may still have to be made again.
     const NOT_DONE: u64 = -512i64 as u64;
     let (result, call) = match state {
@@ -30,7 +30,7 @@ pub fn registers(frame: &IrqFrame, state: State, fs_base: u64) -> Registers {
     [
         frame.r15, frame.r14, frame.r13, frame.r12, frame.rbp, frame.rbx, frame.r11, frame.r10, frame.r9, frame.r8,
         result, frame.rcx, frame.rdx, frame.rsi, frame.rdi, call, frame.rip, frame.cs, frame.rflags, frame.rsp,
-        frame.ss, fs_base, 0, 0, 0, 0, 0,
+        frame.ss, bases[0], bases[1], 0, 0, 0, 0,
     ]
 }
 
@@ -115,8 +115,8 @@ mod kernel {
                 give(&word, data, 8)
             }
             PEEK_USER | GET_REGISTERS | GET_FLOATING_POINT | GET_SET => {
-                let (frame, fs_base, floating_point) = processes::saved_registers(&stopped);
-                let registers = registers(frame, stopped.state, fs_base);
+                let (frame, bases, floating_point) = processes::saved_registers(&stopped);
+                let registers = registers(frame, stopped.state, [bases.fs, bases.gs]);
                 match request {
                     PEEK_USER => {
                         let place = usize::try_from(address / 8).ok().filter(|_| address % 8 == 0);
@@ -140,8 +140,9 @@ mod tests {
     fn a_thread_in_a_system_call_shows_which_one() {
         let frame = IrqFrame { rax: 202, rip: 5, rsp: 6, r15: 7, rdi: 8, ..IrqFrame::default() };
         let look = |state| {
-            let registers = registers(&frame, state, 9);
-            assert_eq!((registers[0], registers[14], registers[16], registers[19], registers[21]), (7, 8, 5, 6, 9));
+            let registers = registers(&frame, state, [9, 10]);
+            assert_eq!((registers[0], registers[14], registers[16], registers[19]), (7, 8, 5, 6));
+            assert_eq!(registers[21..23], [9, 10]);
             (registers[10] as i64, registers[15] as i64)
         };
         assert_eq!(look(State::Ready), (202, -1));

@@ -167,11 +167,19 @@ changes on to other views; the flags for that are accepted.
 
 | Range | Use |
 | --- | --- |
-| from `0x40000000` | a position-independent program, or the address in a fixed one |
+| below `0x7E000000`, 8 MiB | the kernel |
+| from `0x555540000000` | a position-independent program, or the address in a fixed one |
 | after the program | the heap that `brk` grows |
-| from `0x1000000000` | the interpreter |
+| from `0x7FFD00000000` | the interpreter |
 | below `0x7FFF00000000` | `mmap`, from the top down |
-| below `0x7FFFFFFFF000` | the stack, with an unmapped page below it |
+| below `0x7FFFF0000000` | the stack, with an unmapped page below it |
+
+Every process has the kernel at the address where the loader put it, because it lies at the same
+address as in physical memory. Programs cannot read it, and `mmap` with a fixed address, `munmap`,
+`mprotect` and `mremap` leave it alone: where it is, nothing can be mapped. All other addresses below
+`0x7FFFFFFFF000` are free for programs. Windows programs depend on some of them, such as
+`0x7FFE0000`, so Wine takes the addresses from `0x10000` to `0x68000000`, from `0x7F000000` to
+`0x7FFF0000` and from `0x7FFFFE000000` on before anything else.
 
 The first program has 256 KiB for its stack, and programs started by `execve` have 8
 MiB, as on Linux, or less if `RLIMIT_STACK` says so, but never less than 1 MiB. Only used
@@ -253,7 +261,7 @@ when a call returns to the program.
 
 `process.rs` holds the table of up to 1024 threads and processes and decides who runs;
 `process/kernel.rs` does the work on the machine. When another one goes on, the kernel
-saves the registers, floating-point state, FS base and the variables of the old one (the
+saves the registers, floating-point state, FS and GS bases and the variables of the old one (the
 `.bss.process_state` section) and loads those of the next one with its page tables.
 
 `fork` copies the page tables, and both processes use the same frames, read-only. A

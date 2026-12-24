@@ -29,7 +29,9 @@ There are three kinds:
   - all free memory in the upper half (the direct map), not executable, in
     2 MiB pages where possible,
   - the registers of devices, not cached.
-- One for **each process**, with the same kernel parts and the program's pages.
+- One for **each process**, with the program's pages, the kernel image and the direct map. The
+  screen, the firmware's tables and the registers of devices are not in it, because their addresses
+  belong to the program. Whoever needs them switches to the kernel's page tables.
 
 Rules for changes:
 

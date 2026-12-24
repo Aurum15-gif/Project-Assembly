@@ -143,8 +143,9 @@ they are mapped, also with `mremap`.
 
 The kernel dispatches `brk(2)`, derives the initial break from the validated ELF plan, grows the heap past its pre-mapped reserve page by page, zeroes newly exposed bytes, preserves the break on invalid requests, and resets per-process break state.
 
-The kernel handles `arch_prctl` FS-base validation, MSR access and unaligned
-`ARCH_GET_FS` output. The exit path restores the original FS base.
+`arch_prctl` sets and reads the FS base, through which Linux programs find a thread's own
+data, and the GS base, which Windows programs use. The exit path restores the original FS
+base.
 
 The kernel dispatches both `getgroups` and `setgroups`; it validates the count,
 CAP_SETGID, input range and all IDs before replacing the supplementary list.
@@ -515,11 +516,12 @@ Steam and Proton start programs in a container (`bwrap`), which sees other files
 of the system. That works ([docs/PROGRAMS.md](docs/PROGRAMS.md)), also with the container that
 Steam brings for its own window ("Steam Runtime 3c"). Its parts for 32-bit programs do not
 start, as the system has none. In it Steam checks its files and shows its sign-in window; it
-was tried by hand in QEMU, and is not part of a test yet. Missing: signing in, which was not
-tried, and Proton.
-Until its browser answers, Steam asks it for the same window again and again, and each time
-the browser makes a new 25 MB buffer in `/dev/shm`: 1.6 GB in QEMU, where 56 MB are enough on
-Linux.
+was tried by hand in QEMU, and is not part of a test yet. QEMU is so slow that Steam ends its
+browser and asks the next one for the window again and again.
+Wine, on which Proton is built, runs 64-bit Windows programs: it sets up its folders and shows its
+Minesweeper with the same picture as on Linux. That too was only tried by hand.
+Missing: signing in, which was not tried, 32-bit programs, which Steam needs to start any game, and
+Proton.
 
 **Test:** Steam starts and a Proton test game reaches its menu.
 
