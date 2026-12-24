@@ -1857,6 +1857,7 @@ pub mod kernel {
         // Programs get what the kernel's own uses leave.
         // SAFETY: forwarded caller contract.
         unsafe {
+            crate::boot_screen::log::kernel::keep_root(current_root());
             prepare_screen(allocator, alias_context);
             prepare_disk_cache(allocator, alias_context);
             prepare_disk_writer(allocator, alias_context);

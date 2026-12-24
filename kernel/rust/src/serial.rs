@@ -55,19 +55,20 @@ unsafe fn emit(io: &mut impl Uart, mut data: *const u8, mut count: Option<usize>
 }
 
 #[inline(always)]
-fn hex_line(io: &mut impl Uart, mut value: u64) {
-    for _ in 0..16 {
+fn hex_line(mut value: u64) -> [u8; 18] {
+    let mut line = *b"0000000000000000\r\n";
+    for place in line.iter_mut().take(16) {
         let digit = (value >> 60) as u8;
-        send(io, if digit < 10 { b'0' + digit } else { b'A' + digit - 10 });
+        *place = if digit < 10 { b'0' + digit } else { b'A' + digit - 10 };
         value <<= 4;
     }
-    send(io, b'\r');
-    send(io, b'\n');
+    line
 }
 
 #[cfg(target_os = "none")]
 pub(crate) mod hardware {
     use super::*;
+    use crate::boot_screen::log::kernel as log;
     use core::arch::naked_asm;
     use core::sync::atomic::{AtomicU8, Ordering};
 
@@ -141,6 +142,8 @@ pub(crate) mod hardware {
             // SAFETY: caller provides readable storage through the terminator.
             unsafe { emit(&mut Com1, data, None) };
         }
+        // SAFETY: as above.
+        unsafe { log::show(data, None) };
     }
 
     /// Terminal startup failure entry for `global_asm!` call and jump sites.
@@ -179,6 +182,8 @@ pub(crate) mod hardware {
             // SAFETY: caller guarantees the counted range is readable.
             unsafe { emit(&mut Com1, data, Some(count)) };
         }
+        // SAFETY: as above.
+        unsafe { log::show(data, Some(count)) };
     }
 
     /// # Safety
@@ -186,9 +191,9 @@ pub(crate) mod hardware {
     #[inline(never)]
     #[link_section = ".serial_hex"]
     pub unsafe extern "sysv64" fn arch_serial_write_hex64(value: u64) {
-        if ready_flag().load(Ordering::Acquire) == 1 {
-            hex_line(&mut Com1, value);
-        }
+        let line = hex_line(value);
+        // SAFETY: the line is readable.
+        unsafe { arch_serial_write_bytes(line.as_ptr(), line.len()) };
     }
 }
 
@@ -244,8 +249,8 @@ mod tests {
             emit(&mut io, text.as_ptr(), None);
             emit(&mut io, text.as_ptr(), Some(3));
             emit(&mut io, core::ptr::null(), Some(0));
+            emit(&mut io, hex_line(0x0123_4567_89ab_cdef).as_ptr(), Some(18));
         }
-        hex_line(&mut io, 0x0123_4567_89ab_cdef);
         let bytes: Vec<_> = io.writes.into_iter().map(|(port, b)| {
             assert_eq!(port, DATA);
             b

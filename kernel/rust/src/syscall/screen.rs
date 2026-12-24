@@ -882,6 +882,7 @@ pub mod kernel {
         }
 
         fn show(&mut self, part: Part) {
+            crate::boot_screen::log::kernel::stop();
             self.draw(|screen| {
                 for row in 0..u64::from(part.height) {
                     let from = screen.alias + part.from + row * u64::from(part.pitch);
@@ -909,6 +910,7 @@ pub mod kernel {
         }
 
         fn blank(&mut self) {
+            crate::boot_screen::log::kernel::stop();
             self.draw(|screen| {
                 for row in 0..u64::from(screen.height) {
                     // SAFETY: one row of the checked frame buffer.

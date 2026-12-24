@@ -55,7 +55,7 @@ unsafe extern "sysv64" fn kernel_entry() -> ! {
     )
 }
 
-use crate::boot_screen::kernel_draw_boot_screen;
+use crate::boot_screen::{kernel_draw_boot_screen, log::kernel as log};
 use crate::bus::nvme::kernel::kernel_storage_start;
 use crate::cpu::bsp_descriptors::kernel::arch_init_descriptors;
 use crate::cpu::cpuid::cpu_detect;
@@ -237,14 +237,16 @@ unsafe fn prepare_memory(boot: *const BootInfo) {
 /// Called once, by `kernel_entry`, with interrupts off, on the kernel's own
 /// stack and with its memory cleared. `boot` is the loader's block or null.
 unsafe extern "sysv64" fn kernel_start(boot: *const BootInfo) -> ! {
-    // SAFETY: forwarded caller contract.
-    unsafe { start_processor() };
     // SAFETY: the loader's block is readable while the firmware's page tables
     // are in use.
-    let Some(info) = (unsafe { boot.as_ref() }) else { halt() };
-    if !info.is_valid() {
-        halt();
+    let info = unsafe { boot.as_ref() }.filter(|info| info.is_valid());
+    if let Some(info) = info {
+        // SAFETY: they are, and the block is valid.
+        unsafe { log::start(info) };
     }
+    // SAFETY: forwarded caller contract.
+    unsafe { start_processor() };
+    let Some(info) = info else { halt() };
     let acpi = address!(acpi_info_record);
     // SAFETY: the block is valid, and the firmware's tables and page tables
     // stay in use until `kernel_root_start`.
@@ -252,7 +254,7 @@ unsafe extern "sysv64" fn kernel_start(boot: *const BootInfo) -> ! {
         check_firmware_tables(boot);
         prepare_memory(boot);
         kernel_firmware_tables_report(acpi as *const _, boot);
-        kernel_draw_boot_screen(addr_of!(info.framebuffer) as u64)
+        if log::is_on() { 0 } else { kernel_draw_boot_screen(addr_of!(info.framebuffer) as u64) }
     };
     if drawn != 0 {
         halt();
