@@ -20,6 +20,8 @@ const CAP_SYS_RESOURCE: u32 = 24;
 const EINVAL: i64 = -22;
 /// What programs expect a clock tick to be.
 const TICKS: u64 = 100;
+/// Shown in place of the path of a file whose name is gone.
+const DELETED: &[u8] = b"/ (deleted)";
 
 pub fn caller() -> (u32, u32) {
     let own = processes::running();
@@ -254,6 +256,11 @@ pub fn link_target(row: usize) -> Result<own_files::Target, i64> {
     }
 }
 
+/// The state of the descriptor that such a link is about.
+pub fn opened_state(row: usize) -> Option<u32> {
+    (what(row) == What::Descriptor).then(|| state_of(thread(row), descriptor(row)))
+}
+
 /// The text of such a link.
 pub(in crate::syscall) fn push_opened(row: usize, output: &mut Output) -> Result<(), i64> {
     may_look(row)?;
@@ -287,11 +294,15 @@ fn push_path(row: u64, output: &mut Output) {
     match getcwd::path_of(row, &mut path) {
         Some(path) => output.push(path),
         // Its name is gone.
-        None => output.push(b"/ (deleted)"),
+        None => output.push(DELETED),
     }
 }
 
 fn push_descriptor(state: u32, output: &mut Output) {
+    if view::is_private() && own_files::open_file(state).is_ok_and(|target| !matches!(target, own_files::Target::Unnamed(_))) {
+        let mut path = [0; getcwd::PATH_MAX];
+        return output.push(view::path_of_opened(state, &mut path).unwrap_or(DELETED));
+    }
     let mut line = <Line>::EMPTY;
     if let Some((row, _)) = event_files::system_file(state) {
         places::push(&mut line, Place::System(row));

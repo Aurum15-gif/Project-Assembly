@@ -13,7 +13,7 @@ use super::inotify;
 use super::proc_files;
 use super::places::{self, Place};
 use super::sound::Way;
-use super::{event_files, plan_query};
+use super::{event_files, own_files, plan_query};
 use crate::namespaces::{self, Network, NOBODY};
 use crate::pci_info::{PciGraphics, PciIdentity, PciRegisters};
 
@@ -793,8 +793,8 @@ pub(super) fn push_path(line: &mut Line, row: usize) {
     }
 }
 
-/// Follow a path from a row. `None` if it leads out of `/sys` and `/proc`.
-/// Nothing is found behind the links to open files.
+/// Follow a path from a row. `None` if it leads out of `/sys` and `/proc`, as those
+/// do that go on behind a link to an open file.
 fn walk(
     start: usize, path: &[u8], follow: bool, there: impl Fn(usize) -> bool,
 ) -> Option<Result<usize, i64>> {
@@ -837,7 +837,7 @@ fn walk_below(
         let Some(child) = child else { return Some(Err(ENOENT)) };
         row = match body(child) {
             Some(Body::Link(target)) if follow || slash || next.is_some() => target,
-            Some(Body::Opened) if slash || next.is_some() => return Some(Err(ENOENT)),
+            Some(Body::Opened) if slash || next.is_some() => return None,
             _ => child,
         };
     }
@@ -920,19 +920,35 @@ fn own_top() -> Option<usize> {
     }
 }
 
-/// How long the first part of a path is that leads out of `/sys` and `/proc`,
-/// from a directory in one of them to the root of the disk.
-pub fn way_out(row: usize, path: &[u8]) -> Option<usize> {
+/// The row of the disk to which the first part of a path leads from a directory in
+/// `/sys` or `/proc`, and the length of that part. The row is zero for the root.
+pub fn way_out(row: usize, path: &[u8]) -> Option<(u64, usize)> {
     let mut end = 0;
     for part in path.split(|&byte| byte == b'/') {
         end += part.len();
         match walk_below(own_top(), row, path.get(..end)?, true, is_there) {
-            None => return Some(end),
+            None => return Some((0, end)),
             Some(Err(_)) => return None,
+            Some(Ok(row)) if is_opened(row) && end < path.len() => {
+                return match proc_files::link_target(row) {
+                    Ok(own_files::Target::Disk(row)) => Some((row, end)),
+                    _ => None,
+                };
+            }
             Some(Ok(_)) => end += 1,
         }
     }
     None
+}
+
+/// The same for an absolute path that begins in one of the two.
+pub fn way_out_of_top(path: &[u8]) -> Option<(u64, usize)> {
+    if places::root() != Place::TOP || !matches!(path, [b'/', b'p' | b's' | b'/' | b'.', ..]) {
+        return None;
+    }
+    let (top, rest) = start(path)?;
+    let (row, length) = way_out(top, rest)?;
+    Some((row, path.len() - rest.len() + length))
 }
 
 /// The row that an absolute path names, as for `lookup`.
@@ -1380,7 +1396,8 @@ mod tests {
         assert_eq!(find(b"/proc/self/", false), own);
         assert_ne!(find(b"/proc/self", false), own);
         assert_eq!(find(b"/proc/net/../self/task/../maps", true), find(b"/proc/1/maps", true));
-        assert_eq!(find(b"/proc/thread-self/fd/3/", true), Some(Err(ENOENT)));
+        assert_eq!(find(b"/proc/thread-self/fd/3/", true), None);
+        assert_eq!(find(b"/proc/thread-self/fd/4/", true), Some(Err(ENOENT)));
         assert_eq!(find(b"/proc/self/comm/", true), Some(Err(ENOTDIR)));
         assert_eq!(find(b"/proc/../sys", true), None);
         assert_eq!(body(find(b"/proc/self/exe", true).unwrap().unwrap()), Some(Body::Opened));

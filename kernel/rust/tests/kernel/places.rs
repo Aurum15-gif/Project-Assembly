@@ -141,13 +141,52 @@ fn the_working_directory_can_be_one_that_is_not_on_the_disk() {
 }
 
 #[test]
+fn a_path_goes_on_behind_the_link_to_an_open_directory() {
+    const O_PATH: u64 = 0x200000;
+    let mount = jail();
+    let fd = mount.open("/jail", O_PATH | O_DIRECTORY);
+    let behind = |rest: &str| format!("/proc/self/fd/{fd}/{rest}");
+    assert_eq!(text(&mount, &behind("file")), Ok(b"inside".to_vec()));
+    assert_eq!(text(&mount, &behind("deep/..//../file")), Ok(b"outside".to_vec()));
+    assert_eq!(text(&mount, "/proc/self/root/jail/file"), Ok(b"inside".to_vec()));
+    calls!(mount;
+        0 => MKDIR(mount.text(&behind("new")), 0o755);
+        0 => LINK(mount.text(&behind("file")), mount.text(&behind("new/same")));
+        0 => RENAME(mount.text(&behind("new/same")), mount.text(&behind("other")));
+        0 => ACCESS(mount.text("/jail/other"), 0);
+        0 => UNLINK(mount.text(&behind("other")));
+        0 => CHDIR(mount.text(&behind("")));
+        ENOENT => ACCESS(mount.text(&behind("missing")), 0);
+        ENOENT => ACCESS(mount.text("/proc/self/fd/99/file"), 0);
+    );
+    assert_eq!(here(&mount), "/jail");
+    // What only the kernel makes up is there already too.
+    calls!(mount;
+        EEXIST => MKDIR(mount.text("/dev/input"), 0o755);
+        EEXIST => SYMLINK(mount.text("x"), mount.text("/dev/null"));
+        EEXIST => LINK(mount.text("/file"), mount.text("/proc/self"));
+        0 => STAT(mount.text("/dev/input/.."), mount.room(256));
+        0 => MKDIR(mount.text("/dev"), 0o755);
+        0 => MKDIR(mount.text("/proc"), 0o755);
+        EEXIST => MKDIR(mount.text("/proc"), 0o755);
+    );
+    // The same from a directory in there.
+    assert_eq!(enter(&mount, "/proc/self/fd"), 0);
+    assert_eq!(text(&mount, &format!("{fd}/file")), Ok(b"inside".to_vec()));
+    // A file has nothing behind it.
+    mount.call(nr::CLOSE, &[fd]);
+    assert_eq!(mount.open("/file", 0), fd);
+    assert_eq!(text(&mount, &behind("file")), Err(ENOTDIR));
+}
+
+#[test]
 fn a_root_without_files_hides_everything() {
     let mount = jail();
     assert_eq!((confine(&mount, "/proc/self/fdinfo"), enter(&mount, "/"), here(&mount)), (0, 0, "/".into()));
     for path in ["/file", "file", "../file", "/../..", "/proc", "/dev/null", "/jail/file", "../../../jail/file", "/sys"] {
         let expected = if path == "/../.." { 0 } else { ENOENT };
         assert_eq!(mount.call(nr::ACCESS, &[mount.text(path), 0]), expected, "{path}");
-        assert_eq!(mount.call(nr::MKDIR, &[mount.text(path), 0o755]), if expected == 0 { ENOENT } else { expected }, "{path}");
+        assert_eq!(mount.call(nr::MKDIR, &[mount.text(path), 0o755]), if expected == 0 { EEXIST } else { expected }, "{path}");
     }
     assert_eq!((enter(&mount, ".."), here(&mount)), (0, "/".into()));
 }

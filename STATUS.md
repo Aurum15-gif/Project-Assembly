@@ -383,8 +383,7 @@ them, so each is built with the first item that does:
   `getrusage`; `int3` as `SIGTRAP`.
 - **`/dev`, `/proc`, `/sys`:** in `/proc` ([docs/SYS.md](docs/SYS.md)) used processor
   time, `cgroup` and most of `sys`; `/sys` beyond the screen, the sound card
-  and input devices; paths that go on behind links such as `/proc/self/cwd`; `mount` for
-  all three; opening links and sockets with `O_PATH`.
+  and input devices; `mount` for all three.
 - **Limits:** those for memory, processor time, file sizes, locked memory, signals and the
   number of processes are kept, but nothing is refused because of them.
 - **Files:** extended attributes (no file has any).
@@ -509,8 +508,9 @@ Still missing: showing pictures with it, and NVIDIA's libraries for programs.
 ### 8. Steam and Proton
 
 Steam and Proton start programs in a container (`bwrap`), which sees other files than the rest
-of the system. That works ([docs/PROGRAMS.md](docs/PROGRAMS.md)). Missing: Steam and Proton
-themselves.
+of the system. That works ([docs/PROGRAMS.md](docs/PROGRAMS.md)), also with the container that
+Steam brings for its own window ("Steam Runtime 3c"). Its parts for 32-bit programs do not
+start, as the system has none. Missing: Steam and Proton themselves.
 
 **Test:** Steam starts and a Proton test game reaches its menu.
 

@@ -463,8 +463,10 @@ pub fn lookup(dirfd: i32, path: u64) -> Option<&'static Node> {
         // SAFETY: this byte was just checked, and system calls run one at a time.
         *slot = unsafe { (address as *const u8).read_volatile() };
         if *slot == 0 {
-            let node = find(bytes.get(..offset)?, base).filter(|node| node.is_there())?;
-            let on_disk = node.state == DIRECTORY && disk_file(b"/dev").is_some();
+            let path = bytes.get(..offset)?;
+            let node = find(path, base).filter(|node| node.is_there())?;
+            // The disk does not know the directories from which `..` leads back.
+            let on_disk = node.state == DIRECTORY && !path.ends_with(b"..") && disk_file(b"/dev").is_some();
             return (!on_disk).then_some(node);
         }
         if offset == 0 {

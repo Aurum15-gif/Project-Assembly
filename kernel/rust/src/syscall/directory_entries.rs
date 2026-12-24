@@ -1,8 +1,11 @@
 //! Argument decoding for the system calls that add, remove or move names,
 //! and for those that write the snapshot back.
 
-use super::{ext4_entries as entries, ext4_path::AT_FDCWD, ext4_user::synchronize, nr, sync, IrqFrame};
+use super::{
+    devices, ext4_entries as entries, ext4_path::AT_FDCWD, ext4_user::synchronize, nr, sync, system_files, IrqFrame,
+};
 
+const EEXIST: i64 = -17;
 const EINVAL: i64 = -22;
 const EOPNOTSUPP: i64 = -95;
 const AT_REMOVEDIR: u32 = 0x200;
@@ -23,10 +26,30 @@ fn rename_flags(flags: u32) -> Result<bool, i64> {
     }
 }
 
+/// Whether a path names something in `/dev`, `/sys` or `/proc`, which the disk does
+/// not know. These three can still be made on the disk.
+fn exists_elsewhere(dirfd: i32, path: u64) -> bool {
+    if let Some(node) = devices::lookup(dirfd, path) {
+        return !node.path().is_empty();
+    }
+    matches!(system_files::lookup(dirfd, path, false), Some(Ok(row)) if system_files::above(row).is_some())
+}
+
 /// Run one of the calls routed here by the dispatcher.
 pub(super) fn read_from_frame(frame: &IrqFrame) -> i64 {
     let (a, b, c, d) = (frame.rdi, frame.rsi, frame.rdx, frame.r10);
     let flags = frame.r8 as u32;
+    let new = match frame.rax {
+        nr::MKDIR => Some((AT_FDCWD, a)),
+        nr::MKDIRAT => Some((a as i32, b)),
+        nr::LINK | nr::SYMLINK => Some((AT_FDCWD, b)),
+        nr::LINKAT if flags & !(entries::AT_SYMLINK_FOLLOW | entries::AT_EMPTY_PATH) == 0 => Some((c as i32, d)),
+        nr::SYMLINKAT => Some((b as i32, c)),
+        _ => None,
+    };
+    if new.is_some_and(|(dirfd, path)| exists_elsewhere(dirfd, path)) {
+        return EEXIST;
+    }
     // SAFETY: syscall preflight pinned the process root, load plan,
     // descriptors and namespace, and the BSP runs one call at a time. Each
     // operation checks user addresses before it reads them.

@@ -50,7 +50,11 @@ if it is the last part of the path and holds an absolute path.
 This is looked up only after the disk did not find a path, so only paths that do
 not exist take longer: the disk is asked a second time.
 
-Descriptors opened with `O_PATH` exist for files and directories of the disk, for devices
+A path can go on behind a link to an open directory, as in `/proc/self/fd/5/name` or
+`/proc/self/root/name`, if that directory is on the disk and what follows does not lead to
+`/sys`, `/proc` or `/dev`.
+
+Descriptors opened with `O_PATH` exist for everything on the disk, for devices
 and for everything in `/sys` and `/proc`; they give no right to read.
 
 ## Programs and the computer in `/proc`

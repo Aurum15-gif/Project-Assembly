@@ -73,6 +73,8 @@ struct OpenRequest {
 enum ExistingNode {
     Regular,
     Directory,
+    /// A link or a socket, which `O_PATH` can name.
+    Named,
 }
 
 fn decode_request(
@@ -122,6 +124,7 @@ fn classify_existing_node(kind: u32, flags: u32) -> Result<ExistingNode, i64> {
     match kind {
         NODE_KIND_REGULAR => Ok(ExistingNode::Regular),
         NODE_KIND_DIRECTORY => Ok(ExistingNode::Directory),
+        NODE_KIND_SOCKET | NODE_KIND_SYMLINK if flags & O_PATH != 0 => Ok(ExistingNode::Named),
         NODE_KIND_SOCKET => Err(if flags & O_DIRECTORY != 0 { ERRNO_ENOTDIR } else { ERRNO_ENXIO }),
         NODE_KIND_SYMLINK => {
             if flags & O_DIRECTORY != 0 {
@@ -296,6 +299,7 @@ fn initialize_directory_record(number: usize, node: u64, flags: u32) -> Result<(
         write_record_u32(record, fd_table::EXT4_FD_REFS_OFFSET, 0);
         write_record_u32(record, fd_table::EXT4_FD_IN_USE_OFFSET, 1);
         write_record_u32(record, fd_table::EXT4_FD_FLAGS_OFFSET, directory_record_flags(flags));
+        write_record_u32(record, fd_table::EXT4_FD_MOUNT_OFFSET, super::view::last_mount(Some(node)));
     }
     Ok(())
 }
@@ -312,6 +316,7 @@ fn initialize_file_record(index: usize, node: u64, flags: u32) -> Result<(), i64
         write_record_u32(record, fd_table::EXT4_FD_REFS_OFFSET, 0);
         write_record_u32(record, fd_table::EXT4_FD_IN_USE_OFFSET, 1);
         write_record_u32(record, fd_table::EXT4_FD_FLAGS_OFFSET, file_record_flags(flags));
+        write_record_u32(record, fd_table::EXT4_FD_MOUNT_OFFSET, super::view::last_mount(Some(node)));
     }
     Ok(())
 }
@@ -408,8 +413,8 @@ fn open_regular(row_or_parent: u64, flags: u32, mode: u32, creating: bool) -> i6
     fd
 }
 
-/// Name an ordinary file, for which nobody needs a right to it.
-fn name_regular(row: u64, flags: u32) -> i64 {
+/// Name a file that is not a directory, for which nobody needs a right to it.
+fn name_file(row: u64, flags: u32) -> i64 {
     if flags & O_DIRECTORY != 0 {
         return ERRNO_ENOTDIR;
     }
@@ -422,7 +427,7 @@ fn name_regular(row: u64, flags: u32) -> i64 {
 }
 
 /// Whether a system call uses a descriptor in a way that is not possible if it
-/// only names an ordinary file (`O_PATH`).
+/// only names a file (`O_PATH`).
 pub(super) fn needs_open_file(frame: &IrqFrame) -> bool {
     use super::{fd_cloexec::{F_GETFD, F_SETFD}, fd_dup::{F_DUPFD, F_DUPFD_CLOEXEC}, nr};
     const MAP_ANONYMOUS: u64 = 0x20;
@@ -513,7 +518,8 @@ fn open_existing(row: u64, flags: u32, mode: u32) -> i64 {
     let kind = unsafe { core::ptr::read_unaligned(kind_address as *const u32) };
     match classify_existing_node(kind, flags) {
         Ok(ExistingNode::Directory) => open_directory(row, flags),
-        Ok(ExistingNode::Regular) if flags & O_PATH != 0 => name_regular(row, flags),
+        Ok(ExistingNode::Regular) if flags & O_PATH != 0 => name_file(row, flags),
+        Ok(ExistingNode::Named) => name_file(row, flags),
         Ok(ExistingNode::Regular) => open_regular(row, flags, mode, false),
         Err(error) => error,
     }
@@ -863,6 +869,9 @@ mod tests {
             classify_existing_node(NODE_KIND_SYMLINK, O_NOFOLLOW),
             Err(ERRNO_ELOOP)
         );
+        for kind in [NODE_KIND_SYMLINK, NODE_KIND_SOCKET] {
+            assert_eq!(classify_existing_node(kind, O_NOFOLLOW | O_PATH), Ok(ExistingNode::Named));
+        }
         assert_eq!(
             classify_existing_node(NODE_KIND_SYMLINK, O_NOFOLLOW | O_DIRECTORY),
             Err(ERRNO_ENOTDIR)

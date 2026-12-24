@@ -346,7 +346,13 @@ fn answer(frame: &IrqFrame) -> Option<Result<i64, i64>> {
         nr::MOUNT_SETATTR => require(c as u32 & !0x9900 == 0 && e >= 32, EINVAL)
             .and_then(|()| require(e <= PAGE_SIZE, E2BIG))
             .and_then(|()| readable(d, e))
-            .and_then(|()| Err(scan_user_path(b))),
+            .and_then(|()| {
+                if super::view::is_private() {
+                    super::view::set_attributes(a as i32, b, c as u32, d, e).map(|()| 0)
+                } else {
+                    Err(scan_user_path(b))
+                }
+            }),
         nr::STATMOUNT => require(d == 0, EINVAL).and_then(|()| mount_request(a)),
         nr::LISTMOUNT => require(d & !1 == 0, EINVAL).and_then(|()| mount_request(a)),
 

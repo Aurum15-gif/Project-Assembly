@@ -144,7 +144,7 @@ pub fn way_out(place: Place, path: &[u8]) -> Result<(u64, usize), i64> {
     let found = match place {
         Place::Disk(row) => Some((row, 0)),
         Place::System(row) if !system_files::is_directory(row) => return Err(ENOTDIR),
-        Place::System(row) => system_files::way_out(row, path).map(|length| (0, length)),
+        Place::System(row) => system_files::way_out(row, path),
         Place::Devices(number) => devices::way_out(number, path),
     };
     let (row, length) = found.ok_or(ENOENT)?;

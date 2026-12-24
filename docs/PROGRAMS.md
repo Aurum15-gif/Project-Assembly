@@ -135,7 +135,8 @@ more.
 
 - `mount` shows a file or directory at a second place (`MS_BIND`), moves a mount, changes its
   rules, or mounts a `tmpfs`, `proc` or `sysfs`. A `tmpfs` exists only in memory, among the
-  files that are not saved. Its only option is `mode`.
+  files that are not saved. Its only option is `mode`. `mount_setattr` changes the rules of
+  a mount and of those on it together.
 - `MS_RDONLY` is kept to. `nosuid`, `nodev` and `noexec` are only shown.
 - `umount2` takes a mount away, and with `MNT_DETACH` those on it too. `pivot_root` changes the
   root of all processes with the view that were at the old one.
@@ -143,9 +144,9 @@ more.
   weaker rules, as they may hide something.
 - What has something mounted on it cannot be removed or renamed (`EBUSY`).
 
-All views together have at most 512 mounts, and one ends with its last process. A file does not
-know through which mount it was opened: its rules and its path are those of the nearest mount
-above it. If two show the same directory, that is the outer one, or the later one if neither
+All views together have at most 512 mounts, and one ends with its last process. A descriptor
+knows through which mount its file was opened. The rules for a file, and the path of a working
+directory, are those of the nearest mount above it. If two show the same directory, that is the outer one, or the later one if neither
 is below the other. `mounts` and `mountinfo` in `/proc`
 are always about the process that reads them. `stat` and `statfs` do not tell mounts apart.
 Not supported: other file systems such as `devpts`, `mqueue` and `overlay` (`ENODEV`), and passing
