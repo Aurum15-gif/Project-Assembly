@@ -87,7 +87,6 @@ What is different or missing:
   plain growth are not supported.
 - There are no extended attributes, no ACLs and no `relatime`: every read sets the
   access time, but only in memory. It is saved together with another change of the file.
-- `O_PATH` does not work for links and sockets.
 - A file with contents in memory can have at most the 256 MiB that all files share.
   Files of `memfd_create` and in `/dev/shm` do not have this limit: their contents
   are not here ([PROGRAMS.md](PROGRAMS.md)).

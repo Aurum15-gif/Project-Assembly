@@ -150,6 +150,101 @@ fn a_file_system_in_memory_hides_what_is_below() {
     assert_eq!((read(&mount, "/tmp/old").as_deref(), read(&mount, "/tmp/a/new")), (Ok("old"), Err(ENOENT)));
 }
 
+/// `mount_setattr` with what to add, take away and pass on.
+fn set(mount: &Mount, dirfd: u64, path: &str, flags: u64, attributes: [u64; 4]) -> i64 {
+    let at = mount.room(40);
+    mount.write(at, &attributes.map(u64::to_le_bytes).concat());
+    mount.write(at + 32, &[0; 8]);
+    mount.call(nr::MOUNT_SETATTR, &[dirfd, mount.text(path), flags, at, 40])
+}
+
+#[test]
+fn rules_change_through_a_path_or_a_descriptor() {
+    const EMPTY_PATH: u64 = 0x1000;
+    const ALL_BELOW: u64 = 0x8000;
+    const O_PATH: u64 = 0x200000;
+    let mount = view();
+    assert_eq!(put(&mount, "/usr", "/box", "", BIND), 0);
+    assert_eq!(put(&mount, "/tmp", "/box/lib", "", BIND), 0);
+    let make_in = |path: &str| mount.call(nr::MKDIR, &[mount.text(path), 0o755]);
+    assert_eq!(set(&mount, HERE, "/box", 0, [READ_ONLY, 0, PRIVATE, 0]), 0);
+    assert_eq!((make_in("/box/a"), make_in("/box/lib/a")), (EROFS, 0));
+    let fd = mount.open("/box", O_PATH);
+    assert_eq!(set(&mount, fd, "", EMPTY_PATH | ALL_BELOW, [READ_ONLY | NO_DEVICES, 0, 0, 0]), 0);
+    assert_eq!((make_in("/box/a"), make_in("/box/lib/b")), (EROFS, EROFS));
+    assert_eq!(set(&mount, fd, "", EMPTY_PATH, [0, READ_ONLY, 0, 0]), 0);
+    assert_eq!((make_in("/box/a"), make_in("/box/lib/b")), (0, EROFS));
+    // The root at a second place is another mount than the root.
+    assert_eq!(put(&mount, "/", "/box", "", BIND | WITH_BELOW), 0);
+    let root = mount.open("/box", O_PATH);
+    assert_eq!(set(&mount, root, "", EMPTY_PATH, [READ_ONLY, 0, 0, 0]), 0);
+    assert_eq!((make_in("/c"), make_in("/word/c")), (0, ENOTDIR));
+    // A single file too.
+    assert_eq!(put(&mount, "/word", "/usr/lib/file", "", BIND), 0);
+    let file = mount.open("/usr/lib/file", O_PATH);
+    assert_eq!(set(&mount, file, "", EMPTY_PATH, [READ_ONLY, 0, 0, 0]), 0);
+    assert_eq!(mount.call(nr::OPEN, &[mount.text("/usr/lib/file"), 1]), EROFS);
+
+    let failures = [
+        (HERE, "/usr", 0, [READ_ONLY, 0, 0, 0], EINVAL), // Nothing is mounted there.
+        (HERE, "/none", 0, [READ_ONLY, 0, 0, 0], ENOENT),
+        (HERE, "", 0, [READ_ONLY, 0, 0, 0], ENOENT),
+        (99, "", EMPTY_PATH, [READ_ONLY, 0, 0, 0], EBADF),
+        (HERE, "/box", 0, [1 << 20, 0, 0, 0], EINVAL),
+        (HERE, "/box", 0, [0x10, 0, 0, 0], EINVAL),
+        (HERE, "/box", 0, [0, 0, PRIVATE | SLAVE, 0], EINVAL),
+    ];
+    for (dirfd, path, flags, attributes, error) in failures {
+        assert_eq!(set(&mount, dirfd, path, flags, attributes), error, "{path} {attributes:?}");
+    }
+}
+
+#[test]
+fn descriptors_name_what_is_mounted_and_where() {
+    const O_PATH: u64 = 0x200000;
+    let mount = view();
+    assert_eq!(put(&mount, "none", "/tmp", "tmpfs", 0), 0);
+    assert_eq!((make(&mount, "/tmp/lib"), make(&mount, "/tmp/dev")), (0, 0));
+    assert_eq!(enter(&mount, "/tmp/lib"), 0);
+    let put_here = |path: &str, flags| {
+        let fd = mount.open(path, O_PATH);
+        let done = put(&mount, &format!("/proc/self/fd/{fd}"), "/proc/self/cwd", "", flags);
+        mount.call(nr::CLOSE, &[fd]);
+        done
+    };
+    assert_eq!(put_here("/usr/lib", BIND | WITH_BELOW), 0);
+    assert_eq!(read(&mount, "/tmp/lib/file").as_deref(), Ok("library"));
+    // The working directory is still below what is mounted now.
+    assert_eq!(put_here("/box", BIND), 0);
+    assert_eq!(read(&mount, "/tmp/lib/file"), Err(ENOENT));
+    assert_eq!((enter(&mount, "/tmp/dev"), put_here("/dev", BIND | WITH_BELOW)), (0, 0));
+    assert!(mount.open("/tmp/dev/null", 1) > 2);
+}
+
+#[test]
+fn a_directory_inside_of_one_that_is_mounted_elsewhere_can_be_mounted_too() {
+    let mount = view();
+    assert_eq!(put(&mount, "none", "/tmp", "tmpfs", 0), 0);
+    let top = mount.open("/", 0x200000);
+    for path in ["usr", "usr/lib"] {
+        let from = mount.call(nr::OPENAT, &[top, mount.text(path), 0x200000]);
+        assert!(from > 0, "{path} {from}");
+        mount.call(nr::CLOSE, &[from as u64]);
+        let target = format!("/tmp/{path}");
+        if path == "usr" {
+            assert_eq!(make(&mount, &target), 0);
+        }
+        assert_eq!(put(&mount, path, &target, "", BIND | WITH_BELOW), 0, "{path}");
+    }
+    assert_eq!(read(&mount, "/tmp/usr/lib/file").as_deref(), Ok("library"));
+    // Descriptors of the same directory know which mount they are about.
+    let name = |path: &str| mount.call(nr::OPENAT, &[top, mount.text(path), 0x200000]) as u64;
+    let rules = [READ_ONLY, 0, 0, 0];
+    assert_eq!(set(&mount, name("usr"), "", 0x1000, rules), EINVAL);
+    assert_eq!(set(&mount, name("tmp/usr"), "", 0x1000, rules), 0);
+    assert_eq!(set(&mount, name("usr/../tmp/usr/lib"), ".", 0, rules), 0);
+}
+
 #[test]
 fn a_directory_can_be_at_two_places_with_different_rules() {
     let mount = view();

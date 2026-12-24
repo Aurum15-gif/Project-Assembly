@@ -113,6 +113,8 @@ pub const EVENTFD_SEMAPHORE_FLAG: u8 = 1;
 pub const EVENTFD_NONBLOCK_FLAG: u8 = 2;
 
 pub const EXT4_FD_FLAGS_OFFSET: usize = 16;
+/// The mount through which a program with its own view of the files opened it.
+pub const EXT4_FD_MOUNT_OFFSET: usize = 20;
 pub const PIPE_FLAGS_OFFSET: usize = 10;
 pub const PIPE_NONBLOCK_READ: u8 = 1;
 pub const PIPE_NONBLOCK_WRITE: u8 = 2;

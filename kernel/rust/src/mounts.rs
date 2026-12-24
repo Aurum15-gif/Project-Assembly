@@ -5,8 +5,8 @@
 //! wants its own view gets a copy of these as entries here, which it can change.
 //! `syscall::view` follows paths through them.
 //!
-//! No file knows through which mount it was found, only where it is. Its mount is
-//! the nearest one above it. If two mounts of a view show the same directory, the
+//! Only a descriptor knows through which mount its file was found. For the others, such
+//! as a working directory or the rules for a file, it is the nearest one above it. If two mounts of a view show the same directory, the
 //! outer one counts, or the later one if neither is below the other.
 
 use crate::syscall::places::Place;
@@ -47,6 +47,15 @@ pub struct Mount {
 
 impl Mount {
     const FREE: Self = Self { space: 0, number: 0, above: 0, flags: 0, covered: Place::TOP, root: Place::TOP, copy: 0 };
+
+    pub fn is_of(&self, space: u32) -> bool {
+        self.space == space
+    }
+
+    /// The locked rules that it would not have any more with these.
+    fn lost_rules(&self, rules: u32) -> u32 {
+        if self.flags & RULES_LOCKED != 0 { self.flags & RULES & !rules } else { 0 }
+    }
 }
 
 pub struct Table {
@@ -243,10 +252,30 @@ impl Table {
         self.keep(|mount| mount.space != 0);
     }
 
+    /// Add rules to a mount and take others away, and with `below` for those on it
+    /// too. Either all of them change or none.
+    pub fn change_rules(&mut self, top: u32, add: u32, take: u32, below: bool) -> Result<(), i64> {
+        for is_change in [false, true] {
+            for place in 0..self.used {
+                let Some(&mount) = self.all().get(place) else { break };
+                if mount.number != top && !(below && self.is_below(mount.number, top)) {
+                    continue;
+                }
+                let rules = mount.flags & !take | add;
+                if is_change {
+                    self.set_rules(mount.number, rules)?;
+                } else if mount.lost_rules(rules) != 0 {
+                    return Err(EPERM);
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Change the rules of a mount.
     pub fn set_rules(&mut self, number: u32, rules: u32) -> Result<(), i64> {
         let mount = self.all_mut().iter_mut().find(|mount| mount.number == number).ok_or(EINVAL)?;
-        if mount.flags & RULES_LOCKED != 0 && mount.flags & RULES & !rules != 0 {
+        if mount.lost_rules(rules) != 0 {
             return Err(EPERM);
         }
         mount.flags = mount.flags & !RULES | rules & RULES;
@@ -361,6 +390,22 @@ mod tests {
         // Nor see what a mount hides.
         assert_eq!(table.bind(disk, row(1), disk, row(5), false, is_inside), Err(EINVAL));
         assert_eq!(table.bind(disk, row(1), disk, row(5), true, is_inside), Ok(()));
+    }
+
+    #[test]
+    fn rules_change_for_all_mounts_or_none() {
+        let (mut table, disk, first, second) = table();
+        let rules = |table: &Table, space| table.of(space).map(|mount| mount.flags & RULES).collect::<Vec<_>>();
+        table.change_rules(first.number, NO_DEVICES, 0, false).unwrap();
+        assert_eq!(rules(&table, VIEW), [0, NO_DEVICES, READ_ONLY]);
+        table.change_rules(first.number, NO_EXECUTE, NO_DEVICES, true).unwrap();
+        assert_eq!(rules(&table, VIEW), [0, NO_EXECUTE, READ_ONLY | NO_EXECUTE]);
+        table.copy_view(VIEW, 8, true).unwrap();
+        let top = table.starting(8, disk.root).unwrap().number;
+        assert_eq!(table.change_rules(top, NO_SET_ID, READ_ONLY, true), Err(EPERM));
+        assert_eq!(rules(&table, 8), rules(&table, VIEW));
+        table.change_rules(second.number, 0, READ_ONLY, true).unwrap();
+        assert_eq!(rules(&table, VIEW), [0, NO_EXECUTE, NO_EXECUTE]);
     }
 
     #[test]

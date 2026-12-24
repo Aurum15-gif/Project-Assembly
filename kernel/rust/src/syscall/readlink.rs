@@ -28,8 +28,14 @@ use crate::fs::ext4_path;
 use crate::fs::ext4_stream::ext4_user_symlink_target;
 use crate::fs::ext4_times::ext4_snapshot_touch_atime;
 
-/// The link in `/sys` that `dirfd` names (`O_PATH`), if the path is empty.
-fn opened_link(path: u64, dirfd: i32) -> Option<usize> {
+/// A link that a descriptor names (`O_PATH`).
+enum Opened {
+    System(usize),
+    Disk(u64),
+}
+
+/// The link that `dirfd` names, if the path is empty.
+fn opened_link(path: u64, dirfd: i32) -> Option<Opened> {
     const TYPE: u32 = 0o170000;
     const LINK: u32 = 0o120000;
     if super::plan_query::kernel_user_range_readable(path, 1) == 0 {
@@ -40,8 +46,13 @@ fn opened_link(path: u64, dirfd: i32) -> Option<usize> {
         return None;
     }
     let state = super::fd_table::kernel_user_fd_state_impl(u64::from(dirfd as u32));
-    let (row, _) = super::event_files::system_file(state)?;
-    (super::system_files::mode(row) & TYPE == LINK).then_some(row)
+    if let Some((row, _)) = super::event_files::system_file(state) {
+        return (super::system_files::mode(row) & TYPE == LINK).then_some(Opened::System(row));
+    }
+    let row = super::access::row_from_state(state).ok()?;
+    // SAFETY: the descriptor holds a complete row.
+    let kind = unsafe { ((row + NODE_KIND_OFFSET) as *const u32).read_unaligned() };
+    (kind == KIND_SYMLINK).then_some(Opened::Disk(row))
 }
 
 /// Linux readlink/readlinkat implementation. The final component is not
@@ -60,8 +71,10 @@ fn readlink(path: u64, dirfd: i32, buffer: u64, count: u64) -> i64 {
     if super::devices::lookup(dirfd, path).is_some() {
         return EINVAL; // None of them is a link.
     }
-    if let Some(row) = opened_link(path, dirfd) {
-        return super::system_files::read_link(row, buffer, u64::from(requested));
+    match opened_link(path, dirfd) {
+        Some(Opened::System(row)) => return super::system_files::read_link(row, buffer, u64::from(requested)),
+        Some(Opened::Disk(row)) => return read_target(row, buffer, requested),
+        None => {}
     }
     if let Some(found) = super::system_files::lookup(dirfd, path, false) {
         return found.map_or_else(
@@ -74,7 +87,11 @@ fn readlink(path: u64, dirfd: i32, buffer: u64, count: u64) -> i64 {
         Ok(row) => row,
         Err(error) => return error,
     };
+    read_target(row, buffer, requested)
+}
 
+/// Copy what a link on the disk holds. The caller found or holds its row.
+fn read_target(row: u64, buffer: u64, requested: u32) -> i64 {
     let Some(kind_address) = row.checked_add(NODE_KIND_OFFSET) else {
         return EIO;
     };

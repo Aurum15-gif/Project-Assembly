@@ -167,6 +167,8 @@ struct File {
     nonblocking: bool,
     /// Grows with everything that happens to a timer.
     changes: u32,
+    /// The mount through which it was opened, if it has a path. See `view`.
+    mount: u32,
     kind: Kind,
 }
 
@@ -947,7 +949,7 @@ fn poll_input(now: Now) -> bool {
 }
 
 static mut TABLE: [File; FILES] =
-    [File { users: 0, nonblocking: false, changes: 0, kind: Kind::Free }; FILES];
+    [File { users: 0, nonblocking: false, changes: 0, mount: 0, kind: Kind::Free }; FILES];
 
 fn table() -> &'static mut [File; FILES] {
     // SAFETY: system calls run one at a time, and no caller keeps this
@@ -1136,7 +1138,16 @@ pub(super) fn set_nonblocking(state: u32, nonblocking: bool) {
     }
 }
 
+/// The mount through which a file was opened, or zero.
+pub(super) fn mount(state: u32) -> u32 {
+    if state & FD_EVENT_FILE == 0 { 0 } else { file(state).map_or(0, |file| file.mount) }
+}
+
 fn create(kind: Kind, flags: u32) -> i64 {
+    let mount = match kind {
+        Kind::System(_) | Kind::Directory(..) | Kind::Named(_) => super::view::last_mount(None),
+        _ => 0,
+    };
     const O_NONBLOCK: u32 = 0x800;
     const O_CLOEXEC: u32 = 0x80000;
     if flags & !(O_NONBLOCK | O_CLOEXEC) != 0 {
@@ -1154,7 +1165,7 @@ fn create(kind: Kind, flags: u32) -> i64 {
     let Some(index) = rows.find(is_free) else { return ENFILE };
     let state = FD_EVENT_FILE | FD_EVENTFD | fd_table::object_bits(index);
     if let Some(file) = file(state) {
-        *file = File { users: 1, nonblocking: flags & O_NONBLOCK != 0, changes: 0, kind };
+        *file = File { users: 1, nonblocking: flags & O_NONBLOCK != 0, changes: 0, mount, kind };
     }
     let close = if flags & O_CLOEXEC != 0 { !fd_table::FD_TYPE_MASK & 0xff } else { 0 };
     fd_table::kernel_user_fd_store_impl(fd, state | close);

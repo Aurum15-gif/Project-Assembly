@@ -298,6 +298,11 @@ $b pivot_root /base old && cd / || exit 5
 b=/old/bin/busybox
 $b mount -o bind /old/bin new/bin || exit 6
 $b mount -o remount,bind,ro none new/bin || exit 7
+# The same directory at two places: a descriptor knows which one it is.
+exec 3</old/bin 4</new/bin
+test "$($b readlink /old/proc/self/fd/3) $($b readlink /old/proc/self/fd/4)" = "/old/bin /new/bin" || exit 14
+test -x /old/proc/self/fd/4/busybox && ! $b touch /old/proc/self/fd/4/x 2>/old/dev/null || exit 15
+exec 3<&- 4<&-
 $b mount -o bind /old/dev new/dev || exit 8
 $b mount -t proc proc new/proc || exit 9
 $b mount -t sysfs sysfs new/sys || exit 10

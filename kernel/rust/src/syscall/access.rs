@@ -124,6 +124,27 @@ pub(super) fn descriptors(number: usize) -> u32 {
 
 /// The row of a file or directory of the disk that is open in any process.
 pub(super) fn row_from_state(state: u32) -> Result<u64, i64> {
+    let (record, node_offset) = record_from_state(state)?;
+    let Some(node_address) = record.checked_add(node_offset) else {
+        return Err(ERRNO_EIO);
+    };
+    let node = unsafe { read_u64(node_address) };
+    if node == 0 {
+        return Err(ERRNO_EIO);
+    }
+    Ok(node)
+}
+
+/// The number of the mount through which it was opened, or zero.
+pub(super) fn mount_from_state(state: u32) -> u32 {
+    record_from_state(state).map_or_else(|_| super::event_files::mount(state), |(record, _)| {
+        // SAFETY: the record of an open file has this word.
+        unsafe { read_u32(record + fd_table::EXT4_FD_MOUNT_OFFSET as u64) }
+    })
+}
+
+/// The record of an open file or directory, and where in it the row is.
+fn record_from_state(state: u32) -> Result<(u64, u64), i64> {
     let (index, node_offset) = fd_row_layout(state)?;
     if index >= fd_table::EXT4_FD_COUNT {
         return Err(ERRNO_EBADF);
@@ -139,14 +160,7 @@ pub(super) fn row_from_state(state: u32) -> Result<u64, i64> {
     if in_use != 1 {
         return Err(ERRNO_EBADF);
     }
-    let Some(node_address) = record.checked_add(node_offset) else {
-        return Err(ERRNO_EIO);
-    };
-    let node = unsafe { read_u64(node_address) };
-    if node == 0 {
-        return Err(ERRNO_EIO);
-    }
-    Ok(node)
+    Ok((record, node_offset))
 }
 
 #[inline]

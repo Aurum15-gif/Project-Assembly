@@ -428,7 +428,7 @@ fn push_abilities<const MOST: usize>(line: &mut Line<MOST>, bits: u32, names: &[
 #[cfg(target_os = "none")]
 use kernel as system;
 #[cfg(target_os = "none")]
-pub(super) use kernel::{inode, link_target, may_look_into, may_write, owner, permission, push_opened, read, write};
+pub(super) use kernel::{inode, link_target, may_look_into, may_write, opened_state, owner, permission, push_opened, read, write};
 
 #[cfg(target_os = "none")]
 mod kernel;
@@ -455,7 +455,10 @@ mod system {
 
 #[cfg(not(target_os = "none"))]
 mod host {
-    //! The tests in `tests/` read none of these files.
+    //! The tests in `tests/` read none of these files, but follow links.
+    use super::super::{fd_table, own_files, places};
+    use super::{descriptor, what, What};
+
     pub fn read(_: usize, _: &mut u64, _: u64, _: u64) -> i64 {
         -3
     }
@@ -480,8 +483,17 @@ mod host {
         (0, 0)
     }
 
-    pub fn link_target(_: usize) -> Result<super::super::own_files::Target, i64> {
-        Err(-2)
+    pub fn link_target(row: usize) -> Result<own_files::Target, i64> {
+        match what(row) {
+            What::Descriptor => own_files::open_file(fd_table::kernel_user_fd_state_impl(descriptor(row).into())),
+            What::Directory => places::current().target(),
+            What::Root => places::root().target(),
+            _ => Err(-2),
+        }
+    }
+
+    pub fn opened_state(row: usize) -> Option<u32> {
+        (what(row) == What::Descriptor).then(|| fd_table::kernel_user_fd_state_impl(descriptor(row).into()))
     }
 
     pub fn push_opened(_: usize, _: &mut super::super::system_files::Output) -> Result<(), i64> {
@@ -489,7 +501,7 @@ mod host {
     }
 }
 #[cfg(not(target_os = "none"))]
-pub(super) use host::{inode, link_target, may_write, owner, permission, push_opened, read, write};
+pub(super) use host::{inode, link_target, may_write, opened_state, owner, permission, push_opened, read, write};
 
 #[cfg(test)]
 mod tests {

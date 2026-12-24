@@ -6,7 +6,7 @@
 //! to a place where something may be mounted; `crate::mounts` tells what.
 
 use super::system_files::{self, Line, Output};
-use super::{credentials, devices, places::{self, Place}, plan_query::user_readable_span, proc_files};
+use super::{access, credentials, devices, fd_table, own_files, places::{self, Place}, plan_query::user_readable_span, proc_files};
 use crate::fs::ext4_lookup::{Stop, Stops, FLAG_FOLLOW_FINAL};
 use crate::fs::{ext4_entries, ext4_memory, ext4_path::{self, AT_FDCWD, PATH_MAX}};
 use crate::mm::user_memory::FileSet;
@@ -16,6 +16,7 @@ use crate::storage::{kernel_user_cwd_node, kernel_user_root_node};
 
 const EPERM: i64 = -1;
 const ENOENT: i64 = -2;
+const EBADF: i64 = -9;
 const EFAULT: i64 = -14;
 const ENODEV: i64 = -19;
 const ENOTDIR: i64 = -20;
@@ -158,6 +159,41 @@ fn see(place: Place) -> Found {
     }
 }
 
+/// The same for the file of a descriptor, which knows its mount.
+fn see_opened(state: u32) -> Result<Found, i64> {
+    let place = Place::of_target(own_files::open_file(state)?)?;
+    let mount = views().table.find(access::mount_from_state(state)).filter(|mount| mount.is_of(own()));
+    let place = whole(place);
+    Ok(match mount.filter(|mount| is_inside(place, mount.root)) {
+        Some(mount) => Found { mount: Some(mount), place },
+        None => see(place),
+    })
+}
+
+/// What a link in `/proc` to an open file or directory leads to.
+fn see_behind(link: usize) -> Result<Found, i64> {
+    let place = Place::of_target(proc_files::link_target(link)?)?;
+    proc_files::opened_state(link).map_or_else(|| Ok(see(place)), see_opened)
+}
+
+/// The number of the mount of what was just looked up for a descriptor. It is zero if
+/// that is not known, or if this is not that row of the disk.
+pub fn last_mount(row: Option<u64>) -> u32 {
+    if !is_private() {
+        return 0;
+    }
+    // SAFETY: as for `views`.
+    let last = unsafe { *address!(LAST, *const Last) };
+    let found = match last.found {
+        Ok(Found { place: Place::System(link), .. }) if last.is_known && system_files::is_opened(link) => see_behind(link),
+        found => found,
+    };
+    let is_it = |found: &Found| {
+        last.is_known && row.is_none_or(|row| whole(found.place) == whole(Place::Disk(row)))
+    };
+    found.ok().filter(is_it).and_then(|found| found.mount).map_or(0, |mount| mount.number)
+}
+
 fn own_root() -> Found {
     see(places::root())
 }
@@ -211,7 +247,7 @@ fn rest(path: &[u8; PATH_MAX], begin: usize) -> &[u8] {
 fn walk(path: &mut [u8; PATH_MAX], dirfd: i32, flags: u32) -> Result<Found, i64> {
     let mut at = match path.first() {
         Some(b'/') => own_root(),
-        _ => see(start(dirfd)?),
+        _ => start(dirfd)?,
     };
     let mut begin = 0;
     let mut stops = Stops { covered: &views().covered, tops: [0; 2], links: 0, reason: Stop::End, rest: 0 };
@@ -241,7 +277,7 @@ fn walk(path: &mut [u8; PATH_MAX], dirfd: i32, flags: u32) -> Result<Found, i64>
                 begin += part.len();
                 let child = system_files::step(row, part, !is_last || flags & FLAG_FOLLOW_FINAL != 0)?;
                 at = if system_files::is_opened(child) && !is_last {
-                    see(Place::of_target(proc_files::link_target(child)?)?)
+                    see_behind(child)?
                 } else {
                     cross(Found { place: Place::System(child), ..at })
                 };
@@ -282,11 +318,15 @@ fn walk(path: &mut [u8; PATH_MAX], dirfd: i32, flags: u32) -> Result<Found, i64>
 }
 
 /// Where a relative path starts.
-fn start(dirfd: i32) -> Result<Place, i64> {
-    if let Some(place) = places::made_up(dirfd) {
-        return Ok(place);
+fn start(dirfd: i32) -> Result<Found, i64> {
+    if dirfd == AT_FDCWD {
+        return Ok(see(places::current()));
     }
-    if dirfd == AT_FDCWD { Ok(places::current()) } else { ext4_path::directory_node(dirfd as u32).map(Place::Disk) }
+    if let Some(place) = places::made_up(dirfd) {
+        return Ok(see(place));
+    }
+    ext4_path::directory_node(dirfd as u32)?;
+    see_opened(fd_table::kernel_user_fd_state_impl(u64::from(dirfd as u32)))
 }
 
 /// The row of the disk that a path in kernel memory leads to in a private view.
@@ -308,6 +348,18 @@ fn find(dirfd: i32, address: u64, flags: u32) -> Result<Found, i64> {
     let found = unsafe { ext4_path::copy_path(address) }.and_then(|path| walk(path, dirfd, flags));
     *last = Last { is_known: true, dirfd, flags, path: address, found };
     found
+}
+
+/// The file or directory that a path names for a change of the mounts. A path through
+/// `/proc/self/fd` can end with a descriptor, which then stands for its file.
+fn find_file(dirfd: i32, address: u64, flags: u32) -> Result<Found, i64> {
+    let found = find(dirfd, address, flags)?;
+    match found.place {
+        Place::System(row) if flags & FLAG_FOLLOW_FINAL != 0 && system_files::is_opened(row) => {
+            see_behind(row)
+        }
+        _ => Ok(found),
+    }
 }
 
 /// What a path of the caller leads to in its private view.
@@ -453,7 +505,7 @@ fn mount(source: u64, target: u64, kind: u64, flags: u64, options: u64) -> Resul
     const MAGIC: u64 = 0xC0ED_0000;
     let flags = if flags & 0xFFFF_0000 == MAGIC { flags & 0xFFFF } else { flags };
     let rules = flags as u32 & mounts::RULES;
-    let at = find(AT_FDCWD, target, FLAG_FOLLOW_FINAL)?;
+    let at = cross(find_file(AT_FDCWD, target, FLAG_FOLLOW_FINAL)?);
     may_mount()?;
     let mount = at.mount.ok_or(EINVAL)?;
     let is_start = mount.root == at.place;
@@ -462,7 +514,7 @@ fn mount(source: u64, target: u64, kind: u64, flags: u64, options: u64) -> Resul
         return if is_start { table.set_rules(mount.number, rules) } else { Err(EINVAL) };
     }
     if flags & (BIND | MOVE) != 0 {
-        let from = find(AT_FDCWD, source, FLAG_FOLLOW_FINAL)?;
+        let from = find_file(AT_FDCWD, source, FLAG_FOLLOW_FINAL)?;
         let old = from.mount.ok_or(EINVAL)?;
         if is_directory(from.place) != is_directory(at.place) {
             return Err(ENOTDIR);
@@ -504,12 +556,62 @@ pub fn mount_call(source: u64, target: u64, kind: u64, flags: u64, options: u64)
     done.err().unwrap_or(0)
 }
 
+/// `mount_setattr` in a private view, with flags that are valid and an argument of
+/// `size` bytes that the caller may read.
+pub fn set_attributes(dirfd: i32, path: u64, flags: u32, argument: u64, size: u64) -> Result<(), i64> {
+    const E2BIG: i64 = -7;
+    const NO_FOLLOW: u32 = 0x100;
+    const EMPTY_PATH: u32 = 0x1000;
+    const WITH_BELOW: u32 = 0x8000;
+    /// How exactly the time of the last access is kept, which nothing here depends on.
+    const ACCESS_TIME: u64 = 0x70;
+    const NO_DIRECTORY_TIME: u64 = 0x80;
+    const KNOWN: u64 = mounts::RULES as u64 | ACCESS_TIME | NO_DIRECTORY_TIME;
+    // SAFETY: the caller's memory was checked for `size` bytes, which are at least 32.
+    let [add, take, spread, _users] = unsafe { (argument as *const [u64; 4]).read_unaligned() };
+    for byte in argument + 32..argument + size {
+        // SAFETY: as above.
+        if unsafe { (byte as *const u8).read_volatile() } != 0 {
+            return Err(E2BIG);
+        }
+    }
+    let time = (add & ACCESS_TIME, take & ACCESS_TIME);
+    let is_spread = matches!(spread, 0 | 0x2_0000 | 0x4_0000 | 0x8_0000 | 0x10_0000);
+    // A new time has to replace the old one as a whole.
+    if (add | take) & !KNOWN != 0 || !is_spread || !matches!(time, (0, 0) | (_, ACCESS_TIME)) {
+        return Err(EINVAL);
+    }
+    may_mount()?;
+    let is_empty = user_readable_span(path) != 0 && {
+        // SAFETY: just checked, and the caller's page tables are active.
+        (unsafe { (path as *const u8).read_volatile() }) == 0
+    };
+    let at = if flags & EMPTY_PATH != 0 && is_empty {
+        if dirfd == AT_FDCWD {
+            see(places::current())
+        } else {
+            let state = u64::try_from(dirfd).map_or(0, |fd| fd_table::kernel_user_fd_state_impl(fd));
+            if state == 0 {
+                return Err(EBADF);
+            }
+            see_opened(state)?
+        }
+    } else {
+        find_file(dirfd, path, if flags & NO_FOLLOW == 0 { FLAG_FOLLOW_FINAL } else { 0 })?
+    };
+    let mount = at.mount.filter(|mount| mount.root == at.place).ok_or(EINVAL)?;
+    let rules = |bits: u64| bits as u32 & mounts::RULES;
+    let done = views().table.change_rules(mount.number, rules(add), rules(take), flags & WITH_BELOW != 0);
+    changed();
+    done
+}
+
 /// `umount2`, with flags that are valid.
 pub fn unmount(target: u64, flags: u64) -> Result<(), i64> {
     const DETACH: u64 = 2;
     const NO_FOLLOW: u64 = 8;
     may_mount()?;
-    let at = find(AT_FDCWD, target, if flags & NO_FOLLOW == 0 { FLAG_FOLLOW_FINAL } else { 0 })?;
+    let at = find_file(AT_FDCWD, target, if flags & NO_FOLLOW == 0 { FLAG_FOLLOW_FINAL } else { 0 })?;
     // Of several on the same place it is the last one.
     let at = cross(at);
     let mount = at.mount.filter(|mount| mount.root == at.place).ok_or(EINVAL)?;
@@ -614,8 +716,18 @@ impl Backwards<'_> {
 /// The path of a place in the caller's view, and whether it is below its root.
 /// `None` if its name is gone.
 pub(super) fn path_of(place: Place, bytes: &mut [u8; PATH_MAX]) -> Option<(&[u8], bool)> {
+    path_to(see(place), bytes)
+}
+
+/// The path of an open file or directory.
+#[cfg(target_os = "none")]
+pub(super) fn path_of_opened(state: u32, bytes: &mut [u8; PATH_MAX]) -> Option<&[u8]> {
+    path_to(see_opened(state).ok()?, bytes).map(|(path, _)| path)
+}
+
+fn path_to(found: Found, bytes: &mut [u8; PATH_MAX]) -> Option<(&[u8], bool)> {
     let mut path = Backwards { bytes, start: PATH_MAX };
-    let is_inside = path.put_path(see(place))?;
+    let is_inside = path.put_path(found)?;
     let start = path.start;
     Some((bytes.get(start..)?, is_inside))
 }

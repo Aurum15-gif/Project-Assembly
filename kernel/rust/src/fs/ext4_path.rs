@@ -15,7 +15,7 @@ use crate::mm::user_memory::FileSet;
 use crate::storage::{ext4_namespace, kernel_user_ext4_files};
 use super::ext4_user::with_kernel_root;
 use crate::elf64::plan_query::user_readable_span;
-use crate::syscall::{fd_table, places::{self, Place}, view};
+use crate::syscall::{fd_table, places::{self, Place}, system_files, view};
 
 pub(crate) const AT_FDCWD: i32 = -100;
 pub(super) const PARENT: u32 = 2;
@@ -150,7 +150,10 @@ fn own_top() -> Option<u64> {
 /// directory that is not on the disk.
 fn start_directory(path: &[u8], dirfd: i32) -> Result<(u64, usize), i64> {
     if path.first() == Some(&b'/') {
-        return Ok((own_top().ok_or(ENOENT)?, 0));
+        return match system_files::way_out_of_top(path) {
+            Some((row, length)) if row != 0 => Ok((row, length)),
+            _ => Ok((own_top().ok_or(ENOENT)?, 0)),
+        };
     }
     if let Some(place) = places::made_up(dirfd) {
         return places::way_out(place, path);

@@ -164,6 +164,36 @@ fn a_link_has_an_owner_but_no_mode_of_its_own() {
 }
 
 #[test]
+fn a_link_can_be_opened_only_to_name_it() {
+    const O_PATH: u64 = 0x200000;
+    const O_NOFOLLOW: u64 = 0o400000;
+    const FROM_ROOT: u64 = -100i64 as u64;
+    let mount = with_link();
+    let (alias, empty, room) = (mount.text("/alias"), mount.text(""), mount.room(256));
+    refused!(mount;
+        -40 => OPEN(alias, O_NOFOLLOW);
+        ENOTDIR => OPEN(alias, O_PATH | O_NOFOLLOW | O_DIRECTORY);
+    );
+    let link = mount.open("/alias", O_PATH | O_NOFOLLOW);
+    calls!(mount;
+        5 => READLINKAT(link, empty, room, 100);
+        0 => NEWFSTATAT(link, empty, room + 100, AT_EMPTY_PATH);
+        EBADF => READ(link, room, 1);
+        ENOTDIR => OPENAT(link, mount.text("name"), 0);
+        ENOENT => READLINKAT(FROM_ROOT, empty, room, 100);
+    );
+    assert_eq!(mount.read(room, 5), b"child");
+    assert_eq!(mount.read(room + 100 + 24, 4), 0o120777u32.to_le_bytes());
+    // It stays as long as the descriptor.
+    calls!(mount;
+        0 => UNLINK(alias);
+        5 => READLINKAT(link, empty, room, 100);
+        0 => CLOSE(link);
+        ENOENT => READLINK(alias, room, 100);
+    );
+}
+
+#[test]
 fn wrong_arguments_change_no_attributes() {
     let mount = Mount::small();
     let (root, child) = (mount.open("/", O_DIRECTORY), mount.open("child", O_RDONLY));
