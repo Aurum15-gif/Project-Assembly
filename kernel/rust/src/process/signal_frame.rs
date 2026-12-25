@@ -143,7 +143,7 @@ impl SignalFrame {
 mod tests {
     use super::*;
 
-    const SENDER: Sender = Sender { code: -6, pid: 7, uid: 1000, status: 0 };
+    const SENDER: Sender = Sender { code: -6, pid: 7, uid: 1000, status: 0, is_timer: false };
 
     #[test]
     fn a_handler_returns_to_the_interrupted_registers() {

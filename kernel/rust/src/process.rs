@@ -10,6 +10,7 @@
 //! process has ended and was collected.
 
 use schedule::{Budget, Limits, Schedule};
+use signals::Records;
 use spaces::Spaces;
 use crate::mm::user_memory::Word;
 use crate::namespaces::{self, Kind, Namespaces};
@@ -26,6 +27,7 @@ const HEAD_START: u64 = 1 << 24;
 const EPERM: i64 = -1;
 pub const ESRCH: i64 = -3;
 const ECHILD: i64 = -10;
+const EAGAIN: i64 = -11;
 const EINVAL: i64 = -22;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -173,10 +175,10 @@ pub struct Process {
     pub top: u64,
     /// Processes with the same number share both, and the mask for new files.
     view: u32,
-    /// Signals for this thread alone.
-    own: Signals,
+    /// The signals that wait for this thread alone; signal 1 is bit 0. See `signals`.
+    own: u64,
     /// Signals for any thread of the process. Only the leader's are used.
-    shared: Signals,
+    shared: u64,
     /// The signal for the parent when this process ends, or zero.
     pub exit_signal: u32,
     /// Copies of the process's own variables, valid while others run: the
@@ -216,10 +218,12 @@ pub struct Sender {
     pub uid: u32,
     /// How a child ended, or the value that a program sends along.
     pub status: u64,
+    /// Whether it is a timer of the process, whose number is then in `pid`.
+    pub is_timer: bool,
 }
 
 impl Sender {
-    const NONE: Self = Self { code: 0, pid: 0, uid: 0, status: 0 };
+    const NONE: Self = Self { code: 0, pid: 0, uid: 0, status: 0, is_timer: false };
     /// The kernel itself.
     pub const KERNEL: Self = Self { code: 0x80, ..Self::NONE };
 
@@ -231,7 +235,13 @@ impl Sender {
             0x7f => (4, status >> 8),
             _ => (2, signal),
         };
-        Self { code, pid: process.pid, uid: process.real_user, status: status.into() }
+        Self { code, pid: process.pid, uid: process.real_user, status: status.into(), is_timer: false }
+    }
+
+    /// Whether a program sent it with a value, or a timer did.
+    fn has_value(&self) -> bool {
+        const SI_TKILL: i32 = -6;
+        self.code < 0 && self.code != SI_TKILL
     }
 
     /// The same with the numbers that the receiver knows, of the user and of the
@@ -248,47 +258,12 @@ pub const SIGCHLD: u32 = 17;
 /// The `wait4` status of a thread that was stopped with `SIGSTOP`.
 const STOPPED: u32 = 19 << 8 | 0x7f;
 
-/// Signals that were sent and not yet acted on.
-#[derive(Clone, Copy, Debug)]
-struct Signals {
-    /// Signal 1 is bit 0.
-    pending: u64,
-    /// Who sent the pending `SIGCHLD`, and the latest of the others.
-    senders: [Sender; 2],
-}
-
-impl Signals {
-    const NONE: Self = Self { pending: 0, senders: [Sender::NONE; 2] };
-
-    fn post(&mut self, signal: u32, sender: Sender) {
-        let Some(bit) = signal.checked_sub(1).and_then(|bit| 1u64.checked_shl(bit)) else { return };
-        // A signal that is already waiting is not sent twice.
-        if self.pending & bit == 0 {
-            self.pending |= bit;
-            let [child, other] = &mut self.senders;
-            *(if signal == SIGCHLD { child } else { other }) = sender;
-        }
-    }
-
-    /// Take the lowest waiting signal that is in `wanted`.
-    fn take(&mut self, wanted: u64) -> Option<(u32, Sender)> {
-        let ready = self.pending & wanted;
-        if ready == 0 {
-            return None;
-        }
-        self.pending &= !(ready & ready.wrapping_neg());
-        let signal = ready.trailing_zeros() + 1;
-        let [child, other] = self.senders;
-        Some((signal, if signal == SIGCHLD { child } else { other }))
-    }
-}
-
 impl Process {
     const NONE: Self = Self {
         state: State::Free, awaited: Awaited::Anything, time: 0, used: 0, used_by_all: 0, used_by_children: 0,
         schedule: Schedule { policy: 0, priority: 0, nice: 0, resets: false },
         lent: 0, limits: Limits { nice: [0; 2], priority: [0; 2] }, pid: 0, thread: 0, leader: 0, parent: 0, group: 0, session: 0, space: 0, group_space: 0, session_space: 0, root: 0, registers: 0,
-        variables: 0, records: 0, started: 0, directory: 0, top: 0, view: 0, own: Signals::NONE, shared: Signals::NONE,
+        variables: 0, records: 0, started: 0, directory: 0, top: 0, view: 0, own: 0, shared: 0,
         exit_signal: 0, blocked: 0, real_user: 0, saved_user: 0, forgets_children: false,
         namespaces: Namespaces::FIRST,
         serial: 0, filter: 0, no_new_privs: false, parent_signal: 0, takes_orphans: false, expendable: [0; 2], tracer: 0, held: Held::No,
@@ -312,7 +287,7 @@ impl Process {
 
     /// The signals that wait for the thread, and those for the whole process in its first entry.
     pub fn waiting_signals(&self) -> [u64; 2] {
-        [self.own.pending, self.shared.pending]
+        [self.own, self.shared]
     }
 
     /// Whether this entry stands for a whole process.
@@ -360,6 +335,7 @@ impl Selection {
 pub struct Table {
     processes: [Process; PROCESSES],
     spaces: Spaces,
+    records: Records,
     /// The entries from this one on have not been needed yet.
     used: usize,
     current: usize,
@@ -381,7 +357,7 @@ pub struct Table {
 impl Table {
     /// Unused until `reset`; all zero, so that it takes no room in the image.
     pub const EMPTY: Self =
-        Self { processes: [Process::NONE; PROCESSES], spaces: Spaces::NONE, used: 0, current: 0, level: 0, busy: 0, real_time: Budget::NEW, last_pid: 0, changes: 0, sent: 0, created: 0 };
+        Self { processes: [Process::NONE; PROCESSES], spaces: Spaces::NONE, records: Records::NONE, used: 0, current: 0, level: 0, busy: 0, real_time: Budget::NEW, last_pid: 0, changes: 0, sent: 0, created: 0 };
 
     /// Only the first process exists, and it is running.
     pub fn reset(&mut self) {
@@ -391,6 +367,7 @@ impl Table {
         (self.level, self.busy, self.real_time) = (0, 0, Budget::NEW);
         self.last_pid = INIT;
         self.spaces = Spaces::NONE;
+        self.records.clear();
         if let Some(first) = self.processes.first_mut() {
             *first = Process::FIRST;
         }
@@ -618,7 +595,7 @@ impl Table {
         (process.tracer, process.held) = (own.pid, Held::News);
         let sender = Sender { pid: thread, ..Sender::child(process, STOPPED) }.shown_to(&own, process.space, spaces);
         if let Some(leader) = self.leader(&own).and_then(|place| self.processes.get_mut(place)) {
-            leader.shared.post(SIGCHLD, sender);
+            leader.post(true, SIGCHLD, sender, &mut self.records);
         }
         self.sent = self.sent.wrapping_add(1);
         self.changes = self.changes.wrapping_add(1);
@@ -634,9 +611,9 @@ impl Table {
     /// Let a stopped thread go on, with this signal unless it is zero.
     pub fn detach(&mut self, thread: u32, signal: u32) -> Result<(), i64> {
         self.stopped(thread)?;
-        for process in self.used_mut().iter_mut().filter(|process| process.alive() && process.thread == thread) {
+        for process in self.processes.iter_mut().filter(|process| process.alive() && process.thread == thread) {
             (process.tracer, process.held) = (0, Held::No);
-            process.own.post(signal, Sender::KERNEL);
+            process.post(false, signal, Sender::KERNEL, &mut self.records);
         }
         self.sent = self.sent.wrapping_add(1);
         self.changes = self.changes.wrapping_add(1);
@@ -700,11 +677,13 @@ impl Table {
         } else {
             *process = Process::NONE;
         }
+        self.records.forget(removed.thread, false);
         Some(removed)
     }
 
     /// End the running thread; the others of its process go on.
     pub fn end_thread(&mut self, status: u32) {
+        self.records.forget(self.current().thread, false);
         if let Some(process) = self.current_mut() {
             if process.leads() {
                 process.state = State::Ended(status);
@@ -730,7 +709,7 @@ impl Table {
         if own.leads() {
             return;
         }
-        let (mut shared, mut used, mut used_by_children) = (Signals::NONE, 0, 0);
+        let (mut shared, mut used, mut used_by_children) = (0, 0, 0);
         for process in self.used_mut() {
             if process.leads() && process.pid == own.pid {
                 (shared, used, used_by_children) = (process.shared, process.used_by_all, process.used_by_children);
@@ -743,6 +722,8 @@ impl Table {
             process.used_by_all = used;
             process.used_by_children = used_by_children;
         }
+        self.records.forget(own.pid, false);
+        self.records.rename(own.thread, own.pid);
     }
 
     /// Remove a living thread, to clear the table when the first process has
@@ -777,6 +758,8 @@ impl Table {
         let ended = own.pid;
         self.return_memory();
         self.leave_zombie(status);
+        self.records.forget(own.thread, false);
+        self.records.forget(ended, true);
         self.end_space(&own);
         let parent = self.new_parent(&own);
         // Nobody looks into those that it has stopped any more.
@@ -805,10 +788,10 @@ impl Table {
         if orphan.parent_signal == 0 || !orphan.alive() {
             return;
         }
-        let sender = Sender { code: 0, pid: ended.pid, uid: ended.real_user, status: 0 };
+        let sender = Sender { code: 0, pid: ended.pid, uid: ended.real_user, status: 0, is_timer: false };
         let sender = sender.shown_to(orphan, ended.space, &self.spaces);
         if let Some(leader) = self.leader(orphan).and_then(|place| self.processes.get_mut(place)) {
-            leader.shared.post(orphan.parent_signal.into(), sender);
+            leader.post(true, orphan.parent_signal.into(), sender, &mut self.records);
         }
         self.sent = self.sent.wrapping_add(1);
     }
@@ -847,7 +830,8 @@ impl Table {
         for parent in self.processes.iter_mut().filter(|process| process.leads_living()) {
             if parent.pid == child.parent {
                 forget = parent.forgets_children && child.exit_signal == SIGCHLD;
-                parent.shared.post(child.exit_signal, Sender::child(&child, status).shown_to(parent, child.space, spaces));
+                let sender = Sender::child(&child, status).shown_to(parent, child.space, spaces);
+                parent.post(true, child.exit_signal, sender, &mut self.records);
             }
         }
         if let (true, Some(process)) = (forget, self.processes.get_mut(index)) {
@@ -884,12 +868,10 @@ impl Table {
             if spaces.protects(process, signal, space) {
                 continue;
             }
-            // Zero and less come from a program.
-            let sender = if sender.code <= 0 { sender.shown_to(process, space, spaces) } else { sender };
-            if one_thread {
-                process.own.post(signal, sender);
-            } else if process.leads_living() {
-                process.shared.post(signal, sender);
+            // Zero and less come from a program, except for timers.
+            let sender = if sender.code <= 0 && !sender.is_timer { sender.shown_to(process, space, spaces) } else { sender };
+            if (one_thread || process.leads_living()) && !process.post(!one_thread, signal, sender, &mut self.records) {
+                result = EAGAIN;
             }
         }
         self.changes = self.changes.wrapping_add(1);
@@ -900,7 +882,7 @@ impl Table {
     /// The signals that wait for this thread, blocked or not.
     fn signals_for(&self, thread: &Process) -> u64 {
         let leader = self.leader(thread).and_then(|place| self.processes.get(place));
-        thread.own.pending | leader.map_or(0, |leader| leader.shared.pending)
+        thread.own | leader.map_or(0, |leader| leader.shared)
     }
 
     /// The signals that wait for the running thread.
@@ -910,13 +892,12 @@ impl Table {
 
     /// Take a signal in `wanted` that waits for the running thread.
     pub fn take_signal(&mut self, wanted: u64) -> Option<(u32, Sender)> {
-        let process = self.current_mut()?;
-        let pid = process.pid;
-        if let Some(taken) = process.own.take(wanted) {
+        let own = self.current();
+        if let Some(taken) = self.processes.get_mut(self.current)?.take(false, wanted, &mut self.records) {
             return Some(taken);
         }
-        self.used_mut().iter_mut().find(|process| process.leads() && process.pid == pid)?
-            .shared.take(wanted)
+        let leader = self.leader(&own)?;
+        self.processes.get_mut(leader)?.take(true, wanted, &mut self.records)
     }
 
     /// Wake up to `count` threads that wait for one of these bits of a futex.
@@ -1275,6 +1256,7 @@ pub mod segments;
 pub mod load;
 pub mod inherit;
 pub mod schedule;
+mod signals;
 pub mod spaces;
 
 #[cfg(test)]
@@ -1659,7 +1641,7 @@ mod tests {
         assert_eq!(table.send(Selection::Group(3), 1, Sender::NONE, allowed), EPERM);
         // Everybody: not the first process, which is also the caller here.
         assert_eq!(table.send(Selection::Any, 1, Sender::NONE, allowed), 0);
-        let pending = |pid| table.find(pid).unwrap().shared.pending;
+        let pending = |pid| table.find(pid).unwrap().shared;
         assert_eq!((pending(1), pending(2), pending(3)), (0, 1, 0));
     }
 
@@ -1671,7 +1653,7 @@ mod tests {
         table.add_child(Process { exit_signal: 0, ..Process::NONE });
         run(&mut table, 3);
         table.end_current(9);
-        assert_eq!(table.find(2).unwrap().shared.pending, 0);
+        assert_eq!(table.find(2).unwrap().shared, 0);
         run(&mut table, 2);
         // The first process also hears of the ended orphan it gets.
         table.end_current(0x300);
@@ -1761,7 +1743,7 @@ mod tests {
         assert_eq!(state(&table, 3), None);
         table.detach(3, 12).unwrap();
         assert_eq!((state(&table, 3), table.stopped(3).err()), (Some(State::Ready), Some(ESRCH)));
-        assert_eq!(table.find_thread(3).unwrap().own.pending, 1 << 9 | 1 << 11);
+        assert_eq!(table.find_thread(3).unwrap().own, 1 << 9 | 1 << 11);
         table.attach(2).unwrap();
         table.send(Selection::Pid(2), 9, Sender::KERNEL, |_| true);
         assert_eq!(state(&table, 2), Some(State::Ready));

@@ -110,6 +110,53 @@ narrow_program:
     cmp dword ptr [ebp + 64], 4
     jne 9f
 
+    // timer_create, timer_settime, timer_gettime and timer_delete
+    inc edi
+    mov dword ptr [ebp + 64], 0
+    mov dword ptr [ebp + 32], 7
+    mov dword ptr [ebp + 36], 10
+    mov dword ptr [ebp + 40], 0
+    mov dword ptr [ebp + 44], 0
+    mov ebx, 1
+    lea ecx, [ebp + 32]
+    lea edx, [ebp + 48]
+    mov eax, 259
+    int 0x80
+    test eax, eax
+    jnz 9f
+    mov dword ptr [ebp + 16], 100
+    mov dword ptr [ebp + 20], 0
+    mov dword ptr [ebp + 24], 0
+    mov dword ptr [ebp + 28], 1000000
+    push esi
+    mov ebx, [ebp + 48]
+    xor ecx, ecx
+    lea edx, [ebp + 16]
+    xor esi, esi
+    mov eax, 260
+    int 0x80
+    pop esi
+    test eax, eax
+    jnz 9f
+3:
+    mov eax, 158
+    int 0x80
+    cmp dword ptr [ebp + 64], 10
+    jne 3b
+    lea ecx, [ebp + 16]
+    mov eax, 261
+    int 0x80
+    test eax, eax
+    jnz 9f
+    cmp dword ptr [ebp + 16], 100
+    jne 9f
+    cmp dword ptr [ebp + 24], 99
+    jne 9f
+    mov eax, 263
+    int 0x80
+    test eax, eax
+    jnz 9f
+
     // sigaction, whose handler finds another frame
     inc edi
     lea eax, [esi + PLAIN_HANDLER]

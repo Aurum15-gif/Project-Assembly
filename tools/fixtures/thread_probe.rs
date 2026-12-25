@@ -81,6 +81,12 @@ const SETUID: u64 = 105;
 const PRCTL: u64 = 157;
 const PTRACE: u64 = 101;
 const RT_SIGQUEUEINFO: u64 = 129;
+const RT_SIGTIMEDWAIT: u64 = 128;
+const TIMER_CREATE: u64 = 222;
+const TIMER_SETTIME: u64 = 223;
+const TIMER_GETTIME: u64 = 224;
+const TIMER_GETOVERRUN: u64 = 225;
+const TIMER_DELETE: u64 = 226;
 const RT_TGSIGQUEUEINFO: u64 = 297;
 const NANOSLEEP: u64 = 35;
 const PARENT_SIGNAL: u64 = 1;
@@ -1002,8 +1008,82 @@ extern "sysv64" fn note_signal(signal: u32) {
     NOTED.store(signal, SeqCst);
 }
 
+/// The timers of `timer_create`, and signals that wait with their values.
+fn check_timers() {
+    const MILLISECOND: u64 = 1_000_000;
+    let block = 1u64 << 39 | 1 << 40;
+    require(call(RT_SIGPROCMASK, [0, &raw const block as u64, 0, 8, 0, 0]) == 0, 202);
+    let own = call(GETTID, [0; 6]) as u64;
+    let create = |clock: u64, kind: u32, signal: u32, value: u64| {
+        let event = [value, u64::from(kind) << 32 | u64::from(signal), own, 0, 0, 0, 0, 0];
+        let mut timer = 77u32;
+        let result = call(TIMER_CREATE, [clock, event.as_ptr() as u64, &raw mut timer as u64, 0, 0, 0]);
+        // SAFETY: the kernel wrote behind the compiler's back.
+        if result == 0 { i64::from(unsafe { (&raw const timer).read_volatile() }) } else { result }
+    };
+    let set = |timer: i64, interval: u64, first: u64| {
+        let time = [0, interval, 0, first];
+        call(TIMER_SETTIME, [timer as u64, 0, time.as_ptr() as u64, 0, 0, 0])
+    };
+    // The next waiting signal: its number, the code, two numbers and the value.
+    let take = |milliseconds: u64| {
+        let (mut information, time) = ([0u32; 32], [0, milliseconds * MILLISECOND]);
+        let place = information.as_mut_ptr() as u64;
+        let result = call(RT_SIGTIMEDWAIT, [&raw const block as u64, place, time.as_ptr() as u64, 8, 0, 0]);
+        // SAFETY: as above.
+        let [_, _, code, _, first, second, low, high, ..] = unsafe { (&raw const information).read_volatile() };
+        (result, code as i32, first, second, u64::from(high) << 32 | u64::from(low))
+    };
+
+    let (one, other) = (create(1, 0, 40, 0x1_2345_6789), create(0, 4, 40, 5));
+    require(one >= 0 && other >= 0 && one != other, 203);
+    require(set(one, 5 * MILLISECOND, 5 * MILLISECOND) == 0 && set(other, 0, 10 * MILLISECOND) == 0, 204);
+    let time = [0u64, 40 * MILLISECOND];
+    require(call(NANOSLEEP, [time.as_ptr() as u64, 0, 0, 0, 0, 0]) == 0, 205);
+    // Those for the thread alone come first. Each keeps what is known about it.
+    require(take(0) == (40, -2, other as u32, 0, 5), 206);
+    let (signal, code, number, missed, value) = take(0);
+    require((signal, code, number, value) == (40, -2, one as u32, 0x1_2345_6789) && missed >= 6, 207);
+    require(call(TIMER_GETOVERRUN, [one as u64, 0, 0, 0, 0, 0]) == i64::from(missed), 208);
+    require(take(900).0 == 40, 209);
+    let mut left = [0u64; 4];
+    let mut get = |timer: i64| {
+        let result = call(TIMER_GETTIME, [timer as u64, left.as_mut_ptr() as u64, 0, 0, 0, 0]);
+        // SAFETY: as above.
+        (result, unsafe { (&raw const left).read_volatile() })
+    };
+    let (result, [_, interval, seconds, rest]) = get(one);
+    require(result == 0 && interval == 5 * MILLISECOND && seconds == 0 && rest <= interval, 210);
+    require(get(other) == (0, [0; 4]), 211);
+    // One that is gone takes its signal back.
+    require(call(NANOSLEEP, [time.as_ptr() as u64, 0, 0, 0, 0, 0]) == 0, 212);
+    require(call(TIMER_DELETE, [one as u64, 0, 0, 0, 0, 0]) == 0 && take(0).0 == -11, 213);
+    require(get(one).0 == -22 && call(TIMER_DELETE, [one as u64, 0, 0, 0, 0, 0]) == -22, 214);
+    require(create(1, 4 | 1, 40, 0) == -22 && create(1, 0, 65, 0) == -22 && create(4, 0, 40, 0) == -95, 215);
+
+    // Processor time passes only while the thread runs.
+    let used = create(3, 0, 41, 9);
+    require(used >= 0 && set(used, 0, 20 * MILLISECOND) == 0 && take(60).0 == -11, 216);
+    let mut turns = 0u64;
+    while take(0).0 != 41 {
+        (0..100_000).for_each(|_| core::hint::spin_loop());
+        turns += 1;
+    }
+    require(turns != 0 && call(TIMER_DELETE, [used as u64, 0, 0, 0, 0, 0]) == 0, 217);
+
+    // Signals of this kind wait as often as they were sent.
+    let process = call(GETPID, [0; 6]) as u64;
+    for value in [3u32, 4] {
+        let mut information = [0u32; 32];
+        (information[2], information[6]) = (-1i32 as u32, value);
+        require(call(RT_SIGQUEUEINFO, [process, 41, information.as_ptr() as u64, 0, 0, 0]) == 0, 218);
+    }
+    require(take(0).4 == 3 && take(0).4 == 4 && take(0).0 == -11, 219);
+}
+
 /// Timers interrupt a program that waits and one that only computes.
 fn check_alarm() -> ! {
+    check_timers();
     const MILLISECONDS: u64 = 1000;
     let action = [count_alarm as *const () as u64, SA_RESTORER, restorer as *const () as u64, 0];
     require(call(RT_SIGACTION, [14, action.as_ptr() as u64, 0, 8, 0, 0]) == 0, 181);

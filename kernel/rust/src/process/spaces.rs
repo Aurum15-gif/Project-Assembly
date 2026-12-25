@@ -156,7 +156,7 @@ impl Table {
         let spaces = &self.spaces;
         for process in self.processes.iter_mut().filter(|process| process.leads_living()) {
             if spaces.is_within(process.space, ended.space) {
-                process.shared.post(SIGKILL, Sender::KERNEL);
+                process.post(true, SIGKILL, Sender::KERNEL, &mut self.records);
             }
         }
         self.sent = self.sent.wrapping_add(1);
@@ -378,7 +378,7 @@ mod tests {
         table.current_mut().unwrap().parent_signal = 12;
         end(&mut table, 2);
         run(&mut table, 6);
-        assert_eq!(table.take_signal(u64::MAX), Some((12, Sender { code: 0, pid: 2, uid: 7, status: 0 })));
+        assert_eq!(table.take_signal(u64::MAX), Some((12, Sender { code: 0, pid: 2, uid: 7, status: 0, is_timer: false })));
         run(&mut table, 3);
         assert_eq!(table.pending_signals(), 0);
         end(&mut table, 3);
@@ -424,10 +424,10 @@ mod tests {
     #[test]
     fn only_from_outside_can_the_first_process_be_killed() {
         let mut table = with_space();
-        let sender = Sender { code: 0, pid: 3, uid: 0, status: 0 };
+        let sender = Sender { code: 0, pid: 3, uid: 0, status: 0, is_timer: false };
         // Everybody is who can be seen, without the first one.
         assert_eq!(table.send(Selection::Any, 15, sender, |_| true), 0);
-        let waits = |table: &Table, pid| table.find(pid).unwrap().shared.pending;
+        let waits = |table: &Table, pid| table.find(pid).unwrap().shared;
         assert_eq!([1, 2, 3, 4].map(|pid| waits(&table, pid) != 0), [false, false, false, true]);
         run(&mut table, 4);
         assert_eq!(table.take_signal(u64::MAX).map(|(signal, sender)| (signal, sender.pid)), Some((15, 1)));

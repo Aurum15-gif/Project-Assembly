@@ -318,7 +318,7 @@ pub(super) fn send(frame: &IrqFrame) -> Delivery {
         if code > 0 {
             // It speaks of a fault, for example, and not of a sender.
             let [pid, uid] = numbers;
-            kernel::send_signal_as(receivers, signal as u32, Sender { code, pid, uid, status: value })
+            kernel::send_signal_as(receivers, signal as u32, Sender { code, pid, uid, status: value, is_timer: false })
         } else {
             kernel::send_signal(receivers, signal as u32, code, value)
         }

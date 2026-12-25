@@ -195,7 +195,7 @@ pub fn old_state(new: &[u8; 512]) -> [u8; OLD_STATE as usize] {
 mod tests {
     use super::*;
 
-    const SENDER: Sender = Sender { code: 0, pid: 7, uid: 1000, status: 0 };
+    const SENDER: Sender = Sender { code: 0, pid: 7, uid: 1000, status: 0, is_timer: false };
 
     fn before() -> IrqFrame {
         IrqFrame {

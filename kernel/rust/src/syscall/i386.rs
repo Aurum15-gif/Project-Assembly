@@ -741,14 +741,23 @@ impl Call<'_> {
                 write(c, NARROW_LIST_HEAD)?;
                 Ok(0)
             }
-            325 | 411 => {
-                let new = if number == 325 { self.numbers::<4>(c)? } else { self.times::<2>(c)? };
-                let old = if number == 325 { self.output::<4>(d)? } else { (d, 0) };
+            260 | 409 if c == 0 => self.make(wide, [a, b, 0, 0, 0, 0]),
+            260 | 325 | 409 | 411 => {
+                let new = if matches!(number, 260 | 325) { self.numbers::<4>(c)? } else { self.times::<2>(c)? };
+                let old = if matches!(number, 260 | 325) { self.output::<4>(d)? } else { (d, 0) };
                 self.make(wide, [a, b, new, old.0, 0, 0])?;
                 self.give::<4>(old)?;
                 Ok(0)
             }
-            326 => {
+            259 => {
+                let mut event = 0;
+                if b != 0 {
+                    let [value, signal, kind, thread]: [u32; 4] = read(b)?;
+                    event = self.copy([value, 0, signal, kind, thread, 0])?;
+                }
+                self.make(wide, [a, event, c, 0, 0, 0])
+            }
+            261 | 326 => {
                 let left = self.output::<4>(b)?;
                 self.make(wide, [a, left.0, 0, 0, 0, 0])?;
                 self.give::<4>(left)?;

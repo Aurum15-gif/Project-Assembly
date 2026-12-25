@@ -16,7 +16,7 @@ use crate::fs::ext4_user::save_in_background;
 use crate::irq_frame::IrqFrame;
 use crate::mm::user_memory::{kernel as memory, FileSet, Outcome, PAGE};
 use crate::namespaces::{Network, NEW_IPC, NEW_MOUNTS, NEW_NETWORK, NEW_PROCESSES, NEW_USERS};
-use crate::syscall::{credentials, event_files, fd_table, getrusage, itimer, named_pipes, namespace, nr, robust_list, rseq, semaphores, shared_segments, sigaltstack, signal_state, terminal, umask, view, plan_query::{kernel_user_range_readable, kernel_user_range_writable}, set_tid_address};
+use crate::syscall::{credentials, event_files, fd_table, getrusage, itimer, named_pipes, namespace, nr, robust_list, rseq, semaphores, shared_segments, sigaltstack, signal_state, terminal, timers, umask, view, plan_query::{kernel_user_range_readable, kernel_user_range_writable}, set_tid_address};
 use core::arch::asm;
 use core::mem::size_of;
 use core::sync::atomic::{AtomicBool, Ordering};
@@ -96,6 +96,7 @@ pub unsafe fn replace_memory(root: u64) {
     let table = table();
     threads::end_others(table);
     table.lead_process();
+    timers::stop(table.current().pid);
     let old = match table.current().root {
         0 => first_root(),
         old => old,
@@ -380,6 +381,7 @@ pub fn reset() {
         first.started = time();
     }
     itimer::reset();
+    timers::reset();
     crate::syscall::locks::reset();
     semaphores::reset();
     shared_segments::reset();
@@ -823,7 +825,7 @@ pub fn pause() -> i64 {
 
 /// `kill` and its relatives, with the `si_code` that names the call and a value.
 pub fn send_signal(receivers: Selection, signal: u32, code: i32, status: u64) -> i64 {
-    let sender = Sender { code, pid: table().current().pid, uid: credentials::users()[0], status };
+    let sender = Sender { code, pid: table().current().pid, uid: credentials::users()[0], status, is_timer: false };
     send_signal_as(receivers, signal, sender)
 }
 
@@ -867,8 +869,23 @@ pub fn sent_signals() -> u32 {
 
 /// Take a waiting signal that is in `wanted`, with its `siginfo_t`.
 pub fn take_signal(wanted: u64) -> Option<(u32, [u32; 32])> {
-    let (signal, sender) = table().take_signal(wanted)?;
+    let (signal, sender) = take_from(table(), wanted)?;
     Some((signal, information(signal, sender)))
+}
+
+/// A timer that sent a signal goes on when the process takes it, and tells how often it
+/// has ended meanwhile.
+fn take_from(table: &mut Table, wanted: u64) -> Option<(u32, Sender)> {
+    let (signal, mut sender) = table.take_signal(wanted)?;
+    if sender.is_timer {
+        sender.uid = timers::taken(sender.pid);
+    }
+    Some((signal, sender))
+}
+
+/// Take back the signals of this timer.
+pub fn withdraw_signals(timer: u32) {
+    table().withdraw(timer);
 }
 
 /// What to do after a system call.
@@ -1166,6 +1183,7 @@ fn go_on(
         itimer::expire_used(|pid, signal| {
             table.send(Selection::Pid(pid), signal, Sender::KERNEL, |_| true);
         });
+        timers::expire_used(|due| send_from_timer(table, due));
         if let Ok(state) = &mut fate {
             if let Some(signal) = act_on_signals(table, frame, state) {
                 frame.rdi = 128 + u64::from(signal);
@@ -1265,12 +1283,21 @@ fn publish(process: &mut Process) {
     process.namespaces = namespaces::own();
 }
 
+/// Let a timer send its signal. Says whether someone gets it.
+fn send_from_timer(table: &mut Table, due: timers::Due) -> bool {
+    const SI_TIMER: i32 = -2;
+    let receiver = if due.thread == 0 { Selection::Pid(due.pid) } else { Selection::Thread(due.thread) };
+    let sender = Sender { code: SI_TIMER, pid: due.timer, uid: 0, status: due.value, is_timer: true };
+    table.send(receiver, due.signal, sender, |_| true) == 0
+}
+
 /// Characters like Ctrl-C signal the foreground group.
 fn send_kernel_signals(table: &mut Table) {
     const SIGALRM: u32 = 14;
     itimer::expire(|pid| {
         table.send(Selection::Pid(pid), SIGALRM, Sender::KERNEL, |_| true);
     });
+    timers::expire(|due| send_from_timer(table, due));
     let (group, mut signals) = terminal::take_signals();
     while signals != 0 {
         let signal = signals.trailing_zeros() + 1;
@@ -1294,7 +1321,7 @@ fn act_on_signals(table: &mut Table, frame: &mut IrqFrame, state: &mut State) ->
     loop {
         let own = table.current();
         let first = own.pid == INIT;
-        let (signal, sender) = table.take_signal(!signal_state::blocked())?;
+        let (signal, sender) = take_from(table, !signal_state::blocked())?;
         let action = match signal_state::response(signal) {
             signal_state::Response::Ignore => continue,
             // Nothing ends the first process but itself. That of a namespace can be
@@ -1622,6 +1649,7 @@ fn free_descriptors(process: &Process) {
 fn end(table: &mut Table, running: &Process, status: u32) {
     threads::end_others(table);
     itimer::stop(running.pid);
+    timers::stop(running.pid);
     semaphores::end(running.pid);
     // Other processes may share the memory of these locks.
     threads::give_up_locks(table, running);

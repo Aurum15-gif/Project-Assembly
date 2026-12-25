@@ -33,7 +33,7 @@ use crate::cpu::timekeeping::{kernel_boot_epoch_seconds, kernel_tsc_base, kernel
 
 /// The process or thread whose processor time a clock tells, and whether it is a thread.
 /// Zero means the running one. Other clocks have positive numbers.
-fn owner_of(clock: i32) -> Option<(u32, bool)> {
+pub(super) fn owner_of(clock: i32) -> Option<(u32, bool)> {
     const OF_THREAD: i32 = 4;
     // All time counts as the program's own, so three kinds of clocks tell the same. The
     // fourth would be a clock behind a file.

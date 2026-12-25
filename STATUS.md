@@ -293,6 +293,10 @@ about devices, and for questions and news about the network. The
 CPL3 `/init` probe checks separate and shared memory, a pipe wait and exit
 status collection. Resource usage is reported as zero.
 
+`timer_create` makes timers (at most 512 for all processes, `syscall/timers.rs`) for the usual clocks and for processor
+time. They send a signal with a value to the process or to one of its threads, and `timer_getoverrun` tells how often a timer
+ended before the program took its signal.
+
 `rt_sigpending` reports the blocked signals that wait for the caller.
 
 `clone` also creates threads, with the flags that `pthread_create` uses. They
@@ -320,8 +324,8 @@ restored. Waiting calls end with EINTR or start again (`SA_RESTART`).
 `rt_sigsuspend`, `ppoll` and `pselect6` use their own mask, and
 `rt_sigtimedwait` takes a signal without a handler. An ended child sends
 `SIGCHLD`; Ctrl-C, Ctrl-\ and window changes signal the foreground group and
-the end of a session leader sends `SIGHUP`. A process that makes no system
-calls is not interrupted, real-time signals do not queue, and nothing stops. Process reset clears the action table, mask
+the end of a session leader sends `SIGHUP`. Signals from 32 on wait as often as they were sent, each with its
+value (at most 1024 for all processes, `process/signals.rs`). Nothing stops. Process reset clears the action table, mask
 and alternate stack. The exit adapter restores a saved FS base, truncates the
 exit status to eight bits, and prepares the CPL0 IRET frame; the
 kernel-root exit trampoline performs the retained-root switch.
@@ -396,8 +400,7 @@ them, so each is built with the first item that does:
   user processes on the other processors. The whole system can
   have 2044 regular files and 256 directories open at once, but no more than
   about 2000 different ones, because it keeps 2048 files' metadata in memory.
-- **Signals and terminals:** stopping and continuing processes (job control),
-  `timer_create`.
+- **Signals and terminals:** stopping and continuing processes (job control).
 - **`/dev`, `/proc`, `/sys`:** in `/proc` ([docs/SYS.md](docs/SYS.md)) most of `sys`; `/sys` beyond the screen, the sound card
   and input devices; `mount` for all three.
 - **Limits:** those for memory, processor time, file sizes, locked memory, signals and the
