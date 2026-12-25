@@ -56,6 +56,8 @@ pub(super) struct File {
     pub writable: bool,
     /// It exists only in memory.
     pub in_memory: bool,
+    /// A shared mapping reads the pages from the disk when they are used.
+    pub is_read_later: bool,
 }
 
 /// As many as fit into the page with a process's `Records`.
@@ -74,7 +76,7 @@ const _: () = assert!(USER_END / PAGE <= 1 << FILE_MAPPING_START_BITS);
 const FILE_MAPPING_OFFSET_MASK: u64 = (1 << FILE_MAPPING_OFFSET_BITS) - 1;
 const FILE_MAPPING_FILE_MASK: u64 = (1 << FILE_MAPPING_FILE_BITS) - 1;
 const FILE_MAPPING_BEYOND_EOF: u64 = 1 << (FILE_MAPPING_META_BITS - 1);
-/// Added to the number of a file in memory whose mapping is shared.
+/// Added to the number of a file whose mapping is shared.
 const SHARED_FILE: u16 = 1 << (FILE_MAPPING_FILE_BITS - 1);
 const _: () = assert!(crate::mm::user_memory::MOST_FILES <= SHARED_FILE as usize);
 
@@ -196,7 +198,7 @@ impl FileMapping {
 }
 
 /// Which file each private file mapping came from, and each shared one of a file in
-/// memory. The table is best effort: a
+/// memory or that is read page by page. The table is best effort: a
 /// mapping that finds no room works, but it cannot grow, and `MADV_DONTNEED`
 /// keeps its contents.
 #[repr(C)]
@@ -214,6 +216,12 @@ impl FileMappings {
 
     fn used(&self) -> &[FileMapping] {
         self.entries.get(..usize::from(self.used)).unwrap_or(&self.entries)
+    }
+
+    /// Whether a mapping can be added, even if it splits another one.
+    #[cfg(target_os = "none")]
+    fn has_room(&self) -> bool {
+        self.entries.iter().filter(|slot| slot.end() == 0).count() > 2
     }
 
     fn push(&mut self, mapping: FileMapping) {
@@ -365,6 +373,12 @@ impl Records {
         for file in mappings.map(|mapping| mapping.node_index()).chain(self.program()) {
             found.add(file.into());
         }
+    }
+
+    /// The parts of a shared file that the process has mapped.
+    #[cfg(target_os = "none")]
+    pub fn shared_parts(&self, file: u16) -> impl Iterator<Item = (core::ops::Range<u64>, u64)> + '_ {
+        self.files.starts(move |other| other == file).map(|(_, part)| (part.start()..part.end(), part.offset()))
     }
 
     #[cfg(target_os = "none")]
@@ -530,6 +544,12 @@ fn mmap_tracked<M: Memory>(
         mappings.replace(start, end, origin);
         return result.map_or_else(errno, |()| start as i64);
     }
+    if let Some(file) = file.filter(|file| shared && file.is_read_later) {
+        let result = space.map_to_follow(start, end, access(protection), (file.node_index, offset / PAGE));
+        let origin = FileMapping::new(start, end, file.node_index | SHARED_FILE, offset).filter(|_| result.is_ok());
+        mappings.replace(start, end, origin);
+        return result.map_or_else(errno, |()| start as i64);
+    }
     if let Some(file) = file {
         if shared {
             let physical = match shared_backing(file.node, offset, size) {
@@ -675,6 +695,9 @@ fn mremap_tracked<M: Memory>(
     }
     let backing = mappings.covering(old, old_end);
     let no_write = space.is_write_protected(old_end - PAGE);
+    if new_size > old_size && backing.is_some_and(|file| file.is_shared() && !space.is_memory_file(file.node_index())) {
+        return ENOMEM;
+    }
     let kept = old_size.min(new_size);
 
     if !fixed && new_size <= old_size {
@@ -834,7 +857,7 @@ mod kernel {
             Some(way) => Device::Sound(way),
             None => Device::Pictures(event_files::pictures(state)?),
         };
-        let file = File { node: 0, node_index: 0, size: u64::MAX & !PAGE_MASK, readable: true, writable: true, in_memory: false };
+        let file = File { node: 0, node_index: 0, size: u64::MAX & !PAGE_MASK, readable: true, writable: true, in_memory: false, is_read_later: false };
         let shared = frame.r10 & MAP_TYPE == MAP_SHARED;
         Some((source, if shared { Ok(file) } else { Err(EINVAL) }))
     }
@@ -853,7 +876,7 @@ mod kernel {
             rdi: place.unwrap_or(0), rsi: size, rdx: PROT_READ | right(write, PROT_WRITE) | right(execute, PROT_EXEC),
             r10: MAP_SHARED | fixed, ..IrqFrame::default()
         };
-        let backing = File { node: 0, node_index: file, size, readable: true, writable: write, in_memory: true };
+        let backing = File { node: 0, node_index: file, size, readable: true, writable: write, in_memory: true, is_read_later: false };
         let arena = (word!(kernel_user_mmap_base), word!(kernel_user_mmap_limit));
         let mappings = &mut records.files;
         with_current(|space| {
@@ -919,7 +942,7 @@ mod kernel {
                 Place::Window(physical) => (0, 0, physical),
             };
             let in_memory = physical == 0;
-            let file = File { node: 0, node_index, size: offset + size, readable: true, writable: true, in_memory };
+            let file = File { node: 0, node_index, size: offset + size, readable: true, writable: true, in_memory, is_read_later: false };
             Ok((IrqFrame { r9: offset, ..*frame }, file, physical))
         }))
     }
@@ -949,10 +972,45 @@ mod kernel {
         Some(start)
     }
 
+    /// The file of the descriptor of an `mmap`. A shared mapping that can never write to it
+    /// reads it page by page, unless its contents are in memory anyway. For others they come
+    /// there, which can change mappings that exist already.
+    fn opened_file(frame: &IrqFrame, mappings: &FileMappings) -> Result<(u64, File), i64> {
+        use crate::syscall::ext4_user::{can_be_followed, ext4_user_materialize_row, seals};
+        use crate::syscall::seals::{FUTURE_WRITE, WRITE};
+        let (node, mut file) = read_ext4::mappable(frame.r8)?;
+        if frame.r10 & MAP_TYPE != MAP_SHARED {
+            return Ok((node, file));
+        }
+        // SAFETY: the descriptor pins the row for this call.
+        if unsafe { seals(node) } & (WRITE | FUTURE_WRITE) != 0 {
+            if frame.rdx & PROT_WRITE != 0 {
+                return Err(EPERM);
+            }
+            file.writable = false;
+        }
+        if file.in_memory {
+            return Ok((node, file));
+        }
+        // SAFETY: as above.
+        file.is_read_later = !file.writable && mappings.has_room() && unsafe { can_be_followed(node) };
+        if !file.is_read_later {
+            // SAFETY: as above.
+            match unsafe { ext4_user_materialize_row(node) } {
+                0 => {}
+                error => return Err(error),
+            }
+        }
+        Ok((node, file))
+    }
+
     fn change(frame: &IrqFrame, mappings: &mut FileMappings) -> i64 {
         if let Some(result) = map_from_driver(frame, mappings) {
             return result;
         }
+        let maps_file = frame.rax == nr::MMAP && frame.r10 & MAP_ANONYMOUS == 0;
+        let device = maps_file.then(|| device_file(frame)).flatten();
+        let opened = (maps_file && device.is_none()).then(|| opened_file(frame, mappings));
         with_current(|space| {
             if let Some(memory) = graphics_memory(frame) {
                 return match memory {
@@ -966,19 +1024,6 @@ mod kernel {
             }
             match frame.rax {
                 nr::MMAP => {
-                    let device = (frame.r10 & MAP_ANONYMOUS == 0).then(|| device_file(frame)).flatten();
-                    let mut opened = (frame.r10 & MAP_ANONYMOUS == 0 && device.is_none())
-                        .then(|| read_ext4::mappable(frame.r8));
-                    if let (Some(Ok((node, file))), MAP_SHARED) = (&mut opened, frame.r10 & MAP_TYPE) {
-                        use crate::syscall::seals::{FUTURE_WRITE, WRITE};
-                        // SAFETY: the descriptor pins the row for this call.
-                        if unsafe { crate::syscall::ext4_user::seals(*node) } & (WRITE | FUTURE_WRITE) != 0 {
-                            if frame.rdx & PROT_WRITE != 0 {
-                                return EPERM;
-                            }
-                            file.writable = false;
-                        }
-                    }
                     let node = match opened {
                         Some(Ok((node, _))) => node,
                         _ => 0,
@@ -1007,10 +1052,13 @@ mod kernel {
                             }
                         }
                         read_ext4::accessed(node);
-                        let in_memory = opened.as_ref().and_then(|result| result.as_ref().ok())
-                            .is_some_and(|(_, file)| file.in_memory);
-                        if frame.r10 & MAP_TYPE == MAP_SHARED && !in_memory {
-                            let status = read_ext4::mark_shared_mapping(node, writable);
+                        let file = opened.and_then(Result::ok).map(|(_, file)| file);
+                        if frame.r10 & MAP_TYPE == MAP_SHARED && !file.is_some_and(|file| file.in_memory) {
+                            let status = if file.is_some_and(|file| file.is_read_later) {
+                                read_ext4::mark_followed_mapping(node)
+                            } else {
+                                read_ext4::mark_shared_mapping(node, writable)
+                            };
                             if status != 0 {
                                 if let Some(size) = round_up(frame.rsi) {
                                     // Its pages have tables.
@@ -1045,7 +1093,7 @@ mod tests {
     const ARENA: (u64, u64) = (0x5000_0000_0000, 0x7000_0000_0000);
     const TOP: u64 = ARENA.1;
     const SHARED_DATA: u64 = 0x8000_0000;
-    const LIBRARY: File = File { node: 7, node_index: 7, size: 0x1804, readable: true, writable: false, in_memory: false };
+    const LIBRARY: File = File { node: 7, node_index: 7, size: 0x1804, readable: true, writable: false, in_memory: false, is_read_later: false };
 
     fn call(hint: u64, length: u64, protection: u64, flags: u64, offset: u64) -> IrqFrame {
         IrqFrame { rdi: hint, rsi: length, rdx: protection, r10: flags, r9: offset, ..IrqFrame::default() }
@@ -1176,6 +1224,28 @@ mod tests {
         assert_eq!(munmap(&mut space, at as u64, PAGE), 0);
         assert_eq!(space.pool.free_count(), free - 3);
         assert!(!space.pool.borrowed.is_mapped(SHARED_DATA + PAGE, SHARED_DATA + 2 * PAGE));
+    }
+
+    #[test]
+    fn shared_mappings_that_only_read_get_the_file_page_by_page() {
+        let mut pool = pool();
+        let mut space = space(&mut pool);
+        let mut mappings = FileMappings::EMPTY;
+        let file = File { is_read_later: true, ..LIBRARY };
+        let request = call(0, 2 * PAGE, 1, MAP_SHARED, 0);
+        let at = mmap_tracked(&mut space, &mut mappings, &request, ARENA, Some(Ok(file)), |_, _, _| unreachable!()) as u64;
+        assert!(space.memory.reads.is_empty() && space.accessible(at, 1, false));
+        assert_eq!(space.memory.reads, [(7, 0), (7, 1)]);
+        assert_eq!(mprotect(&mut space, at, PAGE, PROT_READ | PROT_WRITE), EACCES);
+        // It can move, but not grow.
+        let resize = |space: &mut _, mappings: &mut _, size| {
+            let frame = IrqFrame { rdi: at, rsi: 2 * PAGE, rdx: size, r10: MREMAP_MAYMOVE | MREMAP_FIXED, r8: LOWEST, ..IrqFrame::default() };
+            mremap_tracked(space, mappings, &frame, ARENA)
+        };
+        assert_eq!(resize(&mut space, &mut mappings, 3 * PAGE), ENOMEM);
+        assert_eq!(resize(&mut space, &mut mappings, 2 * PAGE), LOWEST as i64);
+        let moved = mappings.covering(LOWEST, LOWEST + 2 * PAGE).unwrap();
+        assert!(moved.is_shared() && moved.node_index() == 7);
     }
 
     #[test]

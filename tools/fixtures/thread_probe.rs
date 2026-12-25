@@ -572,6 +572,50 @@ fn check_shared_memory() -> ! {
     exit(0)
 }
 
+/// Programs map files on the disk that they can only read. That takes no memory for whole
+/// files, but the programs see when somebody changes them.
+fn follow_files() -> ! {
+    const SHARED: u64 = 1;
+    const SIZE: u64 = 200 << 20;
+    const LAST: usize = SIZE as usize - 1;
+    let open = |name: &core::ffi::CStr, how: u64| {
+        let fd = call(OPEN, [name.as_ptr() as u64, how, 0, 0, 0, 0]);
+        require(fd > 2, 40);
+        fd as u64
+    };
+    let map = |fd: u64| {
+        let start = call(MMAP, [0, SIZE, 1, SHARED, fd, 0]);
+        require(start > 0 && call(CLOSE, [fd, 0, 0, 0, 0, 0]) == 0, 41);
+        start as u64
+    };
+    // SAFETY: only for places in the mappings.
+    let byte = |start: u64, at: usize| unsafe { &*((start as usize + at) as *const core::sync::atomic::AtomicU8) }.load(SeqCst);
+    // The kernel's memory for files is smaller than both.
+    let [first, second] = [c"/tests/large1", c"/tests/large2"].map(|name| map(open(name, 0)));
+    require(byte(first, LAST) == b'1' && byte(second, LAST) == b'2' && byte(first, 0) == 0, 42);
+    require(call(10, [first, 4096, 3, 0, 0, 0]) == -13, 43);
+    let name = c"/tests/followed";
+    let small = call(MMAP, [0, 12288, 1, SHARED, open(name, 0), 0]) as u64;
+    require(byte(small, 0) == b'a', 44);
+    let child = call(FORK, [0; 6]);
+    if child == 0 {
+        while byte(small, 0) == b'a' {
+            number(SCHED_YIELD);
+        }
+        require(byte(small, 0) == b'b' && byte(small, 8192) == b'c', 45);
+        exit(0)
+    }
+    let writer = open(name, 2);
+    // What it writes can come from the same file.
+    require(call(PWRITE64, [writer, small + 4096, 1, 8192, 0, 0]) == 1 && byte(small, 8192) == b'a', 46);
+    require(call(PWRITE64, [writer, c"c".as_ptr() as u64, 1, 8192, 0, 0]) == 1, 46);
+    require(call(PWRITE64, [writer, c"b".as_ptr() as u64, 1, 0, 0, 0]) == 1, 46);
+    require(byte(small, 0) == b'b' && byte(small, 8192) == b'c' && byte(small, 4096) == b'a', 47);
+    let mut status = 1u32;
+    require(call(WAIT4, [child as u64, &raw mut status as u64, 0, 0, 0, 0]) == child && status == 0, 48);
+    exit(0)
+}
+
 /// A deleted file that is still mapped keeps its memory, and a child sees
 /// what its parent writes there. Compositors get window contents this way.
 fn share_deleted_file() -> ! {
@@ -2121,6 +2165,7 @@ extern "sysv64" fn run(stack: *const u64) -> ! {
         b'g' => share_deleted_file(),
         b'S' => check_semaphores(),
         b'M' => check_shared_memory(),
+        b'F' => follow_files(),
         b'r' => check_restrictions(),
         b'v' => check_directories(),
         b'W' => check_windows(),

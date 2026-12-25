@@ -106,7 +106,14 @@ switches back and only then writes to the program.
 ## Shared mappings
 
 `mmap(MAP_SHARED)` maps the contents in memory directly, so programs, `read` and `write`
-see the same bytes. It needs 4 KiB blocks and a range within the file, rounded up to a
+see the same bytes. If the file is open only for reading and its contents are not in memory,
+they do not go there as a whole: each page is read into the process's own memory when it is
+used, as for a private mapping. Programs map hundreds of megabytes of libraries in this way.
+As soon as somebody changes the file, or maps it for writing, its contents come into memory,
+and the kernel replaces the pages that such mappings have read before. That happens once, and
+not for each write.
+
+A mapping needs 4 KiB blocks and a range within the file, rounded up to a
 page. A file that is mapped can get longer and shorter. If it has to move to grow, the
 kernel changes the page tables of all processes that map it, one after the other, and stops
 as soon as it has found as many pages as were counted. That is seldom, because a moved file gets room to spare. A mapped file that gets shorter
@@ -114,7 +121,7 @@ keeps its room, and the pages behind its end show zeros instead of giving `SIGBU
 
 Stores through already-writable PTEs do not trap. A save therefore compares the pages of
 every file that is mapped writable with the disk, and writes the different ones.
-Read-only mappings pin the allocation but do not force writes.
+Read-only mappings pin contents that are in memory but do not force writes.
 
 ## Saving changes
 

@@ -11,7 +11,7 @@ pub(crate) use super::patience::Patience;
 use super::ext4_lookup::discover_missing_row;
 use super::ext4_rows::{
     dirty, ext4_read_original_range, mark_row, namespace_find, node, r32, r64, row_index, MAX_NODES,
-    PRIVATE_MAPPING_PIN, SHARED_MAPPING_PIN, SHARED_MAPPING_WRITABLE, NAMESPACE_BLOCK_SIZE,
+    FOLLOWED_MAPPING, PRIVATE_MAPPING_PIN, SHARED_MAPPING_PIN, SHARED_MAPPING_WRITABLE, NAMESPACE_BLOCK_SIZE,
     NAMESPACE_COUNT, NAMESPACE_NODES, NODE_SIZE, KIND_DIRECTORY,
 };
 use crate::storage::{ext4_namespace, ext4_snapshot_capacities};
@@ -64,7 +64,63 @@ pub unsafe extern "sysv64" fn ext4_user_materialize_row(row: u64) -> i64 {
     // SAFETY: the fill uses only the kernel-owned row, arena and I/O callbacks.
     let fill = || unsafe { with_kernel_root(|| ext4_materialize_row(row)) };
     // SAFETY: the caller uses no contents of other files.
-    unsafe { make_room(row, || Some(fill()).filter(|&status| status != ENOSPC)) }.unwrap_or(ENOSPC)
+    let status = unsafe { make_room(row, || Some(fill()).filter(|&status| status != ENOSPC)) }.unwrap_or(ENOSPC);
+    #[cfg(target_os = "none")]
+    if status == 0 {
+        // SAFETY: the row is published.
+        unsafe { show_contents(row) };
+    }
+    status
+}
+
+/// Let the mappings that read this file from the disk so far use its contents in memory.
+///
+/// # Safety
+/// As for `is_mapped`.
+#[cfg(target_os = "none")]
+unsafe fn show_contents(row: u64) {
+    let nodes = address!(ext4_namespace, *const u8) as u64 + NAMESPACE_NODES;
+    let Some(index) = row_index(nodes, row) else { return };
+    let pins = address!(EXT4_SHARED_MAPPING_PINS, *mut u8);
+    // SAFETY: row_index bounds the index of the per-row pin table.
+    unsafe {
+        let pin = pins.add(index);
+        let flags = pin.read_volatile();
+        if flags & FOLLOWED_MAPPING != 0 {
+            crate::process::kernel::show_contents(index as u16);
+            if !crate::process::kernel::maps_file_of(index as u16) {
+                pin.write_volatile(flags & !FOLLOWED_MAPPING);
+            }
+        }
+    }
+}
+
+/// Whether a shared mapping of this file can read its pages from the disk one by one.
+///
+/// # Safety
+/// The row is published.
+#[cfg(target_os = "none")]
+pub(crate) unsafe fn can_be_followed(row: u64) -> bool {
+    let namespace = address!(ext4_namespace, *const u8) as u64;
+    // SAFETY: the header of the live namespace, and the caller's contract.
+    unsafe { r64(row + node::DATA) == 0 && r32(namespace + NAMESPACE_BLOCK_SIZE) == 4096 }
+}
+
+/// The frame with this page of a file, if its contents are in memory.
+#[cfg(target_os = "none")]
+pub(crate) fn contents_frame(file: u16, page: u64) -> Option<u64> {
+    const PAGE: u64 = 4096;
+    let row = mapping_row(file)?;
+    // SAFETY: `mapping_row` has checked the row, whose index bounds that of its capacity.
+    unsafe {
+        let data = r64(row + node::DATA);
+        let reserved = address!(ext4_snapshot_capacities, *const u32).add(file.into()).read();
+        let end = u64::from(r32(row + node::SIZE).max(reserved)).next_multiple_of(PAGE);
+        if data == 0 || page >= end / PAGE || !has_backing(row) {
+            return None;
+        }
+        crate::mm::user_memory::kernel::physical(data + page * PAGE).filter(|frame| frame % PAGE == 0)
+    }
 }
 
 /// Resolve a regular file's page-aligned snapshot range to its physical frames.
@@ -384,6 +440,23 @@ pub unsafe extern "sysv64" fn ext4_user_mark_private_mapping(row: u64) -> i64 {
     unsafe {
         let slot = pins.add(index);
         slot.write_volatile(slot.read_volatile() | PRIVATE_MAPPING_PIN);
+    }
+    0
+}
+
+/// Pin a row for a shared mapping that reads the file from the disk.
+///
+/// # Safety
+/// As for `ext4_user_mark_private_mapping`.
+#[cfg(target_os = "none")]
+pub(crate) unsafe fn mark_followed_mapping(row: u64) -> i64 {
+    let nodes = address!(ext4_namespace, *const u8) as u64 + NAMESPACE_NODES;
+    let Some(index) = row_index(nodes, row) else { return -5 };
+    let pins = address!(EXT4_SHARED_MAPPING_PINS, *mut u8);
+    // SAFETY: row_index bounds the index to the fixed per-row pin table.
+    unsafe {
+        let pin = pins.add(index);
+        pin.write_volatile(pin.read_volatile() | SHARED_MAPPING_PIN | PRIVATE_MAPPING_PIN | FOLLOWED_MAPPING);
     }
     0
 }

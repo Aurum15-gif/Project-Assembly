@@ -401,6 +401,18 @@ pub fn move_mappings(old: core::ops::Range<u64>, new: u64) {
     memory::move_borrowed(old, new, roots);
 }
 
+/// The contents of a file on the disk are in memory as a whole now, and the shared mappings
+/// that read it from there follow.
+pub fn show_contents(file: u16) {
+    let first = first_root();
+    for process in (0..PROCESSES).filter_map(|place| table().entry(place)).filter(|process| process.alive()) {
+        let root = if process.root == 0 { first } else { process.root };
+        for (part, from) in records_of(&process).into_iter().flat_map(|records| records.shared_parts(file)) {
+            memory::show_contents(root, part, (file, from / PAGE));
+        }
+    }
+}
+
 /// Whether any living process runs the program in this file or has private
 /// mappings of it, or shared ones of a file in memory.
 pub fn maps_file_of(node_index: u16) -> bool {

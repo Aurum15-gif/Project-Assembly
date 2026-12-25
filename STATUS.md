@@ -136,7 +136,8 @@ rights. Private file mappings keep their inode and offset across descriptor
 closure and fork; they can grow or move with `mremap`, and `MADV_DONTNEED`
 reloads the original file bytes. A page gets its memory when it is first used, and private file pages are
 read then. `MAP_SHARED` mappings alias ext4 snapshot frames for coherent I/O and
-writeback, also after the file got longer or shorter.
+writeback, also after the file got longer or shorter. Those that can only be read take no memory
+for the whole file until somebody changes it.
 Files of `memfd_create`, files in `/dev/shm` and shared memory without a file have pages of their own, only for
 the parts that are used. They can be larger than the memory, and grow and shrink while
 they are mapped, also with `mremap`.

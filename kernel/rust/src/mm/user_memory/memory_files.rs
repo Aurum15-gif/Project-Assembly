@@ -203,6 +203,11 @@ impl<M: Memory> AddressSpace<'_, M> {
         }
     }
 
+    /// Whether this file exists only in memory.
+    pub fn is_memory_file(&self, file: u16) -> bool {
+        self.pool.memory_file(file).is_some()
+    }
+
     /// Whether a program may still write to the file through a mapping.
     pub fn is_memory_file_written(&mut self, file: u16) -> bool {
         let Some(known) = self.pool.memory_file(file).filter(|file| file.written) else { return false };
