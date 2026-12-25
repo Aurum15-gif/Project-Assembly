@@ -148,12 +148,16 @@ STEAM = "sh /etc/steam-check {seconds} && printf 'PA_DEBIAN_%s\\n' STEAM\n"
 
 WINE = b"sh /etc/wine-check && printf 'PA_DEBIAN_%s\\n' WINE\n"
 
-# The program draws with Direct3D, which Wine passes on to OpenGL.
+# The program draws with Direct3D, which Wine passes on to OpenGL or Vulkan. The first
+# message in the log names Vulkan if Wine really uses it.
 DIRECT3D = (
-    "curl -sS -m 30 http://10.0.2.2:{plain}/triangle.exe -o /tmp/triangle.exe && { wineserver -k;"
-    " (XDG_RUNTIME_DIR=/run/window DISPLAY=:0 WINEDEBUG=err+all,fixme-all WINEDLLOVERRIDES=mscoree,mshtml="
-    " wine /tmp/triangle.exe; echo \"the program ended with $?\") > /tmp/triangle-log 2>&1 &"
-    " printf 'PA_DEBIAN_%s\\n' DIRECT3D; }\n"
+    "export XDG_RUNTIME_DIR=/run/window DISPLAY=:0 WINEDEBUG=err+all,fixme-all WINEDLLOVERRIDES=mscoree,mshtml=;"
+    " curl -sS -m 30 http://10.0.2.2:{plain}/triangle.exe -o /tmp/triangle.exe"
+    " && wine reg add 'HKCU\\Software\\Wine\\Direct3D' /v renderer /d {renderer} /f > /tmp/triangle-log 2>&1 && { wineserver -k;"
+    " (wine /tmp/triangle.exe; echo \"the program ended with $?\") > /tmp/triangle-log 2>&1 & printf 'PA_DEBIAN_%s\\n' DIRECT3D; }\n"
+)
+VULKAN_USED = (
+    "test {renderer} = gl || grep 'Using the Vulkan renderer' /tmp/triangle-log && printf 'PA_DEBIAN_%s\\n' RENDERER\n"
 )
 
 # {now} is the time of the clock chip in milliseconds, shortly before the program looks.
@@ -789,20 +793,25 @@ def run(args: argparse.Namespace) -> str:
                             answers(b"tail -n 40 /tmp/wine-log; tail -n 20 /run/window-log\n", [b"-"], 10)
                             return "NO_WINE"
                         print(f"Wine started and showed its game after {time.monotonic() - start:.1f} s")
-                        start = time.monotonic()
-                        fault = "the program is not there"
-                        if answers(DIRECT3D.replace("{plain}", plain).encode(), [b"PA_DEBIAN_DIRECT3D"], 60):
-                            while fault is not None and time.monotonic() < start + 120:
-                                pictures = []
-                                for _ in range(2):
-                                    time.sleep(1)
-                                    pictures.append(take_picture(monitor, directory / "screen.ppm"))
-                                fault = window_fault(*pictures)
-                        if fault is not None:
-                            print(f"Windows programs do not draw with Direct3D: {fault}")
-                            answers(b"tail -n 60 /tmp/triangle-log\n", [b"-"], 10)
-                            return "NO_DIRECT3D"
-                        print(f"A Windows program drew with Direct3D after {time.monotonic() - start:.1f} s")
+                        for renderer in ("gl", "vulkan"):
+                            start = time.monotonic()
+                            fault = "the program is not there"
+                            request = DIRECT3D.replace("{plain}", plain).replace("{renderer}", renderer).encode()
+                            if answers(request, [b"PA_DEBIAN_DIRECT3D"], 60):
+                                while fault is not None and time.monotonic() < start + 120:
+                                    pictures = []
+                                    for _ in range(2):
+                                        time.sleep(1)
+                                        pictures.append(take_picture(monitor, directory / "screen.ppm"))
+                                    fault = window_fault(*pictures)
+                            request = VULKAN_USED.replace("{renderer}", renderer).encode()
+                            if fault is None and not answers(request, [b"PA_DEBIAN_RENDERER"], 20):
+                                fault = "Wine uses another renderer"
+                            if fault is not None:
+                                print(f"Windows programs do not draw with Direct3D through {renderer}: {fault}")
+                                answers(b"tail -n 60 /tmp/triangle-log\n", [b"-"], 10)
+                                return "NO_DIRECT3D"
+                            print(f"A Windows program drew with Direct3D through {renderer} after {time.monotonic() - start:.1f} s")
                     else:
                         print("Steam gives up on such a slow computer, so it is left out, and Wine too")
                 # QEMU finishes the recording when it ends.

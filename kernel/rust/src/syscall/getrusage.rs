@@ -7,7 +7,7 @@ const ERRNO_EINVAL: i64 = -22;
 
 use crate::elf64::plan_query::kernel_user_range_writable;
 
-fn valid_who(who: i64) -> bool {
+fn valid_who(who: i32) -> bool {
     matches!(who, -1 | 0 | 1)
 }
 
@@ -16,7 +16,7 @@ fn valid_who(who: i64) -> bool {
 /// # Safety
 /// If the validator returns true, the 144-byte range at usage must remain
 /// writable in the current address space for the duration of the clear.
-unsafe fn getrusage_with_validator<F>(who: i64, usage: u64, mut is_writable: F) -> i64
+unsafe fn getrusage_with_validator<F>(who: i32, usage: u64, mut is_writable: F) -> i64
 where
     F: FnMut(u64, u64) -> bool,
 {
@@ -35,7 +35,7 @@ where
     0
 }
 
-pub extern "sysv64" fn kernel_user_getrusage(who: i64, usage: u64) -> i64 {
+pub extern "sysv64" fn kernel_user_getrusage(who: i32, usage: u64) -> i64 {
     // SAFETY: the kernel validator checks the complete current user range
     // before getrusage_with_validator writes any of its bytes.
     unsafe {
@@ -55,7 +55,7 @@ mod tests {
         for who in [-1, 0, 1] {
             assert!(valid_who(who));
         }
-        for who in [-2, 2, i64::MIN, i64::MAX] {
+        for who in [-2, 2, i32::MIN, i32::MAX] {
             assert!(!valid_who(who));
         }
     }
