@@ -211,13 +211,20 @@ allow' || exit 116
 test "$(/bin/busybox sh -c 'exec -a busybox /proc/self/exe echo again')" = again || exit 119
 test "$(echo | /bin/busybox stat -L -c %F /proc/self/fd/0)" = fifo || exit 120
 test "$(ulimit -n 20; /bin/busybox sh -c 'ulimit -n; ulimit -n 3; true < /init && echo open' 2> /dev/null)" = 20 || exit 121
+# The other limits, random numbers as text, and the group of the process.
+( cd /proc/sys && test "$(/bin/busybox cat vm/max_map_count vm/overcommit_memory vm/mmap_min_addr kernel/cap_last_cap kernel/randomize_va_space fs/nr_open | /bin/busybox tr '\n' ' ')" = '2147483647 1 65536 40 0 1024 ' ) || exit 160
+uuid=/proc/sys/kernel/random/uuid boot=/proc/sys/kernel/random/boot_id
+/bin/busybox grep -qE '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$' $boot || { /bin/busybox cat $boot; exit 160; }
+test "$(/bin/busybox cat $boot)" = "$(/bin/busybox cat $boot)" || exit 160
+test "$(/bin/busybox cat $uuid)" != "$(/bin/busybox cat $uuid)" || exit 160
+test "$(/bin/busybox cat /proc/self/cgroup)" = 0::/ || exit 160
 # The limits of inotify, and how soon a program should end when memory runs out.
 test "$(/bin/busybox cat /proc/sys/fs/inotify/max_user_watches)" = 256 || exit 127
 test "$(/bin/busybox cat /proc/version)" = "$(/bin/busybox uname -s) version $(/bin/busybox uname -rv)" || exit 150
 test "$(/bin/busybox cat /proc/sys/kernel/hostname /proc/sys/kernel/ostype)" = "$(/bin/busybox uname -n)
 Linux" || exit 150
 test "$(cd /proc/sys/fs/inotify && /bin/busybox pwd -P && list ..)" = '/proc/sys/fs/inotify
-inotify' || exit 128
+inotify nr_open' || exit 128
 test "$(/bin/busybox sh -c 'echo -5 > /proc/$$/oom_score_adj; /bin/busybox cat /proc/self/oom_score_adj')" = -5 || exit 129
 test "$(/bin/busybox cat /proc/$$/oom_score_adj)" = 0 || exit 130
 echo 1001 2>/dev/null > /proc/$$/oom_score_adj && exit 131

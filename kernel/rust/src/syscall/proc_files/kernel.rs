@@ -425,6 +425,7 @@ fn push_process(row: usize, subject: &Subject, output: &mut Output) {
             output.push(line.text());
         }
         What::Status => push_status(subject, output),
+        What::ControlGroup => output.push(b"0::/\n"),
         What::UserMap => push_map(subject, Kind::User, output),
         What::GroupMap => push_map(subject, Kind::Group, output),
         What::GroupRule => output.push(namespaces::group_rule(subject.namespaces().users)),

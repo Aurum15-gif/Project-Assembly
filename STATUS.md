@@ -387,14 +387,13 @@ them, so each is built with the first item that does:
   library each have their own copy of the pages they use; a program's file can be
   overwritten while it runs, and pages not read yet then have the new contents. A process that has more than 288 private file mappings cannot grow
   the others, and `MADV_DONTNEED` keeps their contents.
-- **Processes:** `execve` of non-PIE dynamic programs and of set-user-ID
-  files with their owner's rights;
+- **Processes:** `execve` of set-user-ID files with their owner's rights;
   user processes on the other processors. The whole system can
   have 2044 regular files and 256 directories open at once, but no more than
   about 2000 different ones, because it keeps 2048 files' metadata in memory.
 - **Signals and terminals:** stopping and continuing processes (job control),
   the timers of `setitimer` that count processor time.
-- **`/dev`, `/proc`, `/sys`:** in `/proc` ([docs/SYS.md](docs/SYS.md)) `cgroup` and most of `sys`; `/sys` beyond the screen, the sound card
+- **`/dev`, `/proc`, `/sys`:** in `/proc` ([docs/SYS.md](docs/SYS.md)) most of `sys`; `/sys` beyond the screen, the sound card
   and input devices; `mount` for all three.
 - **Limits:** those for memory, processor time, file sizes, locked memory, signals and the
   number of processes are kept, but nothing is refused because of them.

@@ -18,7 +18,7 @@ use crate::syscall::{named_pipes::Partner, semaphores::Wish};
 
 pub const PROCESSES: usize = 1024;
 pub const INIT: u32 = 1;
-const LAST_PID: u32 = 32767;
+pub const LAST_PID: u32 = 32767;
 /// A thread that has waited goes before the others, but it is never further ahead
 /// of them than this processor time, which is about five milliseconds.
 const HEAD_START: u64 = 1 << 24;
