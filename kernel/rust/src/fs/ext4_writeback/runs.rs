@@ -9,7 +9,7 @@ use super::volume::Volume;
 use super::{intact, supported, Refusal, Result};
 use super::super::ext4_checksum::{crc32c, inode_seed};
 
-/// One run for each block of the longest file.
+/// A file in more pieces than this cannot be saved.
 pub(super) const MOST_RUNS: usize = super::super::ext4_growth::CACHE_BYTES / 4096;
 pub(super) const MOST_NODES: usize = 1024;
 
@@ -140,7 +140,10 @@ impl Runs {
                 return Ok(());
             }
         }
-        intact(self.count < MOST_RUNS)?;
+        // The next save may find the file in fewer pieces.
+        if self.count >= MOST_RUNS {
+            return Err(Refusal::NoSpace);
+        }
         let moved = memory.runs.get_mut(place..=self.count).ok_or(Refusal::Damaged)?;
         let start = moved.as_mut_ptr();
         // SAFETY: the first items of the slice move to its last places.

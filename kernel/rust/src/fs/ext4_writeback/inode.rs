@@ -123,9 +123,9 @@ impl Inode {
     pub(super) fn set_flags(&mut self, flags: u32) { put32(&mut self.bytes, FLAGS, flags) }
     pub(super) fn set_deleted(&mut self, word: u32) { put32(&mut self.bytes, DELETED, word) }
 
-    pub(super) fn set_size(&mut self, size: u32) {
-        put32(&mut self.bytes, SIZE_LOW, size);
-        put32(&mut self.bytes, SIZE_HIGH, 0);
+    pub(super) fn set_size(&mut self, size: u64) {
+        put32(&mut self.bytes, SIZE_LOW, size as u32);
+        put32(&mut self.bytes, SIZE_HIGH, (size >> 32) as u32);
     }
 
     pub(super) fn set_links(&mut self, links: u32) {

@@ -16,9 +16,7 @@ const ERRNO_ESPIPE: i64 = -29;
 const FD_TYPE_MASK: u32 = super::fd_table::FD_TYPE_MASK;
 const EXT4_FD_POSITION_OFFSET: usize = 0;
 const EXT4_FD_NODE_OFFSET: usize = 24;
-const NODE_SIZE_OFFSET: u64 = 20;
 const NODE_DATA_OFFSET: u64 = 32;
-const LONGEST_FILE: u64 = u32::MAX as u64;
 const WRITE_MAX_BYTES: u64 = 4096;
 
 const COMPLETED: u32 = 1;
@@ -118,6 +116,7 @@ unsafe extern "C" {
     static mut kernel_user_write_count: u64;
 }
 
+use crate::fs::ext4_rows::{row_size, LONGEST_FILE};
 use crate::fs::ext4_times::ext4_snapshot_touch_data_times;
 use crate::fs::ext4_user::{
     ext4_user_mark_data_dirty, ext4_user_materialize_row, ext4_user_regular_file_size, ext4_user_resize_file,
@@ -287,13 +286,8 @@ pub(super) fn write_regular_file(
         return materialized;
     }
 
-    let Some(size_address) = node.checked_add(NODE_SIZE_OFFSET) else {
-        return ERRNO_EIO;
-    };
     // SAFETY: materialization validated the complete published EXT4_NODE row.
-    let old_size = u64::from(unsafe {
-        core::ptr::read_unaligned(size_address as *const u32)
-    });
+    let old_size = unsafe { row_size(node) };
     // SAFETY: the row is pinned and published.
     if !seals_allow(unsafe { ext4_user_seals(node) }, end > old_size) {
         return ERRNO_EPERM;

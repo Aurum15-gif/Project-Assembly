@@ -11,7 +11,7 @@ use super::ext4_writeback as writeback;
 pub(crate) use super::patience::Patience;
 use super::ext4_lookup::discover_missing_row;
 use super::ext4_rows::{
-    dirty, ext4_read_original_range, mark_row, namespace_find, node, r32, r64, row_index, MAX_NODES,
+    dirty, ext4_read_original_range, mark_row, namespace_find, node, r32, r64, row_index, row_size, LONGEST_FILE, MAX_NODES,
     FOLLOWED_MAPPING, PRIVATE_MAPPING_PIN, SHARED_MAPPING_PIN, SHARED_MAPPING_WRITABLE, NAMESPACE_BLOCK_SIZE,
     NAMESPACE_COUNT, NAMESPACE_NODES, NODE_SIZE, KIND_DIRECTORY,
 };
@@ -139,7 +139,7 @@ unsafe fn in_parts(row: u64, size: u64) -> Option<usize> {
         return Some(index);
     }
     // SAFETY: the row is published.
-    let (old, is_whole) = unsafe { (u64::from(r32(row + node::SIZE)), r64(row + node::DATA) != 0) };
+    let (old, is_whole) = unsafe { (row_size(row), r64(row + node::DATA) != 0) };
     // What is in memory as a whole can stay that way as long as it does not grow.
     let is_long = (!is_whole || size > old) && size.max(old) > ext4_parts::longest_whole();
     // SAFETY: forwarded caller contract.
@@ -151,7 +151,7 @@ unsafe fn in_parts(row: u64, size: u64) -> Option<usize> {
 ///
 /// # Safety
 /// The caller pins the published row of a regular file, and `buffer` is readable for
-/// `count` bytes, with an end below 4 GiB.
+/// `count` bytes, with an end within `LONGEST_FILE`.
 pub(crate) unsafe fn write_parts(row: u64, offset: u64, count: u64, buffer: u64) -> Option<i64> {
     // SAFETY: guaranteed by the caller.
     unsafe {
@@ -199,7 +199,7 @@ pub(crate) fn contents_frame(file: u16, page: u64) -> Option<u64> {
     unsafe {
         let data = r64(row + node::DATA);
         let reserved = address!(ext4_snapshot_capacities, *const u32).add(file.into()).read();
-        let end = u64::from(r32(row + node::SIZE).max(reserved)).next_multiple_of(PAGE);
+        let end = row_size(row).max(reserved.into()).next_multiple_of(PAGE);
         if data == 0 || page >= end / PAGE || !has_backing(row) {
             return None;
         }
@@ -227,7 +227,7 @@ pub unsafe extern "sysv64" fn ext4_user_shared_mapping(
     let (kind, size, data, block_size) = unsafe {
         (
             r32(row + node::KIND),
-            u64::from(r32(row + node::SIZE)),
+            row_size(row),
             r64(row + node::DATA),
             r32(namespace + NAMESPACE_BLOCK_SIZE),
         )
@@ -400,7 +400,7 @@ pub(super) unsafe fn is_mapped_shared(row: u64) -> bool {
             return false;
         }
         let reserved = address!(ext4_snapshot_capacities, *const u32).add(index).read();
-        let size = u64::from(r32(row + node::SIZE).max(reserved));
+        let size = row_size(row).max(reserved.into());
         crate::mm::user_memory::kernel::physical(r64(row + node::DATA))
             .map_or(true, |start| maps_file(start, start + size))
     }
@@ -642,7 +642,7 @@ pub unsafe extern "sysv64" fn ext4_user_resize_file(row: u64, size: usize) -> i6
         super::ext4_times::ext4_snapshot_touch_data_times(row as *mut u8);
         return 0;
     }
-    if size > u32::MAX as usize {
+    if size as u64 > LONGEST_FILE {
         return -27; // EFBIG
     }
     // SAFETY: as above.
@@ -883,9 +883,6 @@ pub unsafe extern "sysv64" fn ext4_user_regular_file_size(row: u64) -> i64 {
     let Some(kind_address) = row.checked_add(node::KIND) else {
         return -5;
     };
-    let Some(size_address) = row.checked_add(node::SIZE) else {
-        return -5;
-    };
     // SAFETY: published_row validates the complete fixed-size node record.
     let kind = unsafe { r32(kind_address) };
     if kind != 1 {
@@ -896,8 +893,8 @@ pub unsafe extern "sysv64" fn ext4_user_regular_file_size(row: u64) -> i64 {
     if let Some((size, _)) = unsafe { memory_file(row) }.and_then(memory_files::size) {
         return size as i64;
     }
-    // SAFETY: node::SIZE is the bounded 32-bit logical length field.
-    i64::from(unsafe { r32(size_address) })
+    // SAFETY: as above.
+    unsafe { row_size(row) as i64 }
 }
 
 /// # Safety
@@ -922,15 +919,14 @@ pub unsafe extern "sysv64" fn ext4_user_read_for_call(
 ) -> i64 {
     #[cfg(target_os = "none")]
     {
-        // Sizes of files have 32 bits. The word keeps what has been read, and
-        // from where, as another thread can move the position.
-        let word = crate::process::kernel::wait_word();
-        let done = if *word >> 32 == offset { *word & 0xFFFF_FFFF } else { 0 };
+        // Another thread can move the position meanwhile.
+        let (word, place) = (crate::process::kernel::wait_word(), crate::process::kernel::place_word());
+        let done = if *place == offset { *word } else { 0 };
         // SAFETY: forwarded caller contract.
         match unsafe { read_range(row, offset, count, destination, done, Patience::Retry) } {
             Ok(read) => read,
             Err(done) => {
-                *word = offset << 32 | done;
+                (*word, *place) = (done, offset);
                 crate::process::kernel::wait_for_disk();
                 -11 // EAGAIN
             }
@@ -1042,7 +1038,7 @@ pub(crate) unsafe fn read_range(
         }
     }
     // SAFETY: the pinned row contains the complete size and data fields.
-    let (size, data) = unsafe { (u64::from(r32(row + node::SIZE)), r64(row + node::DATA)) };
+    let (size, data) = unsafe { (row_size(row), r64(row + node::DATA)) };
     let length = count.min(size.saturating_sub(offset));
     if length == 0 {
         return Ok(0);

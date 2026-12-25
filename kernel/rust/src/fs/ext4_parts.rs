@@ -7,7 +7,7 @@
 //! `ext4_user::read_range` asks here first.
 
 use super::ext4_growth::{ext4_snapshot_allocate_growth, make_room, page_marks, release_backing, CACHE_BYTES};
-use super::ext4_rows::{dirty, mark_row, node, r32, r64, row_index, w32, w64, MAX_NODES, NAMESPACE_BLOCK_SIZE,
+use super::ext4_rows::{dirty, mark_row, node, r32, r64, row_index, row_size, set_row_size, w64, MAX_NODES, NAMESPACE_BLOCK_SIZE,
     NAMESPACE_NODES};
 use super::ext4_user::{self, EXT4_SHARED_MAPPING_PINS};
 use super::ext4_writeback as writeback;
@@ -31,7 +31,7 @@ struct Piece {
     /// The row plus one, or zero if there is no piece here.
     owner: u16,
     /// Which piece of the file this is.
-    number: u16,
+    number: u32,
     /// Its first page in the room for contents.
     place: u16,
 }
@@ -42,9 +42,9 @@ struct Extent {
     is_in_parts: bool,
     /// Pages that begin before this are as the disk has them, unless they are here.
     /// Others are zero.
-    known: u32,
+    known: u64,
     /// The size that the save in progress gives the file, or zero.
-    saved: u32,
+    saved: u64,
 }
 
 struct Parts {
@@ -181,7 +181,7 @@ impl Parts {
     fn add(&mut self, index: usize, number: u64, address: u64, present: u64) -> Option<usize> {
         let place = self.pieces.iter().position(|piece| piece.owner == 0)?;
         *self.piece(place) = Piece {
-            present, owner: index as u16 + 1, number: number as u16, place: ((address - arena()) / PAGE) as u16,
+            present, owner: index as u16 + 1, number: number as u32, place: ((address - arena()) / PAGE) as u16,
         };
         self.used += 1;
         self.piece(place).marks().fill(0);
@@ -199,7 +199,7 @@ pub(super) fn source(index: usize, offset: u64) -> Source {
             return Source::Memory(piece.address() + page % PAGES * PAGE + within);
         }
     }
-    let known = parts.files.get(index).map_or(0, |file| u64::from(file.known));
+    let known = parts.files.get(index).map_or(0, |file| file.known);
     if page * PAGE < known { Source::Disk } else { Source::Zero }
 }
 
@@ -256,7 +256,7 @@ pub(super) fn mark_all(index: usize) {
 }
 
 /// The save in progress gives the file this size.
-pub(super) fn note_saved(index: usize, size: u32) {
+pub(super) fn note_saved(index: usize, size: u64) {
     if let Some(file) = parts().files.get_mut(index) {
         file.saved = size;
     }
@@ -311,7 +311,7 @@ pub(super) unsafe fn release_saved(kept: u64) {
         let row = namespace() + NAMESPACE_NODES + index as u64 * super::ext4_rows::NODE_SIZE;
         // SAFETY: the index bounds both tables.
         let (marks, size) = unsafe {
-            (address!(ext4_snapshot_dirty_rows, *const u8).add(index).read(), r32(row + node::SIZE))
+            (address!(ext4_snapshot_dirty_rows, *const u8).add(index).read(), row_size(row))
         };
         if marks & dirty::WHOLE != 0 {
             continue;
@@ -325,7 +325,7 @@ pub(super) unsafe fn release_saved(kept: u64) {
                 continue;
             }
             let last = u64::from(piece.number) * PAGES + u64::from(piece.present.checked_ilog2().unwrap_or(0));
-            if piece.changed() == 0 && last * PAGE < u64::from(known) {
+            if piece.changed() == 0 && last * PAGE < known {
                 parts.drop_pages(place, !0);
             } else {
                 left = true;
@@ -346,11 +346,11 @@ pub(super) unsafe fn begin(row: u64) -> bool {
     let Some(index) = index_of(row) else { return false };
     // SAFETY: guaranteed by the caller; the index bounds the tables of rows.
     unsafe {
-        let (data, size) = (r64(row + node::DATA), u64::from(r32(row + node::SIZE)));
+        let (data, size) = (r64(row + node::DATA), row_size(row));
         if u64::from(r32(namespace() + NAMESPACE_BLOCK_SIZE)) != PAGE || super::ext4_memory::is_in_memory(row) {
             return false;
         }
-        let file = Extent { is_in_parts: true, known: if data == 0 { size as u32 } else { 0 }, saved: 0 };
+        let file = Extent { is_in_parts: true, known: if data == 0 { size } else { 0 }, saved: 0 };
         if data != 0 {
             if ext4_user::is_mapped_shared(row) {
                 return false;
@@ -433,7 +433,7 @@ unsafe fn own_page(row: u64, index: usize, page: u64, whole: bool) -> Result<u64
         unsafe {
             core::ptr::write_bytes(address as *mut u8, 0, PAGE as usize);
             let read = ext4_user::read_range(row, page * PAGE, PAGE, address, 0, Patience::Wait).unwrap_or(EIO);
-            let size = u64::from(r32(row + node::SIZE));
+            let size = row_size(row);
             if read != size.saturating_sub(page * PAGE).min(PAGE) as i64 {
                 if new != 0 {
                     release_backing(new, PIECE as usize);
@@ -463,26 +463,25 @@ fn mark_page(index: usize, page: u64) {
 unsafe fn set_size(row: u64, size: u64) {
     // SAFETY: guaranteed by the caller.
     unsafe {
-        w32(row + node::SIZE, size as u32);
-        w64(row + node::BLOCKS, size.next_multiple_of(PAGE) >> 9);
+        set_row_size(row, size, size.next_multiple_of(PAGE) >> 9);
     }
 }
 
 /// Write to the file. Returns how many bytes, or an error if there is none.
 ///
 /// # Safety
-/// As for `own_page`. The end is below 4 GiB, and `buffer` readable for `count` bytes.
+/// As for `own_page`. The end is within `LONGEST_FILE`, and `buffer` readable for `count` bytes.
 pub(super) unsafe fn write(row: u64, index: usize, offset: u64, count: u64, buffer: u64) -> i64 {
     let end = offset + count;
     let mut done = 0;
     let mut error = ENOSPC;
     // SAFETY: guaranteed by the caller. Each page is this file's own.
     unsafe {
-        if end > u64::from(r32(row + node::SIZE)) && !ext4_user::has_space() {
+        if end > row_size(row) && !ext4_user::has_space() {
             return ENOSPC;
         }
         while done < count {
-            let (at, size) = (offset + done, u64::from(r32(row + node::SIZE)));
+            let (at, size) = (offset + done, row_size(row));
             let (page, within) = (at / PAGE, at % PAGE);
             let part = (PAGE - within).min(count - done);
             let whole = within == 0 && (part == PAGE || at + part >= size);
@@ -516,11 +515,11 @@ pub(super) unsafe fn write(row: u64, index: usize, offset: u64, count: u64, buff
 /// Change the size of the file.
 ///
 /// # Safety
-/// As for `own_page`, with a size below 4 GiB.
+/// As for `own_page`, with a size of at most `LONGEST_FILE`.
 pub(super) unsafe fn resize(row: u64, index: usize, size: u64) -> i64 {
     // SAFETY: guaranteed by the caller.
     unsafe {
-        let old = u64::from(r32(row + node::SIZE));
+        let old = row_size(row);
         if size > old && !ext4_user::has_space() {
             return ENOSPC;
         }
@@ -543,10 +542,10 @@ pub(super) unsafe fn resize(row: u64, index: usize, size: u64) -> i64 {
                 }
             }
             if let Some(file) = parts.files.get_mut(index) {
-                file.known = file.known.min(size as u32);
-                file.saved = file.saved.min(size as u32);
+                file.known = file.known.min(size);
+                file.saved = file.saved.min(size);
             }
-            writeback::note_size(index, size as u32);
+            writeback::note_size(index, size);
         }
         set_size(row, size);
         mark_row(row, dirty::DATA | dirty::METADATA);
@@ -570,7 +569,7 @@ pub(super) unsafe fn resize(row: u64, index: usize, size: u64) -> i64 {
 pub(super) unsafe fn gather(row: u64, index: usize) -> i64 {
     // SAFETY: guaranteed by the caller.
     unsafe {
-        let size = u64::from(r32(row + node::SIZE));
+        let size = row_size(row);
         let bytes = size.next_multiple_of(PAGE);
         if bytes > capacity() {
             return ENOSPC;

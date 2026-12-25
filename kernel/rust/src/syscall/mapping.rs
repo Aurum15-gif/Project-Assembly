@@ -75,6 +75,7 @@ const _: () = assert!(FILE_MAPPING_META_SHIFT + FILE_MAPPING_META_BITS == FILE_M
 const _: () = assert!(USER_END / PAGE <= 1 << FILE_MAPPING_START_BITS);
 const FILE_MAPPING_OFFSET_MASK: u64 = (1 << FILE_MAPPING_OFFSET_BITS) - 1;
 const FILE_MAPPING_FILE_MASK: u64 = (1 << FILE_MAPPING_FILE_BITS) - 1;
+const _: () = assert!(crate::fs::ext4_rows::LONGEST_FILE <= PAGE << FILE_MAPPING_OFFSET_BITS);
 const FILE_MAPPING_BEYOND_EOF: u64 = 1 << (FILE_MAPPING_META_BITS - 1);
 /// Added to the number of a file whose mapping is shared.
 const SHARED_FILE: u16 = 1 << (FILE_MAPPING_FILE_BITS - 1);
