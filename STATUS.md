@@ -306,7 +306,9 @@ it holds; `exit_group`, a fatal signal and `execve` end all others
 Futexes wait, wake, requeue and wake with an operation, with time limits and
 bit sets, also across processes that share the memory. `futex_wait` and
 `futex_wake` work alike, `futex_waitv` waits for up to 128 at once, which Proton uses for the
-objects of Windows programs, and `futex_requeue` moves waiters. The thread probe on the
+objects of Windows programs, and `futex_requeue` moves waiters.
+Locks with priority inheritance (`process/inherit.rs`), which sound servers use, let their
+owner run with the highest real-time priority of the threads that wait for it. The thread probe on the
 BusyBox disk checks all of this from user mode.
 
 The kernel routes signal calls and exit requests. It validates the targets and permissions of kill, tkill,
@@ -398,8 +400,8 @@ them, so each is built with the first item that does:
 - **Limits:** those for memory, processor time, file sizes, locked memory, signals and the
   number of processes are kept, but nothing is refused because of them.
 - **Files:** extended attributes (no file has any).
-- **Threads and futex:** `clone3`, futexes with priority inheritance, wake-ups
-  for `futex_waitv` and `futex_requeue`, `sched_getattr`,
+- **Threads and futex:** `clone3`, moving waiters to a lock with priority
+  inheritance (`FUTEX_CMP_REQUEUE_PI`), `sched_getattr`,
   user and group ids and the priority of a single thread.
 - **Reading files:** all programs still wait for the disk when one looks up a name
   or lists a directory that is not in memory, starts a program, changes or shares

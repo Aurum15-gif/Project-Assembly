@@ -23,7 +23,7 @@ pub fn registers(frame: &IrqFrame, state: State, bases: [u64; 2]) -> Registers {
     /// The result while the call may still have to be made again.
     const NOT_DONE: u64 = -512i64 as u64;
     let (result, call) = match state {
-        State::Retry(..) | State::Futex(..) | State::Futexes(..) | State::Disk(_, true) | State::Arrived(true) => (NOT_DONE, frame.rax),
+        State::Retry(..) | State::Futex(..) | State::Futexes(..) | State::Lock(..) | State::Disk(_, true) | State::Arrived(true) => (NOT_DONE, frame.rax),
         State::Woken(place) => (place.into(), frame.rax),
         _ => (frame.rax, u64::MAX),
     };
