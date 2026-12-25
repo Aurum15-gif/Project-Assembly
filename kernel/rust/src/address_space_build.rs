@@ -1748,7 +1748,8 @@ const BSP_IDT_ENTRY_COUNT: u64 = 256;
 const BSP_IDT_GATE_BYTES: u64 = 16;
 const BSP_IDT_INTERRUPT_GATE_ATTR: u8 = 0x8E;
 const BSP_IDT_USER_GATE_ATTR: u8 = 0xEE;
-const BSP_USER_SYSCALL_VECTOR: u64 = 0x80;
+/// The gates that programs can use themselves: a breakpoint and a system call.
+const BSP_USER_VECTORS: [u64; 2] = [3, 0x80];
 const BSP_TSS_SIZE: u64 = 104;
 const BSP_TSS_LIMIT: u16 = 103;
 const BSP_TSS_STACK_BYTES: u64 = 16 * 1024;
@@ -2911,7 +2912,7 @@ unsafe fn verify_descriptor_state_inner<P: TransitionDescriptorPlatform>(
         let Some(reserved) = (unsafe { descriptor_read_u32(gate_address, 12) }) else {
             return ADDRESS_SPACE_BUILD_ERROR_VERIFY;
         };
-        let expected_attributes = if vector == BSP_USER_SYSCALL_VECTOR {
+        let expected_attributes = if BSP_USER_VECTORS.contains(&vector) {
             BSP_IDT_USER_GATE_ATTR
         } else {
             BSP_IDT_INTERRUPT_GATE_ATTR
@@ -8416,7 +8417,7 @@ mod tests {
                 18 => 3,
                 _ => 0,
             };
-            let attributes = if vector as u64 == BSP_USER_SYSCALL_VECTOR {
+            let attributes = if BSP_USER_VECTORS.contains(&(vector as u64)) {
                 BSP_IDT_USER_GATE_ATTR
             } else {
                 BSP_IDT_INTERRUPT_GATE_ATTR
@@ -8630,7 +8631,7 @@ mod tests {
             ADDRESS_SPACE_BUILD_ERROR_INPUT
         );
 
-        if let Some(gate) = idt.0.get_mut(3) {
+        if let Some(gate) = idt.0.get_mut(4) {
             gate.attributes = BSP_IDT_USER_GATE_ATTR;
         }
         assert_eq!(

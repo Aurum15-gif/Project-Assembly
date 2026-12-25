@@ -7,7 +7,8 @@
 //! has no relocations. The whole IDT is built before any descriptor table
 //! changes: every vector first gets the fatal `isr_default`, then vectors
 //! 0-31 get their exception stubs, 32 the BSP timer, 33 the AP timer, 0x80
-//! the one DPL3 gate (`isr_user_syscall`) and 0xF1 the TLB-shootdown IPI.
+//! `isr_user_syscall` and 0xF1 the TLB-shootdown IPI. Programs can use two gates
+//! themselves (DPL3): 0x80 and 3, for `int3`.
 //! Only then are the GDT, CS and data segments (FS/GS null), TR and IDT
 //! loaded, keeping the firmware IDT live for as short as possible.
 
@@ -17,6 +18,7 @@ pub const IDT_ENTRIES: usize = 256;
 pub const BSP_TIMER_VECTOR: usize = 32;
 pub const AP_TIMER_VECTOR: usize = 33;
 pub const USER_SYSCALL_VECTOR: usize = 0x80;
+pub const BREAKPOINT_VECTOR: usize = 3;
 pub const TLB_IPI_VECTOR: usize = 0xF1;
 pub const USER_GATE_ATTR: u8 = 0xEE;
 
@@ -58,8 +60,10 @@ pub fn build_idt(idt: &mut [[u8; 16]; IDT_ENTRIES], stubs: &Stubs) {
     set(AP_TIMER_VECTOR, stubs.ap_timer);
     set(USER_SYSCALL_VECTOR, stubs.user_syscall);
     set(TLB_IPI_VECTOR, stubs.tlb_ipi);
-    if let Some(entry) = idt.get_mut(USER_SYSCALL_VECTOR) {
-        entry[5] = USER_GATE_ATTR;
+    for vector in [USER_SYSCALL_VECTOR, BREAKPOINT_VECTOR] {
+        if let Some(entry) = idt.get_mut(vector) {
+            entry[5] = USER_GATE_ATTR;
+        }
     }
 }
 
@@ -203,6 +207,7 @@ mod tests {
         build_idt(&mut idt, &stubs);
         for (vector, entry) in idt.iter().enumerate() {
             let (handler, ist, attr) = match vector {
+                BREAKPOINT_VECTOR => (stubs.exceptions[vector], 0, USER_GATE_ATTR),
                 0..=31 => (stubs.exceptions[vector], ist_for(vector), 0x8E),
                 BSP_TIMER_VECTOR => (stubs.bsp_timer, 0, 0x8E),
                 AP_TIMER_VECTOR => (stubs.ap_timer, 0, 0x8E),
@@ -217,7 +222,7 @@ mod tests {
         let ists: Vec<_> = (0..32).filter(|&v| ist_for(v) != 0).map(|v| (v, ist_for(v))).collect();
         assert_eq!(ists, [(2, 2), (8, 1), (18, 3)]);
         let dpl3 = idt.iter().filter(|entry| entry[5] == USER_GATE_ATTR).count();
-        assert_eq!(dpl3, 1, "0x80 is the only user-callable gate");
+        assert_eq!(dpl3, 2, "programs can only use 3 and 0x80 themselves");
     }
 
     #[test]

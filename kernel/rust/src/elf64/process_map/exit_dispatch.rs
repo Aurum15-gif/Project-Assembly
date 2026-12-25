@@ -216,7 +216,7 @@ mod tests {
         let state = valid_state();
         let mut frame = valid_frame();
 
-        frame.vector = 3;
+        frame.vector = 8;
         assert!(!exit_preflight_valid(
             &frame,
             &state,
