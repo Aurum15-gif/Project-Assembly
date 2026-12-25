@@ -150,12 +150,33 @@ pub extern "sysv64" fn kernel_user_initial_break() -> u64 {
 /// Kernel ABI: RDI = user address, RSI = length, EAX = 1 or 0.
 #[no_mangle]
 pub extern "sysv64" fn kernel_user_range_readable(address: u64, length: u64) -> u32 {
-    u32::from(ranges::accessible(address, length, false))
+    u32::from(ranges::accessible(address, length, false) || is_lent(address, length))
 }
 
 /// Kernel ABI: RDI = user address, RSI = length, EAX = 1 or 0.
 pub extern "sysv64" fn kernel_user_range_writable(address: u64, length: u64) -> u32 {
-    u32::from(ranges::accessible(address, length, true))
+    u32::from(ranges::accessible(address, length, true) || is_lent(address, length))
+}
+
+/// Kernel memory that the system call in progress uses like a program's.
+static mut LENT: (u64, u64) = (0, 0);
+
+fn is_lent(address: u64, length: u64) -> bool {
+    // SAFETY: system calls run one at a time.
+    let (start, room) = unsafe { address!(LENT, *const (u64, u64)).read() };
+    room != 0 && address >= start && length <= room && address - start <= room - length
+}
+
+/// Do `work`, for which this kernel memory counts as memory of the program. All
+/// addresses that `work` uses must come from the kernel.
+pub(crate) fn with_lent<T>(address: u64, length: u64, work: impl FnOnce() -> T) -> T {
+    let lent = address!(LENT, *mut (u64, u64));
+    // SAFETY: as above.
+    unsafe { lent.write((address, length)) };
+    let result = work();
+    // SAFETY: as above.
+    unsafe { lent.write((0, 0)) };
+    result
 }
 
 /// Consecutive readable bytes from this address, up to some boundary.

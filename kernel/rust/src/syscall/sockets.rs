@@ -32,6 +32,7 @@ const DATAGRAM: u8 = 2;
 const SEQUENCE: u8 = 5;
 
 const EAGAIN: i64 = -11;
+const EINPROGRESS: i64 = -115;
 const EINVAL: i64 = -22;
 const EPIPE: i64 = -32;
 const EMSGSIZE: i64 = -90;
@@ -268,6 +269,8 @@ struct Socket {
     tcp: Option<usize>,
     /// End the connection at once when it is closed (`SO_LINGER`).
     ends_at_once: bool,
+    /// How long to wait for data and for room, in microseconds; zero is forever.
+    time_limits: [u64; 2],
     /// Counts everything that a waiting program could notice.
     changes: u32,
 }
@@ -278,7 +281,7 @@ impl Socket {
         wants_senders: false, ended_in: false, ended_out: false, connected: false, peer: 0,
         owner: [0; 3], peer_owner: [0; 3], network: Network::FIRST, name: Name::NONE, file: 0, queue: Queue::EMPTY,
         waiting: [0; WAITING], waiting_count: 0, backlog: 0,
-        netlink: None, internet: None, tcp: None, ends_at_once: false, changes: 0,
+        netlink: None, internet: None, tcp: None, ends_at_once: false, time_limits: [0; 2], changes: 0,
     };
 
     fn note(&mut self) {
@@ -1032,6 +1035,46 @@ pub(super) fn activity(state: u32) -> u32 {
     }
 }
 
+/// `SO_RCVTIMEO` and `SO_SNDTIMEO`: which limit an option is about. The later numbers
+/// are the same for 64-bit programs.
+fn limit_of_option(option: u32) -> Option<usize> {
+    match option {
+        20 | 66 => Some(0),
+        21 | 67 => Some(1),
+        _ => None,
+    }
+}
+
+/// A time limit in microseconds from seconds and microseconds. One below zero is over
+/// at once.
+fn time_limit([seconds, rest]: [i64; 2]) -> Result<u64, i64> {
+    const EDOM: i64 = -33;
+    const MILLION: u64 = 1_000_000;
+    let rest = u64::try_from(rest).ok().filter(|&rest| rest < MILLION).ok_or(EDOM)?;
+    let Ok(seconds) = u64::try_from(seconds) else { return Ok(OVER_AT_ONCE) };
+    Ok(seconds.checked_mul(MILLION).and_then(|limit| limit.checked_add(rest)).unwrap_or(0))
+}
+
+const OVER_AT_ONCE: u64 = u64::MAX;
+
+/// The limit in nanoseconds.
+fn nanoseconds(limit: u64) -> Option<u64> {
+    match limit {
+        0 => None,
+        OVER_AT_ONCE => Some(0),
+        limit => limit.checked_mul(1000),
+    }
+}
+
+/// How long a write to this open file may wait for room.
+#[cfg(target_os = "none")]
+pub(super) fn time_to_send(state: u32) -> Option<u64> {
+    if state & fd_table::FD_SOCKET == 0 {
+        return None;
+    }
+    nanoseconds(sockets().at(fd_table::object_index(state)).time_limits[1])
+}
+
 pub(super) fn is_nonblocking(state: u32) -> bool {
     sockets().at(fd_table::object_index(state)).nonblocking
 }
@@ -1321,7 +1364,7 @@ mod calls {
                     result = connect();
                 }
                 if let Err(error) = result {
-                    return Err(finish(frame.rdi, 0, error));
+                    return Err(wait_to_connect(frame.rdi, error, EINPROGRESS));
                 }
             }
             nr::SHUTDOWN => match address as u32 {
@@ -1352,6 +1395,7 @@ mod calls {
         };
         sockets().at(index).tcp = Some(new);
         sockets().at(index).network = sockets().at(listener).network;
+        sockets().at(index).time_limits = sockets().at(listener).time_limits;
         open(fd, index, flags);
         let other = network::tcp(|table, _, _| table.other(new)).map_or(Address::NONE, address_of);
         if let Err(error) = write_internet(other, frame.rsi, frame.rdx) {
@@ -1820,11 +1864,23 @@ mod calls {
     /// `finish` for a call that can go on once there is something to read or accept.
     fn finish_reading(fd: u64, flags: u32, result: i64) -> i64 {
         super::super::poll::await_file(fd, super::super::poll::POLLIN);
-        finish(fd, flags, result)
+        if flags & MSG_DONTWAIT != 0 { result } else { wait(fd, 0, result) }
     }
 
-    fn finish(fd: u64, flags: u32, result: i64) -> i64 {
-        if flags & MSG_DONTWAIT != 0 { result } else { fd_table::wait_if_blocking(fd, result) }
+    /// Wait if the socket allows it, but no longer than this limit of it.
+    fn wait(fd: u64, limit: usize, result: i64) -> i64 {
+        let limit = socket_of(fd).ok().and_then(|index| sockets().at(index).time_limits.get(limit).copied());
+        fd_table::wait_within(fd, nanoseconds(limit.unwrap_or(0)), result)
+    }
+
+    /// The same for a call that connects. `over` is the answer when the time is over.
+    fn wait_to_connect(fd: u64, result: i64, over: i64) -> i64 {
+        let result = wait(fd, 1, result);
+        #[cfg(target_os = "none")]
+        if crate::process::kernel::is_waiting() {
+            return result;
+        }
+        if result == EAGAIN { over } else { result }
     }
 
     fn own_network(index: usize) -> route::Own {
@@ -2186,6 +2242,11 @@ mod calls {
             return Err(ENOPROTOOPT);
         }
         let length = u32::try_from(load::<i32>(length_address)?).map_err(|_| EINVAL)?;
+        if let Some(limit) = limit_of_option(option).and_then(|which| socket.time_limits.get(which)) {
+            let limit = if *limit == OVER_AT_ONCE { 0 } else { *limit };
+            let time = [limit / 1_000_000, limit % 1_000_000].map(u64::to_le_bytes);
+            return give_option(time.as_flattened(), length, address, length_address);
+        }
         let [process, user, group] = shown(socket.peer_owner);
         let (words, size) = match option {
             // Data is never held back to send more at once.
@@ -2220,11 +2281,17 @@ mod calls {
             39 => ([1, 0, 0], 4),
             _ => return Err(ENOPROTOOPT),
         };
-        let stored = length.min(size);
+        let words = words.map(u32::to_le_bytes);
+        give_option(words.as_flattened().get(..size).unwrap_or(&[]), length, address, length_address)
+    }
+
+    /// Store as much of an option as the program has room for.
+    fn give_option(value: &[u8], length: u32, address: u64, length_address: u64) -> Result<i64, i64> {
+        let stored = length.min(value.len() as u32);
         if stored != 0 {
             writable(address, u64::from(stored))?;
         }
-        for (offset, byte) in words.iter().flat_map(|word| word.to_le_bytes()).take(stored as usize).enumerate() {
+        for (offset, &byte) in value.iter().take(stored as usize).enumerate() {
             store(address + offset as u64, byte)?;
         }
         store(length_address, stored)?;
@@ -2250,6 +2317,16 @@ mod calls {
                 }
                 let [on, seconds] = load::<[u32; 2]>(frame.r10)?;
                 sockets().at(index).ends_at_once = on != 0 && seconds == 0;
+                return Ok(0);
+            }
+            (SOL_SOCKET, option) if let Some(which) = limit_of_option(option) => {
+                if (frame.r8 as u32) < 16 {
+                    return Err(EINVAL);
+                }
+                let limit = time_limit(load::<[i64; 2]>(frame.r10)?)?;
+                if let Some(place) = sockets().at(index).time_limits.get_mut(which) {
+                    *place = limit;
+                }
                 return Ok(0);
             }
             (SOL_SOCKET, _) => {}
@@ -2420,7 +2497,7 @@ mod calls {
                 let name = read_name(address, length)?;
                 let file = file_of(&name)?;
                 if let Err(error) = sockets().connect(index, name.bytes(), file, caller()) {
-                    return Err(finish(frame.rdi, 0, error));
+                    return Err(wait_to_connect(frame.rdi, error, EAGAIN));
                 }
             }
             nr::SHUTDOWN => match address as u32 {
@@ -2514,6 +2591,17 @@ mod tests {
             got.extend(receive(&mut sockets, other, 3001).unwrap().0);
         }
         assert!(got == data);
+    }
+
+    #[test]
+    fn a_time_limit_can_be_forever_or_nothing() {
+        const EDOM: i64 = -33;
+        assert_eq!(time_limit([2, 500_000]).map(nanoseconds), Ok(Some(2_500_000_000)));
+        assert_eq!(time_limit([0, 0]).map(nanoseconds), Ok(None));
+        assert_eq!(time_limit([-1, 0]).map(nanoseconds), Ok(Some(0)));
+        assert_eq!(time_limit([i64::MAX, 0]).map(nanoseconds), Ok(None));
+        assert_eq!(time_limit([1, -1]), Err(EDOM));
+        assert_eq!(time_limit([1, 1_000_000]), Err(EDOM));
     }
 
     #[test]

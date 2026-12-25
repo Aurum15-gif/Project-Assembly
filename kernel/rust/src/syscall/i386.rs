@@ -82,6 +82,9 @@ pub fn rest_of_sleep(frame: &IrqFrame, number: u64) -> u64 {
 }
 
 const SOCKET_CALL: u32 = 102;
+/// The options of sockets whose times are shorter for these programs.
+const TIME_TO_RECEIVE: u64 = 20;
+const TIME_TO_SEND: u64 = 21;
 /// Added to a command for System V objects by programs that know the new records.
 const IPC_VERSION: u64 = 0x100;
 
@@ -751,11 +754,34 @@ impl Call<'_> {
                 self.give::<4>(left)?;
                 Ok(0)
             }
+            187 => {
+                let offset = self.words::<1>(c)?;
+                let result = self.make(wide, [a, b, offset, d, 0, 0]);
+                // It moves on even when the call is made again.
+                self.give::<1>((offset, c))?;
+                result
+            }
             345 => self.send_many(a, b, c, d),
+            365 if b == 1 && matches!(c, TIME_TO_RECEIVE | TIME_TO_SEND) => {
+                let room: u32 = read(e)?;
+                if room < 8 {
+                    return Err(EINVAL);
+                }
+                let time = self.output::<2>(d)?;
+                let length = self.copy(16u32)?;
+                self.make(wide, [a, b, c, time.0, length, 0])?;
+                self.give::<2>(time)?;
+                write(e, 8u32)?;
+                Ok(0)
+            }
             366 => {
                 const SOCKET: u64 = 1;
                 const FILTER: u64 = 26;
-                let (value, length) = if b == SOCKET && c == FILTER && e >= 8 { (self.filter(d)?, 16) } else { (d, e) };
+                let (value, length) = match c {
+                    FILTER if b == SOCKET && e >= 8 => (self.filter(d)?, 16),
+                    TIME_TO_RECEIVE | TIME_TO_SEND if b == SOCKET && e >= 8 => (self.numbers::<2>(d)?, 16),
+                    _ => (d, e),
+                };
                 self.make(wide, [a, b, c, value, length, 0])
             }
             370 => {

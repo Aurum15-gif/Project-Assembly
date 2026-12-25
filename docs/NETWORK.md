@@ -94,6 +94,10 @@ that another open socket has, so `SO_REUSEADDR` is not needed.
 
 ## Latency
 
+`SO_RCVTIMEO` and `SO_SNDTIMEO` limit how long a call waits, also on Unix sockets.
+`sendfile` to a socket copies each piece of the file once more than the socket does by
+itself, in the kernel's memory, but switches to the program only at the end.
+
 Sending copies the data once, from the program into the memory of the card, and
 tells the card before the call returns. Only the first datagram to an unknown
 neighbor waits, for the answer that tells the neighbor's hardware address.

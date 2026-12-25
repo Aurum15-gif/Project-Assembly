@@ -477,6 +477,7 @@ pub(super) fn needs_open_file(frame: &IrqFrame) -> bool {
         }
         nr::UTIMENSAT | nr::FUTIMESAT => frame.rsi == 0 && only_names(frame.rdi),
         nr::COPY_FILE_RANGE => only_names(frame.rdi) || only_names(frame.rdx),
+        nr::SENDFILE => only_names(frame.rdi) || only_names(frame.rsi),
         nr::EPOLL_CTL => only_names(frame.rdx),
         nr::MMAP => frame.r10 & MAP_ANONYMOUS == 0 && only_names(frame.r8),
         _ => false,

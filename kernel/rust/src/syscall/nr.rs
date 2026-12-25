@@ -186,6 +186,7 @@ pub const PIPE: u64 = 22;
 pub const SHMGET: u64 = 29;
 pub const SHMAT: u64 = 30;
 pub const SHMCTL: u64 = 31;
+pub const SENDFILE: u64 = 40;
 pub const SOCKET: u64 = 41;
 pub const CONNECT: u64 = 42;
 pub const ACCEPT: u64 = 43;

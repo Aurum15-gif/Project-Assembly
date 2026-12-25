@@ -107,6 +107,7 @@ pub(super) fn refusal(frame: &IrqFrame) -> Option<i64> {
         nr::PREADV2 | nr::PWRITEV2 if frame.r10 != u64::MAX => ([frame.rdi; 2], ESPIPE),
         nr::FTRUNCATE | nr::READAHEAD | nr::FSYNC | nr::FDATASYNC => ([frame.rdi; 2], EINVAL),
         nr::COPY_FILE_RANGE => ([frame.rdi, frame.rdx], EINVAL),
+        nr::SENDFILE => ([frame.rsi; 2], EINVAL),
         nr::MMAP if frame.r10 & MAP_ANONYMOUS == 0 => ([frame.r8; 2], ENODEV),
         _ => return None,
     };

@@ -51,6 +51,13 @@ static mut TURN_START: u64 = 0;
 /// When the wait of the call in progress ends; zero if it has not waited.
 #[link_section = ".bss.thread_state"]
 static mut WAIT_END: u64 = 0;
+/// When the time limit of a socket ends for the call in progress; zero if the call has
+/// not waited for it.
+#[link_section = ".bss.thread_state"]
+static mut LIMIT_END: u64 = 0;
+/// What a call that copies between files has done before it was made again.
+#[link_section = ".bss.thread_state"]
+static mut DONE: u64 = 0;
 /// The block that the running thread needs, unless it is zero.
 static mut NEEDED_BLOCK: u64 = 0;
 /// The reads that this thread began since it last got what it needed.
@@ -675,6 +682,12 @@ pub fn wait_word() -> &'static mut u64 {
     unsafe { &mut *(address!(WAIT_END, *mut u64)) }
 }
 
+/// As `wait_word`, for calls that read and write in turn.
+pub fn done_word() -> &'static mut u64 {
+    // SAFETY: as above.
+    unsafe { &mut *(address!(DONE, *mut u64)) }
+}
+
 /// Make this system call again after others had their turn.
 pub fn call_again() {
     request(Request::Again(0));
@@ -715,7 +728,15 @@ pub fn disk_attempts() -> &'static mut u32 {
 /// Make this system call again when something has changed, for at most this
 /// many ticks since it first waited. Returns false once they have passed.
 pub fn wait_for(ticks: Option<u64>) -> bool {
-    let word = address!(WAIT_END, *mut u64);
+    wait_until(address!(WAIT_END, *mut u64), ticks)
+}
+
+/// As `wait_for`, for a call that keeps something else in its word.
+pub fn wait_within(ticks: u64) -> bool {
+    wait_until(address!(LIMIT_END, *mut u64), Some(ticks))
+}
+
+fn wait_until(word: *mut u64, ticks: Option<u64>) -> bool {
     let now = time();
     // SAFETY: the running process's own word.
     let end = unsafe {
@@ -938,7 +959,11 @@ pub fn finish_call(frame: &mut IrqFrame, number: u64, ended: bool) -> Next {
     };
     if !ended && !matches!(wanted, Request::Again(_) | Request::Disk(_)) {
         // SAFETY: the running process's own word.
-        unsafe { (address!(WAIT_END, *mut u64)).write(0) };
+        unsafe {
+            (address!(WAIT_END, *mut u64)).write(0);
+            (address!(LIMIT_END, *mut u64)).write(0);
+            (address!(DONE, *mut u64)).write(0);
+        }
         signal_state::restore_mask();
         table.changes = table.changes.wrapping_add(1);
     }
@@ -1214,6 +1239,9 @@ fn interrupt(frame: &mut IrqFrame, state: State, restart: bool) {
     match state {
         State::Retry(..) => {
             let written = core::mem::take(wait_word());
+            let done = core::mem::take(done_word());
+            // SAFETY: the running process's own word.
+            let limit = unsafe { (address!(LIMIT_END, *mut u64)).replace(0) };
             let call = i386::wide_number(frame, frame.rax);
             if written != 0 && matches!(call, nr::WRITE | nr::WRITEV | nr::SENDTO | nr::SENDMSG) {
                 frame.rax = written;
@@ -1222,11 +1250,19 @@ fn interrupt(frame: &mut IrqFrame, state: State, restart: bool) {
             if matches!(call, nr::OPEN | nr::OPENAT | nr::OPENAT2) {
                 named_pipes::give_up(written);
             }
+            if done != 0 {
+                frame.rax = done;
+                return;
+            }
             let restartable = matches!(
                 call,
                 nr::READ | nr::WRITE | nr::READV | nr::WRITEV | nr::WAIT4 | nr::WAITID | nr::OPEN
                     | nr::OPENAT | nr::IOCTL | nr::FLOCK | nr::FCNTL
+                    | nr::SENDTO | nr::SENDMSG | nr::RECVFROM | nr::RECVMSG | nr::ACCEPT | nr::ACCEPT4
+                    | nr::CONNECT | nr::SENDFILE | nr::COPY_FILE_RANGE
             );
+            // As on Linux, a call on a socket with a time limit does not start again.
+            let restartable = restartable && limit == 0;
             if restart && restartable {
                 // Both forms of the system call instruction have two bytes.
                 frame.rip = frame.rip.wrapping_sub(2);

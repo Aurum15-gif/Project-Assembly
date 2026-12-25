@@ -98,6 +98,7 @@ pub mod view;
 pub mod places;
 pub mod readv;
 pub mod positional_io;
+mod send_file;
 pub mod reboot;
 pub mod close_range;
 pub mod credentials;
