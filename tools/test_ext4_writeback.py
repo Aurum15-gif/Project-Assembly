@@ -715,7 +715,7 @@ class LimitTests(SaveFixture):
         with self.assertRaises(OSError) as caught:
             while made < 3000:
                 system.call("mkdir", f"/d{made}", 0o755)
-                (self.shadow / f"d{made}").mkdir()
+                self.host.call("mkdir", f"/d{made}", 0o755)
                 made += 1
         self.assertEqual(caught.exception.errno, ENOSPC)
         for number in range(300):
