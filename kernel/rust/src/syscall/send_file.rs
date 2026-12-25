@@ -11,13 +11,13 @@ const EINVAL: i64 = -22;
 
 const COMPLETED: u32 = super::dispatch::COMPLETED;
 const EXIT: u32 = super::dispatch::EXIT;
-const O_ACCMODE: i64 = 3;
-const O_APPEND: i64 = fd_table::O_APPEND as i64;
+pub(super) const O_ACCMODE: i64 = 3;
+pub(super) const O_APPEND: i64 = fd_table::O_APPEND as i64;
 const SEEK_SET: u64 = 0;
 const SEEK_CUR: u64 = 1;
 
 /// One piece on its way.
-const PIECE: usize = 0x1_0000;
+pub(super) const PIECE: usize = 0x1_0000;
 /// After this much others may run before the call goes on.
 const TURN: u64 = 0x10_0000;
 
@@ -29,7 +29,7 @@ static mut ROOM: Room = Room([0; PIECE]);
 
 /// Where a side of the copy is.
 #[derive(Clone, Copy)]
-enum Place {
+pub(super) enum Place {
     /// The position of the open file, which moves on.
     Own,
     /// A position in the program's memory, which moves on instead.
@@ -39,14 +39,14 @@ enum Place {
 }
 
 /// The state of an open file and its flags.
-fn file(fd: u64) -> Result<(u32, i64), i64> {
+pub(super) fn file(fd: u64) -> Result<(u32, i64), i64> {
     match fd_table::kernel_user_fd_state_impl(fd) {
         0 => Err(EBADF),
         state => Ok((state, fd_table::get_status_flags(fd))),
     }
 }
 
-fn place(address: u64) -> Result<Place, i64> {
+pub(super) fn place(address: u64) -> Result<Place, i64> {
     if address == 0 {
         Ok(Place::Own)
     } else if plan_query::kernel_user_range_writable(address, 8) == 0 {
@@ -56,7 +56,7 @@ fn place(address: u64) -> Result<Place, i64> {
     }
 }
 
-fn position(fd: u64, place: Place) -> Result<u64, i64> {
+pub(super) fn position(fd: u64, place: Place) -> Result<u64, i64> {
     let position = match place {
         Place::Stream => 0,
         // SAFETY: `place` checked the address, and user memory may be unaligned.
@@ -70,7 +70,7 @@ fn position(fd: u64, place: Place) -> Result<u64, i64> {
     }
 }
 
-fn go_to(fd: u64, place: Place, position: u64) {
+pub(super) fn go_to(fd: u64, place: Place, position: u64) {
     match place {
         Place::Stream => {}
         // SAFETY: as in `position`. The call cannot have changed the program's memory.
@@ -82,14 +82,14 @@ fn go_to(fd: u64, place: Place, position: u64) {
 }
 
 /// How much the call did before it was made again.
-fn done_before() -> u64 {
+pub(super) fn done_before() -> u64 {
     #[cfg(target_os = "none")]
     return *crate::process::kernel::done_word();
     #[cfg(not(target_os = "none"))]
     0
 }
 
-fn is_waiting() -> bool {
+pub(super) fn is_waiting() -> bool {
     #[cfg(target_os = "none")]
     return crate::process::kernel::is_waiting();
     #[cfg(not(target_os = "none"))]
@@ -97,7 +97,7 @@ fn is_waiting() -> bool {
 }
 
 /// Keep how much is done. The word that reading and writing use starts anew.
-fn keep(done: u64) {
+pub(super) fn keep(done: u64) {
     #[cfg(target_os = "none")]
     {
         *crate::process::kernel::done_word() = done;
@@ -106,6 +106,19 @@ fn keep(done: u64) {
         crate::process::kernel::note_change();
     }
     let _ = done;
+}
+
+/// The next part of the call uses this word anew.
+pub(super) fn forget_wait() {
+    #[cfg(target_os = "none")]
+    {
+        *crate::process::kernel::wait_word() = 0;
+    }
+}
+
+/// Where a piece is on its way, for one system call.
+pub(super) fn room() -> u64 {
+    address!(ROOM)
 }
 
 /// Let others run, and then go on with this call.
@@ -117,7 +130,7 @@ fn take_turns() -> bool {
 
 /// Write a piece as the program's own call would. An error may be the end of the
 /// program, with its status.
-fn write_piece(to: u64, room: u64, count: u64, at: Option<u64>) -> Result<i64, u64> {
+pub(super) fn write_piece(to: u64, room: u64, count: u64, at: Option<u64>) -> Result<i64, u64> {
     if let Some(at) = at {
         return Ok(write::kernel_user_pwrite64(to, room, count, at));
     }
@@ -133,7 +146,7 @@ fn write_piece(to: u64, room: u64, count: u64, at: Option<u64>) -> Result<i64, u
 /// Copy up to `count` bytes. The positions follow after every piece, so that the call
 /// can be made again at any time.
 fn copy([from, to]: [u64; 2], [source, target]: [Place; 2], count: u64) -> Result<i64, u64> {
-    let room = address!(ROOM);
+    let room = room();
     let mut done = done_before();
     let turn = done.saturating_add(TURN);
     let end = |done: u64, result: i64| Ok(if done != 0 { done as i64 } else { result });
@@ -152,10 +165,7 @@ fn copy([from, to]: [u64; 2], [source, target]: [Place; 2], count: u64) -> Resul
             return end(done, read);
         }
         let explicit = matches!(target, Place::At(_)).then_some(at[1]);
-        #[cfg(target_os = "none")]
-        {
-            *crate::process::kernel::wait_word() = 0;
-        }
+        forget_wait();
         let written = plan_query::with_lent(room, PIECE as u64, || write_piece(to, room, read as u64, explicit))?;
         if written > 0 {
             done += written as u64;
@@ -172,7 +182,7 @@ fn copy([from, to]: [u64; 2], [source, target]: [Place; 2], count: u64) -> Resul
     end(done, 0)
 }
 
-fn is_regular(state: u32) -> bool {
+pub(super) fn is_regular(state: u32) -> bool {
     state & fd_table::FD_EXT4_READ != 0
 }
 
@@ -239,6 +249,11 @@ pub(super) fn call(frame: &mut IrqFrame) -> u32 {
         Ok((fds, places)) => copy(fds, places, count.min(MOST)),
         Err(error) => Ok(error),
     };
+    finish(frame, result)
+}
+
+/// Return this to the program, or end it with this status.
+pub(super) fn finish(frame: &mut IrqFrame, result: Result<i64, u64>) -> u32 {
     match result {
         Ok(result) => {
             frame.rax = result as u64;

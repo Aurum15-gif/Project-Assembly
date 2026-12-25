@@ -43,6 +43,7 @@ fn dispatch(frame: &mut IrqFrame) -> u32 {
         }
         nr::SENDTO | nr::SENDMSG => return super::sockets::send_call(frame),
         nr::SENDFILE | nr::COPY_FILE_RANGE => return super::send_file::call(frame),
+        nr::SPLICE | nr::TEE => return super::splice::call(frame),
         nr::SENDMMSG => return super::sockets::send_many(frame),
         nr::CONNECT | nr::ACCEPT | nr::ACCEPT4 | nr::RECVFROM | nr::RECVMSG | nr::SHUTDOWN
         | nr::BIND | nr::LISTEN | nr::GETSOCKNAME | nr::GETPEERNAME | nr::SETSOCKOPT

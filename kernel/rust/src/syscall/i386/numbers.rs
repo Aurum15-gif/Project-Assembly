@@ -4,7 +4,7 @@ use super::nr;
 
 /// Calls that both kinds of programs have. The ones in `super::special` also have other
 /// arguments. From 424 on, both have the same numbers.
-const CALLS: [(u16, u64); 277] = [
+const CALLS: [(u16, u64); 279] = [
     (1, nr::EXIT), (2, nr::FORK), (3, nr::READ), (4, nr::WRITE), (5, nr::OPEN), (6, nr::CLOSE), (7, nr::WAIT4),
     (8, nr::CREAT), (9, nr::LINK), (10, nr::UNLINK), (11, nr::EXECVE), (12, nr::CHDIR), (13, nr::TIME),
     (14, nr::MKNOD), (15, nr::CHMOD), (19, nr::LSEEK), (20, nr::GETPID), (21, nr::MOUNT), (27, nr::ALARM),
@@ -38,7 +38,7 @@ const CALLS: [(u16, u64); 277] = [
     (210, nr::SETRESGID), (211, nr::GETRESGID), (212, nr::CHOWN), (213, nr::SETUID), (214, nr::SETGID),
     (215, nr::SETFSUID), (216, nr::SETFSGID), (217, nr::PIVOT_ROOT), (218, nr::MINCORE), (219, nr::MADVISE),
     (220, nr::GETDENTS64), (221, nr::FCNTL), (224, nr::GETTID), (225, nr::READAHEAD), (238, nr::TKILL),
-    (187, nr::SENDFILE), (239, nr::SENDFILE), (377, nr::COPY_FILE_RANGE),
+    (187, nr::SENDFILE), (239, nr::SENDFILE), (377, nr::COPY_FILE_RANGE), (313, nr::SPLICE), (315, nr::TEE),
     (240, nr::FUTEX), (241, nr::SCHED_SETAFFINITY), (242, nr::SCHED_GETAFFINITY), (250, nr::FADVISE64),
     (252, nr::EXIT_GROUP), (254, nr::EPOLL_CREATE), (255, nr::EPOLL_CTL), (256, nr::EPOLL_WAIT),
     (258, nr::SET_TID_ADDRESS), (264, nr::CLOCK_SETTIME), (265, nr::CLOCK_GETTIME), (266, nr::CLOCK_GETRES),
