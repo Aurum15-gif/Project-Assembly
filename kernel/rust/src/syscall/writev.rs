@@ -149,9 +149,9 @@ fn write_console_iovecs(address: u64, count: u64, total: u64) -> i64 {
     total as i64
 }
 
-/// Write the pieces one after another. After an error, tell how much was
-/// written before it.
-fn write_file_iovecs(state: u32, address: u64, count: u64) -> i64 {
+/// Write the pieces one after another, at the descriptor's position or at another one. After an
+/// error, tell how much was written before it.
+fn write_file_iovecs(state: u32, address: u64, count: u64, position: Option<u64>) -> i64 {
     let mut written = 0;
     for index in 0..count {
         // SAFETY: the complete array was validated, and system calls run one at a time.
@@ -161,13 +161,39 @@ fn write_file_iovecs(state: u32, address: u64, count: u64) -> i64 {
         if piece.len == 0 {
             continue;
         }
-        let result = super::write::write_regular_file(state, piece.base, piece.len, None);
+        let place = position.map(|position| position.saturating_add(written as u64));
+        let result = super::write::write_regular_file(state, piece.base, piece.len, place);
         if result < 0 {
             return if written == 0 { result } else { written };
         }
         written += result;
+        if result as u64 != piece.len {
+            break;
+        }
     }
     written
+}
+
+/// Write the buffers at this position. The descriptor's own one stays.
+pub(super) fn write_at(state: u32, address: u64, count: u64, position: u64) -> i64 {
+    if let Err(error) = super::write::classify_pwrite_descriptor(state) {
+        return error;
+    }
+    if super::write::waits_for_room() {
+        return 0;
+    }
+    // An empty write tells whether the file is open for writing.
+    let allowed = super::write::write_regular_file(state, 0, 0, Some(position));
+    if allowed < 0 {
+        return allowed;
+    }
+    if count > IOV_MAX {
+        return ERRNO_EINVAL;
+    }
+    match validate_iovecs(address, count) {
+        Ok(_) => write_file_iovecs(state, address, count, Some(position)),
+        Err(error) => error,
+    }
 }
 
 /// Dispatch writev(2), returning COMPLETED or EXIT for the normal SIGPIPE path.
@@ -231,7 +257,7 @@ pub fn kernel_user_writev(frame: &mut IrqFrame) -> u32 {
             COMPLETED
         }
         WritevKind::Regular => {
-            frame.rax = write_file_iovecs(state, frame.rsi, count) as u64;
+            frame.rax = write_file_iovecs(state, frame.rsi, count, None) as u64;
             COMPLETED
         }
         WritevKind::Device(index) => {

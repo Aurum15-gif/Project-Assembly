@@ -61,7 +61,7 @@ fn selected_read_offset(current: u64, explicit: Option<u64>) -> Result<u64, i64>
 /// The signed explicit offset is checked before descriptor lookup. Regular
 /// files continue through the shared ext4 reader; pipes and eventfds report
 /// ESPIPE, directories EISDIR, and other open descriptor kinds ESPIPE.
-fn pread64_target_result(state: u32, offset: u64) -> Result<(), i64> {
+pub(super) fn pread64_target_result(state: u32, offset: u64) -> Result<(), i64> {
     if selected_read_offset(0, Some(offset)).is_err() {
         return Err(ERRNO_EINVAL);
     }

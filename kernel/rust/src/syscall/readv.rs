@@ -79,7 +79,9 @@ unsafe fn ext4_write_record_u64(record: *mut u8, offset: usize, value: u64) {
     unsafe { core::ptr::write_unaligned(record.add(offset).cast::<u64>(), value) };
 }
 
-fn readv_regular_file(index: usize, iov: u64, iovcnt: u64) -> i64 {
+/// Read from the position of the descriptor and move it, or from `position` and leave the
+/// descriptor's where it is.
+fn readv_regular_file(index: usize, iov: u64, iovcnt: u64, position: Option<u64>) -> i64 {
     if index < FILE_FD_BASE || index >= FILE_FD_END {
         return ERRNO_EBADF;
     }
@@ -102,7 +104,7 @@ fn readv_regular_file(index: usize, iov: u64, iovcnt: u64) -> i64 {
     // SAFETY: these fields are inside the validated 32-byte descriptor record.
     let (mut offset, node) = unsafe {
         (
-            ext4_record_u64(record, EXT4_FD_OFFSET_OFFSET),
+            position.unwrap_or(ext4_record_u64(record, EXT4_FD_OFFSET_OFFSET)),
             ext4_record_u64(record, EXT4_FD_NODE_OFFSET),
         )
     };
@@ -158,8 +160,10 @@ fn readv_regular_file(index: usize, iov: u64, iovcnt: u64) -> i64 {
             return if transferred == 0 { ERRNO_EIO } else { transferred as i64 };
         };
         offset = next_offset;
-        // SAFETY: syscall entry serializes updates to this shared open description.
-        unsafe { ext4_write_record_u64(record, EXT4_FD_OFFSET_OFFSET, offset) };
+        if position.is_none() {
+            // SAFETY: syscall entry serializes updates to this shared open description.
+            unsafe { ext4_write_record_u64(record, EXT4_FD_OFFSET_OFFSET, offset) };
+        }
         // SAFETY: the pinned node remains valid until its descriptor is closed.
         unsafe {
             ext4_snapshot_touch_atime(node as *mut u8);
@@ -322,8 +326,35 @@ pub extern "sysv64" fn kernel_user_readv(fd: u64, iov: u64, iovcnt: u64) -> i64 
         ReadvTarget::Console => readv_terminal(fd, iov, iovcnt),
         ReadvTarget::Pipe(index) => fd_table::wait_to_read(fd, super::pipe_io::read_pipe_vectored(index, iov, iovcnt)),
         ReadvTarget::Device(index) => readv_device(index, iov, iovcnt),
-        ReadvTarget::Ext4(index) => readv_regular_file(index, iov, iovcnt),
+        ReadvTarget::Ext4(index) => readv_regular_file(index, iov, iovcnt, None),
     }
+}
+
+/// Read from this position into the buffers. The descriptor's own one stays.
+pub(super) fn read_at(state: u32, iov: u64, iovcnt: u64, position: u64) -> i64 {
+    if let Err(error) = super::read_ext4::pread64_target_result(state, position) {
+        // Something in `/sys` or `/proc` has a position, too.
+        if super::event_files::read_system_file_at(state, position, 0, 0).is_none() {
+            return error;
+        }
+        return match validate_iovec_array(iov, iovcnt) {
+            Ok(_) => read_system_file(state, iov, iovcnt, position),
+            Err(error) => error,
+        };
+    }
+    match validate_iovec_array(iov, iovcnt) {
+        // Without buffers, this still tells whether the file is open for reading.
+        Ok(_) => readv_regular_file(fd_table::object_index(state), iov, iovcnt, Some(position)),
+        Err(error) => error,
+    }
+}
+
+fn read_system_file(state: u32, iov: u64, iovcnt: u64, mut position: u64) -> i64 {
+    readv_each(iov, iovcnt, |base, length| {
+        let result = super::event_files::read_system_file_at(state, position, base, length).unwrap_or(ERRNO_EBADF);
+        position = position.saturating_add(result.max(0) as u64);
+        result
+    })
 }
 
 #[cfg(test)]

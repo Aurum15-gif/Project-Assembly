@@ -356,7 +356,10 @@ Files can be opened for appending (`O_APPEND`): each write goes to the end.
 the complete iovec array and every non-empty source span before any output,
 writes console vectors in order, and gathers pipe vectors while preserving
 PIPE_BUF atomicity and SIGPIPE behavior. Eventfd
-writev remains unsupported. preadv, pwritev, preadv2 and pwritev2 exist too. The v2 position=-1 forms reuse readv and writev; other positional-vector requests preserve signed-offset and descriptor error ordering, returning EOPNOTSUPP for regular-file descriptors and ESPIPE for other open descriptor kinds.
+writev remains unsupported. `preadv`, `pwritev`,
+`preadv2` and `pwritev2` read and write files at a position. For files, the second forms refuse
+every flag but `RWF_HIPRI`, for example the one to wait until the data is on the disk
+(`RWF_DSYNC`).
 
 `getrandom` handles the Linux flags, zero counts and partial reads.
 
