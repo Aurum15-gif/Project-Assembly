@@ -196,7 +196,7 @@ fn write_exec_args(argv_count:u32,stack_index:u32,main_entry:u64,phdr:u64,phnum:
         let hwcap=ptr::read_volatile(core::ptr::addr_of!((*cpu).leaf1_edx)) as u64;
         let mut args=ExecArgs{
             stack_segment_index:stack_index,argc:argv_count,envc:2,is_narrow:0,argv,envp,
-            execfn:address!(KERNEL_INIT_PATH),entry:main_entry,phdr,phnum,interp_base,hwcap,
+            execfn:address!(KERNEL_INIT_PATH),entry:main_entry,phdr,phnum,interp_base,hwcap,vdso:0,
             uid:0,euid:0,gid:0,egid:0,random:[0;16],
         };
         args.random[..8].copy_from_slice(&crate::syscall::getrandom::kernel_word().to_le_bytes());

@@ -389,7 +389,7 @@ them, so each is built with the first item that does:
   the others, and `MADV_DONTNEED` keeps their contents.
 - **Processes:** `execve` of non-PIE dynamic programs and of set-user-ID
   files with their owner's rights;
-  user processes on the other processors; `clock_gettime` is a system call, because there is no vDSO. The whole system can
+  user processes on the other processors. The whole system can
   have 2044 regular files and 256 directories open at once, but no more than
   about 2000 different ones, because it keeps 2048 files' metadata in memory.
 - **Signals and terminals:** stopping and continuing processes (job control),
@@ -550,5 +550,5 @@ HP Pavilion TG01-2260xt.
 
 - ext4 metadata reservation does not account for path depth. Syscall-entry
   reclamation keeps only a small fixed reserve, so a deep path or a
-  multi-path operation can fill the 128-row table before the next clean
+  multi-path operation can fill the 2048-row table before the next clean
   boundary.

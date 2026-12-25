@@ -70,7 +70,7 @@ pub extern "sysv64" fn kernel_user_clock_dispatch(frame: &IrqFrame) -> i64 {
     // SAFETY: the capability ABI returns the effective set in RAX.
     let effective = if needs_capability { super::credentials::current_effective_capabilities() } else { 0 };
     // SAFETY: these are private kernel-owned globals; the syscall path is serialized.
-    unsafe {
+    let result = unsafe {
         kernel_user_clock_syscall(
             frame,
             base,
@@ -79,7 +79,12 @@ pub extern "sysv64" fn kernel_user_clock_dispatch(frame: &IrqFrame) -> i64 {
             &mut *timezone_pointer(),
             effective,
         )
+    };
+    #[cfg(target_os = "none")]
+    if matches!(frame.rax, CLOCK_SETTIME | SETTIMEOFDAY) {
+        super::vdso::tell_time();
     }
+    result
 }
 
 fn optional_output(address: u64, size: u64) -> bool {

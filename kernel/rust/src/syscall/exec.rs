@@ -472,12 +472,12 @@ mod kernel {
         };
         let [user, effective_user, _, group, effective_group, _] = namespaces::shown_ids(credentials::ids());
         let pointers = strings.pointers.as_ptr() as u64;
-        let args = ExecArgs {
+        let mut args = ExecArgs {
             stack_segment_index: 0, argc, envc, is_narrow: plan.is_narrow,
             argv: pointers, envp: pointers + u64::from(argc) * 8, execfn: name,
             entry: plan.entry_point, phdr, phnum: u64::from(elf.count),
             interp_base: library_plan.load_bias,
-            hwcap: u64::from(hwcap),
+            hwcap: u64::from(hwcap), vdso: 0,
             uid: user, euid: effective_user, gid: group, egid: effective_group, random: random(),
         };
         // SAFETY: every pointer leads to a string in kernel memory.
@@ -505,6 +505,9 @@ mod kernel {
             process::reset_floating_point(area.address());
         }
         read_ext4::accessed(file.row);
+        if !is_narrow {
+            args.vdso = super::super::vdso::attach();
+        }
         let start_of_stack = stack.start();
         let is_ready = memory::accessible(start_of_stack, layout.stack_top - start_of_stack, true);
         // SAFETY: this part of the new stack is present, writable and zeroed.

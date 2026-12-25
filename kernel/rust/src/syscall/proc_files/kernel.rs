@@ -552,13 +552,14 @@ fn push_maps(row: usize, subject: &Subject, output: &mut Output) {
             }
             let disk = origin.and_then(|(file, _)| crate::syscall::ext4_user::mapping_row(file));
             let is_stack = region.end == PROCESS_STACK_TOP || region.end == Addresses::of(1).stack_top;
+            let is_library = origin.is_some_and(|(file, _)| crate::syscall::vdso::is_library(file));
             let is_heap = disk.is_none() && from == heap;
             let Region { access, shared, .. } = region;
             let mut line = <Line>::EMPTY;
             Mapping {
                 start: from, end, rights: [access.read, access.write, access.execute], shared,
                 offset: origin.map_or(0, |(_, offset)| offset), inode: disk.map_or(0, getcwd::inode_of),
-            }.push(&mut line, disk.is_some() || is_stack || is_heap);
+            }.push(&mut line, disk.is_some() || is_stack || is_heap || is_library);
             output.push(line.text());
             if let Some(disk) = disk {
                 push_path(disk, output);
@@ -566,6 +567,8 @@ fn push_maps(row: usize, subject: &Subject, output: &mut Output) {
                 output.push(b"[heap]");
             } else if is_stack {
                 output.push(b"[stack]");
+            } else if is_library {
+                output.push(b"[vdso]");
             }
             output.push(b"\n");
             if output.is_full() {
