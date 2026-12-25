@@ -31,6 +31,23 @@ const EOPNOTSUPP: i64 = -95;
 
 use crate::cpu::timekeeping::{kernel_boot_epoch_seconds, kernel_tsc_base, kernel_tsc_hz};
 
+/// The process or thread whose processor time a clock tells, and whether it is a thread.
+/// Zero means the running one. Other clocks have positive numbers.
+fn owner_of(clock: i32) -> Option<(u32, bool)> {
+    const OF_THREAD: i32 = 4;
+    // All time counts as the program's own, so three kinds of clocks tell the same. The
+    // fourth would be a clock behind a file.
+    const KIND: i32 = 3;
+    if clock >= 0 {
+        return match clock as u64 {
+            PROCESS_TIME => Some((0, false)),
+            THREAD_TIME => Some((0, true)),
+            _ => None,
+        };
+    }
+    (clock & KIND != KIND).then_some((!(clock >> 3) as u32, clock & OF_THREAD != 0))
+}
+
 /// Per-process timezone retained by gettimeofday and settimeofday.
 #[allow(non_upper_case_globals)]
 pub static mut kernel_user_timezone: u64 = 0;
@@ -190,9 +207,13 @@ pub extern "sysv64" fn kernel_user_clock_syscall(
     let (first, second) = (frame.rdi, frame.rsi);
     match frame.rax {
         CLOCK_GETTIME | CLOCK_GETRES => {
+            // The number of a clock has 32 bits.
+            let first = u64::from(first as u32);
+            let used = owner_of(first as i32).map(|(owner, is_thread)| scheduling::time_used_by(owner, is_thread));
             let offset = match first {
                 REALTIME | REALTIME_COARSE => *epoch,
-                MONOTONIC | MONOTONIC_RAW | MONOTONIC_COARSE | BOOTTIME | PROCESS_TIME | THREAD_TIME => 0,
+                MONOTONIC | MONOTONIC_RAW | MONOTONIC_COARSE | BOOTTIME => 0,
+                _ if matches!(used, Some(Some(_))) => 0,
                 _ => return EINVAL,
             };
             if frame.rax == CLOCK_GETRES {
@@ -208,10 +229,9 @@ pub extern "sysv64" fn kernel_user_clock_syscall(
             if kernel_user_range_writable(second, 16) == 0 {
                 return EFAULT;
             }
-            if matches!(first, PROCESS_TIME | THREAD_TIME) {
+            if let Some(Some(used)) = used {
                 const SECOND: u64 = 1_000_000_000;
-                let (thread, process) = scheduling::used_time();
-                let used = clock::nanoseconds(if first == THREAD_TIME { thread } else { process }, hz);
+                let used = clock::nanoseconds(used, hz);
                 // SAFETY: as below.
                 unsafe { (second as *mut [u64; 2]).write_unaligned([used / SECOND, used % SECOND]) };
                 return 0;
@@ -262,6 +282,14 @@ mod tests {
         let mut frame = IrqFrame::default();
         frame.rax = u64::MAX;
         assert_eq!(kernel_user_clock_dispatch(&frame), EINVAL);
+    }
+
+    #[test]
+    fn a_clock_names_its_process_or_thread() {
+        assert_eq!([0, 1, 2, 3, 7].map(owner_of), [None, None, Some((0, false)), Some((0, true)), None]);
+        // What the C library makes for process 5 and thread 6.
+        assert_eq!([!5 << 3 | 2, !6 << 3 | 6, !5 << 3, !5 << 3 | 3].map(owner_of),
+            [Some((5, false)), Some((6, true)), Some((5, false)), None]);
     }
 
     #[test]

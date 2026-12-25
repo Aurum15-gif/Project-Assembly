@@ -310,6 +310,11 @@ impl Process {
         if by_all { (self.used_by_all, self.used_by_children) } else { (self.used, 0) }
     }
 
+    /// The signals that wait for the thread, and those for the whole process in its first entry.
+    pub fn waiting_signals(&self) -> [u64; 2] {
+        [self.own.pending, self.shared.pending]
+    }
+
     /// Whether this entry stands for a whole process.
     pub fn leads(&self) -> bool {
         self.exists() && self.thread == self.pid
@@ -1097,6 +1102,19 @@ impl Table {
         (own.used, leader.map_or(own.used, |leader| leader.used_by_all))
     }
 
+    /// The processor time of a thread of the running process or of any process, without the
+    /// present turn, and whether that turn counts too. Zero means the running one.
+    pub fn time_used_by(&self, number: u32, is_thread: bool) -> Option<(u64, bool)> {
+        let own = self.current();
+        if is_thread {
+            let thread = if number == 0 { own } else { self.find_thread(number)? };
+            return (thread.pid == own.pid).then_some((thread.used, thread.thread == own.thread));
+        }
+        // As on Linux, a thread may name its process by its own number.
+        let pid = if number == 0 || number == own.thread { own.pid } else { number };
+        self.find(pid).map(|process| (process.used_by_all, pid == own.pid))
+    }
+
     /// The processor time of the running process's children that it has waited for.
     pub fn time_of_children(&self) -> u64 {
         let leader = self.leader(&self.current()).and_then(|place| self.processes.get(place));
@@ -1354,12 +1372,18 @@ mod tests {
         table.current = 1;
         table.charge(7, 0);
         assert_eq!(table.used_time(), (7, 12));
+        let [first, second] = [0, 1].map(|place: usize| table.used()[place].thread);
+        assert_eq!([first, second, 0].map(|thread| table.time_used_by(thread, true)), [Some((5, false)), Some((7, true)), Some((7, true))]);
+        assert_eq!([first, second, 0].map(|pid| table.time_used_by(pid, false)), [Some((12, true)); 3]);
+        assert_eq!([true, false].map(|is_thread| table.time_used_by(99, is_thread)), [None; 2]);
         table.end_thread(0);
         table.current = 0;
         assert_eq!(table.used_time(), (5, 12));
         table.add_child(Process::NONE);
         table.current = 1;
         assert_eq!(table.used_time(), (0, 0));
+        // A thread's own time is only for its process.
+        assert_eq!([true, false].map(|is_thread| table.time_used_by(first, is_thread)), [None, Some((12, false))]);
         table.add_child(Process { pid: 3, ..Process::NONE });
         table.charge(3, 0);
         table.end_thread(0);

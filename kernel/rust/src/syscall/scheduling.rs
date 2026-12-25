@@ -38,6 +38,15 @@ pub(super) fn used_time() -> (u64, u64) {
     table().used_time()
 }
 
+/// The processor time of a thread of the process or of any process. Zero means the running one.
+pub(super) fn time_used_by(number: u32, is_thread: bool) -> Option<u64> {
+    let number = super::task_identity::known(number);
+    #[cfg(target_os = "none")]
+    return crate::process::kernel::time_used_by(number, is_thread);
+    #[cfg(not(target_os = "none"))]
+    table().time_used_by(number, is_thread).map(|(used, _)| used)
+}
+
 /// The processor time of the children that the process has waited for.
 pub(super) fn time_of_children() -> u64 {
     #[cfg(target_os = "none")]

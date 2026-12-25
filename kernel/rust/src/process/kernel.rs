@@ -207,6 +207,14 @@ pub fn used_time() -> (u64, u64) {
     (own + turn, all + turn)
 }
 
+/// The processor time of a thread of the running process or of any process, now.
+pub fn time_used_by(number: u32, is_thread: bool) -> Option<u64> {
+    let (used, is_running) = table().time_used_by(number, is_thread)?;
+    // SAFETY: as above.
+    let start = unsafe { (address!(TURN_START, *const u64)).read() };
+    Some(if is_running { used + time().wrapping_sub(start) } else { used })
+}
+
 /// The processor time of the children that the running process has waited for.
 pub fn time_of_children() -> u64 {
     table().time_of_children()

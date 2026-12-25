@@ -777,8 +777,24 @@ fn push_status(subject: &Subject, output: &mut Output) {
     }
     line.push(b"\nThreads:\t");
     line.push_number(subject.threads(), 10);
-    line.push(b"\nSigBlk:\t");
-    line.push_padded(subject.variable(signal_state::mask_address()).unwrap_or(0), 16, 16);
+    let [own, _] = shown.waiting_signals();
+    let [_, shared] = processes::listed(shown.pid).map_or([0; 2], |leader| leader.waiting_signals());
+    let actions = (0..signal_state::SIGNAL_COUNT).map_while(|signal| {
+        let place = signal * size_of::<signal_state::SignalAction>();
+        subject.variable(signal_state::actions_address() + place as u64)
+    });
+    let [ignored, caught] = signal_state::ignored_and_caught(actions);
+    let blocked = subject.variable(signal_state::mask_address()).unwrap_or(0);
+    let rights = subject.variable::<Stored>(user_capabilities::address()).map(|stored| stored.sets());
+    let rights = rights.unwrap_or_default();
+    for (label, set) in [
+        (b"\nSigPnd:\t", own), (b"\nShdPnd:\t", shared), (b"\nSigBlk:\t", blocked), (b"\nSigIgn:\t", ignored),
+        (b"\nSigCgt:\t", caught), (b"\nCapInh:\t", rights.inheritable), (b"\nCapPrm:\t", rights.permitted),
+        (b"\nCapEff:\t", rights.effective), (b"\nCapBnd:\t", user_capabilities::ALL_CAPABILITIES), (b"\nCapAmb:\t", 0),
+    ] {
+        line.push(label);
+        line.push_padded(set, 16, 16);
+    }
     line.push(b"\nNoNewPrivs:\t");
     line.push_number(subject.shown.no_new_privs.into(), 10);
     line.push(b"\nSeccomp:\t");
