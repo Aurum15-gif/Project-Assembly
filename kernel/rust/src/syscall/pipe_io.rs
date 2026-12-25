@@ -15,8 +15,11 @@ const ERRNO_EPIPE: i64 = -32;
 const FD_TYPE_MASK: u32 = super::fd_table::FD_TYPE_MASK;
 use fd_table::{PIPE_BUF, PIPE_CAPACITY, PIPE_COUNT_OFFSET};
 const PIPE_HEAD_OFFSET: usize = 0;
+/// How many pipes can hold something at once. The host's tests, which clear all of it
+/// each time, need fewer.
+const RING_COUNT: usize = if cfg!(target_os = "none") { fd_table::PIPE_COUNT } else { 64 };
 /// The contents of all pipes.
-pub const RINGS_BYTES: usize = fd_table::PIPE_COUNT * PIPE_CAPACITY as usize;
+pub const RINGS_BYTES: usize = RING_COUNT * PIPE_CAPACITY as usize;
 const PIPE_READERS_OFFSET: usize = fd_table::PIPE_READERS_OFFSET;
 const PIPE_WRITERS_OFFSET: usize = fd_table::PIPE_WRITERS_OFFSET;
 
@@ -240,7 +243,7 @@ unsafe extern "C" {
 #[cfg(not(target_os = "none"))]
 fn ring_pointer(index: usize) -> Option<*mut u8> {
     // SAFETY: the bounded index selects one ring.
-    (index < fd_table::PIPE_COUNT).then(|| unsafe {
+    (index < RING_COUNT).then(|| unsafe {
         core::ptr::addr_of_mut!(kernel_user_pipe_rings).cast::<u8>().add(index * PIPE_CAPACITY as usize)
     })
 }
@@ -446,6 +449,22 @@ pub(super) fn take_away(index: usize, length: u32) {
         }
     }
     super::epoll::note(fd_table::FD_PIPE_READ | fd_table::object_bits(index));
+}
+
+/// `F_GETPIPE_SZ` and `F_SETPIPE_SZ`. All pipes have the same size, which is also the
+/// most that one can have. A program that wants less gets this one.
+pub(super) fn size(fd: u64, wanted: Option<u64>) -> i64 {
+    const EPERM: i64 = -1;
+    let ends = [fd_table::FD_PIPE_READ, fd_table::FD_PIPE_WRITE];
+    if !ends.into_iter().any(|end| matches!(pipe_of(fd, end), Some(Ok(_)))) {
+        return ERRNO_EBADF;
+    }
+    match wanted.map(|wanted| wanted as u32) {
+        Some(0) => ERRNO_EINVAL,
+        Some(wanted) if wanted > 1 << 31 => ERRNO_EINVAL,
+        Some(wanted) if wanted > PIPE_CAPACITY => EPERM,
+        _ => i64::from(PIPE_CAPACITY),
+    }
 }
 
 /// What an open pipe holds.

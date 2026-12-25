@@ -45,7 +45,7 @@ Each area lists what works today and the test that shows it.
 ## Behavior in detail
 
 The kernel performs pipe and pipe2 creation plus reads and writes. Each
-pipe holds 64 KiB, as on Linux. Creation preserves lowest-free descriptor selection, resource
+pipe holds 64 KiB, as on Linux, and `F_SETPIPE_SZ` cannot change that. Creation preserves lowest-free descriptor selection, resource
 slot allocation, close-on-exec and nonblocking flags. I/O includes EOF/EAGAIN,
 wrapped copies, PIPE_BUF atomicity, SIGPIPE process
 exit, and EPIPE when the signal is handled or ignored; a handler runs. A pipe made with
@@ -281,7 +281,7 @@ signal, an error or the time limit of the socket stops it; it then returns how m
 `sendfile` and `copy_file_range` (`kernel/rust/src/syscall/send_file.rs`) copy from files without the
 program, 64 KiB at a time, and let others run after each MiB. `splice` and `tee` (`kernel/rust/src/syscall/splice.rs`)
 do the same with pipes, at most 64 KiB for each call; `vmsplice` is missing. Up to
-256 pipes and 2048 eventfds can exist
+1024 pipes and 2048 eventfds can exist
 at once in the whole system. `epoll`
 (`kernel/rust/src/syscall/epoll.rs`) watches them, the terminal and other
 `epoll` instances, with level, edge and one-shot reports, and also `timerfd`

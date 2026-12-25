@@ -115,7 +115,7 @@ pub const EXT4_FD_SIZE: usize = 32;
 pub const EXT4_FD_REFS_OFFSET: usize = 8;
 pub const EXT4_FD_IN_USE_OFFSET: usize = 12;
 
-pub const PIPE_COUNT: usize = 256;
+pub const PIPE_COUNT: usize = 1024;
 /// What a pipe holds is in `pipe_io::ring_pointer`.
 pub const PIPE_SIZE: usize = 24;
 /// How many bytes fit in a pipe, as on Linux.
