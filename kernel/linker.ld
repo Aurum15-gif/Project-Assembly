@@ -122,7 +122,7 @@ SECTIONS
            "fatal UART routine must have a nonempty verified extent")
     ASSERT(kernel_user_process_state_end - kernel_user_process_state_start <= 4096,
            "the state of one process must fit into a page")
-    ASSERT(kernel_user_thread_state_end - kernel_user_process_state_start <= 1024,
+    ASSERT(kernel_user_thread_state_end - kernel_user_process_state_start <= 256,
            "the state of one thread must fit behind its registers")
     ASSERT(serial_ready_end - serial_ready == 1,
            "serial readiness must occupy one BSS byte")

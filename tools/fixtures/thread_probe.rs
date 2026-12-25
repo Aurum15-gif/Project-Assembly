@@ -45,6 +45,7 @@ const NEW_NETWORK: u64 = 0x4000_0000;
 const ARCH_PRCTL: u64 = 158;
 const GETTID: u64 = 186;
 const FUTEX: u64 = 202;
+const FUTEX_WAITV: u64 = 449;
 const EXIT_GROUP: u64 = 231;
 const SOCKET: u64 = 41;
 const CONNECT: u64 = 42;
@@ -276,6 +277,59 @@ extern "sysv64" fn abandon_lock() -> ! {
     end_thread()
 }
 
+/// The entries of `futex_waitv` for some words that have the value 0.
+fn entries<const N: usize>(words: [&AtomicU32; N]) -> [[u64; 3]; N] {
+    words.map(|word| [0, word.as_ptr() as u64, 2])
+}
+
+extern "sysv64" fn wait_at_any() -> ! {
+    let list = entries([&LOCK, &OTHER_GATE, &GATE]);
+    ARRIVED.fetch_add(1, SeqCst);
+    let woken = call(FUTEX_WAITV, [list.as_ptr() as u64, 3, 0, 0, 0, 0]);
+    require(woken >= 0, 85);
+    COUNT.store(woken as u64, SeqCst);
+    end_thread()
+}
+
+/// A thread waits for one of several words.
+fn check_waiting_for_any() {
+    const FUTEX_REQUEUE: u64 = 456;
+    for (index, word) in [&LOCK, &OTHER_GATE, &GATE].into_iter().enumerate() {
+        word.store(0, SeqCst);
+        start(0, wait_at_any);
+        wait_for_arrivals(1);
+        while futex(word, WAKE, 1, [0; 3]) == 0 {
+            number(SCHED_YIELD);
+        }
+        join(0);
+        require(COUNT.load(SeqCst) == index as u64, 86);
+    }
+    // The wait goes on at another word.
+    static NEW: AtomicU32 = AtomicU32::new(0);
+    start(0, wait_at_any);
+    wait_for_arrivals(1);
+    let list = entries([&OTHER_GATE, &NEW]);
+    while call(FUTEX_REQUEUE, [list.as_ptr() as u64, 0, 0, 1, 0, 0]) == 0 {
+        number(SCHED_YIELD);
+    }
+    require(futex(&OTHER_GATE, WAKE, 9, [0; 3]) == 0 && futex(&NEW, WAKE, 9, [0; 3]) == 1, 87);
+    join(0);
+    require(COUNT.load(SeqCst) == 1, 88);
+
+    let mut time = [0u64; 2];
+    require(call(CLOCK_GETTIME, [1, time.as_mut_ptr() as u64, 0, 0, 0, 0]) == 0, 89);
+    time[0] += 1;
+    let many = entries([&GATE; 128]);
+    let wait = |count, clock| call(FUTEX_WAITV, [many.as_ptr() as u64, count, 0, &raw const time as u64, clock, 0]);
+    require(wait(128, 1) == ETIMEDOUT, 90);
+    // On the other clock that was long ago.
+    require(wait(1, 0) == ETIMEDOUT, 91);
+    require(wait(129, 1) == -22, 92);
+    GATE.store(1, SeqCst);
+    require(wait(128, 1) == EAGAIN, 93);
+    GATE.store(0, SeqCst);
+}
+
 fn wait_for_arrivals(count: u32) {
     while ARRIVED.load(SeqCst) < count {
         number(SCHED_YIELD);
@@ -325,6 +379,7 @@ fn check_all() -> ! {
     start(3, abandon_lock);
     join(3);
     require(LOCK.load(SeqCst) == OWNER_DIED, 84);
+    check_waiting_for_any();
     exit(0)
 }
 

@@ -23,8 +23,8 @@ pub fn registers(frame: &IrqFrame, state: State, bases: [u64; 2]) -> Registers {
     /// The result while the call may still have to be made again.
     const NOT_DONE: u64 = -512i64 as u64;
     let (result, call) = match state {
-        State::Retry(..) | State::Futex(..) | State::Disk(_, true) | State::Arrived(true) => (NOT_DONE, frame.rax),
-        State::Woken => (0, frame.rax),
+        State::Retry(..) | State::Futex(..) | State::Futexes(..) | State::Disk(_, true) | State::Arrived(true) => (NOT_DONE, frame.rax),
+        State::Woken(place) => (place.into(), frame.rax),
         _ => (frame.rax, u64::MAX),
     };
     [
@@ -150,6 +150,6 @@ mod tests {
         assert_eq!(look(State::Disk(1, false)), (202, -1));
         assert_eq!(look(State::Retry(1, 0)), (-512, 202));
         assert_eq!(look(State::Disk(1, true)), (-512, 202));
-        assert_eq!(look(State::Woken), (0, 202));
+        assert_eq!(look(State::Woken(3)), (3, 202));
     }
 }

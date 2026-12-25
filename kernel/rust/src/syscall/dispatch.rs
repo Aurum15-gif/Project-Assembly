@@ -262,6 +262,9 @@ fn dispatch(frame: &mut IrqFrame) -> u32 {
         nr::SELECT => super::poll::select(frame, 1000),
         nr::PSELECT6 => super::poll::select(frame, 1),
         nr::CLOSE_RANGE => super::close_range::kernel_user_close_range(a, b, c),
+        #[cfg(target_os = "none")]
+        nr::FUTEX_WAITV => futex::futex_waitv(frame),
+        #[cfg(not(target_os = "none"))]
         nr::FUTEX_WAITV => {
             futex::kernel_user_futex_waitv_compat(a, b, c, frame.r10, frame.r8)
         }

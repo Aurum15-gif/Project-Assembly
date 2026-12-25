@@ -302,8 +302,8 @@ it holds; `exit_group`, a fatal signal and `execve` end all others
 
 Futexes wait, wake, requeue and wake with an operation, with time limits and
 bit sets, also across processes that share the memory. `futex_wait` and
-`futex_wake` work alike. `futex_waitv` and `futex_requeue` only check their
-arguments: nobody waits, so matching values time out. The thread probe on the
+`futex_wake` work alike, `futex_waitv` waits for up to 128 at once, which Proton uses for the
+objects of Windows programs, and `futex_requeue` moves waiters. The thread probe on the
 BusyBox disk checks all of this from user mode.
 
 The kernel routes signal calls and exit requests. It validates the targets and permissions of kill, tkill,
