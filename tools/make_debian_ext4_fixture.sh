@@ -118,6 +118,16 @@ perl -e 'local $/; open(my $file, "<:raw", "/tmp/recorded.wav"); my @samples = u
     }
     $count == 48000 or die "recorded $count frames\n";'
 SOUND
+# A copy that is faster than the disk and longer than the memory for files. The kernel
+# makes the call again whenever the disk has to take some of it first.
+cat > "$CONTENT/etc/copy-check" <<'COPY'
+cd /tmp
+truncate -s 700M long-file
+cp --sparse=never long-file long-copy && cmp long-file long-copy && rm long-file long-copy && exit
+echo "a long file was copied wrong"
+ls -l long-file long-copy
+exit 1
+COPY
 # What programs learn about themselves and others in /proc. The login test runs
 # this as an ordinary user.
 cat > "$CONTENT/etc/process-check" <<'PROCESSES'

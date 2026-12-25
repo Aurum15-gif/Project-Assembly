@@ -400,6 +400,8 @@ pub fn kernel_user_write(frame: &mut IrqFrame) -> u32 {
         }
         WriteKind::Ext4 => {
             if waits_for_room() {
+                // `sendfile` and `copy_file_range` count what this says.
+                frame.rax = 0;
                 return COMPLETED;
             }
             frame.rax = write_regular_file(state, frame.rsi, frame.rdx, None) as u64;
