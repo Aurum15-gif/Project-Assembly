@@ -451,14 +451,14 @@ The network cards of QEMU work, the kernel gets an address with DHCP, and progra
 can use UDP and TCP, which is enough for `curl` to download with HTTPS
 ([docs/NETWORK.md](docs/NETWORK.md), `make debian-test`). The driver for the
 target PC's card exists, but only the part that it shares with an older card in
-QEMU was tested. On the target PC the card starts; whether data passes has not been tried. Programs can ask
+QEMU was tested. On the target PC the card gets an address and downloads a page. Programs can ask
 for the card, its address and the routes, and are told when they change. They join groups of
 receivers (multicast), with which devices in the network are found. Missing: IPv6.
 Programs read back the socket options that they have set
 ([NETWORK.md](docs/NETWORK.md)).
 
 **Test:** `curl https://example.com` succeeds. This passes in QEMU; on the target PC
-it has not been tried.
+only a page without TLS has been downloaded.
 
 ### 4. Firefox
 
@@ -517,8 +517,9 @@ For the GTX 1660 SUPER, the core of NVIDIA's open kernel modules is built as a d
 own. The kernel loads it with `insmod`, and it starts (`make busybox-test`, where no such card is).
 Programs reach it through `/dev/nvidiactl`: NVIDIA's own `nvidia-smi` runs and reports that there is no card.
 The driver looks for the card, reads which one it is, and starts it with its firmware when a program opens
-`/dev/nvidia0`. On the target PC, it finds the card and its firmware starts; the core's check of the card's signals,
-which comes next, failed there. The driver now hears signals during that check, which has not run on the target PC yet.
+`/dev/nvidia0`. On the target PC the card starts, and
+`nvidia-smi` shows its memory, temperature and power. NVIDIA's Vulkan library loads, but has not drawn with the card yet
+(`make usb-stick` tries that).
 It can take memory that the card uses too, has timers and work for later, and hears the card's interrupt.
 Programs can map its memory, let it use their own, and wait for its news.
 Still missing: showing pictures with it, and NVIDIA's libraries for programs.
