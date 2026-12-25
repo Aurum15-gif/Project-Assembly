@@ -523,7 +523,7 @@ Steam also needs 32-bit programs to start games. Those run ([docs/PROGRAMS.md](d
 `make busybox-test` checks their system calls, and `make debian-test` runs Debian's `sqlite3` for such
 processors. They cannot use sound, controllers or the graphics card directly yet.
 Wine, on which Proton is built, runs 64-bit Windows programs: it sets up its folders and shows its
-Minesweeper with the same picture as on Linux. That too was only tried by hand.
+Minesweeper, which `make debian-test` checks with KVM too.
 Missing: signing in, which was not tried, 32-bit Windows programs, and Proton.
 
 **Test:** Steam starts and a Proton test game reaches its menu.
