@@ -163,7 +163,7 @@ pub(super) fn mappable(fd: u64) -> Result<(u64, super::mapping::File), i64> {
     let mode = flags as u32 & O_ACCMODE;
     let file = super::mapping::File {
         node, node_index, size: size as u64,
-        readable: matches!(mode, 0 | 2), writable: matches!(mode, 1 | 2),
+        readable: matches!(mode, 0 | 2), writable: matches!(mode, 1 | 2), is_read_later: false,
         // SAFETY: as above.
         in_memory: unsafe { crate::syscall::ext4_user::memory_file(node) }.is_some(),
     };
@@ -239,6 +239,13 @@ pub(super) fn mark_shared_mapping(node: u64, writable: bool) -> i64 {
         ext4_snapshot_touch_data_times(node as *mut u8);
     }
     status
+}
+
+/// Keep the inode of a file whose pages a shared mapping reads later.
+#[cfg(target_os = "none")]
+pub(super) fn mark_followed_mapping(node: u64) -> i64 {
+    // SAFETY: the open description pins the row for the mapping syscall.
+    unsafe { crate::syscall::ext4_user::mark_followed_mapping(node) }
 }
 
 /// Pin a private mapping's inode until every process has unmapped its pages.

@@ -61,6 +61,8 @@ pub(super) const SHARED_MAPPING_PIN: u8 = 1;
 pub(super) const SHARED_MAPPING_WRITABLE: u8 = 2;
 /// Pins a private file while any process retains a private file VMA.
 pub(super) const PRIVATE_MAPPING_PIN: u8 = 4;
+/// Shared mappings read the pages from the disk as long as the contents are not in memory.
+pub(super) const FOLLOWED_MAPPING: u8 = 8;
 
 /// Return a complete block pointer only when both its start and end are
 /// representable. Directory backing pointers are persistent namespace data.

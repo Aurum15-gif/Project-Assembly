@@ -162,6 +162,8 @@ pub trait Memory {
     /// stays zero.
     /// `None` if the disk takes longer than `patience` allows.
     fn read_file(&mut self, file: u16, page: u64, frame: u64, patience: Patience) -> Option<Result<(), i64>>;
+    /// The frame with this page of a file whose contents are in memory as a whole.
+    fn file_frame(&self, file: u16, page: u64) -> Option<u64>;
 }
 
 /// What a program maps that a card has or uses.
@@ -570,6 +572,12 @@ const fn frame_of(entry: u64) -> u64 {
     if entry & IN_FILE != 0 { 0 } else { entry & FRAME }
 }
 
+/// Whether a page is from a file that the program may only read, but whose changes by
+/// others it sees.
+const fn follows_file(entry: u64) -> bool {
+    entry & (FROM_FILE | NO_WRITE) == FROM_FILE | NO_WRITE
+}
+
 /// The file and the page in it of an `IN_FILE` entry.
 const fn place_in_file(entry: u64) -> (u64, u64) {
     let place = (entry & FRAME) / PAGE;
@@ -768,6 +776,14 @@ impl<M: Memory> AddressSpace<'_, M> {
             self.forget(entry & (IN_FILE | FRAME));
             return Ok(true);
         }
+        if entry & IN_FILE != 0 && follows_file(entry) {
+            if let Some(frame) = self.memory.file_frame(file as u16, place) {
+                self.replace(page, slot, leaf(frame, rights(entry), BORROWED | NO_WRITE));
+                self.pool.borrowed.add(frame);
+                self.forget(entry);
+                return Ok(true);
+            }
+        }
         let frame = self.new_frame()?;
         if entry & IN_FILE != 0 {
             let result = self.memory.read_file(file as u16, place, frame, patience);
@@ -943,6 +959,34 @@ impl<M: Memory> AddressSpace<'_, M> {
             return Err(Error::NoMemory);
         }
         self.map_with(start, end, access, file, FROM_FILE)
+    }
+
+    /// Map a file on the disk from this page on, so that all changes to it are seen. The
+    /// program can never write to it. As long as nobody changes the file, its pages are
+    /// read one by one. The caller has `show_contents` called when that ends.
+    pub fn map_to_follow(&mut self, start: u64, end: u64, access: Access, file: (u16, u64)) -> Result<(), Error> {
+        self.map_with(start, end, access, Some(file), FROM_FILE | NO_WRITE)
+    }
+
+    /// The contents of a file are in memory as a whole now. Replace the pages from
+    /// `map_to_follow` that were read before.
+    pub fn show_contents(&mut self, start: u64, end: u64, (file, first): (u16, u64)) {
+        let mut page = start;
+        while page < end {
+            page = match self.slot(page) {
+                Slot::Page(slot, entry) => {
+                    let frame = self.memory.file_frame(file, first + (page - start) / PAGE);
+                    if let Some(frame) = frame.filter(|_| entry & IN_FILE == 0 && follows_file(entry)) {
+                        self.replace(page, slot, leaf(frame, rights(entry), BORROWED | NO_WRITE));
+                        self.pool.borrowed.add(frame);
+                        self.forget(entry);
+                    }
+                    page + PAGE
+                }
+                Slot::Area(_, _, size) | Slot::Hole(size) | Slot::Kernel(size) => (page & !(size - 1)) + size,
+            };
+        }
+        self.memory.flush_all();
     }
 
     /// As `map_later`, with these marks for pages of the file.
@@ -1160,7 +1204,7 @@ impl<M: Memory> AddressSpace<'_, M> {
                 }
                 _ => 0,
             };
-            let (access, shared) = (rights(entry), marks(entry) & (BORROWED | SHARED) != 0);
+            let (access, shared) = (rights(entry), marks(entry) & (BORROWED | SHARED) != 0 || follows_file(entry));
             match &mut found {
                 None if entry == 0 => {}
                 None => found = Some(Region { start: page, end: page, present: 0, access, shared }),
@@ -1564,6 +1608,9 @@ pub mod kernel {
             // entry of a page table keeps the file known.
             unsafe { crate::syscall::read_ext4::read_page(file, page, self.alias(frame), patience) }
         }
+        fn file_frame(&self, file: u16, page: u64) -> Option<u64> {
+            crate::syscall::ext4_user::contents_frame(file, page)
+        }
     }
 
     pub type ProcessSpace = AddressSpace<'static, DirectMap>;
@@ -1668,6 +1715,14 @@ pub mod kernel {
                 space.move_borrowed(&old, new, &mut left);
             });
         }
+    }
+
+    /// `AddressSpace::show_contents` for the address space with this root.
+    pub fn show_contents(root: u64, part: core::ops::Range<u64>, file: (u16, u64)) {
+        with_current(|space| {
+            space.root = root;
+            space.show_contents(part.start, part.end, file);
+        });
     }
 
     /// A zeroed frame of the pool, or zero when it is empty.
@@ -1974,6 +2029,8 @@ pub(crate) mod tests {
         pub read_error: Option<i64>,
         /// Only the patient get what is in a file.
         pub is_slow: bool,
+        /// The files from this physical address on are in memory.
+        pub contents: Option<u64>,
     }
 
     impl Memory for Fake {
@@ -2009,6 +2066,9 @@ pub(crate) mod tests {
             self.reads.push((file, page));
             self.write(frame, page + 100);
             Some(Ok(()))
+        }
+        fn file_frame(&self, _file: u16, page: u64) -> Option<u64> {
+            self.contents.map(|start| start + page * PAGE)
         }
     }
 
@@ -2216,6 +2276,38 @@ pub(crate) mod tests {
         assert!(!space.pool.waits_for(5));
         space.unmap(AT, AT + 30 * PAGE).unwrap();
         assert!(!space.pool.waits_for(6));
+    }
+
+    #[test]
+    fn a_followed_file_is_read_page_by_page_until_it_is_in_memory() {
+        const CONTENTS: u64 = 0x9000_0000;
+        let mut pool = pool();
+        let mut space = space(&mut pool);
+        let end = AT + 32 * PAGE;
+        space.map_to_follow(AT, end, R, (5, 40)).unwrap();
+        assert!(space.accessible(AT, 1, false) && !space.accessible(AT, 1, true));
+        assert_eq!((space.memory.reads.len(), space.memory.read(entry(&space, AT) & FRAME)), (16, 140));
+        assert_eq!(space.protect(AT, end, RW), Err(Error::Denied));
+        assert!(space.region(AT).unwrap().shared);
+        // Another process has it too.
+        let other = space.duplicate().unwrap();
+        // Somebody changes the file.
+        space.memory.contents = Some(CONTENTS);
+        for root in [ROOT, other] {
+            space.root = root;
+            space.show_contents(AT, end, (5, 40));
+            for page in [0, 15, 16, 31] {
+                assert!(space.accessible(AT + page * PAGE, 1, false));
+                let marks = FRAME | BORROWED | NO_WRITE | IN_FILE;
+                assert_eq!(entry(&space, AT + page * PAGE) & marks, CONTENTS + (40 + page) * PAGE | BORROWED | NO_WRITE);
+            }
+        }
+        assert_eq!((space.memory.reads.len(), space.pool.borrowed.count(CONTENTS + 40 * PAGE, CONTENTS + 41 * PAGE)), (16, Some(2)));
+        for root in [other, ROOT] {
+            space.root = root;
+            space.unmap(AT, end).unwrap();
+        }
+        assert!(!space.pool.waits_for(5) && !space.pool.borrowed.is_mapped(CONTENTS, CONTENTS + 99 * PAGE));
     }
 
     #[test]

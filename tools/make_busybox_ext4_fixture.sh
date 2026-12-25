@@ -37,6 +37,12 @@ chmod 0755 "$CONTENT/bin" "$CONTENT/tests" "$CONTENT/bin/busybox" \
     "$CONTENT/tests/fault" "$CONTENT/tests/sound" "$CONTENT/tests/thread"
 ln -s busybox "$CONTENT/bin/sh"
 printf 'Hello from the Project Rust ext4 test image.\n' > "$CONTENT/hello.txt"
+# Two large files take no room on the disk, except for their last byte.
+for number in 1 2; do
+    truncate -s $((200 * 1024 * 1024 - 1)) "$CONTENT/tests/large$number"
+    printf $number >> "$CONTENT/tests/large$number"
+done
+head -c 12288 /dev/zero | tr '\0' a > "$CONTENT/tests/followed"
 chmod 0644 "$CONTENT/hello.txt"
 cat > "$CONTENT/tests/busybox.sh" <<'SCRIPT'
 #!/bin/sh
@@ -147,6 +153,9 @@ test $code -eq 0 || { echo "check for Windows programs $code failed"; exit 153; 
 /tests/thread Memory
 code=$?
 test $code -eq 0 || { echo "check for System V memory $code failed"; exit 155; }
+/tests/thread Follow
+code=$?
+test $code -eq 0 || { echo "check for mapped files $code failed"; exit 156; }
 /tests/thread 32-bit
 code=$?
 test $code -eq 0 || { echo "check for 32-bit programs $code failed"; exit 154; }
