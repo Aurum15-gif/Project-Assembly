@@ -35,6 +35,7 @@ from virtual_screen import VirtualScreen
 
 ROOT = Path(__file__).resolve().parents[1]
 IMAGE_SIZE = 8 * 1024 * 1024 * 1024
+WINDOWS_PROGRAM = ROOT / "build/triangle.exe"
 LOGIN = re.compile(rb"(?:^|\n)(?:[^\r\n]* )?login: *$", re.M)
 PASSWORD = re.compile(rb"(?:^|\n)Password: *$", re.M)
 SHELL = re.compile(rb"(?:^|\n)[^\r\n]*\$ *$", re.M)
@@ -147,6 +148,14 @@ STEAM = "sh /etc/steam-check {seconds} && printf 'PA_DEBIAN_%s\\n' STEAM\n"
 
 WINE = b"sh /etc/wine-check && printf 'PA_DEBIAN_%s\\n' WINE\n"
 
+# The program draws with Direct3D, which Wine passes on to OpenGL.
+DIRECT3D = (
+    "curl -sS -m 30 http://10.0.2.2:{plain}/triangle.exe -o /tmp/triangle.exe && { wineserver -k;"
+    " (XDG_RUNTIME_DIR=/run/window DISPLAY=:0 WINEDEBUG=err+all,fixme-all WINEDLLOVERRIDES=mscoree,mshtml="
+    " wine /tmp/triangle.exe; echo \"the program ended with $?\") > /tmp/triangle-log 2>&1 &"
+    " printf 'PA_DEBIAN_%s\\n' DIRECT3D; }\n"
+)
+
 # {now} is the time of the clock chip in milliseconds, shortly before the program looks.
 CLOCK = (
     "ahead=$(($(date +%s%N) / 1000000 - {now})); echo \"the clock is $ahead ms ahead\";"
@@ -191,6 +200,7 @@ class FileServer(http.server.BaseHTTPRequestHandler):
     """Gives out the file and the certificate, and looks at what is sent."""
 
     certificate = b""
+    program = b""
 
     def answer(self, body: bytes, code: int = 200) -> None:
         self.send_response(code)
@@ -199,7 +209,7 @@ class FileServer(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self) -> None:
-        self.answer(FILE if self.path == "/file" else self.certificate)
+        self.answer({"/file": FILE, "/triangle.exe": self.program}.get(self.path, self.certificate))
 
     def do_POST(self) -> None:
         data = self.rfile.read(int(self.headers["Content-Length"]))
@@ -237,6 +247,7 @@ def start_file_servers(directory: Path) -> list[http.server.ThreadingHTTPServer]
         check=True, capture_output=True,
     )
     FileServer.certificate = certificate.read_bytes()
+    FileServer.program = WINDOWS_PROGRAM.read_bytes()
     servers = [http.server.ThreadingHTTPServer(("127.0.0.1", 0), FileServer) for _ in range(2)]
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(certificate, key)
@@ -778,6 +789,20 @@ def run(args: argparse.Namespace) -> str:
                             answers(b"tail -n 40 /tmp/wine-log; tail -n 20 /run/window-log\n", [b"-"], 10)
                             return "NO_WINE"
                         print(f"Wine started and showed its game after {time.monotonic() - start:.1f} s")
+                        start = time.monotonic()
+                        fault = "the program is not there"
+                        if answers(DIRECT3D.replace("{plain}", plain).encode(), [b"PA_DEBIAN_DIRECT3D"], 60):
+                            while fault is not None and time.monotonic() < start + 120:
+                                pictures = []
+                                for _ in range(2):
+                                    time.sleep(1)
+                                    pictures.append(take_picture(monitor, directory / "screen.ppm"))
+                                fault = window_fault(*pictures)
+                        if fault is not None:
+                            print(f"Windows programs do not draw with Direct3D: {fault}")
+                            answers(b"tail -n 60 /tmp/triangle-log\n", [b"-"], 10)
+                            return "NO_DIRECT3D"
+                        print(f"A Windows program drew with Direct3D after {time.monotonic() - start:.1f} s")
                     else:
                         print("Steam gives up on such a slow computer, so it is left out, and Wine too")
                 # QEMU finishes the recording when it ends.

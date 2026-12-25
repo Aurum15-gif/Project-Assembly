@@ -235,6 +235,8 @@ class TransactionalBuildTests(unittest.TestCase):
             stream.write(b"fixture sentinel")
             stream.truncate(8 * 1024 * 1024 * 1024)
         self._write_tool("qemu-system-x86_64", "#!/bin/sh\nexit 99\n")
+        # The fake compiler cannot make the program for Windows.
+        (self.project / "tools/make_windows_probe.sh").write_text("#!/bin/sh\n", encoding="utf-8")
         env = os.environ.copy()
         env.update({
             "PATH": f"{self.fake_bin}:{env.get('PATH', '')}",

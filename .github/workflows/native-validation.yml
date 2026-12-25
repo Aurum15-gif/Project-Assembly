@@ -50,7 +50,7 @@ jobs:
 
       - name: Compile and link UEFI loader and kernel
         if: steps.scope.outputs.host == 'true' || steps.scope.outputs.boot == 'true'
-        run: make native-build
+        run: make native-build windows-probe
 
       - name: Give the kernel to the tests
         if: steps.scope.outputs.host == 'true' || steps.scope.outputs.boot == 'true'
@@ -62,6 +62,7 @@ jobs:
             build/kernel.map
             build/kernel-reloc.elf
             build/kernel-reloc.map
+            build/triangle.exe
           if-no-files-found: error
           retention-days: 1
 

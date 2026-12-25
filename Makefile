@@ -1,4 +1,4 @@
-.PHONY: check check-audit check-boot check-build-transaction doctor preflight bootstrap-toolchain build native-build test boot-test qemu-user-write-return-test qemu-user-exit-status-test qemu-init-test qemu-power-test qemu-save-test qemu-ext4-test busybox-fixture busybox-test usb-stick debian-fixture debian-test debian-vulkan-test clean
+.PHONY: check check-audit check-boot check-build-transaction doctor preflight bootstrap-toolchain build native-build test boot-test qemu-user-write-return-test qemu-user-exit-status-test qemu-init-test qemu-power-test qemu-save-test qemu-ext4-test busybox-fixture busybox-test usb-stick debian-fixture windows-probe debian-test debian-vulkan-test clean
 
 # Keep the complete host-side gate, but expose bounded groups so failures can
 # be reproduced without rerunning every source/reference suite.
@@ -25,6 +25,7 @@ check-boot:
 	python3 tools/test_qemu_busybox.py
 	python3 tools/test_qemu_debian.py
 	bash -n tools/make_debian_ext4_fixture.sh
+	bash -n tools/make_windows_probe.sh
 	python3 tools/test_qemu_fault_delivery.py
 	python3 tools/test_qemu_double_fault_delivery.py
 	python3 tools/test_qemu_user_write_return.py
@@ -104,7 +105,12 @@ usb-stick: native-build
 debian-fixture:
 	bash tools/make_debian_ext4_fixture.sh
 
+# The program for Windows that the Debian test runs.
+windows-probe:
+	tools/make_windows_probe.sh
+
 debian-test: native-build
+	$(MAKE) windows-probe
 	python3 tools/qemu_debian_test.py --timeout 180
 	python3 tools/qemu_debian_test.py --timeout 180 --graphics
 
