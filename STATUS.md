@@ -176,8 +176,8 @@ Pipe `FIONREAD` reports the buffered-byte count; all user buffers are validated
 before copy-in or copy-out.
 
 The kernel dispatches sysinfo(2), validates the complete 112-byte user output
-before reading kernel state, and supplies TSC uptime plus page-allocator RAM
-totals to the record.
+before reading kernel state, and supplies TSC uptime, the average load, the number of threads and
+page-allocator RAM totals to the record.
 
 The kernel dispatches `uname`, `sethostname` and `setdomainname`, including capability
 checks, user-range validation and zero-padding of updated fields.

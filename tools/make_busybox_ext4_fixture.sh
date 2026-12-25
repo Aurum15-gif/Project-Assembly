@@ -157,6 +157,7 @@ test $code -eq 0 || { echo "check for System V memory $code failed"; exit 155; }
 /bin/busybox time -p /bin/busybox awk 'BEGIN { while (++i < 300000); }' 2> /used || exit 157
 /bin/busybox awk '/^user/ { used = $2 } END { exit !(used > 0) }' /used || exit 157
 /bin/busybox awk '{ exit !($1 > 0 && $2 >= 0) }' /proc/uptime || exit 157
+/bin/busybox awk '{ exit !($1 > 0 && $1 < 9 && $4 ~ /^[1-9][0-9]*\/[1-9]/ && $5 > 1) }' /proc/loadavg || exit 158
 /bin/busybox awk '/^cpu / { exit !($2 > 0) }' /proc/stat || exit 157
 /bin/busybox awk '{ exit !($16 > 0) }' /proc/self/stat && exit 157
 /bin/busybox awk '{ exit !($16 > 0) }' /proc/$$/stat || exit 157

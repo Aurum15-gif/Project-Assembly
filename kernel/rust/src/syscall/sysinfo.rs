@@ -1,6 +1,7 @@
 //! Linux sysinfo() output backed by the calibrated TSC and page allocator.
 
 const SYSINFO_SIZE: usize = 112;
+const LOADS_OFFSET: usize = 8;
 const TOTALRAM_OFFSET: usize = 32;
 const FREERAM_OFFSET: usize = 40;
 const PROCS_OFFSET: usize = 80;
@@ -68,6 +69,19 @@ pub(super) fn pages() -> (u64, u64) {
         (info.add(TOTAL_PAGES_OFFSET).cast::<u64>().read_unaligned(),
             info.add(FREE_PAGES_OFFSET).cast::<u64>().read_unaligned())
     }
+}
+
+/// The load as this call tells it, with 16 bits behind the point, and how many threads
+/// there are.
+fn load() -> ([u64; 3], u16) {
+    #[cfg(target_os = "none")]
+    {
+        use crate::process::load::BITS;
+        let (averages, (_, all, _)) = crate::process::kernel::average_load();
+        (averages.map(|average| u64::from(average) << (16 - BITS)), all.min(u16::MAX.into()) as u16)
+    }
+    #[cfg(not(target_os = "none"))]
+    ([0; 3], 1)
 }
 
 /// Keep the writable-range check ahead of all kernel state reads, matching
@@ -194,14 +208,16 @@ unsafe fn write_record(
     uptime: u64,
     total_pages: u64,
     free_pages: u64,
+    (loads, threads): ([u64; 3], u16),
 ) {
     // SAFETY: the caller guarantees the complete 112-byte output range.
     unsafe {
         core::ptr::write_bytes(info, 0, SYSINFO_SIZE);
         core::ptr::write_unaligned(info.cast::<u64>(), uptime);
+        core::ptr::write_unaligned(info.add(LOADS_OFFSET).cast::<[u64; 3]>(), loads);
         core::ptr::write_unaligned(info.add(TOTALRAM_OFFSET).cast::<u64>(), total_pages);
         core::ptr::write_unaligned(info.add(FREERAM_OFFSET).cast::<u64>(), free_pages);
-        core::ptr::write_unaligned(info.add(PROCS_OFFSET).cast::<u16>(), 1);
+        core::ptr::write_unaligned(info.add(PROCS_OFFSET).cast::<u16>(), threads);
         core::ptr::write_unaligned(info.add(MEM_UNIT_OFFSET).cast::<u32>(), PAGE_SIZE_BYTES);
     }
 }
@@ -228,7 +244,7 @@ pub unsafe extern "sysv64" fn kernel_user_sysinfo_write(
     };
     // SAFETY: the syscall entry validated the complete output range before
     // calling this function; all field offsets fit within SYSINFO_SIZE.
-    unsafe { write_record(info, uptime, total_pages, free_pages) };
+    unsafe { write_record(info, uptime, total_pages, free_pages, load()) };
     0
 }
 
@@ -253,7 +269,7 @@ mod tests {
         // SAFETY: offset one leaves a complete unaligned sysinfo output range.
         let output = unsafe { storage.as_mut_ptr().add(1) };
         // SAFETY: output points to SYSINFO_SIZE writable bytes in storage.
-        unsafe { write_record(output, 123, 4096, 2048) };
+        unsafe { write_record(output, 123, 4096, 2048, ([1, 2, 3 << 40], 77)) };
 
         assert_eq!(storage[0], 0xa5);
         assert_eq!(u64::from_le_bytes(storage[1..9].try_into().unwrap()), 123);
@@ -267,14 +283,15 @@ mod tests {
         );
         assert_eq!(
             u16::from_le_bytes(storage[1 + PROCS_OFFSET..1 + PROCS_OFFSET + 2].try_into().unwrap()),
-            1
+            77
         );
+        assert_eq!(storage[1 + LOADS_OFFSET..][..24], [1, 2, 3 << 40].map(u64::to_le_bytes).concat());
         assert_eq!(
             u32::from_le_bytes(storage[1 + MEM_UNIT_OFFSET..1 + MEM_UNIT_OFFSET + 4].try_into().unwrap()),
             PAGE_SIZE_BYTES
         );
         for (offset, byte) in storage[1..].iter().enumerate() {
-            let field = (0..8).contains(&offset)
+            let field = (0..32).contains(&offset)
                 || (TOTALRAM_OFFSET..TOTALRAM_OFFSET + 8).contains(&offset)
                 || (FREERAM_OFFSET..FREERAM_OFFSET + 8).contains(&offset)
                 || (PROCS_OFFSET..PROCS_OFFSET + 2).contains(&offset)

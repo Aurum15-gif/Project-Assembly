@@ -1011,6 +1011,19 @@ impl Table {
         }
     }
 
+    /// How many threads could run or wait for the disk, how many there are, and the
+    /// newest number.
+    pub fn numbers(&self) -> (u64, u64, u32) {
+        let (mut busy, mut all) = (0, 0);
+        for thread in self.used().iter().filter(|thread| thread.exists()) {
+            all += 1;
+            busy += u64::from(matches!(
+                thread.state, State::Ready | State::Woken(_) | State::Arrived(_) | State::Disk(..)
+            ));
+        }
+        (busy, all, self.last_pid)
+    }
+
     pub fn places(&self) -> usize {
         self.used
     }
@@ -1234,6 +1247,7 @@ pub mod fault;
 pub mod signal_frame;
 pub mod narrow_frame;
 pub mod segments;
+pub mod load;
 pub mod schedule;
 pub mod spaces;
 
