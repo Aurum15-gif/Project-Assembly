@@ -409,6 +409,46 @@ mod tests {
     }
 
     #[test]
+    fn a_private_page_shows_the_file_until_it_is_written() {
+        let mut pool = pool();
+        let mut space = space(&mut pool);
+        space.pool.open_memory_file(3);
+        space.resize_memory_file(3, 2 * PAGE);
+        let only_read = Access { write: false, ..RW };
+        space.map_later(AT, AT + 2 * PAGE, only_read, Some((3, 0))).unwrap();
+        space.map_later(AT + 8 * PAGE, AT + 10 * PAGE, RW, Some((3, 0))).unwrap();
+        // Nothing is in the file yet, and all see what comes later.
+        assert!(space.accessible(AT, 1, false) && space.accessible(AT + 8 * PAGE, 1, false));
+        let frame = space.memory_file_page(3, 0, false).unwrap().unwrap();
+        assert_eq!([AT, AT + 8 * PAGE].map(|page| entry(&space, page) & FRAME), [frame; 2]);
+        assert_eq!(entry(&space, AT + 8 * PAGE) & WRITE, 0);
+        assert_eq!(space.provide(AT, true, false), Outcome::Denied);
+        space.memory.write(frame, 7);
+        // The first write gives the page its own copy.
+        assert!(space.accessible(AT + 8 * PAGE, 1, true));
+        let copy = entry(&space, AT + 8 * PAGE) & FRAME;
+        assert_ne!(copy, frame);
+        assert_ne!(entry(&space, AT + 8 * PAGE) & WRITE, 0);
+        space.memory.write(frame, 8);
+        assert_eq!((space.memory.read(copy), entry(&space, AT) & FRAME), (7, frame));
+        // That is so too if a write is the first use, or if the right to write comes later.
+        assert!(space.accessible(AT + 9 * PAGE, 1, true));
+        let last = space.memory_file_page(3, 1, false).unwrap().unwrap();
+        assert_ne!(entry(&space, AT + 9 * PAGE) & FRAME, last);
+        space.protect(AT, AT + PAGE, RW).unwrap();
+        assert!(space.accessible(AT, 1, true));
+        assert_ne!(entry(&space, AT) & FRAME, frame);
+        assert_eq!(space.memory.read(entry(&space, AT) & FRAME), 8);
+        // Everything is given back.
+        space.unmap(AT, AT + 10 * PAGE).unwrap();
+        let free = space.pool.free;
+        space.close_memory_file(3);
+        space.free_closed_file(3);
+        assert!(space.pool.free >= free + 2);
+        assert!(!space.pool.is_shared(frame) && !space.pool.is_shared(copy));
+    }
+
+    #[test]
     fn what_a_file_loses_is_zero_when_it_grows_again() {
         let mut pool = pool();
         let mut space = space(&mut pool);

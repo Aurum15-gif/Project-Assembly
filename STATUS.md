@@ -390,7 +390,7 @@ them, so each is built with the first item that does:
   writable shared mappings of files longer than 256 MiB;
   growing a shared mapping of a file on the disk with `mremap`; processes that use the same program or
   library each have their own copy of the pages they use; a program's file can be
-  overwritten while it runs, and pages not read yet then have the new contents. A process that has more than 288 private file mappings cannot grow
+  overwritten while it runs, and pages not read yet then have the new contents; those that a private mapping of a file on the disk has read keep the old ones. A process that has more than 288 private file mappings cannot grow
   the others, and `MADV_DONTNEED` keeps their contents.
 - **Processes:** `execve` of set-user-ID files with their owner's rights;
   user processes on the other processors. The whole system can
@@ -535,7 +535,8 @@ processors. They cannot use sound, controllers or the graphics card directly yet
 Wine, on which Proton is built, runs Windows programs with 64 and 32 bits: it sets up its folders and shows its
 Minesweeper, and a program draws with Direct3D 11 through Wine's OpenGL and through Vulkan, drawn by the processor.
 `make debian-test` checks this with KVM too.
-Missing: signing in, which was not tried, Direct3D with the graphics card, and Proton.
+GE-Proton 11 sets up its Windows folders and runs a command there. That was tried by hand, and no test does it.
+Missing: signing in, which was not tried, Direct3D with the graphics card, and a game with Proton.
 
 **Test:** Steam starts and a Proton test game reaches its menu.
 
