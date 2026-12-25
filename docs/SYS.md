@@ -71,6 +71,10 @@ written.
   if it has one.
 - `cpuinfo`, `filesystems`, `meminfo`, `stat`, `uptime` and `version` are about the
   whole computer. `cpuinfo` shows one processor, because programs run on one.
+- `stat` and `uptime` also tell how long programs ran and how long there was nothing to do.
+  The processor time of a program or thread is in its own `stat`, and `times`, `getrusage` and
+  `wait4` tell it as well. Time in the kernel counts as the program's own: to tell the two
+  apart would make every system call slower.
 - `net` has the name servers ([NETWORK.md](NETWORK.md)).
 - `sys/fs/inotify` has the limits of `inotify`. They hold for all programs together and
   cannot be changed. `sys/kernel` has `overflowuid` and `overflowgid`, 65534, and what `uname`

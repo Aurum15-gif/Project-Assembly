@@ -153,6 +153,14 @@ test $code -eq 0 || { echo "check for Windows programs $code failed"; exit 153; 
 /tests/thread Memory
 code=$?
 test $code -eq 0 || { echo "check for System V memory $code failed"; exit 155; }
+# A program that computes has used processor time, and who waited for it knows.
+/bin/busybox time -p /bin/busybox awk 'BEGIN { while (++i < 300000); }' 2> /used || exit 157
+/bin/busybox awk '/^user/ { used = $2 } END { exit !(used > 0) }' /used || exit 157
+/bin/busybox awk '{ exit !($1 > 0 && $2 >= 0) }' /proc/uptime || exit 157
+/bin/busybox awk '/^cpu / { exit !($2 > 0) }' /proc/stat || exit 157
+/bin/busybox awk '{ exit !($16 > 0) }' /proc/self/stat && exit 157
+/bin/busybox awk '{ exit !($16 > 0) }' /proc/$$/stat || exit 157
+/bin/busybox rm /used
 /tests/thread Follow
 code=$?
 test $code -eq 0 || { echo "check for mapped files $code failed"; exit 156; }

@@ -38,6 +38,14 @@ pub(super) fn used_time() -> (u64, u64) {
     table().used_time()
 }
 
+/// The processor time of the children that the process has waited for.
+pub(super) fn time_of_children() -> u64 {
+    #[cfg(target_os = "none")]
+    return crate::process::kernel::time_of_children();
+    #[cfg(not(target_os = "none"))]
+    table().time_of_children()
+}
+
 pub(super) fn has(capability: u32) -> bool {
     credentials::current_effective_capabilities() & 1 << capability != 0
 }

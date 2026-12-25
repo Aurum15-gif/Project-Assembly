@@ -14,7 +14,7 @@ use crate::fs::ext4_user::save_in_background;
 use crate::irq_frame::IrqFrame;
 use crate::mm::user_memory::{kernel as memory, FileSet, Outcome, PAGE};
 use crate::namespaces::{Network, NEW_IPC, NEW_MOUNTS, NEW_NETWORK, NEW_PROCESSES, NEW_USERS};
-use crate::syscall::{credentials, event_files, fd_table, itimer, named_pipes, namespace, nr, robust_list, rseq, semaphores, shared_segments, sigaltstack, signal_state, terminal, umask, view, plan_query::{kernel_user_range_readable, kernel_user_range_writable}, set_tid_address};
+use crate::syscall::{credentials, event_files, fd_table, getrusage, itimer, named_pipes, namespace, nr, robust_list, rseq, semaphores, shared_segments, sigaltstack, signal_state, terminal, umask, view, plan_query::{kernel_user_range_readable, kernel_user_range_writable}, set_tid_address};
 use core::arch::asm;
 use core::mem::size_of;
 use core::sync::atomic::{AtomicBool, Ordering};
@@ -186,6 +186,17 @@ pub fn used_time() -> (u64, u64) {
     let turn = time().wrapping_sub(unsafe { (address!(TURN_START, *const u64)).read() });
     let (own, all) = table().used_time();
     (own + turn, all + turn)
+}
+
+/// The processor time of the children that the running process has waited for.
+pub fn time_of_children() -> u64 {
+    table().time_of_children()
+}
+
+/// The processor time that all threads together have used.
+pub fn busy_time() -> u64 {
+    // SAFETY: as above.
+    table().busy + time().wrapping_sub(unsafe { (address!(TURN_START, *const u64)).read() })
 }
 
 /// The variables that belong to the running thread.
@@ -1064,6 +1075,12 @@ fn go_on(
         }
         let running = table.current();
         let parked = fate.is_ok();
+        if !(may_go_on && matches!(fate, Ok(State::Ready))) {
+            // SAFETY: only this function changes the word.
+            let started = unsafe { (address!(TURN_START, *const u64)).read() };
+            let now = time();
+            table.charge(now.wrapping_sub(started), now);
+        }
         match fate {
             Err(End { status, alone: true }) if table.has_other_threads() => {
                 // The other threads find what this one has changed.
@@ -1089,10 +1106,6 @@ fn go_on(
                     process.state = state;
                     publish(process);
                 }
-                // SAFETY: only this function changes the word.
-                let started = unsafe { (address!(TURN_START, *const u64)).read() };
-                let now = time();
-                table.charge(now.wrapping_sub(started), now);
                 table.publish();
             }
         }
@@ -1725,7 +1738,7 @@ fn prepare_to_switch(table: &mut Table) -> bool {
 const WNOHANG: u32 = 1;
 const WEXITED: u32 = 4;
 const WNOWAIT: u32 = 0x0100_0000;
-const RUSAGE_BYTES: u64 = 144;
+const RUSAGE_BYTES: u64 = getrusage::RUSAGE_SIZE as u64;
 const SIGINFO_BYTES: u64 = 128;
 
 fn clear(address: u64, length: u64) {
@@ -1733,7 +1746,7 @@ fn clear(address: u64, length: u64) {
     unsafe { core::ptr::write_bytes(address as *mut u8, 0, length as usize) };
 }
 
-/// `wait4`, after its options were checked. No resource use is measured.
+/// `wait4`, after its options were checked.
 pub fn wait4(pid: i32, status: u64, options: u32, usage: u64) -> i64 {
     let table = table();
     let children = Selection::from_argument(pid, table.current().group);
@@ -1757,7 +1770,8 @@ pub fn wait4(pid: i32, status: u64, options: u32, usage: u64) -> i64 {
         unsafe { (status as *mut u32).write_unaligned(found.1) };
     }
     if usage != 0 {
-        clear(usage, RUSAGE_BYTES);
+        // SAFETY: checked above.
+        unsafe { getrusage::write(usage, table.time_of_child(found.0)) };
     }
     let shown = table.shown(found.0);
     let _ = table.wait(Selection::Pid(found.0), true);
@@ -1794,7 +1808,8 @@ pub fn waitid(kind: u32, id: u32, info: u64, options: u32, usage: u64) -> i64 {
         return EFAULT;
     }
     if usage != 0 {
-        clear(usage, RUSAGE_BYTES);
+        // SAFETY: checked above.
+        unsafe { getrusage::write(usage, found.map_or(0, |(pid, _)| table.time_of_child(pid))) };
     }
     if info != 0 {
         clear(info, SIGINFO_BYTES);

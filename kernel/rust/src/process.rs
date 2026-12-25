@@ -110,6 +110,9 @@ pub struct Process {
     /// all threads which the process has had.
     used: u64,
     used_by_all: u64,
+    /// In the leader's entry, that of the children which ended and were waited for, and
+    /// of theirs.
+    used_by_children: u64,
     pub schedule: Schedule,
     pub limits: Limits,
     /// The number of the process, which all its threads share.
@@ -256,7 +259,7 @@ impl Signals {
 
 impl Process {
     const NONE: Self = Self {
-        state: State::Free, awaited: Awaited::Anything, time: 0, used: 0, used_by_all: 0,
+        state: State::Free, awaited: Awaited::Anything, time: 0, used: 0, used_by_all: 0, used_by_children: 0,
         schedule: Schedule { policy: 0, priority: 0, nice: 0, resets: false },
         limits: Limits { nice: [0; 2], priority: [0; 2] }, pid: 0, thread: 0, leader: 0, parent: 0, group: 0, session: 0, space: 0, group_space: 0, session_space: 0, root: 0, registers: 0,
         variables: 0, descriptors: 0, records: 0, started: 0, directory: 0, top: 0, view: 0, own: Signals::NONE, shared: Signals::NONE,
@@ -274,6 +277,11 @@ impl Process {
 
     pub fn alive(&self) -> bool {
         !matches!(self.state, State::Free | State::Zombie(_) | State::Ended(_))
+    }
+
+    /// The processor time of the thread, or of the process and of its children.
+    pub fn used(&self, by_all: bool) -> (u64, u64) {
+        if by_all { (self.used_by_all, self.used_by_children) } else { (self.used, 0) }
     }
 
     /// Whether this entry stands for a whole process.
@@ -327,6 +335,8 @@ pub struct Table {
     /// The most time that one had when it was chosen. A thread that waited gets no
     /// more than `HEAD_START` for the time it did not use.
     level: u64,
+    /// The processor time of all threads there have been.
+    pub busy: u64,
     real_time: Budget,
     last_pid: u32,
     /// Counts completed system calls. Nothing else can end a wait.
@@ -340,14 +350,14 @@ pub struct Table {
 impl Table {
     /// Unused until `reset`; all zero, so that it takes no room in the image.
     pub const EMPTY: Self =
-        Self { processes: [Process::NONE; PROCESSES], spaces: Spaces::NONE, used: 0, current: 0, level: 0, real_time: Budget::NEW, last_pid: 0, changes: 0, sent: 0, created: 0 };
+        Self { processes: [Process::NONE; PROCESSES], spaces: Spaces::NONE, used: 0, current: 0, level: 0, busy: 0, real_time: Budget::NEW, last_pid: 0, changes: 0, sent: 0, created: 0 };
 
     /// Only the first process exists, and it is running.
     pub fn reset(&mut self) {
         // In place, as the table is too large for the stack.
         self.processes.iter_mut().for_each(|process| *process = Process::NONE);
         (self.used, self.current, self.changes, self.sent, self.created) = (1, 0, 0, 0, 0);
-        (self.level, self.real_time) = (0, Budget::NEW);
+        (self.level, self.busy, self.real_time) = (0, 0, Budget::NEW);
         self.last_pid = INIT;
         self.spaces = Spaces::NONE;
         if let Some(first) = self.processes.first_mut() {
@@ -689,10 +699,10 @@ impl Table {
         if own.leads() {
             return;
         }
-        let (mut shared, mut used) = (Signals::NONE, 0);
+        let (mut shared, mut used, mut used_by_children) = (Signals::NONE, 0, 0);
         for process in self.used_mut() {
             if process.leads() && process.pid == own.pid {
-                (shared, used) = (process.shared, process.used_by_all);
+                (shared, used, used_by_children) = (process.shared, process.used_by_all, process.used_by_children);
                 *process = Process::NONE;
             }
         }
@@ -700,6 +710,7 @@ impl Table {
             process.thread = own.pid;
             process.shared = shared;
             process.used_by_all = used;
+            process.used_by_children = used_by_children;
         }
     }
 
@@ -1007,6 +1018,7 @@ impl Table {
 
     /// The running thread has used this much processor time since it was chosen.
     pub fn charge(&mut self, ticks: u64, now: u64) {
+        self.busy += ticks;
         let Some(thread) = self.current_mut() else { return };
         let schedule = thread.schedule;
         thread.time = thread.time.saturating_add(schedule.weigh(ticks));
@@ -1026,6 +1038,17 @@ impl Table {
         let own = self.current();
         let leader = self.leader(&own).and_then(|place| self.processes.get(place));
         (own.used, leader.map_or(own.used, |leader| leader.used_by_all))
+    }
+
+    /// The processor time of the running process's children that it has waited for.
+    pub fn time_of_children(&self) -> u64 {
+        let leader = self.leader(&self.current()).and_then(|place| self.processes.get(place));
+        leader.map_or(0, |leader| leader.used_by_children)
+    }
+
+    /// The processor time of a child that has ended, with that of its own children.
+    pub fn time_of_child(&self, pid: u32) -> u64 {
+        self.find(pid).map_or(0, |child| child.used_by_all + child.used_by_children)
     }
 
     /// Whether another thread, which can go on, has a higher priority, or had used less
@@ -1086,6 +1109,11 @@ impl Table {
             if let (State::Zombie(status), true) = (process.state, self.has_ended(process)) {
                 let pid = process.pid;
                 if collect {
+                    let used = process.used_by_all + process.used_by_children;
+                    let own = self.current();
+                    if let Some(leader) = self.leader(&own).and_then(|place| self.processes.get_mut(place)) {
+                        leader.used_by_children += used;
+                    }
                     self.processes.get_mut(index).into_iter().for_each(|process| *process = Process::NONE);
                     self.let_parent_look(parent);
                 }
@@ -1276,6 +1304,30 @@ mod tests {
         table.charge(4, 0);
         table.lead_process();
         assert_eq!(table.used_time(), (4, 7));
+    }
+
+    #[test]
+    fn who_waits_for_a_child_gets_its_time_and_that_of_its_children() {
+        let mut table = table();
+        table.charge(1, 0);
+        table.add_child(Process::NONE);
+        table.current = 1;
+        table.charge(20, 0);
+        table.add_child(Process::NONE);
+        table.current = 2;
+        table.charge(300, 0);
+        table.end_current(0);
+        table.current = 1;
+        assert_eq!((table.time_of_children(), table.time_of_child(3)), (0, 300));
+        assert_eq!(table.wait(Selection::Any, false), Ok(Some((3, 0))));
+        assert_eq!(table.time_of_children(), 0);
+        assert_eq!(table.wait(Selection::Any, true), Ok(Some((3, 0))));
+        assert_eq!((table.time_of_children(), table.used_time()), (300, (20, 20)));
+        table.end_current(0);
+        table.current = 0;
+        assert_eq!(table.time_of_child(2), 320);
+        assert_eq!(table.wait(Selection::Any, true), Ok(Some((2, 0))));
+        assert_eq!((table.time_of_children(), table.used_time(), table.busy), (320, (1, 1), 321));
     }
 
     #[test]

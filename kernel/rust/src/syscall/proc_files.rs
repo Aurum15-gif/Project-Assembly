@@ -150,6 +150,11 @@ fn thread(row: usize) -> u32 {
     (row >> THREAD_SHIFT & (THREADS - 1)) as u32
 }
 
+/// Whether a row is about one thread, and not all of its process.
+fn is_one_thread(row: usize) -> bool {
+    row & ONE_THREAD != 0
+}
+
 /// The thread or process that a row is about.
 pub fn subject(row: usize) -> Option<u32> {
     Some(thread(row)).filter(|&thread| owns(row) && thread != 0)

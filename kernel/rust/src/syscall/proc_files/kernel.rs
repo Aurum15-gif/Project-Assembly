@@ -4,7 +4,7 @@ use super::super::{
     access, brk, clock_entry, credentials, devices, event_files, fd_table, getcwd, groups, own_files, places::{self, Place}, prctl, seccomp, signal_state, sysinfo, view,
     system_files::{Line, Output},
 };
-use super::{descriptor, expendable, is_private, namespace_name, push_abilities, thread, what, Mapping, What, BEHIND};
+use super::{is_one_thread, descriptor, expendable, is_private, namespace_name, push_abilities, thread, what, Mapping, What, BEHIND};
 use crate::elf64::plan::{Addresses, PROCESS_STACK_TOP};
 use crate::syscall::i386::COPIES;
 use crate::fs::ext4_permissions::{capabilities_over, filesystem_ids, LINUX_CAP_DAC_OVERRIDE};
@@ -409,7 +409,7 @@ fn push_process(row: usize, subject: &Subject, output: &mut Output) {
             output.push(b"\n");
         }
         What::Maps => push_maps(row, subject, output),
-        What::Numbers => push_numbers(subject, output),
+        What::Numbers => push_numbers(subject, !is_one_thread(row), output),
         What::Sizes => {
             let (all, present) = subject.pages();
             let mut line = <Line>::EMPTY;
@@ -575,27 +575,50 @@ fn push_maps(row: usize, subject: &Subject, output: &mut Output) {
 
 /// Clock ticks from the start of the computer to this processor time.
 fn ticks(time: u64) -> u64 {
-    let (base, hz, _) = clock_entry::clock_snapshot();
-    let passed = time.saturating_sub(base);
+    let (base, _, _) = clock_entry::clock_snapshot();
+    length_in_ticks(time.saturating_sub(base))
+}
+
+fn length_in_ticks(passed: u64) -> u64 {
+    let (_, hz, _) = clock_entry::clock_snapshot();
     if hz == 0 { 0 } else { passed / hz * TICKS + passed % hz * TICKS / hz }
 }
 
-/// How long the computer runs. How long it had nothing to do is not counted.
+/// How long the programs ran and how long there was nothing to do.
+fn busy_and_idle() -> (u64, u64) {
+    let busy = length_in_ticks(processes::busy_time());
+    (busy, ticks(processes::time()).saturating_sub(busy))
+}
+
+/// How long the computer runs, and how long it had nothing to do.
 fn push_uptime(output: &mut Output) {
     let ticks = ticks(processes::time());
     let mut line = <Line>::EMPTY;
     line.push_number(ticks / TICKS, 10);
     line.push(b".");
     line.push_padded(ticks % TICKS, 10, 2);
-    line.push(b" 0.00\n");
+    let (_, idle) = busy_and_idle();
+    line.push(b" ");
+    line.push_number(idle / TICKS, 10);
+    line.push(b".");
+    line.push_padded(idle % TICKS, 10, 2);
+    line.push(b"\n");
     output.push(line.text());
 }
 
-/// What `ps` and similar programs expect to find. Processor time is not counted.
+/// What `ps` and similar programs expect to find.
 fn push_totals(output: &mut Output) {
     let (_, _, start) = clock_entry::clock_snapshot();
     let mut line = <Line>::EMPTY;
-    line.push(b"cpu  0 0 0 0 0 0 0 0 0 0\ncpu0 0 0 0 0 0 0 0 0 0 0\nintr 0\nctxt 0\nbtime ");
+    let (busy, idle) = busy_and_idle();
+    for name in [b"cpu  ", &b"cpu0 "[..]] {
+        line.push(name);
+        line.push_number(busy, 10);
+        line.push(b" 0 0 ");
+        line.push_number(idle, 10);
+        line.push(b" 0 0 0 0 0 0\n");
+    }
+    line.push(b"intr 0\nctxt 0\nbtime ");
     line.push_number(start, 10);
     line.push(b"\nprocs_running ");
     let running = (0..PROCESSES).filter_map(processes::entry).filter(|process| process.state == State::Ready).count();
@@ -604,7 +627,7 @@ fn push_totals(output: &mut Output) {
     output.push(line.text());
 }
 
-fn push_numbers(subject: &Subject, output: &mut Output) {
+fn push_numbers(subject: &Subject, of_process: bool, output: &mut Output) {
     let shown = &subject.shown;
     let mut line = <Line>::EMPTY;
     line.push_number(shown.thread.into(), 10);
@@ -619,8 +642,13 @@ fn push_numbers(subject: &Subject, output: &mut Output) {
         line.push(b" ");
         line.push_number(number.into(), 10);
     }
-    // No terminal is told, and neither faults nor processor time are counted.
-    line.push(b" 0 -1 0 0 0 0 0 0 0 0 0");
+    // No terminal is told, and faults are not counted.
+    line.push(b" 0 -1 0 0 0 0 0");
+    let (used, used_by_children) = shown.used(of_process);
+    for time in [used, 0, used_by_children, 0] {
+        line.push(b" ");
+        line.push_number(length_in_ticks(time), 10);
+    }
     // Small numbers go first: above zero ordinary threads, below it real-time ones.
     let schedule = shown.schedule;
     let nice = i64::from(schedule.nice);
