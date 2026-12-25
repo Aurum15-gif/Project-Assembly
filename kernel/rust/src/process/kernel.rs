@@ -1,5 +1,6 @@
 //! Processes on the real machine: their registers, memory and variables.
 
+use super::load::{Load, PERIOD};
 use super::fault::{self, Fault, SIGSEGV};
 use super::narrow_frame::{self, Delivery};
 use super::segments::{kernel as segment_registers, Segments};
@@ -51,6 +52,7 @@ static mut REQUEST: Request = Request::None;
 /// What the call in progress waits for, if it is made again.
 static mut AWAITED: Awaited = Awaited::Anything;
 static mut TURN_START: u64 = 0;
+static mut LOAD: Load = Load::NONE;
 /// When the wait of the call in progress ends; zero if it has not waited.
 #[link_section = ".bss.thread_state"]
 static mut WAIT_END: u64 = 0;
@@ -203,6 +205,12 @@ pub fn used_time() -> (u64, u64) {
 /// The processor time of the children that the running process has waited for.
 pub fn time_of_children() -> u64 {
     table().time_of_children()
+}
+
+/// The average load, and `Table::numbers`.
+pub fn average_load() -> ([u32; 3], (u64, u64, u32)) {
+    // SAFETY: only `look_around` changes it.
+    (unsafe { (address!(LOAD, *const Load)).read() }.averages, table().numbers())
 }
 
 /// The processor time that all threads together have used.
@@ -683,6 +691,12 @@ fn look_around() {
     note_arrivals(table());
     let mut look = Look::new();
     let now = time();
+    let (_, hz, _) = crate::syscall::clock_entry::clock_snapshot();
+    // SAFETY: only this function changes it, and nothing below uses it.
+    let load = unsafe { &mut *address!(LOAD, *mut Load) };
+    if load.is_due(now, hz.saturating_mul(PERIOD)) {
+        load.note(table().numbers().0);
+    }
     for place in 0..table().places() {
         let Some((awaited, has_signals)) = table().awaited(place, now) else { continue };
         let is_due = match awaited {

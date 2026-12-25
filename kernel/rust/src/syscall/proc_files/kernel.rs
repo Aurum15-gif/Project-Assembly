@@ -356,6 +356,10 @@ pub fn read(row: usize, position: &mut u64, buffer: u64, room: u64) -> i64 {
             push_uptime(&mut output);
             Ok(())
         }
+        What::Load => {
+            push_load(&mut output);
+            Ok(())
+        }
         What::Version => {
             for text in [utsname::field(0), b" version ", utsname::field(2), b" ", utsname::field(3), b"\n"] {
                 output.push(text);
@@ -602,6 +606,27 @@ fn push_uptime(output: &mut Output) {
     line.push_number(idle / TICKS, 10);
     line.push(b".");
     line.push_padded(idle % TICKS, 10, 2);
+    line.push(b"\n");
+    output.push(line.text());
+}
+
+fn push_load(output: &mut Output) {
+    use crate::process::load::BITS;
+    let (averages, (busy, all, newest)) = processes::average_load();
+    let mut line = <Line>::EMPTY;
+    for average in averages {
+        // Rounded to the hundredths.
+        let hundredths = (u64::from(average) * 100 + (1 << (BITS - 1))) >> BITS;
+        line.push_number(hundredths / 100, 10);
+        line.push(b".");
+        line.push_padded(hundredths % 100, 10, 2);
+        line.push(b" ");
+    }
+    line.push_number(busy, 10);
+    line.push(b"/");
+    line.push_number(all, 10);
+    line.push(b" ");
+    line.push_number(newest.into(), 10);
     line.push(b"\n");
     output.push(line.text());
 }

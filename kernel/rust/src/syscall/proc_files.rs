@@ -27,6 +27,7 @@ enum What {
     Memory,
     FileSystems,
     Uptime,
+    Load,
     Version,
     Totals,
     Process,
@@ -77,7 +78,7 @@ const fn item(short: &[u8], what: What) -> Item {
 }
 
 /// What rows without a thread can be. Those that are found by a number have no name.
-static COMMON: [Item; 10] = [
+static COMMON: [Item; 11] = [
     item(b"", What::Top),
     item(b"self", What::Caller),
     item(b"thread-self", What::CallingThread),
@@ -88,6 +89,7 @@ static COMMON: [Item; 10] = [
     item(b"uptime", What::Uptime),
     item(b"stat", What::Totals),
     item(b"version", What::Version),
+    item(b"loadavg", What::Load),
 ];
 /// What rows with a thread can be.
 static OF_PROCESS: [Item; 26] = [
@@ -547,7 +549,7 @@ mod tests {
         }
         // The top, a process, its threads, what each has, and descriptors.
         // Three of these have six namespaces.
-        assert_eq!(seen, 10 + 22 + 2 + 2 * 21 + 2 * 3 * 4 + 3 * 6);
+        assert_eq!(seen, 11 + 22 + 2 + 2 * 21 + 2 * 3 * 4 + 3 * 6);
     }
 
     #[test]
