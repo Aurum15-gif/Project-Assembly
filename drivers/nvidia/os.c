@@ -590,6 +590,10 @@ static long start(const struct kernel *given, void **has_card)
     }
     nv_printf(NV_DBG_ERRORS, "NVRM: version " NV_VERSION_STRING " has started\n");
     find_card();
+    if (!start_screens()) {
+        nv_printf(NV_DBG_ERRORS, "NVRM: the part for monitors did not start\n");
+        return -5; /* EIO */
+    }
     *has_card = the_card();
     return 0;
 }

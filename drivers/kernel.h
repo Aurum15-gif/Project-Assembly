@@ -166,6 +166,8 @@ enum {
 
 /* The number of the device file that stands for no single card. */
 #define CONTROL_FILE 255
+/* The number of the one that stands for the monitors. */
+#define SCREENS_FILE 254
 
 /* What the kernel wants from a driver. */
 struct call {

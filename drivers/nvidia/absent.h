@@ -136,3 +136,13 @@ ABSENT(os_offline_page_at_address)
 ABSENT(os_close_file)
 ABSENT(os_read_file)
 ABSENT(os_write_file)
+
+/* Other parts of the kernel that show pictures, as Linux's DRM does. */
+ABSENT(nvkms_close_from_kapi)
+ABSENT(nvkms_ioctl_from_kapi)
+ABSENT(nvkms_ioctl_from_kapi_try_pmlock)
+ABSENT(nvkms_open_from_kapi)
+ABSENT(nvkms_sema_alloc)
+ABSENT(nvkms_sema_down)
+ABSENT(nvkms_sema_free)
+ABSENT(nvkms_sema_up)

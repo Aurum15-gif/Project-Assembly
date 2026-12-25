@@ -2,7 +2,7 @@
 # Make the files for a USB stick that tries the graphics card of the target PC. Copied to an
 # empty FAT32 stick, they start Project Rust with its disk in memory. The screen shows whether
 # the network works, what NVIDIA's nvidia-smi says, and whether the card draws a picture with
-# NVIDIA's Vulkan library. Needs `make native-build busybox-fixture`, curl, dpkg-deb, e2fsprogs,
+# NVIDIA's Vulkan library. In between, the card shows colored bars on the whole monitor. Needs `make native-build busybox-fixture`, curl, dpkg-deb, e2fsprogs,
 # rustc and python3.
 set -euo pipefail
 
@@ -98,7 +98,8 @@ step 'Load the driver' /bin/busybox insmod /lib/nvidia.ko
 step 'Ask the card' /bin/nvidia-smi --format=csv --query-gpu=name,memory.total,temperature.gpu,power.draw
 export LD_PRELOAD=/lib/request_log.so VK_LOADER_DEBUG=error HOME=/tmp
 step 'Draw with Vulkan' /bin/vulkan
-step 'Draw again' /bin/vulkan
+step 'Show pictures on the monitor' /bin/vulkan show
+step 'Show them again' /bin/vulkan show
 unset LD_PRELOAD
 step 'Ask the card once more' /bin/nvidia-smi --format=csv,noheader --query-gpu=name,memory.used,temperature.gpu,clocks.gr
 echo

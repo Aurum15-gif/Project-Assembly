@@ -56,6 +56,7 @@ pub const RENDER: u32 = MICROPHONE + 1;
 /// The driver of an NVIDIA card, and the card itself.
 pub const DRIVER: u32 = RENDER + 1;
 pub const DRIVER_CARD: u32 = DRIVER + 1;
+pub const DRIVER_SCREENS: u32 = DRIVER_CARD + 1;
 
 const fn directory(short: &[u8], number: u32) -> Node {
     Node { name: name(short), state: DIRECTORY + number, major: 0, minor: 0, permissions: 0o755 }
@@ -78,7 +79,7 @@ const fn input(number: u32) -> Node {
     Node { name, state: INPUT | number, major: 13, minor: 64 + number, permissions: 0o660 }
 }
 
-const COUNT: usize = 19 + DEVICES;
+const COUNT: usize = 20 + DEVICES;
 
 /// The first `FD_DEVICE` rows are in the order of their descriptor index.
 static NODES: [Node; COUNT] = [
@@ -100,6 +101,7 @@ static NODES: [Node; COUNT] = [
     Node { name: name(b"dri/renderD128"), state: RENDER, major: 226, minor: 128, permissions: 0o660 },
     Node { name: name(b"nvidiactl"), state: DRIVER, major: 195, minor: 255, permissions: 0o660 },
     Node { name: name(b"nvidia0"), state: DRIVER_CARD, major: 195, minor: 0, permissions: 0o660 },
+    Node { name: name(b"nvidia-modeset"), state: DRIVER_SCREENS, major: 195, minor: 254, permissions: 0o660 },
 ];
 
 fn nodes() -> &'static [Node; COUNT] {
@@ -151,7 +153,7 @@ impl Node {
 
     /// The number that the graphics card's driver knows it by.
     pub const fn driver(&self) -> Option<u32> {
-        if self.state == DRIVER || self.state == DRIVER_CARD { Some(self.minor) } else { None }
+        if matches!(self.state, DRIVER | DRIVER_CARD | DRIVER_SCREENS) { Some(self.minor) } else { None }
     }
 
     /// The number of a keyboard or mouse.
@@ -369,7 +371,11 @@ pub fn of_descriptor(state: u32) -> Option<&'static Node> {
         None if event_files::is_screen(state) => screen::NODE,
         None if event_files::is_render(state) => RENDER,
         None if event_files::driver_file(state).is_some() => {
-            if event_files::driver_number(state) == Some(0) { DRIVER_CARD } else { DRIVER }
+            match event_files::driver_number(state) {
+                Some(0) => DRIVER_CARD,
+                Some(254) => DRIVER_SCREENS,
+                _ => DRIVER,
+            }
         }
         None if event_files::sound(state).is_some() => event_files::sound(state)?,
         None if fd_table::is_terminal(state) => TERMINAL,
