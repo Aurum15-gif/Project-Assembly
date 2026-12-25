@@ -604,7 +604,12 @@ pub(super) unsafe fn mark_row(row: u64, bits: u8) {
     // SAFETY: row_index bounds the index of the table. Both are resident.
     unsafe {
         let marks = address!(ext4_snapshot_dirty_rows, *mut u8).add(index);
-        marks.write_volatile(marks.read_volatile() | bits);
+        let before = marks.read_volatile();
+        if before == 0 {
+            let changed = address!(EXT4_CHANGED_ROWS, *mut u32);
+            changed.write(changed.read().saturating_add(1));
+        }
+        marks.write_volatile(before | bits);
         // On a filesystem that cannot be written, it stays that way.
         if state.read_volatile() != 1 {
             state.write_volatile(2);
@@ -960,6 +965,36 @@ pub(super) unsafe fn release_unused_files() {
     }
 }
 
+/// How many rows have changed since `limit_changes` counted them, and how many there were.
+#[no_mangle]
+static mut EXT4_CHANGED_ROWS: u32 = 0;
+
+/// Save before most rows have changes. If the disk turns out to be full, the changes
+/// have to stay, and there are still rows for the files that programs only read.
+///
+/// # Safety
+/// As for `ext4_reclaim_at_syscall_boundary`.
+unsafe fn limit_changes() {
+    const MOST: u32 = MAX_NODES / 4 * 3;
+    const BETWEEN: u32 = MAX_NODES / 8;
+    let changed = address!(EXT4_CHANGED_ROWS, *mut u32);
+    let marks = address!(ext4_snapshot_dirty_rows, *const u8);
+    // SAFETY: the table has MAX_NODES entries.
+    unsafe {
+        if changed.read() < MOST {
+            return;
+        }
+        let count = || (0..MAX_NODES as usize).filter(|&index| marks.add(index).read_volatile() != 0).count() as u32;
+        let mut left = count();
+        if left >= MOST {
+            super::ext4_user::save_everything();
+            left = count();
+        }
+        // Do not try again for every change if this did not help.
+        changed.write(left.min(MOST - BETWEEN));
+    }
+}
+
 /// Keep enough rows free for the system call that comes next. No row pointer is
 /// in use now except for those in descriptors and working directories.
 ///
@@ -971,6 +1006,7 @@ pub unsafe extern "sysv64" fn ext4_reclaim_at_syscall_boundary() {
     let free = address!(EXT4_FREE_ROWS, *mut u32);
     // SAFETY: fixed, kernel-owned records, and system calls run one at a time.
     unsafe {
+        limit_changes();
         let failed = address!(ext4_writeback_failed, *const u8).read_volatile();
         if failed != 0 || r32(namespace + NAMESPACE_COUNT) <= MAX_NODES - ROWS_PER_CALL
             || free.read() >= ROWS_PER_CALL

@@ -272,6 +272,8 @@ pub(super) fn forget_memory_file(index: usize) {
 /// # Safety
 /// As for `closed`.
 pub(super) unsafe fn lost_name(row: u64) {
+    // SAFETY: system calls run one at a time.
+    unsafe { address!(NEXT_LOOK, *mut u64).write(0) };
     #[cfg(target_os = "none")]
     // SAFETY: guaranteed by the caller.
     unsafe {
@@ -627,6 +629,32 @@ pub(super) unsafe fn save_everything() -> i64 {
         }
         // SAFETY: forwarded caller contract.
         unsafe { save_a_little() };
+    }
+}
+
+/// When `has_space` may look again.
+static mut NEXT_LOOK: u64 = 0;
+
+/// Whether the disk has room for more. If the last save found it full, another one tells
+/// whether that has changed. This happens at most once a second, and when something was
+/// deleted.
+///
+/// # Safety
+/// As for `save_a_little`.
+pub(super) unsafe fn has_space() -> bool {
+    if !writeback::is_full() {
+        return true;
+    }
+    // SAFETY: system calls run one at a time and alone use the word.
+    unsafe {
+        let look = address!(NEXT_LOOK, *mut u64);
+        let now = core::arch::x86_64::_rdtsc();
+        if now < look.read() {
+            return false;
+        }
+        let saved = save_everything() == 0;
+        look.write(core::arch::x86_64::_rdtsc() + crate::syscall::clock_entry::clock_snapshot().1);
+        saved
     }
 }
 

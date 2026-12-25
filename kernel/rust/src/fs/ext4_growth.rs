@@ -412,6 +412,10 @@ pub(crate) mod abi {
             unsafe { arena.place(&*free_map(), old.clone(), needed, spare) }
         };
         let new = if needed > old.len() {
+            // SAFETY: the caller serializes the file system.
+            if regular && unsafe { !super::super::ext4_memory::is_in_memory(row) && !super::super::ext4_user::has_space() } {
+                return ENOSPC;
+            }
             // SAFETY: only the row's own contents are in use, which stay.
             let Some(new) = (unsafe { make_room(row, place) }) else { return ENOSPC };
             new

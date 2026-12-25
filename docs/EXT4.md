@@ -166,7 +166,10 @@ closes them. After a power cut, the next save frees them.
 
 **Errors.** Without enough free blocks, a save is tried again without contents, so that
 deleted files make room, and then once more. If that fails too, the call returns
-`ENOSPC` and the changes stay in memory. After an error of the disk, nothing more is
+`ENOSPC` and the changes stay in memory. From then on a file on the disk cannot grow or be
+created (`ENOSPC` as well) until a save succeeds. One is tried when that is asked for, once a second
+at most and right after a file was deleted. A save begins at the latest when three quarters of the rows
+have changes, so that a full disk leaves rows for the files that programs only read. After an error of the disk, nothing more is
 written until a restart, and the calls return `EIO`.
 
 **Not written:** the names of sockets, and access times alone. Directories that had a

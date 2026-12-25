@@ -706,6 +706,30 @@ class LimitTests(SaveFixture):
         self.save()
         self.assert_saved(disk)
 
+    def test_many_changes_on_a_full_disk_leave_room_to_read(self):
+        for number in range(300):
+            (self.shadow / f"old{number}").write_bytes(b"%d" % number)
+        disk = self.format(4, "-N", "4096")
+        system = self.start(disk)
+        made = 0
+        with self.assertRaises(OSError) as caught:
+            while made < 3000:
+                system.call("mkdir", f"/d{made}", 0o755)
+                (self.shadow / f"d{made}").mkdir()
+                made += 1
+        self.assertEqual(caught.exception.errno, ENOSPC)
+        for number in range(300):
+            self.assertEqual(system.read(f"/old{number}"), b"%d" % number)
+        with self.assertRaises(OSError) as caught:
+            system.call("link", "/old1", "/another")
+        self.assertEqual(caught.exception.errno, ENOSPC)
+        for number in range(made - 1300, made):
+            self.both("rmdir", f"/d{number}")
+        self.both("mkdir", "/new", 0o755)
+        self.both("link", "/old1", "/another")
+        self.save()
+        self.assert_saved(disk)
+
     def test_room_from_deleted_files_is_used_in_the_same_save(self):
         (self.shadow / "old").write_bytes(b"o" * 2_000_000)
         disk = self.format(4)
