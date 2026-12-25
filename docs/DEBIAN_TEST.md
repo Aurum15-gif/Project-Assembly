@@ -16,7 +16,7 @@ fixture; remove the cache separately when desired.
 
 The 6 GiB ext4 fixture uses Debian bookworm amd64 minbase at archive snapshot
 20250115T000000Z, with stock sysvinit, getty, login, shell, udev, weston, Firefox ESR,
-PipeWire, WirePlumber and alsa-utils binaries. Mesa is newer, from bookworm-backports of the same
+PipeWire, WirePlumber, alsa-utils and Wine binaries. Mesa is newer, from bookworm-backports of the same
 snapshot. Only the fixture configuration is changed: /init points to /sbin/init, inittab
 runs `/etc/device-news` and starts a serial getty, and a disposable non-root account is
 provisioned. `device-news` lets `udevadm monitor` listen for news about the screen while
@@ -91,6 +91,10 @@ If not, the test ends with NO_SIGN_IN, shows what Steam and its browser said, an
 picture beside the serial log. Steam gives up on its browser if the computer is very
 slow, so without a real processor (KVM) the harness says so and leaves this part out.
 Nobody signs in.
+
+On such a computer `/etc/wine-check` then ends Steam and lets Wine set up its folders. The command
+line of Windows must name its version and write a file, and the screen must show the
+green fields of Wine's Minesweeper. If not, the test ends with NO_WINE.
 
 Kernel READY alone, a timeout, a failed login, or a missing fixture
 fails. Serial and QEMU stderr are retained in build/debian-test.*.log.

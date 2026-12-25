@@ -145,6 +145,8 @@ DISCORD = "sh /etc/discord-check {seconds} && printf 'PA_DEBIAN_%s\\n' DISCORD\n
 
 STEAM = "sh /etc/steam-check {seconds} && printf 'PA_DEBIAN_%s\\n' STEAM\n"
 
+WINE = b"sh /etc/wine-check && printf 'PA_DEBIAN_%s\\n' WINE\n"
+
 # {now} is the time of the clock chip in milliseconds, shortly before the program looks.
 CLOCK = (
     "ahead=$(($(date +%s%N) / 1000000 - {now})); echo \"the clock is $ahead ms ahead\";"
@@ -325,6 +327,18 @@ def sign_in_fault(picture: bytes) -> str | None:
     blue = sum(red <= 60 and 100 <= green <= 200 and blue >= 250
                for red, green, blue in zip(pixels[::3], pixels[1::3], pixels[2::3]))
     return None if blue >= 5000 else f"only {blue} pixels are as blue as the button"
+
+
+def mines_fault(picture: bytes) -> str | None:
+    """Why a picture of the screen does not show Wine's Minesweeper, whose 81 fields are
+    dark green."""
+    middle = middle_of(picture)
+    if isinstance(middle, str):
+        return middle
+    width, height = map(int, picture.split(maxsplit=4)[1:3])
+    pixels = picture[-width * height * 3:]
+    green = sum(pixels[place:place + 3] == b"\x00\x80\x00" for place in range(0, len(pixels), 3))
+    return None if green >= 10_000 else f"only {green} pixels are as green as the fields"
 
 
 def discord_answers() -> bool:
@@ -750,8 +764,22 @@ def run(args: argparse.Namespace) -> str:
                             answers(b"grep title /tmp/steam-pages; grep -v crash.key /tmp/steam-log | tail -n 40; tail -n 30 /run/window-log\n", [b"-"], 10)
                             return "NO_SIGN_IN"
                         print(f"Steam started and showed its sign-in window after {time.monotonic() - start:.1f} s")
+                        start = time.monotonic()
+                        runs = answers(WINE, [b"PA_DEBIAN_WINE"], 240)
+                        for _ in range(60 if runs else 1):
+                            time.sleep(1)
+                            picture = take_picture(monitor, directory / "screen.ppm")
+                            fault = mines_fault(picture)
+                            if fault is None:
+                                break
+                        if not runs or fault is not None:
+                            print(f"Wine does not show its game: Windows programs {'' if runs else 'do not '}run, {fault}")
+                            args.serial_log.with_suffix(".screen.ppm").write_bytes(picture)
+                            answers(b"tail -n 40 /tmp/wine-log; tail -n 20 /run/window-log\n", [b"-"], 10)
+                            return "NO_WINE"
+                        print(f"Wine started and showed its game after {time.monotonic() - start:.1f} s")
                     else:
-                        print("Steam gives up on such a slow computer, so it is left out")
+                        print("Steam gives up on such a slow computer, so it is left out, and Wine too")
                 # QEMU finishes the recording when it ends.
                 _stop_process(process)
                 heard = heard_frames(recording.read_bytes())

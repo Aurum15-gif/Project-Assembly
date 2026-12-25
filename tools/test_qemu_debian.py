@@ -5,7 +5,7 @@ import unittest
 from qemu_debian_test import (
     Profile,
     COMMAND, INIT_FAILED_MARKER,
-    LoginSession, MARKER, classify_debian_output, cube_fault, login_fault, page_fault, page_sound_fault,
+    LoginSession, MARKER, classify_debian_output, cube_fault, login_fault, mines_fault, page_fault, page_sound_fault,
     sign_in_fault, window_fault,
 )
 
@@ -127,6 +127,11 @@ class WindowPictureTest(unittest.TestCase):
         self.assertIsNone(sign_in_fault(window(100)))
         self.assertIn("as blue as the button", sign_in_fault(window(5)))
         self.assertIn("no picture", sign_in_fault(b""))
+
+    def test_the_minesweeper_of_wine_has_green_fields(self):
+        self.assertIsNone(mines_fault(self.picture(lambda x, y: (0, 128, 0) if x < 100 else (0, 0, 0))))
+        self.assertIn("as green as the fields", mines_fault(self.picture(lambda x, y: (0, 129, 0))))
+        self.assertIn("no picture", mines_fault(b""))
 
     def test_other_pictures_do_not_pass(self):
         plain = self.picture(lambda x, y: (1, 2, 3))

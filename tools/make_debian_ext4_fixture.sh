@@ -33,7 +33,7 @@ CONTENT="$WORK/root"
 FROM="[check-valid-until=no signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] $SNAPSHOT"
 export SOURCE_DATE_EPOCH=1736899200
 mmdebstrap --mode=root --architectures=amd64,i386 --variant=minbase \
-    --include=sysvinit-core,login,passwd,util-linux,libpam-modules,udev,weston,xwayland,mesa-vulkan-drivers,vulkan-tools,firefox-esr,chromium,bubblewrap,alsa-utils,dbus-daemon,pipewire,pipewire-pulse,wireplumber,libpulse0,libatomic1,libnotify4,libsecret-1-0,curl,ca-certificates,openssl,sqlite3:i386 \
+    --include=sysvinit-core,login,passwd,util-linux,libpam-modules,udev,weston,xwayland,wine,wine64,mesa-vulkan-drivers,vulkan-tools,firefox-esr,chromium,bubblewrap,alsa-utils,dbus-daemon,pipewire,pipewire-pulse,wireplumber,libpulse0,libatomic1,libnotify4,libsecret-1-0,curl,ca-certificates,openssl,sqlite3:i386 \
     --aptopt='Acquire::Check-Valid-Until "false"' \
     --setup-hook='printf "Package: src:mesa src:libdrm\nPin: release n=bookworm-backports\nPin-Priority: 500\n" > "$1/etc/apt/preferences.d/mesa"' \
     bookworm "$CONTENT" "deb $FROM bookworm main" "deb $FROM bookworm-backports main"
@@ -374,6 +374,26 @@ tail -n 60 /tmp/steam-log
 tail -n 30 Steam/logs/webhelper*.txt
 exit 1
 STEAM
+# Wine runs Windows programs, and Proton is made from it. It sets up its folders, lets the
+# command line of Windows write a file, and then shows a game.
+cat > "$CONTENT/etc/wine-check" <<'WINE'
+cd
+for name in /proc/[0-9]*/comm; do
+    process=${name#/proc/}
+    grep -qsx 'steam.*' $name && kill ${process%/comm} 2> /dev/null
+done
+export XDG_RUNTIME_DIR=/run/window DISPLAY=:0 WINEDEBUG=err+all,fixme-all WINEDLLOVERRIDES=mscoree,mshtml=
+wine wineboot --init > /tmp/wine-log 2>&1
+wine cmd /c 'ver & echo written by Windows > C:\note.txt' > /tmp/wine-version 2>> /tmp/wine-log
+if grep -q 'Microsoft Windows' /tmp/wine-version && grep -q 'written by Windows' .wine/drive_c/note.txt; then
+    wine winemine >> /tmp/wine-log 2>&1 &
+    exit
+fi
+echo "Windows programs do not run"
+cat /tmp/wine-version
+tail -n 40 /tmp/wine-log
+exit 1
+WINE
 chroot "$CONTENT" /usr/sbin/useradd -m -s /bin/sh -G video,render,input,audio stage7
 # Disposable local QEMU-only account; no network or host credentials.
 printf 'stage7:rust-test\n' | chroot "$CONTENT" /usr/sbin/chpasswd
