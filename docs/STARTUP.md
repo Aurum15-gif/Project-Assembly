@@ -43,7 +43,8 @@ screen the text goes on at the top. Drawing waits for the screen's memory with e
 installed system does not do. It ends when a program shows a picture.
 
 `make usb-stick` makes `build/usb-stick.zip`: the kernel with a disk that loads the driver of the
-graphics card and asks the card for its state with NVIDIA's `nvidia-smi`. Before that, it fetches a page from the network. Its contents go on an empty
+graphics card and asks the card for its state with NVIDIA's `nvidia-smi`. It also fetches a page from the network, and lets the
+card draw a picture with NVIDIA's Vulkan library (`tools/fixtures/vulkan_probe.rs`). Its contents go on an empty
 FAT32 stick. Secure Boot has to be off, because the loader is not signed.
 
 Without the file the kernel uses the computer's disk. It writes to it only after it has found an ext4 file
