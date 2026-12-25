@@ -233,7 +233,7 @@ class TransactionalBuildTests(unittest.TestCase):
         fixture = cache / "nvme-ext4-debian.img"
         with fixture.open("wb") as stream:
             stream.write(b"fixture sentinel")
-            stream.truncate(3 * 1024 * 1024 * 1024)
+            stream.truncate(6 * 1024 * 1024 * 1024)
         self._write_tool("qemu-system-x86_64", "#!/bin/sh\nexit 99\n")
         env = os.environ.copy()
         env.update({
@@ -250,7 +250,7 @@ class TransactionalBuildTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("Debian QEMU test: MISSING_FIRMWARE", result.stdout)
         self.assertTrue((self.project / "build/esp/EFI/BOOT/BOOTX64.EFI").is_file())
-        self.assertEqual(fixture.stat().st_size, 3 * 1024 * 1024 * 1024)
+        self.assertEqual(fixture.stat().st_size, 6 * 1024 * 1024 * 1024)
         with fixture.open("rb") as stream:
             self.assertEqual(stream.read(16), b"fixture sentinel")
         self._assert_no_temporary_build_paths()

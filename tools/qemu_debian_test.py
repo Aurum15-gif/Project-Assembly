@@ -34,7 +34,7 @@ from usb_microphone import Microphone
 from virtual_screen import VirtualScreen
 
 ROOT = Path(__file__).resolve().parents[1]
-IMAGE_SIZE = 3 * 1024 * 1024 * 1024
+IMAGE_SIZE = 6 * 1024 * 1024 * 1024
 LOGIN = re.compile(rb"(?:^|\n)(?:[^\r\n]* )?login: *$", re.M)
 PASSWORD = re.compile(rb"(?:^|\n)Password: *$", re.M)
 SHELL = re.compile(rb"(?:^|\n)[^\r\n]*\$ *$", re.M)
@@ -142,6 +142,8 @@ INTERNET = (
 
 # Discord needs its servers, so this counts only if they answer this computer.
 DISCORD = "sh /etc/discord-check {seconds} && printf 'PA_DEBIAN_%s\\n' DISCORD\n"
+
+STEAM = "sh /etc/steam-check {seconds} && printf 'PA_DEBIAN_%s\\n' STEAM\n"
 
 # {now} is the time of the clock chip in milliseconds, shortly before the program looks.
 CLOCK = (
@@ -310,6 +312,19 @@ def login_fault(picture: bytes) -> str | None:
     pixels = picture[-width * height * 3:]
     colors = len({pixels[place:place + 3] for place in range(0, len(pixels), 3)})
     return None if colors >= 2000 else f"the screen has only {colors} colors"
+
+
+def sign_in_fault(picture: bytes) -> str | None:
+    """Why a picture of the screen does not show Steam's sign-in window. Its button is a
+    large area of bright blue, which goes from light to dark."""
+    middle = middle_of(picture)
+    if isinstance(middle, str):
+        return middle
+    width, height = map(int, picture.split(maxsplit=4)[1:3])
+    pixels = picture[-width * height * 3:]
+    blue = sum(red <= 60 and 100 <= green <= 200 and blue >= 250
+               for red, green, blue in zip(pixels[::3], pixels[1::3], pixels[2::3]))
+    return None if blue >= 5000 else f"only {blue} pixels are as blue as the button"
 
 
 def discord_answers() -> bool:
@@ -491,7 +506,8 @@ def run(args: argparse.Namespace) -> str:
     with tempfile.TemporaryDirectory(prefix="pa-debian-") as temp:
         directory = Path(temp)
         image = nvme_image_path(directory)
-        shutil.copyfile(args.image, image)
+        # Most of the disk is empty, and stays so in the copy.
+        subprocess.run(["cp", "--sparse=always", args.image, image], check=True)
         with image.open("r+b") as stream:
             stream.write(NVME_IMAGE_SIGNATURE)
         vars_copy = directory / "OVMF_VARS.fd"
@@ -717,6 +733,25 @@ def run(args: argparse.Namespace) -> str:
                             answers(b"tail -n 60 /tmp/discord-log\n", [b"-"], 10)
                             return "NO_LOGIN_SCREEN"
                         print(f"Discord started and showed its login screen after {time.monotonic() - start:.1f} s")
+                    if accelerator == "kvm":
+                        start = time.monotonic()
+                        request = STEAM.replace("{seconds}", "300").encode()
+                        asks = answers(request, [b"PA_DEBIAN_STEAM"], 320)
+                        # Its page is there a moment before it can be seen.
+                        for _ in range(30 if asks else 1):
+                            time.sleep(1)
+                            picture = take_picture(monitor, directory / "screen.ppm")
+                            fault = sign_in_fault(picture)
+                            if fault is None:
+                                break
+                        if not asks or fault is not None:
+                            print(f"Steam does not show its sign-in window: its page was {'' if asks else 'not '}there, {fault}")
+                            args.serial_log.with_suffix(".screen.ppm").write_bytes(picture)
+                            answers(b"grep title /tmp/steam-pages; grep -v crash.key /tmp/steam-log | tail -n 40; tail -n 30 /run/window-log\n", [b"-"], 10)
+                            return "NO_SIGN_IN"
+                        print(f"Steam started and showed its sign-in window after {time.monotonic() - start:.1f} s")
+                    else:
+                        print("Steam gives up on such a slow computer, so it is left out")
                 # QEMU finishes the recording when it ends.
                 _stop_process(process)
                 heard = heard_frames(recording.read_bytes())

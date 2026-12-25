@@ -5,7 +5,8 @@ import unittest
 from qemu_debian_test import (
     Profile,
     COMMAND, INIT_FAILED_MARKER,
-    LoginSession, MARKER, classify_debian_output, cube_fault, login_fault, page_fault, page_sound_fault, window_fault,
+    LoginSession, MARKER, classify_debian_output, cube_fault, login_fault, page_fault, page_sound_fault,
+    sign_in_fault, window_fault,
 )
 
 
@@ -118,6 +119,14 @@ class WindowPictureTest(unittest.TestCase):
         self.assertIsNone(login_fault(paint(2500)))
         self.assertIn("300 colors", login_fault(paint(300)))
         self.assertIn("no picture", login_fault(b""))
+
+    def test_the_sign_in_window_of_steam_has_a_large_blue_button(self):
+        def window(width):
+            return self.picture(lambda x, y: (40, 150, 255) if x < width else (24, 26, 33))
+
+        self.assertIsNone(sign_in_fault(window(100)))
+        self.assertIn("as blue as the button", sign_in_fault(window(5)))
+        self.assertIn("no picture", sign_in_fault(b""))
 
     def test_other_pictures_do_not_pass(self):
         plain = self.picture(lambda x, y: (1, 2, 3))

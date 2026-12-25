@@ -126,7 +126,7 @@ class BootstrapToolchainTests(unittest.TestCase):
     def test_optional_debian_fixture_dependency_uses_guarded_package_preflight(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
-            packages = (*self.PACKAGES, "mmdebstrap", "debian-archive-keyring")
+            packages = (*self.PACKAGES, "mmdebstrap", "debian-archive-keyring", "unzip")
             apt_log = self._fake_apt(directory)
             cache_log = self._fake_apt_cache(directory, packages=packages)
             result = self._run(directory, {"BOOTSTRAP_INCLUDE_DEBIAN_FIXTURE": "1"})
@@ -156,7 +156,7 @@ class BootstrapToolchainTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
             apt_log = self._fake_apt(directory)
-            packages = (*self.PACKAGES, "mmdebstrap", "debian-archive-keyring")
+            packages = (*self.PACKAGES, "mmdebstrap", "debian-archive-keyring", "unzip")
             cache_log = self._fake_apt_cache(
                 directory, missing={"debian-archive-keyring"}, packages=packages
             )

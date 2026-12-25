@@ -283,7 +283,7 @@ at once in the whole system. `epoll`
 and `signalfd` (`kernel/rust/src/syscall/event_files.rs`, 64 in all). Up to 256 `epoll`
 instances can have 2048 watches together. Unix
 sockets (`kernel/rust/src/syscall/sockets.rs`, 1024 in all) work as pairs and
-with names, which are abstract or files that last until a restart. They pass open files and tell who sent something. Netlink sockets exist for news
+with names, which are abstract or files that last until a restart. They pass open files (at most 1024 messages with files wait at a time) and tell who sent something. Netlink sockets exist for news
 about devices, and for questions and news about the network. The
 CPL3 `/init` probe checks separate and shared memory, a pipe wait and exit
 status collection. Resource usage is reported as zero.
@@ -517,9 +517,8 @@ Still missing: showing pictures with it, and NVIDIA's libraries for programs.
 
 Steam and Proton start programs in a container (`bwrap`), which sees other files than the rest
 of the system. That works ([docs/PROGRAMS.md](docs/PROGRAMS.md)), also with the container that
-Steam brings for its own window ("Steam Runtime 3c"). In it Steam checks its files and shows its sign-in window; it
-was tried by hand in QEMU, and is not part of a test yet. QEMU is so slow that Steam ends its
-browser and asks the next one for the window again and again.
+Steam brings for its own window ("Steam Runtime 3c"). In it Steam shows its sign-in window,
+which `make debian-test` checks on a computer with KVM. Without it QEMU is so slow that Steam gives up on its browser.
 Steam also needs 32-bit programs to start games. Those run ([docs/PROGRAMS.md](docs/PROGRAMS.md#32-bit-programs)):
 `make busybox-test` checks their system calls, and `make debian-test` runs Debian's `sqlite3` for such
 processors. They cannot use sound, controllers or the graphics card directly yet.
