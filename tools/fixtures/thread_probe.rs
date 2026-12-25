@@ -512,6 +512,66 @@ fn check_semaphores() -> ! {
     exit(0)
 }
 
+/// Processes share memory that they find by a key.
+fn check_shared_memory() -> ! {
+    const SHMGET: u64 = 29;
+    const SHMAT: u64 = 30;
+    const SHMCTL: u64 = 31;
+    const SHMDT: u64 = 67;
+    const MPROTECT: u64 = 10;
+    const CREATE: u64 = 0o1000;
+    const KEY: u64 = 77;
+    const SIZE: u64 = 3 * 4096;
+    const READ_ONLY: u64 = 0o10000;
+    const INVALID: i64 = -22;
+    let get = |key, size, flags| call(SHMGET, [key, size, flags, 0, 0, 0]);
+    let attach = |segment: i64, place, flags| call(SHMAT, [segment as u64, place, flags, 0, 0, 0]);
+    let detach = |place: i64| call(SHMDT, [place as u64, 0, 0, 0, 0, 0]);
+    let segment = get(KEY, SIZE - 5, CREATE | 0o600);
+    require(segment >= 0 && get(KEY, 0, 0) == segment && get(KEY, SIZE, 0) == INVALID, 24);
+    // How many have it attached, and its size.
+    let described = || {
+        let mut record = [0u64; 14];
+        require(call(SHMCTL, [segment as u64, 2, &raw mut record as u64, 0, 0, 0]) == 0, 25);
+        core::hint::black_box(&mut record);
+        (record[11], record[6])
+    };
+    require(described() == (0, SIZE - 5), 26);
+    let first = attach(segment, 0, 0);
+    require(first > 0, 27);
+    let word = |place: i64, page: usize| {
+        // SAFETY: only for a page of the segment that is attached there.
+        unsafe { &*((place as usize + page * 4096) as *const AtomicU64) }
+    };
+    let child = call(FORK, [0; 6]);
+    if child == 0 {
+        // It has the memory of its parent, and attaches it once more.
+        let own = attach(get(KEY, 0, 0), 0, 0);
+        require(own > 0 && own != first && described().0 == 3, 28);
+        word(own, 2).store(5, SeqCst);
+        require(word(first, 2).load(SeqCst) == 5, 29);
+        exit(0)
+    }
+    let mut status = 1u32;
+    require(call(WAIT4, [child as u64, &raw mut status as u64, 0, 0, 0, 0]) == child && status == 0, 30);
+    require(word(first, 2).load(SeqCst) == 5 && described().0 == 1, 31);
+    // It can be somewhere on purpose, but not where something is.
+    require(attach(segment, first as u64, 0) == INVALID, 32);
+    let place = first as u64 - 0x100_0000;
+    let second = attach(segment, place + 7, READ_ONLY | 0o20000);
+    require(second == place as i64 && word(second, 2).load(SeqCst) == 5, 33);
+    require(call(MPROTECT, [place, SIZE, 3, 0, 0, 0]) == -13, 34);
+    // Both sides of a hole count, but belong together.
+    require(call(MUNMAP, [place + 4096, 4096, 0, 0, 0, 0]) == 0 && described().0 == 3, 35);
+    require(detach(second) == 0 && detach(second) == INVALID && described().0 == 1, 36);
+    // It goes with the last one that has it.
+    require(call(SHMCTL, [segment as u64, 0, 0, 0, 0, 0]) == 0 && get(KEY, 0, 0) == -2, 37);
+    let third = attach(segment, 0, 0);
+    require(third > 0 && detach(first) == 0 && word(third, 2).load(SeqCst) == 5, 38);
+    require(detach(third) == 0 && attach(segment, 0, 0) == INVALID, 39);
+    exit(0)
+}
+
 /// A deleted file that is still mapped keeps its memory, and a child sees
 /// what its parent writes there. Compositors get window contents this way.
 fn share_deleted_file() -> ! {
@@ -2060,6 +2120,7 @@ extern "sysv64" fn run(stack: *const u64) -> ! {
         b'k' => check_locks(),
         b'g' => share_deleted_file(),
         b'S' => check_semaphores(),
+        b'M' => check_shared_memory(),
         b'r' => check_restrictions(),
         b'v' => check_directories(),
         b'W' => check_windows(),

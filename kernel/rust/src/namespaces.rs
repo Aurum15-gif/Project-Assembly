@@ -49,7 +49,7 @@ pub struct Namespaces {
     pub users: u32,
     pub network: Network,
     pub mounts: Network,
-    /// Whose System V semaphores it can use; see `syscall::semaphores`.
+    /// Whose System V semaphores and memory it can use; see `syscall::ipc`.
     pub ipc: u32,
     /// Where new processes go. The process itself stays in its own; see
     /// `process::spaces`.

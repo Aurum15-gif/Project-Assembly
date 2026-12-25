@@ -445,8 +445,10 @@ fn queues_and_shared_memory_cannot_be_made() {
     const CREATE: u64 = 0x200;
     let machine = Machine::new();
     calls! { machine;
-        ENOSPC => SHMGET(0);
+        // Only the kernel itself has pages for it.
+        ENOSPC => SHMGET(0, 1);
         ENOSPC => SHMGET(5, 1, CREATE);
+        EINVAL => SHMGET(0);
         ENOENT => SHMGET(5, 1);
         ENOSPC => MSGGET(5, CREATE);
         ENOENT => MSGGET(5, 0, CREATE);

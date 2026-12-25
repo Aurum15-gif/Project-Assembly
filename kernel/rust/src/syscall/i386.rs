@@ -82,6 +82,8 @@ pub fn rest_of_sleep(frame: &IrqFrame, number: u64) -> u64 {
 }
 
 const SOCKET_CALL: u32 = 102;
+/// Added to a command for System V objects by programs that know the new records.
+const IPC_VERSION: u64 = 0x100;
 
 fn read<T: Copy>(address: u64) -> Result<T, i64> {
     if kernel_user_range_readable(address, size_of::<T>() as u64) == 0 {
@@ -431,7 +433,7 @@ impl Call<'_> {
         self.run(number, arguments)
     }
 
-    /// The calls of System V semaphores, which have one number together.
+    /// The calls of System V semaphores and memory, which have one number together.
     fn ipc_call(&mut self, [call, first, second, third, address, fifth]: [u64; 6]) -> Result<i64, i64> {
         match call & 0xffff {
             1 => self.make(nr::SEMOP, [first, address, second, 0, 0, 0]),
@@ -444,6 +446,14 @@ impl Call<'_> {
                 let time = self.numbers::<2>(fifth)?;
                 self.make(nr::SEMTIMEDOP, [first, address, second, time, 0, 0])
             }
+            21 => {
+                let start = self.make(nr::SHMAT, [first, address, second, 0, 0, 0])?;
+                write(third, start as u32)?;
+                Ok(0)
+            }
+            22 => self.make(nr::SHMDT, [address, 0, 0, 0, 0, 0]),
+            23 => self.make(nr::SHMGET, [first, second, third, 0, 0, 0]),
+            24 => self.run(396, [first, second, address, 0, 0, 0]),
             _ => Err(ENOSYS),
         }
     }
@@ -754,13 +764,24 @@ impl Call<'_> {
             }
             372 => self.receive(a, b, c),
             394 => {
-                // The number of the version, and records that nobody has asked for yet.
-                const VERSION: u64 = 0x100;
-                match c & !VERSION {
+                // Records that nobody has asked for yet.
+                match c & !IPC_VERSION {
                     1..=3 | 18..=20 => Err(EINVAL),
                     command => self.make(wide, [a, b, command, d, 0, 0]),
                 }
             }
+            396 => match b & !IPC_VERSION {
+                1 => {
+                    let segment = self.copy(layouts::owner_of_segment(&read(c)?))?;
+                    self.make(wide, [a, 1, segment, 0, 0, 0])
+                }
+                2 => {
+                    let segment = self.describe(wide, a, [2, 0], 2)?;
+                    write(c, layouts::segment(&segment))?;
+                    Ok(0)
+                }
+                command => self.make(wide, [a, command, c, 0, 0, 0]),
+            },
             420 => {
                 let time = self.times::<1>(d)?;
                 self.make(wide, [a, b, c, time, 0, 0])

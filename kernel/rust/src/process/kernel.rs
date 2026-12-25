@@ -14,7 +14,7 @@ use crate::fs::ext4_user::save_in_background;
 use crate::irq_frame::IrqFrame;
 use crate::mm::user_memory::{kernel as memory, FileSet, Outcome, PAGE};
 use crate::namespaces::{Network, NEW_IPC, NEW_MOUNTS, NEW_NETWORK, NEW_PROCESSES, NEW_USERS};
-use crate::syscall::{credentials, event_files, fd_table, itimer, named_pipes, namespace, nr, robust_list, rseq, semaphores, sigaltstack, signal_state, terminal, umask, view, plan_query::{kernel_user_range_readable, kernel_user_range_writable}, set_tid_address};
+use crate::syscall::{credentials, event_files, fd_table, itimer, named_pipes, namespace, nr, robust_list, rseq, semaphores, shared_segments, sigaltstack, signal_state, terminal, umask, view, plan_query::{kernel_user_range_readable, kernel_user_range_writable}, set_tid_address};
 use core::arch::asm;
 use core::mem::size_of;
 use core::sync::atomic::{AtomicBool, Ordering};
@@ -345,6 +345,7 @@ pub fn reset() {
     itimer::reset();
     crate::syscall::locks::reset();
     semaphores::reset();
+    shared_segments::reset();
     request(Request::None);
     write_bases(Bases { gs: 0, segments: Segments::new(false), ..read_bases() });
 }
@@ -417,6 +418,15 @@ pub fn mapped_files() -> FileSet {
         }
     }
     found
+}
+
+/// How often a file in memory is mapped. Threads have their mappings together.
+pub fn attachments(file: u16) -> usize {
+    let entry = |place| table().entry(place).filter(|process| process.alive() && process.records != 0);
+    (0..PROCESSES).filter(|&place| {
+        let records = entry(place).map(|process| process.records);
+        records.is_some() && !(0..place).any(|before| entry(before).map(|process| process.records) == records)
+    }).filter_map(|place| records_of(&entry(place)?)).map(|records| records.attachments(file)).sum()
 }
 
 /// The records of the running process. `None` if there is no memory for them.
@@ -1494,6 +1504,7 @@ fn end(table: &mut Table, running: &Process, status: u32) {
     }
     if running.namespaces.ipc != 0 {
         semaphores::forget_unused(|ipc| table.uses_semaphores(ipc));
+        shared_segments::forget_unused(|ipc| table.uses_semaphores(ipc));
     }
     crate::mm::user_memory::memory_files::kernel::free_closed();
 }

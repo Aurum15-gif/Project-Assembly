@@ -85,7 +85,7 @@ counts and aggregate lengths return `EINVAL`; non-current PIDs return
 
 `rseq` registers and unregisters with its alignment and length checks.
 
-A program can leave the users, the processes, the network and the System V semaphores of the
+A program can leave the users, the processes, the network and the System V semaphores and memory of the
 computer for its own, as an ordinary user too ([docs/PROGRAMS.md](docs/PROGRAMS.md)).
 `setns` cannot join such a namespace: it returns EINVAL, or EBADF for a closed
 descriptor.
@@ -209,8 +209,10 @@ An unknown system call number returns ENOSYS. The kernel creates files, director
 rmdir and their *at forms. Space for the parent and the new inode is reserved
 before a name is published. The sync family checks its descriptor and enters the kernel root only for data that can be written.
 Calls whose facility does not exist yet, such as
-System V memory and queues, extended attributes, kernel modules and new tasks, check
+System V queues, extended attributes, kernel modules and new tasks, check
 privileges, flags, user memory and descriptors before returning their errno.
+
+Programs share System V memory with `shmget` and `shmat` ([docs/PROGRAMS.md](docs/PROGRAMS.md#system-v-memory)).
 
 Programs can watch files and directories of the disk with `inotify`. Without a
 watch, file operations only look at one counter. Missing: news about files that
