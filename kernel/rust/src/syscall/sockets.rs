@@ -13,7 +13,7 @@ use crate::net::{kernel as network, packet::End};
 use crate::net::stack::Arrival;
 
 const SOCKETS: usize = 1024;
-const BATCHES: usize = 32;
+const BATCHES: usize = 1024;
 /// The most files that one message may carry.
 const BATCH: usize = 28;
 /// The most connections that wait for one `accept`.
@@ -312,12 +312,16 @@ struct Received {
 struct Sockets {
     list: [Socket; SOCKETS],
     batches: [Batch; BATCHES],
+    /// All batches before this one are in use.
+    first_free: usize,
+    /// How many batches are lost.
+    lost: usize,
 }
 
 const _: () = assert!(SOCKETS <= 1 << 16);
 
 impl Sockets {
-    const NEW: Self = Self { list: [Socket::FREE; SOCKETS], batches: [Batch::FREE; BATCHES] };
+    const NEW: Self = Self { list: [Socket::FREE; SOCKETS], batches: [Batch::FREE; BATCHES], first_free: 0, lost: 0 };
 
     fn at(&mut self, index: usize) -> &mut Socket {
         // Every index comes from `create` or a descriptor.
@@ -874,7 +878,9 @@ impl Sockets {
     }
 
     fn new_batch(&mut self, states: &[u32]) -> Option<u32> {
-        let index = self.batches.iter().position(|batch| !batch.used)?;
+        let free = self.batches.iter().skip(self.first_free).position(|batch| !batch.used);
+        let index = free.map_or(BATCHES, |later| self.first_free + later);
+        self.first_free = index;
         let batch = self.batches.get_mut(index)?;
         *batch = Batch { used: true, count: states.len(), ..Batch::FREE };
         batch.states.get_mut(..states.len())?.copy_from_slice(states);
@@ -884,18 +890,24 @@ impl Sockets {
     /// Take the files of a batch.
     fn open_batch(&mut self, batch: u32) -> Batch {
         let Some(index) = (batch as usize).checked_sub(1) else { return Batch::FREE };
+        self.first_free = self.first_free.min(index);
         self.batches.get_mut(index).map_or(Batch::FREE, |batch| core::mem::replace(batch, Batch::FREE))
     }
 
     fn lose(&mut self, batch: u32) {
         if let Some(batch) = (batch as usize).checked_sub(1).and_then(|index| self.batches.get_mut(index)) {
+            self.lost += usize::from(batch.used && !batch.lost);
             batch.lost = true;
         }
     }
 
     fn lost_batch(&mut self) -> Option<Batch> {
-        let batch = self.batches.iter_mut().find(|batch| batch.used && batch.lost)?;
-        Some(core::mem::replace(batch, Batch::FREE))
+        if self.lost == 0 {
+            return None;
+        }
+        self.lost -= 1;
+        let index = self.batches.iter().position(|batch| batch.used && batch.lost)?;
+        Some(self.open_batch(index as u32 + 1))
     }
 }
 

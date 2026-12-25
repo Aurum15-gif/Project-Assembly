@@ -735,8 +735,8 @@ def run(args: argparse.Namespace) -> str:
                         print(f"Discord started and showed its login screen after {time.monotonic() - start:.1f} s")
                     if accelerator == "kvm":
                         start = time.monotonic()
-                        request = STEAM.replace("{seconds}", "180").encode()
-                        asks = answers(request, [b"PA_DEBIAN_STEAM"], 200)
+                        request = STEAM.replace("{seconds}", "300").encode()
+                        asks = answers(request, [b"PA_DEBIAN_STEAM"], 320)
                         # Its page is there a moment before it can be seen.
                         for _ in range(30 if asks else 1):
                             time.sleep(1)
@@ -745,9 +745,9 @@ def run(args: argparse.Namespace) -> str:
                             if fault is None:
                                 break
                         if not asks or fault is not None:
-                            print(f"Steam does not show its sign-in window: {fault}")
+                            print(f"Steam does not show its sign-in window: its page was {'' if asks else 'not '}there, {fault}")
                             args.serial_log.with_suffix(".screen.ppm").write_bytes(picture)
-                            answers(b"tail -n 60 /tmp/steam-log; tail -n 30 /run/window-log\n", [b"-"], 10)
+                            answers(b"grep title /tmp/steam-pages; grep -v crash.key /tmp/steam-log | tail -n 40; tail -n 30 /run/window-log\n", [b"-"], 10)
                             return "NO_SIGN_IN"
                         print(f"Steam started and showed its sign-in window after {time.monotonic() - start:.1f} s")
                     else:

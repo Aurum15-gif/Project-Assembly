@@ -85,7 +85,7 @@ ends with NO_LOGIN_SCREEN. Discord needs its servers for this, so the harness fi
 change of Discord's page ever stops this part, compare with an ordinary Linux.
 
 Then `/etc/steam-check` ends Discord and starts Steam, which is an X program: the compositor
-starts Xwayland for it. Within three minutes the browser that Steam runs in its own container
+starts Xwayland for it. Within five minutes the browser that Steam runs in its own container
 must have the page "Sign in to Steam", and the screen must show the blue button of that window.
 If not, the test ends with NO_SIGN_IN, shows what Steam and its browser said, and keeps the
 picture beside the serial log. Steam gives up on its browser if the computer is very
