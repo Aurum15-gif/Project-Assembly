@@ -3,7 +3,7 @@
 //! The limits for descriptors and for the stack of the next program count, as
 //! do those for priorities, which `scheduling` has. The others are only kept.
 
-use super::fd_table::NOFILE_LIMIT;
+use super::fd_table::{NOFILE_LIMIT, USUAL_LIMIT};
 use super::{nr, scheduling, IrqFrame};
 use crate::elf64::plan_query::{kernel_user_range_readable, kernel_user_range_writable};
 
@@ -65,6 +65,9 @@ fn limit(resource: u64) -> Option<Limit> {
         // SAFETY: a word of the running process.
         limit[0] = unsafe { address!(kernel_user_stack_bytes, *const u64).read() };
     }
+    if resource == DESCRIPTORS {
+        limit[0] = descriptors();
+    }
     Some(limit)
 }
 
@@ -89,7 +92,7 @@ fn set(resource: u64, new: Limit) -> Result<(), i64> {
 pub(super) fn descriptors() -> u64 {
     // SAFETY: as in `limit`.
     let stored = unsafe { address!(kernel_user_limits, *const Limit).add(DESCRIPTORS as usize).read() };
-    (NOFILE_LIMIT as u64).min(!stored[0])
+    if stored[0] == 0 { USUAL_LIMIT as u64 } else { (NOFILE_LIMIT as u64).min(!stored[0]) }
 }
 
 /// The bytes of the stack of a program that starts now. It gets memory only

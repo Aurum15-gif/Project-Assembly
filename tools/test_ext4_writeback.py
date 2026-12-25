@@ -96,7 +96,7 @@ class System:
         "ext4_host_disk_logged": c.c_uint64,
         "kernel_elf64_test_plan": c.c_ubyte * 848, "kernel_user_cwd_node": c.c_uint64,
         "kernel_user_ids": c.c_uint32 * 6, "kernel_user_fsids": c.c_uint32 * 2,
-        "kernel_user_group_count": c.c_uint32, "kernel_user_fd_xor": c.c_ubyte * 1024,
+        "kernel_user_group_count": c.c_uint32, "kernel_user_descriptors": c.c_uint32 * 4096,
         "kernel_user_ext4_files": c.c_ubyte * (8 * 32), "kernel_elf64_process_state": c.c_uint64 * 13,
         "ext4_host_switch_count": c.c_uint32,
     }

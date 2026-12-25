@@ -207,7 +207,7 @@ pub(super) fn open(row: u64, flags: u32, publish: impl FnOnce(u64) -> i64) -> i6
     if access == O_WRONLY && readers == 0 && !may_wait {
         return ENXIO;
     }
-    if reads && readers == u8::MAX || writes && writers == u8::MAX {
+    if reads && readers == u32::MAX || writes && writers == u32::MAX {
         return ENFILE;
     }
     let Some(pipe) = known.or_else(|| pipe_io::new_pipe(0)) else { return ENFILE };

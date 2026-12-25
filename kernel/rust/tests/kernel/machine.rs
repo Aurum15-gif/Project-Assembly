@@ -196,15 +196,14 @@ impl Machine {
     pub fn new() -> Self {
         // A failed test leaves nothing behind that the next reset would miss.
         let alone = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
-        clear!(kernel::kernel_user_fd_xor, kernel::kernel_user_fd_high);
+        clear!(kernel::kernel_user_descriptors);
         kernel::process_reset::kernel_user_process_reset();
         kernel::terminal::kernel_user_terminal_reset();
         kernel::rseq::kernel_user_rseq_reset();
         kernel::semaphores::reset();
         kernel::personality::kernel_user_personality_reset();
         clear!(
-            kernel::kernel_user_fd_xor,
-            kernel::kernel_user_fd_high,
+            kernel::kernel_user_descriptors,
             kernel::kernel_user_pipes,
             kernel::kernel_user_pipe_rings,
             kernel::kernel_user_eventfds,

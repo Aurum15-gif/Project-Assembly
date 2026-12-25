@@ -4,7 +4,7 @@ use super::super::{
     access, brk, clock_entry, credentials, devices, event_files, fd_table, getcwd, groups, own_files, places::{self, Place}, prctl, seccomp, signal_state, sysinfo, view,
     system_files::{Line, Output},
 };
-use super::{is_one_thread, descriptor, expendable, is_private, namespace_name, push_abilities, thread, what, Mapping, What, BEHIND};
+use super::{is_one_thread, descriptor, expendable, is_private, namespace_name, push_abilities, short, thread, what, Mapping, What, BEHIND};
 use crate::elf64::plan::{Addresses, PROCESS_STACK_TOP};
 use crate::syscall::i386::COPIES;
 use crate::fs::ext4_permissions::{capabilities_over, filesystem_ids, LINUX_CAP_DAC_OVERRIDE};
@@ -40,6 +40,11 @@ pub fn thread_at(place: usize) -> Option<Option<u32>> {
 
 pub fn has_descriptor(thread: u32, descriptor: u32) -> bool {
     state_of(thread, descriptor) != 0
+}
+
+/// How far the descriptors of a process can go.
+pub fn room(thread: u32) -> usize {
+    processes::listed(thread).filter(Process::alive).map_or(0, |process| fd_table::whole::room(&process))
 }
 
 /// What a descriptor of a living process stands for, or zero.
@@ -214,7 +219,7 @@ fn namespace_number(row: usize) -> Option<u32> {
 
 pub fn inode(row: usize) -> u32 {
     let namespace = if what(row) == What::Namespace && row & BEHIND != 0 { namespace_number(row) } else { None };
-    namespace.unwrap_or(row as u32)
+    namespace.unwrap_or_else(|| short(row))
 }
 
 pub fn permission(row: usize) -> i64 {
@@ -745,7 +750,7 @@ fn push_status(subject: &Subject, output: &mut Output) {
         line.push_number(id.into(), 10);
     }
     line.push(b"\nFDSize:\t");
-    line.push_number(fd_table::NOFILE_LIMIT as u64, 10);
+    line.push_number(subject.living.map_or(0, |process| fd_table::whole::room(&process)) as u64, 10);
     // As on Linux, there is a space behind each group, and one if there is none.
     output.push(line.text());
     line = <Line>::EMPTY;

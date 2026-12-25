@@ -1,13 +1,11 @@
 //! Reset the single-process syscall state before the next executable starts.
 
-use super::fd_table::NOFILE_LIMIT;
 use super::IrqFrame;
 
 #[cfg(not(target_os = "none"))]
 pub const HOST_PROCESS_STATE_BYTES: usize = 512;
 
 extern "sysv64" {
-    fn kernel_user_fd_state(fd: u64) -> u32;
     fn kernel_user_fd_release(fd: u64);
 }
 
@@ -30,11 +28,7 @@ extern "C" {
     static mut kernel_user_process_state_host: [u8; HOST_PROCESS_STATE_BYTES];
 }
 
-use crate::storage::{kernel_user_eventfds, kernel_user_ext4_files, kernel_user_pipes};
-extern "C" {
-    #[cfg(not(target_os = "none"))]
-    static mut kernel_user_fd_xor: [u8; NOFILE_LIMIT];
-}
+use crate::storage::{kernel_user_descriptors, kernel_user_eventfds, kernel_user_ext4_files, kernel_user_pipes};
 
 #[cfg(target_os = "none")]
 fn process_state_range() -> Option<(*mut u8, usize)> {
@@ -66,12 +60,6 @@ fn write_count_pointer() -> *mut u64 {
 }
 
 #[inline]
-fn descriptor_state(fd: u64) -> u32 {
-    // SAFETY: the descriptor table exports the legacy System V entry point.
-    unsafe { kernel_user_fd_state(fd) }
-}
-
-#[inline]
 fn release_descriptor(fd: u64) {
     // SAFETY: the descriptor table exports the legacy System V entry point.
     unsafe { kernel_user_fd_release(fd) };
@@ -92,9 +80,9 @@ unsafe fn clear_host_descriptor_tables() {
     // the kernel stores them inside the process-state BSS range.
     unsafe {
         core::ptr::write_bytes(
-            core::ptr::addr_of_mut!(kernel_user_fd_xor).cast::<u8>(),
+            core::ptr::addr_of_mut!(kernel_user_descriptors).cast::<u8>(),
             0,
-            NOFILE_LIMIT,
+            super::fd_table::RESIDENT * 4,
         );
         core::ptr::write_bytes(
             core::ptr::addr_of_mut!(kernel_user_pipes).cast::<u8>(),
@@ -118,12 +106,12 @@ pub extern "sysv64" fn kernel_user_process_reset() {
     super::signal_state::kernel_user_signal_state_reset();
     super::sigaltstack::reset();
     let mut fd = 0u64;
-    while fd < NOFILE_LIMIT as u64 {
-        if descriptor_state(fd) != 0 {
-            release_descriptor(fd);
-        }
-        fd += 1;
+    while let Some(open) = super::fd_table::next_open(fd) {
+        release_descriptor(open);
+        fd = open + 1;
     }
+    #[cfg(target_os = "none")]
+    super::fd_table::whole::free(super::fd_table::whole::replace([0; super::fd_table::PARTS]));
 
     super::view::reset();
     super::membarrier::reset();
@@ -140,6 +128,7 @@ pub extern "sysv64" fn kernel_user_process_reset() {
             unsafe { clear_bytes(table as *mut u8, core::mem::size_of::<T>()) };
         }
         use super::fd_table::*;
+        clear::<[u32; RESIDENT]>(address!(kernel_user_descriptors, usize));
         clear::<[u8; PIPE_COUNT * PIPE_SIZE]>(address!(kernel_user_pipes, usize));
         clear::<[u8; EVENTFD_COUNT * EVENTFD_SIZE]>(address!(kernel_user_eventfds, usize));
         clear::<[u8; EXT4_FD_COUNT * EXT4_FD_SIZE]>(address!(kernel_user_ext4_files, usize));

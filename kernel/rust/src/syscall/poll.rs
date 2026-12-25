@@ -10,7 +10,8 @@ const POLLHUP: u16 = 0x010;
 const POLLNVAL: u16 = 0x020;
 
 const POLLFD_SIZE: usize = 8;
-const MAX_POLL_FDS: u64 = 1024;
+/// The words in which a set of `select` has all descriptors.
+const SET_WORDS: usize = fd_table::NOFILE_LIMIT / 64;
 const PIPE_BUFFERED_COUNT_OFFSET: usize = fd_table::PIPE_COUNT_OFFSET;
 const EVENTFD_COUNTER_OFFSET: usize = 0;
 
@@ -43,7 +44,7 @@ fn eventfd_counter(index: usize) -> u64 {
     unsafe { core::ptr::read_unaligned(base.wrapping_add(offset).cast::<u64>()) }
 }
 
-fn pipe_state(index: usize) -> (u32, u8, u8) {
+fn pipe_state(index: usize) -> (u32, u32, u32) {
     let offset = index * fd_table::PIPE_SIZE;
     let base = pipes_pointer();
     // SAFETY: the pipe index is masked to 0..PIPE_COUNT by the descriptor
@@ -53,10 +54,10 @@ fn pipe_state(index: usize) -> (u32, u8, u8) {
             base.wrapping_add(offset + PIPE_BUFFERED_COUNT_OFFSET).cast::<u32>(),
         );
         let readers = core::ptr::read_unaligned(
-            base.wrapping_add(offset + fd_table::PIPE_READERS_OFFSET),
+            base.wrapping_add(offset + fd_table::PIPE_READERS_OFFSET).cast::<u32>(),
         );
         let writers = core::ptr::read_unaligned(
-            base.wrapping_add(offset + fd_table::PIPE_WRITERS_OFFSET),
+            base.wrapping_add(offset + fd_table::PIPE_WRITERS_OFFSET).cast::<u32>(),
         );
         (count, readers, writers)
     }
@@ -67,8 +68,8 @@ fn compute_revents(
     state: u32,
     events: u16,
     pipe_count: u32,
-    pipe_readers: u8,
-    pipe_writers: u8,
+    pipe_readers: u32,
+    pipe_writers: u32,
     eventfd_value: u64,
 ) -> u16 {
     if state == 0 {
@@ -265,7 +266,7 @@ pub(super) fn ppoll(frame: &super::IrqFrame) -> i64 {
 }
 
 fn poll(fds: u64, nfds: u64, limit: Option<u64>) -> i64 {
-    if nfds > MAX_POLL_FDS {
+    if nfds > super::rlimit::descriptors() {
         return ERRNO_EINVAL;
     }
     let length = nfds * POLLFD_SIZE as u64;
@@ -329,9 +330,9 @@ pub(super) fn select(frame: &super::IrqFrame, unit: u64) -> i64 {
             return error;
         }
     }
-    let count = (count as usize).min(MAX_POLL_FDS as usize);
+    let count = (count as usize).min(fd_table::NOFILE_LIMIT);
     let sets = [frame.rsi, frame.rdx, frame.r10];
-    let mut words = [[0u64; 16]; 3];
+    let mut words = [[0u64; SET_WORDS]; 3];
     let used = count.div_ceil(64);
     for (set, words) in sets.iter().zip(&mut words) {
         if *set == 0 || used == 0 {
@@ -371,17 +372,19 @@ pub(super) fn select(frame: &super::IrqFrame, unit: u64) -> i64 {
 
 /// Leave only the ready descriptors in the sets and count them.
 fn select_ready(
-    sets: &mut [[u64; 16]; 3], count: usize, readiness: impl Fn(i32, u16) -> u16,
+    sets: &mut [[u64; SET_WORDS]; 3], count: usize, readiness: impl Fn(i32, u16) -> u16,
 ) -> Result<i64, i64> {
     const ERRNO_EBADF: i64 = -9;
     let mut ready = 0;
     for (words, (events, answers)) in sets.iter_mut().zip(SETS) {
         for (index, word) in words.iter_mut().enumerate() {
-            let asked = core::mem::take(word);
-            for bit in 0..64 {
+            let mut asked = core::mem::take(word);
+            while asked != 0 {
+                let bit = asked.trailing_zeros() as usize;
+                asked &= asked - 1;
                 let fd = index * 64 + bit;
-                if asked >> bit & 1 == 0 || fd >= count {
-                    continue;
+                if fd >= count {
+                    break;
                 }
                 let found = readiness(fd as i32, events);
                 if found & POLLNVAL != 0 {
@@ -479,7 +482,7 @@ mod tests {
 
     #[test]
     fn select_keeps_only_ready_descriptors() {
-        let mut sets = [[0u64; 16]; 3];
+        let mut sets = [[0u64; SET_WORDS]; 3];
         sets[0][0] = 0b1011;
         sets[1][1] = 1;
         sets[2][0] = 1;

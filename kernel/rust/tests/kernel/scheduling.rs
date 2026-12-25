@@ -179,7 +179,7 @@ fn a_process_can_limit_itself() {
     let mut limits = [0u64; 2];
     let address = at(&mut limits);
     machine.map(&[(address, 16, PF_R | PF_W)]);
-    for (resource, value) in [(STACK, [0x8000, EIGHT_MIB]), (FILES, [1024; 2]), (DATA, [u64::MAX; 2])] {
+    for (resource, value) in [(STACK, [0x8000, EIGHT_MIB]), (FILES, [1024, 4096]), (DATA, [u64::MAX; 2])] {
         calls! { machine; 0 => GETRLIMIT(resource, address); }
         assert_eq!(limits, value);
         limits = [0; 2];
@@ -228,6 +228,25 @@ fn descriptors_end_at_their_limit() {
     }
     limits[0] = 6;
     calls! { machine; 0 => SETRLIMIT(FILES, address); 5 => DUP(1); }
+}
+
+#[test]
+fn a_process_can_ask_for_more_descriptors_than_usual() {
+    const FILES: u64 = 7;
+    const TAKE: u64 = 0;
+    let machine = Machine::new();
+    let mut limits = [4096u64; 2];
+    let address = at(&mut limits);
+    machine.map(&[(address, 16, PF_R | PF_W)]);
+    calls! { machine;
+        EBADF => DUP2(1, 1024);
+        EINVAL => FCNTL(1, TAKE, 1024);
+        0 => SETRLIMIT(FILES, address);
+        4095 => DUP2(1, 4095);
+        1024 => FCNTL(1, TAKE, 1024);
+        EMFILE => FCNTL(1, TAKE, 4095);
+        EBADF => DUP2(1, 4096);
+    }
 }
 
 #[test]

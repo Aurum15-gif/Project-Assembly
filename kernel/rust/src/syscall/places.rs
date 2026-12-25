@@ -37,7 +37,7 @@ impl Place {
     pub const TOP: Self = Self::Disk(0);
 
     pub const fn from_word(word: u64) -> Self {
-        let number = (word & 0xffff_ffff) as usize;
+        let number = (word & ((1 << KIND_SHIFT) - 1)) as usize;
         match word >> KIND_SHIFT {
             IN_SYSTEM => Self::System(number),
             IN_DEVICES => Self::Devices(number),
@@ -273,7 +273,7 @@ mod tests {
     fn a_place_fits_into_a_word() {
         for place in [
             Place::TOP, Place::Disk(0xffff_ffff_8012_3440), Place::Disk(0x7f12_3456_7890), Place::System(0),
-            Place::System(1 << 31 | 5), Place::Devices(17),
+            Place::System(1 << 33 | 5), Place::Devices(17),
         ] {
             assert_eq!(Place::from_word(place.word()), place);
         }

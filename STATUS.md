@@ -281,7 +281,7 @@ signal, an error or the time limit of the socket stops it; it then returns how m
 `sendfile` and `copy_file_range` (`kernel/rust/src/syscall/send_file.rs`) copy from files without the
 program, 64 KiB at a time, and let others run after each MiB. `splice` and `tee` (`kernel/rust/src/syscall/splice.rs`)
 do the same with pipes, at most 64 KiB for each call; `vmsplice` is missing. Up to
-256 pipes, each with at most 255 readers and 255 writers, and 2048 eventfds can exist
+256 pipes and 2048 eventfds can exist
 at once in the whole system. `epoll`
 (`kernel/rust/src/syscall/epoll.rs`) watches them, the terminal and other
 `epoll` instances, with level, edge and one-shot reports, and also `timerfd`
@@ -345,7 +345,7 @@ priority needs a right or the limits `RLIMIT_RTPRIO` and `RLIMIT_NICE`.
 `getcpu` reports CPU 0 and node 0.
 
 A process can change its own limits with `setrlimit` and `prlimit64`, and its children
-and programs inherit them. Those for descriptors (at most 1024), for the stack of the next
+and programs inherit them. Those for descriptors (1024 at first and at most 4096, as on Linux), for the stack of the next
 program (at most 8 MiB) and for priorities count.
 
 `readv` reads from the console, pipes and regular files. Regular-file vector reads preserve the shared open-description offset, per-vector range checks, partial-read results and atime updates; eventfd readv remains unsupported.

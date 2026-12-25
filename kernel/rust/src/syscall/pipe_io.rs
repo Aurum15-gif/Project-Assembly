@@ -90,8 +90,8 @@ unsafe fn initialize_pipe_row(row: *mut u8, flags: u8) {
         core::ptr::write_volatile(row.add(fd_table::PIPE_IN_USE_OFFSET), 1);
         core::ptr::write_volatile(row.add(PIPE_HEAD_OFFSET).cast::<u32>(), 0);
         core::ptr::write_volatile(row.add(PIPE_COUNT_OFFSET).cast::<u32>(), 0);
-        core::ptr::write_volatile(row.add(PIPE_READERS_OFFSET), 0);
-        core::ptr::write_volatile(row.add(PIPE_WRITERS_OFFSET), 0);
+        core::ptr::write_volatile(row.add(PIPE_READERS_OFFSET).cast::<u32>(), 0);
+        core::ptr::write_volatile(row.add(PIPE_WRITERS_OFFSET).cast::<u32>(), 0);
         core::ptr::write_volatile(row.add(fd_table::PIPE_FLAGS_OFFSET), flags);
     }
 }
@@ -110,19 +110,19 @@ pub(super) fn new_pipe(flags: u8) -> Option<usize> {
 }
 
 /// How many have a pipe open for reading and for writing.
-pub(super) fn users(index: usize) -> [u8; 2] {
-    // SAFETY: both bytes are inside the fixed resource row.
+pub(super) fn users(index: usize) -> [u32; 2] {
+    // SAFETY: both words are inside the fixed resource row.
     pipe_row_pointer(index).map_or([0; 2], |row| unsafe {
-        [read_u8(row, PIPE_READERS_OFFSET), read_u8(row, PIPE_WRITERS_OFFSET)]
+        [read_u32(row, PIPE_READERS_OFFSET), read_u32(row, PIPE_WRITERS_OFFSET)]
     })
 }
 
-fn set_users(index: usize, users: [u8; 2]) {
+fn set_users(index: usize, users: [u32; 2]) {
     let Some(row) = pipe_row_pointer(index) else { return };
-    // SAFETY: all three bytes are inside the fixed resource row.
+    // SAFETY: all three fields are inside the fixed resource row.
     unsafe {
-        row.add(PIPE_READERS_OFFSET).write_volatile(users[0]);
-        row.add(PIPE_WRITERS_OFFSET).write_volatile(users[1]);
+        row.add(PIPE_READERS_OFFSET).cast::<u32>().write_volatile(users[0]);
+        row.add(PIPE_WRITERS_OFFSET).cast::<u32>().write_volatile(users[1]);
         row.add(fd_table::PIPE_IN_USE_OFFSET).write_volatile((users != [0; 2]).into());
     }
 }
@@ -301,7 +301,7 @@ unsafe fn read_u8(row: *const u8, offset: usize) -> u8 {
 }
 
 /// Empty pipe with no writer is EOF; with a live writer it would block here.
-const fn empty_pipe_result(queued: u32, writers: u8) -> Option<i64> {
+const fn empty_pipe_result(queued: u32, writers: u32) -> Option<i64> {
     if queued != 0 {
         None
     } else if writers == 0 {
@@ -541,7 +541,7 @@ pub(super) fn read_pipe_vectored(index: usize, iovecs_address: u64, iovecs_count
         Err(error) => return error,
     };
     // SAFETY: the byte is inside the fixed resource row.
-    if let Some(result) = empty_pipe_result(contents.queued, unsafe { read_u8(contents.row, PIPE_WRITERS_OFFSET) }) {
+    if let Some(result) = empty_pipe_result(contents.queued, unsafe { read_u32(contents.row, PIPE_WRITERS_OFFSET) }) {
         return result;
     }
     let mut done = 0u64;
@@ -590,7 +590,7 @@ fn read_pipe(fd: u64, buffer: u64, count: u64) -> i64 {
         Err(error) => return error,
     };
     // SAFETY: the byte is inside the fixed resource row.
-    if let Some(result) = empty_pipe_result(contents.queued, unsafe { read_u8(contents.row, PIPE_WRITERS_OFFSET) }) {
+    if let Some(result) = empty_pipe_result(contents.queued, unsafe { read_u32(contents.row, PIPE_WRITERS_OFFSET) }) {
         return result;
     }
     let length = match pipe_read_length(contents.ready, count) {
@@ -651,7 +651,7 @@ pub(super) unsafe fn write_pipe_vectored(
     };
     let (ring, head, queued) = (contents.ring, contents.head, contents.queued);
     // SAFETY: the byte is inside the fixed resource row.
-    if unsafe { read_u8(contents.row, PIPE_READERS_OFFSET) } == 0 {
+    if unsafe { read_u32(contents.row, PIPE_READERS_OFFSET) } == 0 {
         return broken_pipe();
     }
     let length = match pipe_write_length(queued, total.saturating_sub(before)) {
@@ -711,7 +711,7 @@ fn write_pipe(fd: u64, buffer: u64, count: u64) -> PipeDisposition {
     };
     let (ring, head, queued) = (contents.ring, contents.head, contents.queued);
     // SAFETY: the byte is inside the fixed resource row.
-    if unsafe { read_u8(contents.row, PIPE_READERS_OFFSET) } == 0 {
+    if unsafe { read_u32(contents.row, PIPE_READERS_OFFSET) } == 0 {
         return broken_pipe();
     }
     let length = match pipe_write_length(queued, count) {

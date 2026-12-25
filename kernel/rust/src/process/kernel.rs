@@ -327,12 +327,7 @@ fn save_variables(process: &Process) {
     // SAFETY: the resident range fits into the frame, which belongs to this
     // process alone, and does not overlap it.
     unsafe { core::ptr::copy_nonoverlapping(start, copy, length) };
-    let copy = memory::alias(process.descriptors) as *mut u16;
-    // SAFETY: as above.
-    unsafe { core::ptr::copy_nonoverlapping(fd_table::high_table_pointer(), copy, fd_table::NOFILE_LIMIT) };
 }
-
-const _: () = assert!(fd_table::NOFILE_LIMIT * 2 <= PAGE as usize);
 
 /// Save the running thread as it will continue: with `frame`, and with its
 /// variables and floating-point registers as they are now.
@@ -363,8 +358,6 @@ fn load(process: &Process, frame: &mut IrqFrame) {
     // SAFETY: the same ranges and lengths as in `save`.
     unsafe {
         core::ptr::copy_nonoverlapping(copy, start, length);
-        core::ptr::copy_nonoverlapping(memory::alias(process.descriptors) as *const u16,
-            fd_table::high_table_pointer(), fd_table::NOFILE_LIMIT);
         core::ptr::copy_nonoverlapping(registers.variables.as_ptr(), own, own_length);
     }
     // SAFETY: a live process's root, which maps the kernel like every other.
@@ -1594,13 +1587,23 @@ fn end_all(table: &mut Table) {
             memory::free_space(thread.root);
         }
         if !process_goes_on {
+            // Those of the first process are closed when the next one starts.
+            if thread.pid != INIT {
+                free_descriptors(&thread);
+            }
             memory::free_frame(thread.variables);
-            memory::free_frame(thread.descriptors);
             memory::free_frame(thread.records);
         }
         memory::free_frame(thread.registers);
     }
     table.reset();
+}
+
+/// Free the table of descriptors of a process that does not run.
+fn free_descriptors(process: &Process) {
+    if let Some(parts) = fd_table::whole::of(process) {
+        fd_table::whole::free(parts);
+    }
 }
 
 /// Close what the running process holds and leave a zombie.
@@ -1610,9 +1613,12 @@ fn end(table: &mut Table, running: &Process, status: u32) {
     semaphores::end(running.pid);
     // Other processes may share the memory of these locks.
     threads::give_up_locks(table, running);
-    for fd in 0..fd_table::NOFILE_LIMIT as u64 {
+    let mut first = 0;
+    while let Some(fd) = fd_table::next_open(first) {
         fd_table::kernel_user_fd_release_impl(fd);
+        first = fd + 1;
     }
+    fd_table::whole::free(fd_table::whole::replace([0; fd_table::PARTS]));
     // Leave the page tables before their frames are freed. The first process
     // is always there.
     if let Some(first) = table.find(INIT) {
@@ -1624,7 +1630,6 @@ fn end(table: &mut Table, running: &Process, status: u32) {
     }
     memory::free_frame(running.registers);
     memory::free_frame(running.variables);
-    memory::free_frame(running.descriptors);
     memory::free_frame(running.records);
     if let Some(group) = terminal::leader_ended(running.pid) {
         const SIGHUP: u32 = 1;
@@ -1740,14 +1745,15 @@ pub fn create(frame: &IrqFrame) -> i64 {
     let mut child = Process { pid: if thread { own.pid } else { 0 }, ..Process::NONE };
     child.registers = memory::zero_frame();
     child.started = time();
-    [child.variables, child.descriptors, child.records] = if thread {
-        [own.variables, own.descriptors, own.records]
+    [child.variables, child.records] = if thread {
+        [own.variables, own.records]
     } else {
-        [memory::zero_frame(), memory::zero_frame(), memory::zero_frame()]
+        [memory::zero_frame(), memory::zero_frame()]
     };
+    let descriptors = if thread { None } else { fd_table::whole::copy() };
     let root = if borrowed { Some(own.root) } else { memory::copy_space() };
     let pid = match root {
-        Some(root) if child.registers != 0 && child.variables != 0 && child.descriptors != 0 && child.records != 0 => {
+        Some(root) if child.registers != 0 && child.variables != 0 && child.records != 0 && (thread || descriptors.is_some()) => {
             if !thread {
                 memory::copy_frame(own.records, child.records);
             }
@@ -1766,7 +1772,7 @@ pub fn create(frame: &IrqFrame) -> i64 {
         memory::free_frame(child.registers);
         if !thread {
             memory::free_frame(child.variables);
-            memory::free_frame(child.descriptors);
+            fd_table::whole::free(descriptors.unwrap_or([0; fd_table::PARTS]));
             memory::free_frame(child.records);
         }
         return ENOMEM;
@@ -1797,16 +1803,17 @@ pub fn create(frame: &IrqFrame) -> i64 {
             sigaltstack::reset();
             rseq::reset();
         }
+        let own_descriptors = descriptors.map(fd_table::whole::replace);
         save(&child, &start, bases);
+        own_descriptors.map(fd_table::whole::replace);
         core::ptr::copy_nonoverlapping(kept.as_ptr(), variables, length);
     }
     namespaces::set_own(own_namespaces);
     crate::user_capabilities::publish_sets(capabilities);
-    for fd in 0..fd_table::NOFILE_LIMIT as u64 {
-        let state = fd_table::kernel_user_fd_state_impl(fd);
-        if state != 0 && !thread {
-            fd_table::kernel_user_fd_acquire_impl(fd, state);
-        }
+    let mut first = 0;
+    while let Some(fd) = fd_table::next_open(first).filter(|_| !thread) {
+        fd_table::kernel_user_fd_acquire_impl(fd, fd_table::kernel_user_fd_state_impl(fd));
+        first = fd + 1;
     }
 
     if flags & CLONE_CHILD_SETTID != 0 {
@@ -1851,13 +1858,10 @@ fn prepare_to_switch(table: &mut Table) -> bool {
     if process.variables == 0 {
         process.variables = memory::zero_frame();
     }
-    if process.descriptors == 0 {
-        process.descriptors = memory::zero_frame();
-    }
     if process.records == 0 {
         process.records = memory::zero_frame();
     }
-    process.registers != 0 && process.variables != 0 && process.descriptors != 0 && process.records != 0
+    process.registers != 0 && process.variables != 0 && process.records != 0
 }
 
 const WNOHANG: u32 = 1;

@@ -53,9 +53,9 @@ pub static mut kernel_user_eventfds: Record<[u8; fd_table::EVENTFD_COUNT * fd_ta
 #[no_mangle]
 pub static mut kernel_user_ext4_files: Record<[u8; fd_table::EXT4_FD_COUNT * fd_table::EXT4_FD_SIZE]> = Record::ZERO;
 
-// The second and third byte of each descriptor of the running process, kept apart from
-// the section below because both together do not fit into a page.
-pub static mut kernel_user_fd_high: Record<[u16; fd_table::NOFILE_LIMIT]> = Record::ZERO;
+// The first descriptors of the first process, see `fd_table`.
+#[no_mangle]
+pub static mut kernel_user_descriptors: Record<[u32; fd_table::RESIDENT]> = Record::ZERO;
 
 // The running process's own state, exchanged when another process runs. Zero
 // is the default everywhere, and the whole section is cleared before a new
@@ -66,9 +66,8 @@ pub static mut kernel_user_saved_fs_base: u64 = 0;
 #[no_mangle]
 #[link_section = ".bss.process_state"]
 pub static mut kernel_user_fs_saved: u8 = 0;
-#[no_mangle]
 #[link_section = ".bss.process_state"]
-pub static mut kernel_user_fd_xor: Record<[u8; fd_table::NOFILE_LIMIT]> = Record::ZERO;
+pub static mut kernel_user_descriptor_parts: Record<[u64; fd_table::PARTS]> = Record::ZERO;
 #[no_mangle]
 #[link_section = ".bss.process_state"]
 pub static mut kernel_user_cwd_node: u64 = 0;
