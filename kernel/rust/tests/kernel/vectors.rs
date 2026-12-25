@@ -157,16 +157,57 @@ fn a_position_needs_a_descriptor_that_has_one() {
         assert_eq!(machine.call(call, &[90, 0, 0, u64::MAX]), EINVAL);
         assert_eq!(machine.call(call, &[90]), EBADF);
     }
-    for (state, error) in [
-        (FD_EXT4_READ | 4, EOPNOTSUPP),
-        (FD_PIPE_READ | 1, ESPIPE),
-        (FD_PIPE_WRITE | 1, ESPIPE),
-        (FD_EVENTFD | 1, ESPIPE),
-        (FD_EXT4_DIR, ESPIPE),
+    for (state, [read, write]) in [
+        (FD_EXT4_READ, [EBADF, EBADF]),
+        (FD_PIPE_READ | 1, [ESPIPE, ESPIPE]),
+        (FD_PIPE_WRITE | 1, [ESPIPE, ESPIPE]),
+        (FD_EVENTFD | 1, [ESPIPE, ESPIPE]),
+        (FD_EXT4_DIR, [EISDIR, EBADF]),
     ] {
         machine.set_descriptor(91, state);
-        for call in [nr::PREADV, nr::PWRITEV, nr::PREADV2, nr::PWRITEV2] {
-            assert_eq!(machine.call(call, &[91]), error, "{call} {state:#x}");
+        for (calls, error) in [([nr::PREADV, nr::PREADV2], read), ([nr::PWRITEV, nr::PWRITEV2], write)] {
+            for call in calls {
+                assert_eq!(machine.call(call, &[91]), error, "{call} {state:#x}");
+            }
         }
+    }
+}
+
+#[test]
+fn vectors_with_a_position_leave_that_of_the_file() {
+    const POSITION: u64 = 2;
+    let machine = Machine::new();
+    let mut contents = *b"abcdefgh";
+    let (mut first, mut second) = (*b"XY", *b"Z--");
+    let mut vectors: [Vector; 3] = [[at(&mut first), 2], [1, 0], [at(&mut second), 1]];
+    let address = at(&mut vectors);
+    machine.map(&[(address, 48, PF_R), (vectors[0][0], 2, PF_R | PF_W), (vectors[2][0], 3, PF_R | PF_W)]);
+    machine.install_file(32, &mut contents, POSITION, 2);
+    let position = |machine: &Machine| get::<u64>(machine.open_file(), 0);
+
+    assert_eq!(machine.call(nr::PWRITEV, &[32, address, 3, 4]), 3);
+    assert_eq!((&contents, position(&machine)), (b"abcdXYZh", POSITION));
+    vectors[2][1] = 3;
+    assert_eq!(machine.call(nr::PREADV, &[32, address, 3, 0]), 5);
+    assert_eq!((&first, &second, position(&machine)), (b"ab", b"cdX", POSITION));
+    // The end of the file cuts the second buffer short.
+    assert_eq!(machine.call(nr::PREADV2, &[32, address, 3, 5, 0, 0]), 3);
+    assert_eq!((&first, &second), (b"YZ", b"hdX"));
+    assert_eq!(machine.call(nr::PREADV, &[32, address, 3, 8]), 0);
+    // With the position -1 it is that of the file, which moves.
+    assert_eq!(machine.call(nr::PREADV2, &[32, address, 3, ANY_OFFSET, ANY_OFFSET, 0]), 5);
+    assert_eq!((&first, &second, position(&machine)), (b"cd", b"XYZ", POSITION + 5));
+
+    // Nothing is written if one of the buffers is bad.
+    vectors[2] = [1, 1];
+    assert_eq!(machine.call(nr::PWRITEV, &[32, address, 3, 0]), EFAULT);
+    assert_eq!(machine.call(nr::PREADV, &[32, 0, 1, 0]), EFAULT);
+    assert_eq!(machine.call(nr::PREADV, &[32, address, 1025, 0]), EINVAL);
+    assert_eq!(machine.call(nr::PWRITEV, &[32, address, 1025, 0]), EINVAL);
+    assert_eq!((&contents, machine.call(nr::PWRITEV, &[32, address, 0, 0])), (b"abcdXYZh", 0));
+    for (access, refused, allowed) in [(0, nr::PWRITEV, nr::PREADV), (1, nr::PREADV, nr::PWRITEV)] {
+        put(machine.open_file(), EXT4_FD_FLAGS_OFFSET, access as u32);
+        assert_eq!(machine.call(refused, &[32, address, 0, 0]), EBADF);
+        assert_eq!(machine.call(allowed, &[32, address, 0, 0]), 0);
     }
 }

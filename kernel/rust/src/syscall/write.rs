@@ -23,7 +23,7 @@ const COMPLETED: u32 = 1;
 const EXIT: u32 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum WriteKind {
+pub(super) enum WriteKind {
     Console,
     Ext4,
     EventFd,
@@ -59,7 +59,7 @@ fn classify_write_descriptor(state: u32) -> Result<WriteKind, i64> {
 
 /// pwrite64 accepts only regular files; pipe and eventfd descriptors are
 /// non-positional, while a directory descriptor is an invalid file handle.
-fn classify_pwrite_descriptor(state: u32) -> Result<WriteKind, i64> {
+pub(super) fn classify_pwrite_descriptor(state: u32) -> Result<WriteKind, i64> {
     if state == 0 {
         return Err(ERRNO_EBADF);
     }

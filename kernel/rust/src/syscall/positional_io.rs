@@ -1,66 +1,46 @@
-//! Positional vectored syscall routing shared by preadv/pwritev variants.
+//! `preadv`, `pwritev` and their second forms: several buffers at a position.
 
-use super::fd_table;
+use super::{fd_table, nr, readv, writev, IrqFrame};
 
 const ERRNO_EBADF: i64 = -9;
 const ERRNO_EINVAL: i64 = -22;
 const ERRNO_EOPNOTSUPP: i64 = -95;
-const ERRNO_ESPIPE: i64 = -29;
-
-const FD_TYPE_MASK: u32 = super::fd_table::FD_TYPE_MASK;
+/// Look for the end of the call instead of waiting for an interrupt. Linux may ignore it, too.
+const RWF_HIPRI: u64 = 1;
 const RWF_SUPPORTED_MASK: u64 = 0x7f;
+/// `preadv2` and `pwritev2` use the descriptor's position with this one.
+const OWN_POSITION: u64 = u64::MAX;
 const COMPLETED: u32 = 1;
 
-/// Match the existing positional-vector fallback's offset and descriptor order.
-fn positional_vector_result(state: u32, offset: u64) -> i64 {
-    if (offset as i64) < 0 {
-        return ERRNO_EINVAL;
-    }
-    if state == 0 {
-        return ERRNO_EBADF;
-    }
-    if state & FD_TYPE_MASK & fd_table::FD_EXT4_READ != 0 {
-        return ERRNO_EOPNOTSUPP;
-    }
-    ERRNO_ESPIPE
+/// Whether a call with these flags can be made. For files, the others promise what is not done
+/// here, such as that the data is on the disk afterwards.
+const fn flags_supported(flags: u64, is_file: bool) -> bool {
+    flags & !(if is_file { RWF_HIPRI } else { RWF_SUPPORTED_MASK }) == 0
 }
 
-const fn positional_flags_supported(flags: u64) -> bool {
-    flags & !RWF_SUPPORTED_MASK == 0
-}
-
-/// Route preadv/pwritev and their v2 forms.
-///
-/// The existing kernel supports the position=-1 preadv2/pwritev2 aliases by
-/// reusing readv/writev. Other positional-vector requests preserve the current
-/// offset and descriptor error results until file-backed vectored positional
-/// I/O is implemented.
-pub fn kernel_user_positional_vector(frame: &mut super::IrqFrame) -> u32 {
-    let syscall = frame.rax;
-    let is_v2 = syscall == super::nr::PREADV2 || syscall == super::nr::PWRITEV2;
-
-    if is_v2 && !positional_flags_supported(frame.r9) {
-        frame.rax = ERRNO_EOPNOTSUPP as u64;
-        return COMPLETED;
-    }
-
-    if is_v2 && frame.r10 == u64::MAX {
-        if syscall == super::nr::PREADV2 {
-            frame.rax = super::readv::kernel_user_readv(
-                frame.rdi,
-                frame.rsi,
-                frame.rdx,
-            ) as u64;
-            return COMPLETED;
+pub fn kernel_user_positional_vector(frame: &mut IrqFrame) -> u32 {
+    let reads = matches!(frame.rax, nr::PREADV | nr::PREADV2);
+    let is_second = matches!(frame.rax, nr::PREADV2 | nr::PWRITEV2);
+    let state = fd_table::kernel_user_fd_state_impl(u64::from(frame.rdi as u32));
+    let is_file = state & fd_table::FD_TYPE_MASK & fd_table::FD_EXT4_READ != 0;
+    let position = frame.r10;
+    let result = if is_second && !flags_supported(frame.r9, is_file) {
+        ERRNO_EOPNOTSUPP
+    } else if is_second && position == OWN_POSITION {
+        if !reads {
+            return writev::kernel_user_writev(frame);
         }
-        if syscall == super::nr::PWRITEV2 {
-            return super::writev::kernel_user_writev(frame);
-        }
-    }
-
-    let descriptor = u64::from(frame.rdi as u32);
-    let state = fd_table::kernel_user_fd_state_impl(descriptor);
-    frame.rax = positional_vector_result(state, frame.r10) as u64;
+        readv::kernel_user_readv(frame.rdi, frame.rsi, frame.rdx)
+    } else if (position as i64) < 0 {
+        ERRNO_EINVAL
+    } else if state == 0 {
+        ERRNO_EBADF
+    } else if reads {
+        readv::read_at(state, frame.rsi, frame.rdx, position)
+    } else {
+        writev::write_at(state, frame.rsi, frame.rdx, position)
+    };
+    frame.rax = result as u64;
     COMPLETED
 }
 
@@ -69,28 +49,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn positional_offsets_precede_descriptor_lookup() {
-        assert_eq!(positional_vector_result(0, u64::MAX), ERRNO_EINVAL);
-        assert_eq!(positional_vector_result(0, 0), ERRNO_EBADF);
-    }
-
-    #[test]
-    fn positional_descriptor_results_preserve_existing_routing() {
-        assert_eq!(
-            positional_vector_result(fd_table::FD_EXT4_READ | 4, 0),
-            ERRNO_EOPNOTSUPP
-        );
-        assert_eq!(positional_vector_result(fd_table::FD_PIPE_READ | 1, 0), ERRNO_ESPIPE);
-        assert_eq!(positional_vector_result(fd_table::FD_PIPE_WRITE | 1, 0), ERRNO_ESPIPE);
-        assert_eq!(positional_vector_result(fd_table::FD_EVENTFD | 1, 0), ERRNO_ESPIPE);
-        assert_eq!(positional_vector_result(fd_table::FD_EXT4_DIR, 0), ERRNO_ESPIPE);
-    }
-
-    #[test]
-    fn v2_flag_mask_accepts_only_known_flags() {
-        assert!(positional_flags_supported(0));
-        assert!(positional_flags_supported(RWF_SUPPORTED_MASK));
-        assert!(!positional_flags_supported(0x80));
-        assert!(!positional_flags_supported(u64::MAX));
+    fn files_refuse_the_flags_that_promise_more() {
+        const ON_THE_DISK: u64 = 2;
+        for is_file in [false, true] {
+            assert!(flags_supported(0, is_file) && flags_supported(RWF_HIPRI, is_file));
+            assert_eq!(flags_supported(ON_THE_DISK, is_file), !is_file);
+            assert!(!flags_supported(0x80, is_file) && !flags_supported(u64::MAX, is_file));
+        }
     }
 }
