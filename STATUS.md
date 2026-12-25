@@ -453,6 +453,8 @@ can use UDP and TCP, which is enough for `curl` to download with HTTPS
 target PC's card exists, but only the part that it shares with an older card in
 QEMU was tested; it has never run on the target PC. Programs can ask
 for the card, its address and the routes, and are told when they change. Missing: IPv6.
+Programs read back the socket options that they have set
+([NETWORK.md](docs/NETWORK.md)).
 
 **Test:** `curl https://example.com` succeeds. This passes in QEMU; on the target PC
 it has not been tried.

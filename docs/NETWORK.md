@@ -82,8 +82,12 @@ this computer. Up to 256 sockets of all kinds and 256 connections exist at once.
   connection after 12 unanswered repetitions.
 - A closed socket still sends what was written. `SO_LINGER` with a time of zero,
   or data that nobody read, resets the connection instead.
-- `TCP_NODELAY` is always on. `SO_KEEPALIVE` and its times are accepted but do
-  nothing.
+- `TCP_NODELAY` is always on. `SO_KEEPALIVE` and its times do nothing.
+
+Some options change nothing here, but programs read back what they have set, and an accepted
+connection has those of its listener: `SO_REUSEADDR`, `SO_KEEPALIVE`, `SO_PRIORITY`, `IP_TOS`,
+`IP_MTU_DISCOVER`, `IP_RECVERR`, `TCP_KEEPIDLE`, `TCP_KEEPINTVL` and `TCP_KEEPCNT`. `IP_TTL` is
+always 64.
 
 A program in its own network ([PROGRAMS.md](PROGRAMS.md)) reaches nothing, not even
 its own sockets.

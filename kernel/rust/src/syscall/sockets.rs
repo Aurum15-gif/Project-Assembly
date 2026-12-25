@@ -8,7 +8,8 @@
 
 use super::{fd_table, packet_filter::{self, Step}, route};
 use crate::namespaces::Network;
-use crate::net::{kernel as network, packet::End};
+use options::{Options, Transport};
+use crate::net::{kernel as network, packet::{End, LIFE}};
 #[cfg(target_os = "none")]
 use crate::net::stack::Arrival;
 
@@ -271,17 +272,27 @@ struct Socket {
     ends_at_once: bool,
     /// How long to wait for data and for room, in microseconds; zero is forever.
     time_limits: [u64; 2],
+    options: Options,
     /// Counts everything that a waiting program could notice.
     changes: u32,
 }
 
 impl Socket {
+    fn transport(&self) -> Transport {
+        match (self.tcp, self.internet) {
+            (Some(_), _) => Transport::Tcp,
+            (None, Some(_)) => Transport::Udp,
+            (None, None) => Transport::Other,
+        }
+    }
+
     const FREE: Self = Self {
         used: false, users: 0, kind: 0, nonblocking: false, listening: false, bound: false,
         wants_senders: false, ended_in: false, ended_out: false, connected: false, peer: 0,
         owner: [0; 3], peer_owner: [0; 3], network: Network::FIRST, name: Name::NONE, file: 0, queue: Queue::EMPTY,
         waiting: [0; WAITING], waiting_count: 0, backlog: 0,
-        netlink: None, internet: None, tcp: None, ends_at_once: false, time_limits: [0; 2], changes: 0,
+        netlink: None, internet: None, tcp: None, ends_at_once: false, time_limits: [0; 2],
+        options: Options::FIRST, changes: 0,
     };
 
     fn note(&mut self) {
@@ -952,6 +963,7 @@ fn number(index: usize) -> u32 {
 }
 
 pub(super) mod lists;
+mod options;
 
 const NETLINK_ROUTE: u32 = 0;
 const NETLINK_KOBJECT_UEVENT: u32 = 15;
@@ -1149,14 +1161,15 @@ mod calls {
     const O_NONBLOCK: u32 = 0x800;
     const O_CLOEXEC: u32 = 0x80000;
     const CLOSE_ON_EXEC: u32 = !FD_TYPE_MASK & 0xff;
-    const SOL_SOCKET: u32 = 1;
+    const SOL_SOCKET: u32 = options::SOCKET;
+    const SOL_IP: u32 = options::IP;
     const SCM_RIGHTS: u32 = 1;
     const SCM_CREDENTIALS: u32 = 2;
     const AF_NETLINK: u16 = 16;
     const NETLINK_ADDRESS: u64 = 12;
     const AF_INET: u16 = 2;
     const INTERNET_ADDRESS: u64 = 16;
-    const PROTOCOL_TCP: u32 = 6;
+    const PROTOCOL_TCP: u32 = options::TCP;
     const PROTOCOL_UDP: u32 = 17;
     const ENETUNREACH: i64 = -101;
     const LOOPBACK: u32 = 0x7F00_0001;
@@ -1396,6 +1409,7 @@ mod calls {
         sockets().at(index).tcp = Some(new);
         sockets().at(index).network = sockets().at(listener).network;
         sockets().at(index).time_limits = sockets().at(listener).time_limits;
+        sockets().at(index).options = sockets().at(listener).options;
         open(fd, index, flags);
         let other = network::tcp(|table, _, _| table.other(new)).map_or(Address::NONE, address_of);
         if let Err(error) = write_internet(other, frame.rsi, frame.rdx) {
@@ -2235,13 +2249,25 @@ mod calls {
         let socket = *sockets().at(index);
         let (level, option, address, length_address) = (frame.rsi as u32, frame.rdx as u32, frame.r10, frame.r8);
         const NO_DELAY: u32 = 1;
-        if level != SOL_SOCKET && !(level == PROTOCOL_TCP && socket.tcp.is_some()) {
+        const TIME_TO_LIVE: u32 = 2;
+        let transport = socket.transport();
+        if !(level == SOL_SOCKET
+            || level == SOL_IP && transport != Transport::Other
+            || level == PROTOCOL_TCP && transport == Transport::Tcp)
+        {
             return Err(EOPNOTSUPP);
         }
-        if level == PROTOCOL_TCP && option != NO_DELAY {
+        let remembered = match (level, option) {
+            (SOL_IP, TIME_TO_LIVE) => Some(LIFE.into()),
+            _ => socket.options.get(transport, level, option),
+        };
+        if remembered.is_none() && (level == SOL_IP || level == PROTOCOL_TCP && option != NO_DELAY) {
             return Err(ENOPROTOOPT);
         }
         let length = u32::try_from(load::<i32>(length_address)?).map_err(|_| EINVAL)?;
+        if let Some(value) = remembered {
+            return give_option(&value.to_le_bytes(), length, address, length_address);
+        }
         if let Some(limit) = limit_of_option(option).and_then(|which| socket.time_limits.get(which)) {
             let limit = if *limit == OVER_AT_ONCE { 0 } else { *limit };
             let time = [limit / 1_000_000, limit % 1_000_000].map(u64::to_le_bytes);
@@ -2300,13 +2326,11 @@ mod calls {
 
     fn set_option(frame: &IrqFrame) -> Result<i64, i64> {
         const SOL_NETLINK: u32 = 270;
-        const SOL_IP: u32 = 0;
         const SO_LINGER: u32 = 13;
-        const IP_TOS: u32 = 1;
-        const IP_MTU_DISCOVER: u32 = 10;
-        const IP_RECVERR: u32 = 11;
+        const QUICK_ANSWERS: u32 = 12;
         let index = socket_of(frame.rdi)?;
         let is_netlink = sockets().at(index).netlink.is_some();
+        let transport = sockets().at(index).transport();
         match (frame.rsi as u32, frame.rdx as u32) {
             (SOL_SOCKET, 26) if is_netlink => return attach_filter(index, frame.r10, frame.r8 as u32),
             (SOL_SOCKET, 27) if is_netlink => return detach_filter(index),
@@ -2330,35 +2354,45 @@ mod calls {
                 return Ok(0);
             }
             (SOL_SOCKET, _) => {}
-            // Datagrams are never split, and a refused one is told as an error
-            // even without asking.
-            (SOL_IP, IP_TOS | IP_MTU_DISCOVER | IP_RECVERR) if sockets().at(index).internet.is_some() => {
-                return if frame.r8 as u32 == 0 { Err(EINVAL) } else { load::<u8>(frame.r10).map(|_| 0) };
+            // Datagrams are never split, and a refused one is told as an error even without
+            // asking. One byte is enough here.
+            (SOL_IP, option) if transport != Transport::Other => {
+                let value = match frame.r8 as u32 {
+                    0 => return Err(EINVAL),
+                    1..=3 => load::<u8>(frame.r10)?.into(),
+                    _ => load::<u32>(frame.r10)?,
+                };
+                return remember(index, SOL_IP, option, value);
             }
-            (SOL_IP, _) if sockets().at(index).internet.is_some() => return Err(ENOPROTOOPT),
-            // Nothing is ever held back, and silent connections are not tested.
-            (SOL_IP, IP_TOS) | (PROTOCOL_TCP, 1 | 4 | 5 | 6 | 12) if sockets().at(index).tcp.is_some() => {
-                return if (frame.r8 as u32) < 4 { Err(EINVAL) } else { load::<u32>(frame.r10).map(|_| 0) };
-            }
-            (SOL_IP | PROTOCOL_TCP, _) if sockets().at(index).tcp.is_some() => return Err(ENOPROTOOPT),
+            (PROTOCOL_TCP, _) if transport == Transport::Tcp => {}
             _ => return Err(EOPNOTSUPP),
         }
         if (frame.r8 as u32) < 4 {
             return Err(EINVAL);
         }
         let value = load::<u32>(frame.r10)?;
-        match frame.rdx as u32 {
-            16 => sockets().at(index).wants_senders = value != 0,
-            6 => {
+        match (frame.rsi as u32, frame.rdx as u32) {
+            // Nothing is ever held back, and silent connections are not tested.
+            (PROTOCOL_TCP, 1 | QUICK_ANSWERS) => {}
+            (level @ PROTOCOL_TCP, option) => return remember(index, level, option, value),
+            (_, 16) => sockets().at(index).wants_senders = value != 0,
+            (_, 6) => {
                 if let Some(internet) = &mut sockets().at(index).internet {
                     internet.broadcast = value != 0;
                 }
             }
-            // Sizes, priorities and reuse of addresses change nothing here.
-            2 | 7 | 8 | 9 | 12 | 32 | 33 => {}
-            _ => return Err(ENOPROTOOPT),
+            // Sizes change nothing here.
+            (_, 7 | 8 | 32 | 33) => {}
+            (level, option) => return remember(index, level, option, value),
         }
         Ok(0)
+    }
+
+    /// Keep an option for whoever reads it.
+    fn remember(index: usize, level: u32, option: u32, value: u32) -> Result<i64, i64> {
+        let socket = sockets().at(index);
+        let transport = socket.transport();
+        socket.options.set(transport, level, option, value).unwrap_or(Err(ENOPROTOOPT)).map(|()| 0)
     }
 
     /// Join or leave one group, counted from one.
