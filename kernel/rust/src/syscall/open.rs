@@ -43,7 +43,14 @@ const REGULAR_ALLOWED_FLAGS: u32 =
         | O_DIRECTORY | O_NOFOLLOW | O_TRUNC | O_CREAT | O_EXCL | fd_table::O_APPEND;
 const DIRECTORY_ALLOWED_FLAGS: u32 =
     O_CLOEXEC | O_LARGEFILE | O_NOCTTY | O_NONBLOCK | O_DIRECTORY | O_NOFOLLOW
-        | O_PATH;
+        | O_PATH | O_EXCL;
+/// The flags that mean something on Linux. `open` ignores all others, `openat2` refuses them.
+const KNOWN_FLAGS: u32 = {
+    const O_ASYNC: u32 = 0x2000;
+    const O_NOATIME: u32 = 0x40000;
+    const O_SYNC: u32 = 0x101000;
+    REGULAR_ALLOWED_FLAGS | O_PATH | O_TMPFILE | O_ASYNC | O_NOATIME | O_SYNC | fd_table::O_DIRECT
+};
 
 const PATH_FOLLOW_FINAL: u32 = 1;
 const PATH_PARENT: u32 = 3;
@@ -90,7 +97,7 @@ fn decode_request(
         SYS_OPEN => Ok(OpenRequest {
             dirfd: AT_FDCWD,
             path: rdi,
-            flags: rsi as u32,
+            flags: rsi as u32 & KNOWN_FLAGS,
             mode: rdx as u32,
         }),
         SYS_CREAT => Ok(OpenRequest {
@@ -102,7 +109,7 @@ fn decode_request(
         SYS_OPENAT => Ok(OpenRequest {
             dirfd: rdi as u32 as i32,
             path: rsi,
-            flags: rdx as u32,
+            flags: rdx as u32 & KNOWN_FLAGS,
             mode: r10 as u32,
         }),
         _ => Err(ERRNO_EINVAL),
@@ -875,6 +882,12 @@ mod tests {
             })
         );
         assert_eq!(decode_request(999, 0, 0, 0, 0), Err(ERRNO_EINVAL));
+        // Proton's start script gives a mode instead of flags.
+        for (syscall, arguments) in [(SYS_OPEN, [0, 0o644, 0]), (SYS_OPENAT, [0, 0, 0o644])] {
+            let [first, second, third] = arguments;
+            let flags = decode_request(syscall, first, second, third, 0).map(|request| request.flags);
+            assert_eq!(flags, Ok(O_EXCL | O_NOCTTY));
+        }
     }
 
     #[test]
@@ -943,6 +956,7 @@ mod tests {
         assert_eq!(directory_open_result(true, O_RDWR), Err(ERRNO_EISDIR));
         assert_eq!(directory_open_result(true, O_TRUNC), Err(ERRNO_EINVAL));
         assert_eq!(directory_open_result(true, O_DIRECTORY | O_CLOEXEC), Ok(()));
+        assert_eq!(directory_open_result(true, O_EXCL | O_NOCTTY), Ok(()));
     }
 
     #[test]

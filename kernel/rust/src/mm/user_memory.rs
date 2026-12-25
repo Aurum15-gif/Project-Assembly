@@ -727,14 +727,9 @@ impl<M: Memory> AddressSpace<'_, M> {
         let old = frame_of(entry);
         if old != 0 {
             if write && entry & WRITE == 0 {
-                let mut frame = old;
-                if self.pool.is_shared(old) {
-                    let Some(copy) = self.pool.allocate() else { return Outcome::Failed };
-                    self.memory.copy_frame(old, copy);
-                    self.pool.release(old);
-                    frame = copy;
+                if !self.take_for_itself(page, slot, entry) {
+                    return Outcome::Failed;
                 }
-                self.replace(page, slot, leaf(frame, access, marks(entry)));
             } else {
                 self.memory.flush(page);
             }
@@ -744,6 +739,10 @@ impl<M: Memory> AddressSpace<'_, M> {
             Ok(true) => {}
             Ok(false) => return Outcome::Later,
             Err(_) => return Outcome::Failed,
+        }
+        let loaded = self.memory.read(slot);
+        if write && loaded & WRITE == 0 && !self.take_for_itself(page, slot, loaded) {
+            return Outcome::Failed;
         }
         if entry & IN_FILE != 0 {
             let first = page & !(GROUP * PAGE - 1);
@@ -760,11 +759,26 @@ impl<M: Memory> AddressSpace<'_, M> {
         Outcome::Ready
     }
 
+    /// Make a page writable whose frame others may use too. They keep it, and the page
+    /// gets a copy. Returns whether there was memory for that.
+    fn take_for_itself(&mut self, page: u64, slot: u64, entry: u64) -> bool {
+        let mut frame = frame_of(entry);
+        if self.pool.is_shared(frame) {
+            let Some(copy) = self.pool.allocate() else { return false };
+            self.memory.copy_frame(frame, copy);
+            self.pool.release(frame);
+            frame = copy;
+        }
+        self.replace(page, slot, leaf(frame, rights(entry), marks(entry)));
+        true
+    }
+
     /// Fill a page that has no frame yet. Returns whether the disk was fast
     /// enough.
     fn load(&mut self, page: u64, slot: u64, entry: u64, patience: Patience) -> Result<bool, Error> {
         let (file, place) = place_in_file(entry);
-        if entry & SHARED != 0 {
+        // A private page of a file in memory shows the file until the program writes to the page.
+        if entry & SHARED != 0 || entry & IN_FILE != 0 && self.is_memory_file(file as u16) {
             // Only the page that is used gets memory, not its neighbors.
             let Some(frame) = self.memory_file_page(file as u16, place, patience != Patience::Never)? else {
                 return Ok(false);
@@ -772,7 +786,11 @@ impl<M: Memory> AddressSpace<'_, M> {
             if !self.pool.share(frame) {
                 return Err(Error::NoMemory);
             }
-            self.replace(page, slot, leaf(frame, rights(entry), marks(entry)));
+            let mut new = leaf(frame, rights(entry), marks(entry));
+            if entry & SHARED == 0 && new & WRITE != 0 {
+                new = new & !WRITE | COPY;
+            }
+            self.replace(page, slot, new);
             self.forget(entry & (IN_FILE | FRAME));
             return Ok(true);
         }

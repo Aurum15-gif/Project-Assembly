@@ -274,14 +274,18 @@ and every mapping of a page count as users of its frame. The first use of a page
 mapping looks it up in the file; pages next to it are mapped with it if they have a frame.
 `mmap` with `MAP_SHARED | MAP_ANONYMOUS` makes such a file without a descriptor, so
 children share it with their parent. A page beyond the end gives `SIGBUS`, but one that was
-mapped before the file became shorter stays mapped and is cleared. A file without
+mapped before the file became shorter stays mapped and is cleared. A private mapping uses the
+file's own frames too, so it shows changes of the file, and a page gets its copy when the program
+first writes to it. Wine's programs follow the server's list of windows in this way. A file without
 a name or descriptors goes when the last process unmaps it or ends.
 
 A table per process keeps the file and offset of its private file mappings and of the
 shared ones of files in memory, up to 288 after joining neighbours. `fork` copies it and `exec` clears it, and it keeps the file's
 row while any process has the file mapped, even without a name or descriptor. With it
 `mremap` grows such a mapping with the file's next bytes, and after `MADV_DONTNEED` the
-pages come from the file again. When the table is full, further mappings work but cannot
+pages come from the file again. A private page of a file on the disk is a copy from its first use
+on, and later changes of the file do not show in it; on Linux they do until the program writes to the page.
+When the table is full, further mappings work but cannot
 grow, and `MADV_DONTNEED` keeps their contents.
 
 Frames and new page tables come from one range of the page allocator, the largest that
