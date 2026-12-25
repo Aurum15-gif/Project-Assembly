@@ -85,7 +85,7 @@ this computer. Up to 256 sockets of all kinds and 256 connections exist at once.
 - `TCP_NODELAY` is always on. `SO_KEEPALIVE` and its times do nothing.
 
 Some options change nothing here, but programs read back what they have set, and an accepted
-connection has those of its listener: `SO_REUSEADDR`, `SO_KEEPALIVE`, `SO_PRIORITY`, `IP_TOS`,
+connection has those of its listener: `SO_KEEPALIVE`, `SO_PRIORITY`, `IP_TOS`,
 `IP_MTU_DISCOVER`, `IP_RECVERR`, `TCP_KEEPIDLE`, `TCP_KEEPINTVL` and `TCP_KEEPCNT`. `IP_TTL` is
 always 64.
 
@@ -93,10 +93,28 @@ A program in its own network ([PROGRAMS.md](PROGRAMS.md)) reaches nothing, not e
 its own sockets.
 
 Not supported: selective confirmations, time stamps, urgent data, `MSG_WAITALL`,
-`TCP_INFO`, and `SO_LINGER` that waits. An `EADDRINUSE` comes only from a port
-that another open socket has, so `SO_REUSEADDR` is not needed.
+`TCP_INFO`, and `SO_LINGER` that waits.
+
+## Sharing a port
+
+An `EADDRINUSE` comes only from a port that another open socket has, never from an old
+connection. Two sockets can have the same port and address when both have said so before:
+
+- With `SO_REUSEPORT`, if both belong to the same user. New connections and datagrams are
+  spread over the sockets by the address and port of the sender, so each sender reaches the
+  same socket as long as there are as many.
+- With `SO_REUSEADDR`, any two UDP sockets. The last one that took the port gets what is for
+  one receiver, and all of them get what is for everyone in the network. For TCP, only one of them can listen.
+
+A socket that has taken just the address of a datagram or call comes before those that
+receive at every address, and a UDP socket that talks to the sender only comes first.
+Groups of receivers (multicast) do not exist yet.
 
 ## Latency
+
+To find the receiver of a datagram, the kernel looks at all sockets once, and once more if they
+share the port with `SO_REUSEPORT`. For a new connection it looks at the connections that exist
+two to four times. Data on open connections does not take longer.
 
 `SO_RCVTIMEO` and `SO_SNDTIMEO` limit how long a call waits, also on Unix sockets.
 `sendfile` to a socket copies each piece of the file once more than the socket does by

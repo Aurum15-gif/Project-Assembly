@@ -8,8 +8,8 @@
 
 use super::{fd_table, packet_filter::{self, Step}, route};
 use crate::namespaces::Network;
-use options::{Options, Transport};
-use crate::net::{kernel as network, packet::{End, LIFE}};
+use options::{Options, Transport, REUSE_ADDRESS, REUSE_PORT};
+use crate::net::{kernel as network, packet::{End, LIFE}, sharing::{choose, Sharing}};
 #[cfg(target_os = "none")]
 use crate::net::stack::Arrival;
 
@@ -87,10 +87,12 @@ struct Internet {
     broadcast: bool,
     /// An error that the next call tells, or zero.
     error: i64,
+    /// Of those that share a port, the last one that took it has the highest number.
+    turn: u32,
 }
 
 impl Internet {
-    const NEW: Self = Self { own: Address::NONE, to: Address::NONE, broadcast: false, error: 0 };
+    const NEW: Self = Self { own: Address::NONE, to: Address::NONE, broadcast: false, error: 0, turn: 0 };
 }
 
 #[derive(Clone, Copy)]
@@ -286,6 +288,12 @@ impl Socket {
         }
     }
 
+    fn sharing(&self) -> Sharing {
+        let is_on = |option| self.options.get(self.transport(), options::SOCKET, option) == Some(1);
+        let [_, user, _] = self.owner;
+        Sharing { address: is_on(REUSE_ADDRESS), port: is_on(REUSE_PORT).then_some(user) }
+    }
+
     const FREE: Self = Self {
         used: false, users: 0, kind: 0, nonblocking: false, listening: false, bound: false,
         wants_senders: false, ended_in: false, ended_out: false, connected: false, peer: 0,
@@ -391,6 +399,26 @@ impl Sockets {
         let socket = self.at(index);
         (socket.name, socket.file, socket.bound) = (name, file, true);
         Ok(())
+    }
+
+    /// Give a socket an abstract name that nobody has: five digits, as on Linux.
+    fn bind_anywhere(&mut self, index: usize, random: u32) -> Result<(), i64> {
+        let Socket { network, name, .. } = *self.at(index);
+        if name.length != 0 {
+            return Ok(());
+        }
+        // One of so many names is free.
+        for number in (0..=SOCKETS as u32).map(|step| random.wrapping_add(step)) {
+            let mut name = Name { length: 6, ..Name::NONE };
+            for (slot, shift) in name.path.iter_mut().skip(1).zip([16, 12, 8, 4, 0]) {
+                let digit = (number >> shift & 0xF) as u8;
+                *slot = digit + if digit < 10 { b'0' } else { b'a' - 10 };
+            }
+            if self.find(network, name.bytes(), 0).is_none() {
+                return self.bind(index, name, 0);
+            }
+        }
+        Err(EADDRINUSE)
     }
 
     fn listen(&mut self, index: usize, backlog: usize, owner: Sender) -> Result<(), i64> {
@@ -816,24 +844,29 @@ impl Sockets {
         const FIRST: u32 = 32768;
         const COUNT: u32 = 28232;
         let network = self.at(index).network;
-        let is_free = |port: u32| {
-            !self.list.iter().any(|socket| {
-                socket.used && socket.network == network && socket.internet.is_some_and(|Internet { own, .. }| {
-                    own.port == port && (own.groups == 0 || wanted.groups == 0 || own.groups == wanted.groups)
-                })
+        let sharing = self.at(index).sharing();
+        // The turns of those that have this port too.
+        let others = |port: u32| {
+            self.list.iter().filter(move |socket| socket.used && socket.network == network).filter_map(move |socket| {
+                let Internet { own, turn, .. } = socket.internet?;
+                let is_same = own.port == port && (own.groups == 0 || wanted.groups == 0 || own.groups == wanted.groups);
+                is_same.then_some((socket.sharing(), turn))
             })
         };
+        let is_free = |port: u32| others(port).next().is_none();
+        let allows = |(other, _): (Sharing, u32)| other.shares_port(sharing) || other.shares_address(sharing);
         let port = if wanted.port != 0 {
-            Some(wanted.port).filter(|&port| is_free(port))
+            Some(wanted.port).filter(|&port| others(port).all(allows))
         } else {
             (0..COUNT).map(|step| FIRST + (random % COUNT + step) % COUNT).find(|&port| is_free(port))
         };
         let own = Address { port: port.ok_or(EADDRINUSE)?, ..wanted };
+        let turn = others(own.port).map(|(_, turn)| turn + 1).max().unwrap_or(0);
         let internet = self.at(index).internet.as_mut().ok_or(EINVAL)?;
         if internet.own.port != 0 {
             return Err(EINVAL);
         }
-        internet.own = own;
+        (internet.own, internet.turn) = (own, turn);
         Ok(())
     }
 
@@ -848,32 +881,57 @@ impl Sockets {
         is_for_it && (internet.to == Address::NONE || internet.to == from)
     }
 
+    /// Which socket gets a datagram for one end: rather one that talks to this sender only,
+    /// then one that has taken just this address.
+    fn receiver(&self, from: Address, to: Address) -> Option<usize> {
+        let rank = |index: usize| {
+            let socket = self.list.get(index).filter(|_| self.talks(index, from, to, false))?;
+            let Internet { own, to: only, turn, .. } = socket.internet?;
+            Some(((only != Address::NONE, own.groups != 0), turn, socket.sharing().port.is_some()))
+        };
+        let (index, best, is_shared) = (0..SOCKETS)
+            .filter_map(|index| rank(index).map(|(rank, turn, is_shared)| (index, (rank, turn), is_shared)))
+            .max_by_key(|&(_, best, _)| best)?;
+        if !is_shared {
+            return Some(index);
+        }
+        // They share the work, but each sender always reaches the same one.
+        let all = || (0..SOCKETS).filter(|&index| {
+            rank(index).is_some_and(|(rank, _, is_shared)| is_shared && rank == best.0)
+        });
+        all().nth(choose(End { address: from.groups, port: from.port as u16 }, all().count()))
+    }
+
     /// Put a datagram into the queues that want it. Like Linux, drop it where it
     /// does not fit. False if nobody wants it.
     fn deliver_datagram(
         &mut self, from: Address, to: Address, everyone: bool, length: u32, fill: &impl Fn(&mut Queue, u32),
     ) -> bool {
+        if !everyone {
+            let Some(index) = self.receiver(from, to) else { return false };
+            self.put_datagram(index, from, length, fill);
+            return true;
+        }
         let mut any = false;
-        // Sockets that talk to this sender only are asked first.
-        for only in [true, false] {
-            for index in 0..SOCKETS {
-                let is_only = self.at(index).internet.is_some_and(|internet| internet.to != Address::NONE);
-                if is_only != only || any && !everyone || !self.talks(index, from, to, everyone) {
-                    continue;
-                }
+        for index in 0..SOCKETS {
+            if self.talks(index, from, to, true) {
                 any = true;
-                let socket = self.at(index);
-                if socket.ended_in || length > socket.queue.room() || socket.queue.used + HEADER > CAPACITY
-                    || !socket.queue.add_pages()
-                {
-                    continue;
-                }
-                socket.queue.put_header(Record { left: length, batch: 0, sender: [0; 3], from });
-                fill(&mut socket.queue, length);
-                socket.note();
+                self.put_datagram(index, from, length, fill);
             }
         }
         any
+    }
+
+    fn put_datagram(&mut self, index: usize, from: Address, length: u32, fill: &impl Fn(&mut Queue, u32)) {
+        let socket = self.at(index);
+        if socket.ended_in || length > socket.queue.room() || socket.queue.used + HEADER > CAPACITY
+            || !socket.queue.add_pages()
+        {
+            return;
+        }
+        socket.queue.put_header(Record { left: length, batch: 0, sender: [0; 3], from });
+        fill(&mut socket.queue, length);
+        socket.note();
     }
 
     /// Tell the socket that sent from `to` that nobody receives at `from`.
@@ -2392,7 +2450,12 @@ mod calls {
     fn remember(index: usize, level: u32, option: u32, value: u32) -> Result<i64, i64> {
         let socket = sockets().at(index);
         let transport = socket.transport();
-        socket.options.set(transport, level, option, value).unwrap_or(Err(ENOPROTOOPT)).map(|()| 0)
+        socket.options.set(transport, level, option, value).unwrap_or(Err(ENOPROTOOPT))?;
+        if let (SOL_SOCKET, REUSE_ADDRESS | REUSE_PORT, Some(connection)) = (level, option, socket.tcp) {
+            let sharing = socket.sharing();
+            network::tcp(|table, _, _| table.share(connection, sharing));
+        }
+        Ok(0)
     }
 
     /// Join or leave one group, counted from one.
@@ -2515,7 +2578,10 @@ mod calls {
         match frame.rax {
             nr::BIND => {
                 let name = read_name(address, length)?;
-                if name.length == 0 || sockets().at(index).name.length != 0 {
+                if name.length == 0 {
+                    return sockets().bind_anywhere(index, random()).map(|()| 0);
+                }
+                if sockets().at(index).name.length != 0 {
                     return Err(EINVAL);
                 }
                 let file = match path(&name) {
@@ -2778,6 +2844,69 @@ mod tests {
         assert_eq!(sockets.readiness(late), 0xD);
         assert_eq!(receive(&mut sockets, late, 9).err(), Some(ECONNREFUSED));
         assert_eq!(receive(&mut sockets, late, 9).err(), Some(EAGAIN));
+    }
+
+    /// A UDP socket that has some options.
+    fn sharing(sockets: &mut Sockets, wanted: &[u32], user: u32, own: Address) -> Result<usize, i64> {
+        let index = sockets.create(DATAGRAM, [7, user, 0]).unwrap();
+        sockets.at(index).internet = Some(Internet::NEW);
+        for &option in wanted {
+            sockets.at(index).options.set(Transport::Udp, options::SOCKET, option, 1).unwrap().unwrap();
+        }
+        sockets.bind_internet(index, own, 0).map(|()| index)
+    }
+
+    #[test]
+    fn datagrams_go_to_one_of_those_who_share_a_port() {
+        let (address, port) = (&[REUSE_ADDRESS][..], &[REUSE_PORT][..]);
+        let [any, here] = [0, 0x0A00_020F].map(|groups| Address { port: 5353, groups });
+        let sender = |port| Address { port, groups: 9 };
+        let mut sockets = new();
+        let old = sharing(&mut sockets, address, 1, any).unwrap();
+        assert_eq!(sharing(&mut sockets, &[], 1, any), Err(EADDRINUSE));
+        assert_eq!(sharing(&mut sockets, port, 1, here), Err(EADDRINUSE));
+        // The last one of any user gets what is for one socket, and all of them the rest.
+        let late = sharing(&mut sockets, address, 2, any).unwrap();
+        assert!(arrive(&mut sockets, sender(1), here, false, b"one"));
+        assert!(arrive(&mut sockets, sender(1), here, true, b"all"));
+        for (index, text) in [(late, "one"), (late, "all"), (old, "all")] {
+            assert_eq!(receive(&mut sockets, index, 9).unwrap().0, text.as_bytes());
+        }
+        // Who has taken just this address comes first.
+        let exact = sharing(&mut sockets, address, 1, here).unwrap();
+        sharing(&mut sockets, address, 1, any).unwrap();
+        assert!(arrive(&mut sockets, sender(1), here, false, b"exact"));
+        assert_eq!(receive(&mut sockets, exact, 9).unwrap().0, b"exact");
+
+        let shared = Address { port: 6000, groups: 0 };
+        let group = [(); 2].map(|()| sharing(&mut sockets, port, 1, shared).unwrap());
+        assert_eq!(sharing(&mut sockets, port, 2, shared), Err(EADDRINUSE));
+        for source in (1..=40).chain(1..=40) {
+            assert!(arrive(&mut sockets, sender(source), shared, false, b""));
+        }
+        let mut served = group.map(|index| {
+            let senders = core::iter::from_fn(|| receive(&mut sockets, index, 9).ok());
+            senders.map(|(_, received)| received.from.port).collect::<Vec<_>>()
+        });
+        for senders in &mut served {
+            // Both datagrams of a sender come to the same one.
+            let (first, second) = senders.split_at(senders.len() / 2);
+            assert!(!first.is_empty() && first == second);
+        }
+        assert_eq!(served.iter().map(Vec::len).sum::<usize>(), 80);
+    }
+
+    #[test]
+    fn a_socket_gets_a_name_that_nobody_has() {
+        let mut sockets = new();
+        let names = [0xF_FFFF, 0xF_FFFF, 0xABC].map(|random| {
+            let index = sockets.create(STREAM, ME).unwrap();
+            sockets.bind_anywhere(index, random).unwrap();
+            // It keeps the name.
+            sockets.bind_anywhere(index, 5).unwrap();
+            sockets.at(index).name.bytes().to_vec()
+        });
+        assert_eq!(names, [b"\0fffff", b"\x0000000", b"\x0000abc"]);
     }
 
     #[test]

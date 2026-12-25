@@ -7,6 +7,7 @@ pub mod packet;
 #[cfg(target_os = "none")]
 mod ports;
 pub mod realtek;
+pub mod sharing;
 pub mod stack;
 pub mod tcp;
 pub mod virtio;

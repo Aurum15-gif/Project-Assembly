@@ -58,3 +58,42 @@ fn options_are_read_back_as_they_were_set() {
     assert_eq!(option(&mount, 4, TCP, 4), Err(EOPNOTSUPP));
     assert_eq!(option(&mount, 5, IP, 1), Err(EOPNOTSUPP));
 }
+
+#[test]
+fn ports_are_shared_when_both_sockets_say_so() {
+    const REUSE_PORT: u64 = 15;
+    const EADDRINUSE: i64 = -98;
+    let mount = mount();
+    let one = mount.text(1u32.to_le_bytes());
+    // 127.0.0.1, port 5353.
+    let address = mount.text([2, 0, 0x14, 0xE9, 127, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]);
+    for (kind, first) in [(STREAM, 3), (DATAGRAM, 6)] {
+        let [second, third] = [first + 1, first + 2];
+        for fd in [first, second, third] {
+            calls!(mount; fd as i64 => SOCKET(INET, kind););
+        }
+        calls! { mount;
+            0 => SETSOCKOPT(first, SOCKET, REUSE_PORT, one, 4);
+            0 => SETSOCKOPT(second, SOCKET, REUSE_PORT, one, 4);
+            0 => BIND(first, address, 16);
+            0 => BIND(second, address, 16);
+            EADDRINUSE => BIND(third, address, 16);
+        }
+        assert_eq!([first, third].map(|fd| option(&mount, fd, SOCKET, REUSE_PORT)), [Ok(1), Ok(0)]);
+    }
+}
+
+#[test]
+fn a_family_alone_asks_for_a_name() {
+    let mount = mount();
+    let (family, name, length) = (mount.text([1, 0]), mount.room(16), mount.text([16, 0, 0, 0]));
+    calls! { mount;
+        3 => SOCKET(UNIX, STREAM);
+        0 => BIND(3, family, 2);
+        0 => BIND(3, family, 2);
+        0 => GETSOCKNAME(3, name, length);
+    }
+    assert_eq!(mount.read(length, 4), [8, 0, 0, 0]);
+    assert_eq!(mount.read(name, 3), [1, 0, 0]);
+    assert!(mount.read(name + 3, 5).iter().all(u8::is_ascii_hexdigit));
+}

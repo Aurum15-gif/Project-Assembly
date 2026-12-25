@@ -288,7 +288,7 @@ at once in the whole system. `epoll`
 and `signalfd` (`kernel/rust/src/syscall/event_files.rs`, 64 in all). Up to 256 `epoll`
 instances can have 2048 watches together. Unix
 sockets (`kernel/rust/src/syscall/sockets.rs`, 1024 in all) work as pairs and
-with names, which are abstract or files that last until a restart. They pass open files (at most 1024 messages with files wait at a time) and tell who sent something. Netlink sockets exist for news
+with names, which are abstract (the kernel chooses one if a program gives none) or files that last until a restart. They pass open files (at most 1024 messages with files wait at a time) and tell who sent something. Netlink sockets exist for news
 about devices, and for questions and news about the network. The
 CPL3 `/init` probe checks separate and shared memory, a pipe wait and exit
 status collection. Resource usage is reported as zero.

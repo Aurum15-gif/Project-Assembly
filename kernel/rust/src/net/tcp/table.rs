@@ -3,6 +3,7 @@
 use super::{Connection, Segment, State, ACK, RST, SYN};
 use crate::net::bytes::Bytes;
 use crate::net::packet::End;
+use crate::net::sharing::{choose, Sharing};
 
 pub const CONNECTIONS: usize = 256;
 /// The most calls that wait for one program.
@@ -44,13 +45,14 @@ struct Entry {
     order: u64,
     /// The namespace that it belongs to. Only the first one has a network.
     network: u32,
+    sharing: Sharing,
     connection: Connection,
 }
 
 impl Entry {
     const FREE: Self = Self {
         used: false, listening: false, calling: false, network: 0, own: NOBODY, other: NOBODY, waits_at: 0, most_waiting: 0,
-        order: 0, connection: Connection::CLOSED,
+        order: 0, sharing: Sharing::NONE, connection: Connection::CLOSED,
     };
 }
 
@@ -153,13 +155,20 @@ impl Table {
         self.get(index).connection.changes
     }
 
-    /// Whether another program has taken this end.
-    fn is_taken(&self, network: u32, own: End) -> bool {
+    /// Say with whom this socket shares its port.
+    pub fn share(&mut self, index: usize, sharing: Sharing) {
+        self.at(index).sharing = sharing;
+    }
+
+    /// Whether another program has taken this end and does not share it.
+    fn is_taken(&self, network: u32, own: End, sharing: Sharing) -> bool {
         self.used_ones().any(|entry| {
             entry.used && entry.network == network && !entry.connection.is_left && entry.waits_at == 0 && entry.own.port == own.port
                 // Accepted calls share the port of the program that listens.
                 && (entry.listening || entry.other == NOBODY)
                 && (entry.own.address == 0 || own.address == 0 || entry.own.address == own.address)
+                && !entry.sharing.shares_port(sharing)
+                && (entry.listening || !entry.sharing.shares_address(sharing))
         })
     }
 
@@ -170,9 +179,9 @@ impl Table {
         if self.get(index).own.port != 0 {
             return Err(EINVAL);
         }
-        let network = self.get(index).network;
+        let Entry { network, sharing, .. } = *self.get(index);
         let port = if own.port != 0 {
-            Some(own.port).filter(|_| !self.is_taken(network, own))
+            Some(own.port).filter(|_| !self.is_taken(network, own, sharing))
         } else {
             // No other entry has it, so no old connection is mistaken for this.
             (0..COUNT).map(|step| (FIRST + (random % COUNT + step) % COUNT) as u16)
@@ -183,7 +192,7 @@ impl Table {
     }
 
     pub fn listen(&mut self, index: usize, most: usize, random: u32) -> Result<(), i64> {
-        let Entry { own, other, listening, network, .. } = *self.get(index);
+        let Entry { own, other, listening, network, sharing, .. } = *self.get(index);
         if !listening && other != NOBODY {
             return Err(EINVAL);
         }
@@ -194,6 +203,7 @@ impl Table {
             let is_heard = self.used_ones().enumerate().any(|(place, entry)| {
                 place != index && entry.used && entry.network == network && entry.listening && entry.own.port == own.port
                     && (entry.own.address == 0 || own.address == 0 || entry.own.address == own.address)
+                    && !entry.sharing.shares_port(sharing)
             });
             if is_heard {
                 return Err(EADDRINUSE);
@@ -445,11 +455,7 @@ impl Table {
             entry.connection.close(0);
             *entry = Entry::FREE;
         }
-        let listener = self.used_ones().position(|entry| {
-            entry.used && entry.network == 0 && entry.listening && entry.own.port == to.port
-                && (entry.own.address == 0 || entry.own.address == to.address)
-        });
-        match listener {
+        match self.listener(from, to) {
             Some(listener) if segment.flags & (SYN | ACK | RST) == SYN => {
                 let waiting = self.used_ones().filter(|entry| entry.used && entry.waits_at == listener + 1).count();
                 // Who is not answered calls again.
@@ -465,6 +471,17 @@ impl Table {
             _ => self.refuse(from, to, segment, data, wire),
         }
         false
+    }
+
+    /// Who listens for a call. Those that share a port share the calls.
+    fn listener(&self, from: End, to: End) -> Option<usize> {
+        // Who has taken just this address comes first.
+        [to.address, 0].into_iter().find_map(|address| {
+            let own = End { address, ..to };
+            let listens = |entry: &Entry| entry.used && entry.network == 0 && entry.listening && entry.own == own;
+            let all = || self.used_ones().enumerate().filter(|(_, entry)| listens(entry));
+            all().nth(choose(from, all().count())).map(|(place, _)| place)
+        })
     }
 
     fn refuse(&self, from: End, to: End, segment: &Segment, data: &[u8], wire: &mut impl Wire) {
