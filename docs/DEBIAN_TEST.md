@@ -94,7 +94,9 @@ Nobody signs in.
 
 On such a computer `/etc/wine-check` then ends Steam and lets Wine set up its folders. The command
 line of Windows must name its version and write a file, the one for 32-bit Windows must add to it, and the screen must show the
-green fields of Wine's Minesweeper, also a 32-bit program. If not, the test ends with NO_WINE.
+green fields of Wine's Minesweeper, also a 32-bit program. If not, the test ends with NO_WINE. Then Wine runs `tools/fixtures/direct3d_probe.rs`, a Windows program
+that the harness hands over. It draws a turning triangle with Direct3D 11, so the middle of the screen
+must have many colors and change, or the test ends with NO_DIRECT3D.
 
 Kernel READY alone, a timeout, a failed login, or a missing fixture
 fails. Serial and QEMU stderr are retained in build/debian-test.*.log.
