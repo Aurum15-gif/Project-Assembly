@@ -22,7 +22,7 @@ use super::ext4_permissions::{
 use crate::syscall::credentials::current_effective_capabilities;
 use super::ext4_rows::{
     dirty, ext4_snapshot_reusable_row, mark_new_row, mark_row, namespace_find, node,
-    published_index, r32, r64, w32, w64, KIND_DIRECTORY, KIND_SYMLINK, MAX_NODES,
+    published_index, r32, r64, row_size, w32, w64, KIND_DIRECTORY, KIND_SYMLINK, MAX_NODES,
     NAMESPACE_BLOCK_SIZE, NAMESPACE_COUNT, NAMESPACE_HAS_FILETYPE, NAMESPACE_NODES,
     NAMESPACE_RO_COMPAT, NAMESPACE_TIMES, NODE_SIZE, NODE_TIMES_BYTES,
 };
@@ -284,7 +284,7 @@ unsafe fn create(parent: u64, mode: u32, kind: u32, target: &[u8]) -> Result<u64
             let index = published_index(ns, reused).ok_or(EIO)?;
             let saved = capacities.add(index).read() as usize;
             let retained = if saved == 0 && r64(reused + node::DATA) != 0 {
-                round(r32(reused + node::SIZE) as usize)
+                round(row_size(reused) as usize)
             } else {
                 saved
             };
@@ -493,7 +493,7 @@ unsafe fn create_alone(kind: u32, mode: u32) -> Result<u64, i64> {
         } else {
             let data = r64(row + node::DATA);
             let saved = capacities.add(index).read() as usize;
-            let size = r32(row + node::SIZE) as usize;
+            let size = row_size(row) as usize;
             let kept = if saved == 0 && data != 0 { (size + block - 1) & !(block - 1) } else { saved };
             (if kept == 0 { r64(ns) } else { data }, kept)
         };

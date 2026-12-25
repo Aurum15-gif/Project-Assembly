@@ -381,8 +381,8 @@ them, so each is built with the first item that does:
 - **Memory:** All programs together get the largest free range of the computer's memory, without what the kernel keeps for itself. `MAP_SHARED` aliases 4 KiB-block ext4 snapshot frames for
   coherent shared I/O and writeback. The contents of these files
   share up to 256 MiB of memory, and those that are saved and that nobody has open
-  make room for others. Of files longer than 32 MiB only the changed parts are there, so they can have up to 4 GiB. Still missing:
-  files longer than 4 GiB; writable shared mappings of files longer than 256 MiB;
+  make room for others. Of files longer than 32 MiB only the changed parts are there, so they can have up to 512 GiB. Still missing:
+  writable shared mappings of files longer than 256 MiB;
   growing a shared mapping of a file on the disk with `mremap`; processes that use the same program or
   library each have their own copy of the pages they use; a program's file can be
   overwritten while it runs, and pages not read yet then have the new contents. A process that has more than 288 private file mappings cannot grow

@@ -25,7 +25,7 @@ FIXTURE = Path(__file__).resolve().parent / "fixtures" / "nvme-ext4.img.gz"
 BLOCK = 4096
 SUPER, GROUP = 1024, BLOCK
 INODE, INODE_BYTES = 12, 256  # /hello.txt
-CALLS = {"read": 0, "write": 1, "open": 2, "close": 3, "pread": 17, "pwrite": 18, "msync": 26, "fsync": 74,
+CALLS = {"read": 0, "write": 1, "open": 2, "close": 3, "lseek": 8, "pread": 17, "pwrite": 18, "msync": 26, "fsync": 74,
          "fdatasync": 75, "truncate": 76, "ftruncate": 77, "rename": 82, "mkdir": 83, "rmdir": 84,
          "link": 86, "unlink": 87, "symlink": 88, "chmod": 90, "lchown": 94, "sync": 162,
          "utimensat": 280, "fallocate": 285}
@@ -794,6 +794,59 @@ class LimitTests(SaveFixture):
         self.both("unlink", "/hole")
         self.save()
         self.assert_saved(disk, "gone")
+
+    def test_files_beyond_four_gibibytes(self):
+        gib = 1 << 30
+        disk = self.format(64)
+        system = self.start(disk, memory=1 << 23)
+        texts = {5: b"low", 4 * gib - 3: b"across the border", 4 * gib + 5: b"same place",
+                 200 * gib + 7: b"the far end"}
+        end = 200 * gib + 18
+
+        def look(message, size):
+            fd = system.call("open", "/far", os.O_RDONLY)
+            self.assertEqual(system.call("lseek", fd, 0, os.SEEK_END), size, message)
+            for place in [*texts, gib, 4 * gib + 4096, size - 2]:
+                wanted = bytearray(20)
+                for at, text in texts.items():
+                    for index, byte in enumerate(text):
+                        if 0 <= at + index - place < 20:
+                            wanted[at + index - place] = byte
+                count = system.call("pread", fd, system.user_at, 20, place)
+                self.assertEqual(count, max(0, min(20, size - place)), message)
+                self.assertEqual(c.string_at(system.user_at, count), wanted[:count], (message, place))
+            system.call("close", fd)
+
+        def change(name, *arguments):
+            fd = system.call("open", "/far", os.O_RDWR | os.O_CREAT, 0o600)
+            system.call(name, fd, *arguments)
+            system.call("close", fd)
+
+        def saved(size):
+            self.save()
+            path = self.check(disk, size)
+            result = subprocess.run(["debugfs", "-R", "stat /far", str(path)], capture_output=True, text=True)
+            self.assertRegex(result.stdout, rf"Size: {size}\n")
+
+        for at, text in texts.items():
+            change("pwrite", text, len(text), at)
+        look("in parts", end)
+        saved(end)
+        look("saved", end)
+        system = self.start(disk, memory=1 << 23)
+        look("from the disk", end)
+        change("ftruncate", 4 * gib + 7)
+        texts = {at: text[:4 * gib + 7 - at] for at, text in texts.items() if at < 4 * gib + 7}
+        look("shorter", 4 * gib + 7)
+        saved(4 * gib + 7)
+        change("ftruncate", 4 * gib + 100)
+        look("longer again", 4 * gib + 100)
+        saved(4 * gib + 100)
+        system = self.start(disk, memory=1 << 23)
+        look("from the disk again", 4 * gib + 100)
+        system.call("unlink", "/far")
+        self.save()
+        self.check(disk, "gone")
 
     def test_random_changes_of_long_files(self):
         rand = random.Random(17)

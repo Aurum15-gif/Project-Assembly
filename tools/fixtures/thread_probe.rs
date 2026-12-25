@@ -655,7 +655,7 @@ fn follow_files() -> ! {
     require(byte(small, 0) == b'a', 44);
     // A file that is too long for that memory can change too.
     let write = |fd: u64, place: usize| call(PWRITE64, [fd, c"x".as_ptr() as u64, 1, place as u64, 0, 0]) == 1;
-    const LONG: u64 = 400 << 20;
+    const LONG: u64 = 5 << 30;
     let long = open(c"/tests/large1", 2);
     require(write(long, LAST) && write(long, 5000) && call(FTRUNCATE, [long, LONG, 0, 0, 0, 0]) == 0, 49);
     require(byte(first, LAST) == b'x' && byte(first, 5000) == b'x' && byte(first, 0) == 0, 50);

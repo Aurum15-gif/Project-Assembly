@@ -22,9 +22,12 @@ pub mod node {
     pub const UID: u64 = 8;
     pub const GID: u64 = 12;
     pub const NLINK: u64 = 16;
+    /// The sectors on the disk, in 48 bits. The others belong to the size.
     pub const BLOCKS: u64 = 24;
     pub const REFERENCES: u64 = 60;
+    /// The lower 32 bits. Only regular files have more, see `row_size`.
     pub const SIZE: u64 = 20;
+    pub const SIZE_HIGH: u64 = 30;
     pub const DATA: u64 = 32;
     pub const PARENT: u64 = 40;
     pub const ENTRY_COOKIE: u64 = 48;
@@ -41,6 +44,31 @@ pub const NAMESPACE_NODES: u64 = 56;
 pub(super) const NODE_TIMES_BYTES: u64 = 48;
 pub(super) const NAMESPACE_TIMES: u64 = NAMESPACE_NODES + MAX_NODES as u64 * NODE_SIZE;
 const NAMESPACE_BYTES: u64 = NAMESPACE_TIMES + MAX_NODES as u64 * NODE_TIMES_BYTES;
+
+/// The longest file: 512 GiB, twice the disk, as mappings have no room for a larger place.
+pub const LONGEST_FILE: u64 = 1 << 39;
+const BLOCKS_BITS: u32 = 48;
+
+/// How long a file is.
+///
+/// # Safety
+/// The row is one of the table.
+pub(crate) unsafe fn row_size(row: u64) -> u64 {
+    // SAFETY: guaranteed by the caller.
+    unsafe { u64::from(r16(row + node::SIZE_HIGH)) << 32 | u64::from(r32(row + node::SIZE)) }
+}
+
+/// The size of a file, at most `LONGEST_FILE`, and its sectors on the disk.
+///
+/// # Safety
+/// As for `row_size`; nothing else uses the row now.
+pub(super) unsafe fn set_row_size(row: u64, size: u64, sectors: u64) {
+    // SAFETY: guaranteed by the caller.
+    unsafe {
+        w32(row + node::SIZE, size as u32);
+        w64(row + node::BLOCKS, size >> 32 << BLOCKS_BITS | sectors & ((1 << BLOCKS_BITS) - 1));
+    }
+}
 
 /// Bits of `ext4_snapshot_dirty_rows`: what of a row is not on the disk yet.
 pub(super) mod dirty {
@@ -287,14 +315,14 @@ pub unsafe extern "sysv64" fn ext4_decode_row_metadata(
         blocks = bytes / 512;
     }
 
-    // The row's logical-size ABI is deliberately 32-bit; reject larger inodes.
-    // SAFETY: inode_size is at least 128 and these fields are in its fixed header.
-    unsafe {
-        if r32(record + INODE_SIZE_HI) != 0 {
-            return 3;
-        }
+    if blocks >> BLOCKS_BITS != 0 {
+        return 2;
     }
-    let size = unsafe { r32(record + INODE_SIZE_LO) };
+    // SAFETY: inode_size is at least 128 and these fields are in its fixed header.
+    let size = unsafe { u64::from(r32(record + INODE_SIZE_HI)) << 32 | u64::from(r32(record + INODE_SIZE_LO)) };
+    if size > if kind == 1 { LONGEST_FILE } else { u32::MAX.into() } {
+        return 3;
+    }
 
     let Some(times_base) = namespace.checked_add(NAMESPACE_TIMES) else {
         return 2;
@@ -318,8 +346,7 @@ pub unsafe extern "sysv64" fn ext4_decode_row_metadata(
         w32(row + node::UID, (u32::from(uid_high) << 16) | u32::from(uid_low));
         w32(row + node::GID, (u32::from(gid_high) << 16) | u32::from(gid_low));
         w32(row + node::NLINK, u32::from(links));
-        w64(row + node::BLOCKS, blocks);
-        w32(row + node::SIZE, size);
+        set_row_size(row, size, blocks);
         w32(row + node::KIND, kind);
 
         w64(times, atime.0 as u64);
@@ -690,7 +717,7 @@ pub(crate) unsafe fn metadata(row: u64) -> Option<InodeMetadata> {
         let in_memory: Option<(u64, u64)> = None;
         let (size, blocks) = match in_memory {
             Some((size, pages)) => (size, pages * 8),
-            None => (r32(row + node::SIZE).into(), r64(row + node::BLOCKS)),
+            None => (row_size(row), r64(row + node::BLOCKS) & ((1 << BLOCKS_BITS) - 1)),
         };
         Some(InodeMetadata {
             inode: r32(row + node::INODE),
@@ -864,10 +891,10 @@ unsafe fn release_contents(namespace: u64, index: usize) {
     // SAFETY: the caller bounds the index of both tables.
     unsafe {
         let saved = address!(ext4_snapshot_capacities, *mut u32).add(index);
-        let block = r32(namespace + NAMESPACE_BLOCK_SIZE).max(1);
+        let block = u64::from(r32(namespace + NAMESPACE_BLOCK_SIZE).max(1));
         let bytes = match saved.read() {
-            0 => r32(row + node::SIZE).div_ceil(block) * block,
-            bytes => bytes,
+            0 => row_size(row).next_multiple_of(block),
+            bytes => bytes.into(),
         };
         if r64(row + node::DATA) != 0 && bytes != 0 {
             super::ext4_growth::release_backing(r64(row + node::DATA), bytes as usize);
@@ -961,7 +988,7 @@ pub(super) unsafe fn release_unused_files() {
                 continue;
             }
             release_contents(namespace, index);
-            w32(row + node::SIZE, 0);
+            set_row_size(row, 0, 0);
             // Like any empty file. Zero would count as a mapping that cannot
             // be looked up, and the row could never be used again.
             w64(row + node::DATA, r64(namespace));
@@ -1231,11 +1258,11 @@ pub unsafe fn ext4_read_original_range(
     // These entry points take any live
     // row the caller owns; it need not be a slot of this namespace's table.
     // SAFETY: row and namespace are inside their checked fixed ABI extents.
-    let (kind, inode, row_size, inode_count, inode_size, read_callback) = unsafe {
+    let (kind, inode, size, inode_count, inode_size, read_callback) = unsafe {
         (
             r32(row + node::KIND),
             r32(row + node::INODE),
-            r32(row + node::SIZE),
+            row_size(row),
             r32(namespace + NAMESPACE_INODE_COUNT),
             r32(namespace + NAMESPACE_INODE_SIZE),
             r64(namespace + NAMESPACE_READ_INODE),
@@ -1261,8 +1288,7 @@ pub unsafe fn ext4_read_original_range(
     }
     // SAFETY: the inode reader returns a complete record of at least 128 bytes.
     if unsafe { r16(record + INODE_MODE) } & S_IFMT != S_IFREG
-        || unsafe { r32(record + INODE_SIZE_HI) } != 0
-        || unsafe { r32(record + INODE_SIZE_LO) } != row_size
+        || unsafe { u64::from(r32(record + INODE_SIZE_HI)) << 32 | u64::from(r32(record + INODE_SIZE_LO)) } != size
     {
         return -5;
     }
@@ -1293,7 +1319,7 @@ unsafe fn materialize_original(
         (
             r32(row + node::KIND),
             r64(row + node::DATA),
-            r32(row + node::SIZE),
+            row_size(row),
             r32(namespace + NAMESPACE_BLOCK_SIZE),
         )
     };
@@ -1303,7 +1329,7 @@ unsafe fn materialize_original(
         return -5;
     }
     let mask = u64::from(block_size - 1);
-    let Some(rounded_input) = u64::from(size).checked_add(mask) else {
+    let Some(rounded_input) = size.checked_add(mask) else {
         return -5;
     };
     let rounded = rounded_input & !mask;
@@ -1314,16 +1340,16 @@ unsafe fn materialize_original(
     // SAFETY: the original-range reader rechecks the disk inode and
     // writes no more than size bytes into the private reservation.
     let copied = unsafe {
-        ext4_read_original_range(namespace, row, 0, u64::from(size), destination)
+        ext4_read_original_range(namespace, row, 0, size, destination)
     };
-    if copied != i64::from(size) {
+    if copied != size as i64 {
         return -5;
     }
 
-    let Some(tail_address) = destination.checked_add(u64::from(size)) else {
+    let Some(tail_address) = destination.checked_add(size) else {
         return -5;
     };
-    let Some(tail_len) = capacity.checked_sub(u64::from(size)) else {
+    let Some(tail_len) = capacity.checked_sub(size) else {
         return -5;
     };
     let Ok(tail_bytes) = usize::try_from(tail_len) else {
@@ -1911,7 +1937,7 @@ mod tests {
             assert_eq!(r32(row + node::UID), 0x0001_1234);
             assert_eq!(r32(row + node::GID), 0x0002_4321);
             assert_eq!(r32(row + node::NLINK), 3);
-            assert_eq!(r32(row + node::SIZE), 4097);
+            assert_eq!(row_size(row), 4097);
             assert_eq!(r64(row + node::BLOCKS), (1u64 << 32) | 9);
             let times = ns + NAMESPACE_TIMES;
             assert_eq!(r64(times) as i64, -3i64 + (2i64 << 32));
@@ -1952,9 +1978,21 @@ mod tests {
         assert_eq!(unsafe { r64(row + node::BLOCKS) }, 24);
 
         put32(&mut record, INODE_FLAGS as usize, 0);
-        put32(&mut record, INODE_SIZE_HI as usize, 1);
-        // SAFETY: high inode sizes are rejected before publishing a row.
-        assert_eq!(unsafe { ext4_decode_row_metadata(ns, row, record_address) }, 3);
+        for (kind, mode, high, expected) in [
+            (1, S_IFREG, 1, 0), (1, S_IFREG, 0x7F, 0), (1, S_IFREG, 0x80, 3), (KIND_DIRECTORY, S_IFDIR, 1, 3),
+        ] {
+            put32(&mut namespace, (NAMESPACE_NODES + node::KIND) as usize, kind);
+            put32(&mut namespace, (NAMESPACE_NODES + node::REFERENCES) as usize, 1);
+            put16(&mut record, INODE_MODE as usize, mode | 0o755);
+            put32(&mut record, INODE_SIZE_HI as usize, high);
+            // SAFETY: as above.
+            assert_eq!(unsafe { ext4_decode_row_metadata(ns, row, record_address) }, expected, "{kind} {high}");
+            if expected == 0 {
+                // SAFETY: as above.
+                let (size, blocks) = unsafe { (row_size(row), r64(row + node::BLOCKS)) };
+                assert_eq!((size, blocks & 0xFFFF_FFFF_FFFF), (u64::from(high) << 32 | 4097, 3));
+            }
+        }
     }
 
     #[test]

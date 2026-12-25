@@ -133,7 +133,7 @@ pub(crate) mod abi {
     use super::{Arena, FreeMap, CACHE_BYTES, PAGE};
     use super::super::ext4_rows::{
         dirty, ext4_materialize_snapshot_row, mark_row, node, r32, r64,
-        published_index as published, release_saved, release_unused_files, w32, w64,
+        published_index as published, release_saved, release_unused_files, row_size, set_row_size, w32, w64,
         NAMESPACE_BLOCK_SIZE,
     };
     use crate::storage::{ext4_namespace, ext4_snapshot_capacities};
@@ -235,7 +235,7 @@ pub(crate) mod abi {
         // SAFETY: published() established that row and its parallel capacity
         // slot both belong to the fixed tables.
         unsafe {
-            arena.backing(map, r64(row + node::DATA) as usize, r32(row + node::SIZE) as usize,
+            arena.backing(map, r64(row + node::DATA) as usize, row_size(row) as usize,
                           capacities().add(index).read() as usize)
         }
     }
@@ -315,7 +315,7 @@ pub(crate) mod abi {
         }
         // SAFETY: this published row remains pinned through the fill.
         let (data, kind, size) = unsafe {
-            (r64(row + node::DATA), r32(row + node::KIND), r32(row + node::SIZE) as usize)
+            (r64(row + node::DATA), r32(row + node::KIND), row_size(row) as usize)
         };
         if data != 0 {
             return 0;
@@ -392,7 +392,7 @@ pub(crate) mod abi {
         // SAFETY: the namespace is live and published() checks row membership.
         let Some(index) = (unsafe { published(ns, row) }) else { return ENOSPC };
         // SAFETY: the complete row is published and remains pinned.
-        let old_size = unsafe { r32(row + node::SIZE) as usize };
+        let old_size = unsafe { row_size(row) as usize };
         if old_size == size {
             return 0;
         }
@@ -468,9 +468,8 @@ pub(crate) mod abi {
         unsafe {
             capacities().add(index).write(arena.bytes(reserved) as u32);
             w64(row + node::DATA, data as u64);
-            w32(row + node::SIZE, size as u32);
-            w64(row + node::BLOCKS, (arena.bytes(needed) >> 9) as u64);
-            super::super::ext4_writeback::note_size(index, size as u32);
+            set_row_size(row, size as u64, (arena.bytes(needed) >> 9) as u64);
+            super::super::ext4_writeback::note_size(index, size as u64);
             mark_row(row, dirty::METADATA);
             mark_range(row, end, usize::from(end % PAGE != 0));
             if regular {

@@ -63,6 +63,9 @@ static mut LIMIT_END: u64 = 0;
 /// What a call that copies between files has done before it was made again.
 #[link_section = ".bss.thread_state"]
 static mut DONE: u64 = 0;
+/// Where in its file a call has begun to read before it was made again.
+#[link_section = ".bss.thread_state"]
+static mut PLACE: u64 = 0;
 /// The block that the running thread needs, unless it is zero.
 static mut NEEDED_BLOCK: u64 = 0;
 /// The reads that this thread began since it last got what it needed.
@@ -725,6 +728,12 @@ pub fn done_word() -> &'static mut u64 {
     unsafe { &mut *(address!(DONE, *mut u64)) }
 }
 
+/// As `wait_word`, for the place of what has been read.
+pub fn place_word() -> &'static mut u64 {
+    // SAFETY: as above.
+    unsafe { &mut *(address!(PLACE, *mut u64)) }
+}
+
 /// Make this system call again after others had their turn.
 pub fn call_again() {
     request(Request::Again(0));
@@ -1016,6 +1025,7 @@ pub fn finish_call(frame: &mut IrqFrame, number: u64, ended: bool) -> Next {
             (address!(WAIT_END, *mut u64)).write(0);
             (address!(LIMIT_END, *mut u64)).write(0);
             (address!(DONE, *mut u64)).write(0);
+            (address!(PLACE, *mut u64)).write(0);
         }
         signal_state::restore_mask();
         table.changes = table.changes.wrapping_add(1);
@@ -1293,6 +1303,7 @@ fn interrupt(frame: &mut IrqFrame, state: State, restart: bool) {
         State::Retry(..) => {
             let written = core::mem::take(wait_word());
             let done = core::mem::take(done_word());
+            *place_word() = 0;
             // SAFETY: the running process's own word.
             let limit = unsafe { (address!(LIMIT_END, *mut u64)).replace(0) };
             let call = i386::wide_number(frame, frame.rax);

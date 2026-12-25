@@ -34,7 +34,7 @@ pub(crate) use pool::{Memory, MEMORY_BYTES};
 
 use super::ext4_growth::{page_marks, CACHE_BYTES};
 use super::ext4_rows::{
-    dirty, node as field, r32, r64, w64, KIND_DIRECTORY, KIND_SYMLINK, MAX_NODES, NAMESPACE_COUNT,
+    dirty, node as field, r32, r64, row_size, set_row_size, KIND_DIRECTORY, KIND_SYMLINK, MAX_NODES, NAMESPACE_COUNT,
     NAMESPACE_NODES, NAMESPACE_TIMES, NODE_SIZE, NODE_TIMES_BYTES,
 };
 use crate::storage::{
@@ -107,7 +107,7 @@ enum Phase {
 struct File {
     row: usize,
     number: u32,
-    size: u32,
+    size: u64,
     next: u32,
     /// Look at what the disk has, because most of it may be the same.
     compare: bool,
@@ -163,7 +163,7 @@ static mut STATE: State = FIRST;
 /// Where the memory of the writer is, or zero.
 static mut MEMORY: u64 = 0;
 /// The least size that each file had since its last save.
-static mut EXT4_LEAST_SIZES: [u32; ROWS] = [u32::MAX; ROWS];
+static mut EXT4_LEAST_SIZES: [u64; ROWS] = [u64::MAX; ROWS];
 
 /// Give the writer its memory, with which it begins. Without it, nothing can
 /// be saved.
@@ -237,11 +237,11 @@ unsafe extern "sysv64" fn newest_block(page: *mut u8, block: u64, registers: u64
 ///
 /// # Safety
 /// The caller serializes the namespace, and the index is that of a row.
-pub(super) unsafe fn note_size(index: usize, size: u32) {
+pub(super) unsafe fn note_size(index: usize, size: u64) {
     if index < ROWS {
         // SAFETY: just checked.
         unsafe {
-            let least = address!(EXT4_LEAST_SIZES, *mut u32).add(index);
+            let least = address!(EXT4_LEAST_SIZES, *mut u64).add(index);
             least.write(least.read().min(size));
         }
     }
@@ -254,12 +254,13 @@ pub(super) unsafe fn note_size(index: usize, size: u32) {
 pub(super) unsafe fn forget_size(index: usize) {
     if index < ROWS {
         // SAFETY: just checked.
-        unsafe { address!(EXT4_LEAST_SIZES, *mut u32).add(index).write(u32::MAX) };
+        unsafe { address!(EXT4_LEAST_SIZES, *mut u64).add(index).write(u64::MAX) };
     }
 }
 
-fn blocks_of(size: u32) -> u32 {
-    size.div_ceil(BLOCK as u32)
+/// Fits, as no file is longer than `LONGEST_FILE`.
+fn blocks_of(size: u64) -> u32 {
+    size.div_ceil(BLOCK as u64) as u32
 }
 
 /// One row of the namespace.
@@ -278,7 +279,10 @@ impl Row {
     }
     fn inode(&self) -> u32 { self.word(field::INODE) }
     fn kind(&self) -> u32 { self.word(field::KIND) }
-    fn size(&self) -> u32 { self.word(field::SIZE) }
+    fn size(&self) -> u64 {
+        // SAFETY: see above.
+        unsafe { row_size(self.address) }
+    }
     fn links(&self) -> u32 { self.word(field::NLINK) }
     fn data(&self) -> u64 {
         // SAFETY: see above.
@@ -344,9 +348,9 @@ impl Row {
         self.links().saturating_sub(rows().filter(is_link).count() as u32)
     }
 
-    fn least_size(&self) -> *mut u32 {
+    fn least_size(&self) -> *mut u64 {
         // SAFETY: the index is below the number of rows.
-        unsafe { address!(EXT4_LEAST_SIZES, *mut u32).add(self.index) }
+        unsafe { address!(EXT4_LEAST_SIZES, *mut u64).add(self.index) }
     }
 
     fn is_in_parts(&self) -> bool {
@@ -366,7 +370,7 @@ impl Row {
 
     fn set_blocks(&self, inode: &Inode) {
         // SAFETY: the count is a field of this live row.
-        unsafe { w64(self.address + field::BLOCKS, inode.sectors()) };
+        unsafe { set_row_size(self.address, self.size(), inode.sectors()) };
     }
 }
 
@@ -631,7 +635,7 @@ impl State {
         self.runs.load(memory, &mut self.pool, volume, &inode, row.inode(), mark)?;
         supported(is_known || !in_parts)?;
         // SAFETY: the row's own word.
-        let least = unsafe { row.least_size().replace(u32::MAX) }.min(size);
+        let least = unsafe { row.least_size().replace(u64::MAX) }.min(size);
         self.runs.cut(memory, &mut self.pool, &self.groups, volume, blocks_of(least))?;
         Ok(File {
             row: row.index, number: row.inode(), size, next: 0,

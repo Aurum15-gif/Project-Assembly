@@ -234,7 +234,7 @@ fn only_files_that_can_be_written_change_their_size() {
         EINVAL => TRUNCATE(0, 1u64 << 63);
         EISDIR => TRUNCATE(mount.text("/"), 0);
         ENOENT => TRUNCATE(mount.text("missing"), 0);
-        -27 => TRUNCATE(path, 1u64 << 32); // EFBIG
+        -27 => TRUNCATE(path, (1u64 << 39) + 1); // EFBIG
         EBADF => FTRUNCATE(9, 1u64 << 63);
         EINVAL => FTRUNCATE(0, 1);
         EINVAL => FTRUNCATE(to_read, 2);

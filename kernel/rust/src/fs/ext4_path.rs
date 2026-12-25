@@ -339,7 +339,7 @@ pub(crate) unsafe fn executable_size(row: u64) -> Result<u64, i64> {
             return Err(EACCES);
         }
         match ext4_node_permission(row as *const u8, 1, 0) {
-            0 => Ok(u64::from(r32(row + super::ext4_rows::node::SIZE))),
+            0 => Ok(super::ext4_rows::row_size(row)),
             error => Err(error),
         }
     }
