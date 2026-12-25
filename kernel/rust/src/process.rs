@@ -45,14 +45,37 @@ pub enum State {
     /// Waits for a wake-up of the futex with this name with one of
     /// these bits, until this processor time.
     Futex(Word, u32, u64),
-    /// A wake-up has ended the wait for a futex.
-    Woken,
+    /// The same for any of this many futexes, whose `Name`s are at this address.
+    Futexes(u64, u32, u64),
+    /// A wake-up has ended the wait for a futex: the one with this place among them.
+    Woken(u32),
     /// Lent its memory to this child, until the child ends.
     Lent(u32),
     /// The leader has ended with this status, but other threads go on.
     Ended(u32),
     /// Ended with this `wait4` status and not yet collected by its parent.
     Zombie(u32),
+}
+
+/// A futex that a thread waits for, in 48 bits: its address with the lowest bit clear in
+/// the memory of the thread itself, and else its physical address with that bit set.
+pub type Name = [u16; 3];
+
+/// How many futexes a thread can wait for at once.
+pub const MOST_FUTEXES: usize = 128;
+
+pub fn short_name((root, address): Word) -> Name {
+    let bits = address | u64::from(root == 0);
+    [bits as u16, (bits >> 16) as u16, (bits >> 32) as u16]
+}
+
+/// The names that belong to `State::Futexes`.
+///
+/// # Safety
+/// Both values come from that state of a thread in the table, and the result is not kept.
+unsafe fn names<'a>(address: u64, count: u32) -> &'a mut [Name] {
+    // SAFETY: forwarded caller contract.
+    unsafe { core::slice::from_raw_parts_mut(address as *mut Name, (count as usize).min(MOST_FUTEXES)) }
 }
 
 /// Whether another process has stopped a thread to look into it.
@@ -894,8 +917,16 @@ impl Table {
         for step in 1..=self.used {
             let Some(index) = (self.current + step).checked_rem(self.used) else { break };
             let Some(process) = self.processes.get_mut(index).filter(|_| woken < count) else { break };
-            if matches!(process.state, State::Futex(at, wanted, _) if at == futex && wanted & bits != 0) {
-                process.state = State::Woken;
+            let place = match process.state {
+                State::Futex(at, wanted, _) if at == futex && wanted & bits != 0 => Some(0),
+                State::Futexes(at, count, _) if futex.0 == 0 || futex.0 == process.root => {
+                    // SAFETY: the state is that of a thread in the table.
+                    unsafe { names(at, count) }.iter().position(|&name| name == short_name(futex))
+                }
+                _ => None,
+            };
+            if let Some(place) = place {
+                process.state = State::Woken(place as u32);
                 woken += 1;
             }
         }
@@ -906,11 +937,21 @@ impl Table {
     pub fn requeue(&mut self, from: Word, to: Word, count: u32) -> u32 {
         let mut moved = 0;
         for process in self.used_mut() {
-            if let State::Futex(at, bits, until) = process.state {
-                if at == from && moved < count {
+            match process.state {
+                State::Futex(at, bits, until) if at == from && moved < count => {
                     process.state = State::Futex(to, bits, until);
                     moved += 1;
                 }
+                State::Futexes(at, places, _) if from.0 == 0 || from.0 == process.root => {
+                    // SAFETY: the state is that of a thread in the table.
+                    for name in unsafe { names(at, places) } {
+                        if *name == short_name(from) && moved < count {
+                            *name = short_name(to);
+                            moved += 1;
+                        }
+                    }
+                }
+                _ => {}
             }
         }
         moved
@@ -980,11 +1021,11 @@ impl Table {
             return None;
         }
         match thread.state {
-            State::Ready | State::Woken | State::Arrived(_) => Some(thread.state),
+            State::Ready | State::Woken(_) | State::Arrived(_) => Some(thread.state),
             State::Retry(seen, until) if seen != self.changes || now >= until => Some(thread.state),
             State::Sleeping(until, _) if now >= until => Some(State::Ready),
-            State::Futex(_, _, until) if now >= until => Some(thread.state),
-            State::Sleeping(..) | State::Futex(..) if self.signals_for(thread) & !thread.blocked != 0 => Some(thread.state),
+            State::Futex(_, _, until) | State::Futexes(_, _, until) if now >= until => Some(thread.state),
+            State::Sleeping(..) | State::Futex(..) | State::Futexes(..) if self.signals_for(thread) & !thread.blocked != 0 => Some(thread.state),
             _ => None,
         }
     }
@@ -1074,7 +1115,7 @@ impl Table {
     /// what it waited for, and those that compute share the rest.
     /// Returns the state it was in, or `None` while nobody can run. After
     /// `Retry` it has to make its system call again, and after `Sleeping` it
-    /// may have to go on sleeping. After `Futex` nobody has woken it: its time
+    /// may have to go on sleeping. After `Futex` and `Futexes` nobody has woken it: its time
     /// is over or a signal has come.
     pub fn switch(&mut self, now: u64) -> Option<State> {
         let (index, state, order) = self.next(now, false)?;
@@ -1767,20 +1808,53 @@ mod tests {
         assert_eq!(table.wake((0, 0x44), !0, 9), 0);
         assert_eq!(table.wake((0, 0x40), !0, 0), 0);
         assert_eq!(table.wake((0, 0x40), 1, 1), 1);
-        assert_eq!(table.find(2).unwrap().state, State::Woken);
+        assert_eq!(table.find(2).unwrap().state, State::Woken(0));
         assert_eq!(table.requeue((0, 0x40), (0, 0x80), 9), 2);
         assert_eq!(table.wake((0, 0x40), !0, 9), 0);
         assert_eq!(table.wake((0, 0x80), 2, 9), 1);
         // The one left gives up when its time is over.
         table.current_mut().unwrap().state = State::Sleeping(200, 0);
         for pid in [2, 4] {
-            assert_eq!(table.switch(0), Some(State::Woken));
+            assert_eq!(table.switch(0), Some(State::Woken(0)));
             assert_eq!(table.current().pid, pid);
             table.current_mut().unwrap().state = State::Sleeping(200, 0);
         }
         assert_eq!(table.switch(89), None);
         assert_eq!(table.switch(90), Some(State::Futex((0, 0x80), 1, 90)));
         assert_eq!(table.current().pid, 3);
+    }
+
+    #[test]
+    fn a_thread_can_wait_for_many_futexes() {
+        const ROOT: u64 = 0x5000;
+        const FAR: u64 = 0x7fff_ffff_fffc;
+        let mut table = table();
+        let words = [(ROOT, 0x40), (0, 0x40), (ROOT, FAR), (ROOT, 0x40)];
+        let mut names = words.map(short_name);
+        table.add_child(Process::NONE);
+        let state = State::Futexes(names.as_mut_ptr() as u64, 4, 90);
+        let mut wait = |table: &mut Table| {
+            let thread = table.processes.iter_mut().find(|process| process.pid == 2).unwrap();
+            (thread.state, thread.root) = (state, ROOT);
+        };
+        for (word, place) in [(words[0], 0), (words[1], 1), (words[2], 2)] {
+            wait(&mut table);
+            // The same address in other memory is another futex.
+            assert_eq!(table.wake((ROOT + 0x1000, word.1), !0, 9), 0);
+            assert_eq!(table.wake((word.0, word.1 + 4), !0, 9), 0);
+            assert_eq!(table.wake(word, 1, 9), 1);
+            assert_eq!(table.find(2).unwrap().state, State::Woken(place));
+        }
+        wait(&mut table);
+        assert_eq!(table.requeue((ROOT, 0x40), (ROOT, 0x80), 1), 1);
+        assert_eq!(table.requeue((ROOT, 0x40), (0, FAR), 9), 1);
+        assert_eq!(table.wake((ROOT, 0x40), !0, 9), 0);
+        assert_eq!(table.wake((0, FAR), !0, 9), 1);
+        assert_eq!(table.find(2).unwrap().state, State::Woken(3));
+        wait(&mut table);
+        table.current_mut().unwrap().state = State::Sleeping(200, 0);
+        assert_eq!(table.switch(89), None);
+        assert_eq!(table.switch(90), Some(state));
     }
 
     #[test]

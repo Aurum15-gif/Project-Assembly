@@ -39,6 +39,8 @@ pub(super) enum Request {
     Sleep(u64),
     /// Wait for a wake-up of this futex with one of these bits.
     Futex(Word, u32, u64),
+    /// The same for any of these futexes.
+    Futexes(u64, u32, u64),
     Yield,
     Lend(u32),
 }
@@ -140,10 +142,12 @@ struct Registers {
     bases: Bases,
     floating_point: FloatingPoint,
     variables: [u8; THREAD_VARIABLES],
+    /// What it waits for in `State::Futexes`.
+    futexes: [Name; MOST_FUTEXES],
 }
 
 /// The linker script checks that the variables of a thread fit.
-const THREAD_VARIABLES: usize = 1024;
+const THREAD_VARIABLES: usize = 256;
 
 /// Room for x87, SSE, AVX and AVX-512 state.
 #[repr(C, align(64))]
@@ -949,6 +953,10 @@ pub fn finish_call(frame: &mut IrqFrame, number: u64, ended: bool) -> Next {
                 frame.rax = number;
                 State::Futex(futex, bits, until)
             }
+            Request::Futexes(names, count, until) => {
+                frame.rax = number;
+                State::Futexes(names, count, until)
+            }
             Request::Lend(child) => State::Lent(child),
             Request::Yield => {
                 table.give_way(time());
@@ -1162,12 +1170,12 @@ fn go_on(
             return Next::Call;
         }
         fate = Ok(match before {
-            State::Woken => {
-                frame.rax = 0;
+            State::Woken(place) => {
+                frame.rax = place.into();
                 State::Ready
             }
             State::Arrived(_) => State::Ready,
-            State::Futex(_, _, until) if time() >= until => {
+            State::Futex(_, _, until) | State::Futexes(_, _, until) if time() >= until => {
                 frame.rax = ETIMEDOUT as u64;
                 State::Ready
             }
@@ -1271,7 +1279,9 @@ fn interrupt(frame: &mut IrqFrame, state: State, restart: bool) {
             }
         }
         State::Futex(_, _, u64::MAX) if restart => frame.rip = frame.rip.wrapping_sub(2),
-        State::Futex(..) => frame.rax = EINTR as u64,
+        // Its time limit is a point in time, so that it can start again.
+        State::Futexes(..) if restart => frame.rip = frame.rip.wrapping_sub(2),
+        State::Futex(..) | State::Futexes(..) => frame.rax = EINTR as u64,
         State::Sleeping(until, rest) => {
             frame.rax = EINTR as u64;
             let left = crate::syscall::sleep::time_until(until);
@@ -1748,6 +1758,17 @@ pub fn create(frame: &IrqFrame) -> i64 {
 }
 
 const ENOMEM: i64 = -12;
+
+/// Where the running thread keeps the names of the futexes that it waits for.
+pub(super) fn futex_names() -> Option<&'static mut [Name; MOST_FUTEXES]> {
+    let table = table();
+    if !prepare_to_switch(table) {
+        return None;
+    }
+    let registers = memory::alias(table.current().registers) as *mut Registers;
+    // SAFETY: the thread's own frame, of which only a waiting thread uses this part.
+    Some(unsafe { &mut (*registers).futexes })
+}
 
 /// Give the running process what it needs to be switched away from. Only the
 /// first process can lack it.

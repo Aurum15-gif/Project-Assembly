@@ -110,7 +110,7 @@ fn wake_operation(encoded: u32, old: u32) -> Option<(u32, bool)> {
 }
 
 #[cfg(target_os = "none")]
-pub(super) use kernel::{futex, futex2_wait, futex2_wake};
+pub(super) use kernel::{futex, futex2_requeue, futex2_wait, futex2_wake, futex_waitv};
 
 #[cfg(target_os = "none")]
 mod kernel {
@@ -193,6 +193,29 @@ mod kernel {
                 .unwrap_or_else(|error| error),
             result => result,
         }
+    }
+
+    /// futex_waitv(waiters, count, flags, timeout, clock).
+    pub(in crate::syscall) fn futex_waitv(frame: &IrqFrame) -> i64 {
+        let (waiters, count) = (frame.rdi, frame.rsi);
+        match kernel_user_futex_waitv_compat(waiters, count, frame.rdx, frame.r10, frame.r8) {
+            // All have the expected values.
+            ERRNO_ETIMEDOUT => deadline(frame.r10, true, frame.r8 as u32 == 0)
+                .and_then(|until| threads::futex_wait_for_any(count as u32, until, |place| {
+                    let entry = waiters + u64::from(place) * WAITV_ENTRY_SIZE;
+                    // SAFETY: the check covered all entries.
+                    unsafe { (read_user_u64(entry + 8), read_user_u32(entry)) }
+                }))
+                .unwrap_or_else(|error| error),
+            result => result,
+        }
+    }
+
+    /// futex_requeue(waiters, flags, count to wake, count to move), after its checks.
+    pub(in crate::syscall) fn futex2_requeue(
+        [from, to]: [u64; 2], value: u32, wake: u32, requeue: u32,
+    ) -> Result<i64, i64> {
+        threads::futex_requeue(from, to, wake, requeue, Some(value))
     }
 
     /// futex_wake(address, mask, count, flags), after its checks.
@@ -314,7 +337,7 @@ unsafe fn read_word(address:u64)->u32 {
     unsafe { core::ptr::read_volatile(address as *const u32) }
 }
 
-/// Single-task futex_waitv validation and value comparison.
+/// futex_waitv validation and value comparison.
 ///
 /// # Safety
 /// A validator result of true must guarantee that the complete supplied byte

@@ -7,6 +7,7 @@ use crate::syscall::plan_query::{kernel_user_range_readable, kernel_user_range_w
 use crate::syscall::{robust_list, set_tid_address};
 
 const EAGAIN: i64 = -11;
+const ENOMEM: i64 = -12;
 const EFAULT: i64 = -14;
 const ENOSYS: i64 = -38;
 
@@ -30,6 +31,22 @@ pub fn futex_wait(address: u64, value: u32, bits: u32, until: u64) -> Result<i64
         return Err(EAGAIN);
     }
     request(Request::Futex(name, bits, until));
+    Ok(0)
+}
+
+/// The same for any of `count` futexes: `word` tells the address and the value of each.
+/// Returns which of them was woken.
+pub fn futex_wait_for_any(count: u32, until: u64, word: impl Fn(u32) -> (u64, u32)) -> Result<i64, i64> {
+    let names = super::kernel::futex_names().ok_or(ENOMEM)?;
+    for (place, name) in (0..count).zip(names.iter_mut()) {
+        let (address, value) = word(place);
+        let (word, now) = futex(address)?;
+        if now != value {
+            return Err(EAGAIN);
+        }
+        *name = short_name(word);
+    }
+    request(Request::Futexes(names.as_ptr() as u64, count, until));
     Ok(0)
 }
 

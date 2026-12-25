@@ -143,24 +143,31 @@ fn mseal(start: u64, length: u64, flags: u64) -> Result<i64, i64> {
     Ok(0)
 }
 
-/// futex_requeue(waiters, flags, nr_wake, nr_requeue): both futex_waitv
-/// entries are checked, but nobody is woken or moved yet.
-fn futex_requeue(waiters: u64, flags: u32) -> Result<i64, i64> {
+/// futex_requeue(waiters, flags, count to wake, count to move), with two entries as
+/// for futex_waitv.
+fn futex_requeue(waiters: u64, flags: u32, wake: u32, requeue: u32) -> Result<i64, i64> {
     require(flags == 0, EINVAL)?;
     readable(waiters, 48)?;
-    for entry in [waiters, waiters + 24] {
+    let mut futexes = [0; 2];
+    for (entry, futex) in [waiters, waiters + 24].into_iter().zip(&mut futexes) {
         // SAFETY: both complete 24-byte entries were checked above.
         let (address, flags, reserved) = unsafe {
+            *futex = u64::from(user_u32(entry + 12)) << 32 | u64::from(user_u32(entry + 8));
             (user_u32(entry + 8), user_u32(entry + 16), user_u32(entry + 20))
         };
         require(futex2_u32(u64::from(flags)) && reserved == 0 && address % 4 == 0, EINVAL)?;
     }
-    Ok(0)
+    // SAFETY: as above.
+    futex2_requeue(futexes, unsafe { user_u32(waiters) }, wake, requeue)
 }
 
 #[cfg(target_os = "none")]
-use super::futex::futex2_wake;
+use super::futex::{futex2_requeue, futex2_wake};
 /// Outside the kernel nobody waits.
+#[cfg(not(target_os = "none"))]
+fn futex2_requeue(_futexes: [u64; 2], _value: u32, _wake: u32, _requeue: u32) -> Result<i64, i64> {
+    Ok(0)
+}
 #[cfg(not(target_os = "none"))]
 fn futex2_wake(_address: u64, _mask: u32, _count: u32) -> Result<i64, i64> {
     Ok(0)
@@ -347,7 +354,7 @@ fn answer(frame: &IrqFrame) -> Option<Result<i64, i64>> {
             require(futex2_u32(d) && a % 4 == 0 && b as u32 != 0, EINVAL)
                 .and_then(|()| futex2_wake(a, b as u32, c as u32))
         }
-        nr::FUTEX_REQUEUE => futex_requeue(a, b as u32),
+        nr::FUTEX_REQUEUE => futex_requeue(a, b as u32, c as u32, d as u32),
 
         // No descriptor is a pidfd.
         nr::PROCESS_MADVISE => require(e as u32 == 0 && c <= 1024, EINVAL)
