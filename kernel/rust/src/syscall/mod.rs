@@ -100,6 +100,7 @@ pub mod places;
 pub mod readv;
 pub mod positional_io;
 mod send_file;
+mod splice;
 pub mod reboot;
 pub mod close_range;
 pub mod credentials;

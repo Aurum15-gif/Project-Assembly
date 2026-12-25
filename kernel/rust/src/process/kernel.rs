@@ -1299,6 +1299,7 @@ fn interrupt(frame: &mut IrqFrame, state: State, restart: bool) {
                     | nr::OPENAT | nr::IOCTL | nr::FLOCK | nr::FCNTL
                     | nr::SENDTO | nr::SENDMSG | nr::RECVFROM | nr::RECVMSG | nr::ACCEPT | nr::ACCEPT4
                     | nr::CONNECT | nr::SENDFILE | nr::COPY_FILE_RANGE
+                    | nr::SPLICE | nr::TEE
             );
             // As on Linux, a call on a socket with a time limit does not start again.
             let restartable = restartable && limit == 0;

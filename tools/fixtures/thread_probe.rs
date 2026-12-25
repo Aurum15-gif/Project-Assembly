@@ -1002,6 +1002,7 @@ fn check_sockets() -> ! {
     require(look(epoll, 0) == Some((IN | HANG_UP, 10)), 160);
     check_time_limits();
     check_sending_files();
+    check_splicing();
     exit(0)
 }
 
@@ -1074,6 +1075,49 @@ extern "sysv64" fn receive_file() -> ! {
     RECEIVED[0].store(count, SeqCst);
     RECEIVED[1].store(sum, SeqCst);
     end_thread()
+}
+
+static RELAY: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
+/// Move everything from one descriptor to another, as long as something comes.
+fn splice_all(from: u64, to: u64) {
+    const SPLICE: u64 = 275;
+    loop {
+        let moved = call(SPLICE, [from, 0, to, 0, 1 << 20, 0]);
+        require(moved >= 0, 232);
+        if moved == 0 {
+            call(CLOSE, [to, 0, 0, 0, 0, 0]);
+            return;
+        }
+    }
+}
+
+extern "sysv64" fn relay() -> ! {
+    splice_all(RELAY[0].load(SeqCst), RELAY[1].load(SeqCst));
+    end_thread()
+}
+
+/// A file goes through a pipe and a socket. Both are smaller, so each side waits for the
+/// others.
+fn check_splicing() {
+    let file = call(OPEN, [c"/bin/busybox".as_ptr() as u64, 0, 0, 0, 0, 0]) as u64;
+    let expected = add_up(file);
+    require(call(8, [file, 0, 0, 0, 0, 0]) == 0, 233);
+    let (mut pipe, mut pair) = ([0u32; 2], [0u32; 2]);
+    require(call(PIPE, [pipe.as_mut_ptr() as u64, 0, 0, 0, 0, 0]) == 0, 234);
+    require(call(SOCKETPAIR, [1, 1, 0, pair.as_mut_ptr() as u64, 0, 0]) == 0, 235);
+    RELAY[0].store(u64::from(pipe[0]), SeqCst);
+    RELAY[1].store(u64::from(pair[0]), SeqCst);
+    COUNT.store(u64::from(pair[1]), SeqCst);
+    start(0, relay);
+    start(1, receive_file);
+    splice_all(file, u64::from(pipe[1]));
+    join(0);
+    join(1);
+    for fd in [u64::from(pipe[0]), u64::from(pair[1]), file] {
+        call(CLOSE, [fd, 0, 0, 0, 0, 0]);
+    }
+    require((RECEIVED[0].load(SeqCst), RECEIVED[1].load(SeqCst)) == expected, 236);
 }
 
 /// `sendfile` waits for the reader and sends every byte once.

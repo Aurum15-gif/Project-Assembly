@@ -272,6 +272,110 @@ mod named {
     }
 
     #[test]
+    fn data_goes_between_pipes_and_files_without_the_program() {
+        const O_CREAT: u64 = 0x40;
+        const O_APPEND: u64 = 0x400;
+        const O_DIRECT: u64 = 0x4000;
+        let mount = with_pipe();
+        let ends = |flags: u64| {
+            let ends = mount.room(8);
+            assert_eq!(mount.call(nr::PIPE2, &[ends, flags]), 0);
+            let ends = mount.read(ends, 8);
+            [0, 4].map(|at| u64::from(u32::from_le_bytes(ends[at..at + 4].try_into().unwrap())))
+        };
+        let ([from, to], [other_from, other_to]) = (ends(0), ends(0));
+        let source = mount.open("child", O_RDONLY);
+        let target = mount.call(nr::OPEN, &[mount.text("copy"), O_RDWR | O_CREAT, 0o644]) as u64;
+        let end = mount.open("copy", O_WRONLY | O_APPEND);
+        let (room, offset) = (mount.room(32), mount.words(&[1]));
+        let offset_now = || u64::from_le_bytes(mount.read(offset, 8).try_into().unwrap());
+
+        // The file has "hello". Its position moves, or the one in memory.
+        calls!(mount;
+            EAGAIN => SPLICE(from, 0, target, 0, 9, 0);
+            5 => SPLICE(source, 0, to, 0, 9, 0);
+            0 => SPLICE(source, 0, to, 0, 9, 0);
+            3 => SPLICE(source, offset, to, 0, 3, 0);
+        );
+        assert_eq!(offset_now(), 4);
+        // `tee` leaves everything where it is.
+        calls!(mount;
+            8 => TEE(from, other_to, 100, 0);
+            8 => READ(other_from, room, 32);
+        );
+        assert_eq!(mount.read(room, 8), b"helloell");
+        calls!(mount;
+            2 => SPLICE(from, 0, other_to, 0, 2, 0);
+            2 => SPLICE(from, 0, target, 0, 2, 0);
+            4 => SPLICE(from, 0, target, offset, 100, 0);
+            2 => LSEEK(target, 0, 1);
+            8 => PREAD64(target, room, 32, 0);
+            2 => READ(other_from, room + 16, 16);
+        );
+        assert_eq!((offset_now(), mount.read(room, 8), mount.read(room + 16, 2)), (8, b"ll\0\0oell".to_vec(), b"he".to_vec()));
+
+        calls!(mount;
+            0 => SPLICE(from, 0, from, 0, 0, 99);
+            EINVAL => SPLICE(from, 0, target, 0, 1, 16);
+            EBADF => SPLICE(to, 0, target, 0, 1, 0);
+            EBADF => SPLICE(source, 0, from, 0, 1, 0);
+            EBADF => SPLICE(from, 0, source, 0, 1, 0);
+            EBADF => SPLICE(from, 0, 99, 0, 1, 0);
+            ESPIPE => SPLICE(from, offset, target, 0, 1, 0);
+            ESPIPE => SPLICE(source, 0, to, offset, 1, 0);
+            EINVAL => SPLICE(source, 0, target, 0, 1, 0);
+            EINVAL => SPLICE(from, 0, to, 0, 1, 0);
+            EINVAL => SPLICE(from, 0, end, 0, 1, 0);
+            EFAULT => SPLICE(source, u64::MAX - 1, to, 0, 1, 0);
+            EINVAL => TEE(from, target, 1, 0);
+            EINVAL => TEE(from, to, 1, 0);
+            EBADF => TEE(to, other_to, 1, 0);
+        );
+        // A full pipe takes nothing, and one with a little room takes that much.
+        let part = mount.room(1024);
+        for number in 0..64 {
+            let length = if number == 63 { 1021 } else { 1024 };
+            assert_eq!(mount.call(nr::WRITE, &[to, part, length]), length as i64);
+        }
+        calls!(mount;
+            0 => LSEEK(source, 0, 0);
+            3 => SPLICE(source, 0, to, 0, 5, 0);
+            EAGAIN => SPLICE(source, 0, to, 0, 5, 2);
+            3 => LSEEK(source, 0, 1);
+        );
+        for _ in 0..64 {
+            assert_eq!(mount.call(nr::READ, &[from, part, 1024]), 1024);
+        }
+        assert_eq!(mount.read(part + 1021, 3), b"hel");
+        // The rest of a message stays a message.
+        let [message_from, message_to] = ends(O_DIRECT);
+        calls!(mount;
+            5 => WRITE(message_to, mount.text("first"), 5);
+            6 => WRITE(message_to, mount.text("second"), 6);
+            2 => SPLICE(message_from, 0, other_to, 0, 2, 0);
+            3 => READ(message_from, room, 32);
+        );
+        assert_eq!(mount.read(room, 3), b"rst");
+        // The last writer leaves.
+        calls!(mount;
+            6 => SPLICE(message_from, 0, other_to, 0, 100, 0);
+            0 => CLOSE(message_to);
+            0 => SPLICE(message_from, 0, other_to, 0, 100, 0);
+            8 => READ(other_from, room, 32);
+        );
+        assert_eq!(mount.read(room, 8), b"fisecond");
+        // Named pipes are pipes too.
+        let named = mount.open("/pipe", O_RDWR | O_NONBLOCK);
+        calls!(mount;
+            2 => SPLICE(source, 0, named, 0, 100, 0);
+            EINVAL => SPLICE(named, 0, named, 0, 1, 0);
+            2 => SPLICE(named, 0, other_to, 0, 100, 0);
+            2 => READ(other_from, room, 32);
+        );
+        assert_eq!(mount.read(room, 2), b"lo");
+    }
+
+    #[test]
     fn one_descriptor_can_have_both_ends() {
         let mount = with_pipe();
         let both = mount.open("/pipe", O_RDWR);

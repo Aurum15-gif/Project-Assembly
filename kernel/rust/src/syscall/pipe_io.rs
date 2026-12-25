@@ -392,6 +392,62 @@ unsafe fn copy_from_ring(
     Some(next)
 }
 
+/// The pipe behind a descriptor, if it has this end of one.
+pub(super) fn pipe_of(fd: u64, end: u32) -> Option<Result<usize, i64>> {
+    const OTHERS: u32 = fd_table::FD_EPOLL | fd_table::FD_EVENT_FILE | fd_table::FD_SOCKET | fd_table::FD_EVENTFD
+        | fd_table::FD_EXT4_READ;
+    let state = open_end(fd, end);
+    let is_pipe = state & OTHERS == 0 && state & (fd_table::FD_PIPE_READ | fd_table::FD_PIPE_WRITE) != 0
+        && fd_table::device_index(state).is_none() && !fd_table::is_terminal(state);
+    is_pipe.then(|| pipe_index(state, end))
+}
+
+/// How many bytes a write could put into this pipe now.
+pub(super) fn free_bytes(index: usize) -> u64 {
+    Contents::of(index).map_or(0, |contents| u64::from(PIPE_CAPACITY - contents.queued))
+}
+
+/// Copy up to `most` of the next bytes into the kernel's memory. They stay in the pipe.
+/// Zero means that nobody can write any more.
+pub(super) fn peek(index: usize, destination: u64, most: u64) -> Result<i64, i64> {
+    let mut contents = Contents::of(index)?;
+    if let Some(result) = empty_pipe_result(contents.queued, users(index)[1]) {
+        return if result < 0 { Err(result) } else { Ok(result) };
+    }
+    let length = pipe_read_length(contents.ready, most)?;
+    // SAFETY: the caller has room for this many bytes.
+    unsafe { contents.take(destination, length)? };
+    Ok(i64::from(length))
+}
+
+/// Take away the first bytes that `peek` has found.
+pub(super) fn take_away(index: usize, length: u32) {
+    let Ok(mut contents) = Contents::of(index) else { return };
+    let length = length.min(contents.ready);
+    match contents.message {
+        Some(start) if length < contents.ready => {
+            let rest = contents.ready - length;
+            // What is left of a message moves to the start of its place, which does not
+            // reach across the end of the ring.
+            // SAFETY: a message has at most `PIPE_BUF` bytes, all inside its place.
+            unsafe {
+                let first = contents.ring.add(start as usize);
+                core::ptr::copy(first.add(length as usize), first, rest as usize);
+            }
+            if let Some(left) = message_length(index, start) {
+                *left = rest as u16;
+            }
+        }
+        Some(_) => contents.finish_read(),
+        None => {
+            contents.head = (contents.head + length) & (PIPE_CAPACITY - 1);
+            contents.queued -= length;
+            contents.finish_read();
+        }
+    }
+    super::epoll::note(fd_table::FD_PIPE_READ | fd_table::object_bits(index));
+}
+
 /// What an open pipe holds.
 struct Contents {
     index: usize,
