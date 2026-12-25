@@ -451,7 +451,7 @@ The network cards of QEMU work, the kernel gets an address with DHCP, and progra
 can use UDP and TCP, which is enough for `curl` to download with HTTPS
 ([docs/NETWORK.md](docs/NETWORK.md), `make debian-test`). The driver for the
 target PC's card exists, but only the part that it shares with an older card in
-QEMU was tested; it has never run on the target PC. Programs can ask
+QEMU was tested. On the target PC the card starts; whether data passes has not been tried. Programs can ask
 for the card, its address and the routes, and are told when they change. They join groups of
 receivers (multicast), with which devices in the network are found. Missing: IPv6.
 Programs read back the socket options that they have set
@@ -517,7 +517,8 @@ For the GTX 1660 SUPER, the core of NVIDIA's open kernel modules is built as a d
 own. The kernel loads it with `insmod`, and it starts (`make busybox-test`, where no such card is).
 Programs reach it through `/dev/nvidiactl`: NVIDIA's own `nvidia-smi` runs and reports that there is no card.
 The driver looks for the card, reads which one it is, and starts it with its firmware when a program opens
-`/dev/nvidia0`; that has not run on the target PC yet.
+`/dev/nvidia0`. On the target PC, it finds the card and its firmware starts; the core's check of the card's signals,
+which comes next, failed there. The driver now hears signals during that check, which has not run on the target PC yet.
 It can take memory that the card uses too, has timers and work for later, and hears the card's interrupt.
 Programs can map its memory, let it use their own, and wait for its news.
 Still missing: showing pictures with it, and NVIDIA's libraries for programs.
@@ -546,7 +547,8 @@ Missing: signing in, which was not tried, Direct3D with the graphics card, and a
 ### 9. Target PC and installer
 
 Project Rust can start from a USB stick with its disk in memory, and then does not touch the
-computer's own ([docs/STARTUP.md](docs/STARTUP.md)). That has only run in QEMU. The screen then
+computer's own ([docs/STARTUP.md](docs/STARTUP.md)). The target PC starts that way, and finds its mouse, keyboard,
+microphone and sound at its USB ports. The screen then
 shows the messages, and `make usb-stick` makes the files for a stick that tries the graphics card. Missing: the installer.
 
 **Test:** Project Rust installs from USB and boots to the desktop on the

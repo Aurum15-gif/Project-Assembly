@@ -72,7 +72,8 @@ static void return_pages(void *start, unsigned long count)
     free(start);
 }
 
-static const struct kernel fake = { .take_pages = take_pages, .return_pages = return_pages };
+static struct schedule schedule;
+static const struct kernel fake = { .take_pages = take_pages, .return_pages = return_pages, .schedule = &schedule };
 const struct kernel *kernel = &fake;
 
 static void test_memory(void)
@@ -106,10 +107,56 @@ static void test_memory(void)
     check(take_memory(~0ul - 8) == 0, "too much is refused");
 }
 
+/* A core whose card signals in the third step of the check, unless it is broken. */
+static int is_broken, answers;
+static char said[200];
+
+void *signalling_card(void) { return &answers; }
+
+void say(const char *format, ...)
+{
+    va_list values;
+
+    va_start(values, format);
+    print_into(said, sizeof(said), format, values);
+    va_end(values);
+}
+
+unsigned char rm_isr(void *stack, void *card, unsigned int *has_more)
+{
+    answers += card == &answers;
+    return 1;
+}
+
+unsigned int __real_osVerifySystemEnvironment(void *gpu)
+{
+    for (int step = 1; step <= 5 && !answers; step++) {
+        schedule.signal = step == 3 && !is_broken;
+        look_for_signal();
+        check(answers == (step == 3 && !is_broken), "a signal reaches the core in the step in which it comes");
+    }
+    return answers ? 0 : 0x45;
+}
+
+unsigned int __wrap_osVerifySystemEnvironment(void *gpu);
+
+static void test_signals(void)
+{
+    check(__wrap_osVerifySystemEnvironment(0) == 0 && answers == 1 && !said[0], "the check hears the card");
+    schedule.signal = 1;
+    look_for_signal();
+    check(answers == 1 && schedule.signal == 1, "after the check, the kernel reports signals");
+    answers = 0;
+    is_broken = 1;
+    check(__wrap_osVerifySystemEnvironment(0) == 0x45 && strstr(said, "0x45: 0 came"), "a silent card is reported");
+}
+
 int main(void)
 {
+
     test_text();
     test_memory();
+    test_signals();
     printf("driver layer: %d failures\n", failures);
     return failures != 0;
 }

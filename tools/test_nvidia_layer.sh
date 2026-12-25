@@ -6,5 +6,5 @@ LAYER="$(cd "$(dirname "$0")/.." && pwd)/drivers/nvidia"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 gcc -std=gnu11 -Wall -Werror -g -fsanitize=undefined -fno-sanitize-recover=undefined \
-    "$LAYER"/{test,text,memory}.c -o "$WORK/test"
+    "$LAYER"/{test,text,memory,check}.c -o "$WORK/test"
 "$WORK/test"

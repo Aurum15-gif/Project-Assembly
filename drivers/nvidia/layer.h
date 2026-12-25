@@ -17,4 +17,10 @@ void return_memory(void *memory);
 /* Say why the driver cannot go on, and halt. */
 void fail(const char *reason) __attribute__((noreturn));
 
+/* The card, for the check of its signals, and a step of the core's waiting for one. */
+void *signalling_card(void);
+void look_for_signal(void);
+/* Print as printf in C. */
+void say(const char *format, ...) __attribute__((format(printf, 1, 2)));
+
 #endif

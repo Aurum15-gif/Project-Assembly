@@ -120,7 +120,8 @@ card (`start.c`). The card's own processor runs most of NVIDIA's driver. That fi
 `nvidia-firmware-595-595.112.07`; Project Rust does not contain it. The core is told where the picture of the
 computer's firmware is, so that it stays. The start is one call, so everything else in the computer
 waits until it is done, once. The card then runs until the computer is turned off, which spares programs later
-starts. If the start fails, opening the file fails with `EIO`, the log says why, and the next program tries again.
+starts. During the start, the core asks the card for a signal and waits for it in short steps. The kernel would
+report it only after the call, so the driver looks for it itself in each step (`check.c`). If the start fails, opening the file fails with `EIO`, the log says why, and the next program tries again.
 
 A program maps memory of the card, or memory that the card shares with it, in two steps (`map.c`). The core says for an open
 file what it stands for, and `mmap` of that file then puts those pages into the program's page
@@ -142,7 +143,8 @@ ends. Pages of a mapped file are refused, because the file's contents can move.
 
 ## Tests
 
-`tools/test_nvidia_layer.sh` (in `make check-boot`) tests the layer's own printing and memory.
+`tools/test_nvidia_layer.sh` (in `make check-boot`) tests the layer's own printing and memory, and that a signal
+reaches the core during its check.
 `make busybox-test` loads the driver without a card, and a program uses its device file as
 NVIDIA's libraries do. No emulated card has the registers of NVIDIA's, so the core can only meet a
 real one on the target PC.

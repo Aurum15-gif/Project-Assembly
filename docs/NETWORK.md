@@ -22,8 +22,8 @@
 QEMU does not have this card. Its predecessor passes frames through the same kind
 of rings and has the same registers for that, so `make debian-test` uses it and
 tests that part. `make busybox-test` uses virtio. What the newer card needs in
-addition (`stop` and `prepare` in `realtek.rs`) was only tested against a model of
-the registers and **has never run on the target PC**.
+addition (`stop` and `prepare` in `realtek.rs`) was tested against a model of
+the registers. The target PC's card has started with it; whether data passes there **has not been tried**.
 
 These steps take the card from the firmware, turn off saving power on the bus,
 and set the sizes of its buffers. The registers are not documented by the maker;
