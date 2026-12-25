@@ -46,6 +46,11 @@ fn settings_that_are_written_to_memory() {
     // The signal at the end of the parent.
     calls! { machine;
         0 => PRCTL(1, 64);
+        EFAULT => PRCTL(59, 1, 0, 0, u64::MAX);
+        EINVAL => PRCTL(59, 0, 0, 0, 1);
+        EINVAL => PRCTL(59, 3);
+        0 => PRCTL(59, 1, 4096, 4096, 0);
+        0 => PRCTL(59, 0);
         EINVAL => PRCTL(1, 65);
         EFAULT => PRCTL(2, address + 1);
     }

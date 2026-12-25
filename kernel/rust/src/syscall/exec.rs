@@ -533,6 +533,7 @@ mod kernel {
         sigaltstack::reset();
         membarrier::reset();
         rseq::reset();
+        super::super::user_dispatch::reset();
         robust_list::kernel_user_set_robust_list(0, 24);
         set_tid_address::replace(0);
         arch_prctl::current_arch_prctl(arch_prctl::ARCH_SET_FS, 0);

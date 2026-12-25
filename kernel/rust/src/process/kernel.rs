@@ -10,6 +10,7 @@ use crate::syscall::arch_prctl::{read_base, write_base, Base};
 use crate::syscall::poll::Look;
 use crate::syscall::{crash_report, i386};
 use crate::syscall::seccomp::{self, Verdict};
+use crate::syscall::user_dispatch::{self, Fate};
 use crate::fs::ext4_user::save_in_background;
 use crate::irq_frame::IrqFrame;
 use crate::mm::user_memory::{kernel as memory, FileSet, Outcome, PAGE};
@@ -898,37 +899,49 @@ pub fn share_filter() {
     table().share_filter();
 }
 
-/// The running thread wants to make the system call in the frame. Its filter
-/// decides whether it may.
+/// The running thread wants to make the system call in the frame. It may have asked for
+/// a signal instead, and its filter decides whether it may.
 pub fn begin_call(frame: &mut IrqFrame) -> Next {
-    const SIGSYS: u32 = 31;
-    /// `SYS_SECCOMP`.
-    const CODE: i32 = 1;
+    /// `SYS_SECCOMP` and `SYS_USER_DISPATCH`.
+    const FILTERED: i32 = 1;
+    const WANTED: i32 = 2;
+    match user_dispatch::fate(frame.rip) {
+        Fate::Call => {}
+        Fate::Signal => return refuse_call(frame, WANTED, 0),
+        Fate::End(signal) => return end_at_call(frame, End { status: signal, alone: false }),
+    }
     let table = table();
     let filter = table.current().filter;
     if filter == 0 {
         return Next::Call;
     }
-    let end = match seccomp::kernel::judge(filter, frame) {
-        Verdict::Allow => return Next::Call,
+    match seccomp::kernel::judge(filter, frame) {
+        Verdict::Allow => Next::Call,
         Verdict::Return(result) => {
             frame.rax = result as u64;
-            return Next::Return;
+            Next::Return
         }
-        Verdict::Trap(detail) => {
-            let fault = Fault {
-                signal: SIGSYS, code: CODE, address: frame.rip, trap: 0, error: 0, page_address: 0,
-                call: Some([detail, frame.rax as u32]),
-            };
-            if let Some(next) = take_fault(frame, &fault) {
-                return next;
-            }
-            End { status: SIGSYS, alone: false }
-        }
-        Verdict::End { signal, alone } => End { status: signal, alone },
+        Verdict::Trap(detail) => refuse_call(frame, FILTERED, detail),
+        Verdict::End { signal, alone } => end_at_call(frame, End { status: signal, alone }),
+    }
+}
+
+/// Send `SIGSYS` instead of making the call in the frame.
+fn refuse_call(frame: &mut IrqFrame, code: i32, detail: u32) -> Next {
+    const SIGSYS: u32 = 31;
+    let fault = Fault {
+        signal: SIGSYS, code, address: frame.rip, trap: 0, error: 0, page_address: 0,
+        call: Some([detail, frame.rax as u32]),
     };
+    match take_fault(frame, &fault) {
+        Some(next) => next,
+        None => end_at_call(frame, End { status: SIGSYS, alone: false }),
+    }
+}
+
+fn end_at_call(frame: &mut IrqFrame, end: End) -> Next {
     frame.rdi = 128 + u64::from(end.status);
-    go_on(table, frame, Err(end), false)
+    go_on(table(), frame, Err(end), false)
 }
 
 /// Finish the system call `number` and choose who runs next. `ended` says
@@ -1743,6 +1756,7 @@ pub fn create(frame: &IrqFrame) -> i64 {
         core::ptr::copy_nonoverlapping(variables, kept.as_mut_ptr(), length);
         set_tid_address::replace(clear_tid);
         robust_list::kernel_user_set_robust_list(0, robust_list::ROBUST_LIST_HEAD_SIZE);
+        user_dispatch::reset();
         if thread {
             sigaltstack::reset();
             rseq::reset();

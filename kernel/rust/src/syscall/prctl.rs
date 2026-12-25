@@ -27,6 +27,8 @@ const GET_NO_NEW_PRIVS: u64 = 39;
 const SET_THP_DISABLE: u64 = 41;
 const GET_THP_DISABLE: u64 = 42;
 
+const SET_SYSCALL_USER_DISPATCH: u64 = 59;
+
 const SIGNAL_MAX: u64 = 64;
 const CAP_LAST_CAP: u64 = 40;
 const TIMER_SLACK_NS: u64 = 50_000;
@@ -109,6 +111,7 @@ impl Controls {
             GET_NO_NEW_PRIVS if arg == 0 && rest_zero => return has_no_new_privs() as i64,
             SET_THP_DISABLE if rest_zero => self.thp_disabled = arg != 0,
             GET_THP_DISABLE if arg == 0 && rest_zero => return self.thp_disabled as i64,
+            SET_SYSCALL_USER_DISPATCH => return super::user_dispatch::set(arg, frame.rdx, frame.r10, frame.r8),
             _ => return EINVAL,
         }
         0
