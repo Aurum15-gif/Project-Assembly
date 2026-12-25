@@ -5,8 +5,8 @@
 //! two user code slots hold the exact DPL3 descriptors the RPL3
 //! selectors name; TR must be the BSP TSS, marked busy, with RSP0 at the
 //! 16-byte-aligned `privilege_stack_top` and no I/O bitmap. IDTR must name
-//! the 256-gate `IDT_TABLE`, whose only user-callable entry is the DPL3
-//! vector-0x80 interrupt gate in the kernel code segment.
+//! the 256-gate `IDT_TABLE`, whose vector 0x80 is a DPL3 interrupt gate in the
+//! kernel code segment.
 
 pub const KERNEL_CS_SELECTOR: u16 = 0x08;
 /// The numbers for programs are those of Linux, which some programs know.

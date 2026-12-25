@@ -2,7 +2,7 @@
 //! cleared IF. The entry stub saves every GPR and restores the original frame
 //! on a resumable event, including the user handler's validated edits.
 
-use super::bsp_descriptors::{TLB_IPI_VECTOR, USER_SYSCALL_VECTOR};
+use super::bsp_descriptors::{BREAKPOINT_VECTOR, TLB_IPI_VECTOR, USER_SYSCALL_VECTOR};
 use crate::scheduler::IrqFrame;
 
 #[cfg(target_os = "none")]
@@ -56,7 +56,7 @@ fn resume(vector: u64, from_user: bool, events: &mut impl Events) -> bool {
         true
     } else if vector == USER_SYSCALL_VECTOR as u64 {
         events.user_call() == 0
-    } else if vector == 3 {
+    } else if vector == BREAKPOINT_VECTOR as u64 && !from_user {
         events.breakpoint();
         true
     } else if vector == 2 {
@@ -181,6 +181,9 @@ mod tests {
         assert!(m.calls.is_empty());
         assert!(resume(14, true, &mut m));
         assert_eq!(m.calls, [("user", 0)]);
+        // So does its breakpoint.
+        assert!(resume(3, true, &mut m));
+        assert_eq!(m.calls, [("user", 0), ("user", 0)]);
         // The handler refuses it.
         m.user_status = 1;
         assert!(!resume(14, true, &mut m));

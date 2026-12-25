@@ -1935,8 +1935,37 @@ extern "sysv64" fn use_own_gs() -> ! {
     end_thread()
 }
 
+static BREAKPOINTS: AtomicU64 = AtomicU64::new(0);
+
+/// A program has stopped at an `int3`. It goes on behind it.
+extern "sysv64" fn pass_breakpoint(signal: u64, info: *const i32, context: *const u64) {
+    // SAFETY: the kernel passes a `siginfo_t` and a `ucontext_t`, whose words 21 and 25
+    // are RIP and the number of the exception.
+    unsafe {
+        let info = core::slice::from_raw_parts(info, 6);
+        require(signal == 5 && info[..3] == [5, 0, 0x80] && info[4..] == [0, 0], 224);
+        let next = context.add(21).read() as *const u8;
+        require(next.sub(1).read() == 0xcc && context.add(25).read() == 3, 225);
+    }
+    BREAKPOINTS.fetch_add(1, SeqCst);
+}
+
+fn stop_here() {
+    // SAFETY: a handler comes back here, or the program ends.
+    unsafe { asm!("int3") };
+}
+
 /// What Wine needs for Windows programs.
 fn check_windows() -> ! {
+    require(status_of(|| {
+        stop_here();
+        exit(0)
+    }) == 5, 226);
+    let action = [pass_breakpoint as *const () as u64, SA_RESTORER | 4, restorer as *const () as u64, 0];
+    require(call(RT_SIGACTION, [5, action.as_ptr() as u64, 0, 8, 0, 0]) == 0, 227);
+    stop_here();
+    stop_here();
+    require(BREAKPOINTS.load(SeqCst) == 2, 228);
     static WORD: AtomicU64 = AtomicU64::new(11);
     const ANONYMOUS: u64 = 0x22;
     const FIXED: u64 = 0x10;

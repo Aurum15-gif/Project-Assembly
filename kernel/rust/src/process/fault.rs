@@ -10,6 +10,7 @@ pub const SIGSEGV: u32 = 11;
 
 const DIVIDE: u64 = 0;
 const DEBUG: u64 = 1;
+const BREAKPOINT: u64 = 3;
 const BOUND: u64 = 5;
 const INVALID_OPCODE: u64 = 6;
 const NO_SEGMENT: u64 = 11;
@@ -41,7 +42,7 @@ pub struct Fault {
 pub fn signal(vector: u64) -> Option<u32> {
     Some(match vector {
         DIVIDE | X87 | SIMD => SIGFPE,
-        DEBUG => SIGTRAP,
+        DEBUG | BREAKPOINT => SIGTRAP,
         INVALID_OPCODE => SIGILL,
         NO_SEGMENT | STACK | ALIGNMENT => SIGBUS,
         BOUND | PROTECTION | PAGE_FAULT => SIGSEGV,
@@ -126,7 +127,7 @@ mod tests {
     fn faults_of_the_kernel_or_the_machine_are_not_signals() {
         assert_eq!(fault(14, 2, 0x10, false), None); // Not a user access.
         assert_eq!(fault(14, 0xd, 0x10, false), None); // A reserved bit was set.
-        for vector in [2, 3, 7, 8, 10, 18, 0x80, 255] {
+        for vector in [2, 7, 8, 10, 18, 0x80, 255] {
             assert_eq!(fault(vector, 0, 0, false), None);
         }
     }
@@ -135,7 +136,7 @@ mod tests {
     fn other_exceptions_use_the_linux_signals_and_codes() {
         let at = 0x40_1000;
         for (vector, signal, code, address) in [
-            (0, SIGFPE, 1, at), (1, SIGTRAP, 2, at), (6, SIGILL, 2, at), (12, SIGBUS, 0x80, 0),
+            (0, SIGFPE, 1, at), (1, SIGTRAP, 2, at), (3, SIGTRAP, 0x80, 0), (6, SIGILL, 2, at), (12, SIGBUS, 0x80, 0),
             (13, SIGSEGV, 0x80, 0), (17, SIGBUS, 1, 0),
         ] {
             let fault = fault(vector, 0, 0xdead, false).unwrap();

@@ -34,6 +34,7 @@ An exception in a program becomes a signal (`process/fault.rs`):
 |---|---|---|
 | 0 (#DE) | `SIGFPE` | `FPE_INTDIV` |
 | 1 (#DB) | `SIGTRAP` | `TRAP_TRACE` |
+| 3 (#BP) | `SIGTRAP` | `SI_KERNEL` |
 | 5 (#BR), 13 (#GP) | `SIGSEGV` | `SI_KERNEL` |
 | 6 (#UD) | `SIGILL` | `ILL_ILLOPN` |
 | 11 (#NP), 12 (#SS) | `SIGBUS` | `SI_KERNEL` |
@@ -44,8 +45,7 @@ An exception in a program becomes a signal (`process/fault.rs`):
 A page fault that only means that a page has no memory yet is not an error, and `SIGBUS`
 stands for a page that cannot be provided. A handler finds the address, the vector, the
 error code and CR2 in its `siginfo_t` and context, and the instruction runs again when
-it returns. Without a handler the process ends. `INT3` in a program gives `SIGSEGV`,
-because gate 3 is closed to it.
+it returns, except `INT3`, after which the program goes on. Without a handler the process ends.
 
 ## Errors that stop the computer
 
