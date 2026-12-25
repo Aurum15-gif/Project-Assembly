@@ -147,6 +147,10 @@ test $code -eq 0 || { echo "process handle check $code failed"; exit 104; }
 test -S /check.sock && /bin/busybox rm /check.sock && test ! -e /check.sock || exit 66
 # The timer interrupts programs that make no system calls.
 /tests/thread turns || exit 60
+/tests/thread Time
+result=$?
+test $result -eq 0 || { echo "The kernel's library failed with $result."; exit 159; }
+/bin/busybox grep -q '^[^ ]* r-xs .*\[vdso\]$' /proc/self/maps || { /bin/busybox cat /proc/self/maps; exit 159; }
 /tests/thread Windows
 code=$?
 test $code -eq 0 || { echo "check for Windows programs $code failed"; exit 153; }

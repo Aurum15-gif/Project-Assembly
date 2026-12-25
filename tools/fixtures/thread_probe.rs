@@ -1049,6 +1049,89 @@ fn check_time_limits() {
     require(call(READ, [one, room, 1, 0, 0, 0]) == 1, 211);
 }
 
+/// The value of this kind that the kernel gave the program at its start.
+///
+/// # Safety
+/// `stack` is the stack as it was then.
+unsafe fn start_value(stack: *const u64, wanted: u64) -> u64 {
+    // SAFETY: the arguments and the environment end with a zero, and the values with kind zero.
+    unsafe {
+        let mut at = stack.add(stack.read() as usize + 2);
+        while at.read() != 0 {
+            at = at.add(1);
+        }
+        at = at.add(1);
+        while at.read() != 0 {
+            if at.read() == wanted {
+                return at.add(1).read();
+            }
+            at = at.add(2);
+        }
+    }
+    0
+}
+
+/// The library that the kernel gives every program tells the time as the system calls do.
+fn check_library(stack: *const u64) -> ! {
+    const CLOCK_SETTIME: u64 = 227;
+    const REALTIME: u64 = 0;
+    // SAFETY: this is the stack from the start.
+    let library = unsafe { start_value(stack, 33) };
+    require(library != 0 && library % 4096 == 0, 240);
+    // SAFETY: the library is mapped, and its own tables lead to the function.
+    let function = unsafe {
+        let word = |at: u64| ((library + at) as *const u64).read_unaligned();
+        require(word(0) as u32 == u32::from_le_bytes(*b"\x7fELF"), 241);
+        let value = |wanted: u64| {
+            let mut at = word(64 + 56 + 8);
+            while word(at) != wanted {
+                require(word(at) != 0, 242);
+                at += 16;
+            }
+            word(at + 8)
+        };
+        let (names, symbols) = (value(5), value(6));
+        let found = (1..4).map(|index| symbols + index * 24).find(|&symbol| {
+            let name = library + names + (word(symbol) & 0xffff_ffff);
+            core::ffi::CStr::from_ptr(name as *const _) == c"__vdso_clock_gettime"
+        });
+        require(found.is_some(), 243);
+        library + word(found.unwrap_or(0) + 8)
+    };
+    let seconds = |time: [u64; 2]| time[0] * 1_000_000_000 + time[1];
+    let told = |clock: u64| {
+        let mut time = [0u64; 2];
+        // SAFETY: the function takes these, and wrote behind the compiler's back.
+        unsafe {
+            let function: extern "sysv64" fn(u64, *mut u64) -> i64 = core::mem::transmute(function);
+            require(function(clock, time.as_mut_ptr()) == 0, 244);
+            seconds((&raw const time).read_volatile())
+        }
+    };
+    let asked = |clock: u64| {
+        let mut time = [0u64; 2];
+        require(call(CLOCK_GETTIME, [clock, time.as_mut_ptr() as u64, 0, 0, 0, 0]) == 0, 245);
+        // SAFETY: as above.
+        seconds(unsafe { (&raw const time).read_volatile() })
+    };
+    let agrees = |clock: u64| {
+        let [before, middle, after] = [asked(clock), told(clock), asked(clock)];
+        require(before <= middle && middle <= after, 246);
+    };
+    (0..8).for_each(agrees);
+    // A new time of day is there at once.
+    let old = asked(REALTIME);
+    for hours in [5, 0] {
+        let new = [old / 1_000_000_000 + hours * 3600, 0];
+        require(call(CLOCK_SETTIME, [REALTIME, new.as_ptr() as u64, 0, 0, 0, 0]) == 0, 247);
+        agrees(REALTIME);
+        require(told(REALTIME) / 1_000_000_000 - new[0] < 60, 248);
+    }
+    // Nobody can change what all programs use.
+    require(call(MPROTECT, [library, 0x2000, 3, 0, 0, 0]) == -13, 249);
+    exit(0)
+}
+
 const SUMMED: usize = 0x2000;
 
 /// Read all from a file or socket. Returns how much it was, and its sum.
@@ -2464,6 +2547,7 @@ extern "sysv64" fn run(stack: *const u64) -> ! {
         b'S' => check_semaphores(),
         b'M' => check_shared_memory(),
         b'F' => follow_files(),
+        b'T' => check_library(stack),
         b'r' => check_restrictions(),
         b'v' => check_directories(),
         b'W' => check_windows(),

@@ -67,7 +67,7 @@ differ, which takes some tens of nanoseconds.
 A handler of a signal finds the `sigframe` or `rt_sigframe` of the 80386
 (`process/narrow_frame.rs`). Filters for system calls see the numbers and the architecture of such a program.
 
-Missing: system calls through a vDSO or `SYSENTER`, which C libraries do not need; calls for users with 16-bit
+Missing: system calls through a vDSO or `SYSENTER` in 32-bit programs, which C libraries do not need; calls for users with 16-bit
 numbers; `modify_ldt`; directories read with the old `getdents`; the sound, controller and graphics
 devices, whose requests contain addresses; tracing such a program with `ptrace`.
 
@@ -224,7 +224,14 @@ pages take up memory.
 
 The same as on Linux: arguments, environment and the auxiliary vector, below them the
 texts and 16 random bytes. `AT_ENTRY` is the entry of the program and `AT_BASE` the
-place of the interpreter. There is no vDSO (`AT_SYSINFO_EHDR`) and no `AT_MINSIGSTKSZ`.
+place of the interpreter. There is no `AT_MINSIGSTKSZ`.
+
+`AT_SYSINFO_EHDR` leads to a small library of the kernel's ("vDSO", `syscall/vdso.rs`), with
+which the C library finds out the time without a system call: `clock_gettime`,
+`gettimeofday` and `time`. It is one file in memory that all programs have mapped, two pages with
+the code and with what the processor's clock means, and the kernel changes the second page when
+somebody sets the time. The processor time of a process or thread is still a system call. The first
+program, which `execve` did not start, and 32-bit programs have no such library, and get zero.
 
 ## Memory of a program
 

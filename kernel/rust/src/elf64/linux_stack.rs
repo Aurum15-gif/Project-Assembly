@@ -5,7 +5,7 @@
 //! The layout follows Linux's `create_elf_tables`: a NULL word at the top,
 //! then the `AT_EXECFN`, envp and argv strings below it; under a 16-byte
 //! boundary the "x86_64" `AT_PLATFORM` string and the 16 `AT_RANDOM` bytes;
-//! finally argc, argv[], NULL, envp[], NULL and 19 auxv pairs ending in
+//! finally argc, argv[], NULL, envp[], NULL and 20 auxv pairs ending in
 //! `AT_NULL` at a 16-byte-aligned RSP. At least one page of the stack must
 //! stay free for the process.
 //!
@@ -35,7 +35,7 @@ pub const PROCESS_STACK_PAGE_COUNT: u64 = 64;
 pub const EXEC_MAX_STRINGS: u32 = 64;
 /// argv and envp strings may use at most a quarter of the stack.
 pub const EXEC_MAX_STRING_BYTES: u64 = PROCESS_STACK_PAGE_COUNT * PAGE_SIZE / 4;
-pub const EXEC_AUXV_PAIRS: u64 = 19;
+pub const EXEC_AUXV_PAIRS: u64 = 20;
 const PLATFORM: [u8; 7] = *b"x86_64\0";
 const PLATFORM_32: [u8; 7] = *b"i686\0\0\0";
 const CLOCK_TICKS: u64 = 100;
@@ -59,6 +59,7 @@ const AT_SECURE: u64 = 23;
 const AT_RANDOM: u64 = 25;
 const AT_HWCAP2: u64 = 26;
 const AT_EXECFN: u64 = 31;
+const AT_SYSINFO_EHDR: u64 = 33;
 
 /// `ELF64_EXEC_ARGS`. Strings are kernel pointers to NUL-terminated bytes.
 #[repr(C)]
@@ -77,6 +78,8 @@ pub struct ExecArgs {
     pub phnum: u64,
     pub interp_base: u64,
     pub hwcap: u64,
+    /// Where the kernel's library is, or zero without it.
+    pub vdso: u64,
     pub uid: u32,
     pub euid: u32,
     pub gid: u32,
@@ -84,7 +87,7 @@ pub struct ExecArgs {
     pub random: [u8; 16],
 }
 
-const _: () = assert!(core::mem::size_of::<ExecArgs>() == 112);
+const _: () = assert!(core::mem::size_of::<ExecArgs>() == 120);
 
 impl ExecArgs {
     /// The size of a word of the program.
@@ -304,9 +307,10 @@ unsafe fn write_frame(args: &ExecArgs, frame: &Layout, delta: u64) -> Result<u64
             (AT_HWCAP2, 0),
             (AT_EXECFN, execfn),
             (AT_PLATFORM, frame.platform),
+            (AT_SYSINFO_EHDR, args.vdso),
             (AT_NULL, 0),
         ];
-        const _: () = assert!(19 == EXEC_AUXV_PAIRS);
+        const _: () = assert!(20 == EXEC_AUXV_PAIRS);
         for (key, value) in auxv {
             writer.push(key);
             writer.push(value);
@@ -600,6 +604,7 @@ mod tests {
             phnum: 4,
             interp_base: 0x10_0000_0000,
             hwcap: 0x178B_FBFF,
+            vdso: 0x7FFE_0000,
             uid: 1,
             euid: 2,
             gid: 3,
@@ -644,12 +649,13 @@ mod tests {
         assert_eq!(c_string(&stack, read(&stack, rsp + 32)), "HOME=/");
         assert_eq!(c_string(&stack, read(&stack, rsp + 40)), "TERM=linux");
         assert_eq!(read(&stack, rsp + 48), 0);
-        let auxv: Vec<(u64, u64)> = (0..19).map(|i| (read(&stack, rsp + 56 + i * 16), read(&stack, rsp + 64 + i * 16))).collect();
+        let auxv: Vec<(u64, u64)> = (0..20).map(|i| (read(&stack, rsp + 56 + i * 16), read(&stack, rsp + 64 + i * 16))).collect();
         let keys: Vec<u64> = auxv.iter().map(|pair| pair.0).collect();
-        assert_eq!(keys, [16, 6, 17, 3, 4, 5, 7, 8, 9, 11, 12, 13, 14, 23, 25, 26, 31, 15, 0]);
+        assert_eq!(keys, [16, 6, 17, 3, 4, 5, 7, 8, 9, 11, 12, 13, 14, 23, 25, 26, 31, 15, 33, 0]);
         let value = |key| auxv.iter().find(|pair| pair.0 == key).unwrap().1;
         assert_eq!((value(AT_PHDR), value(AT_PHNUM), value(AT_BASE), value(AT_ENTRY)), (0x40_0040, 4, 0x10_0000_0000, 0x40_1000));
         assert_eq!((value(AT_UID), value(AT_EUID), value(AT_GID), value(AT_EGID)), (1, 2, 3, 4));
+        assert_eq!(value(AT_SYSINFO_EHDR), 0x7FFE_0000);
         assert_eq!((value(AT_PAGESZ), value(AT_CLKTCK), value(AT_PHENT)), (4096, 100, 56));
         assert_eq!(c_string(&stack, value(AT_PLATFORM)), "x86_64");
         assert_eq!(c_string(&stack, value(AT_EXECFN)), "/sbin/init");
@@ -658,7 +664,7 @@ mod tests {
         // The top word stays NULL and AT_EXECFN ends just below it.
         assert_eq!(read(&stack, BASE + PAGES * PAGE_SIZE - 8), 0);
         assert_eq!(value(AT_EXECFN) + 11, BASE + PAGES * PAGE_SIZE - 8);
-        assert!(rsp + 56 + 19 * 16 <= value(AT_RANDOM));
+        assert!(rsp + 56 + 20 * 16 <= value(AT_RANDOM));
         assert!(!platform.locked);
     }
 
