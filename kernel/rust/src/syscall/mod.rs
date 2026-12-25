@@ -85,6 +85,7 @@ pub mod drm;
 pub mod sound;
 mod packet_filter;
 pub mod seccomp;
+pub mod user_dispatch;
 #[cfg(target_os = "none")]
 pub mod crash_report;
 mod route;

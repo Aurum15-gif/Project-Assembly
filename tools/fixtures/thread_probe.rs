@@ -1803,6 +1803,62 @@ extern "sysv64" fn answer_call(signal: u64, info: *const i32, context: *mut u64)
     }
 }
 
+/// Whether the kernel makes the calls of a program that asked for signals instead, if it is
+/// zero. If it is one, they become signals.
+static SELECTOR: AtomicU64 = AtomicU64::new(0);
+
+/// As `answer_call`, for a program that wants this signal.
+extern "sysv64" fn answer_own_call(signal: u64, info: *const i32, context: *mut u64) {
+    // The calls of the handler are for the kernel.
+    SELECTOR.store(0, SeqCst);
+    // SAFETY: as above.
+    unsafe {
+        let info = core::slice::from_raw_parts(info, 8);
+        require(signal == 31 && info[..3] == [31, 0, 2], 224);
+        require(info[6] == SCHED_YIELD as i32 && context.add(18).read() == SCHED_YIELD, 225);
+        context.add(18).write(4343);
+    }
+}
+
+/// Get the calls outside a range of addresses as signals.
+fn catch_own_calls(length: u64) {
+    const SYSCALL_USER_DISPATCH: u64 = 59;
+    let start = u64::from(length != 0);
+    require(call(PRCTL, [SYSCALL_USER_DISPATCH, 1, start, length, SELECTOR.as_ptr() as u64, 0]) == 0, 226);
+}
+
+/// What Wine does for Windows programs that make the system calls of Windows.
+fn check_own_calls() -> ! {
+    let action = [answer_own_call as *const () as u64, SA_RESTORER | 4, restorer as *const () as u64, 0];
+    require(call(RT_SIGACTION, [31, action.as_ptr() as u64, 0, 8, 0, 0]) == 0, 226);
+    let own = number(GETPID);
+    catch_own_calls(1 << 46);
+    SELECTOR.store(1, SeqCst);
+    require(number(GETPID) == own, 227);
+    SELECTOR.store(0, SeqCst);
+    catch_own_calls(0);
+    require(number(GETPID) == own, 227);
+    for _ in 0..3 {
+        SELECTOR.store(1, SeqCst);
+        require(number(SCHED_YIELD) == 4343, 228);
+    }
+    // A new process starts without it.
+    let child = status_of(|| {
+        SELECTOR.store(1, SeqCst);
+        require(number(SCHED_YIELD) == 0, 229);
+        exit(0)
+    });
+    require(child == 0, 229);
+    let confused = status_of(|| {
+        catch_own_calls(0);
+        SELECTOR.store(2, SeqCst);
+        number(GETPID);
+        exit(0)
+    });
+    require(confused == 31, 230);
+    exit(0)
+}
+
 extern "sysv64" fn call_at_gate() -> ! {
     futex(&GATE, WAIT, 0, [0; 3]);
     require(call(GETPPID, [0; 6]) == -7, 205);
@@ -1893,6 +1949,7 @@ fn check_restrictions() -> ! {
     const EVERY_THREAD: u64 = 1;
     const NO_NEW_PRIVS: u64 = 38;
     const GET_MODE: u64 = 21;
+    require(status_of(|| check_own_calls()) == 0, 231);
     // An ordinary user first has to do without programs that give more rights.
     let ordinary = status_of(|| {
         require(call(SETUID, [1000, 0, 0, 0, 0, 0]) == 0, 206);

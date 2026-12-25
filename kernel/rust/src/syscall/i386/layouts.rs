@@ -122,7 +122,7 @@ pub fn signal_information(wide: &[u32; 32]) -> [u32; 32] {
     let is_fault = matches!(signal, 4 | 5 | 7 | 8 | 11) && (code as i32) > 0;
     let [one, two, three, four] = match signal {
         _ if is_fault => [one, 0, 0, 0],
-        SIGSYS if code == 1 => [one, three, four, 0],
+        SIGSYS if matches!(code, 1 | 2) => [one, three, four, 0],
         _ => [one, two, three, four],
     };
     let mut narrow = [0; 32];

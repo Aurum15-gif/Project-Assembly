@@ -104,7 +104,9 @@ process. New threads, child processes and programs that it starts keep the filte
 and a filter can be put on all threads at once. Without `CAP_SYS_ADMIN` a program first
 has to set no-new-privileges. All programs together can have 64 filters with 32,768
 steps. Filters cannot pass a call to another program (`SECCOMP_RET_USER_NOTIF`) or to a
-debugger, and nothing is logged.
+debugger, and nothing is logged. With `prctl(PR_SET_SYSCALL_USER_DISPATCH)`
+(`syscall/user_dispatch.rs`) a program gets the calls of its own code as `SIGSYS`, which Wine uses for Windows
+programs that make the system calls of Windows themselves.
 
 A program that a processor exception ends is named on the serial port, with the place in
 its file, the address it used and the number of free pages.
