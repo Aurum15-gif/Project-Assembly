@@ -8,11 +8,13 @@ SNAPSHOT=https://snapshot.debian.org/archive/debian/20250115T000000Z/
 # Discord's small program for Linux, which fetches the newest version of the large one.
 DISCORD=https://stable.dl2.discordapp.net/distro/app/stable/linux/x64/1.0.177/Discord.tar.gz
 DISCORD_SHA256=25b8b59c2dfd1acd04282ae5bcebfe6ef3adb626126f06e5ac7f90ffbb5c6d74
+# The newest version of Steam's client, which has no address of its own for older ones.
+STEAM=https://client-update.steamstatic.com
 if [[ "$EUID" != 0 ]]; then
     echo 'Run sudo make debian-fixture (root is required to preserve Debian file ownership).' >&2
     exit 1
 fi
-for tool in mmdebstrap mkfs.ext4 debugfs chroot truncate curl setpriv; do
+for tool in mmdebstrap mkfs.ext4 debugfs chroot truncate curl setpriv unzip; do
     command -v "$tool" >/dev/null || { echo "Missing $tool" >&2; exit 1; }
 done
 if [[ -L "$CACHE" || ( -e "$CACHE" && ! -d "$CACHE" ) ]]; then
@@ -31,7 +33,7 @@ CONTENT="$WORK/root"
 FROM="[check-valid-until=no signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] $SNAPSHOT"
 export SOURCE_DATE_EPOCH=1736899200
 mmdebstrap --mode=root --architectures=amd64,i386 --variant=minbase \
-    --include=sysvinit-core,login,passwd,util-linux,libpam-modules,udev,weston,mesa-vulkan-drivers,vulkan-tools,firefox-esr,chromium,bubblewrap,alsa-utils,dbus-daemon,pipewire,pipewire-pulse,wireplumber,libpulse0,libatomic1,libnotify4,libsecret-1-0,curl,ca-certificates,openssl,sqlite3:i386 \
+    --include=sysvinit-core,login,passwd,util-linux,libpam-modules,udev,weston,xwayland,mesa-vulkan-drivers,vulkan-tools,firefox-esr,chromium,bubblewrap,alsa-utils,dbus-daemon,pipewire,pipewire-pulse,wireplumber,libpulse0,libatomic1,libnotify4,libsecret-1-0,curl,ca-certificates,openssl,sqlite3:i386 \
     --aptopt='Acquire::Check-Valid-Until "false"' \
     --setup-hook='printf "Package: src:mesa src:libdrm\nPin: release n=bookworm-backports\nPin-Priority: 500\n" > "$1/etc/apt/preferences.d/mesa"' \
     bookworm "$CONTENT" "deb $FROM bookworm main" "deb $FROM bookworm-backports main"
@@ -211,6 +213,8 @@ CHROMIUM
 # itself. Debian's service for devices lets these two groups use them.
 cat > "$CONTENT/etc/window" <<'WINDOW'
 install -d -m 700 -o stage7 -g stage7 /run/window
+# The server for X programs has its socket there.
+install -d -m 1777 /tmp/.X11-unix
 # WirePlumber asks systemd's library for the sessions, which looks for these.
 mkdir -p /run/systemd/seats /run/systemd/sessions /run/systemd/users /run/systemd/machines
 exec runuser -u stage7 -- /bin/sh /etc/window-user > /run/window-log 2>&1
@@ -264,7 +268,7 @@ perl -e 'open(my $keyboard, "<", "/dev/input/event0") or die $!;
 export PATH=/usr/bin:/bin HOME=/home/stage7
 cd
 export XDG_RUNTIME_DIR=/run/window WAYLAND_DISPLAY=wayland-1 LIBSEAT_BACKEND=builtin SEATD_VTBOUND=0
-weston --backend=drm-backend.so --use-pixman --shell=kiosk-shell.so --socket=$WAYLAND_DISPLAY &
+weston --backend=drm-backend.so --use-pixman --shell=kiosk-shell.so --xwayland --socket=$WAYLAND_DISPLAY &
 for second in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
     test -S $XDG_RUNTIME_DIR/$WAYLAND_DISPLAY && break
     sleep 1
@@ -348,6 +352,28 @@ cat /tmp/discord-pages
 tail -n 60 /tmp/discord-log
 exit 1
 DISCORD
+# Steam starts in place of Discord, as an X program. The browser that shows its window runs in
+# a container of Steam's own. Its list of pages tells when Steam asks who wants to sign in.
+cat > "$CONTENT/etc/steam-check" <<'STEAM'
+cd
+for name in /proc/[0-9]*/comm; do
+    process=${name#/proc/}
+    grep -qsx 'Discord.*\|firefox.*' $name && kill ${process%/comm} 2> /dev/null
+done
+export XDG_RUNTIME_DIR=/run/window DISPLAY=:0 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/window/bus
+Steam/steam.sh -noverifyfiles -cef-enable-debugging > /tmp/steam-log 2>&1 &
+end=$(($(date +%s) + $1))
+while test $(date +%s) -lt $end; do
+    curl -s -m 5 http://127.0.0.1:8080/json/list > /tmp/steam-pages
+    grep -q '"title": "Sign in to Steam"' /tmp/steam-pages && exit
+    sleep 1
+done
+echo "Steam does not ask who wants to sign in"
+cat /tmp/steam-pages
+tail -n 60 /tmp/steam-log
+tail -n 30 Steam/logs/webhelper*.txt
+exit 1
+STEAM
 chroot "$CONTENT" /usr/sbin/useradd -m -s /bin/sh -G video,render,input,audio stage7
 # Disposable local QEMU-only account; no network or host credentials.
 printf 'stage7:rust-test\n' | chroot "$CONTENT" /usr/sbin/chpasswd
@@ -363,11 +389,39 @@ chown -R nobody: "$FETCHED"
 test -x "$(echo "$FETCHED"/home/.config/discord/app-*/Discord)"
 cp -a "$FETCHED/home/.config" "$CONTENT/home/stage7/"
 chown -R --reference="$CONTENT/home/stage7" "$CONTENT/home/stage7/.config"
+# Steam's client consists of a list with checksums and many packages. Two of them have a
+# small program that gets the others and unpacks them.
+curl -fsSL --retry 3 "$STEAM/steam_client_steamrt64" -o "$FETCHED/steam-list"
+mkdir -p "$FETCHED/packages" "$FETCHED/home/Steam"
+awk -F'"' '$2 == "file" { file = $4 } $2 == "sha2" { print $4 "  " file }' "$FETCHED/steam-list" \
+    | grep -E '  steam_(steamrt_)?steamrt64\.zip\.[0-9a-f]+$' > "$FETCHED/steam-sums"
+test "$(wc -l < "$FETCHED/steam-sums")" = 2
+while read -r _ package; do
+    curl -fsSL --retry 3 "$STEAM/$package" -o "$FETCHED/packages/$package"
+done < "$FETCHED/steam-sums"
+(cd "$FETCHED/packages" && sha256sum --check --quiet "$FETCHED/steam-sums")
+for package in "$FETCHED"/packages/*; do unzip -q -o "$package" -d "$FETCHED/home/Steam"; done
+chmod 755 "$FETCHED/home/Steam/steam.sh" "$FETCHED/home/Steam/steamrt64/steam"
+chown -R nobody: "$FETCHED/home"
+# Without a screen it ends with an error, but only after it has unpacked everything.
+(cd "$FETCHED/home" && setpriv --reuid=nobody --regid=nogroup --clear-groups env -i PATH=/usr/bin:/bin \
+    HOME="$FETCHED/home" timeout 600 Steam/steamrt64/steam > "$FETCHED/steam-log" 2>&1) || true
+if ! grep -q 'Verification complete' "$FETCHED/home/Steam/logs/bootstrap_log.txt" \
+    || [[ ! -e "$FETCHED/home/Steam/package/steam_client_steamrt64.installed" ]]; then
+    echo 'Steam did not install itself.' >&2
+    tail -n 40 "$FETCHED/steam-log" "$FETCHED/home/Steam/logs/bootstrap_log.txt" >&2
+    exit 1
+fi
+rm -rf "$FETCHED"/home/Steam/{package/*.zip*,logs,ubuntu12_32/steam-runtime.old}
+# The test does not wait for a newer version.
+echo 'BootStrapperInhibitAll=enable' > "$FETCHED/home/Steam/steam.cfg"
+mv "$FETCHED/home/Steam" "$CONTENT/home/stage7/"
+chown -R --reference="$CONTENT/home/stage7" "$CONTENT/home/stage7/Steam"
 ln -s sbin/init "$CONTENT/init"
 printf 'Hello from the Project Rust ext4 test image.\n' > "$CONTENT/hello.txt"
 chmod 0644 "$CONTENT/hello.txt"
 # Fixed package archive, geometry, UUID and hash seed; not a byte-identical image.
-truncate -s 3G "$WORK/debian.img"
+truncate -s 6G "$WORK/debian.img"
 E2FSPROGS_FAKE_TIME="$SOURCE_DATE_EPOCH" mkfs.ext4 -q -F -b 4096 \
     -L PA-STAGE7 -U 5041534d-0000-4000-8000-000000000007 \
     -E hash_seed=5041534d-0000-4000-8000-000000000008,root_owner=0:0 \

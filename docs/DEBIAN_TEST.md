@@ -1,8 +1,8 @@
 # The Debian test
 
-Build on an amd64 Debian/Ubuntu host with mmdebstrap, e2fsprogs, standard coreutils, the
+Build on an amd64 Debian/Ubuntu host with mmdebstrap, unzip, e2fsprogs, standard coreutils, the
 repository toolchain, curl, QEMU and OVMF. Access to the Debian snapshot archive and to
-Discord's download servers is required, and so are the packages of `BOOTSTRAP_INCLUDE_GRAPHICS=1` ([GRAPHICS.md](GRAPHICS.md)).
+the download servers of Discord and Steam is required, and so are the packages of `BOOTSTRAP_INCLUDE_GRAPHICS=1` ([GRAPHICS.md](GRAPHICS.md)).
 Run from the repository root:
 
 ```sh
@@ -14,7 +14,7 @@ The fixture is cached at `.debian-fixture/nvme-ext4-debian.img` outside `build/`
 native builds replace transactionally. `make clean` removes build outputs, not this
 fixture; remove the cache separately when desired.
 
-The 3 GiB ext4 fixture uses Debian bookworm amd64 minbase at archive snapshot
+The 6 GiB ext4 fixture uses Debian bookworm amd64 minbase at archive snapshot
 20250115T000000Z, with stock sysvinit, getty, login, shell, udev, weston, Firefox ESR,
 PipeWire, WirePlumber and alsa-utils binaries. Mesa is newer, from bookworm-backports of the same
 snapshot. Only the fixture configuration is changed: /init points to /sbin/init, inittab
@@ -30,7 +30,8 @@ place. `/etc/resolv.conf` leads to `/proc/net/pnp`, where the kernel names the n
 servers. The image pins the package source and filesystem geometry/IDs, but password
 salt and host-tool-generated metadata are not byte-reproducible. Do not deploy this
 fixture as a real system. The image also has Discord's own program for Linux: a small one
-with a fixed checksum, which has fetched the newest version of the large one. QEMU's network card (RTL8139C+) is connected to QEMU's own
+with a fixed checksum, which has fetched the newest version of the large one. The newest version of Steam's client
+is there too. It installed itself while the image was made, and does not look for updates. QEMU's network card (RTL8139C+) is connected to QEMU's own
 small network; nothing can reach the guest from outside.
 
 The harness copies the disk and firmware variable store before booting; it never
@@ -82,6 +83,14 @@ Then the screen must have the many colors of that page's painted background, or 
 ends with NO_LOGIN_SCREEN. Discord needs its servers for this, so the harness first asks
 `discord.com` itself. If there is no answer, it says so and leaves this part out. If a
 change of Discord's page ever stops this part, compare with an ordinary Linux.
+
+Then `/etc/steam-check` ends Discord and starts Steam, which is an X program: the compositor
+starts Xwayland for it. Within three minutes the browser that Steam runs in its own container
+must have the page "Sign in to Steam", and the screen must show the blue button of that window.
+If not, the test ends with NO_SIGN_IN, shows what Steam and its browser said, and keeps the
+picture beside the serial log. Steam gives up on its browser if the computer is very
+slow, so without a real processor (KVM) the harness says so and leaves this part out.
+Nobody signs in.
 
 Kernel READY alone, a timeout, a failed login, or a missing fixture
 fails. Serial and QEMU stderr are retained in build/debian-test.*.log.

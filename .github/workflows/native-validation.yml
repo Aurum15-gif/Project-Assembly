@@ -240,7 +240,7 @@ jobs:
           retention-days: 1
 
   desktop:
-    name: Use Debian, its desktop and Firefox
+    name: Use Debian, its desktop, Firefox and Steam
     needs: build
     if: needs.build.outputs.boot == 'true'
     runs-on: ubuntu-24.04
@@ -321,6 +321,7 @@ jobs:
           path: |
             build/debian-test.serial.log
             build/debian-test.qemu.stderr.log
+            build/debian-test.serial.screen.ppm
             build/debian-graphics.*.log
             build/debian-vulkan.*.log
           if-no-files-found: ignore

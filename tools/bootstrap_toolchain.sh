@@ -35,7 +35,7 @@ if [[ "${BOOTSTRAP_IGNORE_INSTALLED:-0}" != 1 ]] \
     && command -v debugfs >/dev/null 2>&1 \
     && command -v e2fsck >/dev/null 2>&1 \
     && { [[ "$INCLUDE_GRAPHICS" != 1 ]] || command -v Xvfb >/dev/null 2>&1; } \
-    && { [[ "$INCLUDE_DEBIAN_FIXTURE" != 1 ]] || { command -v mmdebstrap >/dev/null 2>&1 && [[ -r /usr/share/keyrings/debian-archive-keyring.gpg ]]; }; } \
+    && { [[ "$INCLUDE_DEBIAN_FIXTURE" != 1 ]] || { command -v mmdebstrap >/dev/null 2>&1 && command -v unzip >/dev/null 2>&1 && [[ -r /usr/share/keyrings/debian-archive-keyring.gpg ]]; }; } \
     && PYTHONDONTWRITEBYTECODE=1 python3 "$ROOT/tools/check_environment.py" --require-build --require-vm >/dev/null 2>&1; then
     printf 'Project Rust toolchain is already installed; no changes made.\n'
     exit 0
@@ -48,7 +48,7 @@ fi
 
 PACKAGES=(make qemu-system-x86 ovmf python3 e2fsprogs)
 if [[ "$INCLUDE_DEBIAN_FIXTURE" == 1 ]]; then
-    PACKAGES+=(mmdebstrap debian-archive-keyring)
+    PACKAGES+=(mmdebstrap debian-archive-keyring unzip)
 fi
 # The BusyBox test's graphics card draws in a window on a virtual screen.
 if [[ "$INCLUDE_GRAPHICS" == 1 ]]; then
