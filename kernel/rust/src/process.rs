@@ -163,8 +163,6 @@ pub struct Process {
     /// threads of a process share the second one.
     pub registers: u64,
     pub variables: u64,
-    /// Another frame of the process, for the rest of its descriptor table.
-    pub descriptors: u64,
     /// A frame with the `Records` of the process's memory. Zero until needed.
     pub records: u64,
     /// The processor time when the thread began.
@@ -290,7 +288,7 @@ impl Process {
         state: State::Free, awaited: Awaited::Anything, time: 0, used: 0, used_by_all: 0, used_by_children: 0,
         schedule: Schedule { policy: 0, priority: 0, nice: 0, resets: false },
         lent: 0, limits: Limits { nice: [0; 2], priority: [0; 2] }, pid: 0, thread: 0, leader: 0, parent: 0, group: 0, session: 0, space: 0, group_space: 0, session_space: 0, root: 0, registers: 0,
-        variables: 0, descriptors: 0, records: 0, started: 0, directory: 0, top: 0, view: 0, own: Signals::NONE, shared: Signals::NONE,
+        variables: 0, records: 0, started: 0, directory: 0, top: 0, view: 0, own: Signals::NONE, shared: Signals::NONE,
         exit_signal: 0, blocked: 0, real_user: 0, saved_user: 0, forgets_children: false,
         namespaces: Namespaces::FIRST,
         serial: 0, filter: 0, no_new_privs: false, parent_signal: 0, takes_orphans: false, expendable: [0; 2], tracer: 0, held: Held::No,
@@ -1317,7 +1315,7 @@ mod tests {
         let mut table = table();
         // The directory of process 2 in `/proc` is the root of the first one.
         let row = crate::syscall::proc_files::child(crate::syscall::proc_files::TOP, b"1").unwrap();
-        table.current_mut().unwrap().top = Place::System(row + (1 << 10)).word();
+        table.current_mut().unwrap().top = Place::System(row + (1 << 12)).word();
         assert_eq!(table.add_child(Process::NONE), Some(3));
     }
 

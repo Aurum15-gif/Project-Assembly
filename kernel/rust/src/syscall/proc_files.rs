@@ -7,14 +7,15 @@
 
 use super::system_files::{Body, Line, Name, Text, NAME_BYTES};
 
-const THIS: usize = 1 << 31;
+const THIS: usize = 1 << 33;
 /// Below `task`, where a number stands for one thread.
-const ONE_THREAD: usize = 1 << 30;
-const PLACE_SHIFT: usize = 25;
-const THREAD_SHIFT: usize = 10;
+const ONE_THREAD: usize = 1 << 32;
+const PLACE_SHIFT: usize = 27;
+const THREAD_SHIFT: usize = 12;
 const DESCRIPTORS: usize = 1 << THREAD_SHIFT;
 const THREADS: usize = 1 << (PLACE_SHIFT - THREAD_SHIFT);
 const _: () = assert!(super::fd_table::NOFILE_LIMIT <= DESCRIPTORS && COMMON.len() <= 32 && OF_PROCESS.len() <= 32);
+const _: () = assert!(crate::process::LAST_PID < THREADS as u32);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum What {
@@ -155,6 +156,19 @@ fn thread(row: usize) -> u32 {
     (row >> THREAD_SHIFT & (THREADS - 1)) as u32
 }
 
+/// The number that programs see for a row. It has fewer bits, and all rows that there
+/// can be have different ones.
+fn short(row: usize) -> u32 {
+    let (thread, number) = (thread(row), descriptor(row));
+    let one = u32::from(is_one_thread(row));
+    if number < 1 << 10 {
+        1 << 31 | one << 30 | (place(row) as u32) << 25 | thread << 10 | number
+    } else {
+        let is_position = u32::from(what(row) == What::Position);
+        1 << 30 | one << 28 | is_position << 27 | thread << 12 | number
+    }
+}
+
 /// Whether a row is about one thread, and not all of its process.
 fn is_one_thread(row: usize) -> bool {
     row & ONE_THREAD != 0
@@ -291,7 +305,7 @@ pub fn entry(directory: usize, position: u64) -> Option<Option<(usize, Name)>> {
         What::Top | What::Process => {}
         What::Threads => return listed_thread(directory, place),
         What::Descriptors | What::Positions => {
-            let number = u32::try_from(place).ok().filter(|_| place < super::fd_table::NOFILE_LIMIT)?;
+            let number = u32::try_from(place).ok().filter(|_| place < system::room(thread(directory)))?;
             return Some(numbered(directory, number).map(|row| (row, Name::number(number))));
         }
         What::Namespaces => return Some(namespace(directory, place).map(|row| Some((row, namespace_name(row))))?),
@@ -460,6 +474,10 @@ mod system {
         [Some(1), None, Some(7)].get(place).copied()
     }
 
+    pub fn room(_: u32) -> usize {
+        1024
+    }
+
     pub fn has_descriptor(thread: u32, descriptor: u32) -> bool {
         process_of(thread).is_some() && descriptor < 4
     }
@@ -484,7 +502,7 @@ mod host {
     }
 
     pub fn inode(row: usize) -> u32 {
-        row as u32
+        super::short(row)
     }
 
     pub fn permission(_: usize) -> i64 {
@@ -532,6 +550,7 @@ mod tests {
     #[test]
     fn every_entry_is_found_under_its_name_and_knows_its_directory() {
         let mut seen = 0;
+        let mut numbers = std::collections::BTreeSet::new();
         let mut directories = vec![TOP];
         while let Some(directory) = directories.pop() {
             for position in 2.. {
@@ -543,7 +562,7 @@ mod tests {
                 path.push(b'/');
                 path.extend_from_slice(name.as_ref());
                 assert_eq!(way(row), path);
-                assert!(row < 1 << 32);
+                assert!(row < 1 << 48 && numbers.insert(inode(row)));
                 seen += 1;
                 if body(row) == Body::Directory {
                     directories.push(row);
@@ -553,6 +572,19 @@ mod tests {
         // The top, a process, its threads, what each has, and descriptors.
         // Three of these have six namespaces.
         assert_eq!(seen, 11 + 23 + 2 + 2 * 22 + 2 * 3 * 4 + 3 * 6);
+    }
+
+    #[test]
+    fn high_descriptors_have_numbers_of_their_own() {
+        let mut numbers = std::collections::BTreeSet::new();
+        for path in [&b"/1/fd"[..], b"/1/fdinfo", b"/1/task/7/fd", b"/1/task/7/fdinfo"] {
+            let entry = child(walk(path).unwrap(), b"3").unwrap();
+            for number in [3, 1023, 1024, 1027, 4095] {
+                let row = entry & !(DESCRIPTORS - 1) | number;
+                assert_eq!(parent(row), walk(path).unwrap());
+                assert!(numbers.insert(inode(row)));
+            }
+        }
     }
 
     #[test]

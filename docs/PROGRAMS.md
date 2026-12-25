@@ -305,6 +305,8 @@ when a call returns to the program.
 `process/kernel.rs` does the work on the machine. When another one goes on, the kernel
 saves the registers, floating-point state, FS and GS bases and the variables of the old one (the
 `.bss.process_state` section) and loads those of the next one with its page tables.
+The table of descriptors is not copied: its parts of 1024 descriptors have frames of their
+own (`kernel/rust/src/syscall/fd_table.rs`), which a process gets when it first needs them.
 
 `fork` copies the page tables, and both processes use the same frames, read-only. A
 count for each frame tells how many more users it has. The first write to a shared frame

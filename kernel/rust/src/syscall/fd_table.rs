@@ -6,9 +6,27 @@
 //!
 //! The low byte says what a descriptor is and whether it closes on `execve`.
 //! Its low three bits also number the pipe, event counter or file, and the
-//! next two bytes, in a table of their own, hold the rest of that number.
+//! next two bytes hold the rest of that number.
+//!
+//! The table consists of parts of one page each. A process gets a part when it
+//! first needs a descriptor there. The addresses of the parts are among the
+//! variables of each process, so the table itself is never copied when another
+//! process runs.
 
-pub const NOFILE_LIMIT: usize = 1024;
+/// How many descriptors a process can have.
+pub const NOFILE_LIMIT: usize = 4096;
+/// How many it can have before it raises its limit, because `select` in many
+/// programs does not know higher ones.
+pub const USUAL_LIMIT: usize = 1024;
+const PART: usize = 1024;
+pub const PARTS: usize = NOFILE_LIMIT / PART;
+/// The tables outside of the pool: the first part of the first process. The host's
+/// tests have only one process and no pool.
+#[cfg(target_os = "none")]
+pub const RESIDENT: usize = PART;
+#[cfg(not(target_os = "none"))]
+pub const RESIDENT: usize = NOFILE_LIMIT;
+const _: () = assert!(PART * 4 == 4096 && PARTS <= 64);
 pub const FD_CONSOLE: u8 = 1;
 
 pub const FD_EXT4_READ: u32 = 0x08;
@@ -99,15 +117,15 @@ pub const EXT4_FD_IN_USE_OFFSET: usize = 12;
 
 pub const PIPE_COUNT: usize = 256;
 /// What a pipe holds is in `pipe_io::ring_pointer`.
-pub const PIPE_SIZE: usize = 16;
+pub const PIPE_SIZE: usize = 24;
 /// How many bytes fit in a pipe, as on Linux.
 pub const PIPE_CAPACITY: u32 = 65536;
 /// As many bytes are written to a pipe all at once or not at all.
 pub const PIPE_BUF: u32 = 4096;
 pub const PIPE_COUNT_OFFSET: usize = 4;
 pub const PIPE_READERS_OFFSET: usize = 8;
-pub const PIPE_WRITERS_OFFSET: usize = 9;
-pub const PIPE_IN_USE_OFFSET: usize = 11;
+pub const PIPE_WRITERS_OFFSET: usize = 12;
+pub const PIPE_IN_USE_OFFSET: usize = 17;
 
 pub const EVENTFD_COUNT: usize = 2048;
 pub const EVENTFD_SIZE: usize = 16;
@@ -120,7 +138,7 @@ pub const EVENTFD_NONBLOCK_FLAG: u8 = 2;
 pub const EXT4_FD_FLAGS_OFFSET: usize = 16;
 /// The mount through which a program with its own view of the files opened it.
 pub const EXT4_FD_MOUNT_OFFSET: usize = 20;
-pub const PIPE_FLAGS_OFFSET: usize = 10;
+pub const PIPE_FLAGS_OFFSET: usize = 16;
 pub const PIPE_NONBLOCK_READ: u8 = 1;
 pub const PIPE_NONBLOCK_WRITE: u8 = 2;
 /// Made with `O_DIRECT`: every write stays a message of its own.
@@ -136,34 +154,133 @@ const O_RDWR: i64 = 2;
 const EBADF: i64 = -9;
 const ENOTDIR: i64 = -20;
 
-const fn initial_state(fd: u64) -> u8 {
-    if fd < 3 { FD_CONSOLE } else { 0 }
+const fn initial_state(fd: u64) -> u32 {
+    if fd < 3 { FD_CONSOLE as u32 } else { 0 }
 }
 
-/// Decode one stored byte into the Linux descriptor state.
-pub const fn decode_state(fd: u64, stored: u8) -> u8 {
+/// Decode one stored word into the Linux descriptor state.
+pub const fn decode_state(fd: u64, stored: u32) -> u32 {
     stored ^ initial_state(fd)
 }
 
-/// Encode one Linux descriptor state into its zero-default table byte.
-pub const fn encode_state(fd: u64, state: u32) -> u8 {
-    (state as u8) ^ initial_state(fd)
+/// Encode one Linux descriptor state into its zero-default table word.
+pub const fn encode_state(fd: u64, state: u32) -> u32 {
+    state ^ initial_state(fd)
 }
 
 use crate::storage::{
-    kernel_user_eventfds, kernel_user_ext4_files, kernel_user_fd_high, kernel_user_fd_xor,
-    kernel_user_pipes,
+    kernel_user_descriptor_parts, kernel_user_descriptors, kernel_user_eventfds, kernel_user_ext4_files, kernel_user_pipes,
 };
 
-#[inline]
-fn fd_table_pointer() -> *mut u8 {
-    address!(kernel_user_fd_xor, *mut u8)
+/// Where each part of a table is, as the kernel sees it, or zero. The first process
+/// has zero for the first part, which is resident.
+pub(crate) type Parts = [u64; PARTS];
+
+/// Where the running process keeps this.
+fn parts_pointer() -> *mut Parts {
+    address!(kernel_user_descriptor_parts, *mut Parts)
 }
 
-/// The second and third byte of every descriptor state, for each process its own.
-#[inline]
-pub(crate) fn high_table_pointer() -> *mut u16 {
-    address!(kernel_user_fd_high, *mut u16)
+/// The word of a descriptor, if this table has the part with it.
+fn word_in(parts: *const Parts, fd: u64) -> Option<*mut u32> {
+    let fd = usize::try_from(fd).ok().filter(|&fd| fd < NOFILE_LIMIT)?;
+    // SAFETY: the bound check above keeps the part inside the row.
+    let part = unsafe { parts.cast::<u64>().add(fd / PART).read_volatile() };
+    if part != 0 {
+        return Some((part as *mut u32).wrapping_add(fd % PART));
+    }
+    (fd < RESIDENT).then(|| address!(kernel_user_descriptors, *mut u32).wrapping_add(fd))
+}
+
+fn read_in(parts: *const Parts, fd: u64) -> u32 {
+    // SAFETY: a word inside a part that lives as long as its process.
+    word_in(parts, fd).map_or(0, |word| decode_state(fd, unsafe { word.read_volatile() }))
+}
+
+/// The lowest open descriptor of the running process from this one on.
+pub(crate) fn next_open(first: u64) -> Option<u64> {
+    let mut fd = first;
+    while fd < NOFILE_LIMIT as u64 {
+        if word_in(parts_pointer(), fd).is_none() {
+            fd = (fd / PART as u64 + 1) * PART as u64;
+            continue;
+        }
+        if kernel_user_fd_state_impl(fd) != 0 {
+            return Some(fd);
+        }
+        fd += 1;
+    }
+    None
+}
+
+/// Give the running process the part of the table that has this descriptor. False if
+/// there is no memory for it.
+pub(crate) fn make_room(fd: u64) -> bool {
+    if word_in(parts_pointer(), fd).is_some() {
+        return true;
+    }
+    #[cfg(target_os = "none")]
+    if fd < NOFILE_LIMIT as u64 {
+        use crate::mm::user_memory::kernel as memory;
+        let frame = memory::zero_frame();
+        if frame != 0 {
+            // SAFETY: the bound check above keeps the part inside the row.
+            unsafe { parts_pointer().cast::<u64>().add(fd as usize / PART).write_volatile(memory::alias(frame)) };
+            return true;
+        }
+    }
+    false
+}
+
+/// What `fork` and the end of a process do with whole tables.
+#[cfg(target_os = "none")]
+pub(crate) mod whole {
+    use super::*;
+    use crate::mm::user_memory::kernel as memory;
+    use crate::process::{kernel as processes, Process};
+
+    /// The table of any living process.
+    pub fn of(process: &Process) -> Option<Parts> {
+        // SAFETY: the row is one of the variables of each process.
+        unsafe { processes::variable::<Parts>(process, parts_pointer() as u64) }
+    }
+
+    /// Put another table in place of that of the running process, and return the old one.
+    pub fn replace(parts: Parts) -> Parts {
+        // SAFETY: the running process's own variable.
+        unsafe { parts_pointer().replace(parts) }
+    }
+
+    /// Copy the table of the running process, or nothing if there is not enough memory.
+    pub fn copy() -> Option<Parts> {
+        let mut copy = [0; PARTS];
+        for (part, new) in copy.iter_mut().enumerate() {
+            let Some(old) = word_in(parts_pointer(), (part * PART) as u64) else { continue };
+            let frame = memory::zero_frame();
+            if frame == 0 {
+                free(copy);
+                return None;
+            }
+            *new = memory::alias(frame);
+            // SAFETY: both are whole parts, and the new one has no other user.
+            unsafe { core::ptr::copy_nonoverlapping(old, *new as *mut u32, PART) };
+        }
+        Some(copy)
+    }
+
+    pub fn free(parts: Parts) {
+        for part in parts.into_iter().filter(|&part| part != 0) {
+            if let Some(frame) = memory::physical(part) {
+                memory::free_frame(frame);
+            }
+        }
+    }
+
+    /// One more than the highest descriptor for which the process has room.
+    pub fn room(process: &Process) -> usize {
+        let parts = of(process).unwrap_or([0; PARTS]);
+        parts.iter().rposition(|&part| part != 0).map_or(PART, |last| (last + 1) * PART)
+    }
 }
 
 #[inline]
@@ -214,72 +331,25 @@ pub(crate) fn directory_description(fd: u32) -> Result<*mut u8, i64> {
     Ok(row)
 }
 
-#[inline]
-unsafe fn read_encoded(fd: usize) -> u8 {
-    // SAFETY: callers prove fd is below NOFILE_LIMIT and the descriptor
-    // table has exactly NOFILE_LIMIT bytes.
-    unsafe {
-        core::ptr::read_volatile(
-            fd_table_pointer().add(fd)
-        )
-    }
-}
-
-#[inline]
-unsafe fn write_encoded(fd: usize, value: u8) {
-    // SAFETY: callers prove fd is below NOFILE_LIMIT and the descriptor
-    // table has exactly NOFILE_LIMIT bytes.
-    unsafe {
-        core::ptr::write_volatile(
-            fd_table_pointer().add(fd),
-            value,
-        )
-    }
-}
-
 /// `kernel_user_fd_state(RDI=fd) -> EAX=state`; out-of-range fds are closed.
 #[no_mangle]
 pub extern "sysv64" fn kernel_user_fd_state_impl(fd: u64) -> u32 {
-    if fd >= NOFILE_LIMIT as u64 {
-        return 0;
-    }
-    // SAFETY: the bound check above proves the table index is in range.
-    let (stored, high) = unsafe {
-        (read_encoded(fd as usize), high_table_pointer().add(fd as usize).read_volatile())
-    };
-    u32::from(decode_state(fd, stored)) | u32::from(high) << 8
+    read_in(parts_pointer(), fd)
 }
 
 /// The same for a descriptor of any living process.
 #[cfg(target_os = "none")]
 pub(super) fn state_of(process: &crate::process::Process, fd: u32) -> u32 {
-    use crate::process::kernel as processes;
-    if process.pid == processes::running().pid {
-        return kernel_user_fd_state_impl(u64::from(fd));
-    }
-    if fd as usize >= NOFILE_LIMIT || process.descriptors == 0 {
-        return 0;
-    }
-    // SAFETY: the table holds one plain byte for each descriptor.
-    let stored = unsafe { processes::variable::<u8>(process, fd_table_pointer() as u64 + u64::from(fd)) };
-    // SAFETY: the other bytes of a process that does not run are in this frame.
-    let high = unsafe {
-        (crate::mm::user_memory::kernel::alias(process.descriptors) as *const u16).add(fd as usize).read()
-    };
-    stored.map_or(0, |stored| u32::from(decode_state(u64::from(fd), stored)) | u32::from(high) << 8)
+    whole::of(process).map_or(0, |parts| read_in(&parts, fd.into()))
 }
 
-/// `kernel_user_fd_store(RDI=fd, ESI=state)`; out-of-range stores are ignored.
+/// `kernel_user_fd_store(RDI=fd, ESI=state)`. The number comes from
+/// `kernel_user_fd_lowest_free`, `make_room` or an open descriptor; others are ignored.
 #[no_mangle]
 pub extern "sysv64" fn kernel_user_fd_store_impl(fd: u64, state: u32) {
-    if fd >= NOFILE_LIMIT as u64 {
-        return;
-    }
-    let encoded = encode_state(fd, state);
-    // SAFETY: the bound check above proves the table index is in range.
-    unsafe {
-        write_encoded(fd as usize, encoded);
-        high_table_pointer().add(fd as usize).write_volatile((state >> 8) as u16);
+    if let Some(word) = word_in(parts_pointer(), fd) {
+        // SAFETY: a word inside a part of the running process's table.
+        unsafe { word.write_volatile(encode_state(fd, state)) };
     }
 }
 
@@ -396,8 +466,8 @@ pub extern "sysv64" fn kernel_user_fd_acquire_impl(_fd: u64, state: u32) {
             } else {
                 PIPE_WRITERS_OFFSET
             };
-            let refs = read_u8(base, base_offset + counter);
-            write_u8(base, base_offset + counter, refs.wrapping_add(1));
+            let refs = read_u32(base, base_offset + counter);
+            write_u32(base, base_offset + counter, refs.wrapping_add(1));
         }
         return;
     }
@@ -498,13 +568,13 @@ pub(super) fn release_state(state: u32) {
             } else {
                 PIPE_WRITERS_OFFSET
             };
-            let refs = read_u8(base, offset + counter).wrapping_sub(1);
-            write_u8(base, offset + counter, refs);
+            let refs = read_u32(base, offset + counter).wrapping_sub(1);
+            write_u32(base, offset + counter, refs);
             if refs == 0 {
                 super::epoll::forget(state);
             }
-            let readers = read_u8(base, offset + PIPE_READERS_OFFSET);
-            let writers = read_u8(base, offset + PIPE_WRITERS_OFFSET);
+            let readers = read_u32(base, offset + PIPE_READERS_OFFSET);
+            let writers = read_u32(base, offset + PIPE_WRITERS_OFFSET);
             if readers == 0 && writers == 0 {
                 write_u8(base, offset + PIPE_IN_USE_OFFSET, 0);
             }
@@ -797,16 +867,15 @@ pub fn set_status_flags(fd: u64, flags: u64) -> i64 {
     0
 }
 
-/// `kernel_user_fd_lowest_free(RDI=first) -> RAX=fd|-1`.
+/// `kernel_user_fd_lowest_free(RDI=first) -> RAX=fd|-1`. The process has room for the
+/// result.
 #[no_mangle]
 pub extern "sysv64" fn kernel_user_fd_lowest_free_impl(first: u64) -> u64 {
     let mut fd = first;
     let end = super::rlimit::descriptors();
     while fd < end {
-        // SAFETY: the end is at most NOFILE_LIMIT.
-        let stored = unsafe { read_encoded(fd as usize) };
-        if decode_state(fd, stored) == 0 {
-            return fd;
+        if kernel_user_fd_state_impl(fd) == 0 {
+            return if make_room(fd) { fd } else { u64::MAX };
         }
         fd += 1;
     }
@@ -917,9 +986,9 @@ mod tests {
         // SAFETY: this test module is the only user of the test table.
         unsafe {
             core::ptr::write_bytes(
-                core::ptr::addr_of_mut!(kernel_user_fd_xor).cast::<u8>(),
+                core::ptr::addr_of_mut!(kernel_user_descriptors).cast::<u8>(),
                 0,
-                NOFILE_LIMIT,
+                NOFILE_LIMIT * 4,
             );
             core::ptr::write_bytes(
                 core::ptr::addr_of_mut!(kernel_user_pipes).cast::<u8>(),
@@ -941,18 +1010,18 @@ mod tests {
 
     #[test]
     fn zero_filled_table_preserves_console_defaults() {
-        let table = [0u8; NOFILE_LIMIT];
-        assert_eq!(decode_state(0, table[0]), FD_CONSOLE);
-        assert_eq!(decode_state(1, table[1]), FD_CONSOLE);
-        assert_eq!(decode_state(2, table[2]), FD_CONSOLE);
+        let table = [0u32; NOFILE_LIMIT];
+        assert_eq!(decode_state(0, table[0]), u32::from(FD_CONSOLE));
+        assert_eq!(decode_state(1, table[1]), u32::from(FD_CONSOLE));
+        assert_eq!(decode_state(2, table[2]), u32::from(FD_CONSOLE));
         assert_eq!(decode_state(3, table[3]), 0);
     }
 
     #[test]
     fn encoding_round_trips_console_and_general_descriptors() {
         for fd in [0, 1, 2, 3, 17, 1023] {
-            for state in [0, 1, 0x80, 0x81, 0xff] {
-                assert_eq!(decode_state(fd, encode_state(fd, state)), state as u8);
+            for state in [0, 1, 0x80, 0x81, 0xff, 0x12_3456] {
+                assert_eq!(decode_state(fd, encode_state(fd, state)), state);
             }
         }
     }
@@ -1004,9 +1073,15 @@ mod tests {
         kernel_user_fd_store_impl(3, 0);
         assert_eq!(kernel_user_fd_state_impl(3), 0);
 
-        kernel_user_fd_store_impl(1024, 1);
-        assert_eq!(kernel_user_fd_state_impl(1024), 0);
+        kernel_user_fd_store_impl(4096, 1);
+        assert_eq!(kernel_user_fd_state_impl(4096), 0);
+        assert!(!make_room(4096) && make_room(4095));
         assert_eq!(kernel_user_fd_lowest_free_impl(1024), u64::MAX);
+
+        assert_eq!([next_open(0), next_open(3)], [Some(1), None]);
+        kernel_user_fd_store_impl(4095, far);
+        assert_eq!([next_open(3), next_open(4096)], [Some(4095), None]);
+        kernel_user_fd_store_impl(4095, 0);
 
         // ext4 file duplicates retain their slot until the final close.
         unsafe {
@@ -1071,8 +1146,8 @@ mod tests {
         kernel_user_fd_acquire_impl(25, FD_PIPE_WRITE | 6);
         unsafe {
             let pipes = core::ptr::addr_of_mut!(kernel_user_pipes).cast::<u8>();
-            assert_eq!(read_u8(pipes, 6 * PIPE_SIZE + PIPE_READERS_OFFSET), 1);
-            assert_eq!(read_u8(pipes, 6 * PIPE_SIZE + PIPE_WRITERS_OFFSET), 1);
+            assert_eq!(read_u32(pipes, 6 * PIPE_SIZE + PIPE_READERS_OFFSET), 1);
+            assert_eq!(read_u32(pipes, 6 * PIPE_SIZE + PIPE_WRITERS_OFFSET), 1);
             assert_eq!(read_u8(pipes, 6 * PIPE_SIZE + PIPE_IN_USE_OFFSET), 1);
         }
         assert_eq!(pipe_buffered_count(FD_PIPE_READ | 6), Some(29));
@@ -1080,15 +1155,15 @@ mod tests {
         kernel_user_fd_release_impl(24);
         unsafe {
             let pipes = core::ptr::addr_of_mut!(kernel_user_pipes).cast::<u8>();
-            assert_eq!(read_u8(pipes, 6 * PIPE_SIZE + PIPE_READERS_OFFSET), 0);
-            assert_eq!(read_u8(pipes, 6 * PIPE_SIZE + PIPE_WRITERS_OFFSET), 1);
+            assert_eq!(read_u32(pipes, 6 * PIPE_SIZE + PIPE_READERS_OFFSET), 0);
+            assert_eq!(read_u32(pipes, 6 * PIPE_SIZE + PIPE_WRITERS_OFFSET), 1);
             assert_eq!(read_u8(pipes, 6 * PIPE_SIZE + PIPE_IN_USE_OFFSET), 1);
         }
         kernel_user_fd_release_impl(25);
         unsafe {
             let pipes = core::ptr::addr_of_mut!(kernel_user_pipes).cast::<u8>();
-            assert_eq!(read_u8(pipes, 6 * PIPE_SIZE + PIPE_READERS_OFFSET), 0);
-            assert_eq!(read_u8(pipes, 6 * PIPE_SIZE + PIPE_WRITERS_OFFSET), 0);
+            assert_eq!(read_u32(pipes, 6 * PIPE_SIZE + PIPE_READERS_OFFSET), 0);
+            assert_eq!(read_u32(pipes, 6 * PIPE_SIZE + PIPE_WRITERS_OFFSET), 0);
             assert_eq!(read_u8(pipes, 6 * PIPE_SIZE + PIPE_IN_USE_OFFSET), 0);
         }
         assert_eq!(pipe_buffered_count(FD_PIPE_READ | 6), None);
@@ -1103,8 +1178,8 @@ mod tests {
         assert_eq!(kernel_user_fd_state_impl(1), u32::from(FD_CONSOLE));
         assert_eq!(get_status_flags(1), O_RDWR);
         assert_eq!(get_status_flags((1u64 << 32) | 1), O_RDWR);
-        assert_eq!(get_status_flags(1024), EBADF);
-        assert_eq!(set_status_flags(1024, u64::from(O_NONBLOCK)), EBADF);
+        assert_eq!(get_status_flags(4096), EBADF);
+        assert_eq!(set_status_flags(4096, u64::from(O_NONBLOCK)), EBADF);
 
         unsafe {
             let files = core::ptr::addr_of_mut!(kernel_user_ext4_files).cast::<u8>();

@@ -363,6 +363,62 @@ extern "sysv64" fn keep_lock() -> ! {
     end_thread()
 }
 
+/// More than 1024 descriptors, which threads share and children copy.
+fn check_many_descriptors() -> ! {
+    const DUP: u64 = 32;
+    const DUP2: u64 = 33;
+    const PRLIMIT: u64 = 302;
+    const CLOSE_RANGE: u64 = 436;
+    const DESCRIPTORS: u64 = 7;
+    const EBADF: i64 = -9;
+    const EMFILE: i64 = -24;
+    let mut limit = [0u64; 2];
+    require(call(PRLIMIT, [0, DESCRIPTORS, 0, limit.as_mut_ptr() as u64, 0, 0]) == 0 && limit == [1024, 4096], 21);
+    let mut ends = [0u32; 2];
+    require(call(PIPE, [ends.as_mut_ptr() as u64, 0, 0, 0, 0, 0]) == 0, 22);
+    let [from, to] = ends.map(u64::from);
+    require(call(DUP2, [to, 1024, 0, 0, 0, 0]) == EBADF, 23);
+    limit = [4096; 2];
+    require(call(PRLIMIT, [0, DESCRIPTORS, limit.as_ptr() as u64, 0, 0, 0]) == 0, 24);
+    // Between the first ones and this, a part of the table is missing.
+    require(call(DUP2, [from, 3000, 0, 0, 0, 0]) == 3000 && call(DUP2, [to, 4096, 0, 0, 0, 0]) == EBADF, 25);
+    start(0, open_highest);
+    join(0);
+    require(call(CLOSE, [to, 0, 0, 0, 0, 0]) == 0, 26);
+    let child = call(FORK, [0; 6]);
+    if child == 0 {
+        require(call(WRITE, [4095, b"x".as_ptr() as u64, 1, 0, 0, 0]) == 1, 27);
+        require(call(CLOSE_RANGE, [3, u32::MAX.into(), 0, 0, 0, 0]) == 0, 28);
+        require(call(READ, [3000, 0, 0, 0, 0, 0]) == EBADF, 29);
+        exit(0);
+    }
+    let mut status = 0u32;
+    require(call(WAIT4, [child as u64, &raw mut status as u64, 0, 0, 0, 0]) == child && status == 0, 30);
+    // The child's own table is gone, but not that of its parent.
+    let mut byte = [0u8];
+    require(call(READ, [3000, byte.as_mut_ptr() as u64, 1, 0, 0, 0]) == 1 && byte == *b"x", 31);
+    let mut opened = 0;
+    let end = loop {
+        match call(DUP, [from, 0, 0, 0, 0, 0]) {
+            new if new < 0 => break new,
+            _ => opened += 1,
+        }
+    };
+    // All but the first three, the first end of the pipe and the two high ones.
+    require(end == EMFILE && opened == 4096 - 3 - 1 - 2, 32);
+    // The other end is known by its number alone.
+    require(call(CLOSE, [4095, 0, 0, 0, 0, 0]) == 0, 33);
+    require(call(READ, [2047, byte.as_mut_ptr() as u64, 1, 0, 0, 0]) == 0, 34);
+    exit(0)
+}
+
+/// Make another descriptor for the end of a pipe that is written to.
+extern "sysv64" fn open_highest() -> ! {
+    const DUP2: u64 = 33;
+    require(call(DUP2, [4, 4095, 0, 0, 0, 0]) == 4095, 35);
+    end_thread()
+}
+
 /// Locks whose owner runs with the priority of those that wait for it.
 fn check_inheriting_locks() -> ! {
     const NO_THREAD: u32 = 32766;
@@ -2653,6 +2709,7 @@ extern "sysv64" fn run(stack: *const u64) -> ! {
         b'F' => follow_files(),
         b'T' => check_library(stack),
         b'L' => check_inheriting_locks(),
+        b'D' => check_many_descriptors(),
         b'r' => check_restrictions(),
         b'v' => check_directories(),
         b'W' => check_windows(),

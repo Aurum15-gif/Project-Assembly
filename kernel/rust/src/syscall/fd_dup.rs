@@ -19,6 +19,8 @@ trait DescriptorOps {
     fn acquire(&mut self, fd: u64, state: u32);
     fn release(&mut self, fd: u64);
     fn lowest_free(&self, first: u64) -> u64;
+    /// Whether the process has memory for this descriptor.
+    fn make_room(&mut self, fd: u64) -> bool;
     /// One more than the highest number that a new descriptor can have.
     fn end(&self) -> u64;
 }
@@ -44,6 +46,10 @@ impl DescriptorOps for KernelDescriptorOps {
 
     fn lowest_free(&self, first: u64) -> u64 {
         fd_table::kernel_user_fd_lowest_free_impl(first)
+    }
+
+    fn make_room(&mut self, fd: u64) -> bool {
+        fd_table::make_room(fd)
     }
 
     fn end(&self) -> u64 {
@@ -114,6 +120,9 @@ fn duplicate_to<O: DescriptorOps>(
     if old_fd == new_fd {
         // dup2(oldfd, oldfd) is a no-op and preserves FD_CLOEXEC.
         return new_fd as i64;
+    }
+    if !ops.make_room(new_fd) {
+        return EMFILE;
     }
 
     let mut new_state = old_state & FD_TYPE_MASK;
@@ -225,6 +234,10 @@ mod tests {
             u64::MAX
         }
 
+        fn make_room(&mut self, _fd: u64) -> bool {
+            true
+        }
+
         fn end(&self) -> u64 {
             NOFILE_LIMIT
         }
@@ -262,9 +275,9 @@ mod tests {
 
         assert_eq!(duplicate_three(&mut table, 6, 6, 0), EINVAL);
         assert_eq!(duplicate_three(&mut table, 6, 10, 1), EINVAL);
-        assert_eq!(duplicate_lowest(&mut table, 1024), EBADF);
-        assert_eq!(duplicate_to(&mut table, 1024, 1, false, false), EBADF);
-        assert_eq!(duplicate_to(&mut table, 6, 1024, false, false), EBADF);
+        assert_eq!(duplicate_lowest(&mut table, NOFILE_LIMIT), EBADF);
+        assert_eq!(duplicate_to(&mut table, NOFILE_LIMIT, 1, false, false), EBADF);
+        assert_eq!(duplicate_to(&mut table, 6, NOFILE_LIMIT, false, false), EBADF);
 
         for state in table.states.iter_mut() {
             *state = u32::from(fd_table::FD_CONSOLE);

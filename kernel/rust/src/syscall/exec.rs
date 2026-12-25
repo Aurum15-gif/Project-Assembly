@@ -527,10 +527,12 @@ mod kernel {
     /// Reset what belongs to the program and not to the process.
     fn start_state(name: &[u8], layout: &ProcessLayout) {
         const CLOSE_ON_EXEC: u32 = 0x80;
-        for fd in 0..fd_table::NOFILE_LIMIT as u64 {
+        let mut first = 0;
+        while let Some(fd) = fd_table::next_open(first) {
             if fd_table::kernel_user_fd_state_impl(fd) & CLOSE_ON_EXEC != 0 {
                 fd_table::kernel_user_fd_release_impl(fd);
             }
+            first = fd + 1;
         }
         signal_state::forget_handlers();
         sigaltstack::reset();

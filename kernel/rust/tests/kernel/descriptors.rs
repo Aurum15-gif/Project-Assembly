@@ -19,7 +19,7 @@ fn directory() -> u32 {
 fn the_terminal_is_open_at_first() {
     let machine = Machine::new();
     assert_eq!([0, 1, 2, 3].map(|fd| machine.descriptor(fd)), [1, 1, 1, 0]);
-    for fd in [1024, u64::MAX] {
+    for fd in [4096, u64::MAX] {
         machine.set_descriptor(fd, 1);
         assert_eq!(machine.descriptor(fd), 0);
         calls! { machine; EBADF => FCNTL(fd, 1); }
@@ -91,7 +91,7 @@ fn close_on_exec_is_the_only_flag_of_a_descriptor() {
         assert_eq!(machine.descriptor(FD), state);
     }
     machine.set_descriptor(FD, 0);
-    calls! { machine; EBADF => FCNTL(FD, GET); EBADF => FCNTL(FD, SET, 1); EBADF => FCNTL(1024, SET, 1); }
+    calls! { machine; EBADF => FCNTL(FD, GET); EBADF => FCNTL(FD, SET, 1); EBADF => FCNTL(4096, SET, 1); }
 }
 
 #[test]

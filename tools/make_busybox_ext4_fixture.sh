@@ -154,6 +154,9 @@ test $result -eq 0 || { echo "The kernel's library failed with $result."; exit 1
 /tests/thread Locks
 result=$?
 test $result -eq 0 || { echo "Locks with priority inheritance failed with $result."; exit 161; }
+/tests/thread Descriptors
+result=$?
+test $result -eq 0 || { echo "Many descriptors failed with $result."; exit 162; }
 /tests/thread Windows
 code=$?
 test $code -eq 0 || { echo "check for Windows programs $code failed"; exit 153; }
@@ -215,7 +218,7 @@ test "$(/bin/busybox sh -c 'exec -a busybox /proc/self/exe echo again')" = again
 test "$(echo | /bin/busybox stat -L -c %F /proc/self/fd/0)" = fifo || exit 120
 test "$(ulimit -n 20; /bin/busybox sh -c 'ulimit -n; ulimit -n 3; true < /init && echo open' 2> /dev/null)" = 20 || exit 121
 # The other limits, random numbers as text, and the group of the process.
-( cd /proc/sys && test "$(/bin/busybox cat vm/max_map_count vm/overcommit_memory vm/mmap_min_addr kernel/cap_last_cap kernel/randomize_va_space fs/nr_open | /bin/busybox tr '\n' ' ')" = '2147483647 1 65536 40 0 1024 ' ) || exit 160
+( cd /proc/sys && test "$(/bin/busybox cat vm/max_map_count vm/overcommit_memory vm/mmap_min_addr kernel/cap_last_cap kernel/randomize_va_space fs/nr_open | /bin/busybox tr '\n' ' ')" = '2147483647 1 65536 40 0 4096 ' ) || exit 160
 uuid=/proc/sys/kernel/random/uuid boot=/proc/sys/kernel/random/boot_id
 /bin/busybox grep -qE '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$' $boot || { /bin/busybox cat $boot; exit 160; }
 test "$(/bin/busybox cat $boot)" = "$(/bin/busybox cat $boot)" || exit 160

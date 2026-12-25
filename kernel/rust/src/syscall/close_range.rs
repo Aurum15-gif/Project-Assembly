@@ -12,6 +12,8 @@ trait DescriptorOps {
     fn state(&self, fd: u64) -> u32;
     fn store(&mut self, fd: u64, state: u32);
     fn release(&mut self, fd: u64);
+    /// The lowest open descriptor from this one on.
+    fn next_open(&self, first: u64) -> Option<u64>;
 }
 
 struct KernelDescriptorOps;
@@ -27,6 +29,10 @@ impl DescriptorOps for KernelDescriptorOps {
 
     fn release(&mut self, fd: u64) {
         fd_table::kernel_user_fd_release_impl(fd);
+    }
+
+    fn next_open(&self, first: u64) -> Option<u64> {
+        fd_table::next_open(first)
     }
 }
 
@@ -51,17 +57,14 @@ fn close_range_with<O: DescriptorOps>(
     }
 
     let mark_cloexec = flags & CLOSE_RANGE_CLOEXEC != 0;
-    let mut fd = first;
-    while fd <= last {
-        let state = ops.state(fd);
-        if state != 0 {
-            if mark_cloexec {
-                ops.store(fd, state | FD_CLOEXEC_STATE);
-            } else {
-                ops.release(fd);
-            }
+    let mut from = first;
+    while let Some(fd) = ops.next_open(from).filter(|&fd| fd <= last) {
+        if mark_cloexec {
+            ops.store(fd, ops.state(fd) | FD_CLOEXEC_STATE);
+        } else {
+            ops.release(fd);
         }
-        fd += 1;
+        from = fd + 1;
     }
 
     0
@@ -114,6 +117,10 @@ mod tests {
                 self.releases = self.releases.saturating_add(1);
                 self.store(fd, 0);
             }
+        }
+
+        fn next_open(&self, first: u64) -> Option<u64> {
+            (first..self.states.len() as u64).find(|&fd| self.state(fd) != 0)
         }
     }
 
