@@ -239,7 +239,9 @@ fn what_a_process_has_used() {
     calls! { machine;
         EINVAL => GETRUSAGE(-2i64, 0);
         EINVAL => GETRUSAGE(2, 0);
-        EINVAL => GETRUSAGE(1u64 << 63, 0);
+        // Only the lower half counts, and C programs leave the upper one of -1 empty.
+        EFAULT => GETRUSAGE(1u64 << 63, 0);
+        EFAULT => GETRUSAGE(0xFFFF_FFFFu64, 0);
         EFAULT => GETRUSAGE(0, address);
     }
 }

@@ -323,7 +323,7 @@ fn dispatch(frame: &mut IrqFrame) -> u32 {
             task::caller_as_one(a), b, c,
         ),
         nr::GETCPU => getcpu::kernel_user_getcpu(a, b),
-        nr::GETRUSAGE => getrusage::kernel_user_getrusage(a as i64, b),
+        nr::GETRUSAGE => getrusage::kernel_user_getrusage(a as i32, b),
         nr::GETITIMER => itimer::kernel_user_getitimer(a, b),
         nr::SETITIMER => itimer::setitimer(a, b, c),
         nr::ALARM => itimer::alarm(a as u32),
