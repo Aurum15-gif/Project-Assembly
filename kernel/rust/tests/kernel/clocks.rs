@@ -181,6 +181,21 @@ fn interval_timers_name_one_of_three_clocks() {
         calls! { machine; EINVAL => GETITIMER(clock, 0); }
     }
     calls! { machine; EFAULT => GETITIMER(0, 1); }
+    // Each of the three has its own time.
+    let (mut memory, address) = program(&machine);
+    for clock in 0..3u64 {
+        put_two(&mut memory, 1000, 0);
+        put(&mut *memory, 17, 5000 * (clock + 1));
+        put(&mut *memory, 25, 0u64);
+        calls! { machine; 0 => SETITIMER(clock, address, 0); }
+    }
+    for clock in 0..3u64 {
+        calls! { machine; 0 => SETITIMER(clock, 0, address); }
+        assert_eq!(two(&memory), [1000, 0]);
+        assert!((5000 * clock..=5000 * (clock + 1)).contains(&get(&*memory, 17)));
+        calls! { machine; 0 => GETITIMER(clock, address); }
+        assert_eq!(two(&memory), [0, 0]);
+    }
 }
 
 #[test]
