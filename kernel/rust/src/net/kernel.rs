@@ -132,6 +132,13 @@ impl Link for Card {
             Self::Virtio(card) => card.send(place - virtio::HEADER as u64, length),
         }
     }
+
+    fn hear_groups(&mut self, wanted: bool) {
+        // The emulator's card always lets them in.
+        if let Self::Realtek(card) = self {
+            card.hear_groups(wanted);
+        }
+    }
 }
 
 fn network() -> Option<&'static mut Network> {
@@ -312,9 +319,15 @@ fn receive(
 }
 
 /// Send a datagram to another computer.
-pub fn send(port: u16, to: End, length: usize, fill: impl FnOnce(&mut [u8])) -> Result<(), i64> {
+pub fn send(port: u16, to: End, life: u8, length: usize, fill: impl FnOnce(&mut [u8])) -> Result<(), i64> {
     let Network { card, stack } = network().ok_or(ENETUNREACH)?;
-    stack.send_datagram(card, now(), port, to, length, fill)
+    stack.send_datagram(card, now(), port, to, life, length, fill)
+}
+
+/// Belong to a group from now on, or no longer.
+pub fn change_group(group: u32, joins: bool) {
+    let Some(Network { card, stack }) = network() else { return };
+    if joins { stack.join(card, group) } else { stack.leave(card, group) }
 }
 
 /// The hardware address of the card, if there is one.

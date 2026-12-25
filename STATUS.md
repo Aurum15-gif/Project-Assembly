@@ -452,7 +452,8 @@ can use UDP and TCP, which is enough for `curl` to download with HTTPS
 ([docs/NETWORK.md](docs/NETWORK.md), `make debian-test`). The driver for the
 target PC's card exists, but only the part that it shares with an older card in
 QEMU was tested; it has never run on the target PC. Programs can ask
-for the card, its address and the routes, and are told when they change. Missing: IPv6.
+for the card, its address and the routes, and are told when they change. They join groups of
+receivers (multicast), with which devices in the network are found. Missing: IPv6.
 Programs read back the socket options that they have set
 ([NETWORK.md](docs/NETWORK.md)).
 

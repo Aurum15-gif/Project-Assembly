@@ -40,8 +40,8 @@ const LIST: u16 = 0x300;
 const AF_INET: u8 = 2;
 const AF_PACKET: u8 = 17;
 const LOOPBACK: u32 = 0x7F00_0001;
-const LOOPBACK_INDEX: u32 = 1;
-const CARD_INDEX: u32 = 2;
+pub(super) const LOOPBACK_INDEX: u32 = 1;
+pub(super) const CARD_INDEX: u32 = 2;
 
 const UP: u32 = 1;
 const BROADCAST: u32 = 2;

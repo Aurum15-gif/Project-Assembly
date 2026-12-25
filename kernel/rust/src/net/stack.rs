@@ -3,6 +3,7 @@
 
 use super::dhcp::{self, Client, Lease};
 use super::bytes::Bytes;
+use super::groups::{self, is_group, mac_of, Groups};
 use super::packet::*;
 use super::tcp::Segment;
 
@@ -25,6 +26,8 @@ pub trait Link {
     fn room(&mut self) -> Option<&mut [u8]>;
     /// Send the first bytes of that room.
     fn send(&mut self, length: usize);
+    /// Whether frames for groups shall come in too.
+    fn hear_groups(&mut self, wanted: bool);
 }
 
 /// What arrived for a program.
@@ -60,6 +63,7 @@ pub struct Stack {
     oldest: usize,
     /// When `poll` has something to do.
     next: u64,
+    groups: Groups,
 }
 
 impl Stack {
@@ -67,7 +71,7 @@ impl Stack {
         Self {
             mac, client: Client::NEW, neighbors: [Neighbor::Free; NEIGHBORS],
             waiting: [Waiting { neighbor: 0, length: 0, frame: [0; FRAME] }; WAITING],
-            oldest: 0, next: 0,
+            oldest: 0, next: 0, groups: Groups::NONE,
         }
     }
 
@@ -86,6 +90,29 @@ impl Stack {
     /// Whether everyone in this network gets what is sent to `address`.
     pub fn is_for_everyone(&self, address: u32) -> bool {
         address == !0 || self.lease().is_some_and(|lease| address == lease.address | !lease.mask)
+    }
+
+    /// Get what is sent to a group from now on, and tell the network.
+    pub fn join(&mut self, link: &mut impl Link, group: u32) {
+        if self.groups.add(group) {
+            link.hear_groups(true);
+            self.tell_about_group(link, group, true);
+        }
+    }
+
+    pub fn leave(&mut self, link: &mut impl Link, group: u32) {
+        if self.groups.remove(group) {
+            self.tell_about_group(link, group, false);
+            link.hear_groups(self.groups.all().next().is_some());
+        }
+    }
+
+    fn tell_about_group(&self, link: &mut impl Link, group: u32, is_member: bool) {
+        let own = self.address();
+        let Some(frame) = link.room().filter(|_| own != 0) else { return };
+        if let Some(length) = groups::write_news(frame, self.mac, own, group, is_member) {
+            link.send(length);
+        }
     }
 
     /// When `poll` has something to do.
@@ -222,6 +249,9 @@ impl Stack {
         if self.is_for_everyone(target) {
             return self.send_to(link, EVERYONE, length);
         }
+        if is_group(target) {
+            return self.send_to(link, mac_of(target), length);
+        }
         // Asking uses the room, so look for the neighbor without it first.
         let known = self.neighbors.iter().find_map(|known| match known {
             Neighbor::Known { address, mac, until } if *address == neighbor && now < *until => Some(*mac),
@@ -252,14 +282,18 @@ impl Stack {
         }
     }
 
-    /// Send a datagram from a port of this computer. `fill` writes its data.
+    /// Send a datagram from a port of this computer, which `life` computers may pass on.
+    /// `fill` writes its data.
+    #[allow(clippy::too_many_arguments)]
     pub fn send_datagram(
-        &mut self, link: &mut impl Link, now: u64, port: u16, to: End, length: usize,
+        &mut self, link: &mut impl Link, now: u64, port: u16, to: End, life: u8, length: usize,
         fill: impl FnOnce(&mut [u8]),
     ) -> Result<(), i64> {
         let lease = self.lease().ok_or(ENETUNREACH)?;
         let from = End { address: lease.address, port };
-        if (to.address ^ lease.address) & lease.mask != 0 && lease.router == 0 && to.address != !0 {
+        if (to.address ^ lease.address) & lease.mask != 0 && lease.router == 0 && to.address != !0
+            && !is_group(to.address)
+        {
             return Err(ENETUNREACH);
         }
         if length > MOST_DATA {
@@ -268,6 +302,9 @@ impl Stack {
         let frame = link.room().ok_or(ENOBUFS)?;
         fill(frame.get_mut(DATA..DATA + length).ok_or(ENOBUFS)?);
         write_udp(frame, from, to, length);
+        if life != LIFE {
+            set_life(frame, life);
+        }
         self.send_packet(link, now, to.address, DATA + length);
         Ok(())
     }
@@ -299,7 +336,8 @@ impl Stack {
         deliver: impl FnMut(End, End, Arrival<'a>) -> bool,
     ) {
         let Some((to, rest)) = frame.split_first_chunk::<6>() else { return };
-        if *to != self.mac && *to != EVERYONE {
+        let is_for_group = || to[0] & 1 != 0 && self.groups.all().next().is_some();
+        if *to != self.mac && *to != EVERYONE && !is_for_group() {
             return;
         }
         let Some(packet) = rest.get(ETHERNET - 6..) else { return };
@@ -346,7 +384,11 @@ impl Stack {
                 return Some(());
             }
         }
-        let everyone = self.is_for_everyone(packet.target);
+        if packet.protocol == groups::PROTOCOL_GROUPS && is_group(packet.target) {
+            return self.answer_router(link, packet.data);
+        }
+        // Nobody answers for a group either.
+        let everyone = self.is_for_everyone(packet.target) || self.groups.has(packet.target);
         let own = self.address();
         if own == 0 || packet.target != own && !everyone || packet.source == own {
             return None;
@@ -391,6 +433,16 @@ impl Stack {
                 }
             }
             _ => {}
+        }
+        Some(())
+    }
+
+    /// Tell a router that asks which groups this computer belongs to. Others wait a moment
+    /// first, so that not all answer at once, but one computer has few groups.
+    fn answer_router(&mut self, link: &mut impl Link, message: &[u8]) -> Option<()> {
+        let asked = groups::read_question(message)?;
+        for group in self.groups.all().filter(|&group| asked == 0 || asked == group) {
+            self.tell_about_group(link, group, true);
         }
         Some(())
     }
@@ -443,6 +495,7 @@ mod tests {
         room: [u8; FRAME],
         sent: Vec<Vec<u8>>,
         full: bool,
+        hears_groups: bool,
     }
 
     impl Link for Fake {
@@ -452,6 +505,9 @@ mod tests {
         fn send(&mut self, length: usize) {
             self.sent.push(self.room[..length].to_vec());
             self.room.fill(0xEE);
+        }
+        fn hear_groups(&mut self, wanted: bool) {
+            self.hears_groups = wanted;
         }
     }
 
@@ -487,9 +543,9 @@ mod tests {
 
     /// A stack that has its address.
     fn ready() -> (Stack, Fake) {
-        let mut link = Fake { room: [0xEE; FRAME], sent: Vec::new(), full: false };
+        let mut link = Fake { room: [0xEE; FRAME], sent: Vec::new(), full: false, hears_groups: false };
         let mut stack = Stack::new(MAC);
-        assert_eq!(stack.send_datagram(&mut link, 0, 9, FAR, 0, |_| {}), Err(ENETUNREACH));
+        assert_eq!(stack.send_datagram(&mut link, 0, 9, FAR, LIFE, 0, |_| {}), Err(ENETUNREACH));
         for kind in [2, 5] {
             stack.poll(&mut link, 1, 7);
             let request = link.take();
@@ -504,7 +560,7 @@ mod tests {
     }
 
     fn send(stack: &mut Stack, link: &mut Fake, now: u64, to: End, text: &[u8]) -> Result<(), i64> {
-        stack.send_datagram(link, now, 1000, to, text.len(), |data| data.copy_from_slice(text))
+        stack.send_datagram(link, now, 1000, to, LIFE, text.len(), |data| data.copy_from_slice(text))
     }
 
     fn text_of(frame: &[u8]) -> (Mac, End, Vec<u8>) {
@@ -659,6 +715,56 @@ mod tests {
     }
 
     #[test]
+    fn a_group_is_heard_until_it_is_left() {
+        const GROUP: u32 = 0xE000_00FB;
+        let (mut stack, mut link) = ready();
+        let to = End { address: GROUP, port: 5353 };
+        let mut frame = datagram(FAR, to, b"who?");
+        put(&mut frame, 0, &mac_of(GROUP));
+        let mut heard = |stack: &mut Stack, link: &mut Fake, frame: &[u8]| {
+            let mut count = 0;
+            stack.receive(link, 1, frame, |_, target, _| {
+                assert_eq!(target, to);
+                count += 1;
+                false
+            });
+            count
+        };
+        assert_eq!(heard(&mut stack, &mut link, &frame), 0);
+        // Joining twice is told once.
+        for _ in 0..2 {
+            stack.join(&mut link, GROUP);
+        }
+        let news = link.take();
+        assert_eq!((news[..6].to_vec(), link.hears_groups), (mac_of(GROUP).to_vec(), true));
+        // Nobody receives at the port, but the sender is not told.
+        assert_eq!(heard(&mut stack, &mut link, &frame), 1);
+        assert!(link.sent.is_empty());
+
+        for (group, count) in [(0u32, 1), (GROUP, 1), (GROUP + 1, 0)] {
+            let mut question = vec![0; ETHERNET + IPV4];
+            question.extend([0x11, 100, 0, 0]);
+            question.extend(group.to_be_bytes());
+            let sum = checksum(add(0, &question[34..]));
+            put(&mut question, 36, &sum.to_be_bytes());
+            write_ethernet(&mut question, mac_of(groups::ALL_COMPUTERS), ROUTER_MAC, KIND_IPV4);
+            write_ipv4(&mut question, ROUTER, groups::ALL_COMPUTERS, 2, 8);
+            assert_eq!(heard(&mut stack, &mut link, &question), 0);
+            assert_eq!(link.sent.len(), count, "{group:x}");
+            assert!(link.sent.drain(..).all(|answer| answer == news));
+        }
+
+        stack.send_datagram(&mut link, 1, 1000, to, 1, 2, |data| data.copy_from_slice(b"me")).unwrap();
+        let sent = link.take();
+        assert_eq!((text_of(&sent), sent[ETHERNET + 8]), ((mac_of(GROUP), to, b"me".to_vec()), 1));
+
+        stack.leave(&mut link, GROUP);
+        stack.leave(&mut link, GROUP);
+        assert_eq!((link.take()[38], link.hears_groups), (0x17, false));
+        assert_eq!(heard(&mut stack, &mut link, &frame), 0);
+    }
+
+    #[test]
     fn broken_and_foreign_frames_do_nothing() {
         let (mut stack, mut link) = ready();
         let good = datagram(FAR, End { address: OWN, port: 1000 }, b"answer");
@@ -673,6 +779,6 @@ mod tests {
         assert!(link.sent.is_empty());
         link.full = true;
         assert_eq!(send(&mut stack, &mut link, 1, FAR, b"x"), Err(ENOBUFS));
-        assert_eq!(stack.send_datagram(&mut link, 1, 1, FAR, MOST_DATA + 1, |_| {}), Err(EMSGSIZE));
+        assert_eq!(stack.send_datagram(&mut link, 1, 1, FAR, LIFE, MOST_DATA + 1, |_| {}), Err(EMSGSIZE));
     }
 }

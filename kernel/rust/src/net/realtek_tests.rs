@@ -209,6 +209,22 @@ fn frames_go_around_the_rings() {
 }
 
 #[test]
+fn frames_for_groups_come_only_when_they_are_wanted() {
+    for (chip, version) in [(Chip::Target, 0x541), (Chip::Emulated, 0x748)] {
+        let mut fake = Fake::new(version);
+        let (_rings, places) = rings();
+        let (mut card, _) = start(&mut fake, chip, places).unwrap();
+        let before = card.registers.read32(RECEIVING);
+        assert_eq!(before & 0x3F, 0b1010);
+        card.hear_groups(true);
+        assert_eq!(card.registers.read32(RECEIVING), before | 0b100);
+        assert_eq!([GROUPS, GROUPS + 4].map(|register| card.registers.read32(register)), [!0; 2]);
+        card.hear_groups(false);
+        assert_eq!(card.registers.read32(RECEIVING), before);
+    }
+}
+
+#[test]
 fn a_forgotten_frame_is_told_again() {
     let mut fake = Fake::new(0x541);
     let (_rings, places) = rings();

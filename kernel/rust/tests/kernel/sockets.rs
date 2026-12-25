@@ -97,3 +97,58 @@ fn a_family_alone_asks_for_a_name() {
     assert_eq!(mount.read(name, 3), [1, 0, 0]);
     assert!(mount.read(name + 3, 5).iter().all(u8::is_ascii_hexdigit));
 }
+
+#[test]
+fn a_group_reaches_those_who_joined_it() {
+    let [way, loops, all, join, leave] = [32, 34, 49, 35, 36];
+    const ENODEV: i64 = -19;
+    const EADDRINUSE: i64 = -98;
+    const EADDRNOTAVAIL: i64 = -99;
+    let mount = mount();
+    let address = |ip: [u8; 4]| mount.text([&[2, 0, 0x14, 0xEA][..], &ip, &[0; 8]].concat());
+    let (group, here) = ([224, 0, 0, 251], [127, 0, 0, 1]);
+    let member = mount.text([group, here].concat());
+    let (one, zero) = (mount.text([1u8, 0, 0, 0]), mount.text([0u8; 4]));
+    calls! { mount;
+        3 => SOCKET(INET, DATAGRAM);
+        4 => SOCKET(INET, DATAGRAM);
+        5 => SOCKET(INET, DATAGRAM);
+        0 => SETSOCKOPT(3, SOCKET, REUSE_ADDRESS, one, 4);
+        0 => SETSOCKOPT(4, SOCKET, REUSE_ADDRESS, one, 4);
+        0 => BIND(3, address(group), 16);
+        0 => BIND(4, address([0; 4]), 16);
+
+        // The sender hears nothing before someone has joined.
+        0 => SETSOCKOPT(5, IP, way, mount.text(here), 4);
+        2 => SENDTO(5, mount.text("no"), 2, 0, address(group), 16);
+        0 => SETSOCKOPT(3, IP, join, member, 8);
+        EADDRINUSE => SETSOCKOPT(3, IP, join, member, 8);
+        3 => SENDTO(5, mount.text("one"), 3, 0, address(group), 16);
+        // The other one hears groups of others too, until it says no.
+        0 => SETSOCKOPT(4, IP, all, zero, 4);
+        3 => SENDTO(5, mount.text("two"), 3, 0, address(group), 16);
+        0 => SETSOCKOPT(4, IP, join, member, 8);
+        0 => SETSOCKOPT(3, IP, leave, member, 8);
+        EADDRNOTAVAIL => SETSOCKOPT(3, IP, leave, member, 8);
+        5 => SENDTO(5, mount.text("three"), 5, 0, address(group), 16);
+        0 => SETSOCKOPT(5, IP, loops, zero, 1);
+        4 => SENDTO(5, mount.text("none"), 4, 0, address(group), 16);
+
+        // Without a network there is no other way to a group.
+        ENODEV => SETSOCKOPT(3, IP, join, mount.text([group, [0; 4]].concat()), 8);
+        EADDRNOTAVAIL => SETSOCKOPT(3, IP, way, mount.text([10, 0, 2, 15]), 4);
+        EINVAL => SETSOCKOPT(3, IP, join, mount.text([here, here].concat()), 8);
+        EINVAL => SETSOCKOPT(3, IP, join, member, 7);
+        ENOPROTOOPT => GETSOCKOPT(3, IP, join, mount.room(4), mount.text([4, 0, 0, 0]));
+    }
+    assert_eq!(option(&mount, 5, IP, way), Ok(u32::from_le_bytes(here)));
+    for (fd, expected) in [(3, &["one", "two", "three"][..]), (4, &["one", "three"])] {
+        for text in expected {
+            let (room, from) = (mount.room(16), mount.room(16));
+            calls!(mount; text.len() as i64 => RECVFROM(fd, room, 16, 0x40, from, mount.text([16, 0, 0, 0])););
+            assert_eq!(mount.read(room, text.len()), text.as_bytes());
+            assert_eq!(mount.read(from + 4, 4), here);
+        }
+        calls!(mount; -11 => RECVFROM(fd, mount.room(16), 16, 0x40););
+    }
+}

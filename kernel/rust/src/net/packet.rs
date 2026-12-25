@@ -137,6 +137,14 @@ pub fn write_ipv4(frame: &mut [u8], source: u32, target: u32, protocol: u8, leng
     put(frame, ETHERNET, &header);
 }
 
+/// Change how many computers may pass on the IPv4 packet of a frame.
+pub fn set_life(frame: &mut [u8], life: u8) {
+    put(frame, ETHERNET + 8, &[life]);
+    put(frame, ETHERNET + 10, &[0, 0]);
+    let sum = checksum(add(0, frame.get(ETHERNET..ETHERNET + IPV4).unwrap_or(&[])));
+    put(frame, ETHERNET + 10, &sum.to_be_bytes());
+}
+
 /// An address and a port.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct End {

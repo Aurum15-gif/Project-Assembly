@@ -2,6 +2,7 @@
 
 pub mod bytes;
 pub mod dhcp;
+pub mod groups;
 mod memory;
 pub mod packet;
 #[cfg(target_os = "none")]
