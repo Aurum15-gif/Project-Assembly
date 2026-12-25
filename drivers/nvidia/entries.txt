@@ -23,3 +23,5 @@
 --undefined=rm_run_rc_callback
 --undefined=rm_get_adapter_status_external
 --undefined=rm_get_gpu_numa_info
+--wrap=osVerifySystemEnvironment
+--undefined=osVerifySystemEnvironment

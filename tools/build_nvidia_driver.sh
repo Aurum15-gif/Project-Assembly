@@ -36,7 +36,7 @@ FLAGS=(-O2 -std=gnu11 -Wall -Werror -ffreestanding -fno-pic -mcmodel=kernel -mno
 INCLUDES=(-I "$SOURCE/src/nvidia/arch/nvalloc/unix/include" -I "$SOURCE/src/nvidia/arch/nvalloc/common/inc"
     -I "$SOURCE/src/nvidia/interface" -I "$SOURCE/src/nvidia/inc" -I "$SOURCE/src/nvidia/inc/kernel"
     -I "$SOURCE/src/nvidia/inc/libraries" -I "$SOURCE/src/common/sdk/nvidia/inc" -I "$SOURCE/src/common/inc" -I "$SOURCE/src/common/shared/inc")
-for file in os programs card start map shared work memory text; do
+for file in os check programs card start map shared work memory text; do
     gcc "${FLAGS[@]}" "${INCLUDES[@]}" -c "$LAYER/$file.c" -o "$WORK/$file.o"
 done
 # NVIDIA's code jumps to these to hide jumps from guesses of older processors.
@@ -45,6 +45,6 @@ for register in rax rbx rcx rdx rsi rdi rbp r8 r9 r10 r11 r12 r13 r14 r15; do
 done > "$WORK/jumps.s"
 gcc -c "$WORK/jumps.s" -o "$WORK/jumps.o"
 mkdir -p "$(dirname "$OUTPUT")"
-ld -static -z max-page-size=4096 -z noexecstack --gc-sections --build-id=none --strip-all -T "$ROOT/drivers/driver.ld" \
-    -o "$OUTPUT" "$WORK"/{os,programs,card,start,map,shared,work,memory,text,jumps}.o "$CORE"
+ld -static --wrap=osVerifySystemEnvironment -z max-page-size=4096 -z noexecstack --gc-sections --build-id=none --strip-all -T "$ROOT/drivers/driver.ld" \
+    -o "$OUTPUT" "$WORK"/{os,check,programs,card,start,map,shared,work,memory,text,jumps}.o "$CORE"
 printf 'Created %s (%s bytes)\n' "$OUTPUT" "$(stat -c '%s' "$OUTPUT")"

@@ -93,6 +93,15 @@ int NV_API_CALL nv_printf(NvU32 level, const char *format, ...)
     return length;
 }
 
+void say(const char *format, ...)
+{
+    va_list values;
+
+    va_start(values, format);
+    print_line(format, values);
+    va_end(values);
+}
+
 NV_STATUS NV_API_CALL nv_log_error(nv_state_t *nv, NvU32 number, const char *format, va_list values)
 {
     nv_printf(NV_DBG_ERRORS, "NVRM: Xid %u: ", number);
@@ -243,6 +252,7 @@ NV_STATUS NV_API_CALL os_delay(NvU32 milliseconds)
 NV_STATUS NV_API_CALL os_delay_us(NvU32 microseconds)
 {
     wait_for(microseconds * 1000ull);
+    look_for_signal();
     return NV_OK;
 }
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Make the files for a USB stick that tries the graphics card of the target PC. Copied to an
-# empty FAT32 stick, they start Project Rust with its disk in memory, and the screen shows what
-# the card's driver and NVIDIA's own nvidia-smi say. Needs `make native-build busybox-fixture`,
+# empty FAT32 stick, they start Project Rust with its disk in memory, and the screen shows whether
+# the network works and what the card's driver and NVIDIA's own nvidia-smi say. Needs `make native-build busybox-fixture`,
 # curl, dpkg-deb, e2fsprogs and python3.
 set -euo pipefail
 
@@ -37,7 +37,7 @@ LIST
 DISK="$WORK/disk"
 LIBRARIES="lib/x86_64-linux-gnu"
 FIRMWARE="lib/firmware/nvidia/$VERSION"
-mkdir -p "$DISK"/{bin,lib64} "$DISK/$LIBRARIES" "$DISK/$FIRMWARE"
+mkdir -p "$DISK"/{bin,etc,lib64} "$DISK/$LIBRARIES" "$DISK/$FIRMWARE"
 cp "$ROOT/build/busybox/busybox" "$WORK/packages/usr/bin/nvidia-smi" "$DISK/bin/"
 ln -s busybox "$DISK/bin/sh"
 cp "$ROOT/build/nvidia.ko" "$DISK/lib/"
@@ -47,11 +47,22 @@ for library in libc.so.6 libm.so.6 libdl.so.2 libpthread.so.0 librt.so.1; do
     cp -L "/$LIBRARIES/$library" "$DISK/$LIBRARIES/"
 done
 cp -L /lib64/ld-linux-x86-64.so.2 "$DISK/lib64/"
+ln -s /proc/net/pnp "$DISK/etc/resolv.conf"
 # The kernel reads this file at the start.
 printf 'Hello from the Project Rust ext4 test image.\n' > "$DISK/hello.txt"
 cat > "$DISK/init" <<'SCRIPT'
 #!/bin/sh
 step() { echo; echo "== $1"; shift; "$@"; code=$?; echo; echo "== result $code"; }
+network() {
+    for second in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+        busybox grep -q nameserver /proc/net/pnp && break
+        busybox sleep 1
+    done
+    busybox ip -4 addr show eth0 | busybox grep inet
+    busybox grep nameserver /proc/net/pnp || { echo 'no address: is a cable connected?'; return 1; }
+    busybox wget -T 10 -O /page http://example.com && busybox wc -c /page
+}
+step 'Try the network' network
 step 'Load the driver' /bin/busybox insmod /lib/nvidia.ko
 step 'Start the card' /bin/nvidia-smi
 step 'Ask the card' /bin/nvidia-smi --format=csv \

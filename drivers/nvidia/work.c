@@ -131,6 +131,8 @@ static struct nv_nano_timer *find_ended(unsigned long now)
     return NULL;
 }
 
+void *signalling_card(void) { return the_card(); }
+
 /* The card has asked for attention. */
 static void serve_card(nv_state_t *card)
 {
