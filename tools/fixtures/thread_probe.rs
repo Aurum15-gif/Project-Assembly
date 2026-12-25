@@ -1182,9 +1182,41 @@ fn check_sockets() -> ! {
     require(call(CLOSE, [one, 0, 0, 0, 0, 0]) == 0, 159);
     require(look(epoll, 0) == Some((IN | HANG_UP, 10)), 160);
     check_time_limits();
+    check_options();
     check_sending_files();
     check_splicing();
     exit(0)
+}
+
+/// An accepted connection has the options of its listener.
+fn check_options() {
+    const SETSOCKOPT: u64 = 54;
+    const GETSOCKOPT: u64 = 55;
+    const TCP: u64 = 6;
+    const REPEATS: u64 = 6;
+    // 127.0.0.1, port 8192.
+    let address: [u8; 16] = [2, 0, 0x20, 0, 127, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0];
+    let place = &raw const address as u64;
+    let option = |fd: i64| {
+        let (mut value, mut length) = (0u32, 4u32);
+        let result =
+            call(GETSOCKOPT, [fd as u64, TCP, REPEATS, &raw mut value as u64, &raw mut length as u64, 0]);
+        // SAFETY: the kernel wrote behind the compiler's back.
+        (result, unsafe { (&raw const value).read_volatile() })
+    };
+    let listener = call(SOCKET, [2, 1, 0, 0, 0, 0]);
+    let repeats = 3u32;
+    require(call(SETSOCKOPT, [listener as u64, TCP, REPEATS, &raw const repeats as u64, 4, 0]) == 0, 90);
+    require(call(BIND, [listener as u64, place, 16, 0, 0, 0]) == 0, 91);
+    require(call(LISTEN, [listener as u64, 1, 0, 0, 0, 0]) == 0, 92);
+    let client = call(SOCKET, [2, 1, 0, 0, 0, 0]);
+    require(call(CONNECT, [client as u64, place, 16, 0, 0, 0]) == 0, 93);
+    let accepted = call(ACCEPT, [listener as u64, 0, 0, 0, 0, 0]);
+    require(accepted > 0, 94);
+    require(option(client) == (0, 9) && option(accepted) == (0, 3), 95);
+    for fd in [listener, client, accepted] {
+        require(call(CLOSE, [fd as u64, 0, 0, 0, 0, 0]) == 0, 96);
+    }
 }
 
 /// Read or write gives up when the time limit of a socket has passed.

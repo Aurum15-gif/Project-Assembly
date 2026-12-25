@@ -19,6 +19,8 @@ pub const KIND_ARP: u16 = 0x0806;
 pub const PROTOCOL_ICMP: u8 = 1;
 pub const PROTOCOL_TCP: u8 = 6;
 pub const PROTOCOL_UDP: u8 = 17;
+/// How many computers may pass a packet on.
+pub const LIFE: u8 = 64;
 
 pub fn read16(bytes: &[u8], at: usize) -> Option<u16> {
     Some(u16::from_be_bytes(*bytes.get(at..)?.first_chunk()?))
@@ -122,7 +124,6 @@ pub fn write_ethernet(frame: &mut [u8], to: Mac, from: Mac, kind: u16) {
 /// Write the IPv4 header of a frame with `length` bytes after it.
 pub fn write_ipv4(frame: &mut [u8], source: u32, target: u32, protocol: u8, length: usize) {
     const NOT_SPLIT: u16 = 0x4000;
-    const LIFE: u8 = 64;
     let mut header = [0u8; IPV4];
     put(&mut header, 0, &[0x45, 0]);
     put(&mut header, 2, &((IPV4 + length) as u16).to_be_bytes());

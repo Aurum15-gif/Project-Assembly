@@ -33,6 +33,7 @@ mod scheduling;
 mod semaphores;
 mod settings;
 mod signals;
+mod sockets;
 mod stack_guards;
 mod startup;
 mod vectors;
