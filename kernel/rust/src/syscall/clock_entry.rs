@@ -236,8 +236,9 @@ pub extern "sysv64" fn kernel_user_clock_syscall(
             if !optional_output(first, time::TMS_SIZE as u64) {
                 return EFAULT;
             }
-            // SAFETY: the optional tms output is writable.
-            unsafe { time::kernel_user_times_read(first as *mut u8, base, hz) }
+            let used = [scheduling::used_time().1, scheduling::time_of_children()];
+            // SAFETY: as above.
+            unsafe { time::kernel_user_times_read(first as *mut u8, base, hz, used) }
         }
         ADJTIMEX | CLOCK_ADJTIME => query_timex(frame, base, hz, *epoch, effective),
         CLOCK_SETTIME | SETTIMEOFDAY => {

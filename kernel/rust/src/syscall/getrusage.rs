@@ -1,103 +1,55 @@
-//! Linux getrusage validation and zero-initialized usage output.
+//! What a program has used, for `getrusage` and `wait4`: processor time. The rest is zero.
 
 pub const RUSAGE_SIZE: usize = 144;
 
 const ERRNO_EFAULT: i64 = -14;
 const ERRNO_EINVAL: i64 = -22;
 
+use super::scheduling;
 use crate::elf64::plan_query::kernel_user_range_writable;
 
-fn valid_who(who: i32) -> bool {
-    matches!(who, -1 | 0 | 1)
+fn record(time: u64, hz: u64) -> [u64; RUSAGE_SIZE / 8] {
+    let used = super::clock::nanoseconds(time, hz) / 1000;
+    let mut record = [0; RUSAGE_SIZE / 8];
+    [record[0], record[1]] = [used / 1_000_000, used % 1_000_000];
+    record
 }
 
-/// Validate the selector and clear the complete output buffer.
+/// Write a `struct rusage` with this processor time. All of it counts as time
+/// outside the kernel, because telling the two apart would slow down every system call.
 ///
 /// # Safety
-/// If the validator returns true, the 144-byte range at usage must remain
-/// writable in the current address space for the duration of the clear.
-unsafe fn getrusage_with_validator<F>(who: i32, usage: u64, mut is_writable: F) -> i64
-where
-    F: FnMut(u64, u64) -> bool,
-{
-    if !valid_who(who) {
-        return ERRNO_EINVAL;
-    }
-    if !is_writable(usage, RUSAGE_SIZE as u64) {
-        return ERRNO_EFAULT;
-    }
-
-    // SAFETY: the validator accepted the complete 144-byte range; the u8
-    // pointer has alignment 1, so this also supports unaligned user buffers.
-    unsafe {
-        core::ptr::write_bytes(usage as *mut u8, 0, RUSAGE_SIZE);
-    }
-    0
+/// The program may write the 144 bytes there.
+pub unsafe fn write(usage: u64, time: u64) {
+    let (_, hz, _) = super::clock_entry::clock_snapshot();
+    // SAFETY: guaranteed by the caller.
+    unsafe { (usage as *mut [u64; RUSAGE_SIZE / 8]).write_unaligned(record(time, hz)) };
 }
 
 pub extern "sysv64" fn kernel_user_getrusage(who: i32, usage: u64) -> i64 {
-    // SAFETY: the kernel validator checks the complete current user range
-    // before getrusage_with_validator writes any of its bytes.
-    unsafe {
-        getrusage_with_validator(who, usage, |address, length| {
-            // SAFETY: kernel_user_range_writable validates user virtual ranges.
-            kernel_user_range_writable(address, length) != 0
-        })
+    const CHILDREN: i32 = -1;
+    const PROCESS: i32 = 0;
+    const THREAD: i32 = 1;
+    let time = match who {
+        CHILDREN => scheduling::time_of_children(),
+        PROCESS => scheduling::used_time().1,
+        THREAD => scheduling::used_time().0,
+        _ => return ERRNO_EINVAL,
+    };
+    if kernel_user_range_writable(usage, RUSAGE_SIZE as u64) == 0 {
+        return ERRNO_EFAULT;
     }
+    // SAFETY: just checked.
+    unsafe { write(usage, time) };
+    0
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     #[test]
-    fn accepts_linux_who_values_and_rejects_others() {
-        for who in [-1, 0, 1] {
-            assert!(valid_who(who));
-        }
-        for who in [-2, 2, i32::MIN, i32::MAX] {
-            assert!(!valid_who(who));
-        }
-    }
-
-    #[test]
-    fn rejects_invalid_who_before_range_validation() {
-        let mut calls = 0;
-        // SAFETY: the validator rejects every address; invalid who returns
-        // before an output address can be used.
-        let result = unsafe {
-            getrusage_with_validator(2, 0, |_, _| {
-                calls += 1;
-                false
-            })
-        };
-        assert_eq!(result, ERRNO_EINVAL);
-        assert_eq!(calls, 0);
-    }
-
-    #[test]
-    fn zeros_the_complete_unaligned_usage_buffer() {
-        let mut bytes = [0x5au8; RUSAGE_SIZE + 2];
-        let usage = bytes.as_mut_ptr().wrapping_add(1) as u64;
-        // SAFETY: the local buffer covers the full unaligned result span.
-        let result = unsafe {
-            getrusage_with_validator(1, usage, |_, length| {
-                length == RUSAGE_SIZE as u64
-            })
-        };
-        assert_eq!(result, 0);
-        assert_eq!(bytes[0], 0x5a);
-        assert_eq!(&bytes[1..1 + RUSAGE_SIZE], &[0; RUSAGE_SIZE]);
-        assert_eq!(bytes[RUSAGE_SIZE + 1], 0x5a);
-    }
-
-    #[test]
-    fn invalid_output_range_returns_efault_without_writing() {
-        let mut bytes = [0x5au8; RUSAGE_SIZE];
-        let usage = bytes.as_mut_ptr() as u64;
-        // SAFETY: the validator rejects the buffer, so no write occurs.
-        let result = unsafe { getrusage_with_validator(-1, usage, |_, _| false) };
-        assert_eq!(result, ERRNO_EFAULT);
-        assert_eq!(bytes, [0x5a; RUSAGE_SIZE]);
+    fn the_time_is_told_in_seconds_and_microseconds() {
+        let record = super::record(2345, 1000);
+        assert_eq!((record[0], record[1]), (2, 345_000));
+        assert!(record[2..].iter().all(|&word| word == 0));
     }
 }

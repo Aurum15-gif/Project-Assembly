@@ -195,3 +195,16 @@ fn random_bytes() {
     assert_eq!((bytes[0], bytes[33]), (0xA5, 0xA5));
     assert_eq!(bytes[1..33] != [0xA5; 32], expected == 32);
 }
+
+#[test]
+fn used_time_fills_the_whole_record_and_nothing_else() {
+    let machine = Machine::new();
+    let (memory, address) = program(&machine);
+    machine.set_clock(1000, EPOCH);
+    for who in [-1i64, 0, 1] {
+        calls! { machine; 0 => GETRUSAGE(who, address); }
+        assert_eq!((memory[0], memory[145]), (0xA5, 0xA5));
+        assert!(memory[17..145].iter().all(|&byte| byte == 0));
+    }
+    calls! { machine; EFAULT => GETRUSAGE(0, address + 65); }
+}

@@ -60,20 +60,27 @@ pub unsafe extern "sysv64" fn kernel_user_time_read(
     seconds as i64
 }
 
-/// Zero the optional struct tms and return elapsed USER_HZ clock ticks.
+/// Clock ticks of `USER_HZ` in this processor time.
+pub(super) fn clock_ticks(time: u64, hz: u64) -> u64 {
+    clock_ticks_at(time, 0, hz)
+}
+
+/// Tell the processor times of the process and of its children, and return elapsed USER_HZ clock ticks.
 ///
 /// # Safety
 /// user_tms must be null or point to a 32-byte writable range that the
 /// syscall entry has validated. Byte writes do not require alignment.
-pub unsafe extern "sysv64" fn kernel_user_times_read(
+pub unsafe fn kernel_user_times_read(
     user_tms: *mut u8,
     tsc_base: u64,
     tsc_hz: u64,
+    used: [u64; 2],
 ) -> i64 {
     if !user_tms.is_null() {
+        let [own, children] = used.map(|time| clock_ticks(time, tsc_hz));
+        // All of it counts as time outside the kernel.
         // SAFETY: the syscall entry validated all 32 bytes before calling.
-        // The byte pointer may be unaligned, as on the original x86 path.
-        unsafe { core::ptr::write_bytes(user_tms, 0, TMS_SIZE) };
+        unsafe { user_tms.cast::<[u64; 4]>().write_unaligned([own, 0, children, 0]) };
     }
 
     if tsc_hz == 0 {
@@ -128,13 +135,17 @@ mod tests {
     }
 
     #[test]
-    fn times_entry_zeroes_the_full_unaligned_tms_record() {
+    fn times_entry_fills_the_full_unaligned_tms_record() {
         let mut storage = [0xa5u8; TMS_SIZE + 1];
         // SAFETY: offset one leaves a full TMS_SIZE-byte writable range.
         let output = unsafe { storage.as_mut_ptr().add(1) };
         // SAFETY: output points to the complete validated test buffer.
-        let result = unsafe { kernel_user_times_read(output, 0, 0) };
+        let result = unsafe { kernel_user_times_read(output, 0, 0, [70, 80]) };
         assert_eq!(result, 0);
         assert!(storage[1..].iter().all(|byte| *byte == 0));
+        // SAFETY: as above.
+        unsafe { kernel_user_times_read(output, 0, 1000, [70, 80]) };
+        // SAFETY: as above.
+        assert_eq!(unsafe { output.cast::<[u64; 4]>().read_unaligned() }, [7, 0, 8, 0]);
     }
 }

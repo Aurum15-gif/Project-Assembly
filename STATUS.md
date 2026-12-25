@@ -387,10 +387,8 @@ them, so each is built with the first item that does:
   have 2044 regular files and 256 directories open at once, but no more than
   about 2000 different ones, because it keeps 2048 files' metadata in memory.
 - **Signals and terminals:** stopping and continuing processes (job control),
-  the timers of `setitimer` that count processor time, and that time in `times` and
-  `getrusage`; `int3` as `SIGTRAP`.
-- **`/dev`, `/proc`, `/sys`:** in `/proc` ([docs/SYS.md](docs/SYS.md)) used processor
-  time, `cgroup` and most of `sys`; `/sys` beyond the screen, the sound card
+  the timers of `setitimer` that count processor time; `int3` as `SIGTRAP`.
+- **`/dev`, `/proc`, `/sys`:** in `/proc` ([docs/SYS.md](docs/SYS.md)) `cgroup` and most of `sys`; `/sys` beyond the screen, the sound card
   and input devices; `mount` for all three.
 - **Limits:** those for memory, processor time, file sizes, locked memory, signals and the
   number of processes are kept, but nothing is refused because of them.
