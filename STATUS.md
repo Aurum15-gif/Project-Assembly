@@ -535,8 +535,10 @@ processors. They cannot use sound, controllers or the graphics card directly yet
 Wine, on which Proton is built, runs Windows programs with 64 and 32 bits: it sets up its folders and shows its
 Minesweeper, and a program draws with Direct3D 11 through Wine's OpenGL and through Vulkan, drawn by the processor.
 `make debian-test` checks this with KVM too.
-GE-Proton 11 sets up its Windows folders and runs a command there. That was tried by hand, and no test does it.
-Missing: signing in, which was not tried, Direct3D with the graphics card, and a game with Proton.
+GE-Proton 11 runs in Steam's container ("Steam Linux Runtime 4"). There a game made with Unity, Daggerfall Unity,
+draws its first menu with Direct3D 11. That was tried by hand, without Steam and with the processor drawing, and no test
+does it. For that, DXVK must not give up on slow drawing after five seconds.
+Missing: signing in, which was not tried, Direct3D with the graphics card, and a game that Steam itself starts.
 
 **Test:** Steam starts and a Proton test game reaches its menu.
 
