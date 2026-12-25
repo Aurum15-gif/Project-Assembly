@@ -83,7 +83,6 @@ fn rdrand_word() -> Option<u64> {
 }
 
 /// A number for the kernel that others can hardly guess.
-#[cfg(target_os = "none")]
 pub(crate) fn kernel_word() -> u64 {
     let random = if rdrand_available() { (0..RDRAND_RETRY_LIMIT).find_map(|_| rdrand_word()) } else { None };
     random.unwrap_or_else(|| {

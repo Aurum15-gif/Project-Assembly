@@ -14,8 +14,11 @@ use super::proc_files;
 use super::places::{self, Place};
 use super::sockets::lists::{self, List};
 use super::sound::Way;
+use super::getrandom::kernel_word;
 use super::{event_files, own_files, plan_query, utsname};
 use crate::namespaces::{self, Network, NOBODY};
+use crate::elf64::plan::USER_MIN_ADDRESS;
+use crate::user_capabilities::ALL_CAPABILITIES;
 use crate::pci_info::{PciGraphics, PciIdentity, PciRegisters};
 
 const ENOENT: i64 = -2;
@@ -67,6 +70,8 @@ pub(super) enum Text {
     RenderNumber,
     /// One of the kernel's limits.
     Limit(u32),
+    /// A random number as a UUID: the same until the computer restarts, or a new one each time.
+    Uuid { is_kept: bool },
     /// One of the names that `uname` tells.
     KernelName(u8),
     Sockets(List),
@@ -173,7 +178,7 @@ const MICROPHONE_MINOR: u8 = 24;
 /// `/proc/sys`.
 const PROC_SYS: usize = MICROPHONE + 8;
 /// The rows of the graphics card that draws for programs. All are there only with it.
-const BUS_PCI: usize = PROC_SYS + 14;
+const BUS_PCI: usize = PROC_SYS + 29;
 const PCI: usize = BUS_PCI + 2;
 const GRAPHICS: usize = BUS_PCI + 3;
 const RENDER: usize = BUS_PCI + 5;
@@ -294,6 +299,23 @@ const fn table() -> [Item; ITEMS] {
     items[next + 10] = item(next + 5, b"osrelease", File(Text::KernelName(2)));
     items[next + 11] = item(next + 5, b"version", File(Text::KernelName(3)));
     items[next + 12] = item(next + 5, b"domainname", File(Text::KernelName(5)));
+    items[next + 13] = item(next + 5, b"pid_max", File(Text::Limit(crate::process::LAST_PID + 1)));
+    items[next + 14] = item(next + 5, b"threads-max", File(Text::Limit(crate::process::PROCESSES as u32)));
+    items[next + 15] = item(next + 5, b"ngroups_max", File(Text::Limit(super::groups::NGROUPS_MAX)));
+    items[next + 16] = item(next + 5, b"cap_last_cap", File(Text::Limit(ALL_CAPABILITIES.ilog2())));
+    // Programs are always at the same addresses.
+    items[next + 17] = item(next + 5, b"randomize_va_space", File(Text::Zero));
+    items[next + 18] = item(next + 5, b"random", Directory);
+    items[next + 19] = item(next + 18, b"boot_id", File(Text::Uuid { is_kept: true }));
+    items[next + 20] = item(next + 18, b"uuid", File(Text::Uuid { is_kept: false }));
+    items[next + 21] = item(next, b"nr_open", File(Text::Limit(super::fd_table::NOFILE_LIMIT as u32)));
+    items[next + 22] = item(PROC_SYS, b"vm", Directory);
+    // Mappings are not counted, and memory is given out when it is used, whatever was promised.
+    items[next + 23] = item(next + 22, b"max_map_count", File(Text::Limit(i32::MAX as u32)));
+    items[next + 24] = item(next + 22, b"overcommit_memory", File(Text::Limit(1)));
+    items[next + 25] = item(next + 22, b"mmap_min_addr", File(Text::Limit(USER_MIN_ADDRESS as u32)));
+    items[next + 26] = item(PROC_SYS, b"user", Directory);
+    items[next + 27] = item(next + 26, b"max_user_namespaces", File(Text::Limit(namespaces::SPACES as u32)));
 
     // The name of the card is its place on the bus, which only the running computer knows.
     items[BUS_PCI] = item(BUS, b"pci", Directory);
@@ -587,6 +609,10 @@ fn file_text(text: Text, keyboard: bool) -> Line {
             line.push_number(number.into(), 10);
             line.push(b"\n");
         }
+        Text::Uuid { is_kept } => {
+            push_uuid(&mut line, if is_kept { boot_id() } else { [kernel_word(), kernel_word()] });
+            line.push(b"\n");
+        }
         Text::KernelName(index) => {
             line.push(utsname::field(index.into()));
             line.push(b"\n");
@@ -613,6 +639,31 @@ fn file_text(text: Text, keyboard: bool) -> Line {
         }
     }
     line
+}
+
+/// The random number of this start of the computer.
+fn boot_id() -> [u64; 2] {
+    static mut KEPT: [u64; 2] = [0; 2];
+    let kept = address!(KEPT, *mut [u64; 2]);
+    // SAFETY: system calls run one at a time.
+    unsafe {
+        if kept.read() == [0; 2] {
+            kept.write([kernel_word(), kernel_word()]);
+        }
+        kept.read()
+    }
+}
+
+/// Add a UUID made of random bits, which says that it is one.
+fn push_uuid(line: &mut Line, [first, last]: [u64; 2]) {
+    let first = first & !0xF000 | 0x4000;
+    let last = last & !(3 << 62) | 2 << 62;
+    for (number, digits) in [
+        (first >> 32, 8), (first >> 16 & 0xFFFF, 4), (first & 0xFFFF, 4), (last >> 48, 4), (last & 0xFFFF_FFFF_FFFF, 12),
+    ] {
+        line.push(if digits == 8 { b"" } else { b"-" });
+        line.push_padded(number, 16, digits);
+    }
 }
 
 fn push_graphics(line: &mut Line, fact: Fact, card: &Graphics) {
@@ -1336,6 +1387,25 @@ mod tests {
         assert_eq!(entry(proc_files::TOP, (1 << 20) + 2), None);
         // `/sys` shows neither.
         assert!((0..).map_while(|position| entry(ROOT, position)).flatten().all(|(row, _)| !is_below_proc(row)));
+    }
+
+    #[test]
+    fn a_random_number_is_written_as_a_uuid() {
+        let text = |numbers| {
+            let mut line = <Line>::EMPTY;
+            push_uuid(&mut line, numbers);
+            String::from_utf8(line.text().to_vec()).unwrap()
+        };
+        assert_eq!(text([0; 2]), "00000000-0000-4000-8000-000000000000");
+        assert_eq!(text([u64::MAX; 2]), "ffffffff-ffff-4fff-bfff-ffffffffffff");
+        assert_eq!(text([0x0123_4567_89AB_CDEF, 0x0123_4567_89AB_CDEF]), "01234567-89ab-4def-8123-456789abcdef");
+        let read = |path: &[u8]| match body(walk(proc_files::TOP, path, true, |_| true).unwrap().unwrap()) {
+            Some(Body::File(kind)) => file_text(kind, false).text().to_vec(),
+            _ => panic!(),
+        };
+        assert_eq!(read(b"/sys/kernel/random/boot_id"), read(b"/sys/kernel/random/boot_id"));
+        assert_ne!(read(b"/sys/kernel/random/uuid"), read(b"/sys/kernel/random/uuid"));
+        assert_eq!(read(b"/sys/kernel/cap_last_cap"), b"40\n");
     }
 
     #[test]

@@ -53,6 +53,8 @@ enum What {
     UserMap,
     GroupMap,
     GroupRule,
+    /// The group of processes that share limits: there is only one.
+    ControlGroup,
     /// How soon the process should end when memory runs out.
     Expendable,
     /// What the kernel has told the program at its start.
@@ -92,7 +94,7 @@ static COMMON: [Item; 11] = [
     item(b"loadavg", What::Load),
 ];
 /// What rows with a thread can be.
-static OF_PROCESS: [Item; 26] = [
+static OF_PROCESS: [Item; 27] = [
     item(b"", What::Process),
     item(b"", What::Descriptor),
     item(b"", What::Position),
@@ -119,6 +121,7 @@ static OF_PROCESS: [Item; 26] = [
     item(b"oom_score_adj", What::Expendable),
     item(b"auxv", What::Vector),
     item(b"mem", What::Contents),
+    item(b"cgroup", What::ControlGroup),
 ];
 
 /// The table that has the place of a row.
@@ -549,7 +552,7 @@ mod tests {
         }
         // The top, a process, its threads, what each has, and descriptors.
         // Three of these have six namespaces.
-        assert_eq!(seen, 11 + 22 + 2 + 2 * 21 + 2 * 3 * 4 + 3 * 6);
+        assert_eq!(seen, 11 + 23 + 2 + 2 * 22 + 2 * 3 * 4 + 3 * 6);
     }
 
     #[test]

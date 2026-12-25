@@ -4,7 +4,7 @@ use super::plan_query::{kernel_user_range_readable, kernel_user_range_writable};
 use super::IrqFrame;
 
 const CAP_SETGID: u64 = 1 << 6;
-const NGROUPS_MAX: u32 = 65536;
+pub const NGROUPS_MAX: u32 = 65536;
 const ERRNO_EPERM: i64 = -1;
 const GROUPS_CAPACITY: u32 = 32;
 const ERRNO_ENOMEM: i64 = -12;

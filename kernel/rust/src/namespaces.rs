@@ -8,7 +8,7 @@
 
 /// The number of each namespace that exists from the start.
 const FIRST: u32 = 0;
-const SPACES: usize = 128;
+pub const SPACES: usize = 128;
 /// The most ranges in a map.
 const RANGES: usize = 5;
 const MOST_LEVELS: u8 = 32;

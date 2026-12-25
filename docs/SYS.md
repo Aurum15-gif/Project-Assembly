@@ -63,7 +63,7 @@ and for everything in `/sys` and `/proc`; they give no right to read.
 is always there. Only the maps of a namespace of users and `oom_score_adj` can be
 written.
 
-- `/proc/PID` and `/proc/PID/task/TID` have `auxv`, `cmdline`, `comm`, `cwd`, `environ`,
+- `/proc/PID` and `/proc/PID/task/TID` have `auxv`, `cgroup`, `cmdline`, `comm`, `cwd`, `environ`,
   `exe`, `fd`, `fdinfo`, `maps`, `mem`, `mountinfo`, `mounts`, `ns`, `oom_score_adj`, `root`, `stat`, `statm` and `status`,
   and `uid_map`, `gid_map` and `setgroups` ([PROGRAMS.md](PROGRAMS.md)).
   `self` and `thread-self` lead to those of the caller.
@@ -80,8 +80,14 @@ written.
 - `net` has the name servers ([NETWORK.md](NETWORK.md)).
 - `sys/fs/inotify` has the limits of `inotify`. They hold for all programs together and
   cannot be changed. `sys/kernel` has `overflowuid` and `overflowgid`, 65534, and what `uname`
-  tells: `ostype`, `osrelease`, `version`, `hostname` and `domainname`. Nothing else in `sys`
-  exists yet.
+  tells: `ostype`, `osrelease`, `version`, `hostname` and `domainname`. Other limits are
+  `pid_max`, `threads-max`, `ngroups_max` and `cap_last_cap` there, `sys/fs/nr_open`,
+  `sys/user/max_user_namespaces`, and `max_map_count` and `mmap_min_addr` in `sys/vm`.
+  `randomize_va_space` is 0, because programs are always at the same addresses, and
+  `overcommit_memory` is 1, because memory is given out when it is used, whatever was promised.
+  `sys/kernel/random/boot_id` is a random number that stays until the computer restarts, and
+  `uuid` a new one at each read. Nothing else in `sys` exists yet, and nothing there can be written.
+- `/proc/PID/cgroup` says that every program is in the only group of processes, `0::/`. `/sys/fs/cgroup` does not exist.
 
 `oom_score_adj` says how soon a program should end when memory runs out, from -1000 to
 1000. New processes inherit it, and only `CAP_SYS_RESOURCE` allows a lower number than
