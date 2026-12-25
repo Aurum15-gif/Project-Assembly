@@ -1,6 +1,9 @@
-//! Loaded before a program's libraries (`LD_PRELOAD`), this prints which device files and
-//! mappings a program does not get, and each kind of request to a device that fails, also where NVIDIA's driver says so only in the request itself.
+//! Loaded before a program's libraries (`LD_PRELOAD`), this prints which libraries,
+//! device files and mappings a program does not get, and each kind of request to a device
+//! that fails, also where NVIDIA's driver says so only in the request itself. At the end it
+//! prints how many requests that driver got.
 use std::ffi::{c_int, c_ulong, c_void, CStr};
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::Mutex;
 
 extern "C" {
@@ -13,6 +16,17 @@ const NEXT: *mut c_void = -1isize as *mut c_void;
 const MOST_LINES: usize = 24;
 
 static SEEN: Mutex<[[u32; 4]; MOST_LINES]> = Mutex::new([[0; 4]; MOST_LINES]);
+
+static REQUESTS: AtomicU32 = AtomicU32::new(0);
+
+extern "C" fn count() {
+    eprintln!("  NVIDIA's driver got {} requests", REQUESTS.load(Relaxed));
+}
+
+/// The dynamic linker runs this when the program ends.
+#[used]
+#[link_section = ".fini_array"]
+static AT_THE_END: extern "C" fn() = count;
 
 /// The number of the object, class or command that a request names, and what came of it.
 /// Each is the place of a word in the request (NVOS21, NVOS64, NVOS54, NVOS33 and others).
@@ -38,8 +52,10 @@ pub unsafe extern "C" fn ioctl(file: c_int, request: c_ulong, argument: *mut c_v
     let result = real(file, request, argument);
     let error = if result < 0 { *__errno_location() } else { 0 };
     let (number, size) = (request as u32 & 0xFF, request as u32 >> 16 & 0x3FFF);
+    let is_nvidia = request as u32 >> 8 & 0xFF == u32::from(b'F');
+    REQUESTS.fetch_add(is_nvidia.into(), Relaxed);
     let (what, status) = match places(number, size) {
-        Some((what, status)) if result >= 0 && request as u32 >> 8 & 0xFF == u32::from(b'F') => {
+        Some((what, status)) if result >= 0 && is_nvidia => {
             let words = argument as *const u32;
             (words.add(what).read_unaligned(), words.add(status).read_unaligned())
         }
@@ -100,4 +116,17 @@ pub unsafe extern "C" fn mmap(place: *mut c_void, size: usize, access: c_int, fl
         *__errno_location() = error;
     }
     result
+}
+
+/// # Safety
+/// As the C library's `dlopen`.
+#[no_mangle]
+pub unsafe extern "C" fn dlopen(name: *const i8, flags: c_int) -> *mut c_void {
+    type Load = unsafe extern "C" fn(*const i8, c_int) -> *mut c_void;
+    let real: Load = std::mem::transmute(dlsym(NEXT, c"dlopen".as_ptr()));
+    let library = real(name, flags);
+    if library.is_null() && !name.is_null() {
+        eprintln!("  no library {}", CStr::from_ptr(name).to_string_lossy());
+    }
+    library
 }

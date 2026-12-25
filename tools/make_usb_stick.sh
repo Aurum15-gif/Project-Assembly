@@ -37,7 +37,8 @@ bae50f40f16210c5215d017ce0194b7ff89ae8b07c17599d58c53c8db07a1c11 libnvidia-compu
 461bbf67379553b6b410b0152fbefa7e5bbdf9cd309d96e91df90ea046a7f1e0 libnvidia-gl-595
 3aa625c2bbd05382e79c56fb61804094808acf44f0472e1b1f3ec758d900f050 nvidia-firmware-595-$VERSION
 LIST
-# The Vulkan loader, and what NVIDIA's library needs even without windows.
+# The Vulkan loader, and what NVIDIA's library needs even without windows. It finds the card
+# through libEGL.
 while read -r sum path; do
     fetch "$sum" "$KEPT/$(basename "$path")" "http://archive.ubuntu.com/ubuntu/pool/$path"
 done <<LIST
@@ -49,23 +50,28 @@ e40d29f1d1a62393bacaedebe0da3d9006084152a9f7e5e029293f08ce1c5c80 main/libx/libxa
 bcd336fce11ce2a45f34d0f95e6980af22529f22147e8f98c156e5cee8ee42bb main/libx/libxdmcp/libxdmcp6_1.1.3-0ubuntu6_amd64.deb
 f3857b0863ac5cfd4263e9bf6cfb1d4be88d5321e4070d5bc2b62b0949e6c86f main/libb/libbsd/libbsd0_0.12.1-1build1.1_amd64.deb
 e5ba01d3c41f256aaf57ec59aa0554857162e3e7f97cdfbff1ed2c0e8d720ee7 main/libm/libmd/libmd0_1.1.0-2build1.1_amd64.deb
+e549f7776216f7bd3b1c216729fb40a97a562e2eb7c563cde632b4931f9a4e57 main/libg/libglvnd/libegl1_1.7.0-1build1_amd64.deb
+33f5e07c74f73c2bfb44086ae0f9e6da52acd6c104d30ffe8fd768d8253d5e82 main/libg/libglvnd/libglvnd0_1.7.0-1build1_amd64.deb
 LIST
 
 DISK="$WORK/disk"
 LIBRARIES="lib/x86_64-linux-gnu"
 FIRMWARE="lib/firmware/nvidia/$VERSION"
-mkdir -p "$DISK"/{bin,etc/vulkan/icd.d,lib64,tmp} "$DISK/$LIBRARIES" "$DISK/$FIRMWARE"
+mkdir -p "$DISK"/{bin,etc/vulkan/icd.d,etc/glvnd/egl_vendor.d,lib64,tmp} "$DISK/$LIBRARIES" "$DISK/$FIRMWARE"
 cp "$ROOT/build/busybox/busybox" "$WORK/packages/usr/bin/nvidia-smi" "$DISK/bin/"
 ln -s busybox "$DISK/bin/sh"
 cp "$ROOT/build/nvidia.ko" "$DISK/lib/"
 cp "$WORK/packages/$FIRMWARE/gsp_tu10x.bin" "$DISK/$FIRMWARE/"
 cp "$WORK/packages/usr/$LIBRARIES/libnvidia-ml.so.$VERSION" "$DISK/$LIBRARIES/libnvidia-ml.so.1"
-for library in GLX_nvidia nvidia-{glcore,glsi,glvkspirv,gpucomp,rtcore,tls}; do
+for library in {GLX,EGL}_nvidia nvidia-{glcore,eglcore,glsi,glvkspirv,gpucomp,rtcore,tls}; do
     cp "$WORK/packages/usr/$LIBRARIES/lib$library.so.$VERSION" "$DISK/$LIBRARIES/"
 done
-ln -s "libGLX_nvidia.so.$VERSION" "$DISK/$LIBRARIES/libGLX_nvidia.so.0"
+for library in {GLX,EGL}_nvidia; do
+    ln -s "lib$library.so.$VERSION" "$DISK/$LIBRARIES/lib$library.so.0"
+done
 cp "$WORK/packages/usr/share/vulkan/icd.d/nvidia_icd.json" "$DISK/etc/vulkan/icd.d/"
-cp -P "$WORK/packages/usr/$LIBRARIES"/lib{vulkan,X11,Xext,xcb,Xau,Xdmcp,bsd,md}.so.* "$DISK/$LIBRARIES/"
+cp "$WORK/packages/usr/share/glvnd/egl_vendor.d/10_nvidia.json" "$DISK/etc/glvnd/egl_vendor.d/"
+cp -P "$WORK/packages/usr/$LIBRARIES"/lib{vulkan,EGL,GLdispatch,X11,Xext,xcb,Xau,Xdmcp,bsd,md}.so.* "$DISK/$LIBRARIES/"
 rustc --edition=2021 -O -Dwarnings "$ROOT/tools/fixtures/vulkan_probe.rs" -o "$DISK/bin/vulkan"
 rustc --edition=2021 -O -Dwarnings -C panic=abort --crate-type=cdylib "$ROOT/tools/fixtures/request_log.rs" -o "$DISK/lib/request_log.so"
 for library in libc.so.6 libm.so.6 libdl.so.2 libpthread.so.0 librt.so.1 libgcc_s.so.1; do
