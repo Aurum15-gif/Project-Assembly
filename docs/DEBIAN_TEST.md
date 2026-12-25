@@ -41,7 +41,8 @@ library that window programs use. The news from the start must be about the scre
 not about input devices. Debian's udev service must have marked the keyboard and the
 mouse as such; if not, the end of its log is shown. A program must have lost the
 keyboard after `EVIOCREVOKE`. `/etc/process-check` compares what `/proc` says about
-running programs with the truth. Then follows a printf command whose literal text does
+running programs with the truth. `/etc/copy-check` copies a file of 700 MB, more than the memory for
+files has room for, and compares both. Then follows a printf command whose literal text does
 not contain the expected output marker. Only a complete PA_DEBIAN_LOGIN_OK output line
 following those transitions passes. After that the harness looks at QEMU's screen twice:
 the middle must have many colors and must have changed. If not, the test ends with
