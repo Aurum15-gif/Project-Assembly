@@ -73,7 +73,8 @@ static void return_pages(void *start, unsigned long count)
 }
 
 static struct schedule schedule;
-static const struct kernel fake = { .take_pages = take_pages, .return_pages = return_pages, .schedule = &schedule };
+static unsigned long tell_time(void);
+static const struct kernel fake = { .now = tell_time, .take_pages = take_pages, .return_pages = return_pages, .schedule = &schedule };
 const struct kernel *kernel = &fake;
 
 static void test_memory(void)
@@ -151,12 +152,73 @@ static void test_signals(void)
     check(__wrap_osVerifySystemEnvironment(0) == 0x45 && strstr(said, "0x45: 0 came"), "a silent card is reported");
 }
 
+/* What the part for monitors calls. */
+struct nvkms_ref_ptr;
+struct nvkms_timer_t;
+typedef void work_of_timer(void *object, unsigned int number);
+struct nvkms_ref_ptr *nvkms_alloc_ref_ptr(void *object);
+void nvkms_free_ref_ptr(struct nvkms_ref_ptr *link);
+struct nvkms_timer_t *nvkms_alloc_timer(work_of_timer *work, void *object, unsigned int number, unsigned long microseconds);
+unsigned char nvkms_alloc_timer_with_ref_ptr(work_of_timer *work, struct nvkms_ref_ptr *link, unsigned int number,
+                                             unsigned long microseconds);
+void nvkms_free_timer(struct nvkms_timer_t *timer);
+
+static unsigned long now;
+static char order[16];
+static struct nvkms_timer_t *own;
+
+static unsigned long tell_time(void) { return now; }
+void plan_work(void) { }
+
+static void note(void *object, unsigned int number)
+{
+    check(object == order, "the work gets its object");
+    order[strlen(order)] = 'a' + number;
+}
+
+static void free_itself(void *object, unsigned int number)
+{
+    note(object, number);
+    nvkms_free_timer(own);
+    nvkms_alloc_timer_with_ref_ptr(note, nvkms_alloc_ref_ptr(order), 5, 100);
+}
+
+static void test_later(void)
+{
+    struct nvkms_ref_ptr *link = nvkms_alloc_ref_ptr(order), *gone = nvkms_alloc_ref_ptr(order);
+    struct nvkms_timer_t *stopped, *done;
+
+    now = 7000;
+    check(next_screen_work() == NEVER, "at first there is nothing to do");
+    done = nvkms_alloc_timer(note, order, 2, 3);
+    stopped = nvkms_alloc_timer(note, order, 9, 1);
+    nvkms_alloc_timer_with_ref_ptr(note, link, 1, 2);
+    nvkms_alloc_timer_with_ref_ptr(note, gone, 9, 2);
+    nvkms_alloc_timer_with_ref_ptr(note, link, 3, 3);
+    own = nvkms_alloc_timer(free_itself, order, 4, 4);
+    nvkms_alloc_timer(note, order, 0, 0);
+    check(next_screen_work() == 7000, "work without a time is due at once");
+    nvkms_free_timer(stopped);
+    nvkms_free_ref_ptr(gone);
+    do_screen_work(9999);
+    check(!strcmp(order, "ab"), "only what is due is done, without what was stopped or is gone");
+    check(next_screen_work() == 10000, "the next one says when");
+    nvkms_free_ref_ptr(link);
+    do_screen_work(11000);
+    nvkms_free_timer(done);
+    check(!strcmp(order, "abce"), "the order is that of their times");
+    check(next_screen_work() == 107000, "work can plan more");
+    do_screen_work(NEVER);
+    check(!strcmp(order, "abcef") && next_screen_work() == NEVER, "all is done");
+}
+
 int main(void)
 {
 
     test_text();
     test_memory();
     test_signals();
+    test_later();
     printf("driver layer: %d failures\n", failures);
     return failures != 0;
 }

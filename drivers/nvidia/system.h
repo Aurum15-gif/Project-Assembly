@@ -29,6 +29,15 @@ int listen_to_card(nv_state_t *card);
 /* What the schedule says is due. */
 void do_work(void);
 
+/* The part that shows pictures on monitors. Returns 0 if it cannot start. */
+int start_screens(void);
+/* What it knows an open file by, or 0. */
+void *open_screens(void *file);
+void close_screens(void *screens);
+long control_screens(void *screens, unsigned int request, unsigned long address);
+/* The same for a descriptor of the running program. */
+void *find_screen(int descriptor);
+
 /* Memory of the computer that the card uses too. */
 #define PAGE 4096ul
 struct shared;

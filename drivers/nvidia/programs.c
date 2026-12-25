@@ -4,6 +4,7 @@
  */
 #include "system.h"
 
+#define EPERM 1
 #define EIO 5
 #define ENOMEM 12
 #define EFAULT 14
@@ -20,6 +21,8 @@
 struct file {
     nv_file_private_t core;
     nv_state_t *device;
+    /* What the part for monitors knows it by, or 0. Then no card belongs to it. */
+    void *screens;
     /* The descriptors count as one, and so does each use by the core. */
     int users;
     struct file *next_unused;
@@ -55,7 +58,10 @@ static void remove_unused(void)
         struct file *file = unused;
 
         unused = file->next_unused;
-        rm_cleanup_file_private(NULL, file->device, &file->core);
+        if (file->screens)
+            close_screens(file->screens);
+        else
+            rm_cleanup_file_private(NULL, file->device, &file->core);
         drop_window(file->window);
         while (file->news) {
             struct news_item *item = file->news;
@@ -71,7 +77,7 @@ static long open_file(unsigned int number, struct file **answer)
 {
     struct file *file;
 
-    if (number != CONTROL_FILE) {
+    if (number != CONTROL_FILE && number != SCREENS_FILE) {
         long result = number == 0 && the_card() ? start_card() : -ENODEV;
 
         if (result)
@@ -81,8 +87,15 @@ static long open_file(unsigned int number, struct file **answer)
     if (!file)
         return -ENOMEM;
     memset(file, 0, sizeof(*file));
-    file->device = the_card();
-    if (number == CONTROL_FILE) {
+    if (number == SCREENS_FILE) {
+        file->screens = open_screens(file);
+        if (!file->screens) {
+            return_memory(file);
+            return -EPERM;
+        }
+    } else if (number != CONTROL_FILE) {
+        file->device = the_card();
+    } else {
         file->device = nv_get_ctl_state();
         file->device->flags |= NV_FLAG_INITIALIZED | NV_FLAG_CONTROL;
     }
@@ -96,7 +109,7 @@ nv_file_private_t *NV_API_CALL nv_get_file_private(NvS32 descriptor, NvBool is_c
 {
     struct file *file = kernel->find_file(descriptor);
 
-    if (!file || (file->device == nv_get_ctl_state()) != !!is_control)
+    if (!file || file->screens || (file->device == nv_get_ctl_state()) != !!is_control)
         return NULL;
     file->users++;
     *owner = file;
@@ -106,6 +119,13 @@ nv_file_private_t *NV_API_CALL nv_get_file_private(NvS32 descriptor, NvBool is_c
 void NV_API_CALL nv_put_file_private(void *owner)
 {
     leave(owner);
+}
+
+void *find_screen(int descriptor)
+{
+    struct file *file = kernel->find_file(descriptor);
+
+    return file ? file->screens : NULL;
 }
 
 /* Whether what the core knows as an open file belongs to a card. */
@@ -309,6 +329,8 @@ static long control(struct file *file, unsigned int request, unsigned long addre
     void *data;
     long result;
 
+    if (file->screens)
+        return control_screens(file->screens, request, address);
     if (!has_right_size(number, size))
         return -EINVAL;
     /* The real request is elsewhere, because it is too large for a number of Linux. */

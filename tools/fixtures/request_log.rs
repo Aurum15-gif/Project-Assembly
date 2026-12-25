@@ -54,7 +54,10 @@ pub unsafe extern "C" fn ioctl(file: c_int, request: c_ulong, argument: *mut c_v
     let (number, size) = (request as u32 & 0xFF, request as u32 >> 16 & 0x3FFF);
     let is_nvidia = request as u32 >> 8 & 0xFF == u32::from(b'F');
     REQUESTS.fetch_add(is_nvidia.into(), Relaxed);
+    let is_for_monitors = request as u32 >> 8 & 0xFF == u32::from(b'm');
     let (what, status) = match places(number, size) {
+        // Such a request says where the real one is, and first its number.
+        _ if is_for_monitors && error != 0 => ((argument as *const u32).read_unaligned(), 0),
         Some((what, status)) if result >= 0 && is_nvidia => {
             let words = argument as *const u32;
             (words.add(what).read_unaligned(), words.add(status).read_unaligned())

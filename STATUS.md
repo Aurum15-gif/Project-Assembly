@@ -518,11 +518,13 @@ own. The kernel loads it with `insmod`, and it starts (`make busybox-test`, wher
 Programs reach it through `/dev/nvidiactl`: NVIDIA's own `nvidia-smi` runs and reports that there is no card.
 The driver looks for the card, reads which one it is, and starts it with its firmware when a program opens
 `/dev/nvidia0`. On the target PC the card starts, and
-`nvidia-smi` shows its memory, temperature and power. NVIDIA's Vulkan library loads, but has not drawn with the card yet
-(`make usb-stick` tries that).
+`nvidia-smi` shows its memory, temperature and power. There a program also fills a buffer and a picture
+with NVIDIA's Vulkan library, and every pixel is right (`make usb-stick`).
+The part of NVIDIA's driver that shows pictures on a monitor starts too, behind `/dev/nvidia-modeset`. Whether a program
+can show pictures with it on the target PC has not been tried (`make usb-stick` does that).
 It can take memory that the card uses too, has timers and work for later, and hears the card's interrupt.
 Programs can map its memory, let it use their own, and wait for its news.
-Still missing: showing pictures with it, and NVIDIA's libraries for programs.
+Still missing: a desktop that shows its pictures with the card, and NVIDIA's libraries for programs.
 
 **Test:** `vkcube` renders and Mesa reports a hardware device.
 

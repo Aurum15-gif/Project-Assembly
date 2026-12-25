@@ -133,6 +133,25 @@ The driver tells the kernel when it has news for an open file, such as finished 
 wakes programs that wait for it with `poll`, `select` or `epoll`, and a look at the file costs no call of the
 driver. News without content counts as read once a program has heard of it.
 
+Programs draw on the target PC with NVIDIA's own Vulkan library. It needs `libEGL.so.1` to find the card, even
+without a desktop.
+
+A second part of NVIDIA's driver shows pictures on the monitor (`nvidia-modeset`, built from the same source and linked into
+`nvidia.ko`). Programs reach it through `/dev/nvidia-modeset`. NVIDIA's Vulkan library uses it when a program
+takes the monitor for itself (`VK_KHR_display`). `screen.c` gives that part what it expects from an operating
+system, and `later.c` its timers. It
+starts with the driver and leaves the monitor alone until a program asks for it. Then:
+
+- The card reads the program's picture from its own memory, and a new picture only changes an address, so the kernel
+  copies nothing and no picture waits longer than until the monitor's next refresh.
+- Changing the mode is one call, so everything else in the computer waits until it is done. Showing the next picture
+  in the same mode does not need that.
+- The kernel still draws into the picture of the firmware, which nobody sees meanwhile. When the program closes the file, the
+  driver shows that picture again.
+
+What this does on the target PC has not been tried yet (`make usb-stick` does). `/dev/dri/card0` still shows only the picture of the
+firmware, so a desktop does not use this part.
+
 Only `root` and its group can open the files while a request can still reach something from
 `absent.h`.
 
@@ -143,9 +162,9 @@ ends. Pages of a mapped file are refused, because the file's contents can move.
 
 ## Tests
 
-`tools/test_nvidia_layer.sh` (in `make check-boot`) tests the layer's own printing and memory, and that a signal
+`tools/test_nvidia_layer.sh` (in `make check-boot`) tests the layer's own printing, memory and timers, and that a signal
 reaches the core during its check.
-`make busybox-test` loads the driver without a card, and a program uses its device file as
+`make busybox-test` loads the driver without a card, and a program uses its device files as
 NVIDIA's libraries do. No emulated card has the registers of NVIDIA's, so the core can only meet a
 real one on the target PC.
 

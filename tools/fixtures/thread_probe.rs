@@ -1889,6 +1889,47 @@ fn ask_driver<const WORDS: usize>(file: u64, number: u64, words: &mut [u32; WORD
     result
 }
 
+/// Ask the part of NVIDIA's driver that shows pictures on monitors, which has no monitor here.
+fn check_monitors() {
+    const NEXT_EVENT: u32 = 32;
+    const ONE_CARD: u32 = 0;
+    const CARD_WORDS: usize = 378;
+    /// Where the answer about a card starts.
+    const ANSWER: usize = 156;
+    let file = call(OPEN, [c"/dev/nvidia-modeset".as_ptr() as u64, 2, 0, 0, 0, 0]);
+    require(file > 2, 30);
+    let file = file as u64;
+    // Its requests say where the real one is.
+    let ask = |kind: u32, words: &mut [u32]| {
+        let place = words.as_mut_ptr() as u64;
+        let request = [kind, words.len() as u32 * 4, place as u32, (place >> 32) as u32];
+        call(IOCTL, [file, 3 << 30 | 16 << 16 | (b'm' as u64) << 8, request.as_ptr() as u64, 0, 0, 0])
+    };
+    let mut event = [7u32; 12];
+    let result = ask(NEXT_EVENT, &mut event);
+    // SAFETY: the array above, which the kernel wrote behind the compiler's back.
+    require(result == 0 && unsafe { (&raw const event[2]).read_volatile() } & 0xFF == 0, 31);
+    require(ask(NEXT_EVENT, &mut event[..11]) == -1, 32);
+    require(call(IOCTL, [file, 3 << 30 | 16 << 16 | (b'm' as u64) << 8, 8, 0, 0, 0]) == -14, 33);
+    require(call(IOCTL, [file, 3 << 30 | 16 << 16 | (b'm' as u64) << 8 | 1, 8, 0, 0, 0]) == -25, 34);
+    // Another version is refused with 1, and the right one finds no card.
+    for (version, expected) in [(b"595.112.08", 1), (b"595.112.07", 4)] {
+        let mut card = [0u32; CARD_WORDS];
+        for (index, letter) in version.iter().enumerate() {
+            card[index / 4] |= u32::from(*letter) << (index % 4 * 8);
+        }
+        let result = ask(ONE_CARD, &mut card);
+        // SAFETY: as above.
+        require(result == -1 && unsafe { (&raw const card[ANSWER]).read_volatile() } == expected, 35);
+    }
+    let mut waited = [file | 3 << 32];
+    require(call(POLL, [waited.as_mut_ptr() as u64, 1, 0, 0, 0, 0]) == 0, 36);
+    require(call(MMAP, [0, 4096, 3, 1, file, 0]) == -22, 37);
+    // The rest of the driver does not take it for one of its own files.
+    require(ask_driver(file, 0x2B, &mut [0u32; 8]) == -25, 38);
+    require(call(CLOSE, [file, 0, 0, 0, 0, 0]) == 0, 39);
+}
+
 /// Do what NVIDIA's libraries do first: compare the version, become a client and ask
 /// for the cards, of which the emulator has none.
 fn check_driver() -> ! {
@@ -1897,6 +1938,7 @@ fn check_driver() -> ! {
     const CONTROL: u64 = 0x2A;
     const ALLOCATE: u64 = 0x2B;
     const NO_CARD: u32 = u32::MAX;
+    check_monitors();
     let path = c"/dev/nvidiactl".as_ptr() as u64;
     let file = call(OPEN, [path, 2, 0, 0, 0, 0]);
     require(file > 2, 1);

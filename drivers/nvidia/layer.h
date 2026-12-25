@@ -20,6 +20,11 @@ void fail(const char *reason) __attribute__((noreturn));
 /* The card, for the check of its signals, and a step of the core's waiting for one. */
 void *signalling_card(void);
 void look_for_signal(void);
+/* When the part for monitors wants to work, or NEVER, and what is due by now. */
+unsigned long next_screen_work(void);
+void do_screen_work(unsigned long now);
+/* Tell the kernel when to call again. */
+void plan_work(void);
 /* Print as printf in C. */
 void say(const char *format, ...) __attribute__((format(printf, 1, 2)));
 

@@ -36,10 +36,9 @@ static struct nv_nano_timer *timers;
 /* The core looks after its channels once a second. */
 static struct nv_nano_timer watch;
 
-/* Tell the kernel when to call again. */
-static void plan(void)
+void plan_work(void)
 {
-    unsigned long due = first ? 0 : NEVER;
+    unsigned long due = first ? 0 : next_screen_work();
 
     for (struct nv_nano_timer *timer = timers; timer; timer = timer->next) {
         if (timer->end < due)
@@ -59,7 +58,7 @@ NV_STATUS NV_API_CALL os_queue_work_item(struct os_work_queue *queue, void *what
     *last = work;
     last = &work->next;
     pieces++;
-    plan();
+    plan_work();
     return NV_OK;
 }
 
@@ -86,13 +85,13 @@ void NV_API_CALL nv_create_nano_timer(nv_state_t *nv, void *event, nv_nano_timer
 void NV_API_CALL nv_start_nano_timer(nv_state_t *nv, nv_nano_timer_t *timer, NvU64 nanoseconds)
 {
     timer->end = kernel->now() + nanoseconds;
-    plan();
+    plan_work();
 }
 
 void NV_API_CALL nv_cancel_nano_timer(nv_state_t *nv, nv_nano_timer_t *timer)
 {
     timer->end = NEVER;
-    plan();
+    plan_work();
 }
 
 void NV_API_CALL nv_destroy_nano_timer(nv_state_t *nv, nv_nano_timer_t *timer)
@@ -104,7 +103,7 @@ void NV_API_CALL nv_destroy_nano_timer(nv_state_t *nv, nv_nano_timer_t *timer)
             break;
         }
     }
-    plan();
+    plan_work();
 }
 
 int NV_API_CALL nv_start_rc_timer(nv_state_t *nv)
@@ -164,6 +163,7 @@ void do_work(void)
         else if (rm_run_rc_callback(NULL, timer->nv) == NV_OK)
             nv_start_nano_timer(timer->nv, timer, SECOND);
     }
+    do_screen_work(now);
     /* What this work adds has to wait for the next call. */
     for (unsigned long count = pieces; count; count--) {
         struct work *work = first;
@@ -176,7 +176,7 @@ void do_work(void)
         return_memory(work);
         rm_execute_work_item(NULL, what);
     }
-    plan();
+    plan_work();
 }
 
 /*

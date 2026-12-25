@@ -134,6 +134,7 @@ for round in 1 2 3; do
     test $code -eq 0 || { echo "graphics driver check $code failed"; exit 140; }
 done
 test "$(/bin/busybox stat -c '%t:%T %a' /dev/nvidiactl)" = 'c3:ff 660' || exit 141
+test "$(/bin/busybox stat -c '%t:%T %a' /dev/nvidia-modeset)" = 'c3:fe 660' || exit 141
 # There is no such card to open.
 test ! -e /dev/nvidia0 || exit 143
 test "$(/bin/busybox od -An -tu8 -w16 /proc/self/auxv | /bin/busybox tail -n 1 | /bin/busybox tr -s ' ')" = ' 0 0' || exit 133
