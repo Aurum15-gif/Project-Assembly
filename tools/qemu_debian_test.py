@@ -34,7 +34,7 @@ from usb_microphone import Microphone
 from virtual_screen import VirtualScreen
 
 ROOT = Path(__file__).resolve().parents[1]
-IMAGE_SIZE = 6 * 1024 * 1024 * 1024
+IMAGE_SIZE = 8 * 1024 * 1024 * 1024
 LOGIN = re.compile(rb"(?:^|\n)(?:[^\r\n]* )?login: *$", re.M)
 PASSWORD = re.compile(rb"(?:^|\n)Password: *$", re.M)
 SHELL = re.compile(rb"(?:^|\n)[^\r\n]*\$ *$", re.M)
@@ -734,7 +734,7 @@ def run(args: argparse.Namespace) -> str:
                         print(last_lines(args.serial_log, 20))
                     if discord_answers():
                         start = time.monotonic()
-                        patience = min(args.page_timeout, 120) if accelerator == "kvm" else args.page_timeout
+                        patience = min(args.page_timeout, 180) if accelerator == "kvm" else args.page_timeout
                         request = DISCORD.replace("{seconds}", str(int(patience))).encode()
                         if not answers(request, [b"PA_DEBIAN_DISCORD"], patience + 20):
                             return "NO_DISCORD"

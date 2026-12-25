@@ -33,7 +33,7 @@ CONTENT="$WORK/root"
 FROM="[check-valid-until=no signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] $SNAPSHOT"
 export SOURCE_DATE_EPOCH=1736899200
 mmdebstrap --mode=root --architectures=amd64,i386 --variant=minbase \
-    --include=sysvinit-core,login,passwd,util-linux,libpam-modules,udev,weston,xwayland,wine,wine64,mesa-vulkan-drivers,vulkan-tools,firefox-esr,chromium,bubblewrap,alsa-utils,dbus-daemon,pipewire,pipewire-pulse,wireplumber,libpulse0,libatomic1,libnotify4,libsecret-1-0,curl,ca-certificates,openssl,sqlite3:i386 \
+    --include=sysvinit-core,login,passwd,util-linux,libpam-modules,udev,weston,xwayland,wine,wine64,wine32:i386,mesa-vulkan-drivers,vulkan-tools,firefox-esr,chromium,bubblewrap,alsa-utils,dbus-daemon,pipewire,pipewire-pulse,wireplumber,libpulse0,libatomic1,libnotify4,libsecret-1-0,curl,ca-certificates,openssl,sqlite3:i386 \
     --aptopt='Acquire::Check-Valid-Until "false"' \
     --setup-hook='printf "Package: src:mesa src:libdrm\nPin: release n=bookworm-backports\nPin-Priority: 500\n" > "$1/etc/apt/preferences.d/mesa"' \
     bookworm "$CONTENT" "deb $FROM bookworm main" "deb $FROM bookworm-backports main"
@@ -375,7 +375,8 @@ tail -n 30 Steam/logs/webhelper*.txt
 exit 1
 STEAM
 # Wine runs Windows programs, and Proton is made from it. It sets up its folders, lets the
-# command line of Windows write a file, and then shows a game.
+# command line of Windows write files, and then shows a game. The second command line and the
+# game are programs for 32-bit Windows.
 cat > "$CONTENT/etc/wine-check" <<'WINE'
 cd
 for name in /proc/[0-9]*/comm; do
@@ -384,13 +385,15 @@ for name in /proc/[0-9]*/comm; do
 done
 export XDG_RUNTIME_DIR=/run/window DISPLAY=:0 WINEDEBUG=err+all,fixme-all WINEDLLOVERRIDES=mscoree,mshtml=
 wine wineboot --init > /tmp/wine-log 2>&1
-wine cmd /c 'ver & echo written by Windows > C:\note.txt' > /tmp/wine-version 2>> /tmp/wine-log
-if grep -q 'Microsoft Windows' /tmp/wine-version && grep -q 'written by Windows' .wine/drive_c/note.txt; then
+/usr/lib/wine/wine64 cmd /c 'ver & echo written by %PROCESSOR_ARCHITECTURE%> C:\note.txt' > /tmp/wine-version 2>> /tmp/wine-log
+wine cmd /c 'echo then by %PROCESSOR_ARCHITECTURE%>> C:\note.txt' 2>> /tmp/wine-log
+if grep -q 'Microsoft Windows' /tmp/wine-version && test "$(tr -d '\r' < .wine/drive_c/note.txt)" = 'written by AMD64
+then by x86'; then
     wine winemine >> /tmp/wine-log 2>&1 &
     exit
 fi
 echo "Windows programs do not run"
-cat /tmp/wine-version
+cat /tmp/wine-version .wine/drive_c/note.txt
 tail -n 40 /tmp/wine-log
 exit 1
 WINE
@@ -441,7 +444,7 @@ ln -s sbin/init "$CONTENT/init"
 printf 'Hello from the Project Rust ext4 test image.\n' > "$CONTENT/hello.txt"
 chmod 0644 "$CONTENT/hello.txt"
 # Fixed package archive, geometry, UUID and hash seed; not a byte-identical image.
-truncate -s 6G "$WORK/debian.img"
+truncate -s 8G "$WORK/debian.img"
 E2FSPROGS_FAKE_TIME="$SOURCE_DATE_EPOCH" mkfs.ext4 -q -F -b 4096 \
     -L PA-STAGE7 -U 5041534d-0000-4000-8000-000000000007 \
     -E hash_seed=5041534d-0000-4000-8000-000000000008,root_owner=0:0 \
