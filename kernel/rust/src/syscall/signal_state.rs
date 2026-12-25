@@ -2,7 +2,7 @@
 
 use super::{nr, IrqFrame};
 
-const SIGNAL_COUNT: usize = 64;
+pub(super) const SIGNAL_COUNT: usize = 64;
 const SIGNAL_COUNT_U64: u64 = 64;
 const SIGSET_SIZE: u64 = 8;
 const SIGACTION_SIZE: u64 = 32;
@@ -457,6 +457,27 @@ pub(super) fn mask_address() -> u64 {
     core::ptr::addr_of!(SIGNAL_MASK) as u64
 }
 
+/// Where the kernel has what the running process does about signals.
+#[cfg(target_os = "none")]
+pub(super) fn actions_address() -> u64 {
+    core::ptr::addr_of!(SIGNAL_ACTIONS) as u64
+}
+
+/// The signals that a process ignores, and those it has a handler for.
+#[cfg_attr(not(target_os = "none"), allow(dead_code))]
+pub(super) fn ignored_and_caught(actions: impl IntoIterator<Item = SignalAction>) -> [u64; 2] {
+    let mut sets = [0; 2];
+    for (signal, action) in actions.into_iter().enumerate() {
+        let [ignored, caught] = &mut sets;
+        match action.handler {
+            0 => {}
+            1 => *ignored |= 1 << (signal & 63),
+            _ => *caught |= 1 << (signal & 63),
+        }
+    }
+    sets
+}
+
 #[cfg(target_os = "none")]
 pub(crate) fn blocked() -> u64 {
     // SAFETY: the running process's own word.
@@ -569,6 +590,13 @@ pub extern "sysv64" fn kernel_user_signal_state_reset() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_process_ignores_or_handles_signals() {
+        let action = |handler| SignalAction { handler, ..SignalAction::DEFAULT };
+        assert_eq!(ignored_and_caught([1, 0, 0x40_1000, 1].map(action)), [0b1001, 0b100]);
+        assert_eq!(ignored_and_caught([action(2); SIGNAL_COUNT]), [0, u64::MAX]);
+    }
 
     #[test]
     fn validates_sigaction_size_signal_and_unmodifiable_dispositions() {

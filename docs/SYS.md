@@ -66,6 +66,7 @@ written.
 - `/proc/PID` and `/proc/PID/task/TID` have `auxv`, `cgroup`, `cmdline`, `comm`, `cwd`, `environ`,
   `exe`, `fd`, `fdinfo`, `maps`, `mem`, `mountinfo`, `mounts`, `ns`, `oom_score_adj`, `root`, `stat`, `statm` and `status`,
   and `uid_map`, `gid_map` and `setgroups` ([PROGRAMS.md](PROGRAMS.md)).
+  `status` also has the signals that wait, are blocked, ignored or handled, and the capabilities.
   `self` and `thread-self` lead to those of the caller.
 - `mounts` and `mountinfo` show the private view of the files of the program that reads them,
   if it has one.
@@ -73,7 +74,7 @@ written.
   whole computer. `cpuinfo` shows one processor, because programs run on one.
 - `stat` and `uptime` also tell how long programs ran and how long there was nothing to do.
   The processor time of a program or thread is in its own `stat`, and `times`, `getrusage` and
-  `wait4` tell it as well. Time in the kernel counts as the program's own: to tell the two
+  `wait4` tell it as well. `clock_gettime` tells that of any process and of the threads of the own one. Time in the kernel counts as the program's own: to tell the two
   apart would make every system call slower.
 - `loadavg` and `sysinfo` tell how many threads could run or waited for the disk, on average. The
   kernel counts them once in five seconds (`process/load.rs`).

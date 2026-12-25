@@ -1025,6 +1025,11 @@ fn check_alarm() -> ! {
         core::hint::spin_loop();
     }
     require(used(3) - before > 20_000 * MILLISECONDS, 193);
+    // The same clocks, named by the numbers of the process and the thread.
+    let (process, thread) = (call(GETPID, [0; 6]) as u64, call(GETTID, [0; 6]) as u64);
+    let (of_process, of_thread) = (!process << 3 | 2, !thread << 3 | 6);
+    require(before < used(of_thread) && used(of_thread) <= used(3) && used(3) <= used(of_process), 194);
+    require(call(CLOCK_GETTIME, [!0x7ffeu64 << 3 | 2, 0, 0, 0, 0, 0]) == -22, 195);
     // A write that has to wait tells how far it got.
     let mut pipe = [0u32; 2];
     require(call(PIPE, [pipe.as_mut_ptr() as u64, 0, 0, 0, 0, 0]) == 0, 189);

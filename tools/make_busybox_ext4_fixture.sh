@@ -138,6 +138,11 @@ test "$(/bin/busybox stat -c '%t:%T %a' /dev/nvidiactl)" = 'c3:ff 660' || exit 1
 test ! -e /dev/nvidia0 || exit 143
 test "$(/bin/busybox od -An -tu8 -w16 /proc/self/auxv | /bin/busybox tail -n 1 | /bin/busybox tr -s ' ')" = ' 0 0' || exit 133
 /bin/busybox grep -q "^Groups:	.* $" /proc/self/status || exit 134
+# The shell itself ignores SIGQUIT and handles SIGINT and SIGCHLD.
+signals=$(trap '' USR1; trap : USR2; /bin/busybox sh -c 'trap "" HUP; trap : USR2; /bin/busybox grep "^Sig[IC]" /proc/$$/status')
+test "$signals" = 'SigIgn:	0000000000000205
+SigCgt:	0000000000010802' || { echo "wrong signals: $signals"; exit 163; }
+/bin/busybox grep -q '^CapEff:	000001ffffffffff$' /proc/self/status || exit 163
 /tests/thread sockets
 code=$?
 test $code -eq 0 || { echo "socket check $code failed"; exit 65; }

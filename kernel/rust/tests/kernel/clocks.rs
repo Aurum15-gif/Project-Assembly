@@ -41,8 +41,14 @@ fn clocks_and_their_resolution() {
         assert!(nanoseconds < 1_000_000_000);
     }
     // The clock comes before the address.
-    for clock in [8, 1u64 << 32] {
+    let of_process = |pid: u64| !pid << 3 | 2;
+    let of_file = |file: u64| !file << 3 | 3;
+    for clock in [8, 1 << 32 | 8, of_process(30_000), of_process(30_000) | 4, of_file(0)] {
         calls! { machine; EINVAL => CLOCK_GETRES(clock, 1); EINVAL => CLOCK_GETTIME(clock, 1); }
+    }
+    // As on Linux, the number of a clock has 32 bits. Process 0 is the running one.
+    for clock in [1 << 32, of_process(0), of_process(0) | 4, of_process(0) as u32 as u64] {
+        calls! { machine; EFAULT => CLOCK_GETTIME(clock, 1); 0 => CLOCK_GETTIME(clock, address); }
     }
     calls! { machine; EFAULT => CLOCK_GETTIME(MONOTONIC, 1); }
     machine.set_clock(FAST, 0);
