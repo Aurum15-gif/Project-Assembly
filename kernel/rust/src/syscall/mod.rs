@@ -49,6 +49,7 @@ pub mod set_tid_address;
 pub mod time;
 pub mod utime;
 pub mod itimer;
+pub mod timers;
 pub mod futex;
 pub mod locks;
 pub mod lseek;

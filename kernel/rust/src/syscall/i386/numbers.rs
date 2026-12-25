@@ -4,7 +4,7 @@ use super::nr;
 
 /// Calls that both kinds of programs have. The ones in `super::special` also have other
 /// arguments. From 424 on, both have the same numbers.
-const CALLS: [(u16, u64); 279] = [
+const CALLS: [(u16, u64); 286] = [
     (1, nr::EXIT), (2, nr::FORK), (3, nr::READ), (4, nr::WRITE), (5, nr::OPEN), (6, nr::CLOSE), (7, nr::WAIT4),
     (8, nr::CREAT), (9, nr::LINK), (10, nr::UNLINK), (11, nr::EXECVE), (12, nr::CHDIR), (13, nr::TIME),
     (14, nr::MKNOD), (15, nr::CHMOD), (19, nr::LSEEK), (20, nr::GETPID), (21, nr::MOUNT), (27, nr::ALARM),
@@ -41,7 +41,9 @@ const CALLS: [(u16, u64); 279] = [
     (187, nr::SENDFILE), (239, nr::SENDFILE), (377, nr::COPY_FILE_RANGE), (313, nr::SPLICE), (315, nr::TEE),
     (240, nr::FUTEX), (241, nr::SCHED_SETAFFINITY), (242, nr::SCHED_GETAFFINITY), (250, nr::FADVISE64),
     (252, nr::EXIT_GROUP), (254, nr::EPOLL_CREATE), (255, nr::EPOLL_CTL), (256, nr::EPOLL_WAIT),
-    (258, nr::SET_TID_ADDRESS), (264, nr::CLOCK_SETTIME), (265, nr::CLOCK_GETTIME), (266, nr::CLOCK_GETRES),
+    (258, nr::SET_TID_ADDRESS), (259, nr::TIMER_CREATE), (260, nr::TIMER_SETTIME),
+    (261, nr::TIMER_GETTIME), (262, nr::TIMER_GETOVERRUN), (263, nr::TIMER_DELETE),
+    (264, nr::CLOCK_SETTIME), (265, nr::CLOCK_GETTIME), (266, nr::CLOCK_GETRES),
     (267, nr::CLOCK_NANOSLEEP), (268, nr::STATFS), (269, nr::FSTATFS), (270, nr::TGKILL), (271, nr::UTIMES),
     (272, nr::FADVISE64), (284, nr::WAITID), (289, nr::IOPRIO_SET), (290, nr::IOPRIO_GET),
     (291, nr::INOTIFY_INIT), (292, nr::INOTIFY_ADD_WATCH), (293, nr::INOTIFY_RM_WATCH), (295, nr::OPENAT),
@@ -63,7 +65,8 @@ const CALLS: [(u16, u64); 279] = [
     (380, nr::PKEY_MPROTECT), (381, nr::PKEY_ALLOC), (382, nr::PKEY_FREE), (383, nr::STATX), (386, nr::RSEQ),
     (393, nr::SEMGET), (394, nr::SEMCTL), (395, nr::SHMGET),
     (396, nr::SHMCTL), (397, nr::SHMAT), (398, nr::SHMDT), (403, nr::CLOCK_GETTIME), (404, nr::CLOCK_SETTIME),
-    (406, nr::CLOCK_GETRES), (407, nr::CLOCK_NANOSLEEP), (410, nr::TIMERFD_GETTIME),
+    (406, nr::CLOCK_GETRES), (407, nr::CLOCK_NANOSLEEP), (408, nr::TIMER_GETTIME),
+    (409, nr::TIMER_SETTIME), (410, nr::TIMERFD_GETTIME),
     (411, nr::TIMERFD_SETTIME), (412, nr::UTIMENSAT), (413, nr::PSELECT6), (414, nr::PPOLL),
     (420, nr::SEMTIMEDOP), (421, nr::RT_SIGTIMEDWAIT), (422, nr::FUTEX), (423, nr::SCHED_RR_GET_INTERVAL),
 ];

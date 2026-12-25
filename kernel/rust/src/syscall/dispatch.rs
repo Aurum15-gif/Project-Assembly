@@ -334,6 +334,11 @@ fn dispatch(frame: &mut IrqFrame) -> u32 {
         nr::GETITIMER => itimer::kernel_user_getitimer(a, b),
         nr::SETITIMER => itimer::setitimer(a, b, c),
         nr::ALARM => itimer::alarm(a as u32),
+        nr::TIMER_CREATE => super::timers::create(a as i32, b, c),
+        nr::TIMER_SETTIME => super::timers::set(a as u32, b as u32, c, frame.r10),
+        nr::TIMER_GETTIME => super::timers::get(a as u32, b),
+        nr::TIMER_GETOVERRUN => super::timers::overrun(a as u32),
+        nr::TIMER_DELETE => super::timers::delete(a as u32),
         nr::PRCTL => super::prctl::prctl(frame),
         #[cfg(target_os = "none")]
         nr::SECCOMP => super::seccomp::kernel::seccomp(a as u32, b, c),

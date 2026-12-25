@@ -30,13 +30,13 @@ const ECANCELED: i64 = -125;
 
 /// Nanoseconds since the start, and the second of the wall clock then.
 #[derive(Clone, Copy)]
-struct Now {
-    elapsed: u64,
-    epoch: u64,
+pub(super) struct Now {
+    pub elapsed: u64,
+    pub epoch: u64,
 }
 
 #[derive(Clone, Copy)]
-struct Timer {
+pub(super) struct Timer {
     /// Whether it follows the wall clock when someone sets that.
     wall: bool,
     /// Whether setting the wall clock is reported to the reader.
@@ -52,8 +52,14 @@ struct Timer {
 }
 
 impl Timer {
-    const STOPPED: Self =
+    pub const STOPPED: Self =
         Self { wall: false, cancel: false, epoch: 0, next: 0, interval: 0, noticed: 0 };
+
+    /// Nanoseconds since the start until the next expiry, if there is one.
+    pub fn end(&self, epoch: u64) -> Option<u64> {
+        let start = if self.wall { epoch.saturating_mul(SECOND) } else { 0 };
+        (self.next != 0).then_some(self.next.saturating_sub(start))
+    }
 
     fn time(&self, now: Now) -> u64 {
         let start = if self.wall { now.epoch.saturating_mul(SECOND) } else { 0 };
@@ -61,7 +67,7 @@ impl Timer {
     }
 
     /// The expiries that nobody has read yet.
-    fn expiries(&self, now: Now) -> u64 {
+    pub fn expiries(&self, now: Now) -> u64 {
         let time = self.time(now);
         if self.next == 0 || time < self.next {
             return 0;
@@ -78,7 +84,7 @@ impl Timer {
         self.cancel && self.epoch != now.epoch
     }
 
-    fn read(&mut self, now: Now) -> Result<u64, i64> {
+    pub fn read(&mut self, now: Now) -> Result<u64, i64> {
         if self.is_canceled(now) {
             self.epoch = now.epoch;
             return Err(ECANCELED);
@@ -92,7 +98,7 @@ impl Timer {
     }
 
     /// The interval and the time that is left.
-    fn left(&self, now: Now) -> [u64; 2] {
+    pub fn left(&self, now: Now) -> [u64; 2] {
         let next = match (self.expiries(now), self.interval) {
             (0, _) => self.next,
             (_, 0) => 0,
@@ -102,7 +108,7 @@ impl Timer {
     }
 
     /// Set it to expire at or after `first`, which is zero to stop it.
-    fn set(first: u64, interval: u64, absolute: bool, wall_clock: bool, cancel: bool, now: Now) -> Self {
+    pub fn set(first: u64, interval: u64, absolute: bool, wall_clock: bool, cancel: bool, now: Now) -> Self {
         let wall = absolute && wall_clock;
         let mut timer =
             Self { wall, cancel: cancel && wall, epoch: now.epoch, interval, ..Self::STOPPED };
@@ -961,7 +967,7 @@ fn file(state: u32) -> Option<&'static mut File> {
     table().get_mut(super::fd_table::object_index(state))
 }
 
-fn now() -> Now {
+pub(super) fn now() -> Now {
     let (base, hz, epoch) = super::clock_entry::clock_snapshot();
     Now { elapsed: super::adjtimex::elapsed_nanoseconds(base, hz), epoch }
 }
@@ -1193,7 +1199,7 @@ pub(super) fn create_timer(clock: u32, flags: u32) -> i64 {
 }
 
 /// The nanoseconds of a `timespec`.
-fn nanoseconds([seconds, fraction]: [i64; 2]) -> Result<u64, i64> {
+pub(super) fn nanoseconds([seconds, fraction]: [i64; 2]) -> Result<u64, i64> {
     match (u64::try_from(seconds), u64::try_from(fraction)) {
         (Ok(seconds), Ok(fraction)) if fraction < SECOND => {
             Ok(seconds.min(LAST_SECOND - 1) * SECOND + fraction)
@@ -1202,8 +1208,8 @@ fn nanoseconds([seconds, fraction]: [i64; 2]) -> Result<u64, i64> {
     }
 }
 
-/// Store an `itimerspec` for `timerfd_gettime`.
-fn store_left(address: u64, [interval, left]: [u64; 2]) -> i64 {
+/// Store an `itimerspec`.
+pub(super) fn store_left(address: u64, [interval, left]: [u64; 2]) -> i64 {
     if kernel_user_range_writable(address, 32) == 0 {
         return EFAULT;
     }
@@ -1317,6 +1323,11 @@ fn signal_record(info: [u32; 32]) -> [u32; 32] {
     // A program sent it and may have sent a value along.
     if (code as i32) < 0 {
         [record[11], record[12], record[13]] = [status, status, high];
+    }
+    // A timer tells its number, and how often it has ended since.
+    const SI_TIMER: i32 = -2;
+    if code as i32 == SI_TIMER {
+        [record[3], record[4], record[6], record[8]] = [0, 0, pid, user];
     }
     record
 }
