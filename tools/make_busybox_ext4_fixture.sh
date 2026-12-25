@@ -144,6 +144,9 @@ test -S /check.sock && /bin/busybox rm /check.sock && test ! -e /check.sock || e
 /tests/thread Windows
 code=$?
 test $code -eq 0 || { echo "check for Windows programs $code failed"; exit 153; }
+/tests/thread Memory
+code=$?
+test $code -eq 0 || { echo "check for System V memory $code failed"; exit 155; }
 /tests/thread 32-bit
 code=$?
 test $code -eq 0 || { echo "check for 32-bit programs $code failed"; exit 154; }

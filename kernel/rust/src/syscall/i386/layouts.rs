@@ -93,6 +93,26 @@ pub fn new_lock([kind, start, length, process]: [u64; 4]) -> [u32; 6] {
     [low(kind), low(start), high(start), low(length), high(length), low(process)]
 }
 
+/// `struct shmid64_ds`. It starts with the key, the owner, the maker, the mode and a count.
+pub fn segment(wide: &[u64; 14]) -> [u32; 21] {
+    let [key_user, group_maker, group_mode, sequence, _, _, size, attached, detached, changed, processes, count, ..] = *wide;
+    [
+        low(key_user), high(key_user), low(group_maker), high(group_maker), low(group_mode), high(group_mode),
+        low(sequence), 0, 0, low(size), low(attached), high(attached), low(detached), high(detached), low(changed),
+        high(changed), low(processes), high(processes), low(count), 0, 0,
+    ]
+}
+
+/// Only the owner and the mode, which can be changed.
+pub fn owner_of_segment(narrow: &[u32; 21]) -> [u64; 14] {
+    let [key, user, group, maker, maker_group, mode, ..] = *narrow;
+    let mut wide = [0; 14];
+    for (place, word) in wide.iter_mut().zip([join(key, user), join(group, maker), join(maker_group, mode)]) {
+        *place = word;
+    }
+    wide
+}
+
 /// `siginfo_t`. Of the two halves of the first address, sender or time, both kinds have
 /// 32 bits each, but 64-bit programs have a gap before them.
 pub fn signal_information(wide: &[u32; 32]) -> [u32; 32] {
@@ -213,6 +233,14 @@ mod tests {
         let wide = [0xEF53, 4096, 5 << 32, 3, 2, 9, 8, 7 << 32 | 6, 255, 4096, 32, 0, 0, 0, 0];
         assert_eq!(statfs(&wide)[..12], [0xEF53, 4096, u32::MAX, 3, 2, 9, 8, 6, 7, 255, 4096, 32]);
         assert_eq!(statfs64(&wide)[..17], [0xEF53, 4096, 0, 5, 3, 0, 2, 0, 9, 0, 8, 0, 6, 7, 255, 4096, 32]);
+    }
+
+    #[test]
+    fn a_segment_is_described_in_both_forms() {
+        let wide = [2 << 32 | 1, 4 << 32 | 3, 0o600 << 32 | 5, 6, 0, 0, 7, 8, 9, 10, 12 << 32 | 11, 13, 0, 0];
+        let narrow = segment(&wide);
+        assert_eq!(narrow, [1, 2, 3, 4, 5, 0o600, 6, 0, 0, 7, 8, 0, 9, 0, 10, 0, 11, 12, 13, 0, 0]);
+        assert_eq!(owner_of_segment(&narrow)[..3], wide[..3]);
     }
 
     #[test]

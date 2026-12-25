@@ -4,7 +4,7 @@ use super::nr;
 
 /// Calls that both kinds of programs have. The ones in `super::special` also have other
 /// arguments. From 424 on, both have the same numbers.
-const CALLS: [(u16, u64); 270] = [
+const CALLS: [(u16, u64); 274] = [
     (1, nr::EXIT), (2, nr::FORK), (3, nr::READ), (4, nr::WRITE), (5, nr::OPEN), (6, nr::CLOSE), (7, nr::WAIT4),
     (8, nr::CREAT), (9, nr::LINK), (10, nr::UNLINK), (11, nr::EXECVE), (12, nr::CHDIR), (13, nr::TIME),
     (14, nr::MKNOD), (15, nr::CHMOD), (19, nr::LSEEK), (20, nr::GETPID), (21, nr::MOUNT), (27, nr::ALARM),
@@ -60,7 +60,8 @@ const CALLS: [(u16, u64); 270] = [
     (369, nr::SENDTO), (370, nr::SENDMSG), (371, nr::RECVFROM), (372, nr::RECVMSG), (373, nr::SHUTDOWN),
     (375, nr::MEMBARRIER), (376, nr::MLOCK2), (378, nr::PREADV2), (379, nr::PWRITEV2),
     (380, nr::PKEY_MPROTECT), (381, nr::PKEY_ALLOC), (382, nr::PKEY_FREE), (383, nr::STATX), (386, nr::RSEQ),
-    (393, nr::SEMGET), (394, nr::SEMCTL), (403, nr::CLOCK_GETTIME), (404, nr::CLOCK_SETTIME),
+    (393, nr::SEMGET), (394, nr::SEMCTL), (395, nr::SHMGET),
+    (396, nr::SHMCTL), (397, nr::SHMAT), (398, nr::SHMDT), (403, nr::CLOCK_GETTIME), (404, nr::CLOCK_SETTIME),
     (406, nr::CLOCK_GETRES), (407, nr::CLOCK_NANOSLEEP), (410, nr::TIMERFD_GETTIME),
     (411, nr::TIMERFD_SETTIME), (412, nr::UTIMENSAT), (413, nr::PSELECT6), (414, nr::PPOLL),
     (420, nr::SEMTIMEDOP), (421, nr::RT_SIGTIMEDWAIT), (422, nr::FUTEX), (423, nr::SCHED_RR_GET_INTERVAL),

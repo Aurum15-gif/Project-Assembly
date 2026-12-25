@@ -290,6 +290,17 @@ impl FileMappings {
             .find(|mapping| mapping.end() != 0 && mapping.start() == start && mapping.end() == end)
     }
 
+    /// Where the first page of a shared file is or would be, for each of its mappings.
+    fn starts<'a>(&'a self, is_meant: impl Fn(u16) -> bool + 'a) -> impl Iterator<Item = (u64, FileMapping)> + 'a {
+        self.used().iter().filter(move |mapping| mapping.end() != 0 && mapping.is_shared() && is_meant(mapping.node_index()))
+            .map(|&mapping| (mapping.start().wrapping_sub(mapping.offset()), mapping))
+    }
+
+    /// How often a shared file is mapped. As on Linux, both sides of a hole count.
+    fn attachments(&self, file: u16) -> usize {
+        self.starts(move |other| other == file).count()
+    }
+
     /// The origin of a range that lies in one mapping.
     fn covering(&self, start: u64, end: u64) -> Option<FileMapping> {
         self.used().iter()
@@ -354,6 +365,11 @@ impl Records {
         for file in mappings.map(|mapping| mapping.node_index()).chain(self.program()) {
             found.add(file.into());
         }
+    }
+
+    #[cfg(target_os = "none")]
+    pub fn attachments(&self, file: u16) -> usize {
+        self.files.attachments(file)
     }
 
     /// Whether the process needs the file with this row.
@@ -774,6 +790,8 @@ fn discard_tracked<M: Memory>(
 }
 
 #[cfg(target_os = "none")]
+pub use kernel::{attach, detach};
+#[cfg(target_os = "none")]
 pub(super) use kernel::mapping_dispatch;
 
 #[cfg(target_os = "none")]
@@ -819,6 +837,54 @@ mod kernel {
         let file = File { node: 0, node_index: 0, size: u64::MAX & !PAGE_MASK, readable: true, writable: true, in_memory: false };
         let shared = frame.r10 & MAP_TYPE == MAP_SHARED;
         Some((source, if shared { Ok(file) } else { Err(EINVAL) }))
+    }
+
+    /// Map a whole file in memory, whose size is given, at `place` or anywhere. `write` and
+    /// `execute` say what the program may do with it.
+    pub fn attach(file: u16, size: u64, place: Option<u64>, replaces: bool, [write, execute]: [bool; 2]) -> i64 {
+        let Some(records) = crate::process::kernel::records() else { return ENOMEM };
+        let fixed = match place {
+            None => 0,
+            Some(_) if replaces => MAP_FIXED,
+            Some(_) => MAP_FIXED_NOREPLACE,
+        };
+        let right = |has: bool, right: u64| if has { right } else { 0 };
+        let frame = IrqFrame {
+            rdi: place.unwrap_or(0), rsi: size, rdx: PROT_READ | right(write, PROT_WRITE) | right(execute, PROT_EXEC),
+            r10: MAP_SHARED | fixed, ..IrqFrame::default()
+        };
+        let backing = File { node: 0, node_index: file, size, readable: true, writable: write, in_memory: true };
+        let arena = (word!(kernel_user_mmap_base), word!(kernel_user_mmap_limit));
+        let mappings = &mut records.files;
+        with_current(|space| {
+            match mmap_tracked(space, mappings, &frame, arena, Some(Ok(backing)), |_, _, _| Err(EINVAL)) {
+                // Something is there already.
+                EEXIST => EINVAL,
+                error @ ..0 => error,
+                // Nobody would know that the file is in use.
+                start if mappings.covering(start as u64, start as u64 + size).is_none() => {
+                    munmap_tracked(space, mappings, start as u64, size);
+                    ENOMEM
+                }
+                start => start,
+            }
+        })
+    }
+
+    /// Unmap the file that was attached at this address, and tell which one it was.
+    pub fn detach(address: u64, is_segment: impl Fn(u16) -> bool) -> Option<u16> {
+        let mappings = &mut crate::process::kernel::records()?.files;
+        let (_, first) = mappings.starts(is_segment).find(|&(start, _)| start == address)?;
+        let file = first.node_index();
+        let part = |mappings: &FileMappings| {
+            mappings.starts(|other| other == file).find(|&(start, _)| start == address).map(|(_, part)| part)
+        };
+        while let Some(part) = part(mappings) {
+            if with_current(|space| munmap_tracked(space, mappings, part.start(), part.end() - part.start())) != 0 {
+                break;
+            }
+        }
+        Some(file)
     }
 
     /// Handle `mmap`, `munmap`, `mprotect`, `pkey_mprotect`, `mremap` and the
@@ -1147,6 +1213,25 @@ mod tests {
             assert_eq!(munmap_tracked(&mut space, &mut mappings, at, pages * PAGE), 0);
         }
         assert!(!mappings.has_node(3) && !space.pool.waits_for(3));
+    }
+
+    #[test]
+    fn the_parts_of_an_attached_file_belong_together() {
+        const FILE: u16 = 40;
+        let mut mappings = FileMappings::EMPTY;
+        let whole = |start: u64, file| FileMapping::new(start, start + 4 * PAGE, file | SHARED_FILE, 0).unwrap();
+        for start in [TOP - 64 * PAGE, TOP - 60 * PAGE] {
+            mappings.insert(whole(start, FILE));
+        }
+        mappings.insert(whole(TOP - 32 * PAGE, FILE + 1));
+        // A private one of the same number is another file's.
+        mappings.insert(FileMapping::new(TOP - 16 * PAGE, TOP - 15 * PAGE, FILE, 0).unwrap());
+        assert_eq!((mappings.attachments(FILE), mappings.attachments(FILE + 1), mappings.attachments(3)), (2, 1, 0));
+        // Without its first page and one in the middle, it still starts at the same place.
+        mappings.remove_range(TOP - 64 * PAGE, TOP - 63 * PAGE);
+        mappings.remove_range(TOP - 62 * PAGE, TOP - 61 * PAGE);
+        assert_eq!(mappings.attachments(FILE), 3);
+        assert_eq!(mappings.starts(|file| file == FILE).filter(|&(start, _)| start == TOP - 64 * PAGE).count(), 2);
     }
 
     #[test]

@@ -6,9 +6,8 @@
 //! changes are undone when it ends, however that happens.
 
 use super::plan_query::{kernel_user_range_readable, kernel_user_range_writable};
-use super::{credentials, nr, sleep, task_identity, IrqFrame};
-use crate::fs::ext4_permissions::in_group;
-use crate::namespaces::{self, Kind};
+use super::ipc::{now, own_space, Object, Permissions, CHANGE, PLACES, READ};
+use super::{nr, sleep, task_identity, IrqFrame};
 
 const SETS: usize = 128;
 /// Those of all sets together.
@@ -18,32 +17,19 @@ const UNDOS: usize = 512;
 const MOST_IN_SET: u32 = 32000;
 const MOST_OPERATIONS: u64 = 500;
 const MOST: i32 = 32767;
-/// An identifier is the place of the set plus this many for each earlier set.
-const PLACES: u32 = 32768;
 
-const CREATE: u32 = 0o1000;
-const EXCLUSIVE: u32 = 0o2000;
 const NO_WAIT: u16 = 0o4000;
 const UNDO: u16 = 0x1000;
 
-const CAP_IPC_OWNER: u32 = 15;
-
-const EPERM: i64 = -1;
-const ENOENT: i64 = -2;
 const E2BIG: i64 = -7;
 const EAGAIN: i64 = -11;
 const ENOMEM: i64 = -12;
-const EACCES: i64 = -13;
 const EFAULT: i64 = -14;
-const EEXIST: i64 = -17;
 const EINVAL: i64 = -22;
 const EFBIG: i64 = -27;
 const ENOSPC: i64 = -28;
 const ERANGE: i64 = -34;
 const EIDRM: i64 = -43;
-
-const READ: u32 = 0o444;
-const CHANGE: u32 = 0o222;
 
 #[derive(Clone, Copy)]
 struct Semaphore {
@@ -58,24 +44,13 @@ struct Set {
     count: usize,
     /// The first of them.
     start: usize,
-    /// How many sets had this place before.
-    sequence: u32,
-    key: u32,
-    /// The namespace that it belongs to.
-    space: u32,
-    /// The owner, and then who made it; the user and the group of each.
-    owner: [u32; 2],
-    maker: [u32; 2],
-    mode: u32,
+    object: Object,
     /// Seconds since 1970.
     used: u64,
-    changed: u64,
 }
 
 impl Set {
-    const FREE: Self = Self {
-        count: 0, start: 0, sequence: 0, key: 0, space: 0, owner: [0; 2], maker: [0; 2], mode: 0, used: 0, changed: 0,
-    };
+    const FREE: Self = Self { count: 0, start: 0, object: Object::FREE, used: 0 };
 }
 
 /// What is added to a semaphore when a process ends. Zero means a free place.
@@ -126,13 +101,13 @@ impl Table {
     };
 
     fn number(&self, place: usize) -> u32 {
-        self.sets.get(place).map_or(0, |set| set.sequence * PLACES + place as u32)
+        self.sets.get(place).map_or(0, |set| set.object.number(place))
     }
 
     fn place(&self, number: u32, space: u32) -> Option<usize> {
         let place = (number % PLACES) as usize;
         let set = self.sets.get(place)?;
-        (set.count != 0 && set.space == space && set.sequence == number / PLACES).then_some(place)
+        set.object.has_number(number, space).then_some(place)
     }
 
     fn set(&self, place: usize) -> &Set {
@@ -155,14 +130,15 @@ impl Table {
         let fresh = self.semaphores.get_mut(self.used..end).ok_or(ENOSPC)?;
         fresh.fill(Semaphore { value: 0, process: 0 });
         if let Some(set) = self.sets.get_mut(place) {
-            *set = Set { start: self.used, sequence: set.sequence, ..new };
+            let object = Object { exists: true, sequence: set.object.sequence, ..new.object };
+            *set = Set { start: self.used, object, ..new };
         }
         self.used = end;
         Ok(self.number(place))
     }
 
     fn remove(&mut self, place: usize) {
-        let Set { start, count, sequence, .. } = *self.set(place);
+        let Set { start, count, object, .. } = *self.set(place);
         self.forget(|undo| undo.place == place);
         for index in start + count..self.used {
             if let Some(&moved) = self.semaphores.get(index) {
@@ -176,7 +152,7 @@ impl Table {
             set.start -= count;
         }
         if let Some(set) = self.sets.get_mut(place) {
-            *set = Set { sequence: (sequence + 1) % (i32::MAX as u32 / PLACES), ..Set::FREE };
+            *set = Set { object: object.removed(), ..Set::FREE };
         }
     }
 
@@ -321,7 +297,7 @@ pub fn forget_unused(is_used: impl Fn(u32) -> bool) {
     let table = table();
     for place in 0..SETS {
         let set = table.set(place);
-        if set.count != 0 && !is_used(set.space) {
+        if set.count != 0 && !is_used(set.object.space) {
             table.remove(place);
         }
     }
@@ -333,58 +309,26 @@ pub fn may_go_on(wish: &Wish, space: u32) -> bool {
     table().may_go_on(wish, space)
 }
 
-fn own_space() -> u32 {
-    namespaces::own().ipc
-}
-
-/// Seconds since 1970.
-fn now() -> u64 {
-    crate::fs::ext4_times::seconds_now().into()
-}
-
-/// Whether the caller may use the set like this, as with the mode of a file.
-fn check(set: &Set, wanted: u32) -> Result<(), i64> {
-    let [user, group] = credentials::effective();
-    let is_member = |id: u32| id == group || in_group(id).unwrap_or(false);
-    let shift = if user == set.owner[0] || user == set.maker[0] {
-        6
-    } else if is_member(set.owner[1]) || is_member(set.maker[1]) {
-        3
-    } else {
-        0
-    };
-    let wanted = (wanted >> 6 | wanted >> 3 | wanted) & 7;
-    let may = wanted & !(set.mode >> shift) == 0
-        || namespaces::has(&credentials::caller(), namespaces::own().users, CAP_IPC_OWNER);
-    if may { Ok(()) } else { Err(EACCES) }
-}
-
 fn get(key: u32, count: u32, flags: u32) -> Result<i64, i64> {
     if count > MOST_IN_SET {
         return Err(EINVAL);
     }
-    let (table, space) = (table(), own_space());
-    let is_wanted = |set: &Set| set.count != 0 && set.space == space && set.key == key;
-    if let Some(place) = table.sets.iter().position(is_wanted).filter(|_| key != 0) {
-        if flags & CREATE != 0 && flags & EXCLUSIVE != 0 {
-            return Err(EEXIST);
-        }
+    let table = table();
+    let found = table.sets.iter().enumerate().find_map(|(place, set)| Some((place, set.object.is_found(key, flags)?)));
+    if let Some((place, result)) = found {
+        result?;
         let set = table.set(place);
         if count as usize > set.count {
             return Err(EINVAL);
         }
-        check(set, flags & 0o777)?;
+        set.object.check(flags & 0o777)?;
         return Ok(table.number(place).into());
     }
-    if key != 0 && flags & CREATE == 0 {
-        return Err(ENOENT);
-    }
+    Object::may_be_made(key, flags)?;
     if count == 0 {
         return Err(EINVAL);
     }
-    let maker = credentials::effective();
-    let new = Set { count: count as usize, key, space, owner: maker, maker, mode: flags & 0o777, changed: now(), ..Set::FREE };
-    table.add(new).map(i64::from)
+    table.add(Set { count: count as usize, object: Object::new(key, flags), ..Set::FREE }).map(i64::from)
 }
 
 fn readable(address: u64, length: u64) -> Result<(), i64> {
@@ -440,7 +384,7 @@ fn operate(number: u32, address: u64, count: u64, limit: u64) -> Result<i64, i64
         return Err(EFBIG);
     }
     let changes = operations.clone().any(|operation| operation.change != 0);
-    check(set, if changes { CHANGE } else { READ })?;
+    set.object.check(if changes { CHANGE } else { READ })?;
     match table.operate(task_identity::own_pid() as u32, place, operations, now()) {
         Ok(()) => Ok(0),
         Err(Refusal::Error(error)) => Err(error),
@@ -490,16 +434,11 @@ fn waiting(_number: u32, _semaphore: usize, _for_zero: bool) -> i64 {
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct Description {
-    key: u32,
-    owner: [u32; 2],
-    maker: [u32; 2],
-    mode: u32,
-    sequence: u64,
-    reserved: [u64; 2],
+    permissions: Permissions,
     used: u64,
-    reserved_too: u64,
+    reserved: u64,
     changed: u64,
-    reserved_again: u64,
+    reserved_too: u64,
     count: u64,
     reserved_last: [u64; 2],
 }
@@ -532,43 +471,28 @@ fn control(number: u32, semaphore: u32, command: u32, argument: u64) -> Result<i
             if command == SET {
                 readable(argument, SIZE)?;
             }
-            let caller = credentials::caller();
-            let may = [set.owner[0], set.maker[0]].contains(&caller.user)
-                || namespaces::has(&caller, caller.users, namespaces::CAP_SYS_ADMIN);
-            if !may {
-                return Err(EPERM);
-            }
+            set.object.check_owner()?;
             if command == REMOVE {
                 table.remove(place);
                 return Ok(0);
             }
             // SAFETY: just checked; user memory may be unaligned.
             let wanted = unsafe { (argument as *const Description).read_unaligned() };
-            let [user, group] = wanted.owner;
-            let user = namespaces::outside(Kind::User, user).ok_or(EINVAL)?;
-            let group = namespaces::outside(Kind::Group, group).ok_or(EINVAL)?;
-            if let Some(set) = table.sets.get_mut(place) {
-                *set = Set { owner: [user, group], mode: wanted.mode & 0o777, changed: now(), ..*set };
-            }
-            Ok(0)
+            table.sets.get_mut(place).ok_or(EINVAL)?.object.set(&wanted.permissions).map(|()| 0)
         }
         DESCRIBE => {
-            check(&set, READ)?;
+            set.object.check(READ)?;
             writable(argument, SIZE)?;
-            let shown = |[user, group]: [u32; 2]| {
-                [namespaces::shown(Kind::User, user), namespaces::shown(Kind::Group, group)]
-            };
             let description = Description {
-                key: set.key, owner: shown(set.owner), maker: shown(set.maker), mode: set.mode,
-                sequence: set.sequence.into(), reserved: [0; 2], used: set.used, reserved_too: 0, changed: set.changed,
-                reserved_again: 0, count: set.count as u64, reserved_last: [0; 2],
+                permissions: set.object.permissions(), used: set.used, reserved: 0, changed: set.object.changed,
+                reserved_too: 0, count: set.count as u64, reserved_last: [0; 2],
             };
             // SAFETY: as above.
             unsafe { (argument as *mut Description).write_unaligned(description) };
             Ok(0)
         }
         GET_PROCESS | GET_VALUE | COUNT_WAITING | COUNT_WAITING_FOR_ZERO => {
-            check(&set, READ)?;
+            set.object.check(READ)?;
             let one = one?;
             Ok(match command {
                 GET_PROCESS => task_identity::shown(one.process).into(),
@@ -577,7 +501,7 @@ fn control(number: u32, semaphore: u32, command: u32, argument: u64) -> Result<i
             })
         }
         GET_ALL => {
-            check(&set, READ)?;
+            set.object.check(READ)?;
             writable(argument, 2 * set.count as u64)?;
             for (index, semaphore) in table.of(place).iter().enumerate() {
                 // SAFETY: as above.
@@ -587,13 +511,13 @@ fn control(number: u32, semaphore: u32, command: u32, argument: u64) -> Result<i
         }
         SET_VALUE => {
             one?;
-            check(&set, CHANGE)?;
+            set.object.check(CHANGE)?;
             table.set_value(place, index, new_value, process);
             table.note_change(place);
             Ok(0)
         }
         SET_ALL => {
-            check(&set, CHANGE)?;
+            set.object.check(CHANGE)?;
             readable(argument, 2 * set.count as u64)?;
             // SAFETY: as above.
             let value = |index| i32::from(unsafe { (argument as *const u16).add(index).read_unaligned() });
@@ -613,7 +537,7 @@ fn control(number: u32, semaphore: u32, command: u32, argument: u64) -> Result<i
 impl Table {
     fn note_change(&mut self, place: usize) {
         if let Some(set) = self.sets.get_mut(place) {
-            set.changed = now();
+            set.object.changed = now();
         }
     }
 }
