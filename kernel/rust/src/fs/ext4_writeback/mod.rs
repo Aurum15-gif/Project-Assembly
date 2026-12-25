@@ -42,6 +42,7 @@ use crate::storage::{
 };
 use super::ext4_checksum::{crc32c, inode_seed};
 use super::ext4_memory::{self, is_in_memory};
+use super::ext4_parts;
 use super::ext4_path::is_only_a_name;
 use bytes::{get16, get32, put32};
 use groups::{superblock, Groups};
@@ -176,6 +177,59 @@ pub(crate) unsafe fn give_memory(address: u64) {
         address!(STATE, *mut State).write(FIRST);
         address!(MEMORY, *mut u64).write(address);
     }
+    ext4_parts::reset();
+}
+
+/// Read a part of one page of a file as the disk has it, or will have it at the end of the
+/// save in progress.
+///
+/// # Safety
+/// The caller is on the kernel root, and `destination` is writable for `count` bytes.
+pub(super) unsafe fn read_saved(number: u32, offset: u64, count: u64, destination: u64) -> i64 {
+    static mut PAGE: Page = Page::ZERO;
+    // SAFETY: reads happen one at a time, and nothing else uses the page.
+    let page = unsafe { &mut *address!(PAGE, *mut Page) };
+    let read = |page: &mut Page| -> Result<()> {
+        let volume = Volume::open()?;
+        // SAFETY: the reader follows the callback contract.
+        unsafe {
+            let inode = volume.load_inode_with(newest_block, number, page)?;
+            match volume.map_with(newest_block, &inode.bytes, (offset / BLOCK as u64) as u32)? {
+                Some(block) => volume.read_cached(block, page),
+                None => {
+                    page.0.fill(0);
+                    Ok(())
+                }
+            }
+        }
+    };
+    let within = (offset % BLOCK as u64) as usize;
+    if within + count as usize > BLOCK || read(page).is_err() {
+        return EIO;
+    }
+    // SAFETY: just bounded to the page; the rest is guaranteed by the caller.
+    unsafe {
+        core::ptr::copy_nonoverlapping(page.0.as_ptr().add(within), destination as *mut u8, count as usize);
+    }
+    count as i64
+}
+
+/// Read a block of metadata. A save writes such blocks one after another, and while it does,
+/// only its own copies belong together.
+unsafe extern "sysv64" fn newest_block(page: *mut u8, block: u64, registers: u64) -> i32 {
+    let state = state();
+    if matches!(state.phase, Phase::Place(_) | Phase::PlaceFlush | Phase::Close) {
+        // SAFETY: a save has this memory, and no step of it runs now.
+        let memory = unsafe { &*(address!(MEMORY, *const u64).read() as *const Memory) };
+        let copy = state.pool.find(memory, block).and_then(|index| state.pool.page(memory, index).ok());
+        if let Some(copy) = copy {
+            // SAFETY: the page is a transfer buffer of one block.
+            unsafe { core::ptr::copy_nonoverlapping(copy.0.as_ptr(), page, BLOCK) };
+            return 0;
+        }
+    }
+    // SAFETY: forwarded caller contract.
+    unsafe { volume::ext4_cached_read_block(page, block, registers) }
 }
 
 /// Note that a file got shorter: blocks after this size are not its own any
@@ -295,13 +349,19 @@ impl Row {
         unsafe { address!(EXT4_LEAST_SIZES, *mut u32).add(self.index) }
     }
 
-    /// The marks of the row's pages from this block on, if its contents are in
-    /// memory.
-    fn page_mark(&self, block: u32) -> Option<*mut u8> {
+    fn is_in_parts(&self) -> bool {
+        ext4_parts::has(self.index)
+    }
+
+    /// The mark of a block and where it is, if it is in memory.
+    fn page(&self, block: u32) -> Option<(*mut u8, u64)> {
+        if self.is_in_parts() {
+            return ext4_parts::block(self.index, block);
+        }
         let place = (self.data().checked_sub(arena())? / BLOCK as u64).checked_add(u64::from(block))?;
         // SAFETY: just bounded to the table.
         (self.data() != 0 && place < (CACHE_BYTES / BLOCK) as u64)
-            .then(|| unsafe { page_marks().add(place as usize) })
+            .then(|| (unsafe { page_marks().add(place as usize) }, self.data() + u64::from(block) * BLOCK as u64))
     }
 
     fn set_blocks(&self, inode: &Inode) {
@@ -446,6 +506,7 @@ impl State {
     fn finish(&mut self) {
         self.phase = Phase::Idle;
         self.full = false;
+        ext4_parts::settle(true);
         match self.attempt {
             Attempt::WithoutContents => self.attempt = Attempt::Last,
             _ => {
@@ -469,6 +530,7 @@ impl State {
             }
         }
         self.phase = Phase::Idle;
+        ext4_parts::settle(false);
         self.orphans = true;
         if self.attempt == Attempt::First {
             self.attempt = Attempt::WithoutContents;
@@ -546,24 +608,34 @@ impl State {
         // The metadata follows, whether the row says so or not.
         row.mark(dirty::METADATA);
         let size = row.size();
-        let mark = |first: u32, length: u32| {
+        // Blocks that were never written get zeros, for which they have to be here.
+        let mut is_known = true;
+        let in_parts = row.is_in_parts();
+        let mut mark = |first: u32, length: u32| {
             for block in first..first.saturating_add(length).min(blocks_of(size)) {
-                if let Some(mark) = row.page_mark(block) {
+                if let Some((mark, _)) = row.page(block) {
                     // SAFETY: a byte of the table, which nothing else uses now.
                     unsafe { mark.write(1) };
+                } else {
+                    is_known = false;
                 }
             }
         };
         if bits & (dirty::WHOLE | dirty::SHARED_MAPPING) != 0 {
-            mark(0, u32::MAX);
+            if in_parts {
+                ext4_parts::mark_all(row.index);
+            } else {
+                mark(0, u32::MAX);
+            }
         }
         self.runs.load(memory, &mut self.pool, volume, &inode, row.inode(), mark)?;
+        supported(is_known || !in_parts)?;
         // SAFETY: the row's own word.
         let least = unsafe { row.least_size().replace(u32::MAX) }.min(size);
         self.runs.cut(memory, &mut self.pool, &self.groups, volume, blocks_of(least))?;
         Ok(File {
             row: row.index, number: row.inode(), size, next: 0,
-            compare: bits & (dirty::WHOLE | dirty::SHARED_MAPPING) == dirty::SHARED_MAPPING,
+            compare: !in_parts && bits & (dirty::WHOLE | dirty::SHARED_MAPPING) == dirty::SHARED_MAPPING,
         })
     }
 
@@ -583,14 +655,24 @@ impl State {
             if *budget == 0 {
                 return Ok(Some(file));
             }
+            let in_parts = row.is_in_parts();
+            if in_parts {
+                match ext4_parts::next_changed(row.index, file.next) {
+                    Some(block) if block < blocks_of(size) => file.next = block,
+                    _ => break,
+                }
+            }
             let block = file.next;
             file.next += 1;
-            let Some(mark) = row.page_mark(block) else { break };
+            let Some((mark, address)) = row.page(block) else { break };
             // SAFETY: a byte of the table, and a page of the row's contents.
             if unsafe { mark.replace(0) } == 0 {
                 continue;
             }
-            let page = (row.data() + u64::from(block) * BLOCK as u64) as *const u64;
+            if in_parts {
+                ext4_parts::note_written();
+            }
+            let page = address as *const u64;
             let target = match self.runs.find(memory, block) {
                 Some(target) if file.compare => {
                     *budget -= 1;
@@ -622,6 +704,9 @@ impl State {
         self.groups.put_inode(memory, &self.pool, &mut inode, file.number)?;
         if is_same_file {
             row.set_blocks(&inode);
+            if row.is_in_parts() {
+                ext4_parts::note_saved(row.index, size);
+            }
         }
         Ok(None)
     }

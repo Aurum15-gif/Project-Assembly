@@ -768,6 +768,108 @@ class LimitTests(SaveFixture):
         self.save()
         self.assert_saved(disk, "gone")
 
+    def test_files_that_are_longer_than_the_memory(self):
+        memory, length = 1 << 23, 60 << 20
+        rand = random.Random(4)
+        (self.shadow / "old").write_bytes(rand.randbytes(20 << 20))
+        disk = self.format(256)
+        self.start(disk, memory=memory)
+        self.write("/new", rand.randbytes(length))
+        self.write("/old", b"changed", (10 << 20) + 5)
+        self.write("/hole", b"far away", 100 << 20)
+        self.save()
+        self.assert_readable("in parts")
+        self.assert_saved(disk, "long")
+        self.start(disk, memory=memory)
+        self.assert_readable("from the disk")
+        self.both("truncate", "/new", (30 << 20) + 77)
+        self.both("truncate", "/new", 40 << 20)
+        self.both("truncate", "/old", 3)
+        self.assert_readable("shorter")
+        self.write("/old", b"more", 9000)
+        self.both("rename", "/new", "/moved")
+        self.save()
+        self.assert_saved(disk, "shorter")
+        self.both("truncate", "/moved", 0)
+        self.both("unlink", "/hole")
+        self.save()
+        self.assert_saved(disk, "gone")
+
+    def test_random_changes_of_long_files(self):
+        rand = random.Random(17)
+        (self.shadow / "old").write_bytes(rand.randbytes(12 << 20))
+        disk = self.format(64)
+        self.start(disk, memory=1 << 23)
+        names = ["/old", "/one", "/two"]
+        for step in range(1500):
+            name, place = rand.choice(names), rand.randrange(14 << 20)
+            action = rand.random()
+            if action < 0.8:
+                size = rand.choice((1, 100, BLOCK, 5 * BLOCK, 300_000))
+                place = place & -BLOCK if rand.random() < 0.5 else place
+                self.write(name, rand.randbytes(size), place)
+            elif action < 0.87 and (self.shadow / name[1:]).exists():
+                self.both("truncate", name, rand.choice((0, place, place & -BLOCK)))
+            elif action < 0.89 and (self.shadow / name[1:]).exists():
+                self.both("unlink", name)
+            # Changes and reads happen while a save goes on.
+            for _ in range(rand.choice((0, 0, 1, 3, 30))):
+                self.lib.ext4_host_save_a_little()
+            if step % 10 == 0:
+                self.assert_readable(step)
+            if step % 300 == 299:
+                self.save()
+                self.assert_saved(disk, step)
+                self.start(disk, memory=1 << 23)
+
+    def test_a_long_file_is_read_at_any_moment_of_a_save(self):
+        rand = random.Random(5)
+        disk = self.format(64)
+        self.start(disk, memory=1 << 26)
+        blocks = 6000
+        for block in range(0, blocks, 2):
+            self.write("/file", bytes([block % 250 + 1]) * BLOCK, block * BLOCK)
+        self.save()
+        system = self.start(disk, memory=1 << 23)
+        fd = system.call("open", "/file", os.O_RDWR)
+        path = self.shadow / "file"
+        for _ in range(3):
+            for block in rand.sample(range(1, blocks, 2), 40):
+                self.write("/file", bytes([block % 250 + 2]) * BLOCK, block * BLOCK)
+            expected, goes_on = path.read_bytes(), True
+            while goes_on:
+                goes_on = self.lib.ext4_host_save_a_little()
+                for place in rand.sample(range(0, len(expected), BLOCK), 200):
+                    self.assertEqual(system.call("pread", fd, system.user_at, BLOCK, place), BLOCK)
+                    self.assertTrue(c.string_at(system.user_at, BLOCK) == expected[place:place + BLOCK], place)
+        system.call("close", fd)
+        self.save()
+        self.assert_saved(disk)
+
+    def test_a_long_file_on_a_full_disk(self):
+        disk = self.format(32)
+        system = self.start(disk, memory=1 << 23)
+        self.write("/small", b"small")
+        self.save()
+        fd = system.call("open", "/long", os.O_RDWR | os.O_CREAT, 0o644)
+        part, written = os.urandom(1 << 16), 0
+        with self.assertRaises(OSError) as caught:
+            while written < 64 << 20:
+                written += system.call("pwrite", fd, part, len(part), written)
+        self.assertEqual(caught.exception.errno, ENOSPC)
+        for place in range(0, written, 1 << 20):
+            self.assertEqual(system.call("pread", fd, system.user_at, len(part), place), len(part))
+            self.assertEqual(c.string_at(system.user_at, len(part)), part)
+        self.check(disk)
+        system.call("ftruncate", fd, 1 << 21)
+        self.write("/other", b"other")
+        system.call("close", fd)
+        self.save()
+        self.check(disk)
+        found = self.contents(disk)
+        self.assertEqual((found["small"][3], found["other"][3]), (b"small", b"other"))
+        self.assertTrue(found["long"][3] == part * 32)
+
     def test_a_large_directory_loses_its_index(self):
         for number in range(1500):
             (self.shadow / f"a-long-name-of-a-file-{number}").write_bytes(b"")

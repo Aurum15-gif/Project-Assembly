@@ -71,6 +71,7 @@ const CLOSE: u64 = 3;
 const LSEEK: u64 = 8;
 const PREAD: u64 = 17;
 const PAUSE: u64 = 34;
+const FSYNC: u64 = 74;
 const FTRUNCATE: u64 = 77;
 const UNLINK: u64 = 87;
 const MEMFD_CREATE: u64 = 319;
@@ -652,6 +653,16 @@ fn follow_files() -> ! {
     let name = c"/tests/followed";
     let small = call(MMAP, [0, 12288, 1, SHARED, open(name, 0), 0]) as u64;
     require(byte(small, 0) == b'a', 44);
+    // A file that is too long for that memory can change too.
+    let write = |fd: u64, place: usize| call(PWRITE64, [fd, c"x".as_ptr() as u64, 1, place as u64, 0, 0]) == 1;
+    const LONG: u64 = 400 << 20;
+    let long = open(c"/tests/large1", 2);
+    require(write(long, LAST) && write(long, 5000) && call(FTRUNCATE, [long, LONG, 0, 0, 0, 0]) == 0, 49);
+    require(byte(first, LAST) == b'x' && byte(first, 5000) == b'x' && byte(first, 0) == 0, 50);
+    require(write(long, LONG as usize - 1) && call(FSYNC, [long, 0, 0, 0, 0, 0]) == 0, 51);
+    let end = call(MMAP, [0, 4096, 1, SHARED, open(c"/tests/large1", 0), LONG - 4096]);
+    require(end > 0 && byte(end as u64, 4095) == b'x' && byte(end as u64, 0) == 0, 52);
+    require(call(MMAP, [0, LONG, 3, SHARED, long, 0]) == -28 && byte(first, LAST) == b'x', 53);
     let child = call(FORK, [0; 6]);
     if child == 0 {
         while byte(small, 0) == b'a' {
