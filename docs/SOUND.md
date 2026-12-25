@@ -53,7 +53,8 @@ recording of QEMU's USB sound card. QEMU has no USB microphone, so the test is o
 that records them checks that only whole packets are lost, which happens when the test's
 computer is busy. `make debian-test` does the same with Debian's
 `aplay` and `arecord`, directly on `hw:0,0`. The usual device of alsa-lib, `default`, mixes the
-sound of several programs in System V memory. The kernel has that, but this was not tried.
+sound of several programs in System V memory. That fails, because it needs ALSA's timer
+(`/dev/snd/timer`), which the kernel does not have.
 
 Programs that play at the same time need PipeWire, which takes the sound card and mixes
 them. It runs unchanged, with WirePlumber, which finds the card through the udev service, and

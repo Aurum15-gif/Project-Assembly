@@ -178,7 +178,7 @@ const MICROPHONE_MINOR: u8 = 24;
 /// `/proc/sys`.
 const PROC_SYS: usize = MICROPHONE + 8;
 /// The rows of the graphics card that draws for programs. All are there only with it.
-const BUS_PCI: usize = PROC_SYS + 30;
+const BUS_PCI: usize = PROC_SYS + 31;
 const PCI: usize = BUS_PCI + 2;
 const GRAPHICS: usize = BUS_PCI + 3;
 const RENDER: usize = BUS_PCI + 5;
@@ -317,6 +317,9 @@ const fn table() -> [Item; ITEMS] {
     items[next + 26] = item(PROC_SYS, b"user", Directory);
     items[next + 27] = item(next + 26, b"max_user_namespaces", File(Text::Limit(namespaces::SPACES as u32)));
     items[next + 28] = item(next, b"pipe-max-size", File(Text::Limit(super::fd_table::PIPE_CAPACITY)));
+    // Only what each process may open is limited. Proton does not start without this file.
+    let descriptors = crate::process::PROCESSES * super::fd_table::NOFILE_LIMIT;
+    items[next + 29] = item(next, b"file-max", File(Text::Limit(descriptors as u32)));
 
     // The name of the card is its place on the bus, which only the running computer knows.
     items[BUS_PCI] = item(BUS, b"pci", Directory);
