@@ -397,7 +397,7 @@ them, so each is built with the first item that does:
   have 2044 regular files and 256 directories open at once, but no more than
   about 2000 different ones, because it keeps 2048 files' metadata in memory.
 - **Signals and terminals:** stopping and continuing processes (job control),
-  the timers of `setitimer` that count processor time.
+  `timer_create`.
 - **`/dev`, `/proc`, `/sys`:** in `/proc` ([docs/SYS.md](docs/SYS.md)) most of `sys`; `/sys` beyond the screen, the sound card
   and input devices; `mount` for all three.
 - **Limits:** those for memory, processor time, file sizes, locked memory, signals and the

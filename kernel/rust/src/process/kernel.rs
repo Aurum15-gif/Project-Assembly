@@ -1162,6 +1162,10 @@ fn go_on(
 ) -> Next {
     loop {
         send_kernel_signals(table);
+        // Here, the present turn is not yet part of the time that the table holds.
+        itimer::expire_used(|pid, signal| {
+            table.send(Selection::Pid(pid), signal, Sender::KERNEL, |_| true);
+        });
         if let Ok(state) = &mut fate {
             if let Some(signal) = act_on_signals(table, frame, state) {
                 frame.rdi = 128 + u64::from(signal);

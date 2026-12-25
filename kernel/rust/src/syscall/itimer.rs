@@ -1,14 +1,14 @@
 //! Linux interval timers: `getitimer`, `setitimer` and `alarm`.
 //!
-//! Every process has one timer that sends it `SIGALRM`. The two timers that
-//! count processor time are never set.
+//! Every process has one timer that sends it `SIGALRM`, and two that count its processor
+//! time and send `SIGVTALRM` and `SIGPROF`. The first of these should leave out the time in
+//! the kernel, but as for `getrusage`, all of it counts as time outside.
 
 use super::plan_query::kernel_user_range_readable;
 
 pub const ITIMERVAL_SIZE: usize = 32;
 const ERRNO_EFAULT: i64 = -14;
 const ERRNO_EINVAL: i64 = -22;
-const ERRNO_ENOSYS: i64 = -38;
 /// As many as there can be processes.
 const TIMERS: usize = 64;
 const MICROSECOND: u64 = 1000;
@@ -16,7 +16,7 @@ const SECOND: u64 = 1_000_000_000;
 
 use crate::elf64::plan_query::kernel_user_range_writable;
 
-/// Times are in nanoseconds since the start.
+/// Times are in nanoseconds since the start, or of the process's processor time.
 #[derive(Clone, Copy, PartialEq, Debug)]
 struct Timer {
     pid: u32,
@@ -29,11 +29,11 @@ struct Timers {
     /// The running timers.
     slots: [Option<Timer>; TIMERS],
     /// When the first of them ends.
-    first: u64,
+    first: Option<u64>,
 }
 
 impl Timers {
-    const NONE: Self = Self { slots: [None; TIMERS], first: u64::MAX };
+    const NONE: Self = Self { slots: [None; TIMERS], first: None };
 
     /// The interval of a process's timer and the time that is left.
     fn left(&self, pid: u32, now: u64) -> [u64; 2] {
@@ -60,18 +60,18 @@ impl Timers {
     }
 
     fn find_first(&mut self) {
-        self.first = self.slots.iter().flatten().map(|timer| timer.next).min().unwrap_or(u64::MAX);
+        self.first = self.slots.iter().flatten().map(|timer| timer.next).min();
     }
 
     /// Report the process of each timer that has ended, once for all the
-    /// times it did.
-    fn expire(&mut self, now: u64, mut report: impl FnMut(u32)) {
-        if now < self.first {
+    /// times it did. With `only`, this is the time of that process alone.
+    fn expire(&mut self, now: u64, only: Option<u32>, mut report: impl FnMut(u32)) {
+        if self.first.is_none_or(|first| now < first) {
             return;
         }
         for slot in &mut self.slots {
             let Some(timer) = slot else { continue };
-            if now < timer.next {
+            if now < timer.next || only.is_some_and(|pid| pid != timer.pid) {
                 continue;
             }
             report(timer.pid);
@@ -87,18 +87,45 @@ impl Timers {
     }
 }
 
-static mut TIMERS_IN_USE: Timers = Timers::NONE;
+/// What a timer counts, by its number for programs.
+#[derive(Clone, Copy, PartialEq)]
+enum Which {
+    Real,
+    Virtual,
+    Profile,
+}
 
-fn timers() -> &'static mut Timers {
-    let address = address!(TIMERS_IN_USE, *mut Timers);
-    // SAFETY: system calls run one at a time, and no caller keeps this
-    // reference while it calls something that takes another one.
+impl Which {
+    const ALL: [Self; 3] = [Self::Real, Self::Virtual, Self::Profile];
+
+    fn new(number: u64) -> Option<Self> {
+        Self::ALL.into_iter().find(|&which| which as u64 == number)
+    }
+
+    /// The time that this timer of the running process counts.
+    fn now(self) -> u64 {
+        if self == Self::Real { now() } else { used_time() }
+    }
+}
+
+static mut TIMERS_IN_USE: [Timers; 3] = [Timers::NONE; 3];
+
+fn timers(which: Which) -> &'static mut Timers {
+    let address = address!(TIMERS_IN_USE, *mut Timers).wrapping_add(which as usize);
+    // SAFETY: there is a table for each; system calls run one at a time, and no caller
+    // keeps this reference while it calls something that takes another one.
     unsafe { &mut *address }
 }
 
 fn now() -> u64 {
     let (base, hz, _) = super::clock_entry::clock_snapshot();
     super::adjtimex::elapsed_nanoseconds(base, hz)
+}
+
+/// The processor time of the running process in nanoseconds.
+fn used_time() -> u64 {
+    let (_, hz, _) = super::clock_entry::clock_snapshot();
+    super::clock::nanoseconds(super::scheduling::used_time().1, hz)
 }
 
 fn own_pid() -> u32 {
@@ -112,20 +139,37 @@ fn own_pid() -> u32 {
 #[cfg(target_os = "none")]
 pub(crate) fn expire(report: impl FnMut(u32)) {
     // Reading the clock takes longer than finding that no timer runs.
-    if timers().first != u64::MAX {
-        timers().expire(now(), report);
+    if timers(Which::Real).first.is_some() {
+        timers(Which::Real).expire(now(), None, report);
+    }
+}
+
+/// Report the signals of the running process's timers that count processor time and have
+/// ended since the last call.
+#[cfg(target_os = "none")]
+pub(crate) fn expire_used(mut report: impl FnMut(u32, u32)) {
+    const SIGVTALRM: u32 = 26;
+    const SIGPROF: u32 = 27;
+    for (which, signal) in [(Which::Virtual, SIGVTALRM), (Which::Profile, SIGPROF)] {
+        if timers(which).first.is_some() {
+            timers(which).expire(used_time(), Some(own_pid()), |pid| report(pid, signal));
+        }
     }
 }
 
 /// A process has ended.
 #[cfg(target_os = "none")]
 pub(crate) fn stop(pid: u32) {
-    timers().set(pid, [0, 0], 0);
+    for which in Which::ALL {
+        timers(which).set(pid, [0, 0], 0);
+    }
 }
 
 #[cfg(target_os = "none")]
 pub(crate) fn reset() {
-    *timers() = Timers::NONE;
+    for which in Which::ALL {
+        *timers(which) = Timers::NONE;
+    }
 }
 
 /// The nanoseconds of a `timeval`.
@@ -151,9 +195,6 @@ fn whole_seconds(left: u64) -> i64 {
     if left == 0 { 0 } else { rounded.max(1) }
 }
 
-#[inline]
-fn valid_which(which: u64) -> bool { which <= 2 }
-
 /// Validate the timer selector and store the complete itimerval.
 ///
 /// # Safety
@@ -163,7 +204,7 @@ unsafe fn getitimer_with_validator<F>(
     which: u64, current: u64, value: [u64; 4], mut is_writable: F,
 ) -> i64
 where F: FnMut(u64, u64) -> bool {
-    if !valid_which(which) { return ERRNO_EINVAL; }
+    if Which::new(which).is_none() { return ERRNO_EINVAL; }
     if !is_writable(current, ITIMERVAL_SIZE as u64) { return ERRNO_EFAULT; }
     // SAFETY: the validator accepted all 32 bytes, which may be unaligned.
     unsafe { (current as *mut [u64; 4]).write_unaligned(value); }
@@ -184,7 +225,7 @@ fn store(which: u64, address: u64, value: [u64; 4]) -> i64 {
 /// # Safety
 /// The kernel range checker validates the complete user output range first.
 pub extern "sysv64" fn kernel_user_getitimer(which: u64, current: u64) -> i64 {
-    let left = if which == 0 { timers().left(own_pid(), now()) } else { [0, 0] };
+    let left = Which::new(which).map_or([0, 0], |which| timers(which).left(own_pid(), which.now()));
     store(which, current, record(left))
 }
 
@@ -201,25 +242,20 @@ pub(super) fn setitimer(which: u64, new: u64, old: u64) -> i64 {
     let (Ok(interval), Ok(time)) = (nanoseconds(value[0]), nanoseconds(value[1])) else {
         return ERRNO_EINVAL;
     };
-    if !valid_which(which) {
+    let Some(timer) = Which::new(which) else {
         return ERRNO_EINVAL;
-    }
-    let mut left = [0, 0];
-    if which == 0 {
-        let now = now();
-        left = timers().left(own_pid(), now);
-        timers().set(own_pid(), [interval, time], now);
-    } else if time != 0 {
-        return ERRNO_ENOSYS;
-    }
+    };
+    let now = timer.now();
+    let left = timers(timer).left(own_pid(), now);
+    timers(timer).set(own_pid(), [interval, time], now);
     if old == 0 { 0 } else { store(which, old, record(left)) }
 }
 
 /// `alarm(seconds)`.
 pub(super) fn alarm(seconds: u32) -> i64 {
     let now = now();
-    let [_, left] = timers().left(own_pid(), now);
-    timers().set(own_pid(), [0, u64::from(seconds) * SECOND], now);
+    let [_, left] = timers(Which::Real).left(own_pid(), now);
+    timers(Which::Real).set(own_pid(), [0, u64::from(seconds) * SECOND], now);
     whole_seconds(left)
 }
 
@@ -229,7 +265,7 @@ mod tests {
 
     fn expired(timers: &mut Timers, now: u64) -> std::vec::Vec<u32> {
         let mut pids = std::vec::Vec::new();
-        timers.expire(now, |pid| pids.push(pid));
+        timers.expire(now, None, |pid| pids.push(pid));
         pids
     }
 
@@ -247,6 +283,17 @@ mod tests {
         assert_eq!(timers.left(9, 8500), [2000, 1500]);
         timers.set(9, [2000, 0], 8500);
         assert!(expired(&mut timers, u64::MAX - 1).is_empty());
+    }
+
+    #[test]
+    fn the_time_of_one_process_ends_only_its_own_timer() {
+        let mut timers = Timers::NONE;
+        timers.set(7, [0, 5000], 0);
+        timers.set(9, [0, 3000], 0);
+        let mut pids = std::vec::Vec::new();
+        timers.expire(8000, Some(7), |pid| pids.push(pid));
+        timers.expire(2000, Some(9), |pid| pids.push(pid));
+        assert_eq!((pids, timers.left(9, 2000)), (std::vec![7], [0, 1000]));
     }
 
     #[test]
@@ -276,7 +323,7 @@ mod tests {
 
     #[test]
     fn accepts_all_linux_interval_timer_selectors() {
-        for which in [0, 1, 2] { assert!(valid_which(which)); }
+        for which in [0, 1, 2] { assert!(Which::new(which).is_some_and(|timer| timer as u64 == which)); }
     }
 
     #[test]

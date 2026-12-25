@@ -996,6 +996,12 @@ extern "sysv64" fn count_alarm(signal: u32) {
     ALARMS.fetch_add(1, SeqCst);
 }
 
+static NOTED: AtomicU32 = AtomicU32::new(0);
+
+extern "sysv64" fn note_signal(signal: u32) {
+    NOTED.store(signal, SeqCst);
+}
+
 /// Timers interrupt a program that waits and one that only computes.
 fn check_alarm() -> ! {
     const MILLISECONDS: u64 = 1000;
@@ -1035,6 +1041,23 @@ fn check_alarm() -> ! {
     require(call(PIPE, [pipe.as_mut_ptr() as u64, 0, 0, 0, 0, 0]) == 0, 189);
     require(call(WRITE, [pipe[1].into(), BLOCK.as_ptr() as u64, 72000, 0, 0, 0]) == 65536, 190);
     require(call(ALARM, [0; 6]) == 1, 188);
+    // The other two timers count processor time, so they do not end while the program waits.
+    for (which, signal) in [(1, 26), (2, 27)] {
+        let action = [note_signal as *const () as u64, SA_RESTORER, restorer as *const () as u64, 0];
+        require(call(RT_SIGACTION, [signal, action.as_ptr() as u64, 0, 8, 0, 0]) == 0, 196);
+        let once = [0, 0, 0, 100 * MILLISECONDS];
+        require(call(SETITIMER, [which, once.as_ptr() as u64, 0, 0, 0, 0]) == 0, 197);
+        let time = [0u64, 150_000 * MILLISECONDS];
+        require(call(NANOSLEEP, [time.as_ptr() as u64, 0, 0, 0, 0, 0]) == 0 && NOTED.load(SeqCst) == 0, 198);
+        let before = used(2);
+        while NOTED.load(SeqCst) == 0 {
+            core::hint::spin_loop();
+        }
+        require(u64::from(NOTED.swap(0, SeqCst)) == signal && used(2) - before > 20_000 * MILLISECONDS, 199);
+        require(call(SETITIMER, [which, 0, place, 0, 0, 0]) == 0, 200);
+        // SAFETY: the kernel wrote behind the compiler's back.
+        require(unsafe { (&raw const old).read_volatile() } == [0; 4], 201);
+    }
     exit(0)
 }
 
