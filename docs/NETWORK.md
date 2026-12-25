@@ -11,6 +11,7 @@
   the connection to the rest of the kernel.
 - `packet.rs`: how Ethernet, ARP, IPv4, UDP and ICMP packets are laid out.
 - `dhcp.rs`: asks the network's server for an address, and renews it.
+- `groups.rs`: groups of receivers, and what the network is told about them.
 - `stack.rs`: hardware addresses of neighbors, answers to pings, and sending and
   receiving datagrams and segments.
 - `tcp.rs`, `tcp/table.rs`: one TCP connection, and all of them with their ports.
@@ -108,7 +109,20 @@ connection. Two sockets can have the same port and address when both have said s
 
 A socket that has taken just the address of a datagram or call comes before those that
 receive at every address, and a UDP socket that talks to the sender only comes first.
-Groups of receivers (multicast) do not exist yet.
+
+## Groups of receivers
+
+UDP sockets can join IPv4 groups (multicast) with `IP_ADD_MEMBERSHIP`, at the card or inside this
+computer (`lo`), and leave them with `IP_DROP_MEMBERSHIP` or when they are closed. Programs find
+devices in the network this way. `IP_MULTICAST_IF`, `IP_MULTICAST_TTL`, `IP_MULTICAST_LOOP` and
+`IP_MULTICAST_ALL` work as on Linux. At most 64 memberships exist at once.
+
+`groups.rs` tells routers and switches about the groups (IGMP version 2) when the first socket
+joins and the last one leaves, and when a router asks. It answers at once, without the usual
+random delay. The card lets frames for groups in only while there is a group. Then it lets in those
+for all groups, and the kernel drops the others after a look at their address.
+
+Joining only for some senders, `MCAST_JOIN_GROUP` and `IP_PKTINFO` are missing.
 
 ## Latency
 

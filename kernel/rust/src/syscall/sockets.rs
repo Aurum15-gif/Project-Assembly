@@ -8,8 +8,8 @@
 
 use super::{fd_table, packet_filter::{self, Step}, route};
 use crate::namespaces::Network;
-use options::{Options, Transport, REUSE_ADDRESS, REUSE_PORT};
-use crate::net::{kernel as network, packet::{End, LIFE}, sharing::{choose, Sharing}};
+use options::{Options, Transport, GROUP_ALL, REUSE_ADDRESS, REUSE_PORT};
+use crate::net::{groups::{self, is_group}, kernel as network, packet::{End, LIFE}, sharing::{choose, Sharing}};
 #[cfg(target_os = "none")]
 use crate::net::stack::Arrival;
 
@@ -89,10 +89,12 @@ struct Internet {
     error: i64,
     /// Of those that share a port, the last one that took it has the highest number.
     turn: u32,
+    /// The number of the interface to groups that the program chose, or zero.
+    way: u32,
 }
 
 impl Internet {
-    const NEW: Self = Self { own: Address::NONE, to: Address::NONE, broadcast: false, error: 0, turn: 0 };
+    const NEW: Self = Self { own: Address::NONE, to: Address::NONE, broadcast: false, error: 0, turn: 0, way: 0 };
 }
 
 #[derive(Clone, Copy)]
@@ -331,8 +333,22 @@ struct Received {
     from: Address,
 }
 
+/// A socket that belongs to a group of receivers (multicast).
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Membership {
+    /// One more than the number of the socket, or zero if this is free.
+    member: usize,
+    group: u32,
+    interface: u32,
+}
+
+impl Membership {
+    const FREE: Self = Self { member: 0, group: 0, interface: 0 };
+}
+
 struct Sockets {
     list: [Socket; SOCKETS],
+    memberships: [Membership; groups::MOST],
     batches: [Batch; BATCHES],
     /// All batches before this one are in use.
     first_free: usize,
@@ -343,7 +359,7 @@ struct Sockets {
 const _: () = assert!(SOCKETS <= 1 << 16);
 
 impl Sockets {
-    const NEW: Self = Self { list: [Socket::FREE; SOCKETS], batches: [Batch::FREE; BATCHES], first_free: 0, lost: 0 };
+    const NEW: Self = Self { list: [Socket::FREE; SOCKETS], memberships: [Membership::FREE; groups::MOST], batches: [Batch::FREE; BATCHES], first_free: 0, lost: 0 };
 
     fn at(&mut self, index: usize) -> &mut Socket {
         // Every index comes from `create` or a descriptor.
@@ -628,6 +644,9 @@ impl Sockets {
         queue.free_pages();
         if let Some(Netlink { filter: page @ 1.., .. }) = socket.netlink {
             free_page(page);
+        }
+        if socket.internet.is_some() {
+            self.leave_groups(index, |_| true);
         }
         *self.at(index) = Socket::FREE;
         for other in self.list.iter_mut().filter(|other| other.used && other.peer == index + 1) {
@@ -922,6 +941,63 @@ impl Sockets {
         any
     }
 
+    fn has_member(&self, group: u32, interface: u32) -> bool {
+        self.memberships.iter().any(|other| other.member != 0 && (other.group, other.interface) == (group, interface))
+    }
+
+    fn join_group(&mut self, index: usize, group: u32, interface: u32) -> Result<(), i64> {
+        let new = Membership { member: index + 1, group, interface };
+        if self.memberships.iter().any(|&other| other == new) {
+            return Err(EADDRINUSE);
+        }
+        *self.memberships.iter_mut().find(|place| place.member == 0).ok_or(ENOBUFS)? = new;
+        if interface == route::CARD_INDEX {
+            network::change_group(group, true);
+        }
+        Ok(())
+    }
+
+    /// Leave the wanted ones of its groups. False if there are none.
+    fn leave_groups(&mut self, index: usize, is_wanted: impl Fn(Membership) -> bool) -> bool {
+        let mut any = false;
+        for place in 0..groups::MOST {
+            let Some(place) = self.memberships.get_mut(place) else { break };
+            let old = *place;
+            if old.member != index + 1 || !is_wanted(old) {
+                continue;
+            }
+            *place = Membership::FREE;
+            any = true;
+            if old.interface == route::CARD_INDEX && !self.has_member(old.group, old.interface) {
+                network::change_group(old.group, false);
+            }
+        }
+        any
+    }
+
+    /// Put a datagram for a group into all queues that want it, if this computer belongs
+    /// to the group there. False if nobody wants it.
+    fn deliver_to_group(
+        &mut self, from: Address, to: Address, interface: u32, length: u32, fill: &impl Fn(&mut Queue, u32),
+    ) -> bool {
+        if !self.has_member(to.groups, interface) {
+            return false;
+        }
+        let mut any = false;
+        for index in 0..SOCKETS {
+            let own = Membership { member: index + 1, group: to.groups, interface };
+            // Like Linux, give it to others too unless they have turned that off.
+            if self.talks(index, from, to, false)
+                && (self.at(index).options.get(Transport::Udp, options::IP, GROUP_ALL) == Some(1)
+                    || self.memberships.iter().any(|&other| other == own))
+            {
+                any = true;
+                self.put_datagram(index, from, length, fill);
+            }
+        }
+        any
+    }
+
     fn put_datagram(&mut self, index: usize, from: Address, length: u32, fill: &impl Fn(&mut Queue, u32)) {
         let socket = self.at(index);
         if socket.ended_in || length > socket.queue.room() || socket.queue.used + HEADER > CAPACITY
@@ -1065,6 +1141,11 @@ pub(super) fn arrive(from: End, to: End, arrival: Arrival<'_>) -> bool {
     let everyone = network::lease().is_none_or(|lease| lease.address != to.address);
     let [from, to] = [from, to].map(|end| Address { port: end.port.into(), groups: end.address });
     match arrival {
+        Arrival::Datagram(data) if is_group(to.groups) => {
+            sockets().deliver_to_group(from, to, route::CARD_INDEX, data.len() as u32, &|queue, length| {
+                queue.put(data.as_ptr(), length);
+            })
+        }
         Arrival::Datagram(data) => {
             sockets().deliver_datagram(from, to, everyone, data.len() as u32, &|queue, length| {
                 queue.put(data.as_ptr(), length);
@@ -1221,6 +1302,10 @@ mod calls {
     const CLOSE_ON_EXEC: u32 = !FD_TYPE_MASK & 0xff;
     const SOL_SOCKET: u32 = options::SOCKET;
     const SOL_IP: u32 = options::IP;
+    /// `IP_MULTICAST_IF`, `IP_ADD_MEMBERSHIP` and `IP_DROP_MEMBERSHIP`.
+    const GROUP_WAY: u32 = 32;
+    const JOIN_GROUP: u32 = 35;
+    const LEAVE_GROUP: u32 = 36;
     const SCM_RIGHTS: u32 = 1;
     const SCM_CREDENTIALS: u32 = 2;
     const AF_NETLINK: u16 = 16;
@@ -1545,7 +1630,11 @@ mod calls {
     fn send_datagram(index: usize, to: Option<Address>, buffers: Buffers) -> Result<u32, i64> {
         const EDESTADDRREQ: i64 = -89;
         sockets().take_error(index)?;
-        let internet = need_port(index)?;
+        let mut internet = need_port(index)?;
+        // Nobody can answer to these, so the usual address is used.
+        if is_group(internet.own.groups) || is_for_everyone(internet.own.groups) {
+            internet.own.groups = 0;
+        }
         let to = to.or(Some(internet.to).filter(|&to| to != Address::NONE)).ok_or(EDESTADDRREQ)?;
         // Linux takes address zero for this computer.
         let to = if to.groups == 0 { Address { groups: LOOPBACK, ..to } } else { to };
@@ -1578,15 +1667,103 @@ mod calls {
             }
             return Ok(length);
         }
-        send_away(internet.own, to, buffers, length)
+        if is_group(to.groups) {
+            return send_to_group(index, internet, to, buffers, length);
+        }
+        send_away(internet.own, to, LIFE, buffers, length)
     }
 
-    fn send_away(own: Address, to: Address, mut buffers: Buffers, length: u32) -> Result<u32, i64> {
+    fn send_to_group(index: usize, internet: Internet, to: Address, buffers: Buffers, length: u32) -> Result<u32, i64> {
+        let options = sockets().at(index).options;
+        let option = |option| options.get(Transport::Udp, SOL_IP, option).unwrap_or(1);
+        let interface = match internet.way {
+            0 if internet.own.groups >> 24 == 127 => route::LOOPBACK_INDEX,
+            0 => route::CARD_INDEX,
+            way => way,
+        };
+        let is_inside = interface == route::LOOPBACK_INDEX;
+        let from = match internet.own.groups {
+            0 if is_inside => LOOPBACK,
+            0 => own_address(),
+            own => own,
+        };
+        if from == 0 {
+            return Err(ENETUNREACH);
+        }
+        if option(options::GROUP_LOOP) != 0 {
+            let from = Address { groups: from, ..internet.own };
+            sockets().deliver_to_group(from, to, interface, length, &|queue, length| {
+                let mut buffers = buffers;
+                buffers.advance(length, |base, part| queue.put(base as *const u8, part));
+            });
+        }
+        let life = option(options::GROUP_LIFE) as u8;
+        if is_inside || life == 0 {
+            return Ok(length);
+        }
+        send_away(Address { groups: from, ..internet.own }, to, life, buffers, length)
+    }
+
+    /// The interface that a program names by its number or address. Without either, groups
+    /// are reached through the card.
+    fn interface_of(address: u32, number: u32) -> Option<u32> {
+        let has_address = own_address() != 0;
+        match (number, address) {
+            (route::LOOPBACK_INDEX, _) => Some(number),
+            (route::CARD_INDEX, _) => Some(number).filter(|_| has_address),
+            (0, 0) => Some(route::CARD_INDEX).filter(|_| has_address),
+            (0, _) if address >> 24 == 127 => Some(route::LOOPBACK_INDEX),
+            (0, _) => Some(route::CARD_INDEX).filter(|_| is_local(address)),
+            _ => None,
+        }
+    }
+
+    /// The options about groups that name an interface.
+    fn set_group(index: usize, option: u32, address: u64, length: u32) -> Result<i64, i64> {
+        const EADDRNOTAVAIL: i64 = -99;
+        const ENODEV: i64 = -19;
+        let word = |place: u32| {
+            if length < (place + 1) * 4 { Ok(0) } else { load::<u32>(address + u64::from(place) * 4) }
+        };
+        if is_alone(index) {
+            return Err(ENODEV);
+        }
+        if option == GROUP_WAY {
+            // An address alone, or with a group before it that means nothing.
+            let (own, number) = match length {
+                0..4 => return Err(EINVAL),
+                4..8 => (word(0)?, 0),
+                _ => (word(1)?, word(2)?),
+            };
+            let own = u32::from_be(own);
+            let way = if (own, number) == (0, 0) { 0 } else { interface_of(own, number).ok_or(EADDRNOTAVAIL)? };
+            if let Some(internet) = &mut sockets().at(index).internet {
+                internet.way = way;
+            }
+            return Ok(0);
+        }
+        if length < 8 {
+            return Err(EINVAL);
+        }
+        let (group, own, number) = (u32::from_be(word(0)?), u32::from_be(word(1)?), word(2)?);
+        if !is_group(group) {
+            return Err(EINVAL);
+        }
+        if option == JOIN_GROUP {
+            sockets().join_group(index, group, interface_of(own, number).ok_or(ENODEV)?)?;
+            return Ok(0);
+        }
+        let wanted = if (own, number) == (0, 0) { None } else { Some(interface_of(own, number).ok_or(EADDRNOTAVAIL)?) };
+        let is_wanted = |old: Membership| old.group == group && wanted.is_none_or(|wanted| wanted == old.interface);
+        if sockets().leave_groups(index, is_wanted) { Ok(0) } else { Err(EADDRNOTAVAIL) }
+    }
+
+    fn send_away(own: Address, to: Address, life: u8, mut buffers: Buffers, length: u32) -> Result<u32, i64> {
         // Only the address of the network leads out.
         if own.groups != 0 && own.groups != own_address() {
             return Err(EINVAL);
         }
-        network::send(own.port as u16, end_of(to), length as usize, |data| {
+        network::send(own.port as u16, end_of(to), life, length as usize, |data| {
             let mut place = data.as_mut_ptr();
             buffers.advance(length, |base, part| {
                 // SAFETY: the program's memory was checked, and all parts
@@ -1607,7 +1784,7 @@ mod calls {
         match frame.rax {
             nr::BIND => {
                 let own = read_internet(address, length)?;
-                check_own(index, if is_for_everyone(own.groups) { Address { groups: 0, ..own } } else { own })?;
+                check_own(index, if is_for_everyone(own.groups) || is_group(own.groups) { Address { groups: 0, ..own } } else { own })?;
                 sockets().bind_internet(index, own, random())?;
             }
             nr::CONNECT => {
@@ -2317,6 +2494,11 @@ mod calls {
         }
         let remembered = match (level, option) {
             (SOL_IP, TIME_TO_LIVE) => Some(LIFE.into()),
+            (SOL_IP, GROUP_WAY) => socket.internet.map(|internet| u32::to_be(match internet.way {
+                route::LOOPBACK_INDEX => LOOPBACK,
+                route::CARD_INDEX => own_address(),
+                _ => 0,
+            })),
             _ => socket.options.get(transport, level, option),
         };
         if remembered.is_none() && (level == SOL_IP || level == PROTOCOL_TCP && option != NO_DELAY) {
@@ -2412,6 +2594,9 @@ mod calls {
                 return Ok(0);
             }
             (SOL_SOCKET, _) => {}
+            (SOL_IP, option @ (GROUP_WAY | JOIN_GROUP | LEAVE_GROUP)) if transport == Transport::Udp => {
+                return set_group(index, option, frame.r10, frame.r8 as u32);
+            }
             // Datagrams are never split, and a refused one is told as an error even without
             // asking. One byte is enough here.
             (SOL_IP, option) if transport != Transport::Other => {

@@ -33,6 +33,7 @@ const INTERRUPTS: u8 = 0x3c;
 const EVENTS: u8 = 0x3e;
 const SENDING: u8 = 0x40;
 const RECEIVING: u8 = 0x44;
+const FOR_GROUPS: u32 = 1 << 2;
 const LOCK: u8 = 0x50;
 const LONGEST: u8 = 0xda;
 const MODE: u8 = 0xe0;
@@ -158,17 +159,24 @@ impl<R: Registers> Card<R> {
         const NO_LIMIT: u32 = 7 << 8;
         const GAP: u32 = 3 << 24;
         const ADAPTS: u32 = 1 << 7;
-        // Receiving: broadcasts and the own address, and each frame at once.
+        // Receiving: broadcasts and the own address, and each frame at once. Those for
+        // groups only come when `hear_groups` wants them, and then for all groups.
         const WANTED: u32 = 1 << 3 | 1 << 1;
         let (sending, receiving) = match chip {
             Chip::Target => (ADAPTS, 1 << 15 | 1 << 14 | 1 << 11),
             Chip::Emulated => (0, 7 << 13),
         };
         r.write32(SENDING, NO_LIMIT | GAP | sending);
-        r.write32(GROUPS, 0);
-        r.write32(GROUPS + 4, 0);
+        r.write32(GROUPS, !0);
+        r.write32(GROUPS + 4, !0);
         r.write32(RECEIVING, NO_LIMIT | WANTED | receiving);
         Some((card, mac))
+    }
+
+    /// Whether frames for groups come in too.
+    pub fn hear_groups(&mut self, wanted: bool) {
+        let before = self.registers.read32(RECEIVING);
+        self.registers.write32(RECEIVING, if wanted { before | FOR_GROUPS } else { before & !FOR_GROUPS });
     }
 
     fn write<T>(&self, ring: u64, number: usize, offset: usize, value: T) {

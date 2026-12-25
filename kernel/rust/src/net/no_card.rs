@@ -22,7 +22,9 @@ pub fn tcp<R>(work: impl FnOnce(&mut Table, u64, &mut Nothing) -> R) -> R {
     work(unsafe { &mut *core::ptr::addr_of_mut!(TABLE) }, 0, &mut Nothing)
 }
 
-pub fn send(_: u16, _: End, _: usize, _: impl FnOnce(&mut [u8])) -> Result<(), i64> {
+pub fn change_group(_: u32, _: bool) {}
+
+pub fn send(_: u16, _: End, _: u8, _: usize, _: impl FnOnce(&mut [u8])) -> Result<(), i64> {
     Err(ENETUNREACH)
 }
 
