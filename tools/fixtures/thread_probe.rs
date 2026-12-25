@@ -380,6 +380,7 @@ fn check_many_descriptors() -> ! {
     require(call(DUP2, [to, 1024, 0, 0, 0, 0]) == EBADF, 23);
     limit = [4096; 2];
     require(call(PRLIMIT, [0, DESCRIPTORS, limit.as_ptr() as u64, 0, 0, 0]) == 0, 24);
+    fill_many_pipes();
     // Between the first ones and this, a part of the table is missing.
     require(call(DUP2, [from, 3000, 0, 0, 0, 0]) == 3000 && call(DUP2, [to, 4096, 0, 0, 0, 0]) == EBADF, 25);
     start(0, open_highest);
@@ -410,6 +411,26 @@ fn check_many_descriptors() -> ! {
     require(call(CLOSE, [4095, 0, 0, 0, 0, 0]) == 0, 33);
     require(call(READ, [2047, byte.as_mut_ptr() as u64, 1, 0, 0, 0]) == 0, 34);
     exit(0)
+}
+
+/// Pipes that all hold something at once, from descriptor 5 on.
+fn fill_many_pipes() {
+    const PIPES: u64 = 900;
+    const CLOSE_RANGE: u64 = 436;
+    const FCNTL: u64 = 72;
+    const GET_SIZE: u64 = 1032;
+    for number in 0..PIPES {
+        let mut ends = [0u32; 2];
+        require(call(PIPE, [ends.as_mut_ptr() as u64, 0, 0, 0, 0, 0]) == 0, 36);
+        require(call(WRITE, [ends[1].into(), &raw const number as u64, 8, 0, 0, 0]) == 8, 37);
+    }
+    require(call(FCNTL, [5, GET_SIZE, 0, 0, 0, 0]) == 65536, 38);
+    for number in 0..PIPES {
+        let mut found = 0u64;
+        let from = 5 + number * 2;
+        require(call(READ, [from, &raw mut found as u64, 8, 0, 0, 0]) == 8 && found == number, 39);
+    }
+    require(call(CLOSE_RANGE, [5, 4 + PIPES * 2, 0, 0, 0, 0]) == 0, 40);
 }
 
 /// Make another descriptor for the end of a pipe that is written to.

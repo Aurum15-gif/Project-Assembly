@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from collections import Counter
 import hashlib
+import re
 import shutil
 from pathlib import Path
 import struct
@@ -158,7 +159,15 @@ def saved_payload(name: str, contents: bytes, split: int, expected: bytes) -> No
 
 def shows_text(ppm: Path) -> bool:
     """Whether the kernel's messages are on the screen: text in one color on another."""
-    pixels = ppm.read_bytes().split(maxsplit=4)[-1] if ppm.is_file() else b""
+    if not ppm.is_file():
+        return False
+    picture = ppm.read_bytes()
+    # One byte ends the header. Splitting at all blanks would also take the first byte
+    # of the dark color, a form feed.
+    header = re.match(rb"P6\s+(\d+)\s+(\d+)\s+255\s", picture)
+    if header is None or len(picture) - header.end() != 3 * int(header[1]) * int(header[2]):
+        return False
+    pixels = picture[header.end():]
     colors = Counter(pixels[place:place + 3] for place in range(0, len(pixels) - 2, 3))
     paper, ink = b"\x1f\x14\x0c", b"\xf0\xe8\xd0"
     return set(colors) in ({paper, ink}, {paper[::-1], ink[::-1]}) and min(colors.values()) * 50 > len(pixels) // 3

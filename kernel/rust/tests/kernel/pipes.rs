@@ -75,6 +75,27 @@ fn a_refused_pipe_leaves_nothing_behind() {
 }
 
 #[test]
+fn every_pipe_has_the_same_size() {
+    const SET: u64 = 1031;
+    const GET: u64 = 1032;
+    let machine = Machine::new();
+    machine.pipe(0)[PIPE_IN_USE_OFFSET] = 1;
+    machine.set_descriptor(3, FD_PIPE_READ);
+    machine.set_descriptor(4, FD_PIPE_WRITE);
+    calls! { machine;
+        65536 => FCNTL(3, GET);
+        65536 => FCNTL(4, GET);
+        65536 => FCNTL(4, SET, 65536);
+        65536 => FCNTL(4, SET, 4096);
+        EPERM => FCNTL(4, SET, 65537);
+        EINVAL => FCNTL(4, SET, 0);
+        EINVAL => FCNTL(4, SET, u64::MAX);
+        EBADF => FCNTL(1, GET);
+        EBADF => FCNTL(9, SET, 4096);
+    }
+}
+
+#[test]
 fn bytes_pass_through_a_pipe_across_the_end_of_its_ring() {
     let machine = Machine::new();
     let mut fds = [0u32; 2];

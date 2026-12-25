@@ -142,6 +142,8 @@ fn dispatch(frame: &mut IrqFrame) -> u32 {
             fd_table::F_SETFL => fd_table::set_status_flags(a, c),
             fd_dup::F_DUPFD => fd_dup::fcntl_dupfd(a, c, false),
             fd_dup::F_DUPFD_CLOEXEC => fd_dup::fcntl_dupfd(a, c, true),
+            1031 => super::pipe_io::size(a, Some(c)),
+            1032 => super::pipe_io::size(a, None),
             #[cfg(target_os = "none")]
             command @ (super::seals::F_ADD_SEALS | super::seals::F_GET_SEALS) => {
                 super::seals::fcntl(a, command, c)

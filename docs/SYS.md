@@ -81,7 +81,7 @@ written.
 - `sys/fs/inotify` has the limits of `inotify`. They hold for all programs together and
   cannot be changed. `sys/kernel` has `overflowuid` and `overflowgid`, 65534, and what `uname`
   tells: `ostype`, `osrelease`, `version`, `hostname` and `domainname`. Other limits are
-  `pid_max`, `threads-max`, `ngroups_max` and `cap_last_cap` there, `sys/fs/nr_open`,
+  `pid_max`, `threads-max`, `ngroups_max` and `cap_last_cap` there, `sys/fs/nr_open`, `sys/fs/pipe-max-size`,
   `sys/user/max_user_namespaces`, and `max_map_count` and `mmap_min_addr` in `sys/vm`.
   `randomize_va_space` is 0, because programs are always at the same addresses, and
   `overcommit_memory` is 1, because memory is given out when it is used, whatever was promised.

@@ -230,7 +230,7 @@ test "$(/bin/busybox cat /proc/version)" = "$(/bin/busybox uname -s) version $(/
 test "$(/bin/busybox cat /proc/sys/kernel/hostname /proc/sys/kernel/ostype)" = "$(/bin/busybox uname -n)
 Linux" || exit 150
 test "$(cd /proc/sys/fs/inotify && /bin/busybox pwd -P && list ..)" = '/proc/sys/fs/inotify
-inotify nr_open' || exit 128
+inotify nr_open pipe-max-size' || exit 128
 test "$(/bin/busybox sh -c 'echo -5 > /proc/$$/oom_score_adj; /bin/busybox cat /proc/self/oom_score_adj')" = -5 || exit 129
 test "$(/bin/busybox cat /proc/$$/oom_score_adj)" = 0 || exit 130
 echo 1001 2>/dev/null > /proc/$$/oom_score_adj && exit 131
