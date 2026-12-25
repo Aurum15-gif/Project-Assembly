@@ -989,6 +989,27 @@ impl<M: Memory> AddressSpace<'_, M> {
         self.memory.flush_all();
     }
 
+    /// Pages from `map_to_follow` that were read before are read again when they are used.
+    pub fn read_again(&mut self, start: u64, end: u64, (file, first): (u16, u64)) {
+        let mut page = start;
+        while page < end {
+            page = match self.slot(page) {
+                Slot::Page(slot, entry) => {
+                    let place = first + (page - start) / PAGE;
+                    if entry & IN_FILE == 0 && follows_file(entry) && place < MOST_PAGES {
+                        self.pool.count_waiting(file.into(), 1);
+                        let place = (u64::from(file) << PAGE_BITS | place) * PAGE;
+                        self.replace(page, slot, leaf(place, rights(entry), FROM_FILE | NO_WRITE | IN_FILE));
+                        self.forget(entry);
+                    }
+                    page + PAGE
+                }
+                Slot::Area(_, _, size) | Slot::Hole(size) | Slot::Kernel(size) => (page & !(size - 1)) + size,
+            };
+        }
+        self.memory.flush_all();
+    }
+
     /// As `map_later`, with these marks for pages of the file.
     fn map_with(
         &mut self, start: u64, end: u64, access: Access, file: Option<(u16, u64)>, marks: u64,
@@ -1725,6 +1746,14 @@ pub mod kernel {
         });
     }
 
+    /// `AddressSpace::read_again` for the address space with this root.
+    pub fn read_again(root: u64, part: core::ops::Range<u64>, file: (u16, u64)) {
+        with_current(|space| {
+            space.root = root;
+            space.read_again(part.start, part.end, file);
+        });
+    }
+
     /// A zeroed frame of the pool, or zero when it is empty.
     pub fn zero_frame() -> u64 {
         with_current(|space| space.new_frame()).unwrap_or(0)
@@ -2308,6 +2337,24 @@ pub(crate) mod tests {
             space.unmap(AT, end).unwrap();
         }
         assert!(!space.pool.waits_for(5) && !space.pool.borrowed.is_mapped(CONTENTS, CONTENTS + 99 * PAGE));
+    }
+
+    #[test]
+    fn a_followed_file_is_read_again_where_it_has_changed() {
+        let mut pool = pool();
+        let mut space = space(&mut pool);
+        let end = AT + 32 * PAGE;
+        space.map_to_follow(AT, end, R, (5, 40)).unwrap();
+        assert!(space.accessible(AT, 1, false));
+        let (free, reads) = (space.pool.free, space.memory.reads.len());
+        space.read_again(AT + PAGE, AT + 3 * PAGE, (5, 41));
+        assert_eq!(space.pool.free, free + 2);
+        assert!(space.accessible(AT, 1, false) && space.accessible(AT + 3 * PAGE, 1, false));
+        assert_eq!(space.memory.reads.len(), reads);
+        assert!(space.accessible(AT + 2 * PAGE, 1, false) && !space.accessible(AT + 2 * PAGE, 1, true));
+        assert!(space.memory.reads[reads..].contains(&(5, 42)));
+        space.unmap(AT, end).unwrap();
+        assert!(!space.pool.waits_for(5));
     }
 
     #[test]

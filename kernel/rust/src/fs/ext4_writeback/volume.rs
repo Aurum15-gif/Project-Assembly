@@ -2,15 +2,15 @@
 
 use super::{inode::Inode, intact, Refusal, Result};
 use super::super::ext4_checksum;
-use super::super::ext4_extents::{map_extent_block, read_inode_record, InodeReader, MAP_HOLE};
+use super::super::ext4_extents::{map_extent_block, read_inode_record, InodeReader, ReadFn, MAP_HOLE};
 
 const CHECKSUM_CRC32C: u8 = 1;
 pub(crate) const RO_COMPAT_METADATA_CSUM: u32 = 0x400;
 
 #[cfg(target_os = "none")]
-use crate::bus::nvme::kernel::ext4_cached_read_block;
+pub(super) use crate::bus::nvme::kernel::ext4_cached_read_block;
 #[cfg(not(target_os = "none"))]
-use crate::host::ext4_cached_read_block;
+pub(super) use crate::host::ext4_cached_read_block;
 
 use crate::storage::{ext4_checksum_type, ext4_gdt_block, ext4_inode_reader};
 extern "sysv64" {
@@ -204,11 +204,19 @@ impl Volume {
 
     /// As `map`, for a record of at least 128 bytes.
     pub(crate) fn map_record(&self, record: &[u8], logical: u32) -> Result<Option<u64>> {
-        // SAFETY: the serialized writer owns the extent scratch page, and the
-        // cached reader follows the callback contract with these registers.
+        // SAFETY: the cached reader follows the callback contract.
+        unsafe { self.map_with(ext4_cached_read_block, record, logical) }
+    }
+
+    /// As `map_record`, with blocks from this reader.
+    ///
+    /// # Safety
+    /// The reader follows the callback contract with these registers.
+    pub(super) unsafe fn map_with(&self, read: ReadFn, record: &[u8], logical: u32) -> Result<Option<u64>> {
+        // SAFETY: the serialized caller owns the extent scratch page.
         let mapped = unsafe {
             map_extent_block(record, u64::from(logical), self.block_count, self.block_size,
-                             Some(ext4_cached_read_block), self.registers)
+                             Some(read), self.registers)
         };
         match mapped {
             MAP_HOLE => Ok(None),
@@ -218,12 +226,21 @@ impl Volume {
 
     /// Read an inode and leave its whole table block in `page`.
     pub(crate) fn load_inode(&self, number: u32, page: &mut Page) -> Result<Inode> {
+        // SAFETY: the cached reader follows the callback contract.
+        unsafe { self.load_inode_with(ext4_cached_read_block, number, page) }
+    }
+
+    /// As `load_inode`, with blocks from this reader.
+    ///
+    /// # Safety
+    /// As for `map_with`.
+    pub(super) unsafe fn load_inode_with(&self, read: ReadFn, number: u32, page: &mut Page) -> Result<Inode> {
         let reader = address!(ext4_inode_reader, *mut InodeReader);
         let descriptors = address!(ext4_gdt_block, *mut u8);
         // SAFETY: the serialized writer owns the reader and its descriptor
         // page. Both transfer pages are aligned and distinct.
         let (offset, block) = unsafe {
-            let offset = read_inode_record(number, &mut *reader, Some(ext4_cached_read_block), descriptors,
+            let offset = read_inode_record(number, &mut *reader, Some(read), descriptors,
                                            page.0.as_mut_ptr(), self.registers);
             (offset, (*reader).disk_block)
         };

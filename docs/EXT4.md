@@ -30,6 +30,7 @@ a code `0xE401` to `0xE40A` (`Stage` in `ext4_boot.rs`).
 - **Contents.** A row has no contents at first; `read` then takes them from the disk
   through the block cache. Contents come into memory as a whole before the first change.
   From then on they are what counts, and not the disk. The same holds for directories.
+  Of a [long file](#long-files) only the changed parts come into memory.
 - **Block cache** (below). It holds only what is on the disk.
 
 Anything from the disk is checked before it is used: directories completely, record by
@@ -55,6 +56,24 @@ map, high-water mark, row and contents unchanged.
 
 A file that gets shorter gives back its blocks, except for one. So does a deleted file
 when its row is used again. Every newly exposed byte is zeroed.
+
+### Long files
+
+A file that is longer than an eighth of this memory, thus 32 MiB, is not kept as a whole when a program
+writes to it (`ext4_parts.rs`). The memory gets the pages that it changes, in pieces of 256 KiB. All else is
+read from the disk as before, or is zero if it was never written. Once a save is complete, the pieces that
+it wrote can make room for others, also while the file is open. So a file can be longer than the memory: up to
+4 GiB, for which its size has room. A file that grows beyond 32 MiB gets divided without a copy.
+
+While a save writes the metadata to its places, the disk has some old and some new blocks. The kernel then reads
+extent trees and inodes from the copies of the save, which belong together.
+
+**Latency:** A `write` looks for the piece among at most 1024. If the disk has not taken half of the memory yet,
+a program that writes to a long file helps with the save before its next `write`, 0.25 ms at a time, and others have
+their turns in between. Without this, one call would have to save everything at once.
+
+A shared mapping that can write, or whose descriptor could, needs the whole file in memory.
+Others read the pages that have changed again when they are used.
 
 ## Block cache
 
@@ -88,7 +107,8 @@ What is different or missing:
   plain growth are not supported.
 - There are no extended attributes, no ACLs and no `relatime`: every read sets the
   access time, but only in memory. It is saved together with another change of the file.
-- A file with contents in memory can have at most the 256 MiB that all files share.
+- A file can have at most 4 GiB (`EFBIG`), and one that is mapped for sharing with a descriptor that can
+  write at most the 256 MiB that all files share.
   Files of `memfd_create` and in `/dev/shm` do not have this limit: their contents
   are not here ([PROGRAMS.md](PROGRAMS.md)).
 - `/dev/shm` must be a directory of the disk. Files, directories and links that are made

@@ -6,6 +6,7 @@ use super::ext4_growth::{
     ext4_materialize_row, ext4_snapshot_resize, has_backing, make_room, mark_range, published_row, CACHE_BYTES,
 };
 use super::ext4_times::seconds_now;
+use super::ext4_parts;
 use super::ext4_writeback as writeback;
 pub(crate) use super::patience::Patience;
 use super::ext4_lookup::discover_missing_row;
@@ -61,10 +62,15 @@ pub unsafe extern "sysv64" fn ext4_user_materialize_row(row: u64) -> i64 {
         return 0;
     }
     const ENOSPC: i64 = -28;
-    // SAFETY: the fill uses only the kernel-owned row, arena and I/O callbacks.
-    let fill = || unsafe { with_kernel_root(|| ext4_materialize_row(row)) };
-    // SAFETY: the caller uses no contents of other files.
-    let status = unsafe { make_room(row, || Some(fill()).filter(|&status| status != ENOSPC)) }.unwrap_or(ENOSPC);
+    let status = if let Some(index) = ext4_parts::index(row) {
+        // SAFETY: the row is published, and the caller serializes the namespace.
+        unsafe { ext4_parts::gather(row, index) }
+    } else {
+        // SAFETY: the fill uses only the kernel-owned row, arena and I/O callbacks.
+        let fill = || unsafe { with_kernel_root(|| ext4_materialize_row(row)) };
+        // SAFETY: the caller uses no contents of other files.
+        unsafe { make_room(row, || Some(fill()).filter(|&status| status != ENOSPC)) }.unwrap_or(ENOSPC)
+    };
     #[cfg(target_os = "none")]
     if status == 0 {
         // SAFETY: the row is published.
@@ -93,6 +99,84 @@ unsafe fn show_contents(row: u64) {
             }
         }
     }
+}
+
+/// Whether shared mappings read the pages of this row's file one by one.
+pub(super) fn is_followed(index: usize) -> bool {
+    let pins = address!(EXT4_SHARED_MAPPING_PINS, *const u8);
+    // SAFETY: just bounded to the table.
+    index < MAX_NODES as usize && unsafe { pins.add(index).read_volatile() } & FOLLOWED_MAPPING != 0
+}
+
+/// These pages of a file in parts have changed. Mappings that have read them do so again.
+pub(super) fn read_again(row: u64, pages: core::ops::Range<u64>) {
+    #[cfg(target_os = "none")]
+    {
+        let nodes = address!(ext4_namespace, *const u8) as u64 + NAMESPACE_NODES;
+        if let Some(index) = row_index(nodes, row).filter(|&index| is_followed(index)) {
+            crate::process::kernel::read_again(index as u16, pages);
+            if !crate::process::kernel::maps_file_of(index as u16) {
+                let pins = address!(EXT4_SHARED_MAPPING_PINS, *mut u8);
+                // SAFETY: row_index bounds the index of the table.
+                unsafe {
+                    let pin = pins.add(index);
+                    pin.write_volatile(pin.read_volatile() & !FOLLOWED_MAPPING);
+                }
+            }
+        }
+    }
+    #[cfg(not(target_os = "none"))]
+    let _ = (row, pages);
+}
+
+/// Get a file ready for changes that make it this long. If only parts of it are in memory
+/// then, the result is its index.
+///
+/// # Safety
+/// As for `ext4_user_materialize_row`.
+unsafe fn in_parts(row: u64, size: u64) -> Option<usize> {
+    if let Some(index) = ext4_parts::index(row) {
+        return Some(index);
+    }
+    // SAFETY: the row is published.
+    let (old, is_whole) = unsafe { (u64::from(r32(row + node::SIZE)), r64(row + node::DATA) != 0) };
+    // What is in memory as a whole can stay that way as long as it does not grow.
+    let is_long = (!is_whole || size > old) && size.max(old) > ext4_parts::longest_whole();
+    // SAFETY: forwarded caller contract.
+    (is_long && unsafe { ext4_parts::begin(row) }).then(|| ext4_parts::index(row)).flatten()
+}
+
+/// Write to a long file, of which only parts are in memory. `None` for any other one.
+/// Returns how many bytes there was room for.
+///
+/// # Safety
+/// The caller pins the published row of a regular file, and `buffer` is readable for
+/// `count` bytes, with an end below 4 GiB.
+pub(crate) unsafe fn write_parts(row: u64, offset: u64, count: u64, buffer: u64) -> Option<i64> {
+    // SAFETY: guaranteed by the caller.
+    unsafe {
+        let index = in_parts(row, offset + count)?;
+        Some(ext4_parts::write(row, index, offset, count, buffer))
+    }
+}
+
+/// Let the disk take some of the changes to long files first, if they are many. Others run
+/// meanwhile, and this returns true: the system call is made again.
+///
+/// # Safety
+/// As for `save_a_little`.
+#[cfg(target_os = "none")]
+pub(crate) unsafe fn wait_for_room() -> bool {
+    if !ext4_parts::is_pressed() {
+        return false;
+    }
+    let end = crate::process::kernel::time() + super::ext4_times::ticks_per_second() / 4000;
+    while crate::process::kernel::time() < end && ext4_parts::is_pressed() {
+        // SAFETY: forwarded caller contract.
+        unsafe { save_a_little() };
+    }
+    crate::process::kernel::call_again();
+    true
 }
 
 /// Whether a shared mapping of this file can read its pages from the disk one by one.
@@ -558,6 +642,15 @@ pub unsafe extern "sysv64" fn ext4_user_resize_file(row: u64, size: usize) -> i6
         super::ext4_times::ext4_snapshot_touch_data_times(row as *mut u8);
         return 0;
     }
+    if size > u32::MAX as usize {
+        return -27; // EFBIG
+    }
+    // SAFETY: as above.
+    unsafe {
+        if let Some(index) = in_parts(row, size as u64) {
+            return ext4_parts::resize(row, index, size as u64);
+        }
+    }
     if size > CACHE_BYTES {
         return -28;
     }
@@ -984,6 +1077,29 @@ pub(crate) unsafe fn read_range(
     done = done.min(length);
     while done < length {
         let request = (length - done).min(PAGE_BYTES as u64);
+        let mut request = request;
+        if let Some(index) = ext4_parts::index(row) {
+            let at = offset + done;
+            request = request.min(PAGE_BYTES as u64 - at % PAGE_BYTES as u64);
+            let to = (destination + done) as *mut u8;
+            let is_here = match ext4_parts::source(index, at) {
+                ext4_parts::Source::Memory(from) => {
+                    // SAFETY: the request is within the destination and one page of the file.
+                    unsafe { core::ptr::copy_nonoverlapping(from as *const u8, to, request as usize) };
+                    true
+                }
+                ext4_parts::Source::Zero => {
+                    // SAFETY: as above.
+                    unsafe { core::ptr::write_bytes(to, 0, request as usize) };
+                    true
+                }
+                ext4_parts::Source::Disk => false,
+            };
+            if is_here {
+                done += request;
+                continue;
+            }
+        }
         // SAFETY: only the pinned kernel records and the private bounce page
         // cross into this operation. Offset + done is bounded by the row size.
         #[cfg(target_os = "none")]

@@ -435,6 +435,24 @@ pub fn show_contents(file: u16) {
     }
 }
 
+/// These pages of a file on the disk have changed. Shared mappings that read them from
+/// there do so again.
+pub fn read_again(file: u16, pages: core::ops::Range<u64>) {
+    let first = first_root();
+    for process in (0..PROCESSES).filter_map(|place| table().entry(place)).filter(|process| process.alive()) {
+        let root = if process.root == 0 { first } else { process.root };
+        for (part, from) in records_of(&process).into_iter().flat_map(|records| records.shared_parts(file)) {
+            let mapped = from / PAGE;
+            let start = pages.start.max(mapped);
+            let end = pages.end.min(mapped + (part.end - part.start) / PAGE);
+            if start < end {
+                let address = |page| part.start + (page - mapped) * PAGE;
+                memory::read_again(root, address(start)..address(end), (file, start));
+            }
+        }
+    }
+}
+
 /// Whether any living process runs the program in this file or has private
 /// mappings of it, or shared ones of a file in memory.
 pub fn maps_file_of(node_index: u16) -> bool {

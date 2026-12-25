@@ -192,6 +192,9 @@ pub fn kernel_user_writev(frame: &mut IrqFrame) -> u32 {
     };
 
     if kind == WritevKind::Regular {
+        if super::write::waits_for_room() {
+            return COMPLETED;
+        }
         // An empty write tells whether the file is open for writing.
         let allowed = super::write::write_regular_file(state, 0, 0, None);
         if allowed < 0 {

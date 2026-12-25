@@ -630,6 +630,7 @@ pub(super) unsafe fn mark_new_row(row: u64) {
         address!(ext4_snapshot_dirty_rows, *mut u8).add(index).write_volatile(0);
         address!(EXT4_SHARED_MAPPING_PINS, *mut u8).add(index).write_volatile(0);
         super::ext4_writeback::forget_size(index);
+        super::ext4_parts::forget(index);
         super::ext4_user::forget_memory_file(index);
         super::ext4_memory::forget(index);
         mark_row(row, dirty::DATA | dirty::METADATA | dirty::WHOLE | dirty::FRESH);
@@ -873,6 +874,7 @@ unsafe fn release_contents(namespace: u64, index: usize) {
         }
         saved.write(0);
     }
+    super::ext4_parts::forget(index);
     super::ext4_user::forget_memory_file(index);
 }
 
@@ -887,6 +889,8 @@ pub(super) unsafe fn release_saved(kept: u64, everything: bool) {
     if super::ext4_writeback::is_busy() {
         return; // The save has rows that are not on the disk yet.
     }
+    // SAFETY: guaranteed by the caller.
+    unsafe { super::ext4_parts::release_saved(kept) };
     let namespace = address!(ext4_namespace, *const u8) as u64;
     // SAFETY: as above; count bounds the tables of rows.
     unsafe {
@@ -1058,6 +1062,7 @@ unsafe fn reclaim_unprotected_rows(namespace: u64) -> u32 {
         for index in 0..MAX_NODES as usize {
             let changed = dirty_rows.add(index).read_volatile() != 0
                 || capacities.add(index).read_volatile() != 0
+                || super::ext4_parts::has(index)
                 || super::ext4_writeback::is_listed(index);
             protected.add(index).write_volatile(u8::from(changed));
         }
@@ -1238,6 +1243,10 @@ pub unsafe fn ext4_read_original_range(
     };
     if kind != 1 || inode == 0 || inode > inode_count || read_callback == 0 {
         return -5;
+    }
+    if let Some(index) = super::ext4_parts::index(row) {
+        // SAFETY: forwarded caller contract.
+        return unsafe { super::ext4_parts::read_saved(index, inode, offset, count, destination) };
     }
 
     let mut platform = super::ext4_reference::NamespacePlatform;

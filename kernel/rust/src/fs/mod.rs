@@ -13,6 +13,7 @@ pub mod ext4_mount;
 pub mod ext4_namespace_io;
 pub mod ext4_entries;
 pub mod ext4_mutation;
+mod ext4_parts;
 pub mod ext4_path;
 pub mod ext4_original;
 pub mod ext4_reference;

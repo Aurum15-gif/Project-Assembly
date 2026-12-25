@@ -8,6 +8,7 @@ const ERRNO_EPERM: i64 = -1;
 const ERRNO_EIO: i64 = -5;
 const ERRNO_EBADF: i64 = -9;
 const ERRNO_EFAULT: i64 = -14;
+const ERRNO_EFBIG: i64 = -27;
 const ERRNO_ENOSPC: i64 = -28;
 const ERRNO_EINVAL: i64 = -22;
 const ERRNO_ESPIPE: i64 = -29;
@@ -17,7 +18,7 @@ const EXT4_FD_POSITION_OFFSET: usize = 0;
 const EXT4_FD_NODE_OFFSET: usize = 24;
 const NODE_SIZE_OFFSET: u64 = 20;
 const NODE_DATA_OFFSET: u64 = 32;
-const EXT4_CACHE_BYTES: u64 = 256 << 20;
+const LONGEST_FILE: u64 = u32::MAX as u64;
 const WRITE_MAX_BYTES: u64 = 4096;
 
 const COMPLETED: u32 = 1;
@@ -88,12 +89,12 @@ fn regular_file_index(state: u32) -> Result<usize, i64> {
     Ok(index)
 }
 
-fn file_write_end(offset: u64, count: u64) -> Result<u64, i64> {
-    let end = offset.checked_add(count).ok_or(ERRNO_ENOSPC)?;
-    if end > EXT4_CACHE_BYTES {
-        return Err(ERRNO_ENOSPC);
+/// How much of a write is within the longest file that there can be.
+fn count_in_file(offset: u64, count: u64) -> Result<u64, i64> {
+    match LONGEST_FILE.saturating_sub(offset) {
+        0 => Err(ERRNO_EFBIG),
+        room => Ok(count.min(room)),
     }
-    Ok(end)
 }
 
 /// Whether a file with these seals of `memfd_create` can be written to.
@@ -184,6 +185,16 @@ unsafe fn write_memory_file(node: u64, file: u16, offset: u64, count: u64, buffe
     }
 }
 
+/// Whether the system call that writes to a file is made again, because the disk has to take
+/// some of what was written first. It has not done anything yet.
+pub(super) fn waits_for_room() -> bool {
+    #[cfg(target_os = "none")]
+    // SAFETY: a system call of the running process, with no reference into the namespace.
+    return unsafe { super::ext4_user::wait_for_room() };
+    #[cfg(not(target_os = "none"))]
+    false
+}
+
 pub(super) fn write_regular_file(
     state: u32,
     buffer: u64,
@@ -250,10 +261,25 @@ pub(super) fn write_regular_file(
             return written;
         }
     }
-    let end = match file_write_end(offset, count) {
+    let count = match count_in_file(offset, count) {
         Ok(value) => value,
         Err(error) => return error,
     };
+    // SAFETY: as above.
+    if let Some(written) = unsafe { super::ext4_user::write_parts(node, offset, count, buffer) } {
+        if written > 0 {
+            // SAFETY: as above.
+            unsafe {
+                ext4_snapshot_touch_data_times(node as *mut u8);
+                super::inotify::about(node, super::inotify::MODIFY);
+                if explicit_offset.is_none() {
+                    write_record_u64(record, EXT4_FD_POSITION_OFFSET, offset + written as u64);
+                }
+            }
+        }
+        return written;
+    }
+    let end = offset + count;
     // SAFETY: the user helper validates this row and restores the process root
     // if the original disk-backed contents need materializing.
     let materialized = unsafe { ext4_user_materialize_row(node) };
@@ -373,6 +399,9 @@ pub fn kernel_user_write(frame: &mut IrqFrame) -> u32 {
             COMPLETED
         }
         WriteKind::Ext4 => {
+            if waits_for_room() {
+                return COMPLETED;
+            }
             frame.rax = write_regular_file(state, frame.rsi, frame.rdx, None) as u64;
             COMPLETED
         }
@@ -404,6 +433,7 @@ pub fn kernel_user_pwrite64(fd: u64, buffer: u64, count: u64, offset: u64) -> i6
     let descriptor = u64::from(fd as u32);
     let state = fd_table::kernel_user_fd_state_impl(descriptor);
     match classify_pwrite_descriptor(state) {
+        Ok(WriteKind::Ext4) if waits_for_room() => 0,
         Ok(WriteKind::Ext4) => write_regular_file(state, buffer, count, Some(offset)),
         Ok(_) => ERRNO_ESPIPE,
         Err(error) => error,
@@ -487,16 +517,12 @@ mod tests {
     }
 
     #[test]
-    fn file_writes_are_limited_to_checked_ext4_cache_ranges() {
-        assert_eq!(file_write_end(0, 0), Ok(0));
-        assert_eq!(file_write_end(12, 8), Ok(20));
-        assert_eq!(
-            file_write_end(EXT4_CACHE_BYTES - 1, 1),
-            Ok(EXT4_CACHE_BYTES)
-        );
-        assert_eq!(file_write_end(EXT4_CACHE_BYTES, 1), Err(ERRNO_ENOSPC));
-        assert_eq!(file_write_end(u64::MAX, 1), Err(ERRNO_ENOSPC));
-        assert_eq!(file_write_end(0, u64::MAX), Err(ERRNO_ENOSPC));
+    fn writes_end_with_the_longest_file() {
+        assert_eq!(count_in_file(12, 8), Ok(8));
+        assert_eq!(count_in_file(LONGEST_FILE - 1, 8), Ok(1));
+        for offset in [LONGEST_FILE, u64::MAX] {
+            assert_eq!(count_in_file(offset, 1), Err(ERRNO_EFBIG));
+        }
     }
 
     #[test]
