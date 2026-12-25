@@ -934,7 +934,109 @@ fn check_sockets() -> ! {
     require(call(READ, [other, place, 8, 0, 0, 0]) == 1, 158);
     require(call(CLOSE, [one, 0, 0, 0, 0, 0]) == 0, 159);
     require(look(epoll, 0) == Some((IN | HANG_UP, 10)), 160);
+    check_time_limits();
+    check_sending_files();
     exit(0)
+}
+
+/// Read or write gives up when the time limit of a socket has passed.
+fn check_time_limits() {
+    const SETSOCKOPT: u64 = 54;
+    const GETSOCKOPT: u64 = 55;
+    const LIMIT: u64 = 60_000;
+    static mut ROOM: [u8; 0x4_0000] = [0; 0x4_0000];
+    let room = &raw mut ROOM as u64;
+    let now = || {
+        let mut time = [0u64; 2];
+        call(CLOCK_GETTIME, [1, time.as_mut_ptr() as u64, 0, 0, 0, 0]);
+        // SAFETY: the kernel wrote behind the compiler's back.
+        let [seconds, nanoseconds] = unsafe { (&raw const time).read_volatile() };
+        seconds * 1_000_000 + nanoseconds / 1000
+    };
+    let mut pair = [0u32; 2];
+    require(call(SOCKETPAIR, [1, 1, 0, pair.as_mut_ptr() as u64, 0, 0]) == 0, 200);
+    let [one, other] = pair.map(u64::from);
+    let mut limit = [0, LIMIT];
+    let mut length = 16u32;
+    let place = limit.as_mut_ptr() as u64;
+    for option in [20, 21] {
+        require(call(SETSOCKOPT, [one, 1, option, place, 16, 0]) == 0, 201);
+    }
+    require(call(SETSOCKOPT, [one, 1, 20, place, 8, 0]) == -22, 202);
+    limit = [1, 1];
+    core::hint::black_box(&mut limit);
+    require(call(GETSOCKOPT, [one, 1, 20, place, &raw mut length as u64, 0]) == 0, 203);
+    require(*core::hint::black_box(&mut limit) == [0, LIMIT], 204);
+    let start = now();
+    require(call(READ, [one, room, 1, 0, 0, 0]) == EAGAIN, 205);
+    let middle = now();
+    require(middle - start >= LIMIT, 206);
+    // Nobody reads, so a part stays with the writer.
+    let written = call(WRITE, [one, room, 0x4_0000, 0, 0, 0]);
+    require(written > 0 && written < 0x4_0000, 207);
+    require(now() - middle >= LIMIT, 208);
+    require(call(WRITE, [one, room, 0x4_0000, 0, 0, 0]) == EAGAIN, 209);
+    // The other end has no limit, and what has arrived does not wait for one.
+    require(call(READ, [other, room, 0x4_0000, 0, 0, 0]) > 0, 210);
+    write_byte(other);
+    require(call(READ, [one, room, 1, 0, 0, 0]) == 1, 211);
+}
+
+const SUMMED: usize = 0x2000;
+
+/// Read all from a file or socket. Returns how much it was, and its sum.
+fn add_up(fd: u64) -> (u64, u64) {
+    let mut buffer = [0u8; SUMMED];
+    let (mut count, mut sum) = (0, 0u64);
+    loop {
+        let read = call(READ, [fd, buffer.as_mut_ptr() as u64, SUMMED as u64, 0, 0, 0]);
+        require(read >= 0, 212);
+        if read == 0 {
+            return (count, sum);
+        }
+        for &byte in core::hint::black_box(&mut buffer).iter().take(read as usize) {
+            count += 1;
+            sum = sum.wrapping_mul(31).wrapping_add(u64::from(byte));
+        }
+    }
+}
+
+static RECEIVED: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
+extern "sysv64" fn receive_file() -> ! {
+    let (count, sum) = add_up(COUNT.load(SeqCst));
+    RECEIVED[0].store(count, SeqCst);
+    RECEIVED[1].store(sum, SeqCst);
+    end_thread()
+}
+
+/// `sendfile` waits for the reader and sends every byte once.
+fn check_sending_files() {
+    const SENDFILE: u64 = 40;
+    const LSEEK: u64 = 8;
+    const ALL: u64 = 1 << 30;
+    let file = call(OPEN, [c"/bin/busybox".as_ptr() as u64, 0, 0, 0, 0, 0]) as u64;
+    let expected = add_up(file);
+    require(expected.0 > 0x4_0000, 213);
+    for with_offset in [false, true] {
+        let mut pair = [0u32; 2];
+        require(call(SOCKETPAIR, [1, 1, 0, pair.as_mut_ptr() as u64, 0, 0]) == 0, 214);
+        let [one, other] = pair.map(u64::from);
+        COUNT.store(other, SeqCst);
+        start(0, receive_file);
+        let mut offset = 0u64;
+        let place = if with_offset { &raw mut offset as u64 } else { 0 };
+        require(call(LSEEK, [file, if with_offset { 5 } else { 0 }, 0, 0, 0, 0]) >= 0, 215);
+        require(call(SENDFILE, [one, file, place, ALL, 0, 0]) as u64 == expected.0, 216);
+        require(call(SENDFILE, [one, file, place, ALL, 0, 0]) == 0, 217);
+        let position = call(LSEEK, [file, 0, 1, 0, 0, 0]) as u64;
+        require(position == if with_offset { 5 } else { expected.0 }, 218);
+        require(*core::hint::black_box(&mut offset) == if with_offset { expected.0 } else { 0 }, 219);
+        call(CLOSE, [one, 0, 0, 0, 0, 0]);
+        join(0);
+        call(CLOSE, [other, 0, 0, 0, 0, 0]);
+        require((RECEIVED[0].load(SeqCst), RECEIVED[1].load(SeqCst)) == expected, 220);
+    }
 }
 
 /// News about devices: from the kernel when root asks for them, and from other

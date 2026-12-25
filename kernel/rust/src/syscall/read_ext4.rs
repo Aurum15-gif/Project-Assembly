@@ -134,6 +134,22 @@ fn descriptor_record(index: usize) -> Result<*mut u8, i64> {
     Ok(unsafe { ext4_files_pointer().add(offset) })
 }
 
+/// The pinned row of the regular file that a descriptor in this state has open.
+pub(super) fn node_of(state: u32) -> Result<u64, i64> {
+    let record = descriptor_record(regular_file_index(state)?)?;
+    // SAFETY: the row of a live descriptor, which pins its file.
+    match unsafe { read_record_u64(record, FILE_NODE_OFFSET) } {
+        0 => Err(ERRNO_EIO),
+        node => Ok(node),
+    }
+}
+
+pub(super) fn size_of(node: u64) -> Result<u64, i64> {
+    // SAFETY: `node` comes from `node_of`.
+    let size = unsafe { ext4_user_regular_file_size(node) };
+    u64::try_from(size).map_err(|_| size)
+}
+
 /// The open regular file behind `fd` for mmap(2): its pinned row, size and
 /// access mode. Nothing else can be mapped yet.
 #[cfg(target_os = "none")]

@@ -632,12 +632,31 @@ pub fn status_flags(state: u32) -> i64 {
 /// open file is non-blocking, the call is made again when another process has
 /// done something.
 pub(crate) fn wait_if_blocking(fd: u64, result: i64) -> i64 {
+    wait_within(fd, None, result)
+}
+
+/// The same with a time limit in nanoseconds. The result counts once it has passed.
+pub(crate) fn wait_within(fd: u64, limit: Option<u64>, result: i64) -> i64 {
     #[cfg(target_os = "none")]
     if result == -11 && get_status_flags(fd) & i64::from(O_NONBLOCK) == 0 {
-        crate::process::kernel::wait_for_others();
+        wait_for_others(limit);
     }
-    let _ = fd;
+    let _ = (fd, limit);
     result
+}
+
+/// Make this call again after others have done something, unless the time is over.
+#[cfg(target_os = "none")]
+fn wait_for_others(limit: Option<u64>) {
+    use crate::process::kernel;
+    match limit {
+        None => kernel::wait_for_others(),
+        Some(0) => {}
+        Some(limit) => {
+            let (_, hz, _) = super::clock_entry::clock_snapshot();
+            kernel::wait_within(super::sleep::ticks_for_nanoseconds(limit, hz));
+        }
+    }
 }
 
 /// The same for a call that can go on once `poll` says that the file can be read.
@@ -669,7 +688,7 @@ pub(crate) fn finish_write(fd: u64, before: u64, wanted: u64, result: i64, may_w
             // Someone may wait for these bytes.
             crate::process::kernel::note_change();
         }
-        crate::process::kernel::wait_for_others();
+        wait_for_others(super::sockets::time_to_send(kernel_user_fd_state_impl(fd)));
     }
     let _ = (fd, wanted, may_wait);
     if written != 0 { written as i64 } else { result }

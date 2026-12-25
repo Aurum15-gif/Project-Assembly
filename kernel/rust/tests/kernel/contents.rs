@@ -100,6 +100,46 @@ fn a_read_checks_the_file_and_where_it_goes() {
     assert_eq!((mount.reads(), mount.read(to, 8)), (vec![], vec![UNTOUCHED; 8]));
 }
 
+#[test]
+fn a_file_is_copied_without_the_program() {
+    const O_RDWR: u64 = 2;
+    const O_APPEND: u64 = 0x400;
+    let mount = Mount::small();
+    let (from, to) = (mount.open("child", O_RDONLY), mount.call(nr::OPEN, &[mount.text("copy"), O_RDWR | 0x40, 0o644]) as u64);
+    let offsets = mount.words(&[1, 2, u64::MAX]);
+    let place = |index: u64| offsets + 8 * index;
+    let offset = |index| u64::from_le_bytes(mount.read(place(index), 8).try_into().unwrap());
+    let copied = || {
+        let to = mount.room(16);
+        let count = mount.call(nr::PREAD64, &[mount.open("copy", O_RDONLY), to, 16, 0]);
+        mount.read(to, count as usize)
+    };
+    // The positions of the files move, unless there are others.
+    calls!(mount; 3 => SENDFILE(to, from, 0, 3); 2 => SENDFILE(to, from, 0, 9); 0 => SENDFILE(to, from, 0, 9););
+    assert_eq!(copied(), b"hello");
+    calls!(mount; 4 => SENDFILE(to, from, place(0), 9); 5 => LSEEK(from, 0, 1););
+    assert_eq!((offset(0), copied()), (5, b"helloello".to_vec()));
+    calls!(mount;
+        0 => LSEEK(from, 0, 0);
+        2 => COPY_FILE_RANGE(from, 0, to, place(1), 2, 0);
+        2 => LSEEK(from, 0, 1);
+        9 => LSEEK(to, 0, 1);
+    );
+    assert_eq!((offset(1), copied()), (4, b"heheoello".to_vec()));
+    let (writer, end) = (mount.open("copy", O_WRONLY), mount.open("copy", O_WRONLY | O_APPEND));
+    calls!(mount;
+        EBADF => SENDFILE(to, writer, 0, 1);
+        EBADF => SENDFILE(from, to, 0, 1);
+        EINVAL => SENDFILE(end, from, 0, 1);
+        EINVAL => SENDFILE(to, from, place(2), 1);
+        EBADF => COPY_FILE_RANGE(from, 0, end, 0, 1, 0);
+        // Within one file the two parts must not touch.
+        EINVAL => COPY_FILE_RANGE(to, place(0), to, place(1), 2, 0);
+        1 => COPY_FILE_RANGE(to, place(0), to, place(1), 1, 0);
+    );
+    assert_eq!(copied(), b"heheeello");
+}
+
 fn load(row: u64) -> i64 {
     // SAFETY: the disk is mounted, and the kernel checks the address.
     unsafe { ext4_user_materialize_row(row) }

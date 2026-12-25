@@ -275,7 +275,9 @@ before those that compute ([docs/PROCESSORS.md](docs/PROCESSORS.md)). `wait4` an
 collect ended children, children of an ended process go to the first one, and
 blocking reads and writes of pipes and eventfds wait for the other side. A blocking
 write to a pipe or stream socket ends only when everything is written, or when a
-signal or error stops it; it then returns how much was written. Up to
+signal, an error or the time limit of the socket stops it; it then returns how much was written.
+`sendfile` and `copy_file_range` (`kernel/rust/src/syscall/send_file.rs`) copy from files without the
+program, 64 KiB at a time, and let others run after each MiB; `splice` is missing. Up to
 256 pipes, each with at most 255 readers and 255 writers, and 2048 eventfds can exist
 at once in the whole system. `epoll`
 (`kernel/rust/src/syscall/epoll.rs`) watches them, the terminal and other

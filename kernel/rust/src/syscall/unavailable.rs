@@ -23,7 +23,6 @@ const EBADF: i64 = -9;
 const EAGAIN: i64 = -11;
 const ENOMEM: i64 = -12;
 const EFAULT: i64 = -14;
-const EXDEV: i64 = -18;
 const EINVAL: i64 = -22;
 const ENOSPC: i64 = -28;
 const ENOSYS: i64 = -38;
@@ -355,11 +354,6 @@ fn answer(frame: &IrqFrame) -> Option<Result<i64, i64>> {
             .and_then(|()| if c == 0 { Ok(()) } else { readable(b, c * 16) })
             .and(Err(EBADF)),
         nr::CACHESTAT => cachestat(a, b, c, d as u32),
-        // Without a copy offload, callers fall back to read and write.
-        nr::COPY_FILE_RANGE => require(frame.r9 as u32 == 0, EINVAL)
-            .and_then(|()| open_fd(a))
-            .and_then(|_| open_fd(c))
-            .and(Err(EXDEV)),
         // No performance event source is exposed.
         nr::PERF_EVENT_OPEN => require(e & !0xf == 0, EINVAL)
             .and_then(|()| readable(a, 8))

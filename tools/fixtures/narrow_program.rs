@@ -192,6 +192,84 @@ narrow_program:
     cmp dword ptr gs:[0], 0x1234
     jne 9f
 
+    // socketpair, and the time limit of a read
+    inc edi
+    push esi
+    push edi
+    mov ebx, 1
+    mov ecx, 1
+    xor edx, edx
+    lea esi, [ebp + 96]
+    mov eax, 360
+    int 0x80
+    test eax, eax
+    jnz 8f
+    mov dword ptr [ebp + 104], 0
+    mov dword ptr [ebp + 108], 20000
+    mov ebx, [ebp + 96]
+    mov edx, 20
+    lea esi, [ebp + 104]
+    mov edi, 8
+    mov eax, 366
+    int 0x80
+    test eax, eax
+    jnz 8f
+    mov dword ptr [ebp + 108], 0
+    mov [ebp + 112], edi
+    lea edi, [ebp + 112]
+    mov eax, 365
+    int 0x80
+    test eax, eax
+    jnz 8f
+    cmp dword ptr [ebp + 108], 20000
+    jne 8f
+    lea ecx, [ebp + 104]
+    mov edx, 1
+    mov eax, 3
+    int 0x80
+    cmp eax, -11
+    jne 8f
+
+    // sendfile with a short offset
+    mov esi, [esp + 4]
+    lea ebx, [esi + NEXT_PROGRAM]
+    xor ecx, ecx
+    mov eax, 5
+    int 0x80
+    test eax, eax
+    js 8f
+    mov ecx, eax
+    mov dword ptr [ebp + 104], 1
+    mov dword ptr [ebp + 108], 0x5678
+    mov ebx, [ebp + 96]
+    lea edx, [ebp + 104]
+    mov esi, 3
+    mov eax, 187
+    int 0x80
+    cmp eax, 3
+    jne 8f
+    cmp dword ptr [ebp + 104], 4
+    jne 8f
+    cmp dword ptr [ebp + 108], 0x5678
+    jne 8f
+    mov ebx, [ebp + 100]
+    lea ecx, [ebp + 104]
+    mov edx, 4
+    mov eax, 3
+    int 0x80
+    cmp eax, 3
+    jne 8f
+    // What follows the first byte of an ELF file.
+    cmp dword ptr [ebp + 104], 0x00464c45
+    jne 8f
+    pop edi
+    pop esi
+    jmp 2f
+8:
+    pop edi
+    jmp 9f
+2:
+
     // execve
     inc edi
     lea ebx, [esi + NEXT_PROGRAM]

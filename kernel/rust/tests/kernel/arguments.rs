@@ -314,7 +314,10 @@ fn descriptors_must_be_open_and_of_the_right_kind() {
         EINVAL => COPY_FILE_RANGE(CLOSED, 0, 1, 0, 0, 1);
         EBADF => COPY_FILE_RANGE(CLOSED, 0, 1);
         EBADF => COPY_FILE_RANGE(1, 0, CLOSED);
-        EXDEV => COPY_FILE_RANGE(1, 0, 2);
+        EINVAL => COPY_FILE_RANGE(1, 0, 2);
+        EFAULT => SENDFILE(1, 1, bad, 1);
+        EBADF => SENDFILE(1, CLOSED, 0, 1);
+        EINVAL => SENDFILE(1, 1, 0, 1);
         EINVAL => INOTIFY_ADD_WATCH(CLOSED, 0, 0x1000);
         EBADF => INOTIFY_ADD_WATCH(CLOSED, 0, 1);
         EINVAL => INOTIFY_ADD_WATCH(1, 0, 1);
