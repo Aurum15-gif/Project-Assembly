@@ -1,5 +1,5 @@
-//! Socket options that only have to be remembered: nothing here acts on them, but programs
-//! read them back.
+//! Socket options that are remembered. Only `SO_REUSEADDR` and `SO_REUSEPORT` change
+//! anything here, but programs read all of them back.
 
 const EINVAL: i64 = -22;
 
@@ -16,7 +16,11 @@ pub(super) enum Transport {
     Other,
 }
 
-const COUNT: usize = 8;
+const COUNT: usize = 9;
+
+pub(super) const REUSE_ADDRESS: u32 = 2;
+pub(super) const REUSE_PORT: u32 = 15;
+
 /// Any number but zero turns this one on.
 const SWITCH: [u32; 2] = [0, 1];
 
@@ -25,8 +29,9 @@ fn find(transport: Transport, level: u32, option: u32) -> Option<(usize, u32, [u
     let is_internet = transport != Transport::Other;
     let is_tcp = transport == Transport::Tcp;
     Some(match (level, option) {
-        // SO_REUSEADDR, SO_KEEPALIVE and SO_PRIORITY.
-        (SOCKET, 2) => (0, 0, SWITCH),
+        (SOCKET, REUSE_ADDRESS) => (0, 0, SWITCH),
+        (SOCKET, REUSE_PORT) => (8, 0, SWITCH),
+        // SO_KEEPALIVE and SO_PRIORITY.
         (SOCKET, 9) => (1, 0, SWITCH),
         (SOCKET, 12) => (2, 0, [0, u32::MAX - 1]),
         // IP_TOS, IP_MTU_DISCOVER and IP_RECVERR.
@@ -84,10 +89,10 @@ mod tests {
             let mut expected = std::vec::Vec::new();
             for ((level, option), value) in all().filter(|&(level, option)| known(level, option)).zip(2..) {
                 assert_eq!(options.set(transport, level, option, value), Some(Ok(())), "{level} {option}");
-                let is_switch = matches!((level, option), (SOCKET, 2 | 9) | (IP, 11));
+                let is_switch = matches!((level, option), (SOCKET, 2 | 9 | 15) | (IP, 11));
                 expected.push((level, option, if is_switch { 1 } else { value }));
             }
-            assert_eq!(expected.len(), match transport { Transport::Tcp => 8, Transport::Udp => 6, _ => 3 });
+            assert_eq!(expected.len(), match transport { Transport::Tcp => 9, Transport::Udp => 7, _ => 4 });
             for (level, option, value) in expected {
                 assert_eq!(options.get(transport, level, option), Some(value), "{level} {option}");
             }

@@ -1,6 +1,7 @@
 use super::table::{Table, Wire};
 use super::*;
 use crate::net::packet::End;
+use crate::net::sharing::Sharing;
 use std::{boxed::Box, vec, vec::Vec};
 
 const MS: u64 = MILLISECOND;
@@ -338,6 +339,51 @@ fn ports_are_taken_once_and_calls_wait_in_order() {
     world.leave(1, listener, false);
     world.steps(50);
     assert_eq!(world.tables[0].readiness(clients[0]), 4);
+}
+
+#[test]
+fn a_port_is_shared_by_those_who_agree() {
+    let mut world = World::new(0, 1);
+    let table = &mut world.tables[1];
+    let shared = |user| Sharing { address: false, port: Some(user) };
+    let reused = Sharing { address: true, port: None };
+    let mut bind = |sharing, end| {
+        let index = table.create(0).unwrap();
+        table.share(index, sharing);
+        table.bind(index, end, 0).map(|()| index)
+    };
+    let any = End { address: 0, ..SERVER };
+    let first = bind(shared(1), SERVER).unwrap();
+    let second = bind(shared(1), SERVER).unwrap();
+    for sharing in [Sharing::NONE, reused, shared(2)] {
+        assert_eq!(bind(sharing, any), Err(-98), "{sharing:?}");
+    }
+    // `SO_REUSEADDR` allows others only as long as nobody listens.
+    let other = End { port: 81, ..any };
+    let [one, two] = [(); 2].map(|()| bind(reused, other).unwrap());
+    table.listen(one, 2, 0).unwrap();
+    assert_eq!(table.listen(two, 2, 0), Err(-98));
+    let late = table.create(0).unwrap();
+    table.share(late, reused);
+    assert_eq!(table.bind(late, other, 0), Err(-98));
+
+    // Calls go to all who listen, but not to who listens at every address.
+    let everywhere = table.create(0).unwrap();
+    table.share(everywhere, shared(1));
+    table.bind(everywhere, any, 0).unwrap();
+    for index in [everywhere, first, second] {
+        table.listen(index, 64, 0).unwrap();
+    }
+    for _ in 0..40 {
+        let client = world.tables[0].create(0).unwrap();
+        assert_eq!(world.tables[0].connect(client, CLIENT, SERVER, 5, false), Err(-11));
+        world.step();
+    }
+    world.steps(100);
+    let [first, second, everywhere] = [first, second, everywhere].map(|index| {
+        (0..).take_while(|_| world.tables[1].accept(index).is_ok()).count()
+    });
+    assert!(first > 0 && second > 0 && first + second == 40 && everywhere == 0, "{first} {second} {everywhere}");
 }
 
 #[test]
