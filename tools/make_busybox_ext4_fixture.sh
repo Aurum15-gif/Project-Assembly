@@ -151,6 +151,9 @@ test -S /check.sock && /bin/busybox rm /check.sock && test ! -e /check.sock || e
 result=$?
 test $result -eq 0 || { echo "The kernel's library failed with $result."; exit 159; }
 /bin/busybox grep -q '^[^ ]* r-xs .*\[vdso\]$' /proc/self/maps || { /bin/busybox cat /proc/self/maps; exit 159; }
+/tests/thread Locks
+result=$?
+test $result -eq 0 || { echo "Locks with priority inheritance failed with $result."; exit 161; }
 /tests/thread Windows
 code=$?
 test $code -eq 0 || { echo "check for Windows programs $code failed"; exit 153; }

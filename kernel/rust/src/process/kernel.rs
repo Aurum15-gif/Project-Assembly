@@ -43,6 +43,8 @@ pub(super) enum Request {
     Futex(Word, u32, u64),
     /// The same for any of these futexes.
     Futexes(u64, u32, u64),
+    /// Wait for a lock with priority inheritance, which this thread owns.
+    Lock(Word, u32, u64),
     Yield,
     Lend(u32),
 }
@@ -1011,6 +1013,10 @@ pub fn finish_call(frame: &mut IrqFrame, number: u64, ended: bool) -> Next {
                 frame.rax = number;
                 State::Futexes(names, count, until)
             }
+            Request::Lock(lock, owner, until) => {
+                frame.rax = number;
+                State::Lock(lock, owner, until)
+            }
             Request::Lend(child) => State::Lent(child),
             Request::Yield => {
                 table.give_way(time());
@@ -1194,6 +1200,9 @@ fn go_on(
                     process.state = state;
                     publish(process);
                 }
+                if let State::Lock(_, owner, _) = state {
+                    table.lend(owner);
+                }
                 table.publish();
             }
         }
@@ -1230,7 +1239,7 @@ fn go_on(
                 State::Ready
             }
             State::Arrived(_) => State::Ready,
-            State::Futex(_, _, until) | State::Futexes(_, _, until) if time() >= until => {
+            State::Futex(_, _, until) | State::Futexes(_, _, until) | State::Lock(_, _, until) if time() >= until => {
                 frame.rax = ETIMEDOUT as u64;
                 State::Ready
             }
@@ -1337,6 +1346,7 @@ fn interrupt(frame: &mut IrqFrame, state: State, restart: bool) {
         }
         State::Futex(_, _, u64::MAX) if restart => frame.rip = frame.rip.wrapping_sub(2),
         // Its time limit is a point in time, so that it can start again.
+        State::Lock(..) => frame.rip = frame.rip.wrapping_sub(2),
         State::Futexes(..) if restart => frame.rip = frame.rip.wrapping_sub(2),
         State::Futex(..) | State::Futexes(..) => frame.rax = EINTR as u64,
         State::Sleeping(until, rest) => {

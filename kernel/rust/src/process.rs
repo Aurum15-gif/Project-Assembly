@@ -47,6 +47,9 @@ pub enum State {
     Futex(Word, u32, u64),
     /// The same for any of this many futexes, whose `Name`s are at this address.
     Futexes(u64, u32, u64),
+    /// Waits until this processor time for a lock with priority inheritance, which this
+    /// thread owns; see `inherit`.
+    Lock(Word, u32, u64),
     /// A wake-up has ended the wait for a futex: the one with this place among them.
     Woken(u32),
     /// Lent its memory to this child, until the child ends.
@@ -137,6 +140,8 @@ pub struct Process {
     /// of theirs.
     used_by_children: u64,
     pub schedule: Schedule,
+    /// The highest real-time priority of the threads that wait for its locks, or zero.
+    lent: u8,
     pub limits: Limits,
     /// The number of the process, which all its threads share.
     pub pid: u32,
@@ -284,7 +289,7 @@ impl Process {
     const NONE: Self = Self {
         state: State::Free, awaited: Awaited::Anything, time: 0, used: 0, used_by_all: 0, used_by_children: 0,
         schedule: Schedule { policy: 0, priority: 0, nice: 0, resets: false },
-        limits: Limits { nice: [0; 2], priority: [0; 2] }, pid: 0, thread: 0, leader: 0, parent: 0, group: 0, session: 0, space: 0, group_space: 0, session_space: 0, root: 0, registers: 0,
+        lent: 0, limits: Limits { nice: [0; 2], priority: [0; 2] }, pid: 0, thread: 0, leader: 0, parent: 0, group: 0, session: 0, space: 0, group_space: 0, session_space: 0, root: 0, registers: 0,
         variables: 0, descriptors: 0, records: 0, started: 0, directory: 0, top: 0, view: 0, own: Signals::NONE, shared: Signals::NONE,
         exit_signal: 0, blocked: 0, real_user: 0, saved_user: 0, forgets_children: false,
         namespaces: Namespaces::FIRST,
@@ -1037,8 +1042,8 @@ impl Table {
             State::Ready | State::Woken(_) | State::Arrived(_) => Some(thread.state),
             State::Retry(seen, until) if seen != self.changes || now >= until => Some(thread.state),
             State::Sleeping(until, _) if now >= until => Some(State::Ready),
-            State::Futex(_, _, until) | State::Futexes(_, _, until) if now >= until => Some(thread.state),
-            State::Sleeping(..) | State::Futex(..) | State::Futexes(..) if self.signals_for(thread) & !thread.blocked != 0 => Some(thread.state),
+            State::Futex(_, _, until) | State::Futexes(_, _, until) | State::Lock(_, _, until) if now >= until => Some(thread.state),
+            State::Sleeping(..) | State::Futex(..) | State::Futexes(..) | State::Lock(..) if self.signals_for(thread) & !thread.blocked != 0 => Some(thread.state),
             _ => None,
         }
     }
@@ -1046,8 +1051,8 @@ impl Table {
     /// What decides who runs: threads with the smallest order go first. For those
     /// without a real-time priority that is their time.
     fn order(&self, thread: &Process, now: u64) -> Order {
-        if thread.schedule.is_real_time() && self.real_time.is_left(now) {
-            return Order::RealTime(core::cmp::Reverse(thread.schedule.priority));
+        if thread.priority() != 0 && self.real_time.is_left(now) {
+            return Order::RealTime(core::cmp::Reverse(thread.priority()));
         }
         Order::Time(thread.time.max(self.level.saturating_sub(HEAD_START)))
     }
@@ -1081,7 +1086,7 @@ impl Table {
         if let Some(leader) = self.leader(&own).and_then(|place| self.processes.get_mut(place)) {
             leader.used_by_all += ticks;
         }
-        if schedule.is_real_time() {
+        if own.priority() != 0 {
             self.real_time.take(ticks, now);
         }
     }
@@ -1128,7 +1133,7 @@ impl Table {
     /// what it waited for, and those that compute share the rest.
     /// Returns the state it was in, or `None` while nobody can run. After
     /// `Retry` it has to make its system call again, and after `Sleeping` it
-    /// may have to go on sleeping. After `Futex` and `Futexes` nobody has woken it: its time
+    /// may have to go on sleeping. After `Futex`, `Futexes` and `Lock` nobody has woken it: its time
     /// is over or a signal has come.
     pub fn switch(&mut self, now: u64) -> Option<State> {
         let (index, state, order) = self.next(now, false)?;
@@ -1138,6 +1143,10 @@ impl Table {
         if let Order::Time(time) = order {
             thread.time = time;
             self.level = self.level.max(time);
+        }
+        if let State::Lock(_, owner, _) = state {
+            // It does not wait now.
+            self.lend(owner);
         }
         Some(state)
     }
@@ -1248,6 +1257,7 @@ pub mod signal_frame;
 pub mod narrow_frame;
 pub mod segments;
 pub mod load;
+pub mod inherit;
 pub mod schedule;
 pub mod spaces;
 
@@ -1255,7 +1265,7 @@ pub mod spaces;
 mod tests {
     use super::*;
 
-    fn table() -> Box<Table> {
+    pub(super) fn table() -> Box<Table> {
         let mut table = Box::new(Table::EMPTY);
         table.reset();
         table

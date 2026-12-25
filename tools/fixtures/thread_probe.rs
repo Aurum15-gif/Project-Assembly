@@ -331,6 +331,110 @@ fn check_waiting_for_any() {
     GATE.store(0, SeqCst);
 }
 
+const LOCK_PI: u64 = 6;
+const UNLOCK_PI: u64 = 7;
+const TRYLOCK_PI: u64 = 8;
+const LOCK_PI2: u64 = 13;
+const WAITERS: u32 = 0x8000_0000;
+const OWNER_DIED: u32 = 0x4000_0000;
+
+fn own_thread() -> u32 {
+    number(GETTID) as u32
+}
+
+/// Get the lock, which the main thread has, then give it up.
+extern "sysv64" fn wait_for_lock() -> ! {
+    ARRIVED.fetch_add(1, SeqCst);
+    require(futex(&LOCK, LOCK_PI, 0, [0; 3]) == 0, 10);
+    require(LOCK.load(SeqCst) & !WAITERS == own_thread(), 11);
+    COUNT.fetch_add(1, SeqCst);
+    number(SCHED_YIELD);
+    require(futex(&LOCK, UNLOCK_PI, 0, [0; 3]) == 0, 12);
+    end_thread()
+}
+
+/// End with the lock, for which another thread waits.
+extern "sysv64" fn keep_lock() -> ! {
+    require(futex(&LOCK, TRYLOCK_PI, 0, [0; 3]) == 0, 13);
+    ARRIVED.fetch_add(1, SeqCst);
+    while LOCK.load(SeqCst) & WAITERS == 0 {
+        number(SCHED_YIELD);
+    }
+    end_thread()
+}
+
+/// Locks whose owner runs with the priority of those that wait for it.
+fn check_inheriting_locks() -> ! {
+    const NO_THREAD: u32 = 32766;
+    const SIGKILL: u64 = 9;
+    let own = own_thread();
+    let lock = |word, operation| futex(word, operation, 0, [0; 3]);
+    require(lock(&LOCK, UNLOCK_PI) == -1, 14);
+    require(lock(&LOCK, LOCK_PI) == 0 && LOCK.load(SeqCst) == own, 15);
+    require(lock(&LOCK, LOCK_PI) == -35 && lock(&LOCK, TRYLOCK_PI) == -35, 16);
+    for index in 0..3 {
+        start(index, wait_for_lock);
+    }
+    wait_for_arrivals(3);
+    while LOCK.load(SeqCst) & WAITERS == 0 {
+        number(SCHED_YIELD);
+    }
+    // A signal does not end the wait.
+    let action = [handler as *const () as u64, SA_RESTORER, restorer as *const () as u64, 0];
+    require(call(RT_SIGACTION, [SIGUSR1, action.as_ptr() as u64, 0, 8, 0, 0]) == 0, 17);
+    let first = RUNNING[0].load(SeqCst);
+    require(call(TGKILL, [number(GETPID), first.into(), SIGUSR1, 0, 0, 0]) == 0, 18);
+    while CAUGHT_BY.load(SeqCst) != first.into() {
+        number(SCHED_YIELD);
+    }
+    require(COUNT.load(SeqCst) == 0 && lock(&LOCK, UNLOCK_PI) == 0, 19);
+    (0..3).for_each(join);
+    require(COUNT.load(SeqCst) == 3 && LOCK.load(SeqCst) == 0, 20);
+
+    start(0, keep_lock);
+    wait_for_arrivals(1);
+    require(lock(&LOCK, TRYLOCK_PI) == EAGAIN, 21);
+    require(lock(&LOCK, LOCK_PI) == 0 && LOCK.load(SeqCst) == own | OWNER_DIED, 22);
+    join(0);
+
+    // Another process has the lock until it is killed.
+    let shared = call(MMAP, [0, 0x1000, 3, 0x21, u64::MAX, 0]);
+    require(shared > 0, 23);
+    // SAFETY: the new page, which stays.
+    let word = unsafe { &*(shared as *const AtomicU32) };
+    let child = call(FORK, [0; 6]);
+    if child == 0 {
+        require(lock(word, LOCK_PI) == 0, 24);
+        wait_forever()
+    }
+    while word.load(SeqCst) == 0 {
+        number(SCHED_YIELD);
+    }
+    require(word.load(SeqCst) == child as u32, 25);
+    let mut time = [0u64; 2];
+    require(call(CLOCK_GETTIME, [1, time.as_mut_ptr() as u64, 0, 0, 0, 0]) == 0, 26);
+    time[1] += 20_000_000;
+    if time[1] >= 1_000_000_000 {
+        time = [time[0] + 1, time[1] - 1_000_000_000];
+    }
+    let until = core::hint::black_box(&time).as_ptr() as u64;
+    require(futex(word, LOCK_PI2, 0, [until, 0, 0]) == ETIMEDOUT, 27);
+    // On the clock of the day, that was long ago.
+    require(futex(word, LOCK_PI, 0, [until, 0, 0]) == ETIMEDOUT, 28);
+    let killer = call(FORK, [0; 6]);
+    if killer == 0 {
+        let pause = [0u64, 50_000_000];
+        call(NANOSLEEP, [core::hint::black_box(&pause).as_ptr() as u64, 0, 0, 0, 0, 0]);
+        call(KILL, [child as u64, SIGKILL, 0, 0, 0, 0]);
+        exit(0)
+    }
+    require(lock(word, LOCK_PI) == 0 && word.load(SeqCst) == own | OWNER_DIED, 29);
+    require(lock(word, UNLOCK_PI) == 0 && word.load(SeqCst) == 0, 30);
+    word.store(NO_THREAD, SeqCst);
+    require(lock(word, LOCK_PI) == -3, 31);
+    exit(0)
+}
+
 fn wait_for_arrivals(count: u32) {
     while ARRIVED.load(SeqCst) < count {
         number(SCHED_YIELD);
@@ -2548,6 +2652,7 @@ extern "sysv64" fn run(stack: *const u64) -> ! {
         b'M' => check_shared_memory(),
         b'F' => follow_files(),
         b'T' => check_library(stack),
+        b'L' => check_inheriting_locks(),
         b'r' => check_restrictions(),
         b'v' => check_directories(),
         b'W' => check_windows(),

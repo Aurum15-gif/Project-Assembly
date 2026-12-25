@@ -121,6 +121,11 @@ mod kernel {
     const REQUEUE: u64 = 3;
     const CMP_REQUEUE: u64 = 4;
     const WAKE_OP: u64 = 5;
+    const LOCK_PI: u64 = 6;
+    const UNLOCK_PI: u64 = 7;
+    const TRYLOCK_PI: u64 = 8;
+    /// As `LOCK_PI`, whose time is always that of the day.
+    const LOCK_PI2: u64 = 13;
     const WAIT_BITSET: u64 = 9;
     const WAKE_BITSET: u64 = 10;
     const CLOCK_REALTIME_FLAG: u64 = 256;
@@ -162,7 +167,7 @@ mod kernel {
         let command = operation & FUTEX_CMD_MASK;
         let realtime = operation & CLOCK_REALTIME_FLAG != 0;
         if operation & !(FUTEX_CMD_MASK | FUTEX_PRIVATE_FLAG | CLOCK_REALTIME_FLAG) != 0
-            || realtime && !matches!(command, FUTEX_WAIT | WAIT_BITSET)
+            || realtime && !matches!(command, FUTEX_WAIT | WAIT_BITSET | LOCK_PI2)
         {
             return ERRNO_ENOSYS;
         }
@@ -178,6 +183,10 @@ mod kernel {
             WAKE_OP => threads::futex_wake_and_change(
                 address, second, value, second_count, |old| wake_operation(third, old),
             ),
+            LOCK_PI | LOCK_PI2 => deadline(frame.r10, true, realtime || command == LOCK_PI)
+                .and_then(|until| threads::futex_lock(address, Some(until))),
+            TRYLOCK_PI => threads::futex_lock(address, None),
+            UNLOCK_PI => threads::futex_unlock(address),
             _ => Err(ERRNO_ENOSYS),
         };
         result.unwrap_or_else(|error| error)
