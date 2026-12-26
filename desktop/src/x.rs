@@ -1,7 +1,9 @@
 //! Programs for the X window system, such as Steam and Windows games under Wine. Xwayland is their
 //! server: it shows their windows as surfaces here, and this part is their window manager.
 
+use std::fs::Permissions;
 use std::os::fd::OwnedFd;
+use std::os::unix::fs::PermissionsExt;
 use std::process::Stdio;
 
 use smithay::desktop::Window;
@@ -77,6 +79,11 @@ impl XPrograms {
 impl Desktop {
     /// Start the server for X programs. They can connect at once, and wait until it is ready.
     pub fn start_x(&mut self, events: &LoopHandle<'static, Desktop>) -> std::io::Result<()> {
+        // The server's socket is in this directory, which any user may use and which may be missing.
+        const SOCKETS: &str = "/tmp/.X11-unix";
+        if std::fs::create_dir(SOCKETS).is_ok() {
+            std::fs::set_permissions(SOCKETS, Permissions::from_mode(0o1777))?;
+        }
         let nothing: [(&str, &str); 0] = [];
         let (server, client) = XWayland::spawn(&self.display, None, nothing, true, Stdio::null(), Stdio::inherit(), |_| ())?;
         self.x.display = Some(server.display_number());
