@@ -102,8 +102,9 @@ the finished work of the one before.
   locks are only changed with a compare-and-exchange.
 - **Nothing to do.** One processor looks for work and at the devices all the time, which finds
   what has happened within microseconds. While others are in the kernel or wait for it, it
-  stays away for up to about 400 µs. The others sleep until they are called, and use no
-  power for it. The first processor always looks when it has nothing to do.
+  stays away for up to about 400 µs. The others stay awake for about 100 µs, in which
+  a word in memory is enough to call them, because programs that wait for each other mostly do so for less.
+  Then they sleep until an interrupt calls them, and use no power for it. The first processor always looks when it has nothing to do.
 - **Placement.** Every free processor takes the next thread. `sched_setaffinity` keeps a thread away
   from processors, and calls the one that runs it if need be. `getcpu` and the memory of `rseq` tell where it is. The first process always runs
   on the first processor, because its end leads back to the loader.

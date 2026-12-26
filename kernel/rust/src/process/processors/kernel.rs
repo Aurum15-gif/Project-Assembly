@@ -388,19 +388,19 @@ fn release(processor: &Processor, root: u64, table: &mut Table) {
             // The one that looks for work may not be allowed to do all of it.
             let now = time();
             for (index, other) in all().iter().enumerate() {
-                if other.is_asleep.load(Relaxed) && table.has_work_for(index, now) {
-                    other.is_asleep.store(false, SeqCst);
+                if other.is_asleep.load(Relaxed) && table.has_work_for(index, now) && other.wake() {
                     interrupt(core::iter::once(other));
                 }
             }
         }
         if shared().poller.load(Relaxed) == 0 {
-            // Somebody has to see when there is something to do.
+            // Somebody has to see when there is something to do, best one that is still awake.
             let is_asleep = |(_, other): &(usize, &Processor)| other.is_asleep.load(Relaxed);
-            if let Some((index, other)) = all().iter().enumerate().find(is_asleep) {
+            if let Some((index, other)) = all().iter().enumerate().filter(is_asleep).min_by_key(|(_, other)| other.is_deaf()) {
                 shared().poller.store(index + 1, Relaxed);
-                other.is_asleep.store(false, SeqCst);
-                interrupt(core::iter::once(other));
+                if other.wake() {
+                    interrupt(core::iter::once(other));
+                }
             }
         }
         others().for_each(Processor::end_pause);
@@ -469,14 +469,27 @@ pub fn stop_looking() {
 
 /// Wait until somebody clears `is_asleep`.
 fn sleep(processor: &Processor) {
-    // SAFETY: on the kernel's page tables, with interrupts off. The handler of the interrupt
-    // that ends it only acknowledges it, and it cannot come between `sti` and `hlt`.
-    unsafe {
-        rest_user_turns(true);
-        while processor.is_asleep.load(SeqCst) {
+    /// About 100 microseconds. Programs that wait for each other do so for less, and to fall
+    /// asleep and wake up again would take longer than what they do in between.
+    const AWAKE: u64 = 1 << 18;
+    let began = time();
+    let mut has_ticks = true;
+    processor.nap(|| {
+        spin_loop();
+        time().wrapping_sub(began) < AWAKE
+    }, || {
+        // SAFETY: on the kernel's page tables, with interrupts off. The handler of the interrupt
+        // that ends it only acknowledges it, and it cannot come between `sti` and `hlt`.
+        unsafe {
+            if core::mem::take(&mut has_ticks) {
+                rest_user_turns(true);
+            }
             asm!("sti", "hlt", "cli", options(nostack));
         }
-        rest_user_turns(false);
+    });
+    if !has_ticks {
+        // SAFETY: as above.
+        unsafe { rest_user_turns(false) };
     }
 }
 
