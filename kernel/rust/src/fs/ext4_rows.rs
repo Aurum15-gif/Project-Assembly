@@ -1778,6 +1778,7 @@ unsafe fn discover_row_impl(namespace: u64, requested_parent: u64, inode: u32, k
     unsafe {
         address!(EXT4_SHARED_MAPPING_PINS, *mut u8).add(slot as usize).write_volatile(0);
         super::ext4_writeback::forget_size(slot as usize);
+        super::ext4_user::set_seals(new_row, 0);
     }
     new_row
 }
