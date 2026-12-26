@@ -303,6 +303,7 @@ fn report(failure: Failure) {
 /// `kernel_storage_start` and before any other process.
 pub unsafe extern "sysv64" fn kernel_first_programs_run() {
     use crate::cpu::bsp_timer::kernel::{start_user_turns, stop_user_turns};
+    use crate::process::processors::kernel as processors;
     // SAFETY: forwarded caller contract.
     if !unsafe { start_user_turns() } {
         print!("no timer; programs are interrupted only in system calls\r\n");
@@ -312,9 +313,19 @@ pub unsafe extern "sysv64" fn kernel_first_programs_run() {
         // SAFETY: stops this processor for good.
         unsafe { kernel_halt() };
     }
+    // SAFETY: the kernel root, between two programs.
+    let count = unsafe { processors::start(crate::cpu::processors_online::kernel::launched_ids()) };
+    print!("processors for programs (hex): ", count as u64);
     // The low half is the loader's status, the high half the exit status.
     let result = kernel_elf64_run_init_packed();
     // SAFETY: the last program has ended, so this is the kernel root again.
+    let are_back = unsafe { processors::stop() };
+    if !are_back {
+        print!("a processor did not come back from the programs\r\n");
+        // SAFETY: stops this processor for good.
+        unsafe { kernel_halt() };
+    }
+    // SAFETY: as above.
     unsafe { stop_user_turns() };
     match result as u32 {
         0 => print!("init: /init exited with status (hex): ", result >> 32),

@@ -29,6 +29,8 @@ pub mod idt_gate;
 mod interrupt_entry;
 pub mod interrupt_check;
 mod pit;
+#[cfg(target_os = "none")]
+pub(crate) mod program_processor;
 pub mod processors_launch;
 pub mod processors_memory;
 pub mod processors_online;

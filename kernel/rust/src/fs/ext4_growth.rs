@@ -431,6 +431,9 @@ pub(crate) mod abi {
         let old_data = arena.base + arena.bytes(old.start);
         let data = arena.base + arena.bytes(new.start);
         if new.start != old.start && !old.is_empty() {
+            if mapped {
+                super::super::ext4_user::hold();
+            }
             // SAFETY: backing() bounded the old contents, and the new place is
             // longer. Both are in the mapped arena, and they may overlap.
             unsafe { core::ptr::copy(old_data as *const u8, data as *mut u8, old_size.min(size)) };

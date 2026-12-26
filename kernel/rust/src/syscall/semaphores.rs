@@ -374,11 +374,13 @@ fn operate(number: u32, address: u64, count: u64, limit: u64) -> Result<i64, i64
         // It was there when the call began to wait.
         return Err(if has_waited() { EIDRM } else { EINVAL });
     };
-    let operations = (0..count).map(|index| {
-        // SAFETY: the whole list was just checked, and nothing changes it during the
-        // call; it may be unaligned.
-        unsafe { ((address + index * SIZE) as *const Operation).read_unaligned() }
-    });
+    // Another thread can change the list at any time.
+    let mut list = [Operation { semaphore: 0, change: 0, flags: 0 }; MOST_OPERATIONS as usize];
+    for (place, own) in (address..).step_by(SIZE as usize).zip(list.iter_mut().take(count as usize)) {
+        // SAFETY: the whole list was just checked; it may be unaligned.
+        *own = unsafe { (place as *const Operation).read_unaligned() };
+    }
+    let operations = list.iter().copied().take(count as usize);
     let set = table.set(place);
     if operations.clone().any(|operation| usize::from(operation.semaphore) >= set.count) {
         return Err(EFBIG);

@@ -59,7 +59,7 @@ use crate::boot_screen::{kernel_draw_boot_screen, log::kernel as log};
 use crate::bus::nvme::kernel::kernel_storage_start;
 use crate::cpu::bsp_descriptors::kernel::arch_init_descriptors;
 use crate::cpu::cpuid::cpu_detect;
-use crate::cpu::interrupt_check::kernel::kernel_interrupts_check;
+use crate::cpu::interrupt_check::kernel::{kernel_interrupts_check, kernel_timer_check};
 use crate::cpu::processors_launch::kernel::kernel_processors_launch;
 use crate::cpu::processors_online::kernel::kernel_processors_online;
 use crate::cpu::syscall_msr::kernel::arch_init_syscall;
@@ -271,9 +271,10 @@ unsafe extern "sysv64" fn kernel_start(boot: *const BootInfo) -> ! {
         crate::bus::xhci::kernel::kernel_usb_start();
         crate::net::kernel::kernel_network_start();
         crate::gpu::kernel::kernel_graphics_start();
-        kernel_first_programs_run();
-        kernel_interrupts_check(probe);
+        kernel_interrupts_check();
         kernel_processors_launch(boot as u64);
+        kernel_first_programs_run();
+        kernel_timer_check(probe);
         kernel_processors_online();
         asm!("cli", options(nomem, nostack));
         kernel_scheduler_init()

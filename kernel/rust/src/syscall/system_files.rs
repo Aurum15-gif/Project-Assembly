@@ -68,6 +68,8 @@ pub(super) enum Text {
     Graphics(Fact),
     Render,
     RenderNumber,
+    /// The numbers of the processors.
+    Processors,
     /// One of the kernel's limits.
     Limit(u32),
     /// A random number as a UUID: the same until the computer restarts, or a new one each time.
@@ -186,7 +188,9 @@ const RENDER: usize = BUS_PCI + 5;
 const GRAPHICS_LINK: usize = BUS_PCI + 6;
 /// What `/proc/net` tells about sockets.
 const SOCKETS: usize = BUS_PCI + 21;
-const ITEMS: usize = SOCKETS + 3;
+/// What programs count the processors with.
+const PROCESSORS: usize = SOCKETS + 3;
+const ITEMS: usize = PROCESSORS + 5;
 
 const fn table() -> [Item; ITEMS] {
     use Body::{Directory, File};
@@ -348,6 +352,12 @@ const fn table() -> [Item; ITEMS] {
     items[SOCKETS] = item(PROC_NET, b"tcp", File(Text::Sockets(List::Tcp)));
     items[SOCKETS + 1] = item(PROC_NET, b"udp", File(Text::Sockets(List::Udp)));
     items[SOCKETS + 2] = item(PROC_NET, b"unix", File(Text::Sockets(List::Unix)));
+
+    items[PROCESSORS] = item(ALL_DEVICES, b"system", Directory);
+    items[PROCESSORS + 1] = item(PROCESSORS, b"cpu", Directory);
+    items[PROCESSORS + 2] = item(PROCESSORS + 1, b"online", File(Text::Processors));
+    items[PROCESSORS + 3] = item(PROCESSORS + 1, b"possible", File(Text::Processors));
+    items[PROCESSORS + 4] = item(PROCESSORS + 1, b"present", File(Text::Processors));
     items
 }
 
@@ -550,6 +560,24 @@ impl<const MOST: usize> Line<MOST> {
         }
     }
 
+    /// Add the numbers of the bits that are set, such as "0-3,5".
+    pub fn push_ranges(&mut self, mask: u64) {
+        let has = |bit: u32| mask.checked_shr(bit).unwrap_or(0) & 1 != 0;
+        let mut is_first = true;
+        for bit in (0..u64::BITS).filter(|&bit| has(bit) && (bit == 0 || !has(bit - 1))) {
+            if !is_first {
+                self.push(b",");
+            }
+            is_first = false;
+            self.push_number(bit.into(), 10);
+            let last = (bit..u64::BITS).take_while(|&bit| has(bit)).last().unwrap_or(bit);
+            if last != bit {
+                self.push(b"-");
+                self.push_number(last.into(), 10);
+            }
+        }
+    }
+
     /// Add one digit.
     fn push_digit(&mut self, digit: u8) {
         self.push(&[b'0' + digit]);
@@ -609,6 +637,10 @@ fn file_text(text: Text, keyboard: bool) -> Line {
             line.push(b"\n");
         }
         Text::Zero => line.push(b"0\n"),
+        Text::Processors => {
+            line.push_ranges(super::affinity::active());
+            line.push(b"\n");
+        }
         Text::Limit(number) => {
             line.push_number(number.into(), 10);
             line.push(b"\n");
@@ -1361,6 +1393,15 @@ mod tests {
 
     fn all(path: &[u8], follow: bool) -> Option<Result<usize, i64>> {
         walk(ROOT, path, follow, |_| true)
+    }
+
+    #[test]
+    fn numbers_of_processors_are_ranges() {
+        for (mask, text) in [(1, "0"), (0xF, "0-3"), (0b1011_0110, "1-2,4-5,7"), (u64::MAX, "0-63"), (0, "")] {
+            let mut line = <Line>::EMPTY;
+            line.push_ranges(mask);
+            assert_eq!(line.text(), text.as_bytes());
+        }
     }
 
     #[test]

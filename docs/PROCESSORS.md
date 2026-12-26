@@ -7,12 +7,13 @@ Every processor has its own GDT and TSS; all share one IDT. The vectors:
 | Vector | Use |
 |---|---|
 | 0–31 | Processor exceptions |
-| 32 | Timer of the first processor |
-| 33 | Timer of the other processors |
+| 32 | Timer while programs run, and of the first processor |
+| 33 | Timer of the other processors for the kernel threads |
 | `0x80` | The only one that programs may call themselves |
 | `0xF1` | "Forget old mappings", from another processor |
+| `0xF2` | "Come into the kernel" or "wake up", from another processor that runs programs |
 
-The table of the first processor has the entries of Linux at the same places, as Wine and 32-bit programs expect: `0x23` is code of
+The table of a processor that runs programs has the entries of Linux at the same places, as Wine and 32-bit programs expect: `0x23` is code of
 32-bit programs, `0x2B` data and `0x33` code of 64-bit programs. Entries 12 to 14 belong to the running thread.
 
 64-bit programs normally use `SYSCALL`, 32-bit programs `int 0x80`. `SYSCALL` in a 32-bit program is `SIGILL`, and
@@ -20,8 +21,8 @@ The table of the first processor has the entries of Linux at the same places, as
 (`irq_frame.rs`) and share one way back (`cpu/interrupt_entry.rs`).
 
 Kernel code runs with interrupts off. A timer interrupt during a system call waits for
-its end, so a system call must be short. The kernel has one 16 KiB stack for system
-calls and does not switch processes within one.
+its end, so a system call must be short. Each processor has one 16 KiB stack for system
+calls, and the kernel does not switch processes within one.
 
 Double faults, NMIs and machine checks have their own stacks (IST 1 to 3), so that they
 also work when the normal stack is damaged.
@@ -58,22 +59,55 @@ halt.
 
 ## The other processors
 
-They start only after `/init` has ended, and do not run programs yet. One after another,
-each
+They start before `/init`, one after another. Each
 
 1. gets a stack and a private page in the kernel's page tables,
 2. is woken with INIT and SIPI on the low page of the loader (`boot/ap_trampoline.rs`),
    whose mailbox names its stack and page tables,
 3. takes over the cache settings of the first processor and proves that it sees the same
    memory,
-4. loads its own descriptor tables, reports itself online and starts its timer.
+4. loads its own descriptor tables and waits.
+
+Then they run programs. If `/init` ends, they come back from that, report themselves online
+and start their timers for the kernel threads.
 
 The page serves one processor at a time. Every wait has a limit. If a processor does not
 answer in time, the kernel says so and halts.
 
+## Programs on several processors
+
+Programs run at the same time, but only one processor at a time is in the kernel for them
+(`process/processors.rs`). It holds a lock, which lets the others in in the order of their
+arrival. So the tables of the kernel need no locks of their own, and every system call sees
+the finished work of the one before.
+
+- **Cost.** A call that meets no other waits for nothing and does one more locked
+  instruction. One that meets another waits for its end. That is short, because no call waits
+  for a device while it has the lock, except those that read what is not in memory yet.
+  Long work, such as `fsync`, is done in steps of at most 250 µs, and the others are let in after each.
+- **Page tables.** Before a page is taken away or gets fewer rights, the processors that use
+  the same page tables are called with `0xF2` and wait on the kernel's page tables until the
+  change is done. For more rights nobody is called: a processor that still knows the old ones
+  faults once and tries again. Entries that were empty need nothing.
+- **Another's thread.** A signal calls the processor that runs the thread. If a thread ends or
+  replaces its process, the other threads of it are taken away from their processors first.
+- **The same place read twice.** A thread can change memory while the kernel reads it for another
+  one. So the kernel copies lists and sizes first and checks its copy. Words of
+  locks are only changed with a compare-and-exchange.
+- **Nothing to do.** One processor looks for work and at the devices all the time, which finds
+  what has happened within microseconds. The others sleep until they are called, and use no
+  power for it. The first processor always looks when it has nothing to do.
+- **Placement.** Every free processor takes the next thread. `sched_setaffinity` keeps a thread away
+  from processors, and calls the one that runs it if need be. `getcpu` and the memory of `rseq` tell where it is. The first process always runs
+  on the first processor, because its end leads back to the loader.
+
+The processors have their stacks, descriptor tables and entries for `SYSCALL` for themselves
+(`cpu/program_processor.rs`). The registers of the running thread that are not in the frame
+stay in the processor until another thread needs it.
+
 ## Turns
 
-All programs run on the first processor. The thread that has used the least processor
+Up to 16 processors run programs, all from the same table of threads. The thread that has used the least processor
 time runs next (`Table::next` in `process.rs`), so one that mostly waits, for input or
 for sound, goes before those that compute. After a long wait it is at most about 5 ms of
 processor time ahead of the others.
@@ -105,7 +139,7 @@ a test and not the scheduler for programs.
 
 ## Tests
 
-`make boot-test` requires every processor of QEMU to come online and to switch between
-its threads. `tools/qemu_fault_delivery_test.py` causes NMIs, machine checks and double
+`make boot-test` requires every processor of QEMU to run programs, to come online and to switch between
+its threads. `make busybox-test` runs threads that can only end if they run at the same time. `tools/qemu_fault_delivery_test.py` causes NMIs, machine checks and double
 faults. `make busybox-test` runs a program that ends by each kind of error and repairs
 one in a handler.

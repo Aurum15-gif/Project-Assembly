@@ -4,11 +4,19 @@ const ERRNO_EFAULT: i64 = -14;
 
 use crate::elf64::plan_query::kernel_user_range_writable;
 
+/// The number of the processor that makes the system call.
+pub fn processor() -> u32 {
+    #[cfg(target_os = "none")]
+    return crate::process::processors::kernel::current() as u32;
+    #[cfg(not(target_os = "none"))]
+    0
+}
+
 /// Check and write the non-NULL CPU and NUMA-node output pointers in order.
 ///
 /// This helper preserves the existing behavior: CPU is written before the
 /// node pointer is validated, so a bad node pointer can follow a successful
-/// CPU write. The current scheduler reports CPU 0 and NUMA node 0.
+/// CPU write. There is one NUMA node.
 /// # Safety
 /// If the validator returns true, the selected four-byte address must be
 /// writable in the current address space for the duration of the write.
@@ -22,7 +30,7 @@ where
         }
         // SAFETY: the caller-provided validator confirmed this four-byte user
         // range is mapped writable in the current process address space.
-        unsafe { core::ptr::write_unaligned(cpu as *mut u32, 0) };
+        unsafe { core::ptr::write_unaligned(cpu as *mut u32, processor()) };
     }
 
     if node != 0 {

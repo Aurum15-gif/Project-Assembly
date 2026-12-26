@@ -121,13 +121,12 @@ fn callback_runs() -> bool {
     count!(KERNEL_IRQ_SMOKE_COUNT) == 1 && count!(KERNEL_IRQ_SMOKE_FRAME_ERROR) == 0
 }
 
-/// Check the interrupt path and leave the timer running with interrupts off,
-/// or report the failure and halt. `probe` is the APIC discovery status.
+/// Check the interrupt path and register the timer's callback, or report the failure and halt.
 ///
 /// # Safety
 /// Only the boot processor runs, on the kernel root with the interrupt table
 /// loaded and interrupts off, once per boot.
-pub unsafe extern "sysv64" fn kernel_interrupts_check(probe: u32) {
+pub unsafe fn kernel_interrupts_check() {
     let failed = if !breakpoint_returns() {
         c"Project Rust: recoverable breakpoint exception smoke failed\r\n"
     } else {
@@ -136,20 +135,31 @@ pub unsafe extern "sysv64" fn kernel_interrupts_check(probe: u32) {
             c"Project Rust: software interrupt vector 32 dispatch smoke failed\r\n"
         } else {
             print(c"Project Rust: software interrupt vector 32 frame, error-code, IF-clear, dispatch, duplicate-registration, and IRET smoke passed\r\n");
-            // SAFETY: the callback is registered. The measurement rejects a
-            // missing or unmapped APIC and returns with interrupts off.
-            let status = unsafe { kernel_measure_bsp_timer(probe) };
-            let ticks = count!(KERNEL_APIC_TIMER_TICKS);
-            if status == 0 && ticks != 0 {
-                print(c"Project Rust: APIC timer ticks counted on serial for 1 s: ");
-                // SAFETY: the serial port is ready.
-                unsafe { arch_serial_write_hex64(ticks) };
-                return;
-            }
-            c"Project Rust: APIC timer failed to deliver ticks during the one-second test\r\n"
+            return;
         }
     };
     print(failed);
+    // SAFETY: stops this processor for good.
+    unsafe { kernel_halt() };
+}
+
+/// Check that the timer ticks, and leave it running with interrupts off, or report the
+/// failure and halt. `probe` is the APIC discovery status.
+///
+/// # Safety
+/// On the boot processor and the kernel root, with interrupts off, after `kernel_interrupts_check`.
+pub unsafe fn kernel_timer_check(probe: u32) {
+    // SAFETY: the callback is registered. The measurement rejects a
+    // missing or unmapped APIC and returns with interrupts off.
+    let status = unsafe { kernel_measure_bsp_timer(probe) };
+    let ticks = count!(KERNEL_APIC_TIMER_TICKS);
+    if status == 0 && ticks != 0 {
+        print(c"Project Rust: APIC timer ticks counted on serial for 1 s: ");
+        // SAFETY: the serial port is ready.
+        unsafe { arch_serial_write_hex64(ticks) };
+        return;
+    }
+    print(c"Project Rust: APIC timer failed to deliver ticks during the one-second test\r\n");
     // SAFETY: stops this processor for good.
     unsafe { kernel_halt() };
 }

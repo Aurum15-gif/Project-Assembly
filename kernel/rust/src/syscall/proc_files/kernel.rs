@@ -12,7 +12,8 @@ use crate::mm::user_memory::{kernel as memory, Region, PAGE, USER_END};
 use crate::namespaces::{self, Kind, Namespaces, CAP_SYS_ADMIN};
 use crate::process::{kernel as processes, Held, Process, State, PROCESSES};
 use crate::syscall::mapping::Records;
-use crate::syscall::utsname;
+use crate::process::processors::kernel as processors;
+use crate::syscall::{affinity, utsname};
 use crate::user_capabilities::{self, Stored};
 
 const ENOENT: i64 = -2;
@@ -346,7 +347,7 @@ pub fn read(row: usize, position: &mut u64, buffer: u64, room: u64) -> i64 {
     let mut output = Output::new(*position, buffer, room);
     let result = match what(row) {
         What::Processor => {
-            push_processor(&mut output);
+            active_processors().for_each(|index| push_processor(index, &mut output));
             Ok(())
         }
         What::Memory => {
@@ -597,10 +598,20 @@ fn length_in_ticks(passed: u64) -> u64 {
     if hz == 0 { 0 } else { passed / hz * TICKS + passed % hz * TICKS / hz }
 }
 
-/// How long the programs ran and how long there was nothing to do.
-fn busy_and_idle() -> (u64, u64) {
-    let busy = length_in_ticks(processes::busy_time());
+/// How long the programs ran on this processor and how long it had nothing to do.
+fn busy_and_idle(processor: usize) -> (u64, u64) {
+    let busy = length_in_ticks(processes::busy_time(processor));
     (busy, ticks(processes::time()).saturating_sub(busy))
+}
+
+/// That of all processors together.
+fn all_busy_and_idle() -> (u64, u64) {
+    active_processors().map(busy_and_idle).fold((0, 0), |all, one| (all.0 + one.0, all.1 + one.1))
+}
+
+fn active_processors() -> impl Iterator<Item = usize> {
+    let active = affinity::active();
+    (0..u64::BITS as usize).filter(move |index| active >> index & 1 != 0)
 }
 
 /// How long the computer runs, and how long it had nothing to do.
@@ -610,7 +621,7 @@ fn push_uptime(output: &mut Output) {
     line.push_number(ticks / TICKS, 10);
     line.push(b".");
     line.push_padded(ticks % TICKS, 10, 2);
-    let (_, idle) = busy_and_idle();
+    let (_, idle) = all_busy_and_idle();
     line.push(b" ");
     line.push_number(idle / TICKS, 10);
     line.push(b".");
@@ -643,15 +654,22 @@ fn push_load(output: &mut Output) {
 /// What `ps` and similar programs expect to find.
 fn push_totals(output: &mut Output) {
     let (_, _, start) = clock_entry::clock_snapshot();
-    let mut line = <Line>::EMPTY;
-    let (busy, idle) = busy_and_idle();
-    for name in [b"cpu  ", &b"cpu0 "[..]] {
-        line.push(name);
+    let mut line = Line::<1024>::EMPTY;
+    let mut push = |processor: Option<usize>| {
+        line.push(b"cpu");
+        match processor {
+            Some(processor) => line.push_number(processor as u64, 10),
+            None => line.push(b" "),
+        }
+        let (busy, idle) = processor.map_or_else(all_busy_and_idle, busy_and_idle);
+        line.push(b" ");
         line.push_number(busy, 10);
         line.push(b" 0 0 ");
         line.push_number(idle, 10);
         line.push(b" 0 0 0 0 0 0\n");
-    }
+    };
+    push(None);
+    active_processors().for_each(|processor| push(Some(processor)));
     line.push(b"intr 0\nctxt 0\nbtime ");
     line.push_number(start, 10);
     line.push(b"\nprocs_running ");
@@ -703,7 +721,9 @@ fn push_numbers(subject: &Subject, of_process: bool, output: &mut Output) {
     line.push_number(subject.variable(signal_state::mask_address()).unwrap_or(0u64) & 0x7fff_ffff, 10);
     line.push(b" 0 0 0 0 0 ");
     line.push_number(shown.exit_signal.into(), 10);
-    line.push(b" 0 ");
+    line.push(b" ");
+    line.push_number(shown.last_on.saturating_sub(1).into(), 10);
+    line.push(b" ");
     line.push_number(schedule.priority.into(), 10);
     line.push(b" ");
     line.push_number(schedule.policy.into(), 10);
@@ -799,7 +819,12 @@ fn push_status(subject: &Subject, output: &mut Output) {
     line.push_number(subject.shown.no_new_privs.into(), 10);
     line.push(b"\nSeccomp:\t");
     line.push_number(match subject.shown.filter { 0 => 0, seccomp::STRICT => 1, _ => 2 }, 10);
-    line.push(b"\nCpus_allowed:\t1\nCpus_allowed_list:\t0\n");
+    let allowed = affinity::active() & !subject.shown.excluded;
+    line.push(b"\nCpus_allowed:\t");
+    line.push_number(allowed, 16);
+    line.push(b"\nCpus_allowed_list:\t");
+    line.push_ranges(allowed);
+    line.push(b"\n");
     output.push(line.text());
 }
 
@@ -821,7 +846,8 @@ fn push_memory(output: &mut Output) {
     output.push(line.text());
 }
 
-fn push_processor(output: &mut Output) {
+/// Tell about one of the processors, which are all of the same kind.
+fn push_processor(index: usize, output: &mut Output) {
     use core::arch::x86_64::__cpuid_count;
     let leaf = |number, part| {
         // SAFETY: every x86-64 processor has this instruction, and the highest
@@ -837,7 +863,9 @@ fn push_processor(output: &mut Output) {
     let (_, hz, _) = clock_entry::clock_snapshot();
 
     let mut line = <Line>::EMPTY;
-    line.push(b"processor\t: 0\nvendor_id\t: ");
+    line.push(b"processor\t: ");
+    line.push_number(index as u64, 10);
+    line.push(b"\nvendor_id\t: ");
     for part in [most.ebx, most.edx, most.ecx] {
         line.push(&part.to_le_bytes());
     }
@@ -862,7 +890,19 @@ fn push_processor(output: &mut Output) {
     line.push_number(hz / 1_000_000, 10);
     line.push(b".");
     line.push_padded(hz / 1000 % 1000, 10, 3);
-    line.push(b"\nsiblings\t: 1\ncore id\t\t: 0\ncpu cores\t: 1\nfpu\t\t: yes\ncpuid level\t: ");
+    // Those that differ only in these lowest bits are one core.
+    let shared_bits = if most.eax >= 11 { leaf(11, 0).eax & 31 } else { 0 };
+    let core = |index| processors::hardware_number(index) >> shared_bits;
+    let cores = active_processors()
+        .filter(|&index| active_processors().take_while(|&other| other < index).all(|other| core(other) != core(index)))
+        .count();
+    line.push(b"\nphysical id\t: 0\nsiblings\t: ");
+    line.push_number(active_processors().count() as u64, 10);
+    line.push(b"\ncore id\t\t: ");
+    line.push_number(core(index).into(), 10);
+    line.push(b"\ncpu cores\t: ");
+    line.push_number(cores as u64, 10);
+    line.push(b"\nfpu\t\t: yes\ncpuid level\t: ");
     line.push_number(most.eax.into(), 10);
     line.push(b"\nflags\t\t:");
     output.push(line.text());

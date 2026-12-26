@@ -1,11 +1,13 @@
 //! How threads wait for each other and end.
 
 use super::kernel::{request, table, Request};
+use super::processors::kernel as processors;
 use super::inherit::{OWNER, OWNER_DIED, WAITERS};
 use super::*;
 use crate::mm::user_memory::kernel as memory;
 use crate::syscall::plan_query::{kernel_user_range_readable, kernel_user_range_writable};
 use crate::syscall::{robust_list, set_tid_address};
+use core::sync::atomic::{AtomicU32, Ordering::SeqCst};
 
 const EAGAIN: i64 = -11;
 const ENOMEM: i64 = -12;
@@ -21,6 +23,16 @@ fn futex(address: u64) -> Result<(Word, u32), i64> {
     let name = memory::word(address).ok_or(EFAULT)?;
     // SAFETY: an aligned word that the running process may read.
     Ok((name, unsafe { (address as *const u32).read_volatile() }))
+}
+
+/// Set a futex that had the value `old`. Other threads of the program change it at the same
+/// time without the kernel. If one has, this returns false.
+///
+/// # Safety
+/// An aligned word that the running process may write.
+unsafe fn exchange(address: u64, old: u32, new: u32) -> bool {
+    // SAFETY: the caller's promise.
+    unsafe { &*(address as *const AtomicU32) }.compare_exchange(old, new, SeqCst, SeqCst).is_ok()
 }
 
 /// Wait until this processor time for a wake-up, if the futex has this value.
@@ -84,14 +96,18 @@ pub fn futex_wake_and_change(
     address: u64, second: u64, count: u32, second_count: u32,
     change: impl Fn(u32) -> Option<(u32, bool)>,
 ) -> Result<i64, i64> {
-    let ((first, _), (other, old)) = (futex(address)?, futex(second)?);
+    let ((first, _), (other, _)) = (futex(address)?, futex(second)?);
     if kernel_user_range_writable(second, 4) == 0 {
         return Err(EFAULT);
     }
-    let (new, wakes) = change(old).ok_or(ENOSYS)?;
-    // SAFETY: an aligned word that the running process may write. No other
-    // thread runs now.
-    unsafe { (second as *mut u32).write_volatile(new) };
+    let wakes = loop {
+        let (_, old) = futex(second)?;
+        let (new, wakes) = change(old).ok_or(ENOSYS)?;
+        // SAFETY: just checked.
+        if unsafe { exchange(second, old, new) } {
+            break wakes;
+        }
+    };
     let table = table();
     let mut woken = table.wake(first, u32::MAX, count.max(1));
     if wakes {
@@ -103,27 +119,32 @@ pub fn futex_wake_and_change(
 /// Take a lock with priority inheritance, or wait for it until this processor time.
 /// Without a time, do not wait.
 pub fn futex_lock(address: u64, until: Option<u64>) -> Result<i64, i64> {
-    let (lock, now) = futex(address)?;
+    let (lock, _) = futex(address)?;
     if kernel_user_range_writable(address, 4) == 0 {
         return Err(EFAULT);
     }
     let table = table();
     let own = table.shown(table.current().thread);
-    // SAFETY: an aligned word that the running process may write. No other thread runs now.
-    let write = |value: u32| unsafe { (address as *mut u32).write_volatile(value) };
-    match now & OWNER {
-        0 => {
-            let waiters = if table.own_lock(lock) { WAITERS } else { 0 };
-            write(own | now & OWNER_DIED | waiters);
-            Ok(0)
-        }
-        owner if owner == own => Err(EDEADLK),
-        owner => {
-            let until = until.ok_or(EAGAIN)?;
-            let owner = table.find_thread(table.known(owner)).ok_or(ESRCH)?;
-            write(now | WAITERS);
-            request(Request::Lock(lock, owner.thread, until));
-            Ok(0)
+    loop {
+        let (_, now) = futex(address)?;
+        // SAFETY: just checked.
+        let set = |value: u32| unsafe { exchange(address, now, value) };
+        match now & OWNER {
+            0 => {
+                let waiters = if table.own_lock(lock) { WAITERS } else { 0 };
+                if set(own | now & OWNER_DIED | waiters) {
+                    return Ok(0);
+                }
+            }
+            owner if owner == own => return Err(EDEADLK),
+            owner => {
+                let until = until.ok_or(EAGAIN)?;
+                let owner = table.find_thread(table.known(owner)).ok_or(ESRCH)?;
+                if set(now | WAITERS) {
+                    request(Request::Lock(lock, owner.thread, until));
+                    return Ok(0);
+                }
+            }
         }
     }
 }
@@ -139,7 +160,8 @@ pub fn futex_unlock(address: u64) -> Result<i64, i64> {
         return Err(EPERM);
     }
     let new = table.pass_lock_on(lock, super::kernel::time());
-    // SAFETY: as in `futex_lock`.
+    // SAFETY: an aligned word that the running process may write. Others only add `WAITERS`, and
+    // that in the kernel.
     unsafe { (address as *mut u32).write_volatile(new) };
     Ok(0)
 }
@@ -159,6 +181,8 @@ fn pass_locks_on(table: &mut Table, thread: u32) {
 
 /// End all threads of the running process but the running one.
 pub(super) fn end_others(table: &mut Table) {
+    let pid = table.current().pid;
+    processors::evict(table, |thread| thread.pid == pid);
     while let Some(thread) = table.remove_other_thread() {
         memory::free_frame(thread.registers);
         if let State::Lock(_, owner, _) = thread.state {
@@ -229,12 +253,16 @@ fn mark_locks(table: &mut Table, running: &Process) {
 }
 
 fn give_up_lock(table: &mut Table, thread: u32, address: u64) {
-    let Ok((name, value)) = futex(address) else { return };
-    if value & OWNER != thread || kernel_user_range_writable(address, 4) == 0 {
-        return;
-    }
-    // SAFETY: an aligned word that the process may write.
-    unsafe { (address as *mut u32).write_volatile(value & WAITERS | OWNER_DIED) };
+    let (name, value) = loop {
+        let Ok((name, value)) = futex(address) else { return };
+        if value & OWNER != thread || kernel_user_range_writable(address, 4) == 0 {
+            return;
+        }
+        // SAFETY: an aligned word that the process may write.
+        if unsafe { exchange(address, value, value & WAITERS | OWNER_DIED) } {
+            break (name, value);
+        }
+    };
     if value & WAITERS != 0 {
         table.wake(name, u32::MAX, 1);
     }

@@ -3,9 +3,11 @@
 
 use super::{ProcessState, PROCESS_STATE_RETAINED_FLAGS};
 use crate::cpu::user_descriptors::{USER32_CS_SELECTOR, USER_CS_SELECTOR, USER_DS_SELECTOR, USER_SYSCALL_VECTOR};
-use crate::cpu::timer_irq::BSP_TIMER_VECTOR;
+use crate::cpu::{bsp_descriptors::PROGRAM_IPI_VECTOR, timer_irq::BSP_TIMER_VECTOR};
 use crate::irq_frame::IrqFrame;
 use crate::process::fault;
+#[cfg(target_os = "none")]
+use crate::process::processors::kernel::{self as processors, Entrance};
 #[cfg(target_os = "none")]
 use crate::{mm::user_memory::Outcome, process::kernel as process, syscall::i386};
 use crate::mm::records::{
@@ -14,6 +16,7 @@ use crate::mm::records::{
 };
 
 const SYSCALL: u64 = USER_SYSCALL_VECTOR as u64;
+const PROGRAM_IPI: u64 = PROGRAM_IPI_VECTOR as u64;
 const ACTIVE_SPACE_FLAGS: u32 =
     PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_EVER_ACTIVATED;
 
@@ -31,7 +34,7 @@ fn exit_preflight_valid(
     exit_count: u64,
     space_flags: Option<u32>,
 ) -> bool {
-    (matches!(frame.vector, SYSCALL | BSP_TIMER_VECTOR) || fault::signal(frame.vector).is_some())
+    (matches!(frame.vector, SYSCALL | BSP_TIMER_VECTOR | PROGRAM_IPI) || fault::signal(frame.vector).is_some())
         && (frame.cs == u64::from(USER_CS_SELECTOR) || frame.cs == u64::from(USER32_CS_SELECTOR))
         && frame.ss == u64::from(USER_DS_SELECTOR)
         && exit_count == 0
@@ -71,6 +74,24 @@ pub unsafe extern "sysv64" fn kernel_user_exit_handler(frame: *mut IrqFrame) -> 
         frame_ref.ss = USER_DS_SELECTOR.into();
     }
 
+    let entrance = processors::enter(frame_ref);
+    if entrance == Entrance::Return {
+        return HANDLED;
+    }
+    let result = run(frame_ref, entrance == Entrance::Other);
+    if result == HANDLED && frame_ref.cs & 3 == 3 {
+        processors::leave();
+    } else if result == HANDLED {
+        processors::leave_programs();
+    }
+    result
+}
+
+/// The part of `kernel_user_exit_handler` that one processor at a time does.
+#[cfg(target_os = "none")]
+#[inline(never)]
+fn run(frame_ref: &mut IrqFrame, is_for_other: bool) -> u32 {
+    let frame = frame_ref as *mut IrqFrame;
     // SAFETY: kernel_elf64_process_state is a pinned, aligned kernel-owned
     // record published only after the complete inactive-root verification.
     let state = unsafe { &*super::kernel::state_ptr() };
@@ -99,13 +120,13 @@ pub unsafe extern "sysv64" fn kernel_user_exit_handler(frame: *mut IrqFrame) -> 
         core::ptr::read_volatile(crate::syscall::process_reset::exit_count_pointer())
     };
     let process_root = process::current_root(state.root_physical);
-    if !exit_preflight_valid(frame_ref, state, cr3, process_root, exit_count, space_flags) {
+    if !is_for_other && !exit_preflight_valid(frame_ref, state, cr3, process_root, exit_count, space_flags) {
         return INVALID;
     }
 
     let vector = frame_ref.vector;
     let mut is_later = false;
-    let caused = if matches!(vector, SYSCALL | BSP_TIMER_VECTOR) {
+    let caused = if is_for_other || matches!(vector, SYSCALL | BSP_TIMER_VECTOR | PROGRAM_IPI) {
         None
     } else {
         let outcome = process::provide_page(frame_ref);
@@ -126,7 +147,8 @@ pub unsafe extern "sysv64" fn kernel_user_exit_handler(frame: *mut IrqFrame) -> 
     let registers = unsafe { &mut *frame };
     let mut next = match caused {
         None if is_later => process::wait_for_page(registers),
-        None if vector == BSP_TIMER_VECTOR => process::end_turn(registers),
+        None if is_for_other => process::run_other(registers),
+        None if matches!(vector, BSP_TIMER_VECTOR | PROGRAM_IPI) => process::end_turn(registers),
         None => process::begin_call(registers),
         Some(caused) => match process::take_fault(registers, &caused) {
             Some(next) => next,
@@ -151,6 +173,9 @@ pub unsafe extern "sysv64" fn kernel_user_exit_handler(frame: *mut IrqFrame) -> 
         };
         let ended = result == crate::syscall::dispatch::EXIT;
         next = process::finish_call(registers, number, ended);
+        if matches!(next, process::Next::Call) && processors::let_others_in() == Entrance::Other {
+            next = process::run_other(registers);
+        }
     }
 
     let trampoline = address!(kernel_user_exit_return);

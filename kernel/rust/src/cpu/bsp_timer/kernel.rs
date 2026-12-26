@@ -86,7 +86,7 @@ fn probe_status() -> u32 {
 /// Let the timer end the turns of user programs. Returns false without one.
 ///
 /// # Safety
-/// BSP only, on the kernel root with IF clear.
+/// On the kernel root with IF clear.
 pub(crate) unsafe fn start_user_turns() -> bool {
     let (mode, base, mapped) = local_apic();
     start_turns(&mut Kernel, probe_status(), mode, base, mapped)
@@ -103,7 +103,7 @@ pub(crate) unsafe fn stop_user_turns() {
 /// xAPIC are mapped only in the kernel's own page tables.
 ///
 /// # Safety
-/// BSP only, with IF clear, on the stack for interrupts from user mode.
+/// With IF clear, on the stack for interrupts from user mode.
 pub(in crate::cpu) unsafe fn acknowledge_user_tick() {
     use crate::elf64::process_map::ProcessState;
     use crate::elf64::process_map::kernel::kernel_elf64_process_state;
@@ -119,6 +119,27 @@ pub(in crate::cpu) unsafe fn acknowledge_user_tick() {
         asm!("mov cr3, {}", in(reg) root, options(nostack, preserves_flags));
         tlb_ipi_eoi(record, &mut Kernel);
         asm!("mov cr3, {}", in(reg) own, options(nostack, preserves_flags));
+    }
+}
+
+/// Acknowledge an interrupt on the kernel's own page tables.
+///
+/// # Safety
+/// With IF clear, in the handler of an interrupt from the local APIC.
+pub(in crate::cpu) unsafe fn acknowledge() {
+    let record = Kernel.record_address();
+    // SAFETY: the published record; the register is the same for all vectors.
+    unsafe { tlb_ipi_eoi(record, &mut Kernel) }
+}
+
+/// Stop the ticks of this processor while it sleeps, or let them go on.
+///
+/// # Safety
+/// After `start_user_turns` on this processor, on the kernel's page tables with IF clear.
+pub(crate) unsafe fn rest_user_turns(rests: bool) {
+    let (mode, base, mapped) = local_apic();
+    if usable(probe_status(), mode, base, mapped) {
+        program(&mut Kernel, mode, base, &[(0x320, if rests { 0x30020 } else { 0x20020 })]);
     }
 }
 

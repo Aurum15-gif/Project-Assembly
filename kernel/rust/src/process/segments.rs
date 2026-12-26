@@ -113,17 +113,21 @@ impl Segments {
 #[cfg(target_os = "none")]
 pub mod kernel {
     use super::*;
-    use crate::cpu::descriptor_storage::gdt64;
     use core::arch::asm;
 
+    /// In the table of this processor.
     fn entries() -> *mut [u64; ENTRIES] {
-        (address!(gdt64) + 8 * GDT_THREAD_ENTRY as u64) as *mut [u64; ENTRIES]
+        let mut register = [0u16; 5];
+        // SAFETY: stores ten bytes: the size of the table and its address.
+        unsafe { asm!("sgdt [{}]", in(reg) register.as_mut_ptr(), options(nostack, preserves_flags)) };
+        let [_, first, second, third, fourth] = register.map(u64::from);
+        ((first | second << 16 | third << 32 | fourth << 48) + 8 * GDT_THREAD_ENTRY as u64) as *mut [u64; ENTRIES]
     }
 
     /// What the running thread has.
     pub fn read() -> Segments {
         let [mut data, mut extra, mut fs, mut gs] = [0u16; 4];
-        // SAFETY: reads four registers and the first processor's table, which only it uses.
+        // SAFETY: reads four registers and this processor's table, which only it uses.
         unsafe {
             asm!("mov {0:x}, ds", "mov {1:x}, es", "mov {2:x}, fs", "mov {3:x}, gs",
                 inout(reg) data, inout(reg) extra, inout(reg) fs, inout(reg) gs,

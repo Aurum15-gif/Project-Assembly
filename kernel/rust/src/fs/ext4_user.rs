@@ -292,6 +292,12 @@ fn maps_file(_start: u64, _end: u64) -> bool {
 #[cfg(target_os = "none")]
 use crate::process::kernel::maps_file;
 
+/// No program changes what it has mapped until this system call ends.
+pub(super) fn hold() {
+    #[cfg(target_os = "none")]
+    crate::process::processors::kernel::pause_all();
+}
+
 /// The contents of a file have moved, by the addresses at which the kernel sees them.
 /// Every process that has them mapped goes on seeing them.
 pub(super) fn follow(old: u64, new: u64, length: u64) {

@@ -194,24 +194,18 @@ pub unsafe extern "sysv64" fn kernel_user_groups_replace(
         return ERRNO_EFAULT;
     }
 
-    let mut index = 0u32;
-    while index < count {
+    // Another thread can change the list at any time.
+    let mut own = [0u32; GROUPS_CAPACITY as usize];
+    for (index, slot) in own.iter_mut().enumerate().take(count as usize) {
         // SAFETY: the syscall entry validated count readable input values.
-        let gid = unsafe { core::ptr::read_unaligned(input.add(index as usize)) };
-        if namespaces::outside(Kind::Group, gid).is_none() {
+        *slot = unsafe { core::ptr::read_unaligned(input.add(index)) };
+        if namespaces::outside(Kind::Group, *slot).is_none() {
             return ERRNO_EINVAL;
         }
-        index += 1;
     }
-
-    index = 0;
-    while index < count {
-        // SAFETY: the source entry was validated and the destination index is
-        // bounded by GROUPS_CAPACITY. Unaligned accesses preserve x86 behavior.
-        let gid = unsafe { core::ptr::read_unaligned(input.add(index as usize)) };
+    for (index, &group) in own.iter().enumerate().take(count as usize) {
         // SAFETY: the matching destination entry is within the fixed kernel array.
-        unsafe { core::ptr::write_unaligned(groups.add(index as usize), gid) };
-        index += 1;
+        unsafe { core::ptr::write_unaligned(groups.add(index), group) };
     }
     // SAFETY: group_count points to one writable kernel u32.
     unsafe { core::ptr::write_unaligned(group_count, count) };

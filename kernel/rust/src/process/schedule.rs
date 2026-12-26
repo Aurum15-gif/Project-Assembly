@@ -129,6 +129,23 @@ impl Table {
         0
     }
 
+    /// A thread that has not ended. Zero means the running one.
+    pub fn find_running(&mut self, thread: u32) -> Option<Process> {
+        self.thread_mut(thread).map(|thread| *thread)
+    }
+
+    /// Whether the caller may say on which processors this thread runs.
+    pub fn may_exclude(&mut self, thread: u32, caller: Caller) -> Result<(), i64> {
+        let thread = self.thread_mut(thread).ok_or(ESRCH)?;
+        if caller.may_raise || thread.real_user == caller.user { Ok(()) } else { Err(EPERM) }
+    }
+
+    /// Keep the thread away from the processors with these bits.
+    pub fn exclude(&mut self, thread: u32, processors: u64) {
+        self.has_exclusions = true;
+        self.thread_mut(thread).into_iter().for_each(|thread| thread.excluded = processors);
+    }
+
     /// The lowest `nice` value of these threads.
     pub fn nice(&self, include: impl Fn(&Process) -> bool) -> Option<i8> {
         self.used().iter().filter(|process| process.alive() && include(process))

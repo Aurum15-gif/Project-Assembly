@@ -3,7 +3,7 @@
 use super::{
     system_admin,
     fd_close, clock_entry, fd_cloexec, fd_dup, fd_table, flock, futex, getcpu, wait, getrusage, itimer, memory_control as memory, nr, personality, robust_list, rseq,
-    sched_getaffinity, sched_priority_range, sched_rr_interval, sched_setaffinity,
+    sched_priority_range, sched_rr_interval,
     set_tid_address, task_identity as task, credentials, fadvise, getrandom, groups, reboot, rlimit, sleep, sysinfo, umask, user_ids, utsname, IrqFrame,
 };
 
@@ -323,12 +323,8 @@ fn dispatch(frame: &mut IrqFrame) -> u32 {
         nr::SCHED_RR_GET_INTERVAL => {
             sched_rr_interval::kernel_user_sched_rr_interval(task::caller_as_one(a) as i64, b)
         }
-        nr::SCHED_SETAFFINITY => sched_setaffinity::kernel_user_sched_setaffinity(
-            task::caller_as_one(a), b, c,
-        ),
-        nr::SCHED_GETAFFINITY => sched_getaffinity::kernel_user_sched_getaffinity(
-            task::caller_as_one(a), b, c,
-        ),
+        nr::SCHED_SETAFFINITY => super::affinity::set(a, b, c),
+        nr::SCHED_GETAFFINITY => super::affinity::get(a, b, c),
         nr::GETCPU => getcpu::kernel_user_getcpu(a, b),
         nr::GETRUSAGE => getrusage::kernel_user_getrusage(a as i32, b),
         nr::GETITIMER => itimer::kernel_user_getitimer(a, b),

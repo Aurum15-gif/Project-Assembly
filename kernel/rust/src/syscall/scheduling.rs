@@ -44,7 +44,7 @@ pub(super) fn time_used_by(number: u32, is_thread: bool) -> Option<u64> {
     #[cfg(target_os = "none")]
     return crate::process::kernel::time_used_by(number, is_thread);
     #[cfg(not(target_os = "none"))]
-    table().time_used_by(number, is_thread).map(|(used, _)| used)
+    table().time_used_by(number, is_thread)
 }
 
 /// The processor time of the children that the process has waited for.
@@ -60,7 +60,7 @@ pub(super) fn has(capability: u32) -> bool {
 }
 
 /// Who makes the present call. The table may still have the user from before a `setuid`.
-fn caller(table: &mut Table) -> Caller {
+pub(super) fn caller(table: &mut Table) -> Caller {
     let [real, effective, _] = credentials::users();
     if let Some(process) = table.current_mut() {
         process.real_user = real;

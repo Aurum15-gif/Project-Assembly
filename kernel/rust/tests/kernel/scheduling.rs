@@ -140,11 +140,19 @@ fn there_is_one_processor() {
         ESRCH => SCHED_GETAFFINITY(u64::MAX, 8, 0);
         EINVAL => SCHED_GETAFFINITY(0, 7, 0);
         EINVAL => SCHED_GETAFFINITY(1, 9, 0);
+        EFAULT => SCHED_GETAFFINITY(0, 8, address + 8);
+        EFAULT => SCHED_SETAFFINITY(0, 8, address + 8);
+        ESRCH => SCHED_SETAFFINITY(OTHER, 8, address);
+        0 => SCHED_SETAFFINITY(0, 1, address);
+        EINVAL => SCHED_SETAFFINITY(0, 0, address);
         0 => GETCPU(0, 0);
     }
     assert_eq!(mask, 1);
     calls! { machine; EFAULT => GETCPU(address, address + 8); 0 => GETCPU(address, address + 4); }
     assert_eq!(mask, 0);
+    // At least one processor that there is.
+    mask = 0xFE;
+    calls! { machine; EINVAL => SCHED_SETAFFINITY(0, 8, address); }
 }
 
 #[test]

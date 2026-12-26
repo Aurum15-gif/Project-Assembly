@@ -7,7 +7,8 @@
 //! has no relocations. The whole IDT is built before any descriptor table
 //! changes: every vector first gets the fatal `isr_default`, then vectors
 //! 0-31 get their exception stubs, 32 the BSP timer, 33 the AP timer, 0x80
-//! `isr_user_syscall` and 0xF1 the TLB-shootdown IPI. Programs can use two gates
+//! `isr_user_syscall`, 0xF1 the TLB-shootdown IPI and 0xF2 the one between processors
+//! that run programs. Programs can use two gates
 //! themselves (DPL3): 0x80 and 3, for `int3`.
 //! Only then are the GDT, CS and data segments (FS/GS null), TR and IDT
 //! loaded, keeping the firmware IDT live for as short as possible.
@@ -20,6 +21,8 @@ pub const AP_TIMER_VECTOR: usize = 33;
 pub const USER_SYSCALL_VECTOR: usize = 0x80;
 pub const BREAKPOINT_VECTOR: usize = 3;
 pub const TLB_IPI_VECTOR: usize = 0xF1;
+/// A processor that runs programs has to look at something.
+pub const PROGRAM_IPI_VECTOR: usize = 0xF2;
 pub const USER_GATE_ATTR: u8 = 0xEE;
 
 /// The IST slot for an exception vector: 1 double fault, 2 NMI, 3 machine
@@ -41,6 +44,7 @@ pub struct Stubs {
     pub ap_timer: u64,
     pub user_syscall: u64,
     pub tlb_ipi: u64,
+    pub program_ipi: u64,
 }
 
 /// Fill the whole IDT.
@@ -60,6 +64,7 @@ pub fn build_idt(idt: &mut [[u8; 16]; IDT_ENTRIES], stubs: &Stubs) {
     set(AP_TIMER_VECTOR, stubs.ap_timer);
     set(USER_SYSCALL_VECTOR, stubs.user_syscall);
     set(TLB_IPI_VECTOR, stubs.tlb_ipi);
+    set(PROGRAM_IPI_VECTOR, stubs.program_ipi);
     for vector in [USER_SYSCALL_VECTOR, BREAKPOINT_VECTOR] {
         if let Some(entry) = idt.get_mut(vector) {
             entry[5] = USER_GATE_ATTR;
@@ -96,7 +101,7 @@ pub fn tss(rsp0: u64, ist: [u64; 3]) -> [u8; 104] {
 pub(crate) mod kernel {
     use super::*;
 
-    use crate::cpu::descriptor_storage::{gdt64, gdtr, IDT_TABLE, idtr, tss64};
+    use crate::cpu::descriptor_storage::{gdt64, IDT_TABLE, idtr, tss64};
     extern "C" {
         static gdt_tss_descriptor: u8;
         static privilege_stack_top: u8;
@@ -115,6 +120,7 @@ pub(crate) mod kernel {
         fn isr_ap_timer_irq33();
         fn isr_user_syscall();
         fn isr_tlb_ipi();
+        fn isr_program_ipi();
     }
 
     fn stubs() -> Stubs {
@@ -134,26 +140,23 @@ pub(crate) mod kernel {
             ap_timer: address!(isr_ap_timer_irq33),
             user_syscall: address!(isr_user_syscall),
             tlb_ipi: address!(isr_tlb_ipi),
+            program_ipi: address!(isr_program_ipi),
         }
     }
 
-    /// See the module documentation.
-    pub extern "sysv64" fn arch_init_descriptors() {
-        let tss = address!(tss64);
-        let gdtr_image = address!(gdtr);
-        let idtr_image = address!(idtr);
-        let idt = address!(IDT_TABLE);
-        // SAFETY: the BSP owns these resident tables before any of them is
-        // loaded; each write stays inside its resident table.
+    /// Load a global descriptor table, its segments for the kernel, and this task segment.
+    ///
+    /// # Safety
+    /// The table has the size and the kernel's segments of `gdt64`, and stays. The task segment
+    /// in it is not in use.
+    pub(in crate::cpu) unsafe fn load_tables(gdt: u64, task: u16) {
+        let mut register = [0u16; 5];
+        register[0] = crate::cpu::user_descriptors::GDT_BYTES - 1;
+        for (word, part) in register.iter_mut().skip(1).zip([gdt, gdt >> 16, gdt >> 32, gdt >> 48]) {
+            *word = part as u16;
+        }
+        // SAFETY: the caller's promise.
         unsafe {
-            (tss as *mut [u8; 104]).write_unaligned(super::tss(
-                address!(privilege_stack_top),
-                [address!(double_fault_stack_top), address!(nmi_stack_top), address!(machine_check_stack_top)],
-            ));
-            (address!(gdt_tss_descriptor) as *mut [u8; 16]).write_unaligned(tss_descriptor(tss));
-            ((gdtr_image + 2) as *mut u64).write_unaligned(address!(gdt64));
-            ((idtr_image + 2) as *mut u64).write_unaligned(idt);
-            build_idt(&mut *(idt as *mut [[u8; 16]; IDT_ENTRIES]), &stubs());
             core::arch::asm!(
                 "lgdt [{gdtr}]",
                 "push 0x08",
@@ -169,14 +172,31 @@ pub(crate) mod kernel {
                 "xor {scratch:e}, {scratch:e}",
                 "mov fs, {scratch:x}",
                 "mov gs, {scratch:x}",
-                "mov {scratch:e}, {tss}",
-                "ltr {scratch:x}",
-                "lidt [{idtr}]",
-                gdtr = in(reg) gdtr_image,
-                idtr = in(reg) idtr_image,
-                tss = const crate::cpu::user_descriptors::TSS_SELECTOR,
+                "ltr {task:x}",
+                gdtr = in(reg) register.as_ptr(),
+                task = in(reg) task,
                 scratch = out(reg) _,
             );
+        }
+    }
+
+    /// See the module documentation.
+    pub extern "sysv64" fn arch_init_descriptors() {
+        let tss = address!(tss64);
+        let idtr_image = address!(idtr);
+        let idt = address!(IDT_TABLE);
+        // SAFETY: the BSP owns these resident tables before any of them is
+        // loaded; each write stays inside its resident table.
+        unsafe {
+            (tss as *mut [u8; 104]).write_unaligned(super::tss(
+                address!(privilege_stack_top),
+                [address!(double_fault_stack_top), address!(nmi_stack_top), address!(machine_check_stack_top)],
+            ));
+            (address!(gdt_tss_descriptor) as *mut [u8; 16]).write_unaligned(tss_descriptor(tss));
+            ((idtr_image + 2) as *mut u64).write_unaligned(idt);
+            build_idt(&mut *(idt as *mut [[u8; 16]; IDT_ENTRIES]), &stubs());
+            load_tables(address!(gdt64), crate::cpu::user_descriptors::TSS_SELECTOR);
+            core::arch::asm!("lidt [{}]", in(reg) idtr_image, options(nostack, preserves_flags));
         }
     }
 }
@@ -197,6 +217,7 @@ mod tests {
             ap_timer: 0xFFFF_8000_0003_0100,
             user_syscall: 0xFFFF_8000_0004_0000,
             tlb_ipi: 0xFFFF_8000_0005_0000,
+            program_ipi: 0xFFFF_8000_0006_0000,
         }
     }
 
@@ -213,6 +234,7 @@ mod tests {
                 AP_TIMER_VECTOR => (stubs.ap_timer, 0, 0x8E),
                 USER_SYSCALL_VECTOR => (stubs.user_syscall, 0, USER_GATE_ATTR),
                 TLB_IPI_VECTOR => (stubs.tlb_ipi, 0, 0x8E),
+                PROGRAM_IPI_VECTOR => (stubs.program_ipi, 0, 0x8E),
                 _ => (stubs.default, 0, 0x8E),
             };
             let mut expected = gate(handler, ist);

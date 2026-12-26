@@ -102,12 +102,34 @@ mod kernel {
                 kernel_exception_dispatch(frame);
                 return frame;
             }
+            // The tick was already on its way when the processor went to sleep.
+            if crate::process::processors::kernel::is_running() {
+                crate::cpu::bsp_timer::kernel::acknowledge();
+                return frame;
+            }
         }
         let slot = address!(KERNEL_SCHEDULER_SWITCH_FRAME, *mut u64);
         // SAFETY: the BSP exclusively owns this switch slot.
         unsafe {
             kernel_timer_irq_dispatch(frame);
             resume_frame(frame, slot)
+        }
+    }
+
+    /// Another processor wants something of this one, which runs a program or sleeps.
+    ///
+    /// # Safety
+    /// Called with IF clear and a complete frame of the vector.
+    #[no_mangle]
+    pub unsafe extern "sysv64" fn program_ipi_return(frame: u64) {
+        // SAFETY: as for the timer. A processor that sleeps is on the kernel's page tables.
+        unsafe {
+            if core::ptr::addr_of!((*(frame as *const IrqFrame)).cs).read_volatile() & 3 == 3 {
+                crate::cpu::bsp_timer::kernel::acknowledge_user_tick();
+                kernel_exception_dispatch(frame);
+            } else {
+                crate::cpu::bsp_timer::kernel::acknowledge();
+            }
         }
     }
 
@@ -170,6 +192,16 @@ mod kernel {
         "mov rsp, rax",
         "jmp .Lirq_restore",
 
+        ".global isr_program_ipi",
+        "isr_program_ipi:",
+        "push 0", "push {program_ipi}",
+        "irq_save",
+        "mov r12, rsp",
+        "and rsp, -16",
+        "call program_ipi_return",
+        "mov rsp, r12",
+        "jmp .Lirq_restore",
+
         ".global isr_ap_timer_irq33",
         "isr_ap_timer_irq33:",
         "push 0", "push {ap_timer}",
@@ -196,6 +228,54 @@ mod kernel {
         "isr_common_end:",
         ".purgem irq_save",
 
+        // The entries of the processors after the first for `SYSCALL`, from 64-bit and 32-bit
+        // code, 64 bytes each. The number of the processor is part of the code, so that the
+        // entry finds its stack without any register.
+        r".irp number, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15",
+        ".balign 64",
+        r".if \number == 1",
+        ".global program_entries",
+        "program_entries:",
+        ".endif",
+        r"mov [rip + {processors} + \number * 128], rsp",
+        r"mov rsp, [rip + {processors} + \number * 128 + 8]",
+        "push {user_ds}",
+        r"push qword ptr [rip + {processors} + \number * 128]",
+        "push r11", "push {user_cs}", "push rcx",
+        "push 0", "push {syscall}",
+        "jmp isr_common",
+        ".balign 64",
+        r"mov [rip + {processors} + \number * 128], rsp",
+        r"mov rsp, [rip + {processors} + \number * 128 + 8]",
+        "push {user_ds}",
+        r"push qword ptr [rip + {processors} + \number * 128]",
+        "push r11", "push {user32_cs}", "push rcx",
+        "sub qword ptr [rsp], 2",
+        "push 0", "push {invalid_opcode}",
+        "jmp isr_common",
+        ".endr",
+
+        // Run programs on the stack that ends at RSI, until `leave_programs`. RDI is where to
+        // keep this stack's pointer.
+        ".global enter_programs",
+        "enter_programs:",
+        "push rbx", "push rbp", "push r12", "push r13", "push r14", "push r15",
+        "mov [rdi], rsp",
+        "lea rsp, [rsi - {frame}]",
+        "mov rdi, rsp",
+        "mov r12, rsp",
+        "and rsp, -16",
+        "call first_program_frame",
+        "mov rsp, r12",
+        "jmp .Lirq_restore",
+
+        // Return from `enter_programs`, whose stack pointer was kept at RDI.
+        ".global leave_programs",
+        "leave_programs:",
+        "mov rsp, [rdi]",
+        "pop r15", "pop r14", "pop r13", "pop r12", "pop rbp", "pop rbx",
+        "ret",
+
         // Isolated QEMU path. A non-canonical stack forces #SS and then
         // #DF via IST1 when the processor cannot push the #SS frame.
         ".global double_fault_test_trigger",
@@ -210,6 +290,9 @@ mod kernel {
         user32_cs = const user_descriptors::USER32_CS_SELECTOR,
         invalid_opcode = const 6,
         syscall = const bsp_descriptors::USER_SYSCALL_VECTOR,
+        program_ipi = const bsp_descriptors::PROGRAM_IPI_VECTOR,
+        processors = sym crate::process::processors::kernel::PROCESSORS,
+        frame = const core::mem::size_of::<IrqFrame>(),
         bsp_timer = const bsp_descriptors::BSP_TIMER_VECTOR,
         ap_timer = const bsp_descriptors::AP_TIMER_VECTOR,
     );

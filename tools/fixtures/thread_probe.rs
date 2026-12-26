@@ -110,6 +110,10 @@ const SETITIMER: u64 = 38;
 const OPENAT: u64 = 257;
 const O_DIRECTORY: u64 = 0x1_0000;
 
+const SCHED_SETAFFINITY: u64 = 203;
+const SCHED_GETAFFINITY: u64 = 204;
+const GETCPU: u64 = 309;
+
 const WAIT: u64 = 0;
 const WAKE: u64 = 1;
 const CMP_REQUEUE: u64 = 4;
@@ -2888,6 +2892,70 @@ fn check_namespaces() -> ! {
     exit(0)
 }
 
+/// Run the calling thread only on this processor.
+fn stay_on(processor: u32) {
+    let mask = 1u64 << processor;
+    require(call(SCHED_SETAFFINITY, [0, 8, &raw const mask as u64, 0, 0, 0]) == 0, 160);
+    let mut own = u32::MAX;
+    require(call(GETCPU, [&raw mut own as u64, 0, 0, 0, 0, 0]) == 0, 161);
+    // SAFETY: a valid local that the kernel has changed.
+    require(unsafe { (&raw const own).read_volatile() } == processor, 162);
+}
+
+/// Odd numbers are the other thread's turn.
+static TURN: AtomicU32 = AtomicU32::new(0);
+const TURNS: u32 = 20000;
+
+extern "sysv64" fn take_odd_turns() -> ! {
+    stay_on(1);
+    loop {
+        let turn = TURN.load(SeqCst);
+        if turn % 2 == 1 {
+            TURN.store(turn + 1, SeqCst);
+        }
+        core::hint::spin_loop();
+    }
+}
+
+/// Two threads that wait for each other without any system call. On one processor each
+/// answer would take a whole turn, and the alarm would end the program.
+fn check_at_the_same_time() -> ! {
+    call(ALARM, [60, 0, 0, 0, 0, 0]);
+    let mut mask = 0u64;
+    require(call(SCHED_GETAFFINITY, [0, 8, &raw mut mask as u64, 0, 0, 0]) == 8, 163);
+    // SAFETY: a valid local that the kernel has changed.
+    let processors = unsafe { (&raw const mask).read_volatile() }.count_ones();
+    require(processors >= 2, 164);
+    for processor in (0..processors).rev() {
+        stay_on(processor);
+    }
+    let other = start(0, take_odd_turns);
+    while TURN.load(SeqCst) < 2 * TURNS {
+        let turn = TURN.load(SeqCst);
+        if turn % 2 == 0 {
+            if turn % 1000 == 0 {
+                // Move the other one while it computes. It must keep its registers.
+                let mask = 1u64 << if turn % 2000 == 0 { processors - 1 } else { 1 };
+                require(call(SCHED_SETAFFINITY, [other, 8, &raw const mask as u64, 0, 0, 0]) == 0, 168);
+            }
+            TURN.store(turn + 1, SeqCst);
+        }
+        core::hint::spin_loop();
+    }
+    // A child gets a copy of memory that the other thread is using.
+    let child = call(FORK, [0; 6]);
+    if child == 0 {
+        exit(0);
+    }
+    let mut status = u32::MAX;
+    require(call(WAIT4, [child as u64, &raw mut status as u64, 0, 0, 0, 0]) == child, 165);
+    // SAFETY: as above.
+    require(unsafe { (&raw const status).read_volatile() } == 0, 166);
+    // The other thread still computes, on its processor.
+    call(EXIT_GROUP, [0; 6]);
+    exit(167)
+}
+
 extern "sysv64" fn run(stack: *const u64) -> ! {
     // SAFETY: the kernel puts the argument count and pointers here.
     let kind = unsafe {
@@ -2897,6 +2965,7 @@ extern "sysv64" fn run(stack: *const u64) -> ! {
     match kind {
         b'a' => check_all(),
         b't' => take_turns(),
+        b'P' => check_at_the_same_time(),
         b'm' => use_many_pipes(),
         b'w' => check_epoll(),
         b'n' => check_event_files(),

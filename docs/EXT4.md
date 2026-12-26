@@ -118,8 +118,8 @@ What is different or missing:
   nothing can be linked or moved into or out of it (`EXDEV`), as if it were a file system
   of its own. `statfs` and `st_dev` still show that of the disk (`ext4_memory.rs`).
 
-The rows and contents belong to the first processor, and system calls run one at a time,
-so nothing here needs locks. The disk's registers are only mapped in the kernel's page
+System calls run one at a time ([PROCESSORS.md](PROCESSORS.md)), so nothing here needs
+locks. Before the contents of a file that is mapped move to another place, the other processors pause. The disk's registers are only mapped in the kernel's page
 tables. A call copies the path first, switches, reads into memory of the kernel,
 switches back and only then writes to the program.
 

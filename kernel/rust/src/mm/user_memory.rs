@@ -1585,6 +1585,7 @@ pub mod kernel {
     use super::*;
     use crate::mm::allocator_claim::page_allocator_allocate;
     use crate::mm::allocator_mapping::page_allocator_mapping_resolve_direct_alias;
+    use crate::process::processors::kernel as processors;
     use core::arch::asm;
 
     /// 16 GiB, the memory of the target machine. Less is taken until a free range
@@ -1617,6 +1618,7 @@ pub mod kernel {
             unsafe { (self.alias(physical) as *const u64).read_volatile() }
         }
         fn write(&mut self, physical: u64, value: u64) {
+            processors::note(self.read(physical), value);
             // SAFETY: as for `read`; system calls run one at a time.
             unsafe { (self.alias(physical) as *mut u64).write_volatile(value) }
         }
@@ -1634,8 +1636,8 @@ pub mod kernel {
             }
         }
         fn flush(&mut self, virtual_address: u64) {
-            // SAFETY: drops one translation. Only this processor runs
-            // processes, so no other one can hold it.
+            // SAFETY: drops one translation. Processors with others were told
+            // when the entry changed.
             unsafe { asm!("invlpg [{}]", in(reg) virtual_address, options(nostack, preserves_flags)) }
         }
         fn flush_all(&mut self) {
@@ -1749,6 +1751,7 @@ pub mod kernel {
             if left == 0 {
                 return;
             }
+            processors::pause(root);
             with_current(|space| {
                 space.root = root;
                 space.move_borrowed(&old, new, &mut left);
@@ -1758,6 +1761,7 @@ pub mod kernel {
 
     /// `AddressSpace::show_contents` for the address space with this root.
     pub fn show_contents(root: u64, part: core::ops::Range<u64>, file: (u16, u64)) {
+        processors::pause(root);
         with_current(|space| {
             space.root = root;
             space.show_contents(part.start, part.end, file);
@@ -1766,6 +1770,7 @@ pub mod kernel {
 
     /// `AddressSpace::read_again` for the address space with this root.
     pub fn read_again(root: u64, part: core::ops::Range<u64>, file: (u16, u64)) {
+        processors::pause(root);
         with_current(|space| {
             space.root = root;
             space.read_again(part.start, part.end, file);
@@ -1844,6 +1849,7 @@ pub mod kernel {
 
     /// Store a word in another process's memory if the process could.
     pub fn write_word(root: u64, address: u64, value: u32) {
+        processors::pause(root);
         with_current(|space| {
             space.root = root;
             if address % 4 != 0 {
@@ -1982,6 +1988,21 @@ pub mod kernel {
         }
     }
 
+    /// Take the memory that the other processors need to run programs. Without it, only the
+    /// first one does.
+    ///
+    /// # Safety
+    /// As for `prepare`.
+    unsafe fn prepare_processors(allocator: u64, alias_context: u64) {
+        let frames = processors::MEMORY_BYTES / PAGE;
+        let Some(base) = reserve(allocator, frames) else { return };
+        // SAFETY: checks the new range against the caller's records.
+        let alias = unsafe { page_allocator_mapping_resolve_direct_alias(base, frames, alias_context) };
+        if alias != 0 {
+            processors::give_memory(alias);
+        }
+    }
+
     fn reserve(allocator: u64, frames: u64) -> Option<u64> {
         let mut base = 0u64;
         let flags: u64;
@@ -2022,6 +2043,7 @@ pub mod kernel {
             prepare_disk_cache(allocator, alias_context);
             prepare_disk_writer(allocator, alias_context);
             prepare_pipes(allocator, alias_context);
+            prepare_processors(allocator, alias_context);
         }
         let mut frames = LARGEST_POOL;
         while frames >= SMALLEST_POOL {

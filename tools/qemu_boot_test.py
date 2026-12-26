@@ -56,6 +56,8 @@ ELF64_USER_EXT4_READ_MARKER = "Project Rust: CPL3 ext4 open/read verified /hello
 ELF64_CPL3_READY_MARKER = "Project Rust: ELF64 CPL3 entry and vector-0x80 exit returned to the kernel root; status 42 verified"
 ELF64_USER_HELLO_READY_MARKER = "Project Rust: ELF64 user fixture wrote hello, read ext4 /hello.txt, and exited with status 42"
 # After the smoke, the kernel starts /init from the ext4 snapshot.
+PROGRAM_PROCESSORS_MARKER = f"Project Rust: processors for programs (hex): {QEMU_VCPU_COUNT:016X}"
+ONE_PROGRAM_PROCESSOR_MARKER = f"Project Rust: processors for programs (hex): {1:016X}"
 INIT_SKIPPED_MARKER = "Project Rust: init: no /init in the ext4 snapshot; skipped"
 INIT_EXITED_MARKER = "Project Rust: init: /init exited with status (hex):"
 INIT_FAILED_MARKER = "Project Rust: init: /init could not be started; status (hex):"
@@ -149,6 +151,13 @@ BOOT_PROGRESS_MARKERS = (
     "Project Rust: USB mouse is set up",
     "Project Rust: USB sound is set up",
     USB_DEVICES_MARKER,
+    "Project Rust: recoverable breakpoint exception preserved all GPRs, RSP, and DF/IF RFLAGS through IRETQ",
+    "Project Rust: software interrupt vector 32 frame, error-code, IF-clear, dispatch, duplicate-registration, and IRET smoke passed",
+    AP_TRAMPOLINE_READY_MARKER,
+    AP_TRAMPOLINE_ARRIVED_MARKER,
+    AP_SCHEDULER_READY_MARKER,
+    AP_SCHEDULER_IDLE_MARKER,
+    AP_INIT_COMPLETE_MARKER,
     ELF64_PLAN_READY_MARKER,
     ELF64_PAGE_PLAN_READY_MARKER,
     EXT4_NAMESPACE_PREFIX,
@@ -161,15 +170,9 @@ BOOT_PROGRESS_MARKERS = (
     ELF64_USER_EXT4_READ_MARKER,
     ELF64_CPL3_READY_MARKER,
     ELF64_USER_HELLO_READY_MARKER,
+    PROGRAM_PROCESSORS_MARKER,
     INIT_SKIPPED_MARKER,
-    "Project Rust: recoverable breakpoint exception preserved all GPRs, RSP, and DF/IF RFLAGS through IRETQ",
-    "Project Rust: software interrupt vector 32 frame, error-code, IF-clear, dispatch, duplicate-registration, and IRET smoke passed",
     "Project Rust: APIC timer ticks counted on serial for 1 s:",
-    AP_TRAMPOLINE_READY_MARKER,
-    AP_TRAMPOLINE_ARRIVED_MARKER,
-    AP_SCHEDULER_READY_MARKER,
-    AP_SCHEDULER_IDLE_MARKER,
-    AP_INIT_COMPLETE_MARKER,
     "Project Rust: BSP TLB IPI vector delivered, validated, and EOI completed",
     AP_ONLINE_MARKER,
     AP_REMOTE_TLB_MARKER,
@@ -593,7 +596,7 @@ def missing_boot_progress(output: str, microphone: bool = False) -> tuple[str, .
     for marker in BOOT_PROGRESS_MARKERS:
         if microphone and marker == USB_DEVICES_MARKER:
             marker = USB_DEVICES_WITH_MICROPHONE_MARKER
-        accepted = (marker, *EXCEPTION_BOOT_PROGRESS_ALTERNATES.get(marker, ()))
+        accepted = _accepted_markers(marker, output)
         matches = [
             (position, actual)
             for actual in accepted
@@ -639,12 +642,20 @@ EXCEPTION_BOOT_PROGRESS_ALTERNATES = {
     AP_LOCAL_SCHEDULER_MARKER: (AP_LOCAL_SCHEDULER_SKIPPED_MARKER,),
 }
 
+def _accepted_markers(marker: str, output: str) -> tuple[str, ...]:
+    """The lines that may stand in this marker's place."""
+    if marker == PROGRAM_PROCESSORS_MARKER and AP_ONLINE_SKIPPED_MARKER in output:
+        # The computer has one processor, and that one must run the programs.
+        return (ONE_PROGRAM_PROCESSOR_MARKER,)
+    return (marker, *EXCEPTION_BOOT_PROGRESS_ALTERNATES.get(marker, ()))
+
+
 def missing_exception_boot_progress(output: str) -> tuple[str, ...]:
     """Validate ordered startup and the nonzero timer count for fault-test readiness."""
     cursor = 0
     missing = []
     for marker in BOOT_PROGRESS_MARKERS:
-        accepted = (marker, *EXCEPTION_BOOT_PROGRESS_ALTERNATES.get(marker, ()))
+        accepted = _accepted_markers(marker, output)
         matches = [
             (position, actual)
             for actual in accepted

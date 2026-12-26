@@ -118,6 +118,11 @@ fn reserved_id(slot: u32) -> u32 {
     field!(records.wrapping_add(slot as usize), apic_id)
 }
 
+/// The APIC IDs of the launched processors.
+pub(crate) fn launched_ids() -> impl Iterator<Item = u32> {
+    (0..launched()).map(reserved_id)
+}
+
 /// The per-processor record of a launched processor.
 fn local(slot: u32) -> Option<*mut ApCpuLocal> {
     let requests = address!(ap_startup_resource_requests, *const Request);
@@ -166,8 +171,16 @@ fn self_interrupt_works() -> bool {
 /// Ask one processor to come online, and check the count and its identity.
 fn admit(slot: u32) -> bool {
     let Some(record) = local(slot) else { return false };
-    // SAFETY: the resident record's owner polls this flag word.
+    // The programs have run on page tables of their own since the launch, and each
+    // change of them has a new number.
+    let roots = field!(inventory(), root_set) as *const PagingRootSetInfo;
+    if roots.is_null() {
+        return false;
+    }
+    let generation = field!(roots, generation);
+    // SAFETY: the resident record's owner polls the flag word and reads the number after it.
     unsafe {
+        addr_of_mut!((*record).root_generation).write_volatile(generation);
         addr_of_mut!((*record).scheduler_flags).write_volatile(FLAG_OFFLINE | FLAG_ADMIT_REQUEST);
     }
     fence(SeqCst);

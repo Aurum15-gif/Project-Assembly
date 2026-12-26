@@ -84,6 +84,9 @@ test $? -eq 139 || exit 53
 /tests/thread all
 code=$?
 test $code -eq 0 || { echo "thread check $code failed"; exit 56; }
+/tests/thread Processors
+code=$?
+test $code -eq 0 || { echo "check $code of threads at the same time failed"; exit 164; }
 /tests/thread end
 test $? -eq 9 || exit 57
 /tests/thread program

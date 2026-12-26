@@ -80,9 +80,9 @@ cleared memory must fit in 8 MiB.
 5. The boot screen is drawn, after its address, size and format were checked.
 6. The kernel switches to its own page tables.
 7. The disk, USB and the network start.
-8. A small built-in program checks the way into user mode and back. Then `/init` runs
-   ([PROGRAMS.md](PROGRAMS.md)).
-9. After `/init` has ended, the timer is checked, the other processors start and the
+8. The other processors start and wait. A small built-in program checks the way into user mode
+   and back. Then `/init` runs ([PROGRAMS.md](PROGRAMS.md)), and all processors run programs.
+9. After `/init` has ended, the timer is checked, the other processors report themselves online and the
    kernel threads run ([PROCESSORS.md](PROCESSORS.md)). An installed system never gets
    this far, because its `/init` does not end.
 

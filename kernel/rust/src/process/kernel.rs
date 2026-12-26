@@ -1,6 +1,7 @@
 //! Processes on the real machine: their registers, memory and variables.
 
 use super::load::{Load, PERIOD};
+use super::processors::kernel as processors;
 use super::fault::{self, Fault, SIGSEGV};
 use super::narrow_frame::{self, Delivery};
 use super::segments::{kernel as segment_registers, Segments};
@@ -53,7 +54,6 @@ static mut TABLE: Table = Table::EMPTY;
 static mut REQUEST: Request = Request::None;
 /// What the call in progress waits for, if it is made again.
 static mut AWAITED: Awaited = Awaited::Anything;
-static mut TURN_START: u64 = 0;
 static mut LOAD: Load = Load::NONE;
 /// When the wait of the call in progress ends; zero if it has not waited.
 #[link_section = ".bss.thread_state"]
@@ -76,7 +76,7 @@ static mut DISK_ATTEMPTS: u32 = 0;
 
 /// The root the first process was loaded into. The paging code knows only this
 /// one, so it stays until the first process ends.
-fn first_root() -> u64 {
+pub(super) fn first_root() -> u64 {
     use crate::elf64::process_map::kernel::kernel_elf64_process_state;
     // SAFETY: the loader filled in this record before any process ran.
     unsafe {
@@ -202,18 +202,25 @@ pub fn time() -> u64 {
 
 /// The processor time that the running thread and its process have used.
 pub fn used_time() -> (u64, u64) {
-    // SAFETY: only `go_on` changes the word.
-    let turn = time().wrapping_sub(unsafe { (address!(TURN_START, *const u64)).read() });
-    let (own, all) = table().used_time();
-    (own + turn, all + turn)
+    let table = table();
+    let (own, all) = table.used_time();
+    let pid = table.current().pid;
+    (own + time().wrapping_sub(processors::turn_start()),
+        all + processors::running_time(table, |thread| thread.pid == pid))
 }
 
 /// The processor time of a thread of the running process or of any process, now.
 pub fn time_used_by(number: u32, is_thread: bool) -> Option<u64> {
-    let (used, is_running) = table().time_used_by(number, is_thread)?;
-    // SAFETY: as above.
-    let start = unsafe { (address!(TURN_START, *const u64)).read() };
-    Some(if is_running { used + time().wrapping_sub(start) } else { used })
+    let table = table();
+    let own = table.current();
+    let used = table.time_used_by(number, is_thread)?;
+    Some(used + if is_thread {
+        let number = if number == 0 { own.thread } else { number };
+        processors::running_time(table, |thread| thread.thread == number)
+    } else {
+        let pid = if number == 0 || number == own.thread { own.pid } else { number };
+        processors::running_time(table, |thread| thread.pid == pid)
+    })
 }
 
 /// The processor time of the children that the running process has waited for.
@@ -227,10 +234,20 @@ pub fn average_load() -> ([u32; 3], (u64, u64, u32)) {
     (unsafe { (address!(LOAD, *const Load)).read() }.averages, table().numbers())
 }
 
-/// The processor time that all threads together have used.
-pub fn busy_time() -> u64 {
-    // SAFETY: as above.
-    table().busy + time().wrapping_sub(unsafe { (address!(TURN_START, *const u64)).read() })
+/// The processor time that the threads on this processor have used.
+pub fn busy_time(processor: usize) -> u64 {
+    let table = table();
+    table.busy.get(processor).copied().unwrap_or(0)
+        + processors::running_time(table, |thread| usize::from(thread.on) == processor + 1)
+}
+
+/// Somebody has said on which processors a thread may run.
+pub fn obey_exclusions() {
+    let table = table();
+    processors::call_excluded(table);
+    if table.must_go() {
+        request(Request::Yield);
+    }
 }
 
 /// The variables that belong to the running thread.
@@ -348,27 +365,80 @@ fn save(process: &Process, frame: &IrqFrame, bases: Bases) {
     registers.bases = bases;
     save_floating_point(&mut registers.floating_point);
     save_variables(process);
+    save_thread_variables(process);
+}
+
+/// Save the variables of the running thread.
+fn save_thread_variables(thread: &Process) {
+    let copy = memory::alias(thread.registers) + core::mem::offset_of!(Registers, variables) as u64;
     let (own, length) = thread_variables();
     // SAFETY: as in `save_variables`.
-    unsafe { core::ptr::copy_nonoverlapping(own, registers.variables.as_mut_ptr(), length) };
+    unsafe { core::ptr::copy_nonoverlapping(own, copy as *mut u8, length) };
+}
+
+fn load_variables(process: &Process) {
+    let copy = memory::alias(process.variables) as *const u8;
+    let (start, length) = variables();
+    // SAFETY: as in `save_variables`, which filled the frame.
+    unsafe { core::ptr::copy_nonoverlapping(copy, start, length) };
+}
+
+fn load_thread_variables(thread: &Process) {
+    let copy = memory::alias(thread.registers) + core::mem::offset_of!(Registers, variables) as u64;
+    let (own, length) = thread_variables();
+    // SAFETY: as above.
+    unsafe { core::ptr::copy_nonoverlapping(copy as *const u8, own, length) };
+}
+
+/// Whether the variables are those of `Table::current`. Only after its end they are not.
+static IS_LOADED: AtomicBool = AtomicBool::new(false);
+
+fn is_loaded() -> &'static AtomicBool {
+    // SAFETY: a flag that is only used atomically.
+    unsafe { &*address!(IS_LOADED, *const AtomicBool) }
+}
+
+/// Copy the variables of the running thread, and those of its process unless `next` is
+/// about the same one, to where others look for them.
+fn put_variables(table: &mut Table, next: Option<&Process>) {
+    if !is_loaded().load(Ordering::Relaxed) {
+        return;
+    }
+    publish(table);
+    let own = table.current();
+    save_thread_variables(&own);
+    if next.is_none_or(|next| next.pid != own.pid) {
+        save_variables(&own);
+    }
+}
+
+/// The thread at this place, which this processor runs, uses the kernel now. Another one may
+/// have used it before.
+pub(super) fn take_variables(table: &mut Table, place: usize) {
+    let was_loaded = is_loaded().load(Ordering::Relaxed);
+    if was_loaded && table.place() == place {
+        return;
+    }
+    let Some(next) = table.entry(place) else { return };
+    let before = table.current();
+    put_variables(table, Some(&next));
+    if !was_loaded || before.pid != next.pid {
+        load_variables(&next);
+    }
+    load_thread_variables(&next);
+    table.take_over(place);
+    is_loaded().store(true, Ordering::Relaxed);
 }
 
 fn load(process: &Process, frame: &mut IrqFrame) {
-    // SAFETY: as for `save`, which filled both frames.
-    let (registers, copy) = unsafe {
-        (&*(memory::alias(process.registers) as *const Registers),
-            memory::alias(process.variables) as *const u8)
-    };
+    // SAFETY: as for `save`, which filled the frame.
+    let registers = unsafe { &*(memory::alias(process.registers) as *const Registers) };
     *frame = registers.frame;
     write_bases(registers.bases);
     load_floating_point(&registers.floating_point);
-    let (start, length) = variables();
-    let (own, own_length) = thread_variables();
-    // SAFETY: the same ranges and lengths as in `save`.
-    unsafe {
-        core::ptr::copy_nonoverlapping(copy, start, length);
-        core::ptr::copy_nonoverlapping(registers.variables.as_ptr(), own, own_length);
-    }
+    load_variables(process);
+    load_thread_variables(process);
+    is_loaded().store(true, Ordering::Relaxed);
     // SAFETY: a live process's root, which maps the kernel like every other.
     unsafe { memory::set_root(process.root) };
 }
@@ -386,6 +456,7 @@ pub fn reset() {
     semaphores::reset();
     shared_segments::reset();
     request(Request::None);
+    is_loaded().store(true, Ordering::Relaxed);
     write_bases(Bases { gs: 0, segments: Segments::new(false), ..read_bases() });
 }
 
@@ -1054,9 +1125,7 @@ pub fn finish_call(frame: &mut IrqFrame, number: u64, ended: bool) -> Next {
         signal_state::restore_mask();
         table.changes = table.changes.wrapping_add(1);
     }
-    // SAFETY: only this function uses the word.
-    let started = unsafe { (address!(TURN_START, *const u64)).read() };
-    let may_go_on = matches!(wanted, Request::None) && time().wrapping_sub(started) < TURN;
+    let may_go_on = matches!(wanted, Request::None) && time().wrapping_sub(processors::turn_start()) < TURN;
     go_on(table, frame, fate, may_go_on)
 }
 
@@ -1065,11 +1134,11 @@ pub fn finish_call(frame: &mut IrqFrame, number: u64, ended: bool) -> Next {
 /// waited can go on.
 pub fn end_turn(frame: &mut IrqFrame) -> Next {
     rseq::leave_sequence(frame);
-    // SAFETY: only `go_on` changes the word.
-    let started = unsafe { (address!(TURN_START, *const u64)).read() };
-    look_around();
+    if !processors::is_looked_after() {
+        look_around();
+    }
     let now = time();
-    let may_go_on = now.wrapping_sub(started) < TURN && !table().has_one_before(now);
+    let may_go_on = now.wrapping_sub(processors::turn_start()) < TURN && !table().has_one_before(now);
     go_on(table(), frame, Ok(State::Ready), may_go_on)
 }
 
@@ -1190,23 +1259,19 @@ fn go_on(
                 fate = Err(End { status: signal, alone: false });
             }
         }
+        may_go_on &= !table.must_go();
         let running = table.current();
-        let parked = fate.is_ok();
         if !(may_go_on && matches!(fate, Ok(State::Ready))) {
-            // SAFETY: only this function changes the word.
-            let started = unsafe { (address!(TURN_START, *const u64)).read() };
             let now = time();
-            table.charge(now.wrapping_sub(started), now);
+            table.charge(now.wrapping_sub(processors::turn_start()), now);
         }
         match fate {
             Err(End { status, alone: true }) if table.has_other_threads() => {
                 // The other threads find what this one has changed.
-                if let Some(process) = table.current_mut() {
-                    publish(process);
-                }
-                table.publish();
+                publish(table);
                 save_variables(&running);
                 threads::end_one(table, &running, status);
+                is_loaded().store(false, Ordering::Relaxed);
             }
             Err(_) if running.pid == INIT => {
                 end_all(table);
@@ -1216,63 +1281,120 @@ fn go_on(
                 // A leader that ended earlier has left the status.
                 let status = table.leader_status().filter(|_| alone).unwrap_or(status);
                 end(table, &running, status);
+                is_loaded().store(false, Ordering::Relaxed);
             }
             Ok(State::Ready) if may_go_on => return Next::Return,
             Ok(state) => {
-                if let Some(process) = table.current_mut() {
-                    process.state = state;
-                    publish(process);
-                }
+                table.current_mut().into_iter().for_each(|process| process.state = state);
+                publish(table);
                 if let State::Lock(_, owner, _) = state {
                     table.lend(owner);
                 }
-                table.publish();
             }
         }
-
-        // SAFETY: as below.
-        unsafe { save_in_background(time(), false) };
-        let before = loop {
-            look_around();
-            send_kernel_signals(table);
-            if let Some(before) = table.switch(time()) {
-                break before;
-            }
-            // SAFETY: no system call is in progress, and a living process's
-            // page tables are active.
-            unsafe { save_in_background(time(), true) };
-            core::hint::spin_loop();
-        };
-        // SAFETY: as above.
-        unsafe { (address!(TURN_START, *mut u64)).write(time()) };
+        let before = choose(table, frame, fate.is_ok());
+        match state_after(before, frame) {
+            Some(state) => fate = Ok(state),
+            None => return Next::Call,
+        }
         may_go_on = true;
-        let next = table.current();
-        if next.thread != running.thread || !parked {
-            if parked {
-                save(&running, frame, read_bases());
-            }
-            load(&next, frame);
-        }
-        if matches!(before, State::Retry(..) | State::Arrived(true)) {
-            return Next::Call;
-        }
-        fate = Ok(match before {
-            State::Woken(place) => {
-                frame.rax = place.into();
-                State::Ready
-            }
-            State::Arrived(_) => State::Ready,
-            State::Futex(_, _, until) | State::Futexes(_, _, until) | State::Lock(_, _, until) if time() >= until => {
-                frame.rax = ETIMEDOUT as u64;
-                State::Ready
-            }
-            before => before,
-        });
     }
 }
 
+/// Another processor has taken the running thread away from this one. Choose another.
+pub fn run_other(frame: &mut IrqFrame) -> Next {
+    let table = table();
+    let before = choose(table, frame, false);
+    match state_after(before, frame) {
+        Some(state) => go_on(table, frame, Ok(state), true),
+        None => Next::Call,
+    }
+}
+
+/// Wait for a thread that can go on here, and make it the running one. `is_parked` says that
+/// the one that ran until now goes on later, with `frame`. Returns the state that the
+/// new one was in.
+fn choose(table: &mut Table, frame: &mut IrqFrame, is_parked: bool) -> State {
+    // SAFETY: as below.
+    unsafe { save_in_background(time(), false) };
+    let running = table.current();
+    let mut must_save = is_parked;
+    let mut began = time();
+    let (last, before) = loop {
+        look_around();
+        send_kernel_signals(table);
+        if !must_save && is_loaded().load(Ordering::Relaxed) {
+            // It belongs to another processor, or was saved, and somebody may look for it.
+            publish(table);
+        }
+        let last = table.current();
+        if let Some(before) = table.switch(time()) {
+            break (last, before);
+        }
+        // SAFETY: no system call is in progress, and a living process's
+        // page tables are active.
+        unsafe { save_in_background(time(), !processors::others_run()) };
+        if processors::active() == 1 || must_save && !prepare_to_switch(table) {
+            core::hint::spin_loop();
+            continue;
+        }
+        if must_save {
+            save(&table.current(), frame, read_bases());
+            table.park();
+            must_save = false;
+        }
+        processors::rest(began);
+        began = time();
+    };
+    processors::stop_looking();
+    processors::start_turn();
+    let next = table.current();
+    if !must_save || next.thread != running.thread {
+        if must_save {
+            save(&running, frame, read_bases());
+        } else if is_loaded().load(Ordering::Relaxed) {
+            save_thread_variables(&last);
+            save_variables(&last);
+        }
+        load(&next, frame);
+        let place = processors::current() as u8 + 1;
+        if next.last_on != place {
+            table.current_mut().into_iter().for_each(|thread| thread.last_on = place);
+            rseq::tell_processor();
+        }
+    }
+    before
+}
+
+/// How the thread that was in this state goes on now, or `None` if it makes its call again.
+fn state_after(before: State, frame: &mut IrqFrame) -> Option<State> {
+    Some(match before {
+        State::Retry(..) | State::Arrived(true) => return None,
+        State::Woken(place) => {
+            frame.rax = place.into();
+            State::Ready
+        }
+        State::Arrived(_) => State::Ready,
+        State::Futex(_, _, until) | State::Futexes(_, _, until) | State::Lock(_, _, until) if time() >= until => {
+            frame.rax = ETIMEDOUT as u64;
+            State::Ready
+        }
+        before => before,
+    })
+}
+
 /// Copy what others need to know about the running process into the table.
-fn publish(process: &mut Process) {
+fn publish(table: &mut Table) {
+    let Some(process) = table.current_mut() else { return };
+    let before = process.common();
+    describe(process);
+    if process.common() != before {
+        table.publish();
+    }
+}
+
+/// Note in this entry what the variables say about the running process.
+fn describe(process: &mut Process) {
     // SAFETY: the running process's own word.
     process.directory = unsafe { (address!(kernel_user_cwd_node, *const u64)).read() };
     // SAFETY: as above.
@@ -1618,6 +1740,7 @@ fn restore_floating_point(area: &mut FloatingPoint, source: u64) -> bool {
 /// The first process has ended: free the memory of all processes. Its own
 /// address space and the shared files are cleared before the next one starts.
 fn end_all(table: &mut Table) {
+    processors::end_all(table);
     // SAFETY: the first root is live until the next program is loaded, and
     // the way back to the loader needs it.
     unsafe { memory::set_root(first_root()) };
@@ -1777,10 +1900,8 @@ pub fn create(frame: &IrqFrame) -> i64 {
     }
 
     let borrowed = flags & CLONE_VM != 0;
-    if let Some(process) = table.current_mut() {
-        // A new process does not get the number of a directory in use.
-        publish(process);
-    }
+    // A new process does not get the number of a directory in use.
+    publish(table);
     let own = table.current();
     let mut child = Process { pid: if thread { own.pid } else { 0 }, ..Process::NONE };
     child.registers = memory::zero_frame();
@@ -1799,7 +1920,7 @@ pub fn create(frame: &IrqFrame) -> i64 {
             }
             child.root = root;
             child.exit_signal = if !thread && flags & CLONE_SIGNAL <= 64 { (flags & CLONE_SIGNAL) as u32 } else { 0 };
-            publish(&mut child);
+            describe(&mut child);
             child.namespaces = child_namespaces;
             table.add_child(child)
         }
