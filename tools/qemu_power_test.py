@@ -106,8 +106,12 @@ def install(args: argparse.Namespace, directory: Path, system: Path) -> tuple[st
     # The kernel reads this file at the start.
     (files / "hello.txt").write_bytes(b"Hello from the Project Rust ext4 test image.\n")
     shutil.copytree(esp, stick / "esp")
+    image = stick / "esp/EFI/PROJECT/DISK.IMG"
     subprocess.run(["mkfs.ext4", "-q", "-F", "-b", "4096", "-E", "root_owner=0:0", "-d", str(files),
-                    str(stick / "esp/EFI/PROJECT/DISK.IMG"), "64M"], check=True, capture_output=True)
+                    str(image), "64M"], check=True, capture_output=True)
+    # The files belong to whoever runs this test, but the kernel's first program expects root's.
+    for field in ("uid", "gid"):
+        debugfs(image, "-w", "-R", f"set_inode_field /hello.txt {field} 0")
     with disk.open("wb") as stream:
         # What another system has left.
         stream.write(b"\xff" * (4 << 20))
