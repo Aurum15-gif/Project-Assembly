@@ -3,6 +3,7 @@
 
 use super::memory::{copy_of, Progress};
 use super::*;
+use crate::bus::partitions;
 use crate::fs::ext4_extents::{read_cached_block, InodeReader};
 use crate::fs::ext4_superblock;
 use crate::pci_info::PciNvmeInfo;
@@ -576,7 +577,7 @@ fn say_hex(value: u64) {
 
 /// Run one of the first commands on I/O queue 1.
 fn transfer(bar: u64, index: u32, cid: u16, request: Request) -> Option<()> {
-    let command = request.command(cid)?;
+    let command = queue().command(request, cid)?;
     start::first_pass(&mut Device::io(bar), IO_SQ, index, command, POLL_LIMIT).then_some(())
 }
 
@@ -624,17 +625,26 @@ fn start_controller(bar: u64) -> Option<u64> {
     Some(sectors)
 }
 
-/// Check queue 1 with four transfers. Leaves the superblock in the data page. A disk without
-/// one belongs to something else, and nothing is written to it.
-fn check_transfers(bar: u64) -> Option<()> {
+/// Check queue 1 with four transfers. Leaves the superblock in the data page, and returns how
+/// many sectors the file system can have: those of its partition, or of a disk without any. A disk
+/// without a superblock there belongs to something else, and nothing is written to it.
+fn check_transfers(bar: u64, disk_sectors: u64) -> Option<u64> {
     // SAFETY: these are only the addresses of the resident pages.
     let (identify, data) = unsafe { (addr_of_mut!(DMA.identify), addr_of_mut!(DMA.data)) };
     let read = |lba, nlb| Request { op: Operation::Read, page: data as u64, lba, nlb };
-    transfer(bar, 0, 4, read(0, 0))?;
+    transfer(bar, 0, 4, read(0, 7))?;
     say!("Project Rust: NVMe read LBA 0 of namespace 1: ");
     // SAFETY: the transfer into this page has completed.
     say_bytes(unsafe { &*data }.get(..32)?);
     say!("\r\n");
+    let mut sectors = disk_sectors;
+    // SAFETY: as above.
+    if let Some(partition) = partitions::find(unsafe { &*data }, disk_sectors) {
+        say!("Project Rust: the disk has a partition for the system; first sector (hex): ");
+        say_hex(partition.first);
+        queue().first_sector = partition.first;
+        sectors = partition.sectors;
+    }
 
     // SAFETY: no transfer uses this page between two commands. A read that moves no data
     // must not look correct.
@@ -642,7 +652,7 @@ fn check_transfers(bar: u64) -> Option<()> {
     transfer(bar, 1, 5, read(SUPERBLOCK_SECTOR, 1))?;
     // SAFETY: the transfer into this page has completed.
     if unsafe { &*data }.first_chunk().and_then(ext4_superblock::block_size).is_none() {
-        return Some(());
+        return Some(sectors);
     }
 
     // SAFETY: as above.
@@ -659,7 +669,7 @@ fn check_transfers(bar: u64) -> Option<()> {
         return None;
     }
     say!("Project Rust: NVMe wrote LBA 1 and read it back identical\r\n");
-    Some(())
+    Some(sectors)
 }
 
 /// Check the filesystem with one small file: read it, then overwrite it.
@@ -702,8 +712,8 @@ fn check_filesystem(sectors: u64) {
 }
 
 fn check_disk(bar: u64, sectors: u64) {
-    match check_transfers(bar) {
-        Some(()) => check_filesystem(sectors),
+    match check_transfers(bar, sectors) {
+        Some(sectors) => check_filesystem(sectors),
         None => say!("Project Rust: NVMe transfers failed\r\n"),
     }
 }

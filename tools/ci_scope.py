@@ -16,7 +16,7 @@ import sys
 CHECKS = ("host", "boot")
 
 # Paths whose change can alter what the QEMU boot tests observe.
-BOOT_PREFIXES = ("kernel/", "boot/", "drivers/", ".github/workflows/")
+BOOT_PREFIXES = ("kernel/", "boot/", "drivers/", "installer/", ".github/workflows/")
 BOOT_FILES = {
     "build.sh", "Makefile", "tools/elf_images.py",
     "tools/fixtures/fault_probe.rs", "tools/fixtures/sound_probe.rs", "tools/fixtures/thread_probe.rs", "tools/fixtures/narrow_program.rs",

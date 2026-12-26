@@ -103,6 +103,7 @@ step 'Show them again' /bin/vulkan show
 unset LD_PRELOAD
 step 'Ask the card once more' /bin/nvidia-smi --format=csv,noheader --query-gpu=name,memory.used,temperature.gpu,clocks.gr
 echo
+echo "Programs run on $(/bin/busybox grep -c '^processor' /proc/cpuinfo) processors."
 echo '== FINISHED. Please take a photo of the whole screen, then hold the power button to turn off.'
 while :; do /bin/busybox sleep 1000; done
 SCRIPT
