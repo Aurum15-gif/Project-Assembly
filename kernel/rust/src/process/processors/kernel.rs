@@ -119,7 +119,7 @@ fn interrupt(processors: impl Iterator<Item = &'static Processor>) {
     let root = memory::current_root();
     let mut is_away = false;
     for processor in processors {
-        if !is_away {
+        if !is_away && crate::cpu::bsp_timer::kernel::needs_registers() {
             // The registers for it may only be there.
             // SAFETY: the kernel's own page tables.
             unsafe { load_root(kernel_root()) };

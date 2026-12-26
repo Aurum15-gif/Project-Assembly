@@ -99,6 +99,11 @@ pub(crate) unsafe fn stop_user_turns() {
     stop_turns(&mut Kernel, probe_status(), mode, base, mapped);
 }
 
+/// Whether the local APIC is used through registers in memory.
+pub(crate) fn needs_registers() -> bool {
+    local_apic().0 != MODE_X2APIC
+}
+
 /// Acknowledge a tick that interrupted a user program. The registers of an
 /// xAPIC are mapped only in the kernel's own page tables.
 ///
@@ -108,6 +113,10 @@ pub(in crate::cpu) unsafe fn acknowledge_user_tick() {
     use crate::elf64::process_map::ProcessState;
     use crate::elf64::process_map::kernel::kernel_elf64_process_state;
     let record = Kernel.record_address();
+    if !needs_registers() {
+        // SAFETY: the published record.
+        return unsafe { tlb_ipi_eoi(record, &mut Kernel) };
+    }
     let state = address!(kernel_elf64_process_state, *const ProcessState);
     // SAFETY: a program was running, so the loader has filled in the kernel's
     // root, which maps this code, its stack and its data at the same

@@ -1,0 +1,42 @@
+name: Measure variants (temporary)
+on:
+  pull_request:
+concurrency:
+  group: measure-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  measure:
+    name: "nap ${{ matrix.nap }}, x2apic ${{ matrix.x2 }}, processors ${{ matrix.smp }}"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {nap: 0, x2: false, smp: 4}
+          - {nap: 1, x2: false, smp: 4}
+          - {nap: 0, x2: true, smp: 4}
+          - {nap: 1, x2: true, smp: 4}
+          - {nap: 0, x2: false, smp: 3}
+          - {nap: 0, x2: true, smp: 3}
+          - {nap: 0, x2: false, smp: 2}
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          if [[ "${{ matrix.nap }}" == 0 ]]; then sed -i 's/const AWAKE: u64 = 1 << 18/const AWAKE: u64 = 0/' kernel/rust/src/process/processors/kernel.rs; fi
+          sed -i 's/USE_X2APIC: bool = false/USE_X2APIC: bool = ${{ matrix.x2 }}/' kernel/rust/src/cpu/apic_local.rs
+          sed -i 's/^QEMU_VCPU_COUNT = 4/QEMU_VCPU_COUNT = ${{ matrix.smp }}/' tools/qemu_boot_test.py
+          git diff | grep '^[+-]' || true
+          lscpu | grep -E 'Model name|^CPU\(s\)|Thread'
+      - run: sudo env APT_ACQUIRE_TIMEOUT=30 BOOTSTRAP_INCLUDE_GRAPHICS=1 tools/bootstrap_toolchain.sh --apply
+      - run: tools/install_rust_toolchain.sh
+      - run: make native-build windows-probe
+      - uses: actions/cache/restore@v4
+        with:
+          path: .debian-fixture/nvme-ext4-debian.img
+          key: debian-image-${{ hashFiles('tools/make_debian_ext4_fixture.sh') }}
+          fail-on-cache-miss: true
+      - run: sudo chmod 666 /dev/kvm
+      - run: python3 tools/qemu_debian_test.py --image .debian-fixture/nvme-ext4-debian.img --timeout 180
