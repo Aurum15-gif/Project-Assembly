@@ -10,12 +10,15 @@ done
 CARGO_FILES="${CARGO_HOME:-$HOME/.cargo}"
 RUSTUP_FILES="${RUSTUP_HOME:-$HOME/.rustup}"
 docker run --rm -v "$ROOT:/source" -v "$CARGO_FILES:/cargo" -v "$RUSTUP_FILES:/rustup:ro" -w /source/desktop \
-    -e CARGO_HOME=/cargo -e RUSTUP_HOME=/rustup debian:bookworm bash -ec '
+    -e CARGO_HOME=/cargo -e RUSTUP_HOME=/rustup -e OWNER="$(id -u):$(id -g)" debian:bookworm bash -ec '
     apt-get -o Acquire::Retries=3 update -q
     DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -qy --no-install-recommends \
         ca-certificates gcc libc6-dev pkg-config libxkbcommon-dev libpixman-1-dev fonts-inter xwayland > /dev/null
-    export PATH=/cargo/bin:$PATH
-    cargo test --release --locked
-    cargo build --release --locked
+    # The new files belong to who runs this.
+    export PATH=/cargo/bin:$PATH HOME=/tmp
+    setpriv --reuid="${OWNER%:*}" --regid="${OWNER#*:}" --clear-groups bash -ec "
+        cargo test --release --locked
+        cargo build --release --locked
+    "
 '
 ls -l "$ROOT/desktop/target/release/project-rust-desktop"
