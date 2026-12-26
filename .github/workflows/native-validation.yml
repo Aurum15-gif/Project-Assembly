@@ -90,13 +90,19 @@ jobs:
         if: steps.scope.outputs.host == 'true'
         run: tools/install_rust_toolchain.sh
 
+      - name: Install what the desktop is made with
+        if: steps.scope.outputs.host == 'true'
+        run: |
+          sudo apt-get -o Acquire::http::Timeout=30 -o Acquire::Retries=3 install -y --no-install-recommends \
+            libxkbcommon-dev libpixman-1-dev fonts-inter
+
       - name: Run bounded host validation groups in parallel
         if: steps.scope.outputs.host == 'true'
         shell: bash
         run: |
           log_dir="$RUNNER_TEMP/host-validation"
           mkdir -p "$log_dir"
-          groups=(check-audit check-boot check-build-transaction)
+          groups=(check-audit check-boot check-desktop check-build-transaction)
           pids=()
           for group in "${groups[@]}"; do
             make "$group" > "$log_dir/$group.log" 2>&1 &

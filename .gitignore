@@ -13,3 +13,4 @@ __pycache__/
 .lake/
 .nvidia-driver/
 .nvidia-programs/
+desktop/target/

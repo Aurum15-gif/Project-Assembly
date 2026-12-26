@@ -1,0 +1,21 @@
+[package]
+name = "project-rust-desktop"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "desktop"
+
+[dependencies]
+fontdue = "0.9"
+libc = "0.2"
+png = "0.17"
+smithay = { version = "0.7", default-features = false, features = ["desktop", "wayland_frontend", "renderer_pixman"] }
+
+[dev-dependencies]
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
+
+[profile.release]
+lto = "thin"
