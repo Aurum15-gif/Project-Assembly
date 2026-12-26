@@ -48,8 +48,27 @@ card draw a picture with NVIDIA's Vulkan library (`tools/fixtures/vulkan_probe.r
 FAT32 stick. Secure Boot has to be off, because the loader is not signed.
 
 Without the file the kernel uses the computer's disk. It writes to it only after it has found an ext4 file
-system that fills the whole disk, so a disk of another system stays as it is. `tools/qemu_ext4_test.py` compares such a
+system that is its own, so a disk of another system stays as it is. `tools/qemu_ext4_test.py` compares such a
 disk after both kinds of start.
+
+## An installed disk
+
+`installer DISK EFI` (`installer/main.rs`) replaces everything on a disk with a table of partitions (GPT) and two
+partitions:
+
+| Partition | Contents |
+|---|---|
+| Start, 512 MiB from 1 MiB on | FAT32 with the directory `EFI`, from which the firmware starts the loader |
+| Project Rust, the rest | the ext4 file system with the system's files |
+
+The second has a type that only Project Rust uses. The kernel looks for this type in the first page of the disk
+(`bus/partitions.rs`), so it never takes the partition of another system. All its transfers then begin at
+the partition, which costs one addition for each. Without such a partition the file system has to begin
+with the disk, as in most tests.
+
+The old table is erased first and the new one written last. A disk on which this was interrupted has none. The installer makes no
+ext4 file system yet, and nothing on the USB stick runs it. `make qemu-power-test` lets it prepare a disk, starts the computer from only
+that disk, and starts it again.
 
 ## The kernel image
 

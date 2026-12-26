@@ -39,7 +39,7 @@ Each area lists what works today and the test that shows it.
 | Debian | An unmodified Debian starts its own `init`, asks for name and password on the serial console and runs commands in the login shell | `make debian-test` |
 | Starting programs | `execve` and `execveat` replace the running program: static and PIE ELF files, `PT_INTERP`, nested `#!` scripts, arguments and environment | boot test (`/init` probe), `make busybox-test` |
 | Dynamic executables (partial) | Loads a PIE main program and its `PT_INTERP` interpreter, builds the initial stack with `AT_BASE`/`AT_ENTRY` and enters the interpreter, which applies the relocations | boot test (synthetic interpreter fixture) |
-| Source code | The kernel crate `kernel/rust` and the UEFI loader `boot/uefi`, all Rust | `cargo test` in `make check-boot`, boot test |
+| Source code | The kernel crate `kernel/rust`, the UEFI loader `boot/uefi` and the `installer`, all Rust | `cargo test` in `make check-boot`, boot test |
 | CI | Path-selected host checks, native build and QEMU boot tests on every PR; the repository owner reviews and merges validated PRs | GitHub Actions |
 
 ## Behavior in detail
@@ -555,7 +555,9 @@ Missing: signing in, which was not tried, Direct3D with the graphics card, and a
 Project Rust can start from a USB stick with its disk in memory, and then does not touch the
 computer's own ([docs/STARTUP.md](docs/STARTUP.md)). The target PC starts that way, and finds its mouse, keyboard,
 microphone and sound at its USB ports. The screen then
-shows the messages, and `make usb-stick` makes the files for a stick that tries the graphics card. Missing: the installer.
+shows the messages, and `make usb-stick` makes the files for a stick that tries the graphics card.
+The computer also starts from a disk with partitions, without anything else (`make qemu-power-test`). `installer/` makes the partitions
+and the one with the loader. Missing: running it from the stick, which needs programs to reach the disk itself, and copying the system.
 
 **Test:** Project Rust installs from USB and boots to the desktop on the
 HP Pavilion TG01-2260xt.

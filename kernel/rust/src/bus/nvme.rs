@@ -55,6 +55,11 @@ pub struct Request {
 }
 
 impl Request {
+    /// The same on the disk, for a request to a partition that begins with sector `first`.
+    fn behind(self, first: u64) -> Option<Self> {
+        Some(Self { lba: self.lba.checked_add(first)?, ..self })
+    }
+
     pub fn command(self, cid: u16) -> Option<Command> {
         // The driver maps a single aligned PRP1 and 512-byte logical blocks.
         if self.page == 0 || self.page & 4095 != 0 || self.nlb > 7 {
@@ -122,6 +127,8 @@ pub struct Read {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Queue {
+    /// Where the partition begins to which all requests go.
+    pub first_sector: u64,
     pub tail: u32,
     pub head: u32,
     pub phase: u32,
@@ -143,11 +150,15 @@ impl Queue {
     /// Four initial queue-1 submissions precede the ext4 reader.
     pub const fn after_superblock() -> Self {
         Self {
-            tail: 4, head: 4, phase: 1, next_cid: 8, flush: Flush::Ended(0),
+            first_sector: 0, tail: 4, head: 4, phase: 1, next_cid: 8, flush: Flush::Ended(0),
             writes: [Write { going: None, lba: 0, nlb: 0 }; WRITES], failed: 0,
             reads: [Read { going: None, block: 0, lba: 0, nlb: 0, fresh: false }; READS], is_silent: false, untold: 0,
             unreadable: 0,
         }
+    }
+
+    pub fn command(&self, request: Request, cid: u16) -> Option<Command> {
+        request.behind(self.first_sector)?.command(cid)
     }
 
     pub fn transfer(&mut self, io: &mut impl Transport, request: Request, budget: u32) -> u32 {
@@ -155,7 +166,7 @@ impl Queue {
             return 1;
         }
         let cid = self.next_cid as u16;
-        let Some(command) = request.command(cid) else { return 1 };
+        let Some(command) = self.command(request, cid) else { return 1 };
         if request.op != Operation::Read {
             // A timed-out write may still have reached the media.
             self.forget(io, request.lba, request.nlb);
@@ -284,7 +295,7 @@ impl Queue {
     /// `announce`. Says whether there was room.
     pub fn start_read(&mut self, io: &mut impl Transport, block: u64, request: Request) -> bool {
         let cid = self.next_cid as u16;
-        let (true, Some(command)) = (self.is_usable(), request.command(cid)) else { return false };
+        let (true, Some(command)) = (self.is_usable(), self.command(request, cid)) else { return false };
         let Some(read) = self.reads.iter_mut().find(|read| read.going.is_none()) else { return false };
         *read = Read { going: Some(cid), block, lba: request.lba, nlb: request.nlb, fresh: true };
         self.stage(io, command);
@@ -317,7 +328,7 @@ impl Queue {
     /// write ends. Returns zero if it began.
     pub fn start_write(&mut self, io: &mut impl Transport, place: usize, request: Request) -> u32 {
         let cid = self.next_cid as u16;
-        let (true, Some(command)) = (self.is_usable(), request.command(cid)) else { return 1 };
+        let (true, Some(command)) = (self.is_usable(), self.command(request, cid)) else { return 1 };
         let Some(write) = self.writes.get_mut(place).filter(|write| write.going.is_none()) else { return 1 };
         *write = Write { going: Some(cid), lba: request.lba, nlb: request.nlb };
         self.forget(io, request.lba, request.nlb);
