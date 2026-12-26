@@ -174,6 +174,10 @@ def main(name: str = "Power", run=run, description: str | None = __doc__) -> int
         fault = run(args, Path(work))
     print(f"{name} test: {'PASS' if fault is None else 'FAIL — ' + fault}")
     print(f"Serial log: {args.serial_log}")
+    if fault is not None:
+        # Two kernel threads print single letters while nothing else happens.
+        lines = [line for line in _read_log(args.serial_log).splitlines() if len(line) > 1]
+        print("It ends with:", *lines[-25:], sep="\n  ")
     return 0 if fault is None else 1
 
 
