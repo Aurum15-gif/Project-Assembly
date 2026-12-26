@@ -82,6 +82,11 @@ class ProfileTest(unittest.TestCase):
         self.assertEqual(profile.report(symbols, "kernel load base (hex): 000000007D000000\r\n").splitlines(),
                          [" 50.0 % <a::Queue>::poll", " 25.0 % kernel_entry", " 25.0 % programs"])
         self.assertEqual(Profile().report(symbols, ""), "")
+        profile = Profile()
+        profile.note("CPU#0\nRIP=0000000000001010 RFL=00000002 [-------] CPL=0 II=0 A20=1 SMM=0 HLT=0\n"
+                     "CPU#1\nRIP=0000000000001010 RFL=00000002 [-------] CPL=0 II=0 A20=1 SMM=0 HLT=1\n"
+                     "CPU#2\nRIP=0000000000401000 RFL=00000202 [-------] CPL=3 II=0 A20=1 SMM=0 HLT=0\n")
+        self.assertEqual(profile.seen, [0x1010, "asleep", None])
 
 
 class WindowPictureTest(unittest.TestCase):
