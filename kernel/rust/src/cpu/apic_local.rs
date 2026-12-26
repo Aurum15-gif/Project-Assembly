@@ -37,7 +37,6 @@ const BASE_PHYSICAL_MASK: u64 = 0x0000_000F_FFFF_F000;
 const BASE_ALLOWED_MASK: u64 = BASE_PHYSICAL_MASK | 0xD00;
 const BASE_BSP: u64 = 1 << 8;
 const BASE_X2APIC: u64 = 1 << 10;
-const USE_X2APIC: bool = false;
 const BASE_ENABLE: u64 = 1 << 11;
 
 const XAPIC_TPR: u64 = 0x080;
@@ -240,11 +239,7 @@ unsafe fn probe_checked(cpu: u64, madt: u64, out: u64, platform: &mut impl Platf
         let madt_base = r64(madt + MADT_LOCAL_APIC_ADDRESS);
         check(madt_base != 0 && madt_base & 0xFFF == 0, STATUS_INVALID)?;
 
-        let mut base_msr = platform.rdmsr(MSR_APIC_BASE);
-        if USE_X2APIC && features & FEATURE_X2APIC != 0 && base_msr & (BASE_ENABLE | BASE_X2APIC) == BASE_ENABLE {
-            platform.wrmsr(MSR_APIC_BASE, base_msr | BASE_X2APIC);
-            base_msr = platform.rdmsr(MSR_APIC_BASE);
-        }
+        let base_msr = platform.rdmsr(MSR_APIC_BASE);
         check(base_msr & !BASE_ALLOWED_MASK == 0, STATUS_INVALID)?;
         check(base_msr & BASE_ENABLE != 0 && base_msr & BASE_BSP != 0, STATUS_STATE)?;
         let base = base_msr & BASE_PHYSICAL_MASK;

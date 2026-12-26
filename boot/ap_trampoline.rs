@@ -245,9 +245,8 @@ global_asm!(
         "mov ss, ax",
         "mov esp, 0x0FF0",
 
-        // The AP needs its own Local APIC, enabled, at the same validated physical base.
-        // The kernel switches it to x2APIC mode if the BSP uses that; there is no way back
-        // to xAPIC mode from it.
+        // The AP must already be in the same firmware-selected APIC mode as the
+        // BSP, with its own Local APIC enabled and the same validated physical base.
         "mov ecx, {apic_base_msr}",
         "rdmsr",
         "mov ebx, eax",
@@ -263,7 +262,11 @@ global_asm!(
         "bt eax, 8", // AP must not identify itself as the BSP
         "jc .Lfail_apic_state32",
         "bt eax, 10",
-        "jnc .Lapic_mode_ok",
+        "jc .Lap_x2_enabled",
+        "cmp dword ptr [{mailbox_mode_at}], {apic_mode_xapic}",
+        "jne .Lfail_apic_state32",
+        "jmp .Lapic_mode_ok",
+    ".Lap_x2_enabled:",
         "cmp dword ptr [{mailbox_mode_at}], {apic_mode_x2apic}",
         "jne .Lfail_apic_state32",
     ".Lapic_mode_ok:",

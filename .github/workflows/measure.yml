@@ -5,22 +5,23 @@ permissions:
   contents: read
 jobs:
   measure:
-    name: "nap ${{ matrix.nap }}, x2apic ${{ matrix.x2 }}, processors ${{ matrix.smp }}"
+    name: "nap ${{ matrix.nap }}, run ${{ matrix.x2 }}, processors ${{ matrix.smp }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {nap: 0, x2: true, smp: 4}
-          - {nap: 1, x2: true, smp: 4}
-          - {nap: 0, x2: true, smp: 3}
-          - {nap: 0, x2: true, smp: 2}
+          - {nap: 0, x2: 1, smp: 4}
+          - {nap: 1, x2: 1, smp: 4}
+          - {nap: 0, x2: 2, smp: 4}
+          - {nap: 1, x2: 2, smp: 4}
+          - {nap: 0, x2: 3, smp: 4}
+          - {nap: 1, x2: 3, smp: 4}
     steps:
       - uses: actions/checkout@v4
       - run: |
           if [[ "${{ matrix.nap }}" == 0 ]]; then sed -i 's/const AWAKE: u64 = 1 << 18/const AWAKE: u64 = 0/' kernel/rust/src/process/processors/kernel.rs; fi
-          sed -i 's/USE_X2APIC: bool = false/USE_X2APIC: bool = ${{ matrix.x2 }}/' kernel/rust/src/cpu/apic_local.rs
           sed -i 's/^QEMU_VCPU_COUNT = 4/QEMU_VCPU_COUNT = ${{ matrix.smp }}/' tools/qemu_boot_test.py
           git diff | grep '^[+-]' || true
           lscpu | grep -E 'Model name|^CPU\(s\)|Thread'

@@ -152,7 +152,8 @@ WINE = b"sh /etc/wine-check && printf 'PA_DEBIAN_%s\\n' WINE\n"
 # message in the log names Vulkan if Wine really uses it.
 DIRECT3D = (
     "export XDG_RUNTIME_DIR=/run/window DISPLAY=:0 WINEDEBUG=err+all,fixme-all WINEDLLOVERRIDES=mscoree,mshtml=;"
-    " curl -sS -m 30 http://10.0.2.2:{plain}/triangle.exe -o /tmp/triangle.exe"
+    " curl --no-progress-meter -m 30 http://10.0.2.2:{plain}/triangle.exe -o /tmp/triangle.exe"
+    " || { df /tmp; ls -l /tmp/triangle.exe; : > /tmp/triangle.exe; false; }"
     " && wine reg add 'HKCU\\Software\\Wine\\Direct3D' /v renderer /d {renderer} /f > /tmp/triangle-log 2>&1 && { wineserver -k;"
     " (wine /tmp/triangle.exe; echo \"the program ended with $?\") > /tmp/triangle-log 2>&1 & printf 'PA_DEBIAN_%s\\n' DIRECT3D; }\n"
 )

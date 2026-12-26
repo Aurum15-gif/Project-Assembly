@@ -1933,12 +1933,17 @@ pub mod kernel {
     /// # Safety
     /// As for `prepare`.
     unsafe fn prepare_disk_cache(allocator: u64, alias_context: u64) {
-        use crate::bus::nvme::kernel::{give_cache_memory, CACHE_BLOCKS};
+        use crate::bus::nvme::kernel::{cache_pages, give_cache_memory, CACHE_BLOCKS};
+        // SAFETY: the caller's live record.
+        let most = unsafe { (&raw const (*(allocator as *const crate::mm::records::PageAllocatorInfo)).total_pages).read() } / 8;
         let mut blocks = CACHE_BLOCKS;
+        while blocks > most {
+            blocks /= 2;
+        }
         while blocks >= SMALLEST_CACHE {
-            if let Some(base) = reserve(allocator, blocks) {
+            if let Some(base) = reserve(allocator, cache_pages(blocks)) {
                 // SAFETY: checks the new range against the caller's records.
-                let alias = unsafe { page_allocator_mapping_resolve_direct_alias(base, blocks, alias_context) };
+                let alias = unsafe { page_allocator_mapping_resolve_direct_alias(base, cache_pages(blocks), alias_context) };
                 if alias != 0 {
                     // SAFETY: every root has the direct map, and the range is new.
                     // No process runs, so there is no read either.

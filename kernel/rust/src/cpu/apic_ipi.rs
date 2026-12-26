@@ -170,9 +170,6 @@ enum Icr {
 }
 
 fn icr_idle(platform: &mut impl Platform, icr: Icr) -> Result<(), u32> {
-    if matches!(icr, Icr::X2apic) {
-        return Ok(());
-    }
     for _ in 0..ICR_POLL_BUDGET {
         let low = match icr {
             Icr::X2apic => platform.rdmsr(MSR_X2APIC_ICR) as u32,
