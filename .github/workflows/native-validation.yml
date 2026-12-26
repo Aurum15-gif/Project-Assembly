@@ -90,19 +90,13 @@ jobs:
         if: steps.scope.outputs.host == 'true'
         run: tools/install_rust_toolchain.sh
 
-      - name: Install what the desktop is made with
-        if: steps.scope.outputs.host == 'true'
-        run: |
-          sudo apt-get -o Acquire::http::Timeout=30 -o Acquire::Retries=3 install -y --no-install-recommends \
-            libxkbcommon-dev libpixman-1-dev fonts-inter
-
       - name: Run bounded host validation groups in parallel
         if: steps.scope.outputs.host == 'true'
         shell: bash
         run: |
           log_dir="$RUNNER_TEMP/host-validation"
           mkdir -p "$log_dir"
-          groups=(check-audit check-boot check-desktop check-build-transaction)
+          groups=(check-audit check-boot check-build-transaction)
           pids=()
           for group in "${groups[@]}"; do
             make "$group" > "$log_dir/$group.log" 2>&1 &
@@ -116,6 +110,40 @@ jobs:
             cat "$log_dir/${groups[$place]}.log"
           done
           exit "$failed"
+
+  # This tests it, too, like `make check-desktop`.
+  desktop-program:
+    name: Test and build the desktop
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Select checks for this change
+        id: scope
+        env:
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: python3 tools/ci_scope.py --github-output "$GITHUB_OUTPUT"
+
+      - name: Install pinned Rust toolchain
+        if: steps.scope.outputs.host == 'true'
+        run: tools/install_rust_toolchain.sh
+
+      - name: Test the desktop and build it for Debian
+        if: steps.scope.outputs.host == 'true'
+        run: tools/build_desktop.sh
+
+      - name: Hand over the desktop
+        if: steps.scope.outputs.host == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-program
+          path: desktop/target/release/project-rust-desktop
+          if-no-files-found: error
+          retention-days: 1
 
   start-up:
     name: Start the kernel, crash it, and run BusyBox
@@ -250,7 +278,7 @@ jobs:
 
   desktop:
     name: Use Debian, its desktop, Firefox and Steam
-    needs: build
+    needs: [build, desktop-program]
     if: needs.build.outputs.boot == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -268,6 +296,12 @@ jobs:
         with:
           name: kernel
           path: build
+
+      - name: Get the desktop that this run built
+        uses: actions/download-artifact@v4
+        with:
+          name: desktop-program
+          path: desktop/target/release
 
       # PA_DEBIAN_IMAGE can name a prebuilt image on the runner.
       - name: Reuse the built Debian disk image
@@ -316,7 +350,7 @@ jobs:
           docker run --rm "${devices[@]}" -v "$PWD:$PWD" -v "$image:$image:ro" -w "$PWD" ubuntu:26.04 bash -ec '
             apt-get update -q
             DEBIAN_FRONTEND=noninteractive apt-get install -qy --no-install-recommends python3 openssl qemu-system-x86 \
-              qemu-system-gui qemu-system-modules-opengl ovmf virgl-server mesa-vulkan-drivers libgl1-mesa-dri \
+              qemu-system-gui qemu-system-modules-opengl ovmf e2fsprogs virgl-server mesa-vulkan-drivers libgl1-mesa-dri \
               libegl1 xvfb > /dev/null
             python3 tools/qemu_debian_test.py --image "$1" --timeout 180 --vulkan \
               --serial-log build/debian-vulkan.serial.log --stderr-log build/debian-vulkan.qemu.stderr.log
@@ -340,14 +374,14 @@ jobs:
   # skipped job as passed.
   native-build-and-boot:
     name: Assemble, link, and boot with OVMF
-    needs: [build, host, start-up, disk, desktop]
+    needs: [build, host, desktop-program, start-up, disk, desktop]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: Require that every selected job passed
         env:
-          SOURCE: ${{ needs.build.result }} ${{ needs.host.result }}
+          SOURCE: ${{ needs.build.result }} ${{ needs.host.result }} ${{ needs.desktop-program.result }}
           EMULATOR: ${{ needs.start-up.result }} ${{ needs.disk.result }} ${{ needs.desktop.result }}
           BOOT: ${{ needs.build.outputs.boot }}
         run: |
@@ -355,4 +389,4 @@ jobs:
           # Only a change that cannot affect the kernel skips the emulator.
           if [[ "$BOOT" == false ]]; then expected=skipped; fi
           echo "source: $SOURCE; emulator: $EMULATOR, expected: $expected"
-          [[ "$SOURCE" == "success success" && "$EMULATOR" == "$expected $expected $expected" ]]
+          [[ "$SOURCE" == "success success success" && "$EMULATOR" == "$expected $expected $expected" ]]

@@ -288,6 +288,20 @@ def middle_of(picture: bytes) -> list[bytes] | str:
     ]
 
 
+def launcher_fault(before: bytes, after: bytes) -> str | None:
+    """Why two pictures of the screen do not show that the launcher has opened, which has its
+    place above the first button of the taskbar."""
+    for picture in (before, after):
+        middle = middle_of(picture)
+        if isinstance(middle, str):
+            return middle
+    width, height = map(int, before.split(maxsplit=4)[1:3])
+    lines = range(height - 100, height - 60)
+    parts = [[picture[(line - height) * width * 3 + 60:][:600] for line in lines] for picture in (before, after)]
+    changed = sum(first != second for first, second in zip(*parts))
+    return None if changed == len(lines) else f"only {changed} of {len(lines)} lines above the first button have changed"
+
+
 def window_fault(first: bytes, second: bytes) -> str | None:
     """Why two pictures of the screen do not show the window, which changes all the time."""
     middles = [middle_of(first), middle_of(second)]
@@ -527,6 +541,21 @@ class LoginSession:
 VULKAN_CARD = ",blob=on,hostmem=256M,venus=on"
 
 
+def put_program(image: Path, program: Path) -> None:
+    """Install a program in the file system of a disk."""
+    place = f"/usr/bin/{program.name}"
+    orders = "".join(f"{order}\n" for order in (
+        f"write {program} {place}", f"set_inode_field {place} mode 0100755",
+        f"set_inode_field {place} uid 0", f"set_inode_field {place} gid 0",
+    ))
+    subprocess.run(["debugfs", "-w", "-f", "-", image], input=orders.encode(), check=True, capture_output=True)
+    # Its result does not tell whether everything worked.
+    copy = image.with_name("program")
+    subprocess.run(["debugfs", "-R", f"dump {place} {copy}", image], check=True, capture_output=True)
+    if copy.read_bytes() != program.read_bytes():
+        raise OSError(f"{program} was not installed")
+
+
 def run(args: argparse.Namespace) -> str:
     if not math.isfinite(args.timeout) or args.timeout <= 0:
         return "INVALID_TIMEOUT"
@@ -537,6 +566,8 @@ def run(args: argparse.Namespace) -> str:
             or args.image.stat().st_size != IMAGE_SIZE):
         return "MISSING_OR_INVALID_FIXTURE"
     esp = args.esp.resolve()
+    if not args.desktop.is_file():
+        return "MISSING_DESKTOP"
     if not all((esp / p).is_file() for p in (
         "EFI/BOOT/BOOTX64.EFI", "EFI/PROJECT/KERNEL.BIN"
     )):
@@ -555,6 +586,7 @@ def run(args: argparse.Namespace) -> str:
         image = nvme_image_path(directory)
         # Most of the disk is empty, and stays so in the copy.
         subprocess.run(["cp", "--sparse=always", args.image, image], check=True)
+        put_program(image, args.desktop.resolve())
         with image.open("r+b") as stream:
             stream.write(NVME_IMAGE_SIGNATURE)
         vars_copy = directory / "OVMF_VARS.fd"
@@ -654,6 +686,27 @@ def run(args: argparse.Namespace) -> str:
                         print(f"No window: {fault}")
                         show_window_log()
                         return "NO_WINDOW"
+                    # The mouse goes to the first button and opens the launcher, and a key closes
+                    # it. The mouse stays there, where it does not cover any window.
+                    tell_qemu(monitor, "mouse_move -5000 5000")
+                    time.sleep(1)
+                    closed = take_picture(monitor, directory / "screen.ppm")
+                    for orders, look in (
+                        (("mouse_button 1", "mouse_button 0"), lambda now: launcher_fault(closed, now)),
+                        (("sendkey esc",), lambda now: "it is still open" if launcher_fault(closed, now) is None else None),
+                    ):
+                        for order in orders:
+                            tell_qemu(monitor, order)
+                            time.sleep(0.2)
+                        for _ in range(20):
+                            time.sleep(0.5)
+                            fault = look(take_picture(monitor, directory / "screen.ppm"))
+                            if fault is None:
+                                break
+                        if fault is not None:
+                            print(f"The launcher does not obey {orders[0]}: {fault}")
+                            show_window_log()
+                            return "NO_LAUNCHER"
                     if args.graphics:
                         drew = answers(GRAPHICS, [b"PA_DEBIAN_GRAPHICS"], 60)
                         print(last_lines(args.serial_log, 6))
@@ -859,6 +912,8 @@ def main() -> int:
     parser.add_argument("--qemu", default="qemu-system-x86_64")
     parser.add_argument("--esp", type=Path, default=ROOT / "build/esp")
     parser.add_argument("--image", type=Path, default=ROOT / ".debian-fixture/nvme-ext4-debian.img")
+    parser.add_argument("--desktop", type=Path, default=ROOT / "desktop/target/release/project-rust-desktop",
+                        help="the desktop, which is installed in a copy of the image")
     parser.add_argument("--ovmf-code", type=Path)
     parser.add_argument("--ovmf-vars", type=Path)
     parser.add_argument("--serial-log", type=Path, default=ROOT / "build/debian-test.serial.log")

@@ -1,7 +1,7 @@
 # The Debian test
 
 Build on an amd64 Debian/Ubuntu host with mmdebstrap, unzip, e2fsprogs, standard coreutils, the
-repository toolchain, curl, QEMU and OVMF. Access to the Debian snapshot archive and to
+repository toolchain, curl, Docker, QEMU and OVMF. Access to the Debian snapshot archive and to
 the download servers of Discord and Steam is required, and so are the packages of `BOOTSTRAP_INCLUDE_GRAPHICS=1` ([GRAPHICS.md](GRAPHICS.md)).
 Run from the repository root:
 
@@ -15,14 +15,14 @@ native builds replace transactionally. `make clean` removes build outputs, not t
 fixture; remove the cache separately when desired.
 
 The 8 GiB ext4 fixture uses Debian bookworm amd64 minbase at archive snapshot
-20250115T000000Z, with stock sysvinit, getty, login, shell, udev, weston, Firefox ESR,
+20250115T000000Z, with stock sysvinit, getty, login, shell, udev, Xwayland, weston, Firefox ESR,
 PipeWire, WirePlumber, alsa-utils and Wine binaries. Mesa is newer, from bookworm-backports of the same
 snapshot. Only the fixture configuration is changed: /init points to /sbin/init, inittab
 runs `/etc/device-news` and starts a serial getty, and a disposable non-root account is
 provisioned. `device-news` lets `udevadm monitor` listen for news about the screen while
 `udevadm trigger` announces all devices. Then it starts Debian's udev service and lets
-it look at the screen, the sound card, the keyboard and the mouse. `/etc/window` starts the Wayland
-compositor weston with software drawing, and a program that draws in a window all the
+it look at the screen, the sound card, the keyboard and the mouse. `/etc/window` starts Project
+Rust's desktop ([DESKTOP.md](DESKTOP.md)) and a program that draws in a window all the
 time. They and Firefox run as the disposable account, which the groups `video`,
 `input` and `audio` let use the screen, the input devices and the sound card. When the test names a page in `/tmp/page`, `/etc/sound-service`
 starts PipeWire, which owns the sound card from then on, and Firefox takes that program's
@@ -34,8 +34,8 @@ with a fixed checksum, which has fetched the newest version of the large one. Th
 is there too. It installed itself while the image was made, and does not look for updates. QEMU's network card (RTL8139C+) is connected to QEMU's own
 small network; nothing can reach the guest from outside.
 
-The harness copies the disk and firmware variable store before booting; it never
-modifies the source image. It responds to login and password prompts, and waits for a
+The harness copies the disk and firmware variable store before booting, and installs the desktop in
+the copy, so the image does not depend on it; it never modifies the source image. It responds to login and password prompts, and waits for a
 shell prompt. There `udevadm` has to find the screen through `/sys`, with the same
 library that window programs use. The news from the start must be about the screen and
 not about input devices. Debian's udev service must have marked the keyboard and the
@@ -46,8 +46,10 @@ files has room for, and compares both. Then follows a printf command whose liter
 not contain the expected output marker. Only a complete PA_DEBIAN_LOGIN_OK output line
 following those transitions passes. After that the harness looks at QEMU's screen twice:
 the middle must have many colors and must have changed. If not, the test ends with
-NO_WINDOW and shows what the compositor said. Then QEMU plugs in a second mouse and
-pulls it out again. The udev service and the compositor must notice both; if not, the
+NO_WINDOW and shows what the desktop said. Then QEMU moves the mouse to the first button of the
+taskbar and clicks, which must open the launcher, and the Escape key must close it, or the test ends
+with NO_LAUNCHER. Then QEMU plugs in a second mouse and
+pulls it out again. The udev service and the desktop must notice both; if not, the
 test ends with NOT_PLUGGED_IN or NOT_PULLED_OUT. `/etc/sound-check` asks the udev service
 about the sound card, plays a file with `aplay` and records the harness's USB microphone
 with `arecord` for a second, whose frames have numbers; if that fails, the test ends with
@@ -85,8 +87,8 @@ ends with NO_LOGIN_SCREEN. Discord needs its servers for this, so the harness fi
 `discord.com` itself. If there is no answer, it says so and leaves this part out. If a
 change of Discord's page ever stops this part, compare with an ordinary Linux.
 
-Then `/etc/steam-check` ends Discord and starts Steam, which is an X program: the compositor
-starts Xwayland for it. Within five minutes the browser that Steam runs in its own container
+Then `/etc/steam-check` ends Discord and starts Steam, which is an X program and shows
+its window through Xwayland. Within five minutes the browser that Steam runs in its own container
 must have the page "Sign in to Steam", and the screen must show the blue button of that window.
 If not, the test ends with NO_SIGN_IN, shows what Steam and its browser said, and keeps the
 picture beside the serial log. Steam gives up on its browser if the computer is very

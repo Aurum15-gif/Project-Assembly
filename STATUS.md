@@ -438,18 +438,16 @@ filters. Debian's udev service runs and marks input devices as keyboards and mic
 for compositors (`make debian-test`). Files can be opened with `O_PATH`,
 and `/proc/self/fd/N` leads to an open file.
 
-The Wayland compositor weston runs with software drawing, as an ordinary user, and shows the
-window of a program that keeps drawing (`make debian-test` looks at the screen).
 A keyboard or mouse can be taken away from a program (`EVIOCREVOKE`).
 
 Project Rust's own desktop ([docs/DESKTOP.md](docs/DESKTOP.md)) has windows, a taskbar and a
-launcher, and passes the mouse and the keyboard on to apps. `make check-desktop` uses it with test
-apps and looks at the pixels. Missing: a program that puts it on the screen and reads the
-devices, in place of weston; X programs (Steam); drawing with the graphics card, and giving a game's
-pictures to the screen directly; turning the computer off from the launcher; pictures of windows on
+launcher. It runs as an ordinary user, draws with the processor, and reads mice and keyboards
+directly. X programs such as Steam have windows there, too. `make check-desktop` uses it with test
+apps and looks at the pixels, and `make debian-test` uses it in QEMU with real ones.
+Missing: drawing with the graphics card, and giving a game's pictures to the screen directly; turning the computer off from the launcher; pictures of windows on
 the taskbar.
 
-**Test:** a Wayland compositor (cage or weston) shows a window. This passes in
+**Test:** the desktop shows a window. This passes in
 QEMU; on the target PC it has not been tried.
 
 ### 3. Networking
@@ -472,7 +470,7 @@ only a page without TLS has been downloaded.
 
 ### 4. Firefox
 
-Firefox shows a page from the network in a weston window and runs its script. Both
+Firefox shows a page from the network in a window of the desktop and runs its script. Both
 run as an ordinary user. The programs that show pages are in Firefox's sandbox: they
 limit their system calls, and have their own users, network and an empty root. Its
 settings and history are saved on the disk. It shows its first page after about a

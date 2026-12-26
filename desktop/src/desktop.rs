@@ -6,10 +6,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use fontdue::Font;
+use smithay::desktop::utils::send_frames_surface_tree;
 use smithay::desktop::{PopupManager, Window};
 use smithay::input::keyboard::{KeyboardHandle, XkbConfig};
 use smithay::input::pointer::{CursorImageStatus, PointerHandle};
-use smithay::input::SeatState;
+use smithay::input::{Seat, SeatState};
 use smithay::output::{Mode, Output, PhysicalProperties, Subpixel};
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::reexports::wayland_server::{Client, Display, DisplayHandle};
@@ -32,9 +33,11 @@ use crate::apps::{self, App};
 use crate::canvas::{self, Canvas};
 use crate::clients::ClientState;
 use crate::drawing::Looks;
+use crate::focus::Focus;
 use crate::input::Drag;
 use crate::layout::{self, Edges, Rect};
 use crate::panels::Button;
+use crate::x::{Floating, XPrograms};
 
 /// The apps that are always on the taskbar, if they are installed.
 const PINNED: [&str; 4] = ["firefox-esr", "firefox", "discord", "steam"];
@@ -51,6 +54,8 @@ pub enum Extent {
 pub struct Shown {
     pub number: u32,
     pub window: Window,
+    /// The surface of an X program's window, once it has one.
+    pub x_surface: Option<WlSurface>,
     /// The place of the contents, without the title bar.
     pub place: Rect,
     pub extent: Extent,
@@ -78,11 +83,18 @@ impl Shown {
 
     /// Where the surface begins. It can have a shadow around the window.
     pub fn origin(&self) -> Point<i32, Logical> {
-        self.place.loc - self.window.geometry().loc
+        if self.window.is_x11() { self.place.loc } else { self.place.loc - self.window.geometry().loc }
     }
 
     pub fn surface(&self) -> Option<WlSurface> {
-        self.window.toplevel().map(|toplevel| toplevel.wl_surface().clone())
+        self.window.toplevel().map(|toplevel| toplevel.wl_surface().clone()).or_else(|| self.x_surface.clone())
+    }
+
+    fn focus(&self) -> Option<Focus> {
+        match self.window.x11_surface() {
+            Some(window) => self.x_surface.clone().map(|surface| Focus::X(window.clone(), surface)),
+            None => self.surface().map(Focus::Surface),
+        }
     }
 }
 
@@ -115,12 +127,15 @@ pub struct Desktop {
     pub(crate) display: DisplayHandle,
     pub(crate) protocols: Protocols,
     pub(crate) output: Output,
+    pub(crate) seat: Seat<Desktop>,
     pub(crate) keyboard: KeyboardHandle<Desktop>,
     pub(crate) pointer: PointerHandle<Desktop>,
     pub(crate) popups: PopupManager,
     pub(crate) screen: Size<i32, Logical>,
     /// From the lowest to the highest.
     pub(crate) windows: Vec<Shown>,
+    /// Menus and the like of X programs, which place them themselves. They are above all windows.
+    pub(crate) floating: Vec<Floating>,
     pub(crate) last_number: u32,
     /// Surfaces that leave their title bar to the desktop, by the older protocol.
     pub(crate) kde_framed: Vec<WlSurface>,
@@ -142,6 +157,7 @@ pub struct Desktop {
     pub(crate) changed: bool,
     /// The name of the socket for apps.
     pub(crate) socket: String,
+    pub(crate) x: XPrograms,
 }
 
 impl Desktop {
@@ -183,10 +199,10 @@ impl Desktop {
             app.picture(shared).and_then(|path| Canvas::read_icon(&path)).unwrap_or_else(|| Canvas::letter_icon(&font, &app.name))
         }).collect();
         Ok(Desktop {
-            display: handle, protocols, output, keyboard, pointer, popups: PopupManager::default(), screen: screen.into(),
-            windows: Vec::new(), last_number: 0, kde_framed: Vec::new(), mouse: (f64::from(screen.0) / 2.0, f64::from(screen.1) / 2.0).into(),
+            display: handle, protocols, output, seat, keyboard, pointer, popups: PopupManager::default(), screen: screen.into(),
+            windows: Vec::new(), floating: Vec::new(), last_number: 0, kde_framed: Vec::new(), mouse: (f64::from(screen.0) / 2.0, f64::from(screen.1) / 2.0).into(),
             cursor: CursorImageStatus::default_named(), hover: Hover::default(), drag: None, last_click: None, launcher: None,
-            switching: None, own_keys: Vec::new(), apps, pictures, clock: Default::default(), font, looks: Looks::default(), changed: true, socket: socket.into(),
+            switching: None, own_keys: Vec::new(), apps, pictures, clock: Default::default(), font, looks: Looks::default(), changed: true, socket: socket.into(), x: XPrograms::new(display),
         })
     }
 
@@ -210,16 +226,23 @@ impl Desktop {
     /// Clean up after apps that have ended, and send what is waiting.
     pub fn flush(&mut self) {
         self.popups.cleanup();
+        self.settle_x();
         let _ = self.display.flush_clients();
     }
 
     /// Tell the apps that their pictures were used, so that they draw the next.
     pub fn drawn(&mut self, time: Duration) {
         for shown in self.windows.iter().filter(|shown| shown.visible()) {
-            shown.window.send_frame(&self.output, time, None, |_, _| Some(self.output.clone()));
+            match &shown.x_surface {
+                Some(surface) => send_frames_surface_tree(surface, &self.output, time, None, |_, _| Some(self.output.clone())),
+                None => shown.window.send_frame(&self.output, time, None, |_, _| Some(self.output.clone())),
+            }
+        }
+        for surface in self.floating.iter().filter_map(|floating| floating.surface.as_ref()) {
+            send_frames_surface_tree(surface, &self.output, time, None, |_, _| Some(self.output.clone()));
         }
         if let CursorImageStatus::Surface(surface) = &self.cursor {
-            smithay::desktop::utils::send_frames_surface_tree(surface, &self.output, time, None, |_, _| Some(self.output.clone()));
+            send_frames_surface_tree(surface, &self.output, time, None, |_, _| Some(self.output.clone()));
         }
     }
 
@@ -260,7 +283,11 @@ impl Desktop {
         self.close_launcher();
         let Some(app) = self.apps.get(app) else { return };
         let [program, arguments @ ..] = app.command.as_slice() else { return };
-        let started = Command::new(program).args(arguments).stdin(Stdio::null())
+        let mut command = Command::new(program);
+        if let Some(display) = self.x.display {
+            command.env("DISPLAY", format!(":{display}"));
+        }
+        let started = command.args(arguments).stdin(Stdio::null())
             .env("WAYLAND_DISPLAY", &self.socket).env("XDG_SESSION_TYPE", "wayland").env("MOZ_ENABLE_WAYLAND", "1").spawn();
         match started {
             // Someone has to hear of its end.
@@ -287,6 +314,9 @@ impl Desktop {
         let Some(place) = self.windows.iter().position(|window| window.number == number) else { return };
         let mut window = self.windows.remove(place);
         window.minimized = false;
+        if let Some(surface) = window.window.x11_surface() {
+            self.x.raise(surface);
+        }
         self.windows.push(window);
         self.close_launcher();
         self.focus_front();
@@ -299,7 +329,7 @@ impl Desktop {
         for window in &self.windows {
             let active = Some(window.number) == front;
             if active {
-                surface = window.surface();
+                surface = window.focus();
             }
             if window.window.set_activated(active) && let Some(toplevel) = window.window.toplevel() {
                 toplevel.send_pending_configure();

@@ -161,9 +161,17 @@ impl Desktop {
             self.looks.bar = Some(bar);
         }
 
+        for floating in self.floating.iter().rev() {
+            let Some(surface) = &floating.surface else { continue };
+            let at = place(floating.window.geometry().loc);
+            elements.extend(render_elements_from_surface_tree(renderer, surface, at, 1.0, 1.0, Kind::Unspecified).into_iter().map(Element::Surface));
+        }
         let mut titles = std::mem::take(&mut self.looks.titles);
         for window in self.windows.iter().rev().filter(|window| window.visible()) {
-            let contents: Vec<WaylandSurfaceRenderElement<R>> = window.window.render_elements(renderer, place(window.origin()), 1.0.into(), 1.0);
+            let contents: Vec<WaylandSurfaceRenderElement<R>> = match &window.x_surface {
+                Some(surface) => render_elements_from_surface_tree(renderer, surface, place(window.origin()), 1.0, 1.0, Kind::Unspecified),
+                None => window.window.render_elements(renderer, place(window.origin()), 1.0.into(), 1.0),
+            };
             elements.extend(contents.into_iter().map(Element::Surface));
             if !window.has_title() {
                 continue;

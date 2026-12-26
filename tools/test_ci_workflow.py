@@ -34,7 +34,7 @@ class WorkflowTests(unittest.TestCase):
             return subprocess.run(["bash", "-e", "-c", self.gate["steps"][-1]["run"]], capture_output=True,
                                   env={**os.environ, "SOURCE": source, "EMULATOR": emulator, "BOOT": boot},
                                   ).returncode == 0
-        good, tests, none = "success success", "success success success", "skipped skipped skipped"
+        good, tests, none = "success success success", "success success success", "skipped skipped skipped"
         self.assertTrue(passes(good, tests, "true"))
         self.assertTrue(passes(good, none, "false"))
         for outcome in ("failure", "cancelled", "skipped"):
@@ -43,11 +43,11 @@ class WorkflowTests(unittest.TestCase):
                 emulator[place] = outcome
                 self.assertFalse(passes(good, " ".join(emulator), "true"))
                 self.assertFalse(passes(good, " ".join(emulator), "false"))
-            for source in (f"{outcome} success", f"success {outcome}"):
+            for source in (f"{outcome} success success", f"success {outcome} success", f"success success {outcome}"):
                 self.assertFalse(passes(source, tests, "true"))
                 self.assertFalse(passes(source, none, "false"))
         # A build that failed early does not know what to select.
-        self.assertFalse(passes("failure success", none, ""))
+        self.assertFalse(passes("failure success success", none, ""))
         self.assertFalse(passes(good, none, ""))
 
     def test_only_caches_may_fail_unnoticed(self) -> None:

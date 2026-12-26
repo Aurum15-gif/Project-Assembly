@@ -1,6 +1,7 @@
 //! Apps with windows on the desktop, used with a mouse and a keyboard.
 
 mod app;
+mod x;
 
 use std::io::Write;
 use std::time::{Duration, Instant};

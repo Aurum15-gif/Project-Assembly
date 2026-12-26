@@ -5,6 +5,7 @@
 
 use smithay::backend::input::{Axis, AxisSource, ButtonState, KeyState};
 use smithay::desktop::WindowSurfaceType;
+use smithay::desktop::utils::under_from_surface_tree;
 use smithay::input::keyboard::{FilterResult, Keycode, Keysym, keysyms};
 use smithay::input::pointer::{AxisFrame, ButtonEvent, MotionEvent, RelativeMotionEvent};
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
@@ -37,6 +38,8 @@ enum Under {
     Bar(BarPart),
     /// The app's own surface, and where it begins.
     Surface(u32, WlSurface, Point<f64, Logical>),
+    /// A menu of an X program.
+    Floating(WlSurface, Point<f64, Logical>),
     Frame(u32, Part),
     Nothing,
 }
@@ -71,9 +74,20 @@ impl Desktop {
         if (!covered || self.launcher.is_some()) && let Some(part) = layout::bar_part(self.screen, self.bar_apps().len(), self.mouse) {
             return Under::Bar(part);
         }
+        let within = |surface: &WlSurface, origin: Point<f64, Logical>| under_from_surface_tree(surface, self.mouse - origin, (0, 0), WindowSurfaceType::ALL);
+        for floating in self.floating.iter().rev() {
+            let origin = floating.window.geometry().loc.to_f64();
+            if let Some((surface, place)) = floating.surface.as_ref().and_then(|surface| within(surface, origin)) {
+                return Under::Floating(surface, origin + place.to_f64());
+            }
+        }
         for window in self.windows.iter().rev().filter(|window| window.visible()) {
             let origin = window.origin().to_f64();
-            if let Some((surface, place)) = window.window.surface_under(self.mouse - origin, WindowSurfaceType::ALL) {
+            let under = match &window.x_surface {
+                Some(surface) => within(surface, origin),
+                None => window.window.surface_under(self.mouse - origin, WindowSurfaceType::ALL),
+            };
+            if let Some((surface, place)) = under {
                 return Under::Surface(window.number, surface, origin + place.to_f64());
             }
             let fixed = window.extent != Extent::Free;
@@ -107,7 +121,10 @@ impl Desktop {
             self.mouse = old;
             under = self.app_under();
         }
-        if self.drag.is_none() {
+        // An app is not told how the mouse left it. The server for X programs would move its own mouse
+        // by that after the mouse has entered the next window.
+        let stays = under.as_ref().map(|(surface, _)| surface) == focus.as_ref();
+        if self.drag.is_none() && (held || stays || pointer.is_grabbed()) {
             pointer.relative_motion(self, under.clone(), &RelativeMotionEvent { delta: by, delta_unaccel: by, utime: time });
         }
         if !held && self.mouse != old {
@@ -153,7 +170,7 @@ impl Desktop {
 
     fn app_under(&self) -> Option<(WlSurface, Point<f64, Logical>)> {
         match self.under() {
-            Under::Surface(_, surface, place) => Some((surface, place)),
+            Under::Surface(_, surface, place) | Under::Floating(surface, place) => Some((surface, place)),
             _ => None,
         }
     }
@@ -258,7 +275,7 @@ impl Desktop {
             }
             Under::Bar(BarPart::Launcher) if left => self.toggle_launcher(),
             Under::Bar(BarPart::App(number)) if left => self.choose(number),
-            Under::Bar(_) | Under::Nothing => self.close_launcher(),
+            Under::Bar(_) | Under::Floating(..) | Under::Nothing => self.close_launcher(),
             Under::Surface(window, ..) => self.bring(window),
             Under::Frame(window, part) => {
                 self.bring(window);

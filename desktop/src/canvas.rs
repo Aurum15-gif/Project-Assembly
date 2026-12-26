@@ -2,7 +2,7 @@
 
 use std::fs::File;
 use std::io::BufReader;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use fontdue::{Font, FontSettings};
 use smithay::utils::{Logical, Point};
@@ -25,11 +25,22 @@ const TEXT_SIZE: f32 = 14.0;
 /// The width and height of an app's picture.
 pub const ICON: i32 = 32;
 
-/// The one font.
+/// The one font, which versions of Debian have in different directories.
 pub fn font() -> Result<Font, String> {
-    const PATH: &str = "/usr/share/fonts/opentype/inter/Inter-Medium.otf";
-    let bytes = std::fs::read(PATH).map_err(|error| format!("{PATH}: {error}"))?;
-    Font::from_bytes(bytes, FontSettings { scale: TEXT_SIZE, ..FontSettings::default() }).map_err(|error| format!("{PATH}: {error}"))
+    let mut directories = vec![PathBuf::from("/usr/share/fonts")];
+    while let Some(directory) = directories.pop() {
+        for entry in std::fs::read_dir(&directory).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                directories.push(path);
+            } else if path.file_name().is_some_and(|name| name == "Inter-Medium.otf" || name == "Inter-Medium.ttf") {
+                let told = |error: &dyn std::fmt::Display| format!("{}: {error}", path.display());
+                let bytes = std::fs::read(&path).map_err(|error| told(&error))?;
+                return Font::from_bytes(bytes, FontSettings { scale: TEXT_SIZE, ..FontSettings::default() }).map_err(|error| told(&error));
+            }
+        }
+    }
+    Err("the font Inter is not installed".into())
 }
 
 /// Pixels with alpha, red, green and blue, from the highest byte on. The colors are multiplied by alpha.
