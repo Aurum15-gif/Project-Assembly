@@ -85,6 +85,10 @@ the finished work of the one before.
   instruction. One that meets another waits for its end. That is short, because no call waits
   for a device while it has the lock, except those that read what is not in memory yet.
   Long work, such as `fsync`, is done in steps of at most 250 µs, and the others are let in after each.
+  Who waits for the disk lets go of the lock as soon as another one wants it.
+- **Long waits.** A processor that has waited about 25 µs for the lock sleeps. It is woken when it
+  comes next but one, so that it is awake in time. In a virtual machine with too few real
+  processors, the one that has the lock could otherwise not run because of those that wait.
 - **Page tables.** Before a page is taken away or gets fewer rights, the processors that use
   the same page tables are called with `0xF2` and wait on the kernel's page tables until the
   change is done. For more rights nobody is called: a processor that still knows the old ones
@@ -122,7 +126,7 @@ nothing while others compute. Raising a priority needs `CAP_SYS_NICE`, or
 the limits `RLIMIT_RTPRIO` and `RLIMIT_NICE`, which `pam_limits` sets at login.
 
 The timer interrupts the running thread every millisecond, and the kernel then looks at
-the devices. The thread gives way if another one can go on that has a higher priority or had used less time when
+the devices. While an idle processor does that, only about every fourth tick takes the lock. The thread gives way if another one can go on that has a higher priority or had used less time when
 its turn began, and otherwise after about 10 ms. So a thread that mostly waits runs no more than
 about 1 ms after what it waited for, even if programs compute all the time. This costs
 1000 short interrupts a second while a program runs.

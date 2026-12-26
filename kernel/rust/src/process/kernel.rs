@@ -20,7 +20,7 @@ use crate::namespaces::{Network, NEW_IPC, NEW_MOUNTS, NEW_NETWORK, NEW_PROCESSES
 use crate::syscall::{credentials, event_files, fd_table, getrusage, itimer, named_pipes, namespace, nr, robust_list, rseq, semaphores, shared_segments, sigaltstack, signal_state, terminal, timers, umask, view, plan_query::{kernel_user_range_readable, kernel_user_range_writable}, set_tid_address};
 use core::arch::asm;
 use core::mem::size_of;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 const EAGAIN: i64 = -11;
 const EFAULT: i64 = -14;
@@ -30,6 +30,22 @@ const ETIMEDOUT: i64 = -110;
 /// About ten milliseconds on the target. A process that keeps making system
 /// calls gives way to others after this long.
 const TURN: u64 = 1 << 25;
+
+/// Whether the timer has to end a turn that began then, or to look at the limits of its
+/// processor time, while another processor has nothing to do and looks at all the rest.
+pub fn is_tick_due(turn_start: u64) -> bool {
+    let used = time().wrapping_sub(turn_start);
+    // Of the others, about one in four.
+    used >= TURN || used % (TURN / 4) < TURN / 16
+}
+
+/// When somebody last looked around.
+static LAST_LOOK: AtomicU64 = AtomicU64::new(0);
+
+fn last_look() -> &'static AtomicU64 {
+    // SAFETY: a resident static that is only used atomically.
+    unsafe { &*address!(LAST_LOOK, *const AtomicU64) }
+}
 
 /// What the current system call wants to happen when it returns.
 #[derive(Clone, Copy)]
@@ -764,6 +780,7 @@ pub fn wait_only_for(awaited: Awaited) {
 
 /// See what has happened, and which waiting calls can go on because of it.
 fn look_around() {
+    last_look().store(time(), Ordering::Relaxed);
     if terminal::poll_in_time() | event_files::poll() {
         note_change();
     }
@@ -1134,7 +1151,8 @@ pub fn finish_call(frame: &mut IrqFrame, number: u64, ended: bool) -> Next {
 /// waited can go on.
 pub fn end_turn(frame: &mut IrqFrame) -> Next {
     rseq::leave_sequence(frame);
-    if !processors::is_looked_after() {
+    // The others may have ticks at almost the same time.
+    if !processors::is_looked_after() && time().wrapping_sub(last_look().load(Ordering::Relaxed)) > TURN / 16 {
         look_around();
     }
     let now = time();

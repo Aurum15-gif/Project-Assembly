@@ -5,7 +5,7 @@
 //! Who changes page tables that another processor uses pauses that one first: it then waits
 //! in the kernel, on the kernel's own page tables, until the lock is free again.
 
-use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering::{Acquire, Relaxed, Release, SeqCst}};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::{Acquire, Relaxed, Release, SeqCst}};
 
 /// How many processors can run programs, the first one included.
 pub const MOST: usize = 16;
@@ -20,12 +20,16 @@ impl Lock {
     /// All zero, so that it takes no room in the image.
     pub const FREE: Self = Self { next: AtomicU32::new(0), serving: AtomicU32::new(0) };
 
-    /// Calls `meanwhile` again and again until it is this one's turn.
-    pub fn take(&self, mut meanwhile: impl FnMut()) {
+    /// Calls `meanwhile` with this one's number again and again until it is its turn.
+    pub fn take(&self, mut meanwhile: impl FnMut(u32)) {
         let own = self.next.fetch_add(1, SeqCst);
-        while self.serving.load(Acquire) != own {
-            meanwhile();
+        while !self.is_turn_of(own) {
+            meanwhile(own);
         }
+    }
+
+    pub fn is_turn_of(&self, number: u32) -> bool {
+        self.serving.load(SeqCst) == number
     }
 
     /// Whether somebody waits while this one has it.
@@ -33,8 +37,11 @@ impl Lock {
         self.next.load(Relaxed) != self.serving.load(Relaxed).wrapping_add(1)
     }
 
-    pub fn release(&self) {
-        self.serving.store(self.serving.load(Relaxed).wrapping_add(1), Release);
+    /// Returns the number of the next one.
+    pub fn release(&self) -> u32 {
+        let next = self.serving.load(Relaxed).wrapping_add(1);
+        self.serving.store(next, SeqCst);
+        next
     }
 }
 
@@ -69,7 +76,9 @@ pub struct Processor {
     pub is_called: AtomicBool,
     /// Another processor has given pages of its program more rights.
     pub is_stale: AtomicBool,
-    unused: AtomicU8,
+    /// Whether it sleeps until the lock is its own, and its number there.
+    is_parked: AtomicBool,
+    number: AtomicU32,
 }
 
 const _: () = assert!(core::mem::size_of::<Processor>() == 128);
@@ -80,8 +89,26 @@ impl Processor {
         wanted: AtomicU32::new(0), kept: AtomicU32::new(0), apic_id: AtomicU32::new(0),
         thread: AtomicUsize::new(0), turn_start: AtomicU64::new(0), outer: AtomicU64::new(0),
         is_active: AtomicBool::new(false), is_asleep: AtomicBool::new(false), is_evicted: AtomicBool::new(false),
-        is_called: AtomicBool::new(false), is_stale: AtomicBool::new(false), unused: AtomicU8::new(0),
+        is_called: AtomicBool::new(false), is_stale: AtomicBool::new(false),
+        is_parked: AtomicBool::new(false), number: AtomicU32::new(0),
     };
+
+    /// It waits for the lock with this number, and calls `sleep` unless there is a reason to
+    /// go on already. A reason that comes later comes with an interrupt.
+    pub fn park(&self, lock: &Lock, number: u32, sleep: impl FnOnce()) {
+        self.number.store(number, Relaxed);
+        self.is_parked.store(true, SeqCst);
+        if !lock.is_turn_of(number) && !self.is_pause_wanted() {
+            sleep();
+        }
+        self.is_parked.store(false, Relaxed);
+    }
+
+    /// Whether it sleeps and has to be awake now that it is this number's turn. Who comes
+    /// after that wakes up early, so that nobody waits for it.
+    pub fn is_due(&self, serving: u32) -> bool {
+        self.is_parked.load(SeqCst) && self.number.load(Relaxed).wrapping_sub(serving) <= 1
+    }
 
     /// Ask it to pause. The number was not used for a while and is not zero.
     pub fn want_pause(&self, number: u32) {
@@ -90,6 +117,11 @@ impl Processor {
 
     pub fn is_pause_wanted(&self) -> bool {
         self.wanted.load(SeqCst) != 0
+    }
+
+    /// Whether somebody wants something of it, while its program runs.
+    pub fn has_reason_to_enter(&self) -> bool {
+        self.is_pause_wanted() || self.is_evicted.load(SeqCst) || self.is_called.load(SeqCst)
     }
 
     /// Whether it uses no program's page tables until `end_pause`.
@@ -150,9 +182,9 @@ mod tests {
     #[test]
     fn the_lock_lets_in_one_after_the_other() {
         let lock = Lock::FREE;
-        lock.take(|| panic!("it was free"));
+        lock.take(|_| panic!("it was free"));
         let mut waited = 0;
-        lock.take(|| {
+        lock.take(|_| {
             waited += 1;
             if waited == 3 {
                 assert!(lock.is_wanted());
@@ -162,7 +194,29 @@ mod tests {
         assert_eq!(waited, 3);
         assert!(!lock.is_wanted());
         lock.release();
-        lock.take(|| panic!("it was free again"));
+        lock.take(|_| panic!("it was free again"));
+    }
+
+    #[test]
+    fn who_waits_long_sleeps_unless_it_can_go_on() {
+        let (lock, processor) = (Lock::FREE, Processor::NEW);
+        let mut slept = 0;
+        lock.take(|_| panic!("it was free"));
+        assert!(!processor.is_due(1));
+        // Its turn is the third.
+        processor.park(&lock, 2, || {
+            slept += 1;
+            assert!(!processor.is_due(0));
+            assert!(processor.is_due(1), "it wakes up early");
+            assert!(processor.is_due(2));
+        });
+        assert!(!processor.is_due(2));
+        processor.want_pause(1);
+        processor.park(&lock, 2, || slept += 1);
+        processor.end_pause();
+        assert_eq!(lock.release(), 1);
+        processor.park(&lock, 1, || slept += 1);
+        assert_eq!(slept, 1);
     }
 
     #[test]

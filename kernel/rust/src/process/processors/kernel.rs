@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::cpu::{apic_ipi::kernel::send_program_ipi, program_processor as hardware};
-use crate::cpu::bsp_descriptors::PROGRAM_IPI_VECTOR;
+use crate::cpu::bsp_descriptors::{BSP_TIMER_VECTOR, PROGRAM_IPI_VECTOR};
 use crate::cpu::bsp_timer::kernel::{rest_user_turns, start_user_turns, stop_user_turns};
 use crate::cpu::cpuid::paging_smp_current_apic_id;
 use crate::elf64::process_map::{exit_dispatch::kernel_user_exit_handler, kernel::kernel_elf64_process_state, ProcessState};
@@ -268,8 +268,11 @@ fn index_of(frame: &IrqFrame) -> usize {
 
 /// Wait for the lock. Returns whether the processor had to leave its program's page tables.
 fn take_lock(index: usize, processor: &Processor) -> bool {
+    /// Almost all calls end sooner than these about 25 microseconds. To wake up takes a few.
+    const PATIENCE: u64 = 1 << 16;
     let mut is_away = false;
-    shared().lock.take(|| {
+    let mut began = time();
+    shared().lock.take(|number| {
         if processor.is_pause_wanted() {
             if !is_away {
                 // SAFETY: the kernel's own page tables.
@@ -277,6 +280,16 @@ fn take_lock(index: usize, processor: &Processor) -> bool {
                 is_away = true;
             }
             processor.keep_pause();
+        } else if time().wrapping_sub(began) > PATIENCE {
+            if !is_away {
+                // The interrupt can only be acknowledged there.
+                // SAFETY: the kernel's own page tables.
+                unsafe { load_root(kernel_root()) };
+                is_away = true;
+            }
+            // SAFETY: as for `sleep`.
+            processor.park(&shared().lock, number, || unsafe { asm!("sti", "hlt", "cli", options(nostack)) });
+            began = time();
         }
         spin_loop();
     });
@@ -289,17 +302,25 @@ fn take_lock(index: usize, processor: &Processor) -> bool {
 pub fn enter(frame: &IrqFrame) -> Entrance {
     let index = index_of(frame);
     let Some(processor) = all().get(index) else { unreachable() };
-    if frame.vector == PROGRAM_IPI_VECTOR as u64 && !processor.is_pause_wanted()
-        && !processor.is_evicted.load(SeqCst) && !processor.is_called.load(SeqCst)
+    if frame.vector == PROGRAM_IPI_VECTOR as u64 && !processor.has_reason_to_enter() {
+        return Entrance::Return;
+    }
+    if frame.vector == BSP_TIMER_VECTOR as u64 && !processor.has_reason_to_enter() && is_looked_after()
+        && !crate::process::kernel::is_tick_due(processor.turn_start.load(Relaxed))
     {
         return Entrance::Return;
     }
     come_in(index, processor)
 }
 
+/// Whether another processor waits for the kernel.
+pub fn is_wanted() -> bool {
+    shared().lock.is_wanted()
+}
+
 /// The thread makes its call again. Let those in first who wait for the kernel.
 pub fn let_others_in() -> Entrance {
-    if !shared().lock.is_wanted() {
+    if !is_wanted() {
         return Entrance::Own;
     }
     let (index, processor) = (current(), own());
@@ -370,7 +391,9 @@ fn release(processor: &Processor, root: u64, table: &mut Table) {
         }
         others().for_each(Processor::end_pause);
     }
-    shared().lock.release();
+    let next = shared().lock.release();
+    // From here on, somebody else may be the current one.
+    interrupt(all().iter().filter(|other| !core::ptr::eq(*other, processor) && other.is_due(next)));
 }
 
 /// The current thread goes on in its program.
@@ -397,9 +420,9 @@ pub fn leave_programs() {
 ///
 /// `began` says when this processor last began to look around.
 pub fn rest(began: u64) {
-    /// About one microsecond and ten.
+    /// About one microsecond and 400. In an emulator it takes far longer to look.
     const SHORTEST: u64 = 1 << 12;
-    const LONGEST: u64 = 1 << 15;
+    const LONGEST: u64 = 1 << 20;
     let (index, processor) = (current(), own());
     let poller = &shared().poller;
     // SAFETY: the kernel's own page tables, which nobody frees.
@@ -408,7 +431,7 @@ pub fn rest(began: u64) {
         poller.store(index + 1, Relaxed);
         release(processor, 0, table());
         let now = time();
-        let pause = (now.wrapping_sub(began) * 2).clamp(SHORTEST, LONGEST);
+        let pause = (now.wrapping_sub(began) * 4).clamp(SHORTEST, LONGEST);
         while time().wrapping_sub(now) < pause {
             spin_loop();
         }
