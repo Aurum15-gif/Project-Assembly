@@ -5,7 +5,7 @@ import unittest
 from qemu_debian_test import (
     Profile,
     COMMAND, INIT_FAILED_MARKER,
-    LoginSession, MARKER, classify_debian_output, cube_fault, login_fault, mines_fault, page_fault, page_sound_fault,
+    LoginSession, MARKER, classify_debian_output, cube_fault, launcher_fault, login_fault, mines_fault, page_fault, page_sound_fault,
     sign_in_fault, window_fault,
 )
 
@@ -100,6 +100,16 @@ class WindowPictureTest(unittest.TestCase):
         second = self.picture(lambda x, y: (x, y, 9))
         self.assertIsNone(window_fault(first, second))
         self.assertIn("change", window_fault(first, first))
+
+    def test_the_launcher_covers_the_place_above_its_button(self):
+        header, line = b"P6\n400 300\n255\n", bytes(3 * 400)
+        closed = header + line * 300
+        for lines, opened in ((40, True), (39, False)):
+            panel = line * 200 + (b"\x01" * 900 + bytes(300)) * lines + line * (100 - lines)
+            fault = launcher_fault(closed, header + panel)
+            self.assertEqual(fault is None, opened, fault)
+        # The mouse alone is not enough.
+        self.assertIsNotNone(launcher_fault(closed, closed))
 
     def test_a_cube_turns_in_front_of_gray(self):
         def paint(blue):

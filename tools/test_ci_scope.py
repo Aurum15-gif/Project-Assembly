@@ -31,6 +31,10 @@ class CiScopeTests(unittest.TestCase):
     def test_qemu_tool_change_runs_boot(self):
         self.assertTrue(classify(["tools/qemu_init_test.py"])["boot"])
 
+    def test_desktop_change_runs_boot(self):
+        for path in ("desktop/src/input.rs", "tools/build_desktop.sh"):
+            self.assertTrue(classify([path])["boot"], path)
+
     def test_workflow_change_runs_everything(self):
         self.assertEqual(classify([".github/workflows/native-validation.yml"]),
                          {"host": True, "boot": True})

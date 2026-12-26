@@ -1,7 +1,7 @@
 //! Windows: their life from the first message of an app to the last, and their size.
 
-use smithay::desktop::{PopupKind, PopupPointerGrab, PopupKeyboardGrab, PopupUngrabStrategy, Window, find_popup_root_surface, get_popup_toplevel_coords};
-use smithay::input::pointer::Focus;
+use smithay::desktop::{PopupKind, PopupPointerGrab, PopupKeyboardGrab, PopupUngrabStrategy, Window, WindowSurface, find_popup_root_surface, get_popup_toplevel_coords};
+use smithay::input::pointer::Focus as GrabFocus;
 use smithay::input::Seat;
 use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode;
 use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::{ResizeEdge, State};
@@ -17,6 +17,7 @@ use smithay::wayland::shell::xdg::decoration::XdgDecorationHandler;
 use smithay::wayland::shell::xdg::{PopupSurface, PositionerState, SurfaceCachedState, ToplevelSurface, XdgShellHandler, XdgShellState, XdgToplevelSurfaceData};
 
 use crate::desktop::{Desktop, Extent, Shown};
+use crate::focus::Focus;
 use crate::input::Drag;
 use crate::layout::{self, Edges, Rect};
 
@@ -34,7 +35,7 @@ impl Desktop {
         let others = self.windows.iter().filter(|window| window.visible()).count();
         let window = &mut self.windows[place];
         window.window.on_commit();
-        let Some(toplevel) = window.window.toplevel().cloned() else { return };
+        let Some(toplevel) = window.window.toplevel().cloned() else { return self.x_contents_changed(place, others) };
         if !toplevel.is_initial_configure_sent() {
             toplevel.with_pending_state(|state| state.bounds = Some(layout::maximized(area, true).size));
             toplevel.send_configure();
@@ -87,7 +88,7 @@ impl Desktop {
         let area = self.work_area();
         let screen = self.screen;
         let Some(window) = self.windows.iter_mut().find(|window| window.number == number) else { return };
-        let Some(toplevel) = window.window.toplevel().cloned() else { return };
+        let Some(toplevel) = window.window.toplevel().cloned() else { return self.extend_x(number, extent) };
         if window.mapped && window.extent == Extent::Free && extent != Extent::Free {
             window.before = window.place;
         }
@@ -131,15 +132,24 @@ impl Desktop {
     }
 
     pub(crate) fn close(&mut self, number: u32) {
-        if let Some(window) = self.windows.iter().find(|window| window.number == number) && let Some(toplevel) = window.window.toplevel() {
-            toplevel.send_close();
+        if let Some(window) = self.windows.iter().find(|window| window.number == number) {
+            match window.window.underlying_surface() {
+                WindowSurface::Wayland(toplevel) => toplevel.send_close(),
+                WindowSurface::X11(surface) => drop(surface.close()),
+            }
         }
     }
 
     /// The mouse has pulled the edges of a window by this much since `before`.
     pub(crate) fn pull(&mut self, number: u32, edges: Edges, before: Rect, by: smithay::utils::Point<i32, smithay::utils::Logical>) {
         let Some(window) = self.windows.iter_mut().find(|window| window.number == number) else { return };
-        let Some(toplevel) = window.window.toplevel().cloned() else { return };
+        let Some(toplevel) = window.window.toplevel().cloned() else {
+            if let Some(surface) = window.window.x11_surface() {
+                let size = layout::resized(before.size, edges, by, surface.min_size().unwrap_or_default(), surface.max_size().unwrap_or_default());
+                window.place = layout::anchored(before, size, edges);
+            }
+            return;
+        };
         let (least, most) = with_states(toplevel.wl_surface(), |states| {
             let mut cached = states.cached_state.get::<SurfaceCachedState>();
             (cached.current().min_size, cached.current().max_size)
@@ -169,7 +179,7 @@ impl XdgShellHandler for Desktop {
     fn new_toplevel(&mut self, surface: ToplevelSurface) {
         self.last_number += 1;
         self.windows.push(Shown {
-            number: self.last_number, window: Window::new_wayland_window(surface), place: Rect::default(), extent: Extent::Free,
+            number: self.last_number, window: Window::new_wayland_window(surface), x_surface: None, place: Rect::default(), extent: Extent::Free,
             before: Rect::default(), pulled: None, title: String::new(), app: String::new(), framed: false, minimized: false, mapped: false,
         });
     }
@@ -274,7 +284,7 @@ impl XdgShellHandler for Desktop {
         let Some(seat) = Seat::<Desktop>::from_resource(&seat) else { return };
         let popup = PopupKind::Xdg(surface);
         let Ok(root) = find_popup_root_surface(&popup) else { return };
-        let Ok(mut grab) = self.popups.grab_popup(root, popup, &seat, serial) else { return };
+        let Ok(mut grab) = self.popups.grab_popup(Focus::Surface(root), popup, &seat, serial) else { return };
         let (keyboard, pointer) = (self.keyboard.clone(), self.pointer.clone());
         let previous = grab.previous_serial().unwrap_or(serial);
         let others = (keyboard.is_grabbed() && !(keyboard.has_grab(serial) || keyboard.has_grab(previous)))
@@ -285,7 +295,7 @@ impl XdgShellHandler for Desktop {
         }
         keyboard.set_focus(self, grab.current_grab(), serial);
         keyboard.set_grab(self, PopupKeyboardGrab::new(&grab), serial);
-        pointer.set_grab(self, PopupPointerGrab::new(&grab), serial, Focus::Keep);
+        pointer.set_grab(self, PopupPointerGrab::new(&grab), serial, GrabFocus::Keep);
     }
 }
 

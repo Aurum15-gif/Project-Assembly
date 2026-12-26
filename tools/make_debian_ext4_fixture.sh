@@ -33,7 +33,7 @@ CONTENT="$WORK/root"
 FROM="[check-valid-until=no signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] $SNAPSHOT"
 export SOURCE_DATE_EPOCH=1736899200
 mmdebstrap --mode=root --architectures=amd64,i386 --variant=minbase \
-    --include=sysvinit-core,login,passwd,util-linux,libpam-modules,udev,weston,xwayland,wine,wine64,wine32:i386,libgl1,mesa-vulkan-drivers,vulkan-tools,firefox-esr,chromium,bubblewrap,alsa-utils,dbus-daemon,pipewire,pipewire-pulse,wireplumber,libpulse0,libatomic1,libnotify4,libsecret-1-0,curl,ca-certificates,openssl,sqlite3:i386 \
+    --include=sysvinit-core,login,passwd,util-linux,libpam-modules,udev,weston,xwayland,fonts-inter,wine,wine64,wine32:i386,libgl1,mesa-vulkan-drivers,vulkan-tools,firefox-esr,chromium,bubblewrap,alsa-utils,dbus-daemon,pipewire,pipewire-pulse,wireplumber,libpulse0,libatomic1,libnotify4,libsecret-1-0,curl,ca-certificates,openssl,sqlite3:i386 \
     --aptopt='Acquire::Check-Valid-Until "false"' \
     --setup-hook='printf "Package: src:mesa src:libdrm\nPin: release n=bookworm-backports\nPin-Priority: 500\n" > "$1/etc/apt/preferences.d/mesa"' \
     bookworm "$CONTENT" "deb $FROM bookworm main" "deb $FROM bookworm-backports main"
@@ -221,7 +221,7 @@ cat /tmp/page-text
 tail -n 40 /tmp/chromium-log
 exit 1
 CHROMIUM
-# A Wayland compositor shows the window of a program that keeps drawing. There
+# The desktop shows the window of a program that keeps drawing. There
 # is no login manager and there are no virtual terminals, so it takes the devices
 # itself. Debian's service for devices lets these two groups use them.
 cat > "$CONTENT/etc/window" <<'WINDOW'
@@ -280,8 +280,9 @@ perl -e 'open(my $keyboard, "<", "/dev/input/event0") or die $!;
     print defined(sysread($keyboard, my $event, 24)) ? "still there" : "taken away: " . ($! + 0), "\n"'
 export PATH=/usr/bin:/bin HOME=/home/stage7
 cd
-export XDG_RUNTIME_DIR=/run/window WAYLAND_DISPLAY=wayland-1 LIBSEAT_BACKEND=builtin SEATD_VTBOUND=0
-weston --backend=drm-backend.so --use-pixman --shell=kiosk-shell.so --xwayland --socket=$WAYLAND_DISPLAY &
+export XDG_RUNTIME_DIR=/run/window WAYLAND_DISPLAY=wayland-1
+# The test puts Project Rust's desktop here.
+project-rust-desktop &
 for second in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
     test -S $XDG_RUNTIME_DIR/$WAYLAND_DISPLAY && break
     sleep 1

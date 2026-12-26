@@ -1,4 +1,4 @@
-.PHONY: check check-audit check-boot check-desktop check-build-transaction doctor preflight bootstrap-toolchain build native-build test boot-test qemu-user-write-return-test qemu-user-exit-status-test qemu-init-test qemu-power-test qemu-save-test qemu-ext4-test busybox-fixture busybox-test usb-stick debian-fixture windows-probe debian-test debian-vulkan-test clean
+.PHONY: check check-audit check-boot check-desktop check-build-transaction doctor preflight bootstrap-toolchain build native-build test boot-test qemu-user-write-return-test qemu-user-exit-status-test qemu-init-test qemu-power-test qemu-save-test qemu-ext4-test busybox-fixture busybox-test usb-stick desktop debian-fixture windows-probe debian-test debian-vulkan-test clean
 
 # Keep the complete host-side gate, but expose bounded groups so failures can
 # be reproduced without rerunning every source/reference suite.
@@ -8,7 +8,7 @@ check-audit:
 	python3 tools/check_abi.py
 	python3 -m py_compile tools/*.py
 	python3 tools/test_check_groups.py
-	bash -n build.sh tools/run_qemu.sh tools/bootstrap_toolchain.sh tools/install_rust_toolchain.sh tools/build_busybox_fixture.sh tools/make_busybox_ext4_fixture.sh tools/build_nvidia_driver.sh tools/make_usb_stick.sh
+	bash -n tools/build_desktop.sh build.sh tools/run_qemu.sh tools/bootstrap_toolchain.sh tools/install_rust_toolchain.sh tools/build_busybox_fixture.sh tools/make_busybox_ext4_fixture.sh tools/build_nvidia_driver.sh tools/make_usb_stick.sh
 
 check-boot:
 	tools/test_nvidia_layer.sh
@@ -37,7 +37,7 @@ check-boot:
 	python3 tools/test_ext4_writeback.py
 	python3 tools/test_ext4_boot.py
 
-# Needs libxkbcommon-dev, libpixman-1-dev and fonts-inter.
+# Needs libxkbcommon-dev, libpixman-1-dev, fonts-inter and xwayland.
 check-desktop:
 	cd desktop && cargo test --locked --quiet
 
@@ -106,6 +106,10 @@ usb-stick: native-build
 	$(MAKE) busybox-fixture
 	tools/make_usb_stick.sh
 
+# The desktop for Debian. Needs Docker.
+desktop:
+	tools/build_desktop.sh
+
 # Stage 7 acceptance gate; the fixture is built separately with root privileges.
 debian-fixture:
 	bash tools/make_debian_ext4_fixture.sh
@@ -114,12 +118,12 @@ debian-fixture:
 windows-probe:
 	tools/make_windows_probe.sh
 
-debian-test: native-build
+debian-test: native-build desktop
 	$(MAKE) windows-probe
 	python3 tools/qemu_debian_test.py --timeout 180
 	python3 tools/qemu_debian_test.py --timeout 180 --graphics
 
-debian-vulkan-test: native-build
+debian-vulkan-test: native-build desktop
 	python3 tools/qemu_debian_test.py --timeout 180 --vulkan
 
 clean:

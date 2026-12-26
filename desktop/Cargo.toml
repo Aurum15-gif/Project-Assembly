@@ -7,13 +7,19 @@ publish = false
 [lib]
 name = "desktop"
 
+[[bin]]
+name = "project-rust-desktop"
+path = "src/main.rs"
+
 [dependencies]
+drm = "0.14"
 fontdue = "0.9"
 libc = "0.2"
 png = "0.17"
-smithay = { version = "0.7", default-features = false, features = ["desktop", "wayland_frontend", "renderer_pixman"] }
+smithay = { version = "0.7", default-features = false, features = ["desktop", "wayland_frontend", "renderer_pixman", "xwayland"] }
 
 [dev-dependencies]
+x11rb = "0.13"
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
 

@@ -16,7 +16,7 @@ use smithay::wayland::output::OutputHandler;
 use smithay::wayland::pointer_constraints::{PointerConstraintsHandler, with_pointer_constraint};
 use smithay::wayland::selection::data_device::{ClientDndGrabHandler, DataDeviceHandler, DataDeviceState, ServerDndGrabHandler, set_data_device_focus};
 use smithay::wayland::selection::primary_selection::{PrimarySelectionHandler, PrimarySelectionState, set_primary_focus};
-use smithay::wayland::selection::{SelectionHandler, SelectionTarget};
+use smithay::wayland::selection::{SelectionHandler, SelectionSource, SelectionTarget};
 use smithay::wayland::shm::{ShmHandler, ShmState};
 use smithay::wayland::tablet_manager::TabletSeatHandler;
 use smithay::{
@@ -26,7 +26,10 @@ use smithay::{
 };
 use smithay::desktop::PopupKind;
 
+use smithay::xwayland::XWaylandClientData;
+
 use crate::desktop::Desktop;
+use crate::focus::Focus;
 
 #[derive(Default)]
 pub struct ClientState {
@@ -54,7 +57,10 @@ impl CompositorHandler for Desktop {
     }
 
     fn client_compositor_state<'a>(&self, client: &'a Client) -> &'a CompositorClientState {
-        &client.get_data::<ClientState>().expect("every client gets this when it connects").compositor
+        match client.get_data::<XWaylandClientData>() {
+            Some(data) => &data.compositor_state,
+            None => &client.get_data::<ClientState>().expect("every client gets this when it connects").compositor,
+        }
     }
 
     fn commit(&mut self, surface: &WlSurface) {
@@ -76,7 +82,7 @@ impl CompositorHandler for Desktop {
 }
 
 impl SeatHandler for Desktop {
-    type KeyboardFocus = WlSurface;
+    type KeyboardFocus = Focus;
     type PointerFocus = WlSurface;
     type TouchFocus = WlSurface;
 
@@ -84,8 +90,8 @@ impl SeatHandler for Desktop {
         &mut self.protocols.seats
     }
 
-    fn focus_changed(&mut self, seat: &Seat<Desktop>, focused: Option<&WlSurface>) {
-        let client = focused.and_then(|surface| self.display.get_client(surface.id()).ok());
+    fn focus_changed(&mut self, seat: &Seat<Desktop>, focused: Option<&Focus>) {
+        let client = focused.and_then(|focus| self.display.get_client(focus.surface().id()).ok());
         set_data_device_focus(&self.display, seat, client.clone());
         set_primary_focus(&self.display, seat, client);
     }
@@ -115,7 +121,15 @@ impl PointerConstraintsHandler for Desktop {
 impl SelectionHandler for Desktop {
     type SelectionUserData = ();
 
-    fn send_selection(&mut self, _: SelectionTarget, _: String, _: OwnedFd, _: Seat<Desktop>, _: &()) {}
+    /// A Wayland app has copied something, which X programs can paste.
+    fn new_selection(&mut self, target: SelectionTarget, source: Option<SelectionSource>, _: Seat<Desktop>) {
+        self.x.offer(target, source.map(|source| source.mime_types()));
+    }
+
+    /// A Wayland app pastes what an X program has copied.
+    fn send_selection(&mut self, target: SelectionTarget, kind: String, file: OwnedFd, _: Seat<Desktop>, _: &()) {
+        self.x.send(target, kind, file);
+    }
 }
 
 impl DataDeviceHandler for Desktop {

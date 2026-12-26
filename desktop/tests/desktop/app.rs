@@ -89,6 +89,19 @@ impl Drop for Shared {
     }
 }
 
+/// The screen, as pixels.
+pub fn picture(desktop: &mut Desktop) -> Vec<u32> {
+    let mut renderer = PixmanRenderer::new().unwrap();
+    let mut image: Image<'static, 'static> = renderer.create_buffer(Fourcc::Xrgb8888, SCREEN.into()).unwrap();
+    let elements = desktop.elements(&mut renderer).unwrap();
+    let mut target = renderer.bind(&mut image).unwrap();
+    OutputDamageTracker::new(SCREEN, 1.0, Transform::Normal)
+        .render_output(&mut renderer, &mut target, 0, &elements, ::desktop::background()).unwrap();
+    let copy = renderer.copy_framebuffer(&target, Rectangle::from_size(SCREEN.into()), Fourcc::Xrgb8888).unwrap();
+    let pixels = renderer.map_texture(&copy).unwrap();
+    pixels.as_chunks().0.iter().map(|pixel| u32::from_le_bytes(*pixel) & 0xFF_FFFF).collect()
+}
+
 impl Session {
     pub fn new(shared: &Path) -> Session {
         let display = Display::new().unwrap();
@@ -198,17 +211,8 @@ impl Session {
         self.settle();
     }
 
-    /// The screen, as pixels.
     pub fn picture(&mut self) -> Vec<u32> {
-        let mut renderer = PixmanRenderer::new().unwrap();
-        let mut image: Image<'static, 'static> = renderer.create_buffer(Fourcc::Xrgb8888, SCREEN.into()).unwrap();
-        let elements = self.desktop.elements(&mut renderer).unwrap();
-        let mut target = renderer.bind(&mut image).unwrap();
-        OutputDamageTracker::new(SCREEN, 1.0, Transform::Normal)
-            .render_output(&mut renderer, &mut target, 0, &elements, desktop::background()).unwrap();
-        let copy = renderer.copy_framebuffer(&target, Rectangle::from_size(SCREEN.into()), Fourcc::Xrgb8888).unwrap();
-        let pixels = renderer.map_texture(&copy).unwrap();
-        pixels.as_chunks().0.iter().map(|pixel| u32::from_le_bytes(*pixel) & 0xFF_FFFF).collect()
+        picture(&mut self.desktop)
     }
 
     pub fn pixel(&mut self, x: i32, y: i32) -> u32 {

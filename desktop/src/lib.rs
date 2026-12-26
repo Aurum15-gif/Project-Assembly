@@ -6,10 +6,12 @@ pub mod canvas;
 mod clients;
 pub mod desktop;
 mod drawing;
+mod focus;
 mod input;
 pub mod layout;
 mod panels;
 mod windows;
+mod x;
 
 pub use desktop::Desktop;
 pub use drawing::{Element, background};

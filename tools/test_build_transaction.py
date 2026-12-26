@@ -237,6 +237,9 @@ class TransactionalBuildTests(unittest.TestCase):
         self._write_tool("qemu-system-x86_64", "#!/bin/sh\nexit 99\n")
         # The fake compiler cannot make the program for Windows.
         (self.project / "tools/make_windows_probe.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+        # The desktop is built in a container, which its own check does.
+        (self.project / "tools/build_desktop.sh").write_text(
+            "#!/bin/sh\nmkdir -p desktop/target/release && : > desktop/target/release/project-rust-desktop\n", encoding="utf-8")
         env = os.environ.copy()
         env.update({
             "PATH": f"{self.fake_bin}:{env.get('PATH', '')}",

@@ -268,7 +268,8 @@ make busybox-test   # BusyBox shell test
 **GitHub Actions is the authoritative validation for this repository.** Every
 workflow runs on a standard GitHub-hosted `ubuntu-24.04` runner.
 The kernel is built once; the source checks and the emulator tests
-(`start-up`, `disk`, `desktop`) run side by side in jobs of their own. The last
+(`start-up`, `disk`, `desktop`) run side by side in jobs of their own, and
+`desktop-program` tests and builds the desktop for the last of them. The last
 job, which `main` requires, fails unless every selected step passed. The jobs
 select affected steps from the full PR diff or
 pre-push tree. Report skipped steps as skipped, even if the enclosing job
