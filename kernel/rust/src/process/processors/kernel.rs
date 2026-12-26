@@ -269,18 +269,6 @@ fn index_of(frame: &IrqFrame) -> usize {
     if first != 0 && distance < hardware::BYTES * (MOST as u64 - 1) { (distance / hardware::BYTES) as usize + 1 } else { 0 }
 }
 
-/// Wait a moment before the next look, `last` is when it last did. In a virtual machine, many
-/// `pause` instructions within 128 cycles of each other leave it, which takes longer than what
-/// this waits for.
-fn relax(last: &mut u64) {
-    const APART: u64 = 1 << 8;
-    let now = time();
-    if now.wrapping_sub(*last) > APART {
-        spin_loop();
-        *last = time();
-    }
-}
-
 /// Wait for the lock. Returns whether the processor had to leave its program's page tables.
 fn take_lock(index: usize, processor: &Processor) -> bool {
     /// Almost all calls end sooner than these about 25 microseconds. To wake up takes a few.
@@ -290,7 +278,6 @@ fn take_lock(index: usize, processor: &Processor) -> bool {
     let mut is_away = false;
     let first = time();
     let mut began = first;
-    let mut last = first;
     let lock = &shared().lock;
     // Nobody looks at this before `waiting` counts.
     processor.since.store(first, Relaxed);
@@ -316,7 +303,7 @@ fn take_lock(index: usize, processor: &Processor) -> bool {
             processor.park(lock, index, || unsafe { asm!("sti", "hlt", "cli", options(nostack)) });
             began = time();
         }
-        relax(&mut last);
+        spin_loop();
     });
     processor.since.store(0, Relaxed);
     shared().owner.store(index, Relaxed);
@@ -466,9 +453,8 @@ pub fn rest(began: u64) {
         // Whoever does something in the kernel goes first.
         let is_looked_after = || time().saturating_sub(shared().looked.load(Relaxed)) < pause;
         let is_early = |waited| waited < pause || waited < LONGEST && !shared().lock.is_free() || is_looked_after();
-        let mut last = now;
         while is_early(time().wrapping_sub(now)) {
-            relax(&mut last);
+            spin_loop();
         }
     } else {
         processor.is_asleep.store(true, SeqCst);

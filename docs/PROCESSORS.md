@@ -91,8 +91,8 @@ the finished work of the one before.
   processors, the one that has the lock could otherwise not run because of those that wait.
   The next turn belongs to one that has waited for 100 µs, or to the one that has waited longest
   when a long call lets others in, so nobody waits forever.
-  Who waits awake looks all the time, but tells the processor with `pause` only every 256 cycles:
-  in a virtual machine, pauses closer to each other go to the host, which takes far longer.
+- **Control registers.** The kernel reads CR4 once and remembers what it needs of it. In a virtual
+  machine on an AMD processor, each reading goes to the host.
 - **Page tables.** Before a page is taken away or gets fewer rights, the processors that use
   the same page tables are called with `0xF2` and wait on the kernel's page tables until the
   change is done. For more rights nobody is called: a processor that still knows the old ones

@@ -11,6 +11,7 @@ use crate::syscall::mapping::Records;
 use crate::syscall::arch_prctl::{read_base, write_base, Base};
 use crate::syscall::poll::Look;
 use crate::syscall::{crash_report, i386};
+use crate::cpu::program_processor::has_extended_state;
 use crate::syscall::seccomp::{self, Verdict};
 use crate::syscall::user_dispatch::{self, Fate};
 use crate::fs::ext4_user::save_in_background;
@@ -281,19 +282,12 @@ fn variables() -> (*mut u8, usize) {
     (start as *mut u8, end.saturating_sub(start).min(PAGE) as usize)
 }
 
-fn extended_state() -> bool {
-    let cr4: u64;
-    // SAFETY: reads a control register at CPL0.
-    unsafe { asm!("mov {}, cr4", out(reg) cr4, options(nomem, nostack, preserves_flags)) };
-    cr4 & (1 << 18) != 0
-}
-
 fn save_floating_point(area: &mut FloatingPoint) {
     let area = core::ptr::addr_of_mut!(area.0);
     // SAFETY: the area is aligned and large enough for the selected parts.
     // The kernel uses no floating point, so the registers are the process's.
     unsafe {
-        if extended_state() {
+        if has_extended_state() {
             asm!("xsave64 [{}]", in(reg) area, in("eax") STATE_PARTS, in("edx") 0, options(nostack));
         } else {
             asm!("fxsave64 [{}]", in(reg) area, options(nostack));
@@ -305,7 +299,7 @@ fn load_floating_point(area: &FloatingPoint) {
     let area = core::ptr::addr_of!(area.0);
     // SAFETY: `save_floating_point` wrote this area on this machine.
     unsafe {
-        if extended_state() {
+        if has_extended_state() {
             asm!("xrstor64 [{}]", in(reg) area, in("eax") STATE_PARTS, in("edx") 0, options(nostack));
         } else {
             asm!("fxrstor64 [{}]", in(reg) area, options(nostack));
@@ -1549,7 +1543,7 @@ fn spare_area(process: &Process) -> &'static mut FloatingPoint {
 
 /// How much of `FloatingPoint` this processor uses.
 fn state_size() -> u64 {
-    if !extended_state() {
+    if !has_extended_state() {
         return 512;
     }
     let used = core::arch::x86_64::__cpuid_count(0xD, 0).ebx;
@@ -1618,7 +1612,7 @@ fn give_floating_point(area: &mut FloatingPoint, state: u64, size: u64, before: 
     // larger, and the caller has checked the stack. Offset 464 is free for software.
     unsafe {
         let note = source.add(464) as *mut u32;
-        if extended_state() {
+        if has_extended_state() {
             let whole = before + size + MAGIC_SIZE;
             (note as *mut [u32; 5]).write([MAGIC_START, whole as u32, enabled_parts() as u32, 0, size as u32]);
             ((state + size) as *mut u32).write_unaligned(MAGIC_END);
@@ -1745,7 +1739,7 @@ fn restore_floating_point(area: &mut FloatingPoint, source: u64) -> bool {
         };
         core::ptr::copy_nonoverlapping(source as *const u8, start, size as usize);
         mxcsr.write(mxcsr.read() & bits);
-        if extended_state() {
+        if has_extended_state() {
             let header = start.add(512) as *mut u64;
             header.write(header.read() & enabled_parts());
             core::ptr::write_bytes(header.add(1), 0, 7);

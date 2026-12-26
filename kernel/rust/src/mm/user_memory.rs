@@ -1662,12 +1662,9 @@ pub mod kernel {
     /// The process root is live, `prepare` has succeeded, and no other value
     /// from this function is in use.
     unsafe fn current() -> ProcessSpace {
-        let (cr3, cr4): (u64, u64);
-        // SAFETY: reads control registers at CPL0.
-        unsafe {
-            asm!("mov {}, cr3", "mov {}, cr4", out(reg) cr3, out(reg) cr4,
-                options(nomem, nostack, preserves_flags));
-        }
+        let cr3: u64;
+        // SAFETY: reads a control register at CPL0.
+        unsafe { asm!("mov {}, cr3", out(reg) cr3, options(nomem, nostack, preserves_flags)) };
         // SAFETY: resident statics; the caller has them to itself.
         let (offset, pool) = unsafe {
             ((address!(DIRECT_OFFSET, *const u64)).read_volatile(),
@@ -1675,7 +1672,7 @@ pub mod kernel {
         };
         AddressSpace {
             memory: DirectMap { offset }, pool, root: cr3 & FRAME,
-            levels: if cr4 & (1 << 12) != 0 { 5 } else { 4 },
+            levels: crate::cpu::program_processor::page_table_levels(),
         }
     }
 
