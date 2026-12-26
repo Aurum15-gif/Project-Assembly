@@ -13,14 +13,13 @@ jobs:
       matrix:
         include:
           - {p: 16, x2: 1, smp: 4}
-          - {p: 18, x2: 1, smp: 4}
           - {p: 21, x2: 1, smp: 4}
           - {p: 16, x2: 2, smp: 4}
-          - {p: 18, x2: 2, smp: 4}
           - {p: 21, x2: 2, smp: 4}
           - {p: 16, x2: 3, smp: 4}
-          - {p: 18, x2: 3, smp: 4}
           - {p: 21, x2: 3, smp: 4}
+          - {p: 16, x2: 4, smp: 4}
+          - {p: 21, x2: 4, smp: 4}
     steps:
       - uses: actions/checkout@v4
       - run: |
@@ -43,4 +42,22 @@ jobs:
             sudo chown -R "$(id -u):$(id -g)" .debian-fixture
           fi
       - run: sudo chmod 666 /dev/kvm
+      - name: Count the exits by reason
+        run: |
+          sudo tee /usr/local/bin/count-exits >/dev/null <<'EOF'
+          #!/bin/bash
+          cd /sys/kernel/tracing/events/kvm/kvm_exit || exit 1
+          cat format
+          echo 'hist:keys=exit_reason:sort=hitcount.descending:size=128' > trigger
+          echo 'hist:keys=exit_reason,guest_rip.hex:sort=hitcount.descending:size=65536' >> trigger
+          for n in $(seq 60); do sleep 20; date; uptime; head -c 6000 hist; grep -A25 'guest_rip.hex' hist; done
+          EOF
+          sudo chmod +x /usr/local/bin/count-exits
+          sudo mount -t tracefs t /sys/kernel/tracing 2>/dev/null || true
+          (sudo setsid /usr/local/bin/count-exits > /tmp/exits.log 2>&1 &)
+          sleep 1; head -30 /tmp/exits.log
       - run: python3 tools/qemu_debian_test.py --image .debian-fixture/nvme-ext4-debian.img --timeout 180
+      - if: always()
+        run: |
+          nm build/kernel-reloc.elf | grep -iE 'kernel_entry|take_lock|come_in' | head
+          tail -c 60000 /tmp/exits.log
