@@ -133,8 +133,8 @@ Read this file at the start of every task. Follow the owner's decisions in
   downloads, needs a layer between it and the kernel.
 - `kernel/rust/` — the Rust kernel crate. The tests in `tests/` run it as a
   normal program, with `src/host/` in place of the hardware.
-- `installer/` — makes the partitions of an installed disk and fills the one with the
-  loader. It shares the description of the table with the kernel.
+- `installer/` — asks, makes the partitions of the disk and fills them with the loader
+  and the system. It shares the description of the table with the kernel.
 - `tools/` — build and source audits, test images, and QEMU tests.
 - `docs/` — how each part works and the rules for changing it.
 - `STATUS.md` — what exists, what is being built, what still needs building.

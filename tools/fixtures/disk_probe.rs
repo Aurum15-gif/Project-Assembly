@@ -1,12 +1,11 @@
-//! /init of a start from a stick, which tries the computer's own disk and then installs a system
-//! there. It turns the computer off in any case, and says before whether everything worked.
+//! /init of a start from a stick, which tries the computer's own disk. It turns the computer off
+//! in any case, and says before whether everything worked.
 use std::error::Error;
 use std::ffi::{c_int, c_ulong};
 use std::fs::{File, OpenOptions};
-use std::io::{self, IoSlice, Read, Seek, SeekFrom, Write};
+use std::io::{IoSlice, Read, Seek, SeekFrom, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{FileExt, FileTypeExt, MetadataExt};
-use std::process::Command;
 
 const DISK: &str = "/dev/nvme0n1";
 
@@ -46,31 +45,15 @@ fn try_disk(disk: &mut File) -> Result<(), Box<dyn Error>> {
     disk.read_exact_at(&mut back, 0)?;
     check(back[4000..24_000] == text && back[..4000].iter().chain(&back[24_000..]).all(|&byte| byte == 0xFF), "its contents")?;
     check(File::open(DISK)?.write(&[1]).is_err(), "a file for reading")?;
-    Ok(())
-}
-
-fn install() -> Result<(), Box<dyn Error>> {
-    let mut disk = OpenOptions::new().read(true).write(true).open(DISK)?;
-    try_disk(&mut disk)?;
-    let output = Command::new("/installer").args([DISK, "/EFI"]).output()?;
-    print!("{}", String::from_utf8_lossy(&output.stderr));
-    check(output.status.success(), "the installer")?;
-    let output = String::from_utf8(output.stdout)?;
-    let place: u64 = output.split(' ').next().ok_or("no place")?.parse()?;
-    disk.seek(SeekFrom::Start(place))?;
-    let bytes = io::copy(&mut File::open("/system.img")?, &mut disk)?;
     disk.sync_all()?;
-    let system = std::fs::read("/system.img")?;
-    let mut back = vec![0; system.len()];
-    disk.read_exact_at(&mut back, place)?;
-    check(bytes == system.len() as u64 && back == system, "the copy")?;
     Ok(())
 }
 
 fn main() {
-    match install() {
-        Ok(()) => println!("PA_INSTALL_DONE"),
-        Err(error) => println!("PA_INSTALL_FAILED: {error}"),
+    let tried = OpenOptions::new().read(true).write(true).open(DISK).map_err(Into::into);
+    match tried.and_then(|mut disk| try_disk(&mut disk)) {
+        Ok(()) => println!("PA_DISK_DONE"),
+        Err(error) => println!("PA_DISK_FAILED: {error}"),
     }
     const POWER_OFF: c_int = 0x4321_FEDC;
     // SAFETY: the calls take no memory.

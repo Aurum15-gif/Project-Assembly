@@ -138,10 +138,6 @@ jobs:
           python3 tools/qemu_boot_test.py --timeout 90
           python3 tools/qemu_init_test.py --timeout 90
 
-      - name: Let a program restart the computer and turn it off
-        if: ${{ !cancelled() && steps.qemu-boot.outcome == 'success' }}
-        run: python3 tools/qemu_power_test.py
-
       - name: Read and save files on a slow disk while another program runs
         if: ${{ !cancelled() && steps.qemu-boot.outcome == 'success' }}
         run: python3 tools/qemu_save_test.py
@@ -193,6 +189,11 @@ jobs:
           make busybox-fixture
           python3 tools/qemu_busybox_test.py --timeout 120
 
+      # The stick of the installer runs BusyBox, too.
+      - name: Restart the computer, turn it off and install a system
+        if: ${{ !cancelled() && steps.qemu-boot.outcome == 'success' }}
+        run: python3 tools/qemu_power_test.py
+
       - name: Keep the logs
         if: always()
         uses: actions/upload-artifact@v4
@@ -202,6 +203,7 @@ jobs:
             build/*.serial.log
             build/*.qemu.stderr.log
             build/busybox-test.serial.ppm
+            build/installer.ppm
           if-no-files-found: ignore
           retention-days: 1
 
