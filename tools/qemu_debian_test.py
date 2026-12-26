@@ -27,7 +27,7 @@ import urllib.request
 from ovmf_firmware import resolve_ovmf_pair
 from qemu_boot_test import (
     INIT_EXITED_MARKER, INIT_FAILED_MARKER, NVME_IMAGE_SIGNATURE, build_qemu_command,
-    fastest_accelerator, nvme_image_path, _stop_process, classify_serial_output,
+    fastest_accelerator, nvme_image_path, _stop_process, classify_serial_output, QEMU_VCPU_COUNT,
 )
 from qemu_busybox_test import heard_frames, is_frame, sound_fault
 from usb_microphone import Microphone
@@ -438,16 +438,17 @@ def standstill(monitor: Path) -> str:
 
 
 class Profile:
-    """Where the first processor is, seen many times."""
+    """Where the processors are, seen many times."""
 
     def __init__(self) -> None:
-        self.seen: list[int | None] = []
+        self.seen: list[int | None | str] = []
 
     def look(self, monitor: Path) -> None:
-        registers = tell_qemu(monitor, "info registers")
-        at, level = re.search(r"RIP=([0-9a-f]+)", registers), re.search(r"CPL=(\d)", registers)
-        if at and level:
-            self.seen.append(int(at[1], 16) if level[1] == "0" else None)
+        self.note(tell_qemu(monitor, "info registers -a"))
+
+    def note(self, registers: str) -> None:
+        for at, level, sleeps in re.findall(r"RIP=([0-9a-f]+).*?CPL=(\d).*?HLT=(\d)", registers):
+            self.seen.append("asleep" if sleeps == "1" else int(at, 16) if level == "0" else None)
 
     def report(self, symbols: str, serial: str) -> str:
         """How often each function of the kernel was seen."""
@@ -457,6 +458,9 @@ class Profile:
         start = int(base[1], 16) if base else 0
         places: collections.Counter[str] = collections.Counter()
         for address in self.seen:
+            if isinstance(address, str):
+                places[address] += 1
+                continue
             index = bisect.bisect_right(table, (0 if address is None else address - start, "~")) - 1
             if address is None:
                 places["programs"] += 1
@@ -465,6 +469,19 @@ class Profile:
             else:
                 places[f"{address:#x}"] += 1
         return "\n".join(f"{100 * count / len(self.seen):5.1f} % {place}" for place, count in places.most_common(40))
+
+
+def exits(monitor: Path) -> collections.Counter[str]:
+    """How often the processors have left the virtual machine so far, and why. Empty without KVM."""
+    names = "exits,mmio_exits,io_exits,halt_exits,irq_exits,irq_injections,halt_wakeup"
+    counts: collections.Counter[str] = collections.Counter()
+    for processor in range(QEMU_VCPU_COUNT):
+        tell_qemu(monitor, f"cpu {processor}")
+        answer = tell_qemu(monitor, f"info stats vcpu {names}")
+        for name, count in re.findall(r"^\s+(\w+)[^:\n]*: (\d+)", answer, re.MULTILINE):
+            counts[name] += int(count)
+    tell_qemu(monitor, "cpu 0")
+    return counts
 
 
 def take_picture(monitor: Path, picture: Path) -> bytes:
@@ -694,7 +711,7 @@ def run(args: argparse.Namespace) -> str:
                         request = BROWSE.replace("{port}", str(server.server_address[1])).encode()
                         start = time.monotonic()
                         fault = "the shell did not answer"
-                        profile = Profile()
+                        profile, before = Profile(), exits(monitor)
                         # A real processor needs about 15 seconds.
                         patience = min(args.page_timeout, 90) if accelerator == "kvm" else args.page_timeout
                         if answers(request, [b"PA_DEBIAN_BROWSE"], 20):
@@ -711,7 +728,9 @@ def run(args: argparse.Namespace) -> str:
                             tell_qemu(monitor, "sendkey a")
                             PageServer.played.wait(3)
                         server.shutdown()
-                    print(f"Firefox started. The first processor was here:")
+                    left = exits(monitor)
+                    left.subtract(before)
+                    print(f"Firefox started in {shown:.1f} s: {dict(left)}. The processors were here:")
                     print(profile.report((ROOT / "build/kernel.map").read_text(), args.serial_log.read_text("utf-8", "replace")))
                     if fault is not None:
                         print(f"Firefox does not show the page: {fault}")

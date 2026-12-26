@@ -402,7 +402,7 @@ them, so each is built with the first item that does:
   about 2000 different ones, because it keeps 2048 files' metadata in memory.
 - **Signals and terminals:** stopping and continuing processes (job control).
 - **`/dev`, `/proc`, `/sys`:** in `/proc` ([docs/SYS.md](docs/SYS.md)) most of `sys`; `/sys` beyond the screen, the sound card,
-  input devices and the list of processors (not how they share cores); `mount` for all three.
+  input devices and the processors (not how fast they are, `cpufreq`); `mount` for all three.
 - **Limits:** those for memory, processor time, file sizes, locked memory, signals and the
   number of processes are kept, but nothing is refused because of them.
 - **Files:** extended attributes (no file has any).

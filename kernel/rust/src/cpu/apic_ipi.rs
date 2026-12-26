@@ -185,6 +185,12 @@ fn icr_idle(platform: &mut impl Platform, icr: Icr) -> Result<(), u32> {
 
 /// Wait for an idle ICR, write `high:low`, and wait for delivery.
 fn send(platform: &mut impl Platform, icr: Icr, high: u32, low: u32) -> Result<(), u32> {
+    hand_over(platform, icr, high, low)?;
+    icr_idle(platform, icr)
+}
+
+/// Wait for an idle ICR and write `high:low`.
+fn hand_over(platform: &mut impl Platform, icr: Icr, high: u32, low: u32) -> Result<(), u32> {
     icr_idle(platform, icr)?;
     match icr {
         Icr::X2apic => platform.wrmsr(MSR_X2APIC_ICR, (u64::from(high) << 32) | u64::from(low)),
@@ -194,7 +200,7 @@ fn send(platform: &mut impl Platform, icr: Icr, high: u32, low: u32) -> Result<(
             platform.mmio_write(base + XAPIC_ICR_LOW, low);
         }
     }
-    icr_idle(platform, icr)
+    Ok(())
 }
 
 /// One-shot PIT channel 2 delay of `ticks`, restoring the gate and speaker
@@ -279,7 +285,8 @@ pub unsafe fn send_program_ipi(record: u64, destination: u32, platform: &mut imp
     // SAFETY: forwarded caller contract.
     let Ok(icr) = (unsafe { local_icr(record, platform) }) else { return false };
     let high = if matches!(icr, Icr::X2apic) { destination } else { destination << 24 };
-    send(platform, icr, high, PROGRAM_IPI_VECTOR as u32 | ICR_FIXED_ASSERT_EDGE).is_ok()
+    // Its arrival is not awaited: each look at the registers costs a virtual machine an exit.
+    hand_over(platform, icr, high, PROGRAM_IPI_VECTOR as u32 | ICR_FIXED_ASSERT_EDGE).is_ok()
 }
 
 /// `apic_send_tlb_ipi`. See the module documentation.

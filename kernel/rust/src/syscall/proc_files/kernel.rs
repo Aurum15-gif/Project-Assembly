@@ -12,7 +12,6 @@ use crate::mm::user_memory::{kernel as memory, Region, PAGE, USER_END};
 use crate::namespaces::{self, Kind, Namespaces, CAP_SYS_ADMIN};
 use crate::process::{kernel as processes, Held, Process, State, PROCESSES};
 use crate::syscall::mapping::Records;
-use crate::process::processors::kernel as processors;
 use crate::syscall::{affinity, utsname};
 use crate::user_capabilities::{self, Stored};
 
@@ -890,16 +889,11 @@ fn push_processor(index: usize, output: &mut Output) {
     line.push_number(hz / 1_000_000, 10);
     line.push(b".");
     line.push_padded(hz / 1000 % 1000, 10, 3);
-    // Those that differ only in these lowest bits are one core.
-    let shared_bits = if most.eax >= 11 { leaf(11, 0).eax & 31 } else { 0 };
-    let core = |index| processors::hardware_number(index) >> shared_bits;
-    let cores = active_processors()
-        .filter(|&index| active_processors().take_while(|&other| other < index).all(|other| core(other) != core(index)))
-        .count();
+    let (core, cores) = super::super::system_files::processors::cores(index);
     line.push(b"\nphysical id\t: 0\nsiblings\t: ");
     line.push_number(active_processors().count() as u64, 10);
     line.push(b"\ncore id\t\t: ");
-    line.push_number(core(index).into(), 10);
+    line.push_number(core.into(), 10);
     line.push(b"\ncpu cores\t: ");
     line.push_number(cores as u64, 10);
     line.push(b"\nfpu\t\t: yes\ncpuid level\t: ");

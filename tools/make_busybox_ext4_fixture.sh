@@ -233,6 +233,11 @@ uuid=/proc/sys/kernel/random/uuid boot=/proc/sys/kernel/random/boot_id
 test "$(/bin/busybox cat $boot)" = "$(/bin/busybox cat $boot)" || exit 160
 test "$(/bin/busybox cat $uuid)" != "$(/bin/busybox cat $uuid)" || exit 160
 test "$(/bin/busybox cat /proc/self/cgroup)" = 0::/ || exit 160
+# Every processor is in /proc and /sys, with the same core in both.
+( cd /sys/devices/system/cpu && test "$(echo cpu*/)" = "$(/bin/busybox sed -n 's/^processor.*: \(.*\)/cpu\1\//p' /proc/cpuinfo | /bin/busybox xargs /bin/busybox echo)" &&
+    test "$(/bin/busybox cat cpu*/topology/core_id)" = "$(/bin/busybox sed -n 's/^core id.*: //p' /proc/cpuinfo)" &&
+    test "$(/bin/busybox cat cpu0/topology/package_cpus_list)" = "$(/bin/busybox cat online)" &&
+    if test -d cpu0/cache; then test "$(/bin/busybox cat cpu0/cache/index0/level)" = 1; fi ) || exit 165
 # The limits of inotify, and how soon a program should end when memory runs out.
 test "$(/bin/busybox cat /proc/sys/fs/inotify/max_user_watches)" = 256 || exit 127
 test "$(/bin/busybox cat /proc/version)" = "$(/bin/busybox uname -s) version $(/bin/busybox uname -rv)" || exit 150

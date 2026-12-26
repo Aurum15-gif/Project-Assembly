@@ -72,7 +72,8 @@ written.
   if it has one.
 - `cpuinfo`, `filesystems`, `loadavg`, `meminfo`, `stat`, `uptime` and `version` are about the
   whole computer. `cpuinfo` and `stat` show each processor that runs programs, and
-  `online`, `possible` and `present` in `/sys/devices/system/cpu` list them.
+  `online`, `possible` and `present` in `/sys/devices/system/cpu` list them. There, `cpuN` tells
+  with which others each one shares its core (`topology`) and each of its caches (`cache`).
 - `stat` and `uptime` also tell how long programs ran and how long there was nothing to do.
   The processor time of a program or thread is in its own `stat`, and `times`, `getrusage` and
   `wait4` tell it as well. `clock_gettime` tells that of any process and of the threads of the own one. Time in the kernel counts as the program's own: to tell the two
