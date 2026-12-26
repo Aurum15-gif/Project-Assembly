@@ -270,9 +270,18 @@ fn index_of(frame: &IrqFrame) -> usize {
 fn take_lock(index: usize, processor: &Processor) -> bool {
     /// Almost all calls end sooner than these about 25 microseconds. To wake up takes a few.
     const PATIENCE: u64 = 1 << 16;
+    /// About 100 microseconds.
+    const LONG: u64 = 1 << 18;
     let mut is_away = false;
-    let mut began = time();
-    shared().lock.take(|number| {
+    let first = time();
+    let mut began = first;
+    let lock = &shared().lock;
+    // Nobody looks at this before `waiting` counts.
+    processor.since.store(first, Relaxed);
+    lock.take(index, || {
+        if time().wrapping_sub(first) > LONG {
+            lock.reserve(index);
+        }
         if processor.is_pause_wanted() {
             if !is_away {
                 // SAFETY: the kernel's own page tables.
@@ -288,11 +297,12 @@ fn take_lock(index: usize, processor: &Processor) -> bool {
                 is_away = true;
             }
             // SAFETY: as for `sleep`.
-            processor.park(&shared().lock, number, || unsafe { asm!("sti", "hlt", "cli", options(nostack)) });
+            processor.park(lock, index, || unsafe { asm!("sti", "hlt", "cli", options(nostack)) });
             began = time();
         }
         spin_loop();
     });
+    processor.since.store(0, Relaxed);
     shared().owner.store(index, Relaxed);
     table().processor = index;
     is_away
@@ -324,6 +334,10 @@ pub fn let_others_in() -> Entrance {
         return Entrance::Own;
     }
     let (index, processor) = (current(), own());
+    let waits = |&(_, other): &(usize, &Processor)| other.since.load(Relaxed) != 0;
+    if let Some((next, _)) = all().iter().enumerate().filter(waits).min_by_key(|(_, other)| other.since.load(Relaxed)) {
+        shared().lock.reserve(next);
+    }
     leave();
     come_in(index, processor)
 }
@@ -391,9 +405,9 @@ fn release(processor: &Processor, root: u64, table: &mut Table) {
         }
         others().for_each(Processor::end_pause);
     }
-    let next = shared().lock.release();
+    let next = shared().lock.release(all());
     // From here on, somebody else may be the current one.
-    interrupt(all().iter().filter(|other| !core::ptr::eq(*other, processor) && other.is_due(next)));
+    interrupt(next.and_then(|index| all().get(index)).into_iter());
 }
 
 /// The current thread goes on in its program.
@@ -432,7 +446,9 @@ pub fn rest(began: u64) {
         release(processor, 0, table());
         let now = time();
         let pause = (now.wrapping_sub(began) * 4).clamp(SHORTEST, LONGEST);
-        while time().wrapping_sub(now) < pause {
+        // Whoever does something in the kernel goes first.
+        let is_early = |waited| waited < pause || waited < LONGEST && !shared().lock.is_free();
+        while is_early(time().wrapping_sub(now)) {
             spin_loop();
         }
     } else {

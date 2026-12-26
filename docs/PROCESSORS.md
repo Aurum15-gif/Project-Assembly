@@ -77,8 +77,8 @@ answer in time, the kernel says so and halts.
 ## Programs on several processors
 
 Programs run at the same time, but only one processor at a time is in the kernel for them
-(`process/processors.rs`). It holds a lock, which lets the others in in the order of their
-arrival. So the tables of the kernel need no locks of their own, and every system call sees
+(`process/processors.rs`). It holds a lock. When it lets go, whoever is awake and asks first is
+next, so the kernel is never idle until somebody has woken up. So the tables of the kernel need no locks of their own, and every system call sees
 the finished work of the one before.
 
 - **Cost.** A call that meets no other waits for nothing and does one more locked
@@ -86,9 +86,11 @@ the finished work of the one before.
   for a device while it has the lock, except those that read what is not in memory yet.
   Long work, such as `fsync`, is done in steps of at most 250 µs, and the others are let in after each.
   Who waits for the disk lets go of the lock as soon as another one wants it.
-- **Long waits.** A processor that has waited about 25 µs for the lock sleeps. It is woken when it
-  comes next but one, so that it is awake in time. In a virtual machine with too few real
+- **Long waits.** A processor that has waited about 25 µs for the lock sleeps. It is woken when the
+  lock becomes free and nobody awake waits for it, which takes a few microseconds. In a virtual machine with too few real
   processors, the one that has the lock could otherwise not run because of those that wait.
+  The next turn belongs to one that has waited for 100 µs, or to the one that has waited longest
+  when a long call lets others in, so nobody waits forever.
 - **Page tables.** Before a page is taken away or gets fewer rights, the processors that use
   the same page tables are called with `0xF2` and wait on the kernel's page tables until the
   change is done. For more rights nobody is called: a processor that still knows the old ones
@@ -99,7 +101,8 @@ the finished work of the one before.
   one. So the kernel copies lists and sizes first and checks its copy. Words of
   locks are only changed with a compare-and-exchange.
 - **Nothing to do.** One processor looks for work and at the devices all the time, which finds
-  what has happened within microseconds. The others sleep until they are called, and use no
+  what has happened within microseconds. While others are in the kernel or wait for it, it
+  stays away for up to about 400 µs. The others sleep until they are called, and use no
   power for it. The first processor always looks when it has nothing to do.
 - **Placement.** Every free processor takes the next thread. `sched_setaffinity` keeps a thread away
   from processors, and calls the one that runs it if need be. `getcpu` and the memory of `rseq` tell where it is. The first process always runs
