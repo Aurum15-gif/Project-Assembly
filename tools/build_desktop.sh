@@ -14,7 +14,11 @@ docker run --rm -v "$ROOT:/source" -v "$CARGO_FILES:/cargo" -v "$RUSTUP_FILES:/r
     apt-get -o Acquire::Retries=3 update -q
     DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -qy --no-install-recommends \
         ca-certificates gcc libc6-dev pkg-config libxkbcommon-dev libpixman-1-dev fonts-inter xwayland libegl1 > /dev/null
-    # The new files belong to who runs this.
+    # The new files belong to who runs this. Xwayland only lets in programs of its own user,
+    # which it looks up by name.
+    if ! getent passwd "${OWNER%:*}" > /dev/null; then
+        echo "builder:x:$OWNER::/tmp:/bin/bash" >> /etc/passwd
+    fi
     export PATH=/cargo/bin:$PATH HOME=/tmp
     setpriv --reuid="${OWNER%:*}" --regid="${OWNER#*:}" --clear-groups bash -ec "
         cargo test --release --locked
