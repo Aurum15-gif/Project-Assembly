@@ -60,6 +60,7 @@ fn kind_of(fd: u32) -> Result<u64, i64> {
         || event_files::is_render(state)
         || event_files::driver_file(state).is_some()
         || event_files::sound(state).is_some()
+        || event_files::disk(state).is_some()
         || event_files::named_device(state).is_some();
     Ok(if let Some((row, _)) = event_files::system_file(state) {
         system_kind(row)

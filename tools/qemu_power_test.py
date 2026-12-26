@@ -5,8 +5,8 @@
 finds the file and turns the computer off, which must end QEMU. The disk must
 then be free of errors and hold the file.
 
-It does so twice: with the loader on another disk, and with only one disk, whose partitions
-the installer has made and from which the firmware starts.
+It does so twice: with the loader on another disk, and with only one disk, from which the
+firmware starts. A start from a stick, with its own disk in memory, has installed the system there.
 """
 from __future__ import annotations
 
@@ -32,7 +32,9 @@ EXPECTED = (
     "PA_POWER_SECOND_START",
     "Project Rust: turning the computer off",
 )
-PARTITION = "Project Rust: the disk has a partition for the system; first sector (hex): 0000000000100800"
+SYSTEM_PLACE = 0x100800 * 512
+PARTITION = f"Project Rust: the disk has a partition for the system; first sector (hex): {SYSTEM_PLACE // 512:016X}"
+INSTALLED = "PA_INSTALL_DONE"
 CONTENTS = b"saved without fsync\n"
 
 
@@ -50,51 +52,28 @@ def debugfs(image: Path, *arguments: str) -> bytes:
     return subprocess.run(["debugfs", *arguments, str(image)], check=True, capture_output=True).stdout
 
 
-def install(directory: Path, esp: Path, system: Path) -> tuple[Path, int]:
-    """Make a disk with the loader and this file system. Says where the latter begins."""
-    program, disk = directory / "installer", directory / "installed.img"
-    subprocess.run(["rustc", "--edition=2021", "-O", "-Dwarnings", str(ROOT / "installer/main.rs"), "-o", str(program)],
+def compile_static(source: Path, program: Path) -> None:
+    """Compile an ordinary program that needs no libraries."""
+    subprocess.run(["rustc", "--edition=2021", "-O", "-Dwarnings", "-Ctarget-feature=+crt-static",
+                    "-Crelocation-model=static", str(source), "-o", str(program)],
                    check=True)
-    with disk.open("wb") as stream:
-        # What another system has left.
-        stream.write(b"\xff" * (4 << 20))
-        stream.truncate((600 << 20) + 512 * 5)
-    place, size = map(int, subprocess.run([str(program), str(disk), str(esp / "EFI")], check=True, capture_output=True).stdout.split())
-    if system.stat().st_size > size:
-        raise RuntimeError(f"the partition has only {size} bytes")
-    with disk.open("r+b") as stream:
-        stream.seek(place)
-        stream.write(system.read_bytes())
-    return disk, place
 
 
-def start(args: argparse.Namespace, directory: Path, source: str, disk_options: str = "",
-          files: dict[str, bytes] = {}, installed: bool = False) -> tuple[str, str]:
-    """Run this /init until it turns the computer off. Returns what went wrong,
-    if anything, and the serial output."""
+def emulate(args: argparse.Namespace, directory: Path, disk: Path, esp: Path | None, disk_options: str = "") -> tuple[str, str]:
+    """Run the computer with this disk until it turns off. Returns what went wrong, if
+    anything, and the serial output. Without `esp` the firmware starts from the disk."""
     code, variables, detail = resolve_ovmf_pair()
     if code is None or variables is None:
         return detail, ""
-    probe = directory / "init"
-    compile_probe(source, probe, "--image-base=0x400000")
-    prepare_nvme_image(directory, None)
-    image = nvme_image_path(directory)
-    for command in (f"write {probe} init", "set_inode_field /init mode 0100755"):
-        debugfs(image, "-w", "-R", command)
-    for name, contents in files.items():
-        (directory / name).write_bytes(contents)
-        debugfs(image, "-w", "-R", f"write {directory / name} {name}")
     vars_copy = directory / "OVMF_VARS.fd"
     shutil.copyfile(variables, vars_copy)
     serial_log = directory / "serial.log"
-    command = build_qemu_command(args.qemu, args.esp.resolve(), code, vars_copy, serial_log)
+    command = build_qemu_command(args.qemu, esp or args.esp.resolve(), code, vars_copy, serial_log)
     for option in ("-no-reboot", "-no-shutdown"):
         command.remove(option)
     drive = next(at for at, word in enumerate(command) if "id=pa-nvme0" in word)
-    command[drive] += disk_options
-    if installed:
-        disk, place = install(directory, args.esp.resolve(), image)
-        command[drive] = command[drive].replace(str(image), str(disk))
+    command[drive] = command[drive].replace(str(nvme_image_path(directory)), str(disk)) + disk_options
+    if esp is None:
         loader = next(at for at, word in enumerate(command) if "file=fat:" in word)
         del command[loader - 1:loader + 1]
     with args.serial_log.with_name(args.serial_log.name.replace(".serial.log", "") + ".qemu.stderr.log").open("wb") as stderr:
@@ -110,10 +89,61 @@ def start(args: argparse.Namespace, directory: Path, source: str, disk_options: 
     shutil.copyfile(serial_log, args.serial_log)
     if ended != 0:
         return "the computer stayed on" if ended is None else f"QEMU ended with {ended}", output
+    return "", output
+
+
+def install(args: argparse.Namespace, directory: Path, system: Path) -> tuple[str, Path]:
+    """Start from a stick whose /init installs this file system on the computer's disk, with
+    the loader. Returns what went wrong, if anything, and the disk."""
+    stick, disk = directory / "stick", directory / "installed.img"
+    files = stick / "files"
+    files.mkdir(parents=True)
+    compile_static(ROOT / "installer/main.rs", files / "installer")
+    compile_static(ROOT / "tools/fixtures/install_probe.rs", files / "init")
+    esp = args.esp.resolve()
+    shutil.copytree(esp / "EFI", files / "EFI")
+    shutil.copyfile(system, files / "system.img")
+    # The kernel reads this file at the start.
+    (files / "hello.txt").write_bytes(b"Hello from the Project Rust ext4 test image.\n")
+    shutil.copytree(esp, stick / "esp")
+    subprocess.run(["mkfs.ext4", "-q", "-F", "-b", "4096", "-E", "root_owner=0:0", "-d", str(files),
+                    str(stick / "esp/EFI/PROJECT/DISK.IMG"), "64M"], check=True, capture_output=True)
+    with disk.open("wb") as stream:
+        # What another system has left.
+        stream.write(b"\xff" * (4 << 20))
+        stream.truncate((600 << 20) + 512 * 5)
+    fault, output = emulate(args, directory, disk, stick / "esp")
+    if INSTALLED not in output:
+        fault = next((line for line in output.splitlines() if "PA_INSTALL_FAILED" in line), fault or "nothing was installed")
+    return fault, disk
+
+
+def start(args: argparse.Namespace, directory: Path, source: str, disk_options: str = "",
+          files: dict[str, bytes] = {}, installed: bool = False) -> tuple[str, str]:
+    """Run this /init until it turns the computer off. Returns what went wrong,
+    if anything, and the serial output."""
+    probe = directory / "init"
+    compile_probe(source, probe, "--image-base=0x400000")
+    prepare_nvme_image(directory, None)
+    image = nvme_image_path(directory)
+    for command in (f"write {probe} init", "set_inode_field /init mode 0100755"):
+        debugfs(image, "-w", "-R", command)
+    for name, contents in files.items():
+        (directory / name).write_bytes(contents)
+        debugfs(image, "-w", "-R", f"write {directory / name} {name}")
+    disk, esp = image, args.esp.resolve()
+    if installed:
+        fault, disk = install(args, directory, image)
+        if fault:
+            return fault, ""
+        esp = None
+    fault, output = emulate(args, directory, disk, esp, disk_options)
+    if fault:
+        return fault, output
     if installed:
         with disk.open("rb") as stream, image.open("r+b") as target:
             size = os.fstat(target.fileno()).st_size
-            stream.seek(place)
+            stream.seek(SYSTEM_PLACE)
             target.write(stream.read(size))
     check = subprocess.run(["e2fsck", "-fn", str(image)], capture_output=True, text=True)
     return "" if check.returncode == 0 else f"the disk has errors: {check.stdout}", output
@@ -123,7 +153,7 @@ def run(args: argparse.Namespace, directory: Path) -> str | None:
     """What went wrong, or None."""
     for installed in (False, True):
         fault, output = start(args, directory, "power_probe.rs", installed=installed)
-        fault = output_fault(output) or fault
+        fault = fault if installed and not output else output_fault(output) or fault
         if not fault and debugfs(nvme_image_path(directory), "-R", "cat /restarted") != CONTENTS:
             fault = "the file is not on the disk"
         if not fault and (PARTITION in output) != installed:

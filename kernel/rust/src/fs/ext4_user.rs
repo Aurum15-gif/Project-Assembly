@@ -32,7 +32,7 @@ extern "sysv64" {
 /// # Safety
 /// The BSP owns the live process, with interrupts disabled. The operation can
 /// use only kernel-mapped storage. It must not retain aliases to user data.
-pub(super) unsafe fn with_kernel_root<T>(operation: impl FnOnce() -> T) -> T {
+pub(crate) unsafe fn with_kernel_root<T>(operation: impl FnOnce() -> T) -> T {
     let state = address!(kernel_elf64_process_state, *const ProcessState);
     // SAFETY: a program was running, so the loader has filled in the kernel's
     // root. It maps this code, its stack and its data at the same addresses as

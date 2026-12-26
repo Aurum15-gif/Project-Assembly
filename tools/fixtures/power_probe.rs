@@ -11,6 +11,8 @@ const REBOOT: u64 = 169;
 const EXIT_GROUP: u64 = 231;
 const O_WRONLY_CREAT_EXCL: u64 = 0o301;
 const EINVAL: i64 = -22;
+const ENOENT: i64 = -2;
+const O_RDWR: u64 = 2;
 const EEXIST: i64 = -17;
 const MAGIC: [u64; 2] = [0xfee1_dead, 0x2812_1969];
 const RESTART: u64 = 0x0123_4567;
@@ -43,6 +45,10 @@ extern "C" fn _start() -> ! {
     // Without the second number nothing may happen.
     if call(REBOOT, [first, 0, POWER_OFF]) != EINVAL {
         exit(1);
+    }
+    // Programs cannot reach the disk below the file system that the kernel uses.
+    if call(OPEN, [b"/dev/nvme0n1\0".as_ptr() as u64, O_RDWR, 0]) != ENOENT {
+        exit(6);
     }
     let file = call(OPEN, [b"/restarted\0".as_ptr() as u64, O_WRONLY_CREAT_EXCL, 0o600]);
     if file == EEXIST {

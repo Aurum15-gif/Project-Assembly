@@ -45,6 +45,9 @@ macro_rules! field {
     }};
 }
 
+/// The computer's own disk, for the programs of a system whose disk is in memory.
+pub mod other_disk;
+
 /// Forget every cached block. Zero is never the number of a cached block.
 fn forget_blocks() {
     // SAFETY: the serialized BSP reader and writer owns the tags.
@@ -90,10 +93,13 @@ struct Dma {
     identify: [u8; 4096],
     data: [u8; 4096],
 }
-static mut DMA: Dma = Dma {
-    admin_sq: [0; 4096], admin_cq: [0; 4096], io_sq: [0; 4096], io_cq: [0; 4096],
-    identify: [0; 4096], data: [0; 4096],
-};
+impl Dma {
+    const EMPTY: Self = Self {
+        admin_sq: [0; 4096], admin_cq: [0; 4096], io_sq: [0; 4096], io_cq: [0; 4096],
+        identify: [0; 4096], data: [0; 4096],
+    };
+}
+static mut DMA: Dma = Dma::EMPTY;
 
 /// Set while reads of blocks that the cache does not have fail, but begin.
 static mut IMPATIENT: bool = false;
@@ -173,19 +179,26 @@ struct Device {
     cq: *const [u32; 4],
     /// The doorbell of the completion queue.
     head: u32,
+    /// Whether the read cache holds blocks of it.
+    is_cached: bool,
 }
 
 impl Device {
-    fn admin(bar: u64) -> Self {
-        // SAFETY: these are only the addresses of the resident pages.
-        let (sq, cq) = unsafe { (addr_of_mut!(DMA.admin_sq), addr_of!(DMA.admin_cq)) };
-        Self { bar, sq: sq.cast(), cq: cq.cast(), head: ADMIN_CQ }
+    /// The admin queues in these resident pages.
+    fn admin(bar: u64, pages: *mut Dma) -> Self {
+        // SAFETY: these are only addresses.
+        let (sq, cq) = unsafe { (addr_of_mut!((*pages).admin_sq), addr_of!((*pages).admin_cq)) };
+        Self { bar, sq: sq.cast(), cq: cq.cast(), head: ADMIN_CQ, is_cached: false }
     }
 
     fn io(bar: u64) -> Self {
-        // SAFETY: these are only the addresses of the resident pages.
-        let (sq, cq) = unsafe { (addr_of_mut!(DMA.io_sq), addr_of!(DMA.io_cq)) };
-        Self { bar, sq: sq.cast(), cq: cq.cast(), head: IO_CQ }
+        Self { is_cached: true, ..Self::uncached_io(bar, addr_of_mut!(DMA)) }
+    }
+
+    fn uncached_io(bar: u64, pages: *mut Dma) -> Self {
+        // SAFETY: these are only addresses.
+        let (sq, cq) = unsafe { (addr_of_mut!((*pages).io_sq), addr_of!((*pages).io_cq)) };
+        Self { bar, sq: sq.cast(), cq: cq.cast(), head: IO_CQ, is_cached: false }
     }
 
     fn register(&self, offset: u32) -> u64 {
@@ -195,6 +208,9 @@ impl Device {
 
 impl Transport for Device {
     fn invalidate(&mut self, lba: u64, nlb: u32) {
+        if !self.is_cached {
+            return;
+        }
         let (_, count) = cache_memory();
         // SAFETY: the serialized BSP writer owns the tags, and there are at
         // least `count` of them.
@@ -537,12 +553,18 @@ impl start::Registers for Device {
 /// The kernel's page root is live, and no transfer is under way.
 pub unsafe fn shut_down() {
     let bar = ext4_device_registers();
-    if bar == 0 || bar == IN_MEMORY {
+    if bar == IN_MEMORY {
+        return other_disk::shut_down();
+    }
+    if bar == 0 {
         return;
     }
     // A save that failed can have left some.
     ext4_device_finish_writes(bar);
-    let mut device = Device::admin(bar);
+    shut_down_controller(Device::admin(bar, addr_of_mut!(DMA)));
+}
+
+fn shut_down_controller(mut device: Device) {
     start::shut_down(&mut device);
     // The device must answer within seconds, and slow ones do.
     crate::firmware::power::kernel::wait(5000, || start::is_shut_down(&mut device));
@@ -581,8 +603,8 @@ fn transfer(bar: u64, index: u32, cid: u16, request: Request) -> Option<()> {
     start::first_pass(&mut Device::io(bar), IO_SQ, index, command, POLL_LIMIT).then_some(())
 }
 
-/// Reset the controller and create its queues. Returns the sector count.
-fn start_controller(bar: u64) -> Option<u64> {
+/// Reset the controller and create its queues in these resident pages. Returns the sector count.
+fn start_controller(bar: u64, pages: *mut Dma) -> Option<u64> {
     // SAFETY: the published device record names the claimed controller.
     let command = unsafe {
         crate::bus::pci::pci_nvme_enable_dma(address!(nvme_info_record, *const PciNvmeInfo))
@@ -590,11 +612,10 @@ fn start_controller(bar: u64) -> Option<u64> {
     if command & 4 == 0 {
         return None; // not a bus master
     }
-    let mut admin = Device::admin(bar);
+    let mut admin = Device::admin(bar, pages);
     if !start::disable(&mut admin, POLL_LIMIT) {
         return None;
     }
-    let pages = addr_of_mut!(DMA);
     // SAFETY: the stopped controller no longer accesses these pages, whose
     // addresses are also their physical addresses.
     let (admin_cq, io_sq, io_cq, identify) = unsafe {
@@ -747,7 +768,7 @@ pub unsafe extern "sysv64" fn kernel_storage_start() {
         return;
     }
     say!("Project Rust: NVMe controller registers readable; version 1.0 or newer\r\n");
-    match start_controller(bar) {
+    match start_controller(bar, addr_of_mut!(DMA)) {
         Some(sectors) => check_disk(bar, sectors),
         None => say!("Project Rust: NVMe admin bring-up failed\r\n"),
     }
