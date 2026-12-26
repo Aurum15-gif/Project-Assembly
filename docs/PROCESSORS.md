@@ -86,12 +86,13 @@ the finished work of the one before.
   for a device while it has the lock, except those that read what is not in memory yet.
   Long work, such as `fsync`, is done in steps of at most 250 µs, and the others are let in after each.
   Who waits for the disk lets go of the lock as soon as another one wants it.
-- **Long waits.** A processor that has waited about 800 µs for the lock sleeps. It is woken when the
-  lock becomes free and nobody awake waits for it, which takes a few microseconds
-  for it and for everybody else who then waits. In a virtual machine with too few real
+- **Long waits.** A processor that has waited about 25 µs for the lock sleeps. It is woken when the
+  lock becomes free and nobody awake waits for it, which takes a few microseconds. In a virtual machine with too few real
   processors, the one that has the lock could otherwise not run because of those that wait.
   The next turn belongs to one that has waited for 100 µs, or to the one that has waited longest
   when a long call lets others in, so nobody waits forever.
+  Who waits awake looks all the time, but tells the processor with `pause` only every 256 cycles:
+  in a virtual machine, pauses closer to each other go to the host, which takes far longer.
 - **Page tables.** Before a page is taken away or gets fewer rights, the processors that use
   the same page tables are called with `0xF2` and wait on the kernel's page tables until the
   change is done. For more rights nobody is called: a processor that still knows the old ones

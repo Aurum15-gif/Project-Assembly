@@ -12,16 +12,19 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {p: 21, x2: 1, smp: 4}
           - {p: 16, x2: 1, smp: 4}
-          - {p: 21, x2: 2, smp: 4}
+          - {p: 18, x2: 1, smp: 4}
+          - {p: 21, x2: 1, smp: 4}
           - {p: 16, x2: 2, smp: 4}
-          - {p: 21, x2: 3, smp: 4}
+          - {p: 18, x2: 2, smp: 4}
+          - {p: 21, x2: 2, smp: 4}
           - {p: 16, x2: 3, smp: 4}
+          - {p: 18, x2: 3, smp: 4}
+          - {p: 21, x2: 3, smp: 4}
     steps:
       - uses: actions/checkout@v4
       - run: |
-          sed -i 's/const PATIENCE: u64 = 1 << 21/const PATIENCE: u64 = 1 << ${{ matrix.p }}/' kernel/rust/src/process/processors/kernel.rs
+          sed -i 's/const PATIENCE: u64 = 1 << 16/const PATIENCE: u64 = 1 << ${{ matrix.p }}/' kernel/rust/src/process/processors/kernel.rs
           sed -i 's/^QEMU_VCPU_COUNT = 4/QEMU_VCPU_COUNT = ${{ matrix.smp }}/' tools/qemu_boot_test.py
           git diff | grep '^[+-]' || true
           lscpu | grep -E 'Model name|^CPU\(s\)|Thread'
