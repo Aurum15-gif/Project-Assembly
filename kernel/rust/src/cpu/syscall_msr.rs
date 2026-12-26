@@ -38,7 +38,7 @@ pub(crate) mod kernel {
 
     /// # Safety
     /// Ring 0; `msr` exists on the CPU.
-    unsafe fn read_msr(msr: u32) -> u64 {
+    pub(in crate::cpu) unsafe fn read_msr(msr: u32) -> u64 {
         let (low, high): (u32, u32);
         // SAFETY: forwarded.
         unsafe { core::arch::asm!("rdmsr", in("ecx") msr, out("eax") low, out("edx") high, options(nomem, nostack, preserves_flags)) };
@@ -47,7 +47,7 @@ pub(crate) mod kernel {
 
     /// # Safety
     /// Ring 0; `value` is valid for `msr`.
-    unsafe fn write_msr(msr: u32, value: u64) {
+    pub(in crate::cpu) unsafe fn write_msr(msr: u32, value: u64) {
         // SAFETY: forwarded.
         unsafe {
             core::arch::asm!("wrmsr", in("ecx") msr, in("eax") value as u32, in("edx") (value >> 32) as u32,
@@ -57,17 +57,27 @@ pub(crate) mod kernel {
 
     /// See the module documentation.
     pub extern "sysv64" fn arch_init_syscall() -> u32 {
-        let entry = address!(isr_syscall_entry);
         // SAFETY: ring 0 boot path on the BSP; architectural MSRs.
         unsafe {
             write_msr(MSR_EFER, read_msr(MSR_EFER) | EFER_SCE);
+            set_entries(address!(isr_syscall_entry), address!(isr_syscall32_entry));
+        }
+        1
+    }
+
+    /// Let `SYSCALL` lead to these addresses, the second one from 32-bit code.
+    ///
+    /// # Safety
+    /// They are entries for this processor.
+    pub(in crate::cpu) unsafe fn set_entries(entry: u64, narrow_entry: u64) {
+        // SAFETY: architectural MSRs.
+        unsafe {
             write_msr(MSR_STAR, star());
             write_msr(MSR_LSTAR, entry);
-            write_msr(MSR_CSTAR, address!(isr_syscall32_entry));
+            write_msr(MSR_CSTAR, narrow_entry);
             write_msr(MSR_SYSENTER_CS, 0);
             write_msr(MSR_SFMASK, SFMASK);
         }
-        1
     }
 }
 

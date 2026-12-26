@@ -30,6 +30,7 @@ from qemu_boot_test import (
     ELF64_USER_HELLO_OUTPUT, ELF64_USER_EXT4_READ_MARKER, ELF64_USER_HELLO_READY_MARKER,
     ELF64_CPL3_FAILED_MARKER, ELF64_PROCESS_MAP_FAILED_MARKER, SCHEDULER_MARKER,
     SCHEDULER_OUTPUT_SEQUENCE, BOOT_PROGRESS_MARKERS, FATAL_MARKERS, READY_MARKER,
+    ONE_PROGRAM_PROCESSOR_MARKER, PROGRAM_PROCESSORS_MARKER,
     apic_timer_tick_count, ap_init_target_id, ap_trampoline_target_id,
     ap_trampoline_arrived_target_id, ap_scheduler_target_id, ap_scheduler_idle_target_id,
     ap_online_target_id, ap_remote_tlb_target_id, ap_local_timer_target_id,
@@ -105,6 +106,8 @@ def ready_progress_output(markers=BOOT_PROGRESS_MARKERS, *, ap_init="delivered",
             progress.insert(index, AP_INIT_SKIPPED_MARKER)
         else:
             raise ValueError("unknown AP INIT fixture mode")
+    if PROGRAM_PROCESSORS_MARKER in progress and ap_init == "skipped":
+        progress[progress.index(PROGRAM_PROCESSORS_MARKER)] = ONE_PROGRAM_PROCESSOR_MARKER
     if AP_ONLINE_MARKER in progress:
         index = progress.index(AP_ONLINE_MARKER)
         if ap_init == "delivered":

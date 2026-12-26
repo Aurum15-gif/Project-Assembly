@@ -208,6 +208,12 @@ pub struct Process {
     pub tracer: u32,
     /// While it is held, the thread does not run, whatever its state is.
     pub held: Held,
+    /// The processor that runs it: its number plus 1, or zero.
+    on: u8,
+    /// The last one that did, in the same way.
+    pub last_on: u8,
+    /// A bit for each processor that must not run it.
+    pub excluded: u64,
 }
 
 /// Where a signal came from, as in `siginfo_t`.
@@ -267,10 +273,17 @@ impl Process {
         exit_signal: 0, blocked: 0, real_user: 0, saved_user: 0, forgets_children: false,
         namespaces: Namespaces::FIRST,
         serial: 0, filter: 0, no_new_privs: false, parent_signal: 0, takes_orphans: false, expendable: [0; 2], tracer: 0, held: Held::No,
+        on: 0, last_on: 0, excluded: 0,
     };
     const FIRST: Self = Self {
-        state: State::Ready, pid: INIT, thread: INIT, group: INIT, session: INIT, ..Self::NONE
+        state: State::Ready, pid: INIT, thread: INIT, group: INIT, session: INIT, on: 1, last_on: 1,
+        ..Self::NONE
     };
+
+    /// What all threads of the process have in common and can change.
+    fn common(&self) -> impl PartialEq {
+        (self.directory, self.top, self.real_user, self.saved_user, self.forgets_children, self.namespaces)
+    }
 
     pub fn exists(&self) -> bool {
         self.state != State::Free
@@ -343,7 +356,9 @@ pub struct Table {
     /// more than `HEAD_START` for the time it did not use.
     level: u64,
     /// The processor time of all threads there have been.
-    pub busy: u64,
+    pub busy: [u64; processors::MOST],
+    /// Whether any thread was ever kept away from a processor.
+    pub has_exclusions: bool,
     real_time: Budget,
     last_pid: u32,
     /// Counts completed system calls. Nothing else can end a wait.
@@ -352,20 +367,24 @@ pub struct Table {
     pub sent: u32,
     /// Counts the processes that were created.
     created: u32,
+    /// The number of the processor that uses the table.
+    pub processor: usize,
 }
 
 impl Table {
     /// Unused until `reset`; all zero, so that it takes no room in the image.
     pub const EMPTY: Self =
-        Self { processes: [Process::NONE; PROCESSES], spaces: Spaces::NONE, records: Records::NONE, used: 0, current: 0, level: 0, busy: 0, real_time: Budget::NEW, last_pid: 0, changes: 0, sent: 0, created: 0 };
+        Self { processes: [Process::NONE; PROCESSES], spaces: Spaces::NONE, records: Records::NONE, used: 0, current: 0, level: 0, busy: [0; processors::MOST], has_exclusions: false, real_time: Budget::NEW, last_pid: 0, changes: 0, sent: 0, created: 0, processor: 0 };
 
     /// Only the first process exists, and it is running.
     pub fn reset(&mut self) {
         // In place, as the table is too large for the stack.
         self.processes.iter_mut().for_each(|process| *process = Process::NONE);
         (self.used, self.current, self.changes, self.sent, self.created) = (1, 0, 0, 0, 0);
-        (self.level, self.busy, self.real_time) = (0, 0, Budget::NEW);
+        (self.level, self.busy, self.real_time) = (0, [0; processors::MOST], Budget::NEW);
+        self.has_exclusions = false;
         self.last_pid = INIT;
+        self.processor = 0;
         self.spaces = Spaces::NONE;
         self.records.clear();
         if let Some(first) = self.processes.first_mut() {
@@ -472,6 +491,7 @@ impl Table {
             thread: pid, leader: if is_thread { leader } else { place }, group: parent.group, session: parent.session, serial,
             space, group_space: parent.group_space, session_space: parent.session_space,
             filter: parent.filter, no_new_privs: parent.no_new_privs, expendable: parent.expendable,
+            excluded: parent.excluded,
             takes_orphans: is_thread && parent.takes_orphans, view: if is_thread { parent.view } else { serial },
             ..if is_thread {
                 Process { parent: parent.parent, ..child }
@@ -605,7 +625,8 @@ impl Table {
     /// The thread, if the running process has stopped it.
     pub fn stopped(&self, thread: u32) -> Result<Process, i64> {
         let own = self.current().pid;
-        self.find_thread(thread).filter(|process| process.tracer == own && process.held != Held::No).ok_or(ESRCH)
+        self.find_thread(thread)
+            .filter(|process| process.tracer == own && process.held != Held::No && process.on == 0).ok_or(ESRCH)
     }
 
     /// Let a stopped thread go on, with this signal unless it is zero.
@@ -625,6 +646,42 @@ impl Table {
         thread.held != Held::No && self.signals_for(thread) & 1 << (spaces::SIGKILL - 1) == 0
     }
 
+    /// Whether the running thread has to give its processor to others now.
+    pub fn must_go(&self) -> bool {
+        let own = self.current();
+        self.is_held(&own) || !self.may_run_here(&own)
+    }
+
+    /// Whether the thread at this place, which another processor runs, has to look at
+    /// something in the kernel.
+    pub fn is_wanted(&self, place: usize) -> bool {
+        self.processes.get(place).is_some_and(|thread| {
+            self.is_held(thread) || self.signals_for(thread) & !thread.blocked != 0
+        })
+    }
+
+    /// Whether this processor can have the thread.
+    fn may_run_here(&self, thread: &Process) -> bool {
+        Self::may_run_on(self.processor, thread)
+    }
+
+    /// The end of the first process leads back to the loader, which only the first processor
+    /// can do.
+    pub fn may_run_on(processor: usize, thread: &Process) -> bool {
+        if thread.pid == INIT {
+            return processor == 0;
+        }
+        thread.excluded.checked_shr(processor as u32).unwrap_or(0) & 1 == 0
+    }
+
+    /// Whether this other processor, which has no thread, would find one now.
+    pub fn has_work_for(&mut self, processor: usize, now: u64) -> bool {
+        let own = core::mem::replace(&mut self.processor, processor);
+        let next = self.next(now, false);
+        self.processor = own;
+        next.is_some()
+    }
+
     /// The first of the threads that the running process has stopped and that `wait4`
     /// is about, whose stop it has not told yet, and whether there are any at all.
     fn stopped_for(&self, pid: u32, wanted: Selection) -> (Option<usize>, bool) {
@@ -637,7 +694,7 @@ impl Table {
             };
             let is_mine = thread.alive() && thread.tracer == pid && is_wanted;
             any |= is_mine;
-            is_mine && thread.held == Held::News
+            is_mine && thread.held == Held::News && thread.on == 0
         });
         (place, any)
     }
@@ -742,7 +799,7 @@ impl Table {
         let own = self.current();
         for process in self.used_mut().iter_mut().filter(|process| process.exists()) {
             if process.pid == own.pid {
-                process.directory = own.directory;
+                (process.directory, process.top) = (own.directory, own.top);
                 process.real_user = own.real_user;
                 process.saved_user = own.saved_user;
                 process.forgets_children = own.forgets_children;
@@ -1019,7 +1076,8 @@ impl Table {
 
     /// The state in which this thread would go on now, or `None` if it waits.
     fn next_state(&self, thread: &Process, now: u64) -> Option<State> {
-        if self.is_held(thread) {
+        let is_elsewhere = thread.on != 0 && usize::from(thread.on) != self.processor + 1;
+        if is_elsewhere || self.is_held(thread) || !self.may_run_here(thread) {
             return None;
         }
         match thread.state {
@@ -1061,8 +1119,42 @@ impl Table {
 
     /// The running thread has used this much processor time since it was chosen.
     pub fn charge(&mut self, ticks: u64, now: u64) {
-        self.busy += ticks;
-        let Some(thread) = self.current_mut() else { return };
+        self.charge_at(self.current, ticks, now);
+    }
+
+    /// Another processor does not run the thread at this place any more, which it did for
+    /// this long.
+    pub fn stop(&mut self, place: usize, ticks: u64, now: u64) {
+        self.charge_at(place, ticks, now);
+        self.processes.get_mut(place).into_iter().for_each(|thread| thread.on = 0);
+    }
+
+    /// The running thread is saved, so that every processor can take it.
+    pub fn park(&mut self) {
+        let on = self.processor + 1;
+        // Another processor may run it by now.
+        let Some(thread) = self.current_mut().filter(|thread| usize::from(thread.on) == on) else { return };
+        thread.on = 0;
+        // Who has stopped it can look into it now.
+        if self.current().held != Held::No {
+            self.changes = self.changes.wrapping_add(1);
+        }
+    }
+
+    /// The place of the running thread.
+    pub fn place(&self) -> usize {
+        self.current
+    }
+
+    /// The thread at this place, which a processor runs, is the one that uses the kernel now.
+    pub fn take_over(&mut self, place: usize) {
+        self.current = place;
+    }
+
+    fn charge_at(&mut self, place: usize, ticks: u64, now: u64) {
+        let Some(thread) = self.processes.get_mut(place) else { return };
+        let processor = usize::from(thread.on).checked_sub(1).unwrap_or(self.processor);
+        self.busy.get_mut(processor).into_iter().for_each(|busy| *busy += ticks);
         let schedule = thread.schedule;
         thread.time = thread.time.saturating_add(schedule.weigh(ticks));
         thread.used += ticks;
@@ -1084,16 +1176,16 @@ impl Table {
     }
 
     /// The processor time of a thread of the running process or of any process, without the
-    /// present turn, and whether that turn counts too. Zero means the running one.
-    pub fn time_used_by(&self, number: u32, is_thread: bool) -> Option<(u64, bool)> {
+    /// present turn. Zero means the running one.
+    pub fn time_used_by(&self, number: u32, is_thread: bool) -> Option<u64> {
         let own = self.current();
         if is_thread {
             let thread = if number == 0 { own } else { self.find_thread(number)? };
-            return (thread.pid == own.pid).then_some((thread.used, thread.thread == own.thread));
+            return (thread.pid == own.pid).then_some(thread.used);
         }
         // As on Linux, a thread may name its process by its own number.
         let pid = if number == 0 || number == own.thread { own.pid } else { number };
-        self.find(pid).map(|process| (process.used_by_all, pid == own.pid))
+        self.find(pid).map(|process| process.used_by_all)
     }
 
     /// The processor time of the running process's children that it has waited for.
@@ -1134,8 +1226,11 @@ impl Table {
     /// is over or a signal has come.
     pub fn switch(&mut self, now: u64) -> Option<State> {
         let (index, state, order) = self.next(now, false)?;
+        self.park();
+        let on = self.processor as u8 + 1;
         let thread = self.processes.get_mut(index)?;
         thread.state = State::Ready;
+        thread.on = on;
         self.current = index;
         if let Order::Time(time) = order {
             thread.time = time;
@@ -1249,6 +1344,7 @@ impl Table {
 pub mod kernel;
 #[cfg(target_os = "none")]
 pub mod threads;
+pub mod processors;
 pub mod fault;
 pub mod signal_frame;
 pub mod narrow_frame;
@@ -1355,8 +1451,8 @@ mod tests {
         table.charge(7, 0);
         assert_eq!(table.used_time(), (7, 12));
         let [first, second] = [0, 1].map(|place: usize| table.used()[place].thread);
-        assert_eq!([first, second, 0].map(|thread| table.time_used_by(thread, true)), [Some((5, false)), Some((7, true)), Some((7, true))]);
-        assert_eq!([first, second, 0].map(|pid| table.time_used_by(pid, false)), [Some((12, true)); 3]);
+        assert_eq!([first, second, 0].map(|thread| table.time_used_by(thread, true)), [Some(5), Some(7), Some(7)]);
+        assert_eq!([first, second, 0].map(|pid| table.time_used_by(pid, false)), [Some(12); 3]);
         assert_eq!([true, false].map(|is_thread| table.time_used_by(99, is_thread)), [None; 2]);
         table.end_thread(0);
         table.current = 0;
@@ -1365,7 +1461,7 @@ mod tests {
         table.current = 1;
         assert_eq!(table.used_time(), (0, 0));
         // A thread's own time is only for its process.
-        assert_eq!([true, false].map(|is_thread| table.time_used_by(first, is_thread)), [None, Some((12, false))]);
+        assert_eq!([true, false].map(|is_thread| table.time_used_by(first, is_thread)), [None, Some(12)]);
         table.add_child(Process { pid: 3, ..Process::NONE });
         table.charge(3, 0);
         table.end_thread(0);
@@ -1396,7 +1492,64 @@ mod tests {
         table.current = 0;
         assert_eq!(table.time_of_child(2), 320);
         assert_eq!(table.wait(Selection::Any, true), Ok(Some((2, 0))));
-        assert_eq!((table.time_of_children(), table.used_time(), table.busy), (320, (1, 1), 321));
+        assert_eq!((table.time_of_children(), table.used_time(), table.busy.iter().sum()), (320, (1, 1), 321));
+    }
+
+    /// This processor uses the kernel now, for the thread at this place.
+    fn on(table: &mut Table, processor: usize, place: usize) {
+        table.processor = processor;
+        table.take_over(place);
+    }
+
+    #[test]
+    fn two_processors_never_have_the_same_thread() {
+        let mut table = table();
+        for pid in 2..=3 {
+            assert_eq!(table.add_child(Process::NONE), Some(pid));
+        }
+        // The second processor comes and finds a thread, which is not the first process.
+        on(&mut table, 1, 0);
+        assert_eq!((table.switch(0), table.current().pid), (Some(State::Ready), 2));
+        // The first one gets the one that is left, then its own again.
+        on(&mut table, 0, 0);
+        assert_eq!((table.switch(0), table.current().pid), (Some(State::Ready), 3));
+        assert_eq!((table.switch(0), table.current().pid), (Some(State::Ready), 1));
+        // Alone, the second one keeps its thread until that waits.
+        on(&mut table, 1, 1);
+        table.processes[2].state = State::Sleeping(50, 0);
+        assert_eq!((table.switch(0), table.current().pid), (Some(State::Ready), 2));
+        table.processes[1].state = State::Sleeping(70, 0);
+        assert_eq!(table.switch(0), None);
+        table.park();
+        assert_eq!((table.switch(50), table.current().pid), (Some(State::Ready), 3));
+        // What it had can go on anywhere.
+        on(&mut table, 0, 0);
+        table.processes[0].state = State::Sleeping(90, 0);
+        assert_eq!((table.switch(70), table.current().pid), (Some(State::Ready), 2));
+        // A processor without a thread does not give up one of another processor.
+        on(&mut table, 2, 1);
+        table.park();
+        assert_eq!((table.current().on, table.switch(70)), (1, None));
+        // Its time counts for the processor that had it.
+        on(&mut table, 2, 0);
+        table.stop(2, 30, 80);
+        assert_eq!((table.busy[1], table.busy[2], table.processes[2].on), (30, 0, 0));
+    }
+
+    #[test]
+    fn a_thread_stays_away_from_excluded_processors() {
+        let mut table = table();
+        assert_eq!(table.add_child(Process::NONE), Some(2));
+        table.exclude(2, 0b0011);
+        table.exclude(1, 0b0001);
+        assert!(!table.must_go(), "the first process stays on the first processor");
+        assert_eq!([0, 1, 2, 3].map(|processor| table.has_work_for(processor, 0)), [true, false, true, true]);
+        on(&mut table, 2, 0);
+        assert_eq!((table.switch(0), table.current().pid), (Some(State::Ready), 2));
+        let child = table.add_child(Process::NONE).and_then(|pid| table.find(pid)).unwrap();
+        assert_eq!(child.excluded, 0b0011);
+        table.exclude(2, 0b0100);
+        assert!(table.must_go());
     }
 
     #[test]

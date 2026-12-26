@@ -29,7 +29,7 @@ Each area lists what works today and the test that shows it.
 | CPU and interrupts | GDT, IDT, TSS with IST stacks, exception handling, CPUID discovery, local APIC and timer | boot test counts timer ticks; fault-delivery QEMU tests |
 | Memory management | Physical page allocator, cache/PAT policy, direct map, page-table commit and unmap, MMIO registry, address-space build and teardown | Rust `cargo test`, boot test |
 | Scheduler | Kernel threads that take turns on each CPU | boot test (two threads alternate output) |
-| Multicore | AP startup through the real-mode trampoline, per-CPU state, TLB shootdown | boot test (all QEMU vCPUs come online) |
+| Multicore | AP startup through the real-mode trampoline, per-CPU state, TLB shootdown; programs run on up to 16 processors at the same time | boot test (all QEMU vCPUs run programs and come online), `make busybox-test` (threads that only end if they run at the same time) |
 | User mode | Ring 3 entry, `syscall`/`sysret`, static ELF loading | `make qemu-user-write-return-test`, `make qemu-user-exit-status-test` |
 | Storage | NVMe and PCI discovery; ext4 reading on demand; everything that programs change in files and directories is saved through the filesystem's journal, so that a power cut leaves the state before or after a save | `make qemu-ext4-test` starts again from the disk it wrote; `tools/test_ext4_writeback.py` compares random changes and power cuts with `e2fsck` and `debugfs` |
 | Linux syscalls | Files, directories, paths, symlinks, `stat` family, memory mapping with `mremap` and `MADV_DONTNEED`, process identity, enough to run a BusyBox shell script | `make busybox-test` |
@@ -271,8 +271,8 @@ private-expedited registration flag for each process.
 `fork`, `vfork` and the process forms of `clone` create processes
 (`kernel/rust/src/process.rs`, [docs/PROGRAMS.md](docs/PROGRAMS.md)). A
 child gets its parent's memory, of which a page is copied when one of them writes to it, or borrows it until it ends
-after `vfork`, and shares the open files. Up to 1024 threads share the boot
-processor: who has used the least time runs next, so threads that mostly wait go
+after `vfork`, and shares the open files. Up to 1024 threads share the
+processors: who has used the least time runs next, so threads that mostly wait go
 before those that compute ([docs/PROCESSORS.md](docs/PROCESSORS.md)). `wait4` and `waitid`
 collect ended children, children of an ended process go to the first one, and
 blocking reads and writes of pipes and eventfds wait for the other side. A blocking
@@ -330,8 +330,8 @@ and alternate stack. The exit adapter restores a saved FS base, truncates the
 exit status to eight bits, and prepares the CPL0 IRET frame; the
 kernel-root exit trampoline performs the retained-root switch.
 
-`sched_getaffinity` reports CPU 0, and `sched_setaffinity` accepts masks that
-contain it.
+`sched_setaffinity` keeps a thread on some of the processors, and `sched_getaffinity` tells on
+which. The first process always runs on the first one.
 
 The kernel dispatches the single-node `mbind`, `set_mempolicy`,
 `get_mempolicy`, `set_mempolicy_home_node`, `migrate_pages` and
@@ -346,7 +346,7 @@ target node reports `-ENODEV`.
 `sched_getparam` work for any thread. Real-time threads go before all others. Raising a
 priority needs a right or the limits `RLIMIT_RTPRIO` and `RLIMIT_NICE`.
 
-`getcpu` reports CPU 0 and node 0.
+`getcpu` reports the processor and node 0.
 
 A process can change its own limits with `setrlimit` and `prlimit64`, and its children
 and programs inherit them. Those for descriptors (1024 at first and at most 4096, as on Linux), for the stack of the next
@@ -396,13 +396,13 @@ them, so each is built with the first item that does:
   library each have their own copy of the pages they use; a program's file can be
   overwritten while it runs, and pages not read yet then have the new contents; those that a private mapping of a file on the disk has read keep the old ones. A process that has more than 288 private file mappings cannot grow
   the others, and `MADV_DONTNEED` keeps their contents.
-- **Processes:** `execve` of set-user-ID files with their owner's rights;
-  user processes on the other processors. The whole system can
+- **Processes:** `execve` of set-user-ID files with their owner's rights. Only one
+  processor at a time is in the kernel for programs, so many system calls at the same time wait for each other. The whole system can
   have 2044 regular files and 256 directories open at once, but no more than
   about 2000 different ones, because it keeps 2048 files' metadata in memory.
 - **Signals and terminals:** stopping and continuing processes (job control).
-- **`/dev`, `/proc`, `/sys`:** in `/proc` ([docs/SYS.md](docs/SYS.md)) most of `sys`; `/sys` beyond the screen, the sound card
-  and input devices; `mount` for all three.
+- **`/dev`, `/proc`, `/sys`:** in `/proc` ([docs/SYS.md](docs/SYS.md)) most of `sys`; `/sys` beyond the screen, the sound card,
+  input devices and the list of processors (not how they share cores); `mount` for all three.
 - **Limits:** those for memory, processor time, file sizes, locked memory, signals and the
   number of processes are kept, but nothing is refused because of them.
 - **Files:** extended attributes (no file has any).

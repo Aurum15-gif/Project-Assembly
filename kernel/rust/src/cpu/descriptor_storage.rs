@@ -43,8 +43,6 @@ const _: () = {
 #[no_mangle]
 pub static mut gdt64: [u64; 16] = BOOT_GDT;
 #[no_mangle]
-pub static mut gdtr: TableRegister = TableRegister::new(GDT_BYTES);
-#[no_mangle]
 pub static mut idtr: TableRegister = TableRegister::new(IDT_BYTES);
 pub static mut IDT_TABLE: Table<{ IDT_BYTES as usize }> = Table([0; IDT_BYTES as usize]);
 #[no_mangle]

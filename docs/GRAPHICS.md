@@ -91,7 +91,8 @@ a fixed address, and Linux's own modules do not work. `kernel/rust/src/driver/` 
   real addresses in a row where the card needs that. The processor keeps no copies of it if the core asks for
   that. Nothing translates addresses between the card and memory, so the card could reach
   all of it.
-- It runs on the first processor, with interrupts off, and each call runs to its end. So its
+- It runs on whichever processor is in the kernel for a program, with interrupts off, and each call runs to its end. It
+  is told that there is one processor, and never runs twice at the same time. So its
   locks never wait: whoever finds one taken would wait for itself, and the driver stops.
 - What it wants to do later (`work.c`) waits in a schedule that it shares with the kernel: a
   time for its timers and queued work, and a word that the card sets to 1 when it needs attention. Such

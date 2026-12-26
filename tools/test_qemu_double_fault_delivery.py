@@ -8,7 +8,14 @@ import threading
 import unittest
 from pathlib import Path
 
-from qemu_boot_test import FATAL_MARKERS, READY_MARKER
+from qemu_boot_test import (
+    AP_ONLINE_SKIPPED_MARKER,
+    FATAL_MARKERS,
+    ONE_PROGRAM_PROCESSOR_MARKER,
+    PROGRAM_PROCESSORS_MARKER,
+    READY_MARKER,
+    missing_exception_boot_progress,
+)
 from test_qemu_fault_delivery import ready_markers
 from qemu_double_fault_delivery_test import (
     DOUBLE_FAULT_BAD_RSP,
@@ -69,6 +76,15 @@ class QemuDoubleFaultDeliveryTests(unittest.TestCase):
         passed, detail = validate_double_fault_serial_output(output)
         self.assertFalse(passed)
         self.assertIn("kernel READY marker preceded or omitted startup milestones", detail)
+
+    def test_one_processor_for_programs_needs_a_computer_with_one(self) -> None:
+        output = self._ready_output()
+        self.assertEqual(missing_exception_boot_progress(output), ())
+        one = output.replace(PROGRAM_PROCESSORS_MARKER, ONE_PROGRAM_PROCESSOR_MARKER)
+        self.assertEqual(missing_exception_boot_progress(one), (PROGRAM_PROCESSORS_MARKER,))
+        alone = f"{AP_ONLINE_SKIPPED_MARKER}\r\n"
+        self.assertNotIn(PROGRAM_PROCESSORS_MARKER, missing_exception_boot_progress(alone + one))
+        self.assertIn(PROGRAM_PROCESSORS_MARKER, missing_exception_boot_progress(alone + output))
 
     def test_qmp_capabilities_and_stop_commands_are_acknowledged(self) -> None:
         client, server = socket.socketpair()

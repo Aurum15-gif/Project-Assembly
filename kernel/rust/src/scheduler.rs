@@ -504,6 +504,7 @@ pub(crate) mod kernel {
             apic_start_local_timer()
         }
         fn pause(&mut self) {
+            crate::process::processors::kernel::run_here();
             core::hint::spin_loop();
         }
     }

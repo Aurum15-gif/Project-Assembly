@@ -292,6 +292,12 @@ fn maps_file(_start: u64, _end: u64) -> bool {
 #[cfg(target_os = "none")]
 use crate::process::kernel::maps_file;
 
+/// No program changes what it has mapped until this system call ends.
+pub(super) fn hold() {
+    #[cfg(target_os = "none")]
+    crate::process::processors::kernel::pause_all();
+}
+
 /// The contents of a file have moved, by the addresses at which the kernel sees them.
 /// Every process that has them mapped goes on seeing them.
 pub(super) fn follow(old: u64, new: u64, length: u64) {
@@ -959,6 +965,7 @@ unsafe fn read_piece(
 ) -> Option<i64> {
     use crate::bus::nvme::kernel as disk;
     use crate::process::kernel::{disk_attempts, need_block, time};
+    use crate::process::processors::kernel::is_wanted;
     // After so many, blocks that share a slot of the cache displace each other.
     const MOST_ATTEMPTS: u32 = 32;
     let second = super::ext4_times::ticks_per_second();
@@ -969,7 +976,8 @@ unsafe fn read_piece(
         Patience::Retry => second / 4000,
         Patience::Never => 0,
     };
-    let is_late = || time().wrapping_sub(start) >= late;
+    // Nobody waits for the kernel longer than needed because this one waits for the disk.
+    let is_late = || time().wrapping_sub(start) >= late || patience == Patience::Retry && is_wanted();
     let mut own_attempts = 0;
     let attempts = if patience == Patience::Retry { disk_attempts() } else { &mut own_attempts };
     // SAFETY: only kernel records and the bounce page are used.

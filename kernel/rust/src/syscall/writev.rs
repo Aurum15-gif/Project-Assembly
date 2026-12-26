@@ -95,11 +95,36 @@ fn write_count_pointer() -> *mut u64 {
     address!(kernel_user_write_count, *mut u64)
 }
 
-fn validate_iovecs(address: u64, count: u64) -> Result<u64, i64> {
+/// Copy a list of at most `IOV_MAX` checked records into the kernel, because another thread can
+/// change it at any time. The copy is good until the next one is made.
+///
+/// # Safety
+/// The list is readable.
+#[cfg(target_os = "none")]
+pub(super) unsafe fn own_copy(address: u64, count: u64) -> u64 {
+    static mut COPY: [[u64; 2]; IOV_MAX as usize] = [[0; 2]; IOV_MAX as usize];
+    let copy = address!(COPY, *mut [u64; 2]);
+    // SAFETY: the caller's promise, and system calls run one at a time.
+    unsafe {
+        ptr::copy_nonoverlapping(address as *const u8, copy.cast::<u8>(), (count.min(IOV_MAX) * IOVEC_BYTES) as usize);
+    }
+    copy as u64
+}
+
+/// The tests, which run at the same time, have one thread each.
+#[cfg(not(target_os = "none"))]
+pub(super) unsafe fn own_copy(address: u64, _count: u64) -> u64 {
+    address
+}
+
+/// Check at most `IOV_MAX` records. Returns where a copy of them is, and how long all are together.
+fn validate_iovecs(address: u64, count: u64) -> Result<(u64, u64), i64> {
     let bytes = iovec_array_bytes(count)?;
     if kernel_user_range_readable(address, bytes) == 0 {
         return Err(ERRNO_EFAULT);
     }
+    // SAFETY: just checked.
+    let address = unsafe { own_copy(address, count) };
 
     let mut total = 0u64;
     let mut index = 0u64;
@@ -119,7 +144,7 @@ fn validate_iovecs(address: u64, count: u64) -> Result<u64, i64> {
         }
         index += 1;
     }
-    Ok(total)
+    Ok((address, total))
 }
 
 fn write_console_iovecs(address: u64, count: u64, total: u64) -> i64 {
@@ -191,7 +216,7 @@ pub(super) fn write_at(state: u32, address: u64, count: u64, position: u64) -> i
         return ERRNO_EINVAL;
     }
     match validate_iovecs(address, count) {
-        Ok(_) => write_file_iovecs(state, address, count, Some(position)),
+        Ok((list, _)) => write_file_iovecs(state, list, count, Some(position)),
         Err(error) => error,
     }
 }
@@ -203,7 +228,7 @@ pub fn kernel_user_writev(frame: &mut IrqFrame) -> u32 {
     if super::event_files::system_file(state).is_some() {
         let count = if frame.rdx > IOV_MAX { Err(ERRNO_EINVAL) } else { validate_iovecs(frame.rsi, frame.rdx) };
         let result = match count {
-            Ok(_) => super::event_files::write_system_file(state, frame.rsi, frame.rdx),
+            Ok((list, _)) => super::event_files::write_system_file(state, list, frame.rdx),
             Err(error) => error,
         };
         frame.rax = result as u64;
@@ -239,7 +264,7 @@ pub fn kernel_user_writev(frame: &mut IrqFrame) -> u32 {
         return COMPLETED;
     }
 
-    let total = match validate_iovecs(frame.rsi, count) {
+    let (list, total) = match validate_iovecs(frame.rsi, count) {
         Ok(value) => value,
         Err(error) => {
             frame.rax = error as u64;
@@ -253,11 +278,11 @@ pub fn kernel_user_writev(frame: &mut IrqFrame) -> u32 {
 
     match kind {
         WritevKind::Console => {
-            frame.rax = write_console_iovecs(frame.rsi, count, total) as u64;
+            frame.rax = write_console_iovecs(list, count, total) as u64;
             COMPLETED
         }
         WritevKind::Regular => {
-            frame.rax = write_file_iovecs(state, frame.rsi, count, None) as u64;
+            frame.rax = write_file_iovecs(state, list, count, None) as u64;
             COMPLETED
         }
         WritevKind::Device(index) => {
@@ -269,7 +294,7 @@ pub fn kernel_user_writev(frame: &mut IrqFrame) -> u32 {
             // SAFETY: validate_iovecs checked the whole vector array and every
             // non-empty source span before pipe state or ring-buffer mutation.
             let outcome = unsafe {
-                super::pipe_io::write_pipe_vectored(frame.rdi, frame.rsi, count, total, before)
+                super::pipe_io::write_pipe_vectored(frame.rdi, list, count, total, before)
             };
             match super::pipe_io::finish_pipe_write(frame, before, total, outcome) {
                 0 => COMPLETED,

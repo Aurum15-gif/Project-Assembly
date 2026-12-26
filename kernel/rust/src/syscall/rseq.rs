@@ -85,7 +85,7 @@ where
     // SAFETY: the complete registered area was validated as writable and
     // its address is 32-byte aligned. The ABI begins with two u32 CPU IDs.
     unsafe {
-        core::ptr::write_volatile(pointer as *mut u64, 0);
+        core::ptr::write_volatile(pointer as *mut [u32; 2], [super::getcpu::processor(); 2]);
     }
     state.pointer = pointer;
     state.length = length;
@@ -162,6 +162,17 @@ pub(crate) fn leave_sequence(frame: &mut super::IrqFrame) {
         && unsafe { (signature as *const u32).read_unaligned() } == state.signature
     {
         frame.rip = abort;
+    }
+}
+
+/// Another processor runs the thread now. A program without this memory notices it itself.
+#[cfg(target_os = "none")]
+pub(crate) fn tell_processor() {
+    // SAFETY: the running thread's own record.
+    let state = unsafe { core::ptr::addr_of!(RSEQ_STATE).read() };
+    if state.registered && kernel_user_range_writable(state.pointer, u64::from(RSEQ_MIN_SIZE)) != 0 {
+        // SAFETY: just checked.
+        unsafe { core::ptr::write_volatile(state.pointer as *mut [u32; 2], [super::getcpu::processor(); 2]) };
     }
 }
 

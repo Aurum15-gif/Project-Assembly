@@ -1969,6 +1969,8 @@ mod calls {
             if count != 0 {
                 readable(list, count * 16)?;
             }
+            // SAFETY: just checked.
+            let list = unsafe { writev::own_copy(list, count) };
             let mut buffers = Self { list, count, index: 0, offset: 0, total: 0 };
             for index in 0..count {
                 let Some((base, length)) = buffers.vector(index) else { break };

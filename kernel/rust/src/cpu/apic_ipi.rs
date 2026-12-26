@@ -19,6 +19,7 @@
 //! with a bounded poll. All entry points keep every register except RAX.
 
 use super::apic::Sequence;
+use super::bsp_descriptors::PROGRAM_IPI_VECTOR;
 
 pub const STATUS_OK: u32 = 0;
 pub const STATUS_INVALID: u32 = 1;
@@ -267,6 +268,18 @@ unsafe fn fixed_checked(record: u64, destination: u32, vector: u32, platform: &m
         }
         _ => Err(STATUS_INVALID),
     }
+}
+
+/// Interrupt a processor that runs programs, or sleeps until it can. Returns false if the
+/// APIC does not take it.
+///
+/// # Safety
+/// `record` is the published APIC record, the xAPIC's registers are mapped, and IF is clear.
+pub unsafe fn send_program_ipi(record: u64, destination: u32, platform: &mut impl Platform) -> bool {
+    // SAFETY: forwarded caller contract.
+    let Ok(icr) = (unsafe { local_icr(record, platform) }) else { return false };
+    let high = if matches!(icr, Icr::X2apic) { destination } else { destination << 24 };
+    send(platform, icr, high, PROGRAM_IPI_VECTOR as u32 | ICR_FIXED_ASSERT_EDGE).is_ok()
 }
 
 /// `apic_send_tlb_ipi`. See the module documentation.
@@ -642,6 +655,15 @@ pub(crate) mod kernel {
     #[unsafe(naked)]
     pub unsafe extern "sysv64" fn apic_send_tlb_ipi(destination: u32, vector: u32, generation: u64, cpu: u64, record: u64) -> u32 {
         preserving_shim!(tlb_body)
+    }
+
+    /// See `super::send_program_ipi`.
+    ///
+    /// # Safety
+    /// On the kernel's page tables with IF clear, after the local APIC was found.
+    pub(crate) unsafe fn send_program_ipi(destination: u32) -> bool {
+        // SAFETY: the published record.
+        unsafe { super::send_program_ipi(address!(apic_info_record), destination, &mut Kernel) }
     }
 
     /// `apic_tlb_ipi_eoi(RDI=APIC_INFO*)`.
