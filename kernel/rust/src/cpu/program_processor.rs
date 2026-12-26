@@ -30,6 +30,43 @@ fn registers() -> &'static [AtomicU64; 4] {
 }
 
 const OSXSAVE: u64 = 1 << 18;
+const FIVE_LEVELS: u64 = 1 << 12;
+
+/// CR4, for the bits that the firmware chose and nobody changes. It is read only once: in a
+/// virtual machine on an AMD processor, every reading of the register goes to the host.
+#[inline]
+fn choices() -> u64 {
+    static CHOICES: AtomicU64 = AtomicU64::new(0);
+    // SAFETY: a resident static that is only used atomically.
+    let choices = unsafe { &*address!(CHOICES, *const AtomicU64) };
+    match choices.load(Relaxed) {
+        // It is never zero in long mode.
+        0 => note_choices(choices),
+        cr4 => cr4,
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn note_choices(choices: &AtomicU64) -> u64 {
+    let cr4: u64;
+    // SAFETY: reads a control register at CPL0.
+    unsafe { asm!("mov {}, cr4", out(reg) cr4, options(nomem, nostack, preserves_flags)) };
+    choices.store(cr4, Relaxed);
+    cr4
+}
+
+/// Whether the processors save the extended state of programs with `xsave`.
+#[inline]
+pub fn has_extended_state() -> bool {
+    choices() & OSXSAVE != 0
+}
+
+/// How many levels the page tables have.
+#[inline]
+pub fn page_table_levels() -> u32 {
+    if choices() & FIVE_LEVELS != 0 { 5 } else { 4 }
+}
 
 /// Note the registers that the others take over.
 pub fn note_registers() {

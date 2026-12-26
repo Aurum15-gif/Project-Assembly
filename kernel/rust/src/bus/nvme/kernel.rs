@@ -15,15 +15,19 @@ use core::sync::atomic::{fence, Ordering};
 // the superblock read has completed and been consumed.
 static mut IO: Queue = Queue::after_superblock();
 
-/// The most blocks that the read cache holds, 64 MiB of them.
-pub const CACHE_BLOCKS: u64 = 16384;
-static mut CACHE_TAGS: [u64; CACHE_BLOCKS as usize] = [0; CACHE_BLOCKS as usize];
+/// The most blocks that the read cache holds, 1 GiB of them.
+pub const CACHE_BLOCKS: u64 = 1 << 18;
+
+/// The pages that a cache of so many blocks needs: each block has a tag behind the last one.
+pub const fn cache_pages(blocks: u64) -> u64 {
+    blocks + (blocks * 8).div_ceil(4096)
+}
 
 /// The cache until there is memory for a larger one.
 #[repr(C, align(16))]
-struct Cache([u8; FIRST_BLOCKS as usize * 4096]);
+struct Cache([u8; cache_pages(FIRST_BLOCKS) as usize * 4096]);
 const FIRST_BLOCKS: u64 = 4;
-static mut CACHE: Cache = Cache([0; FIRST_BLOCKS as usize * 4096]);
+static mut CACHE: Cache = Cache([0; cache_pages(FIRST_BLOCKS) as usize * 4096]);
 /// Where the larger cache is and how many blocks it holds, or zeros.
 static mut CACHE_MEMORY: (u64, u64) = (0, 0);
 
@@ -43,7 +47,7 @@ macro_rules! field {
 /// Forget every cached block. Zero is never the number of a cached block.
 fn forget_blocks() {
     // SAFETY: the serialized BSP reader and writer owns the tags.
-    unsafe { core::ptr::write_bytes(address!(CACHE_TAGS, *mut u64), 0, CACHE_BLOCKS as usize) };
+    unsafe { core::ptr::write_bytes(cache_tags(), 0, cache_memory().1 as usize) };
 }
 
 /// Where the read cache is and how many blocks it holds.
@@ -54,18 +58,24 @@ fn cache_memory() -> (u64, u64) {
     }
 }
 
+/// The number of the block in each place of the read cache, or zero.
+fn cache_tags() -> *mut u64 {
+    let (blocks, count) = cache_memory();
+    (blocks + count * 4096) as *mut u64
+}
+
 /// Keep the read cache in this memory from now on.
 ///
 /// # Safety
-/// Every page-table root maps `blocks` pages at `alias`, and nothing else uses
+/// Every page-table root maps `cache_pages(blocks)` pages at `alias`, and nothing else uses
 /// them. No read is under way. `blocks` is a power of two.
 pub unsafe fn give_cache_memory(alias: u64, blocks: u64) {
     if blocks > CACHE_BLOCKS {
         return;
     }
-    forget_blocks();
     // SAFETY: the BSP owns this record, and no read is under way.
     unsafe { (address!(CACHE_MEMORY) as *mut (u64, u64)).write((alias, blocks)) };
+    forget_blocks();
 }
 
 /// The pages the controller transfers. Startup clears them during the reset.
@@ -187,7 +197,7 @@ impl Transport for Device {
         let (_, count) = cache_memory();
         // SAFETY: the serialized BSP writer owns the tags, and there are at
         // least `count` of them.
-        let tags = unsafe { core::slice::from_raw_parts_mut(address!(CACHE_TAGS, *mut u64), count as usize) };
+        let tags = unsafe { core::slice::from_raw_parts_mut(cache_tags(), count as usize) };
         super::forget_written(tags, field!(ext4_block_size, u32), lba, nlb);
         let reader = address!(ext4_inode_reader, *mut InodeReader);
         // SAFETY: the serialized BSP writer owns the reader. Zero also marks
@@ -236,7 +246,7 @@ impl Transport for Device {
         let (_, count) = cache_memory();
         // SAFETY: the serialized BSP reader owns the tags, and the slot is one of
         // `count`.
-        unsafe { (address!(CACHE_TAGS, *mut u64)).add((block & (count - 1)) as usize).write(block) };
+        unsafe { cache_tags().add((block & (count - 1)) as usize).write(block) };
     }
 
     fn consume(&mut self, head: u32) {
@@ -392,7 +402,7 @@ pub unsafe extern "sysv64" fn ext4_cached_read_block(page: *mut u8, block: u64, 
     if block == 0 || block >= field!(ext4_block_count, u64) {
         return 1;
     }
-    let tags = address!(CACHE_TAGS, *mut u64);
+    let tags = cache_tags();
     let (slots, count) = cache_memory();
     let size = field!(ext4_block_size, u32);
     let slot = block & (count - 1);

@@ -347,6 +347,19 @@ fn full_table(first: u32) -> (Disk, Vec<u64>) {
 }
 
 #[test]
+fn a_file_from_the_disk_does_not_get_the_seals_of_the_row_before() {
+    let (disk, rows) = full_table(11);
+    let root = disk.address(0);
+    assert_eq!(disk.reclaim(&rows[1..], 1), 1);
+    // As if a sealed file from `memfd_create` had been there for a while.
+    // SAFETY: the disk holds the lock of the kernel's tables.
+    unsafe { kernel::ext4_user::EXT4_SEALS[1] = 0x86 };
+    assert_eq!(disk.discover(FILE, root, 11), Some(rows[0]));
+    // SAFETY: the row is one of the table.
+    assert_eq!(unsafe { kernel::ext4_user::ext4_user_seals(rows[0]) }, 0);
+}
+
+#[test]
 fn rows_of_unused_files_make_room_in_a_full_table() {
     let (disk, rows) = full_table(11);
     let root = disk.address(0);

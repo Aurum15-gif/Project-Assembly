@@ -77,9 +77,9 @@ Others read the pages that have changed again when they are used.
 
 ## Block cache
 
-A block has one possible place, given by the low bits of its number. There are 16384
-places, 64 MiB taken from the page allocator before the first process starts, or fewer
-on a computer without a free range that large. Programs get copies and never the cache
+A block has one possible place, given by the low bits of its number. The places are
+a power of two, up to 1 GiB and an eighth of the memory. They are taken from the page allocator
+before the first process starts, or fewer on a computer without a free range that large. Programs get copies and never the cache
 itself. A write to the disk removes the blocks it changes from the cache, also if it
 fails.
 

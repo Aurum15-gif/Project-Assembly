@@ -17,6 +17,10 @@ pub const IO_ENTRIES: u32 = 64;
 pub const WRITES: usize = 8;
 /// How many blocks can be on their way to the cache.
 pub const READS: usize = 32;
+/// The device hears of this many consumed completions at once, as each time is slow. It needs
+/// room for all commands in flight and one entry that stays empty.
+const MOST_UNTOLD: u32 = 16;
+const _: () = assert!(READS + WRITES + 2 + (MOST_UNTOLD as usize) < IO_ENTRIES as usize);
 /// Doorbell registers.
 pub const ADMIN_SQ: u32 = 0x1000;
 pub const ADMIN_CQ: u32 = 0x1004;
@@ -129,6 +133,8 @@ pub struct Queue {
     pub reads: [Read; READS],
     /// The device has not heard of the last reads yet.
     is_silent: bool,
+    /// How many completions the device does not know to be consumed.
+    untold: u32,
     /// The last block that could not be read in this way.
     pub unreadable: u64,
 }
@@ -139,7 +145,8 @@ impl Queue {
         Self {
             tail: 4, head: 4, phase: 1, next_cid: 8, flush: Flush::Ended(0),
             writes: [Write { going: None, lba: 0, nlb: 0 }; WRITES], failed: 0,
-            reads: [Read { going: None, block: 0, lba: 0, nlb: 0, fresh: false }; READS], is_silent: false, unreadable: 0,
+            reads: [Read { going: None, block: 0, lba: 0, nlb: 0, fresh: false }; READS], is_silent: false, untold: 0,
+            unreadable: 0,
         }
     }
 
@@ -190,6 +197,7 @@ impl Queue {
     /// Consume the next completion, if there is one.
     fn take(&mut self, io: &mut impl Transport) -> Option<u32> {
         let word = self.look(io)?;
+        self.untold = 0;
         io.consume(self.head);
         Some(word)
     }
@@ -200,6 +208,7 @@ impl Queue {
         if word >> 16 & 1 != self.phase {
             return None;
         }
+        self.untold += 1;
         self.head = (self.head + 1) & (IO_ENTRIES - 1);
         if self.head == 0 {
             self.phase ^= 1;
@@ -249,13 +258,13 @@ impl Queue {
     /// Note everything that has ended.
     pub fn poll(&mut self, io: &mut impl Transport) {
         self.announce(io);
-        let before = self.head;
         while self.is_writing() || matches!(self.flush, Flush::Going(_)) || self.reads.iter().any(|read| read.going.is_some()) {
             let Some(word) = self.look(io) else { break };
             // Another one is of a transfer that took too long.
             self.settle(io, word);
         }
-        if self.head != before {
+        if self.untold >= MOST_UNTOLD {
+            self.untold = 0;
             io.consume(self.head);
         }
     }

@@ -154,7 +154,10 @@ cat /proc/1/maps 2> /dev/null && fail "what an ordinary user may see"
 grep -q '^MemTotal: *[1-9]' /proc/meminfo || fail "all memory"
 grep -q '^flags.* sse2 ' /proc/cpuinfo || fail "the processor"
 grep -q '^[^ ]* / ext4 ' /proc/mounts || fail "the disk"
-ls -l /proc/ > /tmp/listing 2>&1 || { cat /tmp/listing; fail "its own files"; }
+# Another process can end after `ls` has read its name.
+LC_ALL=C ls -l /proc/ > /tmp/listing 2> /tmp/ended
+grep -v "^ls: cannot access '/proc/[0-9]*': No such file or directory$" /tmp/ended && { cat /tmp/listing; fail "its own files"; }
+grep -q ' cpuinfo$' /tmp/listing || { cat /tmp/listing; fail "its own files"; }
 PROCESSES
 # Steam and its games need 32-bit programs. This one is Debian's for such processors. The
 # login test runs the check.

@@ -1662,12 +1662,9 @@ pub mod kernel {
     /// The process root is live, `prepare` has succeeded, and no other value
     /// from this function is in use.
     unsafe fn current() -> ProcessSpace {
-        let (cr3, cr4): (u64, u64);
-        // SAFETY: reads control registers at CPL0.
-        unsafe {
-            asm!("mov {}, cr3", "mov {}, cr4", out(reg) cr3, out(reg) cr4,
-                options(nomem, nostack, preserves_flags));
-        }
+        let cr3: u64;
+        // SAFETY: reads a control register at CPL0.
+        unsafe { asm!("mov {}, cr3", out(reg) cr3, options(nomem, nostack, preserves_flags)) };
         // SAFETY: resident statics; the caller has them to itself.
         let (offset, pool) = unsafe {
             ((address!(DIRECT_OFFSET, *const u64)).read_volatile(),
@@ -1675,7 +1672,7 @@ pub mod kernel {
         };
         AddressSpace {
             memory: DirectMap { offset }, pool, root: cr3 & FRAME,
-            levels: if cr4 & (1 << 12) != 0 { 5 } else { 4 },
+            levels: crate::cpu::program_processor::page_table_levels(),
         }
     }
 
@@ -1933,12 +1930,17 @@ pub mod kernel {
     /// # Safety
     /// As for `prepare`.
     unsafe fn prepare_disk_cache(allocator: u64, alias_context: u64) {
-        use crate::bus::nvme::kernel::{give_cache_memory, CACHE_BLOCKS};
+        use crate::bus::nvme::kernel::{cache_pages, give_cache_memory, CACHE_BLOCKS};
+        // SAFETY: the caller's live record.
+        let most = unsafe { (&raw const (*(allocator as *const crate::mm::records::PageAllocatorInfo)).total_pages).read() } / 8;
         let mut blocks = CACHE_BLOCKS;
+        while blocks > most {
+            blocks /= 2;
+        }
         while blocks >= SMALLEST_CACHE {
-            if let Some(base) = reserve(allocator, blocks) {
+            if let Some(base) = reserve(allocator, cache_pages(blocks)) {
                 // SAFETY: checks the new range against the caller's records.
-                let alias = unsafe { page_allocator_mapping_resolve_direct_alias(base, blocks, alias_context) };
+                let alias = unsafe { page_allocator_mapping_resolve_direct_alias(base, cache_pages(blocks), alias_context) };
                 if alias != 0 {
                     // SAFETY: every root has the direct map, and the range is new.
                     // No process runs, so there is no read either.

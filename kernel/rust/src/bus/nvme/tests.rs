@@ -204,7 +204,8 @@ fn reads_fill_the_cache_unless_the_block_changes_or_fails() {
     queue.poll(&mut device);
     let arrived: Vec<_> = device.events.iter().filter(|event| matches!(event, Arrived(_))).collect();
     assert_eq!(arrived, [&Arrived(100)]);
-    assert_eq!(device.events.iter().filter(|event| matches!(event, Consume(_))).count(), 1);
+    let consumed = |device: &Device| device.events.iter().filter(|event| matches!(event, Consume(_))).count();
+    assert_eq!(consumed(&device), 0, "the queue has room");
     assert_eq!((queue.unreadable, queue.failed), (102, 0));
     assert!(!queue.is_reading(100) && !queue.fills(101 % 16, 16));
     // There is room for a limited number.
@@ -212,6 +213,14 @@ fn reads_fill_the_cache_unless_the_block_changes_or_fails() {
         assert!(queue.start_read(&mut device, 200 + block, read(200 + block)));
     }
     assert!(!queue.start_read(&mut device, 300, read(300)));
+    // The device hears of what was consumed long before the queue is full.
+    device.replies.extend((12..23).map(|cid| completion(cid, 1, 0)).chain([0]));
+    queue.poll(&mut device);
+    assert_eq!(consumed(&device), 0);
+    device.replies.extend([completion(23, 1, 0), 0]);
+    queue.poll(&mut device);
+    assert_eq!(device.events.last(), Some(&Consume(queue.head)));
+    assert_eq!(consumed(&device), 1);
 }
 
 /// Controller registers that answer status reads from a list.

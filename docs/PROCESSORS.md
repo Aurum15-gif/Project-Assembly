@@ -91,6 +91,8 @@ the finished work of the one before.
   processors, the one that has the lock could otherwise not run because of those that wait.
   The next turn belongs to one that has waited for 100 µs, or to the one that has waited longest
   when a long call lets others in, so nobody waits forever.
+- **Control registers.** The kernel reads CR4 once and remembers what it needs of it. In a virtual
+  machine on an AMD processor, each reading goes to the host.
 - **Page tables.** Before a page is taken away or gets fewer rights, the processors that use
   the same page tables are called with `0xF2` and wait on the kernel's page tables until the
   change is done. For more rights nobody is called: a processor that still knows the old ones
@@ -102,10 +104,13 @@ the finished work of the one before.
   locks are only changed with a compare-and-exchange.
 - **Nothing to do.** One processor looks for work and at the devices all the time, which finds
   what has happened within microseconds. While others are in the kernel or wait for it, it
-  stays away for up to about 400 µs. The others sleep until they are called, and use no
+  stays away for up to about 400 µs. Whoever chooses its next thread looks at the same things. If it left
+  no work behind, that counts as a look: the one that looks all the time does not take the lock again so soon.
+  Two programs that answer each other therefore take turns on one processor undisturbed. The others sleep until they are called, and use no
   power for it. The first processor always looks when it has nothing to do.
 - **Placement.** Every free processor takes the next thread. `sched_setaffinity` keeps a thread away
-  from processors, and calls the one that runs it if need be. `getcpu` and the memory of `rseq` tell where it is. The first process always runs
+  from processors, and calls the one that runs it if need be. A sleeping processor is called for a thread
+  only if the one that looks for work may not run it. `getcpu` and the memory of `rseq` tell where it is. The first process always runs
   on the first processor, because its end leads back to the loader.
 
 The processors have their stacks, descriptor tables and entries for `SYSCALL` for themselves
