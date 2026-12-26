@@ -1,9 +1,6 @@
 name: Measure variants (temporary)
 on:
   pull_request:
-concurrency:
-  group: measure-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -15,13 +12,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {nap: 0, x2: false, smp: 4}
-          - {nap: 1, x2: false, smp: 4}
           - {nap: 0, x2: true, smp: 4}
           - {nap: 1, x2: true, smp: 4}
-          - {nap: 0, x2: false, smp: 3}
           - {nap: 0, x2: true, smp: 3}
-          - {nap: 0, x2: false, smp: 2}
+          - {nap: 0, x2: true, smp: 2}
     steps:
       - uses: actions/checkout@v4
       - run: |
