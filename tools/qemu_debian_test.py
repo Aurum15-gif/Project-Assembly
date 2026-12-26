@@ -887,6 +887,27 @@ def run(args: argparse.Namespace) -> str:
                             print(f"A Windows program drew with Direct3D through {renderer} after {time.monotonic() - start:.1f} s")
                     else:
                         print("Steam gives up on such a slow computer, so it is left out, and Wine too")
+                    # The mouse is still at the first button. "Turn off" is in the last row of the
+                    # launcher, which closes the open windows. Debian's own programs do the rest.
+                    start = time.monotonic()
+                    for order in ("mouse_button 1", "mouse_button 0", "mouse_move 40 -84", "mouse_button 1", "mouse_button 0"):
+                        tell_qemu(monitor, order)
+                        time.sleep(0.5)
+                    ending = bytearray()
+                    # QEMU ends with the computer.
+                    while process.poll() is None and time.monotonic() < start + 120:
+                        if selector.select(1):
+                            data = os.read(process.stdout.fileno(), 65536)
+                            serial.write(data)
+                            serial.flush()
+                            ending += data
+                    if process.poll() is None or b"Project Rust: turning the computer off" not in ending:
+                        print("The computer does not turn off")
+                        if process.poll() is None:
+                            args.serial_log.with_suffix(".screen.ppm").write_bytes(take_picture(monitor, directory / "screen.ppm"))
+                            show_window_log()
+                        return "NOT_TURNED_OFF"
+                    print(f"The computer turned off after {time.monotonic() - start:.1f} s")
                 # QEMU finishes the recording when it ends.
                 _stop_process(process)
                 heard = heard_frames(recording.read_bytes())
