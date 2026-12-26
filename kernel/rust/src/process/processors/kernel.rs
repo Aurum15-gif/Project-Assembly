@@ -32,6 +32,8 @@ struct Shared {
     memory: AtomicU64,
     /// Of those with nothing to do, one looks for work all the time: its place plus 1, or zero.
     poller: AtomicUsize,
+    /// When a processor last looked for work and took all that there was. Zero if it left some.
+    looked: AtomicU64,
     /// The number of the last pause.
     pauses: AtomicU32,
     /// `Table::sent` when the processors were last called because of it.
@@ -40,7 +42,8 @@ struct Shared {
 
 static SHARED: Shared = Shared {
     lock: Lock::FREE, owner: AtomicUsize::new(0), count: AtomicUsize::new(0), runs: AtomicBool::new(false),
-    memory: AtomicU64::new(0), poller: AtomicUsize::new(0), pauses: AtomicU32::new(0), told: AtomicU32::new(0),
+    memory: AtomicU64::new(0), poller: AtomicUsize::new(0), looked: AtomicU64::new(0),
+    pauses: AtomicU32::new(0), told: AtomicU32::new(0),
 };
 
 fn shared() -> &'static Shared {
@@ -268,8 +271,9 @@ fn index_of(frame: &IrqFrame) -> usize {
 
 /// Wait for the lock. Returns whether the processor had to leave its program's page tables.
 fn take_lock(index: usize, processor: &Processor) -> bool {
-    /// Almost all calls end sooner than these about 25 microseconds. To wake up takes a few.
-    const PATIENCE: u64 = 1 << 16;
+    /// Almost all calls end long before these about 800 microseconds. Who sleeps sooner makes
+    /// everybody wait for the interrupt that wakes it, when the next turn is its own.
+    const PATIENCE: u64 = 1 << 21;
     /// About 100 microseconds.
     const LONG: u64 = 1 << 18;
     let mut is_away = false;
@@ -384,23 +388,24 @@ fn release(processor: &Processor, root: u64, table: &mut Table) {
             others().filter(called).for_each(|other| other.is_called.store(true, SeqCst));
             interrupt(others().filter(called));
         }
-        if table.has_exclusions {
-            // The one that looks for work may not be allowed to do all of it.
-            let now = time();
-            for (index, other) in all().iter().enumerate() {
-                if other.is_asleep.load(Relaxed) && table.has_work_for(index, now) && other.wake() {
-                    interrupt(core::iter::once(other));
-                }
+        if shared().poller.load(Relaxed) == 0 {
+            // Somebody has to see when there is something to do.
+            let is_asleep = |(_, other): &(usize, &Processor)| other.is_asleep.load(Relaxed);
+            if let Some((index, other)) = all().iter().enumerate().find(is_asleep) {
+                shared().poller.store(index + 1, Relaxed);
+                other.is_asleep.store(false, SeqCst);
+                interrupt(core::iter::once(other));
             }
         }
-        if shared().poller.load(Relaxed) == 0 {
-            // Somebody has to see when there is something to do, best one that is still awake.
+        let poller = shared().poller.load(Relaxed);
+        if table.has_exclusions && poller != 0 {
+            // The one that looks for work may not be allowed to do all of it.
             let is_asleep = |(_, other): &(usize, &Processor)| other.is_asleep.load(Relaxed);
-            if let Some((index, other)) = all().iter().enumerate().filter(is_asleep).min_by_key(|(_, other)| other.is_deaf()) {
-                shared().poller.store(index + 1, Relaxed);
-                if other.wake() {
-                    interrupt(core::iter::once(other));
-                }
+            let asleep = all().iter().enumerate().filter(is_asleep).fold(0, |bits, (index, _)| bits | 1 << index);
+            let needed = if asleep == 0 { 0 } else { table.needed(asleep, poller - 1, time()) };
+            for (_, other) in all().iter().enumerate().filter(|(index, _)| needed >> index & 1 != 0) {
+                other.is_asleep.store(false, SeqCst);
+                interrupt(core::iter::once(other));
             }
         }
         others().for_each(Processor::end_pause);
@@ -447,7 +452,8 @@ pub fn rest(began: u64) {
         let now = time();
         let pause = (now.wrapping_sub(began) * 4).clamp(SHORTEST, LONGEST);
         // Whoever does something in the kernel goes first.
-        let is_early = |waited| waited < pause || waited < LONGEST && !shared().lock.is_free();
+        let is_looked_after = || time().saturating_sub(shared().looked.load(Relaxed)) < pause;
+        let is_early = |waited| waited < pause || waited < LONGEST && !shared().lock.is_free() || is_looked_after();
         while is_early(time().wrapping_sub(now)) {
             spin_loop();
         }
@@ -460,8 +466,10 @@ pub fn rest(began: u64) {
     begin_to_look(index, processor);
 }
 
-/// This processor has found a thread, so it does not look for one any more.
-pub fn stop_looking() {
+/// This processor has found a thread, so it does not look for one any more. `leaves_work` says
+/// that there are others.
+pub fn stop_looking(leaves_work: bool) {
+    shared().looked.store(if leaves_work { 0 } else { time() }, Relaxed);
     if shared().poller.load(Relaxed) == current() + 1 {
         shared().poller.store(0, Relaxed);
     }
@@ -469,27 +477,14 @@ pub fn stop_looking() {
 
 /// Wait until somebody clears `is_asleep`.
 fn sleep(processor: &Processor) {
-    /// About 100 microseconds. Programs that wait for each other do so for less, and to fall
-    /// asleep and wake up again would take longer than what they do in between.
-    const AWAKE: u64 = 1 << 18;
-    let began = time();
-    let mut has_ticks = true;
-    processor.nap(|| {
-        spin_loop();
-        time().wrapping_sub(began) < AWAKE
-    }, || {
-        // SAFETY: on the kernel's page tables, with interrupts off. The handler of the interrupt
-        // that ends it only acknowledges it, and it cannot come between `sti` and `hlt`.
-        unsafe {
-            if core::mem::take(&mut has_ticks) {
-                rest_user_turns(true);
-            }
+    // SAFETY: on the kernel's page tables, with interrupts off. The handler of the interrupt
+    // that ends it only acknowledges it, and it cannot come between `sti` and `hlt`.
+    unsafe {
+        rest_user_turns(true);
+        while processor.is_asleep.load(SeqCst) {
             asm!("sti", "hlt", "cli", options(nostack));
         }
-    });
-    if !has_ticks {
-        // SAFETY: as above.
-        unsafe { rest_user_turns(false) };
+        rest_user_turns(false);
     }
 }
 
@@ -498,7 +493,7 @@ fn depart(processor: &'static Processor) -> ! {
     extern "sysv64" {
         fn leave_programs(outer: *const AtomicU64) -> !;
     }
-    stop_looking();
+    stop_looking(true);
     // SAFETY: the kernel's own page tables, which map the stack to which this goes back.
     unsafe {
         load_root(kernel_root());

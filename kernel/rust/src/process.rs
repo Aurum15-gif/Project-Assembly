@@ -359,6 +359,8 @@ pub struct Table {
     pub busy: [u64; processors::MOST],
     /// Whether any thread was ever kept away from a processor.
     pub has_exclusions: bool,
+    /// Whether other threads could go on as well when the present one was chosen.
+    pub leaves_work: bool,
     real_time: Budget,
     last_pid: u32,
     /// Counts completed system calls. Nothing else can end a wait.
@@ -374,7 +376,7 @@ pub struct Table {
 impl Table {
     /// Unused until `reset`; all zero, so that it takes no room in the image.
     pub const EMPTY: Self =
-        Self { processes: [Process::NONE; PROCESSES], spaces: Spaces::NONE, records: Records::NONE, used: 0, current: 0, level: 0, busy: [0; processors::MOST], has_exclusions: false, real_time: Budget::NEW, last_pid: 0, changes: 0, sent: 0, created: 0, processor: 0 };
+        Self { processes: [Process::NONE; PROCESSES], spaces: Spaces::NONE, records: Records::NONE, used: 0, current: 0, level: 0, busy: [0; processors::MOST], has_exclusions: false, leaves_work: false, real_time: Budget::NEW, last_pid: 0, changes: 0, sent: 0, created: 0, processor: 0 };
 
     /// Only the first process exists, and it is running.
     pub fn reset(&mut self) {
@@ -382,7 +384,7 @@ impl Table {
         self.processes.iter_mut().for_each(|process| *process = Process::NONE);
         (self.used, self.current, self.changes, self.sent, self.created) = (1, 0, 0, 0, 0);
         (self.level, self.busy, self.real_time) = (0, [0; processors::MOST], Budget::NEW);
-        self.has_exclusions = false;
+        (self.has_exclusions, self.leaves_work) = (false, false);
         self.last_pid = INIT;
         self.processor = 0;
         self.spaces = Spaces::NONE;
@@ -674,12 +676,19 @@ impl Table {
         thread.excluded.checked_shr(processor as u32).unwrap_or(0) & 1 == 0
     }
 
-    /// Whether this other processor, which has no thread, would find one now.
-    pub fn has_work_for(&mut self, processor: usize, now: u64) -> bool {
-        let own = core::mem::replace(&mut self.processor, processor);
-        let next = self.next(now, false);
-        self.processor = own;
-        next.is_some()
+    /// Which of the sleeping processors have to be called, both as bits: one for each thread
+    /// that could go on, but not on the one that looks for work.
+    pub fn needed(&self, asleep: u64, looking: usize, now: u64) -> u64 {
+        let mut needed = 0;
+        for thread in self.used().iter().filter(|thread| thread.excluded != 0) {
+            let processors = asleep & !thread.excluded;
+            if processors & needed == 0 && !Self::may_run_on(looking, thread)
+                && thread.on == 0 && self.state_to_go_on(thread, now).is_some()
+            {
+                needed |= processors & processors.wrapping_neg();
+            }
+        }
+        needed
     }
 
     /// The first of the threads that the running process has stopped and that `wait4`
@@ -1074,10 +1083,14 @@ impl Table {
         self.used
     }
 
-    /// The state in which this thread would go on now, or `None` if it waits.
+    /// The state in which this thread would go on now, or `None` if it waits or runs elsewhere.
     fn next_state(&self, thread: &Process, now: u64) -> Option<State> {
         let is_elsewhere = thread.on != 0 && usize::from(thread.on) != self.processor + 1;
-        if is_elsewhere || self.is_held(thread) || !self.may_run_here(thread) {
+        if is_elsewhere { None } else { self.state_to_go_on(thread, now) }
+    }
+
+    fn state_to_go_on(&self, thread: &Process, now: u64) -> Option<State> {
+        if self.is_held(thread) {
             return None;
         }
         match thread.state {
@@ -1099,22 +1112,27 @@ impl Table {
         Order::Time(thread.time.max(self.level.saturating_sub(HEAD_START)))
     }
 
-    /// The thread that should run next, the state it goes on in and its order. The
-    /// running one comes last among equals.
-    fn next(&self, now: u64, others_only: bool) -> Option<(usize, State, Order)> {
+    /// The thread that should run next, the state it goes on in and its order, and whether
+    /// there are others that can go on, if only elsewhere. The running one comes last among
+    /// equals.
+    fn next(&self, now: u64, others_only: bool) -> Option<(usize, State, Order, bool)> {
         let mut best: Option<(usize, State, Order)> = None;
+        let mut has_others = false;
         for step in 1..=self.used - usize::from(others_only) {
             let Some(index) = (self.current + step).checked_rem(self.used) else { break };
             let Some(thread) = self.processes.get(index) else { continue };
-            let order = self.order(thread, now);
-            if best.is_some_and(|(_, _, least)| order >= least) {
+            let Some(state) = self.next_state(thread, now) else { continue };
+            if !self.may_run_here(thread) {
+                has_others = true;
                 continue;
             }
-            if let Some(state) = self.next_state(thread, now) {
+            let order = self.order(thread, now);
+            has_others |= best.is_some();
+            if best.is_none_or(|(_, _, least)| order < least) {
                 best = Some((index, state, order));
             }
         }
-        best
+        best.map(|(index, state, order)| (index, state, order, has_others))
     }
 
     /// The running thread has used this much processor time since it was chosen.
@@ -1207,12 +1225,12 @@ impl Table {
             Order::Time(_) => Order::Time(running.time),
             order => order,
         };
-        self.next(now, true).is_some_and(|(_, _, order)| order < own)
+        self.next(now, true).is_some_and(|(_, _, order, _)| order < own)
     }
 
     /// Put the running thread behind another one that can go on (`sched_yield`).
     pub fn give_way(&mut self, now: u64) {
-        if let (Some((_, _, Order::Time(least))), Some(thread)) = (self.next(now, true), self.current_mut()) {
+        if let (Some((_, _, Order::Time(least), _)), Some(thread)) = (self.next(now, true), self.current_mut()) {
             thread.time = thread.time.max(least);
         }
     }
@@ -1225,7 +1243,8 @@ impl Table {
     /// may have to go on sleeping. After `Futex`, `Futexes` and `Lock` nobody has woken it: its time
     /// is over or a signal has come.
     pub fn switch(&mut self, now: u64) -> Option<State> {
-        let (index, state, order) = self.next(now, false)?;
+        let (index, state, order, more) = self.next(now, false)?;
+        self.leaves_work = more;
         self.park();
         let on = self.processor as u8 + 1;
         let thread = self.processes.get_mut(index)?;
@@ -1543,9 +1562,14 @@ mod tests {
         table.exclude(2, 0b0011);
         table.exclude(1, 0b0001);
         assert!(!table.must_go(), "the first process stays on the first processor");
-        assert_eq!([0, 1, 2, 3].map(|processor| table.has_work_for(processor, 0)), [true, false, true, true]);
+        assert_eq!(table.needed(0b1010, 0, 0), 0b1000, "the first processor cannot have it, nor the second");
+        assert_eq!((table.needed(0b0010, 0, 0), table.needed(0b1010, 2, 0)), (0, 0));
+        assert_eq!((table.switch(0), table.current().pid), (Some(State::Ready), 1));
+        assert!(table.leaves_work, "another processor could have the second one");
         on(&mut table, 2, 0);
         assert_eq!((table.switch(0), table.current().pid), (Some(State::Ready), 2));
+        assert!(!table.leaves_work);
+        assert_eq!(table.needed(0b1010, 0, 0), 0, "it runs");
         let child = table.add_child(Process::NONE).and_then(|pid| table.find(pid)).unwrap();
         assert_eq!(child.excluded, 0b0011);
         table.exclude(2, 0b0100);

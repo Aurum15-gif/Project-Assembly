@@ -86,8 +86,9 @@ the finished work of the one before.
   for a device while it has the lock, except those that read what is not in memory yet.
   Long work, such as `fsync`, is done in steps of at most 250 µs, and the others are let in after each.
   Who waits for the disk lets go of the lock as soon as another one wants it.
-- **Long waits.** A processor that has waited about 25 µs for the lock sleeps. It is woken when the
-  lock becomes free and nobody awake waits for it, which takes a few microseconds. In a virtual machine with too few real
+- **Long waits.** A processor that has waited about 800 µs for the lock sleeps. It is woken when the
+  lock becomes free and nobody awake waits for it, which takes a few microseconds
+  for it and for everybody else who then waits. In a virtual machine with too few real
   processors, the one that has the lock could otherwise not run because of those that wait.
   The next turn belongs to one that has waited for 100 µs, or to the one that has waited longest
   when a long call lets others in, so nobody waits forever.
@@ -102,11 +103,13 @@ the finished work of the one before.
   locks are only changed with a compare-and-exchange.
 - **Nothing to do.** One processor looks for work and at the devices all the time, which finds
   what has happened within microseconds. While others are in the kernel or wait for it, it
-  stays away for up to about 400 µs. The others stay awake for about 100 µs, in which
-  a word in memory is enough to call them, because programs that wait for each other mostly do so for less.
-  Then they sleep until an interrupt calls them, and use no power for it. The first processor always looks when it has nothing to do.
+  stays away for up to about 400 µs. Whoever chooses its next thread looks at the same things. If it left
+  no work behind, that counts as a look: the one that looks all the time does not take the lock again so soon.
+  Two programs that answer each other therefore take turns on one processor undisturbed. The others sleep until they are called, and use no
+  power for it. The first processor always looks when it has nothing to do.
 - **Placement.** Every free processor takes the next thread. `sched_setaffinity` keeps a thread away
-  from processors, and calls the one that runs it if need be. `getcpu` and the memory of `rseq` tell where it is. The first process always runs
+  from processors, and calls the one that runs it if need be. A sleeping processor is called for a thread
+  only if the one that looks for work may not run it. `getcpu` and the memory of `rseq` tell where it is. The first process always runs
   on the first processor, because its end leads back to the loader.
 
 The processors have their stacks, descriptor tables and entries for `SYSCALL` for themselves

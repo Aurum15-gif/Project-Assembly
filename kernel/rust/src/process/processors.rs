@@ -123,8 +123,6 @@ pub struct Processor {
     pub is_called: AtomicBool,
     /// Another processor has given pages of its program more rights.
     pub is_stale: AtomicBool,
-    /// Whether only an interrupt ends its sleep.
-    is_deaf: AtomicBool,
     /// Whether it sleeps until it can take the lock.
     is_parked: AtomicBool,
     /// When it began to wait for the lock, or zero.
@@ -140,29 +138,8 @@ impl Processor {
         thread: AtomicUsize::new(0), turn_start: AtomicU64::new(0), outer: AtomicU64::new(0),
         is_active: AtomicBool::new(false), is_asleep: AtomicBool::new(false), is_evicted: AtomicBool::new(false),
         is_called: AtomicBool::new(false), is_stale: AtomicBool::new(false),
-        is_deaf: AtomicBool::new(false), is_parked: AtomicBool::new(false), since: AtomicU64::new(0),
+        is_parked: AtomicBool::new(false), since: AtomicU64::new(0),
     };
-
-    /// Let it stop sleeping. Returns whether it needs an interrupt for that.
-    pub fn wake(&self) -> bool {
-        self.is_asleep.store(false, SeqCst);
-        self.is_deaf()
-    }
-
-    pub fn is_deaf(&self) -> bool {
-        self.is_deaf.load(SeqCst)
-    }
-
-    /// Sleep until `wake`. Calls `linger` as long as it returns true, and after that `sleep`,
-    /// from which interrupts come back.
-    pub fn nap(&self, mut linger: impl FnMut() -> bool, mut sleep: impl FnMut()) {
-        while self.is_asleep.load(SeqCst) && linger() {}
-        self.is_deaf.store(true, SeqCst);
-        while self.is_asleep.load(SeqCst) {
-            sleep();
-        }
-        self.is_deaf.store(false, SeqCst);
-    }
 
     /// It waits for the lock at this place, and calls `sleep` unless there is a reason to go on
     /// already. A reason that comes later comes with an interrupt.
@@ -303,27 +280,6 @@ mod tests {
             });
         });
         assert_eq!(lock.awake.load(SeqCst), 2);
-    }
-
-    #[test]
-    fn an_interrupt_wakes_only_who_sleeps_for_long() {
-        let processor = Processor::NEW;
-        processor.is_asleep.store(true, SeqCst);
-        let mut looks = 0;
-        processor.nap(|| {
-            looks += 1;
-            assert!(looks != 3 || !processor.wake(), "it looks by itself");
-            true
-        }, || panic!("it did not sleep for long"));
-        assert_eq!(looks, 3);
-        processor.is_asleep.store(true, SeqCst);
-        let mut interrupts = 0;
-        processor.nap(|| false, || {
-            interrupts += 1;
-            assert!(interrupts != 2 || processor.wake());
-        });
-        assert_eq!(interrupts, 2, "another interrupt does not end it");
-        assert!(!processor.wake());
     }
 
     #[test]

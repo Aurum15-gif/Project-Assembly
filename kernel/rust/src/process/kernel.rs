@@ -1364,7 +1364,7 @@ fn choose(table: &mut Table, frame: &mut IrqFrame, is_parked: bool) -> State {
         processors::rest(began);
         began = time();
     };
-    processors::stop_looking();
+    processors::stop_looking(table.leaves_work);
     processors::start_turn();
     let next = table.current();
     if !must_save || next.thread != running.thread {
