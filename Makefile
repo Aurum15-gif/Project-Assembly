@@ -64,8 +64,9 @@ qemu-user-exit-status-test: native-build
 qemu-init-test: native-build
 	python3 tools/qemu_init_test.py --timeout 90
 
-# Restart and turn off the computer from a program. Requires rustc and e2fsprogs.
+# Restart and turn off the computer from a program, and install a system. Requires rustc and e2fsprogs.
 qemu-power-test: native-build
+	$(MAKE) busybox-fixture
 	python3 tools/qemu_power_test.py
 
 # Read and save files on a slow disk while another program runs. Requires rustc and e2fsprogs.

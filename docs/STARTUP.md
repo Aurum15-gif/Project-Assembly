@@ -60,7 +60,10 @@ disk after both kinds of start.
 
 ## An installed disk
 
-`installer DISK EFI` (`installer/main.rs`) replaces everything on a disk with a table of partitions (GPT) and two
+`tools/make_install_stick.sh SYSTEM STICK` makes the files for a USB stick that installs an ext4 file system
+with a system. The stick starts from a disk in memory, and its `/init` runs `installer DISK EFI SYSTEM`
+(`installer/main.rs`). That asks first, and only the typed word `ERASE` lets it go on. It reads the
+keyboard from `/dev/input`, because no terminal takes its keys. Then it replaces everything on a disk with a table of partitions (GPT) and two
 partitions:
 
 | Partition | Contents |
@@ -73,10 +76,16 @@ The second has a type that only Project Rust uses. The kernel looks for this typ
 the partition, which costs one addition for each. Without such a partition the file system has to begin
 with the disk, as in most tests.
 
-The old table is erased first and the new one written last. A disk on which this was interrupted has none. The installer makes no
-ext4 file system yet, and nothing on the USB stick runs it. `make qemu-power-test` starts from a stick whose
-`/init` (`tools/fixtures/install_probe.rs`) runs the installer on `/dev/nvme0n1` and copies a file system there.
-Then it starts the computer from only that disk, and starts it again.
+The old table is erased first and the new one written last. A disk on which this was interrupted has none.
+In between, `zcat` unpacks the file system to its partition, and `resize2fs` lets it grow to the end. It leaves the new
+tables of inodes as they are, with what the disk held before: the kernel clears each place when a file first needs it.
+The stick keeps the system compressed, because the loader reads all of `DISK.IMG` into memory and FAT32 has
+no files of 4 GiB or more. The firmware's list of systems is not changed. It finds the loader at the place where it looks
+for one on any disk.
+
+`make qemu-power-test` first tries the disk alone (`tools/fixtures/disk_probe.rs`). Then it types another answer, after
+which the disk has to be the same as before, and then the right one. It starts the
+computer from only that disk, which is as large as that of the target PC, and starts it again.
 
 ## The kernel image
 
