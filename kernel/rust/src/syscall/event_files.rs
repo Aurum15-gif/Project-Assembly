@@ -149,6 +149,8 @@ enum Kind {
     Driver(DriverFile),
     /// The sound card, its speaker or its microphone, by its state among the devices.
     Sound(u32),
+    /// The computer's own disk.
+    Disk(super::disk_device::Disk),
     /// The buffer for a picture with this number.
     Buffer(usize),
     /// The same for a buffer of the graphics card.
@@ -288,6 +290,7 @@ pub(super) fn push_kind(state: u32, line: &mut super::system_files::Line) {
 pub(super) fn access_mode(state: u32) -> u32 {
     match file(state).map(|file| file.kind) {
         Some(Kind::System(file)) => file.access,
+        Some(Kind::Disk(disk)) => disk.access,
         Some(Kind::Watcher(_)) => 0,
         Some(Kind::Named(_)) => super::open::O_PATH,
         _ => 2,
@@ -454,6 +457,21 @@ pub(super) fn sound(state: u32) -> Option<u32> {
         Kind::Sound(node) => Some(node),
         _ => None,
     }
+}
+
+/// The computer's own disk, if a descriptor stands for it.
+pub(super) fn disk(state: u32) -> Option<&'static mut super::disk_device::Disk> {
+    if state & FD_EVENT_FILE == 0 {
+        return None;
+    }
+    match &mut file(state)?.kind {
+        Kind::Disk(disk) => Some(disk),
+        _ => None,
+    }
+}
+
+pub(super) fn open_disk(disk: super::disk_device::Disk, flags: u32) -> i64 {
+    create(Kind::Disk(disk), flags)
 }
 
 /// The way of sound of the speaker or the microphone.
@@ -1019,7 +1037,7 @@ pub(super) fn is_ready(state: u32) -> bool {
         #[cfg(target_os = "none")]
         Some(Kind::Fence(fence)) => fence.is_finished(|request| crate::gpu::kernel::render().is_pending(request)),
         // They do not change on their own, so there is nothing to wait for.
-        Some(Kind::Buffer(_) | Kind::System(_)) => true,
+        Some(Kind::Buffer(_) | Kind::System(_) | Kind::Disk(_)) => true,
         _ => false,
     }
 }
@@ -1033,7 +1051,8 @@ pub(super) fn activity(state: u32) -> u32 {
         Kind::Sound(node) if way(node).is_some() => {
             way(node).map_or(0, |way| super::sound::kernel::stream(way).activity())
         }
-        Kind::Input(_) | Kind::Screen | Kind::Render | Kind::Driver(..) | Kind::Sound(_) | Kind::Buffer(_) | Kind::Directory(..) | Kind::System(_) => {
+        Kind::Input(_) | Kind::Screen | Kind::Render | Kind::Driver(..) | Kind::Sound(_) | Kind::Buffer(_) | Kind::Directory(..) | Kind::System(_)
+        | Kind::Disk(_) => {
             file.changes
         }
         Kind::Watcher(index) => super::inotify::changes(index),
@@ -1368,7 +1387,8 @@ pub(super) fn read(fd: u64, buffer: u64, length: u64) -> i64 {
         Kind::System(file) if file.only_path || file.access == 1 => EBADF,
         Kind::System(file) => super::system_files::read(file.row, &mut file.position, buffer, length),
         Kind::Watcher(index) => super::inotify::read(*index, buffer, length),
-        Kind::Named(_) | Kind::Free => EBADF,
+        // `disk_device` reads the disk.
+        Kind::Named(_) | Kind::Disk(_) | Kind::Free => EBADF,
     };
     fd_table::wait_to_read(fd, result)
 }

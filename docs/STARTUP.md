@@ -35,7 +35,14 @@ If the file is there but cannot be read, the start ends with a message.
 `free_disk` (`firmware/inventory.rs`) counts this memory as free, so that the kernel maps it like all
 other, and the page allocator gives it to the disk before anything else. The
 driver of the disk then works as always, but `bus/nvme/memory.rs` carries out its commands, and the
-controller is never started.
+controller is not started for it.
+
+Only in such a start do programs find the computer's own disk, as `/dev/nvme0n1` (`syscall/disk_device.rs`), which
+only root can use. The controller stays as it is until a program opens this file. It then gets queues
+of its own (`bus/nvme/kernel/other_disk.rs`), and up to eight pages are on their way to the disk at once. `fsync`
+waits until the disk has stored them. Every page takes two changes of the page tables, and other calls into the
+kernel wait until the last page of a `read` or `write` has begun. This happens only while a program uses the disk in this way. An installed system
+does not have the file; each of its reads and writes only checks that the open file is not this disk, in a few nanoseconds.
 
 The PC has no serial port, so such a start also shows the kernel's messages, and the output of programs that
 have no other, on the screen (`boot_screen/log.rs`) instead of the boot screen. At the end of the
@@ -67,8 +74,9 @@ the partition, which costs one addition for each. Without such a partition the f
 with the disk, as in most tests.
 
 The old table is erased first and the new one written last. A disk on which this was interrupted has none. The installer makes no
-ext4 file system yet, and nothing on the USB stick runs it. `make qemu-power-test` lets it prepare a disk, starts the computer from only
-that disk, and starts it again.
+ext4 file system yet, and nothing on the USB stick runs it. `make qemu-power-test` starts from a stick whose
+`/init` (`tools/fixtures/install_probe.rs`) runs the installer on `/dev/nvme0n1` and copies a file system there.
+Then it starts the computer from only that disk, and starts it again.
 
 ## The kernel image
 

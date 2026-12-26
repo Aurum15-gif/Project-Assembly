@@ -556,8 +556,9 @@ Project Rust can start from a USB stick with its disk in memory, and then does n
 computer's own ([docs/STARTUP.md](docs/STARTUP.md)). The target PC starts that way, and finds its mouse, keyboard,
 microphone and sound at its USB ports. The screen then
 shows the messages, and `make usb-stick` makes the files for a stick that tries the graphics card.
-The computer also starts from a disk with partitions, without anything else (`make qemu-power-test`). `installer/` makes the partitions
-and the one with the loader. Missing: running it from the stick, which needs programs to reach the disk itself, and copying the system.
+The computer also starts from a disk with partitions, without anything else. `installer/` makes the partitions
+and the one with the loader. In a start from a stick it reaches the computer's disk as `/dev/nvme0n1`, and `make qemu-power-test`
+installs a system in this way. Missing: the installer on the stick, which asks before it erases the disk and copies the system.
 
 **Test:** Project Rust installs from USB and boots to the desktop on the
 HP Pavilion TG01-2260xt.

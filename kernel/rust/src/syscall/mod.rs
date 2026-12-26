@@ -10,6 +10,7 @@ pub(crate) use crate::irq_frame::IrqFrame;
 pub mod access;
 pub mod brk;
 pub mod devices;
+pub mod disk_device;
 pub(crate) mod system_files;
 #[cfg(target_os = "none")]
 pub mod statfs;

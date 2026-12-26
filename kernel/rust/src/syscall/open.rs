@@ -608,6 +608,9 @@ fn open_device(node: &super::devices::Node, flags: u32) -> i64 {
     if let Some(number) = node.driver() {
         return super::event_files::open_driver(number, flags & (fd_table::O_NONBLOCK | O_CLOEXEC));
     }
+    if node.is_disk() {
+        return super::disk_device::open(flags & O_ACCMODE, flags & (fd_table::O_NONBLOCK | O_CLOEXEC));
+    }
     if node.is_sound() {
         return super::event_files::open_sound(node.state, flags & (fd_table::O_NONBLOCK | O_CLOEXEC));
     }

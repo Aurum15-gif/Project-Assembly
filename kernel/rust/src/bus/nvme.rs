@@ -149,8 +149,13 @@ pub struct Queue {
 impl Queue {
     /// Four initial queue-1 submissions precede the ext4 reader.
     pub const fn after_superblock() -> Self {
+        Self { tail: 4, head: 4, next_cid: 8, ..Self::new() }
+    }
+
+    /// The queue of a controller that has just started.
+    pub const fn new() -> Self {
         Self {
-            first_sector: 0, tail: 4, head: 4, phase: 1, next_cid: 8, flush: Flush::Ended(0),
+            first_sector: 0, tail: 0, head: 0, phase: 1, next_cid: 1, flush: Flush::Ended(0),
             writes: [Write { going: None, lba: 0, nlb: 0 }; WRITES], failed: 0,
             reads: [Read { going: None, block: 0, lba: 0, nlb: 0, fresh: false }; READS], is_silent: false, untold: 0,
             unreadable: 0,

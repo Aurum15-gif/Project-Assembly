@@ -141,6 +141,17 @@ where
         };
     }
 
+    if let Some(disk) = super::event_files::disk(state) {
+        return match seek_position(whence as u32, offset, disk.position, super::disk_device::size()) {
+            Ok(value) if value > super::disk_device::size() => ERRNO_EINVAL,
+            Ok(value) => {
+                disk.position = value;
+                value as i64
+            }
+            Err(error) => error,
+        };
+    }
+
     // Programs learn the size of a buffer for pictures this way.
     if let Some(size) = super::event_files::buffer_size(state) {
         return match (whence as u32, offset) {

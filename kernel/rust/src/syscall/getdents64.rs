@@ -162,7 +162,10 @@ fn list_devices(
         let entry = node.entry(usize::try_from(position.checked_sub(base)?).ok()?)?;
         Some(match entry {
             devices::Entry::Here(node, name) if !on_disk || !is_on_disk(name) => {
-                Some((node.inode(), if node.is_directory() { DT_DIR } else { DT_CHR }, name))
+                {
+                    let kind = if node.is_directory() { DT_DIR } else if node.is_disk() { DT_BLK } else { DT_CHR };
+                    Some((node.inode(), kind, name))
+                }
             }
             _ => None,
         })

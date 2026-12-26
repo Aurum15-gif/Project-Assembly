@@ -41,6 +41,9 @@ fn dispatch(frame: &mut IrqFrame) -> u32 {
         nr::READ | nr::WRITE | nr::READV | nr::WRITEV if super::sockets::is_socket(a) => {
             return super::sockets::read_or_write(frame);
         }
+        nr::READ | nr::WRITE | nr::READV | nr::WRITEV | nr::PREAD64 | nr::PWRITE64 | nr::PREADV | nr::PWRITEV
+        | nr::PREADV2 | nr::PWRITEV2 | nr::FSYNC | nr::FDATASYNC
+            if let Some(result) = super::disk_device::call(frame) => result,
         nr::SENDTO | nr::SENDMSG => return super::sockets::send_call(frame),
         nr::SENDFILE | nr::COPY_FILE_RANGE => return super::send_file::call(frame),
         nr::SPLICE | nr::TEE => return super::splice::call(frame),

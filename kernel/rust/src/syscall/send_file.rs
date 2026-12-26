@@ -134,6 +134,9 @@ pub(super) fn write_piece(to: u64, room: u64, count: u64, at: Option<u64>) -> Re
     if let Some(at) = at {
         return Ok(write::kernel_user_pwrite64(to, room, count, at));
     }
+    if let Some(disk) = event_files::disk(fd_table::kernel_user_fd_state_impl(to)) {
+        return Ok(super::disk_device::write(disk, room, count));
+    }
     let mut call = IrqFrame { rax: nr::WRITE, rdi: to, rsi: room, rdx: count, ..IrqFrame::default() };
     let outcome = if super::sockets::is_socket(to) {
         super::sockets::read_or_write(&mut call)

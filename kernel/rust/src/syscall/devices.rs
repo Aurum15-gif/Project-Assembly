@@ -1,4 +1,4 @@
-//! The device files that exist without a disk: `/dev/console` and friends.
+//! The device files that exist without a file system: `/dev/console` and friends.
 //!
 //! These names come before files of the same name on the mounted disk. A path is
 //! recognized when it is absolute, or relative to an open directory of devices.
@@ -16,6 +16,7 @@ const NAME_BYTES: usize = 14;
 /// The longest spelling of a path that is recognized, with its NUL.
 const LONGEST: usize = 64;
 const S_IFCHR: u32 = 0o020000;
+const S_IFBLK: u32 = 0o060000;
 const S_IFDIR: u32 = 0o040000;
 /// Inode numbers of the device files, which no small disk has.
 const FIRST_INODE: u32 = 0xFFFF_0000;
@@ -57,6 +58,8 @@ pub const RENDER: u32 = MICROPHONE + 1;
 pub const DRIVER: u32 = RENDER + 1;
 pub const DRIVER_CARD: u32 = DRIVER + 1;
 pub const DRIVER_SCREENS: u32 = DRIVER_CARD + 1;
+/// The computer's own disk, for a system that runs from memory.
+const DISK: u32 = DRIVER_SCREENS + 1;
 
 const fn directory(short: &[u8], number: u32) -> Node {
     Node { name: name(short), state: DIRECTORY + number, major: 0, minor: 0, permissions: 0o755 }
@@ -79,7 +82,7 @@ const fn input(number: u32) -> Node {
     Node { name, state: INPUT | number, major: 13, minor: 64 + number, permissions: 0o660 }
 }
 
-const COUNT: usize = 20 + DEVICES;
+const COUNT: usize = 21 + DEVICES;
 
 /// The first `FD_DEVICE` rows are in the order of their descriptor index.
 static NODES: [Node; COUNT] = [
@@ -102,6 +105,7 @@ static NODES: [Node; COUNT] = [
     Node { name: name(b"nvidiactl"), state: DRIVER, major: 195, minor: 255, permissions: 0o660 },
     Node { name: name(b"nvidia0"), state: DRIVER_CARD, major: 195, minor: 0, permissions: 0o660 },
     Node { name: name(b"nvidia-modeset"), state: DRIVER_SCREENS, major: 195, minor: 254, permissions: 0o660 },
+    Node { name: name(b"nvme0n1"), state: DISK, major: 259, minor: 0, permissions: 0o660 },
 ];
 
 fn nodes() -> &'static [Node; COUNT] {
@@ -162,6 +166,10 @@ impl Node {
         if self.state & INPUT != 0 && number < DEVICES { Some(number) } else { None }
     }
 
+    pub const fn is_disk(&self) -> bool {
+        self.state == DISK
+    }
+
     /// Whether it belongs to the sound card.
     pub const fn is_sound(&self) -> bool {
         matches!(self.state, SOUND_CARD | SPEAKER | MICROPHONE)
@@ -196,6 +204,7 @@ impl Node {
             && (!self.is_screen() || event_files::has_screen())
             && (!self.is_render() || event_files::has_render())
             && self.driver().is_none_or(event_files::has_driver)
+            && (!self.is_disk() || super::disk_device::is_there())
             && (!self.is_sound() || event_files::has_sound(event_files::way(self.state)))
     }
 
@@ -218,7 +227,7 @@ impl Node {
     }
 
     pub fn mode(&self) -> u32 {
-        (if self.is_directory() { S_IFDIR } else { S_IFCHR }) | self.attributes().permissions
+        (if self.is_directory() { S_IFDIR } else if self.is_disk() { S_IFBLK } else { S_IFCHR }) | self.attributes().permissions
     }
 
     /// The device number as `stat` reports it.
@@ -377,6 +386,7 @@ pub fn of_descriptor(state: u32) -> Option<&'static Node> {
                 _ => DRIVER,
             }
         }
+        None if event_files::disk(state).is_some() => DISK,
         None if event_files::sound(state).is_some() => event_files::sound(state)?,
         None if fd_table::is_terminal(state) => TERMINAL,
         None => state & 0x7f,
