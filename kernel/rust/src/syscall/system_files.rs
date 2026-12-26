@@ -8,6 +8,8 @@
 //!
 //! The rest of `/proc` has rows as well, which `proc_files` makes up.
 
+pub(super) mod processors;
+
 use super::input::{self, DEVICES};
 use super::inotify;
 use super::proc_files;
@@ -18,6 +20,7 @@ use super::getrandom::kernel_word;
 use super::{event_files, own_files, plan_query, utsname};
 use crate::namespaces::{self, Network, NOBODY};
 use crate::elf64::plan::USER_MIN_ADDRESS;
+use crate::process::processors::MOST;
 use crate::user_capabilities::ALL_CAPABILITIES;
 use crate::pci_info::{PciGraphics, PciIdentity, PciRegisters};
 
@@ -27,7 +30,7 @@ const EFAULT: i64 = -14;
 const EACCES: i64 = -13;
 const EISDIR: i64 = -21;
 
-pub(super) const NAME_BYTES: usize = 20;
+pub(super) const NAME_BYTES: usize = 24;
 /// The longest path that is recognized, with its NUL.
 const LONGEST: usize = 256;
 /// Links and files are at most this long.
@@ -70,6 +73,8 @@ pub(super) enum Text {
     RenderNumber,
     /// The numbers of the processors.
     Processors,
+    /// One of the files that each of them has.
+    Processor(u8, processors::Told),
     /// One of the kernel's limits.
     Limit(u32),
     /// A random number as a UUID: the same until the computer restarts, or a new one each time.
@@ -190,7 +195,7 @@ const GRAPHICS_LINK: usize = BUS_PCI + 6;
 const SOCKETS: usize = BUS_PCI + 21;
 /// What programs count the processors with.
 const PROCESSORS: usize = SOCKETS + 3;
-const ITEMS: usize = PROCESSORS + 5;
+const ITEMS: usize = processors::FIRST + MOST;
 
 const fn table() -> [Item; ITEMS] {
     use Body::{Directory, File};
@@ -358,6 +363,11 @@ const fn table() -> [Item; ITEMS] {
     items[PROCESSORS + 2] = item(PROCESSORS + 1, b"online", File(Text::Processors));
     items[PROCESSORS + 3] = item(PROCESSORS + 1, b"possible", File(Text::Processors));
     items[PROCESSORS + 4] = item(PROCESSORS + 1, b"present", File(Text::Processors));
+    let mut number = 0;
+    while number < MOST {
+        items[processors::FIRST + number] = numbered(PROCESSORS + 1, b"cpu", number, Directory);
+        number += 1;
+    }
     items
 }
 
@@ -404,7 +414,7 @@ fn body(row: usize) -> Option<Body> {
     if proc_files::owns(row) {
         return Some(proc_files::body(row));
     }
-    TABLE.get(row).map(|item| item.body)
+    TABLE.get(row).map(|item| item.body).or_else(|| processors::body(row))
 }
 
 fn parent(row: usize) -> usize {
@@ -414,13 +424,13 @@ fn parent(row: usize) -> usize {
     if is_in_proc(row) {
         return proc_files::TOP;
     }
-    TABLE.get(row).map_or(ROOT, |item| usize::from(item.parent))
+    TABLE.get(row).map_or_else(|| processors::parent(row), |item| usize::from(item.parent))
 }
 
 fn name(row: usize) -> &'static [u8] {
     let name = match row {
         GRAPHICS | GRAPHICS_LINK if graphics().name != [0; NAME_BYTES] => Some(&graphics().name),
-        _ => TABLE.get(row).map(|item| &item.name),
+        _ => TABLE.get(row).map(|item| &item.name).or_else(|| processors::name(row)),
     };
     name.and_then(|name| name.split(|&byte| byte == 0).next()).unwrap_or(&[])
 }
@@ -641,6 +651,7 @@ fn file_text(text: Text, keyboard: bool) -> Line {
             line.push_ranges(super::affinity::active());
             line.push(b"\n");
         }
+        Text::Processor(index, told) => processors::push(&mut line, index, told),
         Text::Limit(number) => {
             line.push_number(number.into(), 10);
             line.push(b"\n");
@@ -935,7 +946,7 @@ fn walk_below(
             child != ROOT && !is_in_proc(child) && parent(child) == row && name(child) == part && there(child)
         };
         let child = if !proc_files::owns(row) {
-            (0..ITEMS).find(is_child)
+            processors::below(row).find(is_child)
         } else {
             let in_table = [PROC_NET, PROC_SYS].into_iter().find(|&child| row == proc_files::TOP && name(child) == part);
             in_table.or_else(|| proc_files::child(row, part))
@@ -1010,6 +1021,7 @@ fn is_there(row: usize) -> bool {
     match row.checked_sub(INPUTS) {
         // Another network has nothing to tell.
         None if row == NETWORK => namespaces::own().network == Network::FIRST,
+        Some(_) if row >= processors::FIRST => processors::is_there(row),
         Some(_) if row >= SOCKETS => true,
         Some(_) if row >= BUS_PCI => event_files::has_render(),
         Some(_) if row >= PROC_SYS => true,
@@ -1378,7 +1390,7 @@ pub fn entry(directory: usize, position: u64) -> Option<Option<(usize, Name)>> {
         0 => Some(Some((directory, Name::new(b".")))),
         1 => Some(Some((parent(directory), Name::new(b"..")))),
         _ => {
-            let row = usize::try_from(position - 2).ok().filter(|&row| row < ITEMS)?;
+            let row = processors::below(directory).nth(usize::try_from(position - 2).ok()?)?;
             let shown = row != ROOT && !is_in_proc(row) && parent(row) == directory && is_there(row);
             Some(shown.then(|| (row, Name::new(name(row)))))
         }
