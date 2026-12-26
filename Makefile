@@ -1,8 +1,8 @@
-.PHONY: check check-audit check-boot check-build-transaction doctor preflight bootstrap-toolchain build native-build test boot-test qemu-user-write-return-test qemu-user-exit-status-test qemu-init-test qemu-power-test qemu-save-test qemu-ext4-test busybox-fixture busybox-test usb-stick debian-fixture windows-probe debian-test debian-vulkan-test clean
+.PHONY: check check-audit check-boot check-desktop check-build-transaction doctor preflight bootstrap-toolchain build native-build test boot-test qemu-user-write-return-test qemu-user-exit-status-test qemu-init-test qemu-power-test qemu-save-test qemu-ext4-test busybox-fixture busybox-test usb-stick debian-fixture windows-probe debian-test debian-vulkan-test clean
 
 # Keep the complete host-side gate, but expose bounded groups so failures can
 # be reproduced without rerunning every source/reference suite.
-check: check-audit check-boot check-build-transaction
+check: check-audit check-boot check-desktop check-build-transaction
 
 check-audit:
 	python3 tools/check_abi.py
@@ -36,6 +36,10 @@ check-boot:
 	python3 tools/test_run_qemu.py
 	python3 tools/test_ext4_writeback.py
 	python3 tools/test_ext4_boot.py
+
+# Needs libxkbcommon-dev, libpixman-1-dev and fonts-inter.
+check-desktop:
+	cd desktop && cargo test --locked --quiet
 
 check-build-transaction:
 	python3 tools/test_build_transaction.py

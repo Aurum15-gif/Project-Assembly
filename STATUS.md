@@ -39,7 +39,7 @@ Each area lists what works today and the test that shows it.
 | Debian | An unmodified Debian starts its own `init`, asks for name and password on the serial console and runs commands in the login shell | `make debian-test` |
 | Starting programs | `execve` and `execveat` replace the running program: static and PIE ELF files, `PT_INTERP`, nested `#!` scripts, arguments and environment | boot test (`/init` probe), `make busybox-test` |
 | Dynamic executables (partial) | Loads a PIE main program and its `PT_INTERP` interpreter, builds the initial stack with `AT_BASE`/`AT_ENTRY` and enters the interpreter, which applies the relocations | boot test (synthetic interpreter fixture) |
-| Source code | The kernel crate `kernel/rust`, the UEFI loader `boot/uefi` and the `installer`, all Rust | `cargo test` in `make check-boot`, boot test |
+| Source code | The kernel crate `kernel/rust`, the UEFI loader `boot/uefi`, the `installer` and the `desktop`, all Rust | `cargo test` in `make check-boot` and `make check-desktop`, boot test |
 | CI | Path-selected host checks, native build and QEMU boot tests on every PR; the repository owner reviews and merges validated PRs | GitHub Actions |
 
 ## Behavior in detail
@@ -441,6 +441,13 @@ and `/proc/self/fd/N` leads to an open file.
 The Wayland compositor weston runs with software drawing, as an ordinary user, and shows the
 window of a program that keeps drawing (`make debian-test` looks at the screen).
 A keyboard or mouse can be taken away from a program (`EVIOCREVOKE`).
+
+Project Rust's own desktop ([docs/DESKTOP.md](docs/DESKTOP.md)) has windows, a taskbar and a
+launcher, and passes the mouse and the keyboard on to apps. `make check-desktop` uses it with test
+apps and looks at the pixels. Missing: a program that puts it on the screen and reads the
+devices, in place of weston; X programs (Steam); drawing with the graphics card, and giving a game's
+pictures to the screen directly; turning the computer off from the launcher; pictures of windows on
+the taskbar.
 
 **Test:** a Wayland compositor (cage or weston) shows a window. This passes in
 QEMU; on the target PC it has not been tried.

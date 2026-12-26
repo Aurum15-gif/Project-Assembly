@@ -133,6 +133,8 @@ Read this file at the start of every task. Follow the owner's decisions in
   downloads, needs a layer between it and the kernel.
 - `kernel/rust/` — the Rust kernel crate. The tests in `tests/` run it as a
   normal program, with `src/host/` in place of the hardware.
+- `desktop/` — the windows, the taskbar and the launcher: a normal Linux program that shows apps
+  with the Wayland protocol.
 - `installer/` — asks, makes the partitions of the disk and fills them with the loader
   and the system. It shares the description of the table with the kernel.
 - `tools/` — build and source audits, test images, and QEMU tests.
